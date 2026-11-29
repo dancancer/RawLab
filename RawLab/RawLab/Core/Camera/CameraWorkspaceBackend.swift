@@ -754,7 +754,9 @@ final class CameraWorkspaceBackend {
                     publishProperties(run, values: properties, session: sessionNow)
                     run.emit(.phase(store.snapshot.tether?.shutterRequestedAt == nil ? .ready : .waiting))
                 }
-                let stillWaiting = store.snapshot.tether?.shutterRequestedAt != nil
+                // Only retry every 8s for this run's own shutter request; an orphaned
+                // timestamp from an earlier resumed run never times out on this run.
+                let stillWaiting = store.snapshot.tether.map { $0.shutterOwner == run.id && $0.shutterRequestedAt != nil } ?? false
                 run.nextCardCheck = Date().addingTimeInterval(wasLegacy ? (stillWaiting ? 8 : 120) : 1.5)
             } catch CameraProtocolError.photoLimitExceeded {
                 run.listingLimitExceeded = true

@@ -586,6 +586,7 @@ struct CameraSkipAndLimitTests {
             ("testCameraImportSavesToPhotoLibraryWithoutDuplicatingOrLosingOnDenial", testCameraImportSavesToPhotoLibraryWithoutDuplicatingOrLosingOnDenial),
             ("testTetheringAutomaticallySavesNewShotsToPhotoLibrary", testTetheringAutomaticallySavesNewShotsToPhotoLibrary),
             ("testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew", testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew),
+            ("testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter", testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter),
             ("testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary", testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary),
             ("testSSHAccessAuthFlowAndLiveViewOverTunnel", testSSHAccessAuthFlowAndLiveViewOverTunnel)
         ]
@@ -3166,6 +3167,77 @@ struct CameraSkipAndLimitTests {
 
         await withCheckedContinuation { continuation in
             controller.stop { continuation.resume() }
+        }
+        await drainBackend(backend)
+    }
+
+    @MainActor static func testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-resume-retry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CameraOriginalStore(directory: root)
+        let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:LEGACY-RESUME", label: "ZV-E10")
+        let shot1Bytes = validRAWBytes(71)
+        let shot1Entry = FakeSonyCameraEntry(content: 1, name: "DSC00301.ARW", createdMillis: 1_730_000_001_000, bytes: shot1Bytes)
+        let legacyOps: Set<UInt16> = [0x1001, 0x1002, 0x9201, 0x9202, 0x9205, 0x9207, 0x9209, 0x9212, 0x1004, 0x1007, 0x1008, 0x1009]
+        let device = CameraDeviceIdentity(
+            manufacturer: "Sony Corporation", model: "ILCE-6700", firmware: "2.00", serial: "FAKE-SERIAL-01", operations: legacyOps
+        )
+        let shot1Snapshot = CameraAssetSnapshot(
+            content: 1, file: 0, storage: 0x10001, format: 0xb101,
+            name: "DSC00301.ARW", size: UInt64(shot1Bytes.count), created: "20261113T100000", modified: ""
+        )
+        try store.beginTether(device: device, connectionKey: endpoint.connectionKey, baseline: [])
+        let job = try store.registerTetherAssets([shot1Snapshot], listingOwner: UUID())
+        let target = try store.begin(job: job.id, item: job.items[0].id)
+        try target.handle.write(contentsOf: shot1Bytes)
+        try target.handle.close()
+        _ = try store.complete(job: job.id, item: job.items[0].id, digest: sha256Hex(shot1Bytes))
+        // Leave an unconfirmed shutter owned by an earlier run.
+        try store.markShutterRequested(owner: UUID())
+        try check(store.snapshot.canResumeTether, "Seeded legacy tether record is resumable")
+
+        let stateLock = NSLock()
+        var sharedHostHint: Int64 = 0
+        var activeChannel: FakeSonyCameraChannel?
+        var cardListCount = 0
+        var lastPhase: IOSCameraPhase = .idle
+
+        let backend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+            let hintSnapshot = stateLock.withLock { sharedHostHint }
+            let ch = FakeSonyCameraChannel(mode: .legacy, supportsTethering: true, entries: [shot1Entry])
+            ch.tetherExtraProps = [(0xd215, 4, false, 1, hintSnapshot)]
+            ch.onHandles1007 = {
+                stateLock.withLock { cardListCount += 1 }
+            }
+            stateLock.withLock { activeChannel = ch }
+            return try SonyCameraSession(client: CameraPTPClient(command: ch, event: nil), purpose: purpose)
+        }
+        let run = IOSCameraRun(endpoint: endpoint, mode: .tethering, cardConfirmed: true, resumeTether: true) { event in
+            if case .phase(let phase) = event {
+                stateLock.withLock { lastPhase = phase }
+            }
+        }
+        backend.connect(run, resumeTether: true)
+        try await waitUntil(timeout: 20) {
+            stateLock.withLock { cardListCount >= 1 && (lastPhase == .waiting || lastPhase == .ready) }
+        }
+        let listsAfterResume = stateLock.withLock { cardListCount }
+
+        // Trigger one empty reconciliation via host hint and verify nextCardCheck stays on the 120s idle schedule.
+        let ch = stateLock.withLock {
+            sharedHostHint = 0x8001
+            return activeChannel
+        }
+        ch?.setExtraProperty(0xd215, value: 0x8001, enabled: 1)
+        try await waitUntil(timeout: 20) {
+            stateLock.withLock { cardListCount == listsAfterResume + 1 && (lastPhase == .waiting || lastPhase == .ready) }
+        }
+        let nextDelay = backend.queue.sync { run.nextCardCheck.timeIntervalSinceNow }
+        try check(nextDelay > 60,
+                  "Resumed legacy run schedules 120s idle check instead of 8s retry for an earlier run's shutter (nextDelay=\(String(format: "%.1f", nextDelay))s)")
+
+        await withCheckedContinuation { continuation in
+            backend.stop(run) { continuation.resume() }
         }
         await drainBackend(backend)
     }
