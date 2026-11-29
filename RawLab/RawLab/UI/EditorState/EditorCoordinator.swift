@@ -146,6 +146,8 @@ protocol EditorCoordinatorBackend: AnyObject {
     var hasActiveAdjustmentInteraction: Bool { get }
     var sourceRevision: UUID { get }
     var isRawSource: Bool { get }
+    var isRasterSource: Bool { get }
+    var isX3fSource: Bool { get }
     var sourceIdentity: PhotoIdentity? { get }
     var statusMessage: String? { get set }
     var cameraWhiteBalance: (temperature: Double, tint: Double, isCalibrated: Bool)? { get }
@@ -215,6 +217,7 @@ final class EditorCoordinator: ObservableObject {
     @Published var selectedGroup = EditorAdjustmentGroup.looks
     @Published var selectedAdjustment: AdjustmentKind? = nil
     @Published var selectedHDRRenditionTool: EditorToolSelection? = nil
+    @Published var selectedColorScienceTool: EditorToolSelection? = nil
     @Published var lensSelected = false
     @Published var geometrySelected = false
     @Published var choosingMasterRecipe = false
@@ -254,6 +257,9 @@ final class EditorCoordinator: ObservableObject {
     @Published var wbEyedropperEnabled = false
     @Published var wbProbeSampling = false
     @Published var wbProbeNotice: WBProbeNotice?
+    @Published var pointColorEyedropperEnabled = false
+    @Published var selectedPointColorSwatchIndex = 0
+    @Published var selectedSelectiveColorBandIndex = 0
     @Published var gradingZone: ColorGradingZone = .shadows
     @Published var gradingGlobalSelected = false
     @Published var preparedReset: PreparedEditorReset?
@@ -419,7 +425,15 @@ final class EditorCoordinator: ObservableObject {
         if lensSelected { return .lens }
         if choosingMasterRecipe { return .recipe }
         if let selectedHDRRenditionTool { return selectedHDRRenditionTool }
+        if let selectedColorScienceTool { return selectedColorScienceTool }
         return selectedAdjustment.map(EditorToolSelection.adjustment) ?? .film
+    }
+
+    var pointColorEyedropperActive: Bool {
+        pointColorEyedropperEnabled && isEditorDraftActive &&
+            currentEditorTool == .pointColor && !editorBusy &&
+            adjustmentSheet == nil && !draftExitPresented && !resetConfirmationPresented &&
+            !settings.isHDREditing
     }
 
     var hslTargetActive: Bool {
@@ -434,8 +448,16 @@ final class EditorCoordinator: ObservableObject {
             adjustmentSheet == nil && !draftExitPresented && !resetConfirmationPresented
     }
 
+    var canUseWBProbe: Bool {
+        guard let backend, !workingSettings.isHDREditing else { return false }
+        if backend.isRasterSource { return workingSettings.masterRecipeID == nil }
+        guard backend.isRawSource else { return false }
+        if backend.isX3fSource && workingSettings.x3fMode == .normal { return false }
+        return backend.cameraWhiteBalance != nil
+    }
+
     var wbProbeActive: Bool {
-        wbEyedropperEnabled && (selectedAdjustment == .temperature || selectedAdjustment == .tint) &&
+        wbEyedropperEnabled && canUseWBProbe && (selectedAdjustment == .temperature || selectedAdjustment == .tint) &&
             isEditorDraftActive &&
             (currentEditorTool == .adjustment(.temperature) || currentEditorTool == .adjustment(.tint)) &&
             !editorBusy && adjustmentSheet == nil && !draftExitPresented && !resetConfirmationPresented &&
@@ -561,15 +583,23 @@ final class EditorCoordinator: ObservableObject {
         lensSelected = selection == .lens
         choosingMasterRecipe = selection == .recipe
         selectedGroup = EditorAdjustmentRules.groupFor(selection)
+        pointColorEyedropperEnabled = false
         if case .adjustment(let adjustment) = selection {
             selectedAdjustment = adjustment
             selectedHDRRenditionTool = nil
+            selectedColorScienceTool = nil
         } else if selection.hdrRenditionKeyPath != nil {
             selectedAdjustment = nil
             selectedHDRRenditionTool = selection
+            selectedColorScienceTool = nil
+        } else if selection == .pointColor || selection == .selectiveColor || selection == .bwMixer || selection == .cameraCalibration {
+            selectedAdjustment = nil
+            selectedHDRRenditionTool = nil
+            selectedColorScienceTool = selection
         } else {
             selectedAdjustment = nil
             selectedHDRRenditionTool = nil
+            selectedColorScienceTool = nil
         }
         if geometrySelected {
             geometryAspectPreset = .free
@@ -606,6 +636,7 @@ final class EditorCoordinator: ObservableObject {
         geometrySelected = false
         lensSelected = false
         choosingMasterRecipe = false
+        pointColorEyedropperEnabled = false
         geometryDraft = nil
         lensDraft = nil
         backend?.hasAdjustmentDraft = false
@@ -741,7 +772,16 @@ final class EditorCoordinator: ObservableObject {
     }
 
     func normalizeHDRNavigation(isHDREditing: Bool) {
-        guard !isHDREditing else { return }
+        if isHDREditing {
+            if selectedColorScienceTool != nil {
+                selectedColorScienceTool = nil
+                selectedAdjustment = .exposure
+                selectedGroup = .light
+                selectedHDRRenditionTool = nil
+                pointColorEyedropperEnabled = false
+            }
+            return
+        }
         if selectedGroup == .hdrRendition || selectedHDRRenditionTool != nil {
             selectedGroup = .light
             selectedHDRRenditionTool = nil
@@ -782,6 +822,9 @@ final class EditorCoordinator: ObservableObject {
         workspaceDraftID = UUID()
         geometrySelected = false
         lensSelected = false
+        selectedColorScienceTool = nil
+        pointColorEyedropperEnabled = false
+        selectedPointColorSwatchIndex = 0
         cancelHSLTarget()
         cancelCurveTarget()
         gradingZone = .shadows
@@ -886,6 +929,10 @@ final class EditorCoordinator: ObservableObject {
 
     func handleSettingsChange(_ newValue: RawSettings) {
         normalizeHDRNavigation(isHDREditing: newValue.isHDREditing)
+        if !canUseWBProbe {
+            wbEyedropperEnabled = false
+            wbProbeNotice = nil
+        }
         settingsRevision = UUID()
         backend?.committedPreviewSettings = newValue
         if backend?.consumeRestoredSettings(newValue) == true { return }

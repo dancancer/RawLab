@@ -2285,6 +2285,18 @@
       "symbol": "sony2fuji_sony_focus_state_resolve_render"
     },
     {
+      "name": "sony2fuji_render_sharpen_mask_preview",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_buffer*", "float", "float", "sony2fuji_buffer*"],
+      "symbol": "sony2fuji_render_sharpen_mask_preview"
+    },
+    {
+      "name": "sony2fuji_point_color_preview_swatch",
+      "return_type": "sony2fuji_status",
+      "params": ["float", "float", "float", "float", "float", "float", "float*", "float*"],
+      "symbol": "sony2fuji_point_color_preview_swatch"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -2433,6 +2445,18 @@
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_hdr_buffer_v1*", "void*", "uint64_t", "uint64_t"],
       "symbol": "sony2fuji_hdr_encode_rgba8_into"
+    },
+    {
+      "name": "sony2fuji_hdr_analyze_luminance",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_hdr_buffer_v1*", "uint32_t*", "uint32_t*", "float*"],
+      "symbol": "sony2fuji_hdr_analyze_luminance"
+    },
+    {
+      "name": "sony2fuji_hdr_display_into",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_hdr_buffer_v1*", "const sony2fuji_hdr_buffer_v1*", "float", "float", "uint32_t", "void*", "uint64_t", "uint64_t"],
+      "symbol": "sony2fuji_hdr_display_into"
     },
     {
       "name": "sony2fuji_hdr_create_hsl_probe",
@@ -2983,6 +3007,17 @@
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_NONE", "value": 0},
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_LIVE_FRAMES", "value": 1},
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_TAP_RETICLE", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_hdr_display_flag",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_HDR_DISPLAY_SDR", "value": 1},
+        {"name": "SONY2FUJI_HDR_DISPLAY_FALSE_COLOR", "value": 2},
+        {"name": "SONY2FUJI_HDR_DISPLAY_P3", "value": 4},
+        {"name": "SONY2FUJI_HDR_DISPLAY_CLAMP_SDR", "value": 8},
+        {"name": "SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB", "value": 16}
       ]
     }
   ],

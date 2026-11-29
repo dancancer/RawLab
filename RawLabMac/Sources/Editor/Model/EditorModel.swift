@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -81,13 +82,24 @@ final class EditorModel: ObservableObject {
     var resetReturnGeometryTab: MacGeometryTab?
     var resetSource: URL?
 
-    @Published var settings = Adjustments() { didSet { if !updatingMetadata && oldValue != settings { edited() } } }
+    @Published var settings = Adjustments() { didSet {
+        if !updatingMetadata && oldValue != settings {
+            edited()
+            if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != settings.sharpenV2Settings.radius ||
+                oldValue.sharpenV2Settings.masking != settings.sharpenV2Settings.masking) {
+                refreshSharpenMaskPreviewIfNeeded()
+            }
+        }
+    } }
     func selectX3fMode(_ mode: X3fMode) {
         guard RenderEngine.isX3fInput(file), settings.x3fMode != mode else { return }
         var next = settings
         // 一次提交显影身份和兼容设置，保存与预览始终使用同一候选状态。
         next.selectX3fMode(mode)
         settings = next
+    }
+    var canUseLensPanel: Bool {
+        file != nil && !(RenderEngine.isX3fInput(file) && settings.x3fMode == .normal)
     }
     var canUseLensCorrection: Bool {
         file != nil && !RenderEngine.isRasterInput(file) &&
@@ -180,6 +192,7 @@ final class EditorModel: ObservableObject {
             cancelHSLTarget(); hslTargetEnabled = false
             cancelCurveTarget(); curveTargetEnabled = false
             cancelWBProbe(); wbEyedropperEnabled = false
+            cancelPointColorEyedropper()
         }
     } }
     var sourceNativeSize: CGSize?
@@ -189,6 +202,11 @@ final class EditorModel: ObservableObject {
     } }
     @Published var wbProbeSampling = false
     @Published var wbProbeNotice: WBProbeNotice?
+    @Published var pointColorEyedropperEnabled = false { didSet {
+        if pointColorEyedropperEnabled { inspection.pinModeEnabled = false }
+    } }
+    @Published var selectedPointColorSwatchIndex = 0
+    @Published var selectedSelectiveColorBandIndex = 0
     var hslTargetHistoryActive = false
     var hslPendingKeyDelta: Double = 0
     @Published var curveTargetEnabled = false { didSet {
@@ -209,6 +227,8 @@ final class EditorModel: ObservableObject {
         pendingAllResetRevision = nil
         pendingMigrationClearToken = nil
         pendingExternalReload = nil
+        deferredExternalEditsCheck = false
+        deferredExternalReloadAccept = false
         dismissedExternalReloadFingerprints.removeAll()
         hslSourceRevision &+= 1; hslAcceptedRequest = nil; hslAcceptedSettings = nil
         inspection.resetForNewSource()
@@ -216,8 +236,10 @@ final class EditorModel: ObservableObject {
         InspectionOverlayRenderer.shared.clear()
         sourceNativeSize = nil
         wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
+        pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
         closeQuickPresets()
         cancelCollectionExportPreparation()
+        clearSharpenMaskPreviewCache()
     } }
     @Published var file: URL?
     @Published var sourceIsHDR=false
@@ -227,7 +249,9 @@ final class EditorModel: ObservableObject {
     @Published var importing=false
     var pendingOpenID=UUID()
     @Published var neutral: RenderedImage?
-    @Published var result: RenderedImage?
+    @Published var result: RenderedImage? { didSet {
+        if sharpenMaskPreviewActive { refreshSharpenMaskPreviewIfNeeded() }
+    } }
     @Published var busy = false { didSet { if oldValue && !busy { resumeResetToolIfReady() } } }
     @Published var autoExposing = false
     var editRevision = UUID() { didSet {
@@ -237,7 +261,14 @@ final class EditorModel: ObservableObject {
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
     @Published var exporting = false
+    @Published var previewThumbnailAIRunning = false
     @Published var aiState = AIDenoiseState.idle
+    @Published var aiModelPackageState: AIModelPackageState = .unavailable
+    let aiModelManager: AIModelPackageManager
+    let aiModelAccessTracker: AIModelAccessTracker
+    private var aiModelStateCancellable: AnyCancellable?
+    private var aiModelAccessCancellable: AnyCancellable?
+    private var batchStateCancellable: AnyCancellable?
     var aiIdentity: AIWorkIdentity?
     var aiGeneration = UUID()
     var aiPreparation: AIPreparation?
@@ -246,25 +277,45 @@ final class EditorModel: ObservableObject {
     var aiRequiresExplicitRetry = false
     // 全窗口串行化，避免多个整图推理同时争用内存。
     static let aiQueue = DispatchQueue(label: "rawlab.ai.prepare", qos: .utility)
+    static let sharedAIModelManager = AIModelPackageManager(
+        store: RenderEngine.aiModelStore,
+        isRuntimeSupported: {
+            #if arch(arm64)
+            return RenderEngine.aiAvailable
+            #else
+            return false
+            #endif
+        },
+        isHardwareAvailable: { RenderEngine.aiHardwareAvailable },
+        overrideProvider: { RenderEngine.resolvedAIModelOverride },
+        bundledProvider: { RenderEngine.bundledAIModel }
+    )
     var prepareAIOperation: (URL, Adjustments, AIPreparation) throws -> Void = {
         try RenderEngine().prepareAI($0, settings: $1, progress: $2)
     }
+    var aiModelDownloadVisible: Bool {
+        aiModelPackageState != .unavailable
+    }
+    var hasAIModel: Bool {
+        aiModelPackageState.isInstalled || RenderEngine.resolvedAIModelDirectory != nil
+    }
     var aiControlsVisible: Bool {
         if settings.isHDREditing {
-            return settings.hdrCameraAIEnabled || (RenderEngine.hdrCameraAIAvailable && RenderEngine.bundledAIModel != nil &&
+            return settings.hdrCameraAIEnabled || (RenderEngine.hdrCameraAIAvailable && (hasAIModel || aiModelDownloadVisible) &&
                 RenderEngine.isHDRCameraAICandidate(info: rawHDRSource, settings: settings))
         }
         return RenderEngine.aiAvailable || settings.aiDenoiseEnabled
     }
     var canStartAI: Bool {
         if settings.isHDREditing {
-            return RenderEngine.hdrCameraAIAvailable && RenderEngine.bundledAIModel != nil &&
+            return RenderEngine.hdrCameraAIAvailable && hasAIModel &&
                 RenderEngine.isHDRCameraAICandidate(info: rawHDRSource, settings: settings) &&
-                !exporting && geometryDraft == nil
+                !exporting && geometryDraft == nil && !aiModelPackageState.isBusy
         }
         return file != nil && !RenderEngine.isRasterInput(file) && RenderEngine.aiAvailable &&
+            RenderEngine.aiHardwareAvailable &&
             !(RenderEngine.isX3fInput(file) && settings.x3fMode == .normal) &&
-            RenderEngine.bundledAIModel != nil && !exporting && geometryDraft == nil
+            hasAIModel && !exporting && geometryDraft == nil && !aiModelPackageState.isBusy
     }
     @Published var unreadableLooks: [LookLibrary.UnreadableLook] = []
     @Published var lookLibraryBusy = false
@@ -295,7 +346,17 @@ final class EditorModel: ObservableObject {
     var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
     var saveStatus: String { L10n.text(saveStatusKey) }
     @Published var saveError: String?
-    @Published var batch: BatchExportModel?
+    @Published var batch: BatchExportModel? {
+        didSet {
+            batchStateCancellable?.cancel()
+            batchStateCancellable = batch.map { model in
+                model.$running
+                    .combineLatest(model.$previewing, model.$validating)
+                    .dropFirst()
+                    .sink { [weak self] _, _, _ in self?.objectWillChange.send() }
+            }
+        }
+    }
     @Published var batchSelection = BatchSelectionSession<String>()
     @Published var batchSelectionPhotos: [String: MacCollectionPhoto] = [:]
     @Published var collectionExportPreparing = false
@@ -314,6 +375,8 @@ final class EditorModel: ObservableObject {
     var viewportResizeWork: DispatchWorkItem?
     var workerActive = false
     var engine: RenderEngine?
+    // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
+    private var managedEngineID: ObjectIdentifier?
     // 与请求调度器一样，仅主线程访问。
     var exactPreviewCache = MacExactPreviewCache()
     // 仅渲染队列读写；主线程使用已发布的来源身份。
@@ -326,6 +389,9 @@ final class EditorModel: ObservableObject {
                 adjustmentSession = editStore.map(AdjustmentTransferSession.init)
                 committedEdit = nil
                 unsettledAsyncCommitTokens.removeAll()
+                pendingExternalReload = nil
+                deferredExternalEditsCheck = false
+                deferredExternalReloadAccept = false
             }
         }
     }
@@ -353,6 +419,15 @@ final class EditorModel: ObservableObject {
     @Published var adjustmentHistoryRevision = 0
     @Published var adjustmentClipboard: AdjustmentTransferPayload?
     @Published var adjustmentSheet: AdjustmentSheetKind?
+    @Published var sharpenMaskPreviewActive = false
+    @Published var sharpenMaskOverlay: CGImage?
+    private let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)
+    private var sharpenMaskRequestEpoch: UInt64 = 0
+    private var cachedMaskSourceFrameID: ObjectIdentifier?
+    private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
+    private var cachedMaskSourceData: Data?
+    var sharpenMaskCacheBytes: Int { cachedMaskSourceData?.count ?? 0 }
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     @Published var adjustmentSheetInCollection = false
     var adjustmentSheetPayload: AdjustmentTransferPayload?
     var adjustmentSheetPreset: AdjustmentPreset?
@@ -383,6 +458,7 @@ final class EditorModel: ObservableObject {
     @Published var presetLibraryRevision: UInt64 = 0
     var dismissedExternalReloadFingerprints: Set<FileStatFingerprint> = []
     var deferredExternalEditsCheck = false
+    var deferredExternalReloadAccept = false
     var externalStoreWatcher: ExternalStoreFileWatcher?
     var lookLibrary: LookLibrary?
     let onUsage: (UsageEvent) -> Void
@@ -412,7 +488,12 @@ final class EditorModel: ObservableObject {
          editDirectory: URL = MacEditPersistence.defaultDirectory,
          batchDirectory: URL = MacBatchJournal.defaultDirectory,
          presetDirectory: URL = AdjustmentPresetStore.defaultDirectory,
+         aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
+         aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
+        self.aiModelManager = aiModelManager
+        self.aiModelAccessTracker = aiModelAccessTracker
+        aiModelPackageState = aiModelManager.state
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")
         self.onUsage = onUsage
         self.editDirectory = editDirectory
@@ -450,11 +531,200 @@ final class EditorModel: ObservableObject {
         timer.resume()
         debounceTimer = timer
         startExternalStoreWatcher()
+        let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressureSource.setEventHandler { [weak self] in self?.reclaimPreviewCaches() }
+        pressureSource.resume()
+        memoryPressureSource = pressureSource
+        aiModelManager.refresh()
+        aiModelPackageState = aiModelManager.state
+        aiModelStateCancellable = aiModelManager.$state.dropFirst().sink { [weak self] newState in
+            guard let self else { return }
+            let previousDirectory = Self.installedAIModelDirectory(for: self.aiModelPackageState)
+            let nextDirectory = Self.installedAIModelDirectory(for: newState)
+            self.aiModelPackageState = newState
+            if previousDirectory != nextDirectory {
+                self.handleAIModelAvailabilityChanged(installed: newState.isInstalled)
+            }
+        }
+        aiModelAccessCancellable = aiModelAccessTracker.didChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }
     }
-    deinit { externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel() }
+    deinit {
+        aiModelStateCancellable?.cancel()
+        aiModelAccessCancellable?.cancel()
+        batchStateCancellable?.cancel()
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel()
+    }
 }
 
 extension EditorModel {
+    func reclaimPreviewCaches() {
+        exactPreviewCache.useScope(nil)
+        completedEditPreview = nil
+        InspectionSamplerCache.shared.clear()
+        InspectionOverlayRenderer.shared.clear()
+        clearSharpenMaskPreviewCache()
+        queue.async { [weak self] in
+            if let self {
+                self.originalCache = nil
+                self.geometryReferenceCache = nil
+                self.engine = nil
+                self.managedEngineID = nil
+            }
+            HDRSourceCache.shared.clear()
+        }
+    }
+
+    /// 仅在 `queue` 上调用：获取当前渲染引擎；由编辑器自行创建的默认引擎会在模型目录变化或原片同路径替换时重建，
+    /// 外部或测试显式注入的自定义配置引擎则保留原配置（同路径替换时仅重置其底层会话）。
+    func ensureEngine(forceRecreate: Bool = false) throws -> RenderEngine {
+        if let existing = engine {
+            if managedEngineID != ObjectIdentifier(existing) {
+                if forceRecreate {
+                    try existing.recreateSession()
+                }
+                return existing
+            }
+            if !forceRecreate && existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+                return existing
+            }
+        }
+        let created = try RenderEngine()
+        engine = created
+        managedEngineID = ObjectIdentifier(created)
+        return created
+    }
+
+    func invalidateManagedEngine() {
+        if let existing = engine, managedEngineID == ObjectIdentifier(existing) {
+            engine = nil
+            managedEngineID = nil
+        }
+    }
+
+    func clearSharpenMaskPreviewCache() {
+        sharpenMaskRequestEpoch &+= 1
+        sharpenMaskPreviewActive = false
+        sharpenMaskOverlay = nil
+        cachedMaskSourceFrameID = nil
+        cachedMaskSourceSize = (0, 0)
+        cachedMaskSourceData = nil
+    }
+
+    func setSharpenMaskPreview(_ active: Bool) {
+        guard active != sharpenMaskPreviewActive else {
+            if active { refreshSharpenMaskPreviewIfNeeded() }
+            return
+        }
+        sharpenMaskPreviewActive = active
+        if active {
+            refreshSharpenMaskPreviewIfNeeded()
+        } else {
+            sharpenMaskRequestEpoch &+= 1
+            sharpenMaskOverlay = nil
+        }
+    }
+
+    func refreshSharpenMaskPreviewIfNeeded() {
+        guard sharpenMaskPreviewActive, let frame = result, !settings.isHDREditing, geometryDraft == nil else {
+            sharpenMaskOverlay = nil
+            return
+        }
+        let source = sourceRevision
+        let radius = settings.sharpenV2Settings.radius
+        let masking = settings.sharpenV2Settings.masking
+        let cgImage = frame.image
+        let frameID = ObjectIdentifier(cgImage)
+        sharpenMaskRequestEpoch &+= 1
+        let epoch = sharpenMaskRequestEpoch
+        let cached = (cachedMaskSourceFrameID == frameID) ? cachedMaskSourceData : nil
+        let cachedSize = cachedMaskSourceSize
+        sharpenMaskQueue.async { [weak self] in
+            let prepared: (width: Int, height: Int, data: Data)? = if let cached, cachedSize.width > 0, cachedSize.height > 0 {
+                (cachedSize.width, cachedSize.height, cached)
+            } else {
+                RenderEngine.extractRGBA8Preview(from: cgImage)
+            }
+            guard let prepared,
+                  let maskImage = RenderEngine.renderSharpenMaskPreview(fromRGBA8: prepared.data,
+                      width: prepared.width, height: prepared.height, radius: radius, masking: masking) else {
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self, self.sourceRevision == source, self.sharpenMaskRequestEpoch == epoch,
+                      self.sharpenMaskPreviewActive else { return }
+                self.cachedMaskSourceFrameID = frameID
+                self.cachedMaskSourceSize = (prepared.width, prepared.height)
+                self.cachedMaskSourceData = prepared.data
+                self.sharpenMaskOverlay = maskImage
+            }
+        }
+    }
+}
+
+extension EditorModel {
+    func downloadAIModel() {
+        aiModelManager.startDownload()
+    }
+
+    func cancelAIModelDownload() {
+        aiModelManager.cancelDownload()
+    }
+
+    var canRemoveDownloadedAIModel: Bool {
+        !aiState.isRunning
+            && !aiModelAccessTracker.hasActiveReaders
+            && !busy
+            && !exporting
+            && !importing
+            && !autoExposing
+            && !matchingProcessing
+            && !wbProbeSampling
+            && !hslTargetInteraction.isWaiting
+            && !curveTargetInteraction.isWaiting
+            && !collectionExportPreparing
+            && !previewThumbnailAIRunning
+            && batch?.running != true
+            && batch?.previewing != true
+            && batch?.validating != true
+    }
+
+    func removeDownloadedAIModel() {
+        guard canRemoveDownloadedAIModel else { return }
+        aiModelManager.removeDownloadedModel()
+    }
+
+    private static func installedAIModelDirectory(for state: AIModelPackageState) -> URL? {
+        if case .installed(let source, _, _) = state { return source.url }
+        return nil
+    }
+
+    private func handleAIModelAvailabilityChanged(installed: Bool) {
+        queue.async { [weak self] in
+            self?.invalidateManagedEngine()
+        }
+        // 通知缩略图协调器重刷可见瓦片，确保下载/替换/移除模型后侧栏与网格即时更新。
+        NotificationCenter.default.post(name: RenderEngine.aiModelAvailabilityDidChangeNotification, object: nil)
+        if installed {
+            if settings.activeAIDenoise && file != nil && (aiRequiresExplicitRetry || aiState != .ready) && !aiState.isRunning {
+                requestAIDenoise()
+            }
+            batch?.revalidateAfterAIModelInstall()
+        } else {
+            let hadActiveAI = settings.activeAIDenoise || aiManuallyRequested || aiState != .idle || aiIdentity != nil
+            resetAITask()
+            if hadActiveAI && settings.activeAIDenoise {
+                // 保留已保存的 AI 开关，但移除模型后失效旧的就绪状态与导出可用态，防止假就绪和重装后漏校验。
+                previewOutdated = true
+                scheduler.invalidatePending()
+                refreshBusy()
+            }
+        }
+    }
+
     func handleAIFailure(_ failure: Error) {
         guard settings.activeAIDenoise else { return }
         if case RenderError.aiNotReady = failure {
@@ -549,7 +819,9 @@ extension EditorModel {
             let start = DispatchWorkItem { [weak self] in
                 guard let self, self.aiGeneration == generation else { return }
                 self.aiDebounce = nil
+                let readerLease = self.aiModelAccessTracker.beginReader()
                 Self.aiQueue.async { [weak self] in
+                    defer { readerLease.end() }
                     let outcome = Result {
                         guard !progress.isCancelled else { throw RenderError.aiCancelled }
                         try operation(file, snapshot, progress)

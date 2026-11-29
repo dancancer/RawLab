@@ -11,14 +11,18 @@ and code signatures. LibRaw also includes the source patches described below.
 | x3fuse-core / x3f-tools | 00f9ef206a2d629bca35ceead4b3951833b85d3d | https://github.com/sagwaco/x3fuse-core | X3F-Dependencies.txt (Apache-2.0 and upstream BSD notices) |
 | Rust standard library and locked crates | Actual build toolchain / Cargo.lock | https://github.com/rust-lang/rust | x3f-rust-licenses/ and X3F-Dependencies.txt |
 | Sparkle | 2.10.0 | https://github.com/sparkle-project/Sparkle/tree/2.10.0 | Sparkle-LICENSE.txt (MIT) |
-| Restormer real denoising | Upstream pretrained checkpoint | https://github.com/swz30/Restormer | DualDn/Restormer-LICENSE.txt (Academic Public License, noncommercial) |
+| Restormer real denoising | Upstream pretrained checkpoint (external on-demand download; not distributed in release packages) | https://github.com/swz30/Restormer | Restormer-LICENSE.txt shipped inside the downloaded model package (Academic Public License, noncommercial); bundled under DualDn/ only in opt-in non-release builds |
 | JSON for Modern C++ | Vendored header | https://github.com/nlohmann/json | nlohmann-JSON-MIT.txt |
-| DualDn Big | 7ec5f6a21c04321beb0d3297d6e9ac5f50635555 | https://github.com/OpenImagingLab/DualDn | DualDn/LICENSE (CC BY-NC 4.0, OpenImagingLab 2024) |
-| ONNX Runtime | 1.23.2 | https://github.com/microsoft/onnxruntime/tree/v1.23.2 | DualDn/ONNX-Runtime-LICENSE, DualDn/ONNX-Runtime-ThirdPartyNotices.txt |
+| DualDn Big | 7ec5f6a21c04321beb0d3297d6e9ac5f50635555 (external on-demand download; not distributed in release packages) | https://github.com/OpenImagingLab/DualDn | DualDn-LICENSE.txt shipped inside the downloaded model package (CC BY-NC 4.0, OpenImagingLab 2024); bundled under DualDn/ only in opt-in non-release builds |
+| ONNX Runtime | 1.23.2 | https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.23.2 | DualDn/ONNX-Runtime-LICENSE, DualDn/ONNX-Runtime-ThirdPartyNotices.txt |
 | LibRaw | 0.22.2 | https://github.com/LibRaw/LibRaw/tree/0.22.2 | LibRaw-LICENSE.CDDL, LibRaw-LICENSE.LGPL, LibRaw-COPYRIGHT |
 | Nikon HE decoder | Local C++ adaptation of dnglab 0f044c2c and LibRaw PR 826 | https://github.com/dnglab/dnglab/pull/835 | nikon-he/README.md, nikon-he/LICENSE.LGPL-2.1 |
 | LLVM OpenMP runtime | 21.1.8 | https://github.com/llvm/llvm-project/tree/llvmorg-21.1.8/openmp | libomp-LICENSE.TXT |
 | libjpeg-turbo | 3.1.3 | https://github.com/libjpeg-turbo/libjpeg-turbo/tree/3.1.3 | libjpeg-turbo-LICENSE.md, libjpeg-turbo-README.ijg |
+| libultrahdr (gain-map HDR JPEG, statically linked) | 2.0.2 | https://github.com/google/libultrahdr/tree/v2.0.2 | libultrahdr/LICENSE, libultrahdr/LICENSE-APACHE, libultrahdr/LICENSE-MIT (Apache-2.0 OR MIT); libultrahdr/adobe-hdr-gain-map-NOTICE |
+| image_io (bundled in libultrahdr, statically linked) | Copy in libultrahdr 2.0.2 `third_party/image_io` | https://github.com/google/libultrahdr/tree/v2.0.2/third_party/image_io | libultrahdr/image_io-LICENSE (Apache-2.0) |
+| modp_b64 (bundled in image_io, statically linked) | MODP_B64 1.3, copy in libultrahdr 2.0.2 | http://modp.com/release/base64 | libultrahdr/modp_b64-LICENSE (BSD 3-Clause, Nick Galbreath) |
+| libspng (16-bit PNG export, statically linked) | 0.7.4 | https://github.com/randy408/libspng/tree/v0.7.4 | libspng-LICENSE.txt, libspng/LICENSE (BSD-2-Clause AND libpng-2.0) |
 | Little CMS | 2.17 | https://github.com/mm2/Little-CMS/tree/lcms2.17 | Little-CMS-LICENSE |
 | Adobe DNG SDK | 1.7.1 Build 2724 | https://www.adobe.com/go/dng_sdk | dng-sdk/Adobe-DNG-SDK-LICENSE.txt |
 | JPEG XL, Brotli, Highway, skcms | Sources bundled with the pinned DNG SDK | https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip | dng-sdk/ directory |
@@ -29,7 +33,7 @@ and code signatures. LibRaw also includes the source patches described below.
 | GLib | 2.84.4 | https://github.com/GNOME/glib/tree/2.84.4 | Lensfun/GLib-COPYING |
 | proxy-libintl | 33934de09af6a6627eb44e310a8079df009abdbb | https://github.com/frida/proxy-libintl/tree/33934de09af6a6627eb44e310a8079df009abdbb | Lensfun/proxy-libintl-COPYING |
 | PCRE2 | 10.44 | https://github.com/PCRE2Project/pcre2/tree/pcre2-10.44 | Lensfun/PCRE2-LICENCE |
-| zlib | 1.3.1 | https://zlib.net/fossils/zlib-1.3.1.tar.gz | Lensfun/zlib-LICENSE |
+| zlib | 1.3.1 | https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz | Lensfun/zlib-LICENSE |
 | Alibaba Cloud RUM PC SDK (`libalibabacloud_rum.dylib`) | 0.4.4 | https://help.aliyun.com/zh/cms/cloudmonitor-2-0/access-pc-platform-application, archive `AlibabaCloud_RUM_macOS_0.4.4.zip` SHA-256 `b837d135b16eb1ec087cfba8796be2425765cb39e16b161d663364135e59085e` | Vendor binary shipped without license text; redistribution terms pending vendor confirmation. RawLab links it under RawLab-Aliyun-RUM-Exception.txt |
 | libcurl (bundled inside the RUM PC SDK) | 7.68.0-DEV | https://curl.se/ | libcurl-COPYING.txt |
 
@@ -56,17 +60,26 @@ This product includes DNG technology under license by Adobe.
 The optional display-chroma filter uses OpenCV core, imgproc and ximgproc,
 with their transitive modules. Pinned source archives and build options are in
 `RawLabMac/build-chroma-dependency.sh`. OpenCV's Apache 2.0 notices, the guided
-filter's BSD notice and the installed third-party notices are included in
-`OpenCV/`. No darktable denoising implementation or executable is bundled.
+filter's BSD notice and the notices of the third-party code compiled into these
+modules (SoftFloat, the MSCR chi table, zlib and, on Apple silicon, NVIDIA's Carotene
+HAL) are included in `OpenCV/`. No darktable denoising implementation or executable
+is bundled.
+
+This product includes Gain Map technology under license by Adobe.
 
 This software is based in part on the work of the Independent JPEG Group.
 
-The optional DualDn package retains the original trained weights. Local changes
-split the model into fixed-size RAW, ISP and RGB ONNX graphs and add tiled execution
-and a scene-linear bridge in RawLab. The model manifest records source and weight
-checksums. DualDn and its converted model retain their upstream license; they are
-not relicensed under RawLab's license. Apple Silicon release builds bundle these
-components; development and Intel release builds do not.
+The optional DualDn and Restormer model packages retain the original trained
+weights. Local changes split DualDn into fixed-size RAW, ISP and RGB ONNX/Core ML
+graphs and add tiled execution and a scene-linear bridge in RawLab. The model
+manifest records source and weight checksums. DualDn and Restormer retain their
+upstream noncommercial licenses; they are not relicensed under RawLab's license.
+Apple Silicon release builds ship ONNX Runtime 1.23.2 (with its notices under
+`DualDn/`) and `ai-model-catalog.json`, and do not distribute the DualDn or
+Restormer model weights; users trigger an explicit in-app download on demand,
+and the downloaded package includes its upstream license texts. Intel release
+builds include neither the AI runtime nor models. Non-release development and CI
+builds may opt in to bundling a local model package.
 
 This product includes DNG technology under license by Adobe.
 JPEG XL DNG decoding uses the DNG SDK only for the JPEG XL decoder path.
@@ -108,9 +121,7 @@ Changes are extraction into LibRaw table syntax; black/white levels remain
 metadata-driven. No RawSpeed decoder code is included.
 
 RawLab's white-balance implementation incorporates the Adobe DNG SDK's
-temperature conversion model; see Adobe-DNG-SDK-LICENSE.txt. The embedded stb
-image decoder/writer use their MIT option; see stb-MIT-LICENSE.txt. Their original
-dual-license notices remain in the source headers under lutools/src/core.
+temperature conversion model; see Adobe-DNG-SDK-LICENSE.txt.
 
 Fujifilm LUT data and film simulation names are attributed to their respective
 rights holders; no ownership of these assets or official affiliation is claimed.

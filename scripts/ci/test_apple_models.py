@@ -4,7 +4,9 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -20,6 +22,14 @@ AX_GATE_SKIP_PAIR = "\n".join((
 ))
 
 
+def fake_tool_script(name):
+    """SDK/pre-check stand-ins; python3 still runs the real scheduler the runner delegates to."""
+    if name == "python3":
+        return (f'#!/bin/sh\ncase "$1" in *apple_models_scheduler.py) exec "{sys.executable}" "$@" ;; esac\n'
+                'echo /unused/sdk\n')
+    return "#!/bin/sh\necho /unused/sdk\n"
+
+
 class AppleModelRunnerTests(unittest.TestCase):
     def test_cache_is_shared_within_a_run_and_removed_after_success_or_failure(self):
         with tempfile.TemporaryDirectory(prefix="rawlab model cache ") as directory:
@@ -27,11 +37,12 @@ class AppleModelRunnerTests(unittest.TestCase):
             runner = root / "scripts/ci/apple-models.sh"
             runner.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "scripts/ci/apple-models.sh", runner)
+            shutil.copy2(ROOT / "scripts/ci/apple_models_scheduler.py", runner.parent)
             tools = root / "bin"
             tools.mkdir()
             for name in ("xcode-select", "xcrun", "python3"):
                 tool = tools / name
-                tool.write_text("#!/bin/sh\necho /unused/sdk\n")
+                tool.write_text(fake_tool_script(name))
                 tool.chmod(0o755)
             swift_tool = tools / "swift"
             swift_tool.write_text("#!/bin/sh\necho 'PASS: simulated swift test'\n")
@@ -100,11 +111,12 @@ exit "$PROBE_EXIT"
         runner = root / "scripts/ci/apple-models.sh"
         runner.parent.mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/ci/apple-models.sh", runner)
+        shutil.copy2(ROOT / "scripts/ci/apple_models_scheduler.py", runner.parent)
         tools = root / "bin"
         tools.mkdir()
         for name in ("xcode-select", "xcrun", "python3"):
             tool = tools / name
-            tool.write_text("#!/bin/sh\necho /unused/sdk\n")
+            tool.write_text(fake_tool_script(name))
             tool.chmod(0o755)
         swift_tool = tools / "swift"
         swift_tool.write_text("#!/bin/bash\nset -eu\nif [[ -n \"${INJECT_FOR:-}\" ]]; then printf 'PASS: simulated swift test\\n'; else printf '%s\\n' \"${INJECT_OUT:-PASS: simulated swift test}\"; fi\n")
@@ -208,6 +220,14 @@ exit 0
         script = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
         self.assertIn("RawLabMac/tests/thumbnail-cache.sh", script)
 
+    def test_apple_models_includes_usage_termination_suite(self):
+        script = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
+        self.assertIn("RawLabMac/tests/usage-termination.sh", script)
+
+    def test_apple_models_includes_text_fit_suite(self):
+        script = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
+        self.assertIn("RawLabMac/tests/text-fit.sh", script)
+
     def _parallel_probe_root(self):
         directory = tempfile.TemporaryDirectory(prefix="rawlab parallel models ")
         self.addCleanup(directory.cleanup)
@@ -215,11 +235,12 @@ exit 0
         runner = root / "scripts/ci/apple-models.sh"
         runner.parent.mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/ci/apple-models.sh", runner)
+        shutil.copy2(ROOT / "scripts/ci/apple_models_scheduler.py", runner.parent)
         tools = root / "bin"
         tools.mkdir()
         for name in ("xcode-select", "xcrun", "python3"):
             tool = tools / name
-            tool.write_text("#!/bin/sh\necho /unused/sdk\n")
+            tool.write_text(fake_tool_script(name))
             tool.chmod(0o755)
         swift_tool = tools / "swift"
         swift_tool.write_text("#!/bin/sh\necho 'PASS: simulated swift test'\n")
@@ -239,6 +260,12 @@ if [[ -n "${SKIP_SUITES:-}" ]] && [[ ",${SKIP_SUITES}," == *",${suite},"* ]]; th
     printf '%s\n' "${SKIP_PAYLOAD:-SKIP: simulated concurrent skip}"
     exit 0
 fi
+for entry in ${FAIL_SUITES:-}; do
+    if [[ "${entry%%=*}" == "$suite" ]]; then
+        printf 'FAIL: %s simulated failure\n' "$suite"
+        exit "${entry##*=}"
+    fi
+done
 printf 'PASS: %s line 1\n' "$suite"
 sleep 0.02
 printf 'PASS: %s line 2\n' "$suite"
@@ -269,7 +296,7 @@ printf 'PASS: %s line 2\n' "$suite"
                 result = subprocess.run(["/bin/bash", str(runner), "ios"], env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 lines = records.read_text().splitlines()
-                self.assertEqual(len(lines), 30)
+                self.assertEqual(len(lines), 23)
                 tmpdirs = [line.split("|")[1] for line in lines]
                 rawlab_tmps = [line.split("|")[2] for line in lines]
                 self.assertEqual(len(set(tmpdirs)), len(lines), "Each suite must get an isolated TMPDIR")
@@ -313,11 +340,65 @@ printf 'PASS: %s line 2\n' "$suite"
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("error: Shared/tests/hdr-source-probe.sh logged SKIP (forbidden by CI invariant 7)", result.stderr)
 
+    def _run_parallel_probe(self, root, runner, tools, platform, tag, **extra):
+        active = root / f"active-{tag}"
+        active.mkdir()
+        env = {
+            **os.environ,
+            "PATH": f"{tools}:{os.environ['PATH']}",
+            "TMPDIR": str(root),
+            "PROBE_RECORDS": str(root / f"records-{tag}"),
+            "PROBE_COUNTS": str(root / f"counts-{tag}"),
+            "PROBE_ACTIVE": str(active),
+            **extra,
+        }
+        return subprocess.run(["/bin/bash", str(runner), platform], env=env, capture_output=True, text=True)
+
+    def test_parallel_failures_name_every_failed_suite_and_exit_code_on_stderr(self):
+        # The first four macOS suites start together, so both failures land before any reap;
+        # stderr must name each failed suite with its own exit code, not just the replayed logs.
+        root, runner, tools = self._parallel_probe_root()
+        result = self._run_parallel_probe(
+            root, runner, tools, "macos", "concurrent",
+            FAIL_SUITES="Shared/tests/hdr-native-request.sh=23 Shared/tests/hdr-source-probe.sh=5")
+        self.assertIn(result.returncode, (23, 5), result.stdout + result.stderr)
+        self.assertIn("error: Shared/tests/hdr-native-request.sh failed with exit code 23", result.stderr)
+        self.assertIn("error: Shared/tests/hdr-source-probe.sh failed with exit code 5", result.stderr)
+        self.assertIn("error: apple models (macos): 2 failure(s)", result.stderr)
+        self.assertIn("error:   Shared/tests/hdr-native-request.sh (exit 23)", result.stderr)
+        self.assertIn("error:   Shared/tests/hdr-source-probe.sh (exit 5)", result.stderr)
+        self.assertNotIn("FAIL: ", result.stderr, "suite output stays in the replayed stdout log")
+        self.assertIn("error:   ", result.stderr)
+
+    def test_serial_failure_and_logged_skip_are_summarized_with_exit_codes(self):
+        root, runner, tools = self._parallel_probe_root()
+        with self.subTest(case="jobs=1 failure"):
+            result = self._run_parallel_probe(
+                root, runner, tools, "ios", "serial", RAWLAB_APPLE_MODELS_JOBS="1",
+                FAIL_SUITES="Shared/tests/color-grading-interaction.sh=42")
+            self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+            self.assertIn("error: Shared/tests/color-grading-interaction.sh failed with exit code 42", result.stderr)
+            self.assertIn("error: apple models (ios): 1 failure(s)", result.stderr)
+            self.assertIn("error:   Shared/tests/color-grading-interaction.sh (exit 42)", result.stderr)
+            self.assertRegex(result.stderr, r"error:   \d+ queued suite\(s\) were not started after the first failure")
+            self.assertNotIn("[model] RawLab/tests/hdr-canvas.sh", result.stdout,
+                             "later suites must not start after a serial failure")
+        with self.subTest(case="logged skip"):
+            result = self._run_parallel_probe(
+                root, runner, tools, "ios", "skip", RAWLAB_APPLE_MODELS_JOBS="1",
+                SKIP_SUITES="Shared/tests/color-grading-interaction.sh")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("error:   Shared/tests/color-grading-interaction.sh (logged SKIP)", result.stderr)
+        with self.subTest(case="all green"):
+            result = self._run_parallel_probe(root, runner, tools, "ios", "green")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("failed", result.stderr)
+
     def test_parallel_ax_honest_skip_allows_only_allowlisted_suite_while_concurrent_skip_elsewhere_fails(self):
         root, runner, tools = self._parallel_probe_root()
         for idx, (skip_suites, expected_rc) in enumerate((
             ("RawLab/tests/ios-reset-entry-ui.sh", 0),
-            ("RawLab/tests/ios-reset-entry-ui.sh,RawLab/tests/hdr-model.sh", 1),
+            ("RawLab/tests/ios-reset-entry-ui.sh,Shared/tests/color-grading-interaction.sh", 1),
         )):
             with self.subTest(skip_suites=skip_suites):
                 active = root / f"active-{idx}"
@@ -341,7 +422,72 @@ printf 'PASS: %s line 2\n' "$suite"
                 if expected_rc == 0:
                     self.assertIn("::warning::SKIP: accessibility is not trusted here", result.stdout)
                 else:
-                    self.assertIn("error: RawLab/tests/hdr-model.sh logged SKIP (forbidden by CI invariant 7)", result.stderr)
+                    self.assertIn("error: Shared/tests/color-grading-interaction.sh logged SKIP (forbidden by CI invariant 7)", result.stderr)
+
+    def test_high_concurrency_replay_survives_signals_and_nonblocking_stdout_on_a_full_pipe(self):
+        # The runner's stdout is a pipe drained slowly (like `| tee` in CI), so replay keeps it
+        # full and every write blocks while suites exit at random times and deliver SIGCHLD. macOS
+        # /bin/bash 3.2 builtins failed there with "write error: Interrupted system call".
+        root, runner, tools = self._parallel_probe_root()
+        child = tools / "bash"
+        child.write_text('''#!/bin/bash
+set -eu
+suite="$1"
+sleep "$(( RANDOM % 3 )).$(( RANDOM % 10 ))"
+for i in $(seq 1 200); do printf 'PASS: %s line %04d %s\\n' "$suite" "$i" "$(printf '%060d' 0)"; done
+''')
+        child.chmod(0o755)
+        for attempt, nonblocking in ((0, False), (1, False), (2, True)):
+            with self.subTest(attempt=attempt, nonblocking_stdout=nonblocking):
+                read_fd, write_fd = os.pipe()
+                if nonblocking:
+                    # A pipe shared with other writers can be left O_NONBLOCK; writes into the
+                    # full pipe then fail immediately instead of waiting for the reader.
+                    os.set_blocking(write_fd, False)
+                process = subprocess.Popen(["/bin/bash", str(runner), "ios"], stdout=write_fd, stderr=subprocess.PIPE,
+                    env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(root),
+                         "RAWLAB_APPLE_MODELS_JOBS": "8"}, start_new_session=True)
+                os.close(write_fd)
+                errors = []
+                reader = threading.Thread(target=lambda: errors.append(process.stderr.read()))
+                reader.start()
+                # Real suite exits rarely hit the blocked write; flood the runner's process group
+                # with SIGCHLD (ignored by default, so harmless to correct code) to make it certain.
+                done = threading.Event()
+                def flood():
+                    while not done.wait(0.001):
+                        try:
+                            os.killpg(process.pid, signal.SIGCHLD)
+                        except OSError:  # gone, or EPERM from macOS once the group starts exiting
+                            return
+                flooder = threading.Thread(target=flood)
+                flooder.start()
+                chunks = []
+                while True:
+                    chunk = os.read(read_fd, 512)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    time.sleep(0.005)
+                os.close(read_fd)
+                process.wait(timeout=300)
+                done.set()
+                flooder.join(timeout=10)
+                reader.join(timeout=60)
+                process.stderr.close()
+                stdout = b"".join(chunks).decode()
+                stderr = errors[0].decode() if errors else ""
+                self.assertNotIn("write error", stdout + stderr)
+                self.assertEqual(process.returncode, 0, stderr[-2000:])
+                lines = stdout.splitlines()
+                headers = [i for i, line in enumerate(lines) if line.startswith("[model] ")]
+                self.assertEqual(len(headers), 23)
+                for index in headers:
+                    suite = lines[index].split(" ", 1)[1]
+                    body = lines[index + 1:index + 201]
+                    self.assertEqual(len(body), 200)
+                    self.assertTrue(all(line.startswith(f"PASS: {suite} line ") for line in body),
+                                    f"replayed log of {suite} is interleaved or truncated")
 
     def test_swiftpm_waiter_sigterm_does_not_steal_active_lock_or_build_concurrently(self):
         helper = ROOT / "scripts/ci/swiftpm-rawlabkit.sh"
@@ -444,11 +590,12 @@ printf 'END:%s\\n' "$CALLER_ID" >> "$SWIFT_LOG"
             runner = root / "scripts/ci/apple-models.sh"
             runner.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "scripts/ci/apple-models.sh", runner)
+            shutil.copy2(ROOT / "scripts/ci/apple_models_scheduler.py", runner.parent)
             tools = root / "bin"
             tools.mkdir()
             for name in ("xcode-select", "xcrun", "python3"):
                 tool = tools / name
-                tool.write_text("#!/bin/sh\necho /unused/sdk\n")
+                tool.write_text(fake_tool_script(name))
                 tool.chmod(0o755)
             swift_tool = tools / "swift"
             swift_tool.write_text("#!/bin/sh\necho 'PASS: simulated swift test'\n")
@@ -554,6 +701,106 @@ printf 'PASS: %s\\n' "$suite"
         self.assertTrue((root / ".cache/rel-swiftpm/deps").is_dir())
         self.assertTrue((root / ".cache/rel-swiftpm/tests").is_dir())
         self.assertIn(f"--scratch-path {root / '.cache/rel-swiftpm/tests'}", swift_log.read_text())
+
+    def test_macos_release_swift_test_uses_isolated_scratch_and_rejects_skip_or_empty_runs(self):
+        root, runner, tools = self._parallel_probe_root()
+        swift_log = root / "swift_release_calls.log"
+        tools_swift = tools / "swift"
+        tools_swift.write_text('''#!/bin/bash
+printf '%s\\n' "$*" >> "$SWIFT_LOG"
+if [[ "$*" == *"-c release"* ]]; then
+    if [[ "${RELEASE_EMPTY_OUT:-0}" == "1" ]]; then
+        exit 0
+    fi
+    printf '%s\\n' "${RELEASE_OUT:-Executed 141 tests, with 0 failures (0 unexpected) in 6.500 (6.500) seconds}"
+else
+    printf 'Executed 141 tests, with 0 failures (0 unexpected) in 20.000 (20.000) seconds\\n'
+fi
+''')
+        tools_swift.chmod(0o755)
+        child = tools / "bash"
+        child.write_text('#!/bin/bash\nprintf "PASS: %s\\n" "$1"\n')
+        child.chmod(0o755)
+
+        def run_case(platform, tag, **extra):
+            swift_log.unlink(missing_ok=True)
+            return self._run_parallel_probe(
+                root, runner, tools, platform, tag,
+                RAWLAB_CI_SWIFTPM_CACHE=f".cache/rel-{tag}",
+                SWIFT_LOG=str(swift_log),
+                **extra,
+            )
+
+        mac_ok = run_case("macos", "release-ok")
+        self.assertEqual(mac_ok.returncode, 0, mac_ok.stdout + mac_ok.stderr)
+        calls = swift_log.read_text().splitlines()
+        self.assertEqual(len(calls), 2, f"macOS route must invoke Debug and Release swift test: {calls}")
+        self.assertIn(f"--scratch-path {root / '.cache/rel-release-ok/tests'}", calls[0])
+        self.assertNotIn("-c release", calls[0])
+        self.assertIn("-c release", calls[1])
+        self.assertIn("-Xswiftc -enable-testing", calls[1])
+        self.assertIn(f"--scratch-path {root / '.cache/rel-release-ok/tests-release'}", calls[1])
+        self.assertTrue((root / ".cache/rel-release-ok/tests-release").is_dir())
+
+        ios_ok = run_case("ios", "ios-no-release")
+        self.assertEqual(ios_ok.returncode, 0, ios_ok.stdout + ios_ok.stderr)
+        ios_calls = swift_log.read_text().splitlines()
+        self.assertEqual(len(ios_calls), 1, f"iOS route must keep only Debug swift test: {ios_calls}")
+        self.assertNotIn("-c release", ios_calls[0])
+        self.assertFalse((root / ".cache/rel-ios-no-release/tests-release").exists())
+
+        skip_res = run_case("macos", "release-skip", RELEASE_OUT="SKIP: simulated release skip")
+        self.assertEqual(skip_res.returncode, 1, skip_res.stdout + skip_res.stderr)
+        self.assertIn("swift test (release) logged SKIP (forbidden by CI invariant 7)", skip_res.stderr)
+
+        empty_cases = (
+            ("zero-xctest", {"RELEASE_OUT": "Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds"}),
+            ("no-matching", {"RELEASE_OUT": "warning: No matching test cases were run"}),
+            ("zero-swift-testing", {"RELEASE_OUT": "Test run with 0 tests in 0 suites passed after 0.001 seconds."}),
+            ("empty-stdout", {"RELEASE_EMPTY_OUT": "1"}),
+        )
+        for name, extra in empty_cases:
+            with self.subTest(empty_case=name):
+                res = run_case("macos", f"empty-{name}", **extra)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn("swift test (release) executed 0 tests", res.stderr)
+
+    def test_swift_test_rejects_xctest_and_swift_testing_skips(self):
+        root, runner, tools = self._parallel_probe_root()
+        (tools / "swift").write_text('''#!/bin/bash
+if [[ "$*" == *"-c release"* ]]; then printf '%s\\n' "${SWIFT_RELEASE_OUT:-$SWIFT_OUT}"; else printf '%s\\n' "$SWIFT_OUT"; fi
+''')
+        (tools / "swift").chmod(0o755)
+        child = tools / "bash"
+        child.write_text('#!/bin/bash\nprintf "PASS: %s\\n" "$1"\n')
+        child.chmod(0o755)
+        executed = "\t Executed 2 tests, with {} and 0 failures (0 unexpected) in 0.001 (0.002) seconds"
+        cases = (
+            ("xctskip", executed.format("1 test skipped"), 1),
+            ("xctskip-plural", executed.format("12 tests skipped"), 1),
+            ("swift-testing-disabled",
+             executed.replace("with {} and ", "with ") + '\n\u279c Test disabledCase() skipped: "off"', 1),
+            ("none-skipped", executed.format("0 tests skipped") + "\nTest Case '-[T testSkippedFieldsSurvive]' passed (0.000 seconds)."
+             "\ndiagnostic: with 1 test skipped in the fixture", 0),
+        )
+        for name, output, expected in cases:
+            for platform in ("macos", "ios"):
+                with self.subTest(case=name, platform=platform):
+                    res = self._run_parallel_probe(
+                        root, runner, tools, platform, f"skip-{name}-{platform}",
+                        RAWLAB_CI_SWIFTPM_CACHE=f".cache/skip-{name}-{platform}", SWIFT_OUT=output,
+                    )
+                    self.assertEqual(res.returncode, expected, res.stdout + res.stderr)
+                    if expected:
+                        self.assertIn("swift test reported skipped tests (forbidden by CI invariant 7)", res.stderr)
+        release_only = self._run_parallel_probe(
+            root, runner, tools, "macos", "skip-release-only",
+            RAWLAB_CI_SWIFTPM_CACHE=".cache/skip-release-only",
+            SWIFT_OUT=executed.replace("with {} and ", "with "),
+            SWIFT_RELEASE_OUT=executed.format("1 test skipped"),
+        )
+        self.assertEqual(release_only.returncode, 1, release_only.stdout + release_only.stderr)
+        self.assertIn("swift test (release) reported skipped tests", release_only.stderr)
 
 
 if __name__ == "__main__":

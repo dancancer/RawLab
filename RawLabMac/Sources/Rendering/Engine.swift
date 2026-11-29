@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNativeTypes
 import AppKit
 import ImageIO
 import Foundation
@@ -174,9 +175,33 @@ final class RenderEngine {
     private let aiModelDirectory: URL?
     private let aiCacheDirectory: URL
     private let aiBackend: sony2fuji_ai_backend
+    var currentAIModelDirectory: URL? { aiModelDirectory }
     static var aiAvailable: Bool { sony2fuji_ai_available() != 0 }
+    static var aiHardwareAvailableProvider: () -> Bool = { sony2fuji_ai_hardware_available() != 0 }
+    static var aiHardwareAvailable: Bool { aiHardwareAvailableProvider() }
     static var hdrCameraAIAvailable: Bool { sony2fuji_hdr_camera_ai_available() != 0 }
     static var bundledAIModel: URL? { Bundle.main.url(forResource: "DualDn", withExtension: nil, subdirectory: "AI") }
+    static let aiModelAvailabilityDidChangeNotification = Notification.Name("RawLabMac.RenderEngine.aiModelAvailabilityDidChange")
+    static var aiModelOverrideDirectory: URL? = nil
+    static var aiModelStore: AIModelPackageStore = .shared
+    static var aiModelDownloadSupported: Bool {
+        #if arch(arm64)
+        return aiAvailable && aiHardwareAvailable && aiModelStore.descriptor != nil
+        #else
+        return false
+        #endif
+    }
+    static var resolvedAIModelOverride: URL? {
+        if let explicit = aiModelOverrideDirectory { return explicit }
+        if let env = ProcessInfo.processInfo.environment["RAWLAB_AI_MODEL_OVERRIDE"], !env.isEmpty {
+            return URL(fileURLWithPath: env, isDirectory: true)
+        }
+        return nil
+    }
+    static var resolvedAIModelSource: AIModelDirectorySource? {
+        aiModelStore.resolveModelDirectory(override: resolvedAIModelOverride, bundled: bundledAIModel)
+    }
+    static var resolvedAIModelDirectory: URL? { resolvedAIModelSource?.url }
     private let gpuMode: sony2fuji_gpu_mode
     private let statisticsProvider: (inout sony2fuji_buffer) -> PreviewStatistics?
     static var x3fAvailable: Bool { sony2fuji_x3f_available() != 0 }
@@ -241,7 +266,7 @@ final class RenderEngine {
     }
     init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil,
          statisticsProvider: @escaping (inout sony2fuji_buffer) -> PreviewStatistics? = PreviewStatistics.analyze,
-         aiModelDirectory: URL? = RenderEngine.bundledAIModel, aiCacheDirectory: URL? = nil,
+         aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory, aiCacheDirectory: URL? = nil,
          aiBackend: sony2fuji_ai_backend = SONY2FUJI_AI_AUTO) throws {
         self.gpuMode = gpuMode
         self.statisticsProvider = statisticsProvider
@@ -251,6 +276,10 @@ final class RenderEngine {
         self.aiCacheDirectory = aiCacheDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("RawLab/DualDn", isDirectory: true)
         MacBatchExportEnvironment.defaultX3fMode = RenderEngine.x3fDefaultMode(for:)
+        try resetSession()
+    }
+
+    func recreateSession() throws {
         try resetSession()
     }
 
@@ -293,6 +322,12 @@ final class RenderEngine {
         case .invalidChromaDenoise: return L10n.text("无效或不可用的色度降噪模式")
         case .invalidRawNoiseReduction: return L10n.text("无效的 RAW 降噪档位")
         case .invalidWhiteBalance: return L10n.text("无效的白平衡参数")
+        case .invalidCameraCalibration: return L10n.text("无效的相机校准参数")
+        case .invalidPointColor, .invalidSelectiveColor, .invalidBwMixer:
+            return L10n.text("无效的色彩调整参数")
+        case .invalidSharpenV2: return L10n.text("无效的锐化参数")
+        case .invalidFilmOptics: return L10n.text("无效的光学效果参数")
+        case .invalidLensCorrection: return L10n.text("无效或不可用的镜头校正设置")
         }
     }
 
@@ -323,9 +358,12 @@ final class RenderEngine {
 
     static func validateAIInput(_ url: URL, settings: Adjustments) throws {
         if settings.isHDREditing {
-            guard hdrCameraAIAvailable, bundledAIModel != nil,
+            guard hdrCameraAIAvailable,
                   isHDRCameraAICandidate(info: try HDRSourceInfo.probeRAW(url), settings: settings) else {
                 throw RenderError.aiFailed(L10n.text("此照片或构建尚不能使用 AI 降噪。"))
+            }
+            guard resolvedAIModelDirectory != nil else {
+                throw RenderError.aiFailed(L10n.text(aiModelDownloadSupported ? "尚未下载 AI 降噪模型。" : "此构建未安装 AI 降噪模型。"))
             }
             return
         }
@@ -333,7 +371,13 @@ final class RenderEngine {
         guard !isNormalX3f(url, settings: settings) else {
             throw RenderError.failed(L10n.text("此 X3F 显影模式不支持 AI 降噪。"))
         }
-        guard aiAvailable, bundledAIModel != nil else { throw RenderError.aiFailed(L10n.text("此构建未安装 AI 降噪模型。")) }
+        guard aiAvailable else { throw RenderError.aiFailed(L10n.text("此构建未安装 AI 降噪模型。")) }
+        guard aiHardwareAvailable else {
+            throw RenderError.aiFailed(L10n.text("AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"))
+        }
+        guard resolvedAIModelDirectory != nil else {
+            throw RenderError.aiFailed(L10n.text(aiModelDownloadSupported ? "尚未下载 AI 降噪模型。" : "此构建未安装 AI 降噪模型。"))
+        }
     }
 
     static func isHDRCameraAICandidate(info: HDRSourceInfo?, settings: Adjustments) -> Bool {
@@ -342,8 +386,16 @@ final class RenderEngine {
     }
 
     private func configureAI(enabled: Bool) throws {
-        if enabled && (!Self.aiAvailable || aiModelDirectory == nil) {
-            throw RenderError.aiFailed(L10n.text("此构建未安装 AI 降噪模型。"))
+        if enabled {
+            if !Self.aiAvailable {
+                throw RenderError.aiFailed(L10n.text("此构建未安装 AI 降噪模型。"))
+            }
+            if !Self.aiHardwareAvailable {
+                throw RenderError.aiFailed(L10n.text("AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"))
+            }
+            if aiModelDirectory == nil {
+                throw RenderError.aiFailed(L10n.text(Self.aiModelDownloadSupported ? "尚未下载 AI 降噪模型。" : "此构建未安装 AI 降噪模型。"))
+            }
         }
         var config = sony2fuji_ai_denoise_config()
         config.version = SONY2FUJI_AI_DENOISE_CONFIG_VERSION
@@ -911,6 +963,59 @@ final class RenderEngine {
             selectedLens: nativeText(report.profile.model), focalLength: report.focal_length,
             appliedDistortion: report.applied_distortion != 0, appliedTCA: report.applied_tca != 0,
             cropScale: report.crop_scale, candidates: lensCandidates, appliedVignetting: extended.applied_vignetting != 0)
+    }
+
+    static func extractRGBA8Preview(from image: CGImage, maxEdge: Int = 1024) -> (width: Int, height: Int, data: Data)? {
+        let srcW = image.width, srcH = image.height
+        guard srcW > 0, srcH > 0 else { return nil }
+        let longest = max(srcW, srcH)
+        let scale = longest > maxEdge ? Double(maxEdge) / Double(longest) : 1.0
+        let dstW = max(1, Int((Double(srcW) * scale).rounded()))
+        let dstH = max(1, Int((Double(srcH) * scale).rounded()))
+        let stride = dstW * 4
+        var data = Data(count: stride * dstH)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let drawn = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(data: base, width: dstW, height: dstH, bitsPerComponent: 8,
+                                      bytesPerRow: stride, space: colorSpace, bitmapInfo: bitmapInfo.rawValue) else {
+                return false
+            }
+            ctx.interpolationQuality = .medium
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+            return true
+        }
+        return drawn ? (dstW, dstH, data) : nil
+    }
+
+    static func renderSharpenMaskPreview(fromRGBA8 data: Data, width: Int, height: Int,
+                                         radius: Double, masking: Double) -> CGImage? {
+        guard width > 0, height > 0, data.count >= width * height * 4 else { return nil }
+        var outBuffer = sony2fuji_buffer()
+        let status: sony2fuji_status = data.withUnsafeBytes { raw in
+            guard let ptr = raw.baseAddress else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            var src = sony2fuji_buffer()
+            src.data = UnsafeMutableRawPointer(mutating: ptr)
+            src.size_bytes = data.count
+            src.width = UInt32(width)
+            src.height = UInt32(height)
+            src.stride_bytes = UInt32(width * 4)
+            src.pixel_format = SONY2FUJI_PIXEL_RGBA8
+            return sony2fuji_render_sharpen_mask_preview(&src, Float(radius), Float(masking), &outBuffer)
+        }
+        defer { sony2fuji_release_buffer(&outBuffer) }
+        guard status == SONY2FUJI_STATUS_OK,
+              let outPtr = outBuffer.data,
+              outBuffer.width > 0, outBuffer.height > 0, outBuffer.size_bytes > 0 else { return nil }
+        let outData = Data(bytes: outPtr, count: outBuffer.size_bytes)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmap = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+        guard let provider = CGDataProvider(data: outData as CFData) else { return nil }
+        return CGImage(width: Int(outBuffer.width), height: Int(outBuffer.height),
+                       bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Int(outBuffer.stride_bytes),
+                       space: space, bitmapInfo: bitmap, provider: provider,
+                       decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 

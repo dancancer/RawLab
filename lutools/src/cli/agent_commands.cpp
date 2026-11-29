@@ -145,6 +145,7 @@ struct HDRCommandResult {
     sony2fuji_hdr_diagnostic_v1 diagnostic=hdrInitial<sony2fuji_hdr_diagnostic_v1>();
     float sourceHeadroom=0,editedHeadroom=0;
     OwnedFfiBuffer sdrRgba16{};
+    std::string error;
 };
 
 HDRCommandResult renderHDR(
@@ -162,12 +163,25 @@ HDRCommandResult renderHDR(
     if (result.status==SONY2FUJI_STATUS_OK && settings.inputType=="raw" && !lensDatabase.empty())
         result.status=sony2fuji_session_set_lens_database(session.get(),lensDatabase.c_str());
     if (result.status!=SONY2FUJI_STATUS_OK) return result;
-    const bool useV9 = recipe.schemaVersion >= 16;
-    const auto requestV9 = useV9 ? recipe.toHDRRenderRequestV9() : sony2fuji_hdr_request_v9{};
-    const auto requestV8 = useV9 ? requestV9.base : recipe.toHDRRenderRequest();
-    const sony2fuji_hdr_request_v1* requestPtr = useV9
-        ? &requestV9.base.base.base.base.base.base.base.base
-        : &requestV8.base.base.base.base.base.base.base;
+    // 编辑参数只经 canonical 配方 JSON 进入 HDR 核心，不再拼冻结的 sony2fuji_hdr_request_v* 嵌套结构。
+    // 输出路径与格式不参与 HDR 渲染参数；`--input --analyze` 的内存配方没有输出路径，且 schema 6
+    // 只能序列化 hdr_jpeg，这里只为通过序列化校验补占位。
+    EditRecipe stateSource = recipe;
+    if (stateSource.outputPath.empty()) stateSource.outputPath = "unused-analyze.png";
+    if (stateSource.schemaVersion < 14) stateSource.hdr->hdrOutput = true;
+    std::string editState;
+    try {
+        editState = serializeEditRecipe(stateSource);
+    } catch (const std::invalid_argument& error) {
+        // 已解析的配方原样回写不会失败；能失败的只有 CLI 改写的字段（如 --long-edge 超出 1..65535），
+        // 核心对同样的值返回参数错误，这里保持 invalid_argument 状态码，并给出具体字段。
+        result.status=SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        result.error=error.what();
+        return result;
+    }
+    auto execOptions = hdrInitial<sony2fuji_hdr_render_options_v1>();
+    execOptions.intent = SONY2FUJI_INTENT_FINAL;
+    execOptions.long_edge = recipe.outputLongEdge;
     if (settings.inputType=="proraw" && settings.hdrOutput && !preview && !analyze) {
         auto info=hdrInitial<sony2fuji_hdr_source_info_v1>();
         result.status=sony2fuji_hdr_probe_proraw(recipe.inputPath.c_str(),&info,&result.diagnostic);
@@ -178,29 +192,22 @@ HDRCommandResult renderHDR(
         // 全零 source_sha256：导出内部在 validate 单次读取时自采冻结摘要，CLI 不再前置扫盘（C-10）。
         auto streamed=hdrInitial<sony2fuji_hdr_stream_result_v1>();
         const auto temporary=std::filesystem::temp_directory_path().u8string();
-        result.status=sony2fuji_hdr_export_proraw(session.get(),recipe.inputPath.c_str(),
-            requestPtr,&config,1,temporary.c_str(),recipe.outputPath.c_str(),&streamed,&result.diagnostic);
+        result.status=sony2fuji_hdr_export_proraw_json(session.get(),recipe.inputPath.c_str(),
+            &execOptions,editState.c_str(),&config,1,temporary.c_str(),recipe.outputPath.c_str(),&streamed,&result.diagnostic);
         result.sourceHeadroom=streamed.source_headroom; result.editedHeadroom=streamed.edited_headroom;
         return result;
     }
     auto options=hdrInitial<sony2fuji_hdr_decode_options_v1>(); options.intent=SONY2FUJI_INTENT_FINAL;
     if (settings.inputType=="raw") {
-        sony2fuji_hdr_camera_development_v2 development{};
-        development.base=settings.cameraDevelopment;
-        development.base.lens_profile_id=settings.lensProfile.empty() ? nullptr : settings.lensProfile.c_str();
-        if (!settings.cameraProfilePath.empty()) {
-            development.base.version=2; development.base.struct_size=sizeof(development);
-            development.profile_path=settings.cameraProfilePath.c_str();
-            std::copy(settings.cameraProfileSHA256.begin(),settings.cameraProfileSHA256.end(),development.profile_sha256);
-        }
-        result.status=sony2fuji_hdr_decode_camera_raw_with_development(session.get(),recipe.inputPath.c_str(),
-            &options,&development.base,&source.value,&result.diagnostic);
+        // 相机显影（白平衡、镜头、相机配置）随配方 JSON 的 input.camera_development 传入。
+        result.status=sony2fuji_hdr_decode_camera_raw_json(session.get(),recipe.inputPath.c_str(),
+            &options,editState.c_str(),&source.value,&result.diagnostic);
     } else if (settings.inputType=="proraw") {
         const auto temporary=std::filesystem::temp_directory_path().u8string();
         result.status=sony2fuji_hdr_decode_proraw(session.get(),recipe.inputPath.c_str(),&options,temporary.c_str(),&source.value,&result.diagnostic);
     } else result.status=sony2fuji_hdr_decode(recipe.inputPath.c_str(),&options,&source.value,&result.diagnostic);
     if (result.status==SONY2FUJI_STATUS_OK)
-        result.status=sony2fuji_hdr_render(session.get(),&source.value,requestPtr,&edited.value,&result.diagnostic);
+        result.status=sony2fuji_hdr_render_json(session.get(),&source.value,&execOptions,editState.c_str(),&edited.value,&result.diagnostic);
     if (result.status!=SONY2FUJI_STATUS_OK) return result;
     result.sourceHeadroom=edited.value.source_headroom; result.editedHeadroom=edited.value.hdr.content_headroom;
     if (analyze) {
@@ -328,7 +335,9 @@ Json recipeToTransferPayload(const EditRecipe& recipe) {
     if (recipe.hdr) {
         const auto& h = *recipe.hdr;
         const uint32_t hv = h.processingVersion;
-        Json values = {
+        // Every field the recipe can describe; the core's per-version table (the one the store
+        // validates against) decides which of them this hdr_processing_version may carry.
+        Json candidates = {
             {"light.exposure", recipe.exposureEv},
             {"light.contrast", recipe.contrast},
             {"light.highlights", recipe.highlights},
@@ -346,77 +355,66 @@ Json recipeToTransferPayload(const EditRecipe& recipe) {
             {"geometry.straighten_degrees", recipe.geometry.straighten_degrees},
             {"geometry.perspective.horizontal", recipe.perspective.horizontal},
             {"geometry.perspective.vertical", recipe.perspective.vertical},
+            {"tone.black_point", static_cast<double>(recipe.toneControls.black_point) * 100.0},
+            {"tone.white_point", static_cast<double>(recipe.toneControls.white_point) * 100.0},
+            {"light.s_curve", recipe.sCurve},
+            {"light.curve", buildCurve()},
+            {"color.vibrance", static_cast<double>(recipe.toneControls.vibrance) * 100.0},
+            {"hdr.peak_limit_ev", h.peakLimitEV},
+            {"hdr.sdr_exposure_ev", h.sdrExposureEV},
+            {"hdr.sdr_contrast", static_cast<double>(h.sdrContrast) * 100.0},
+            {"hdr.sdr_saturation", static_cast<double>(h.sdrSaturation) * 100.0},
+            {"effects.vignette.amount", recipe.effects.vignette_amount},
+            {"effects.vignette.midpoint", recipe.effects.vignette_midpoint},
+            {"effects.vignette.roundness", recipe.effects.vignette_roundness},
+            {"effects.vignette.feather", recipe.effects.vignette_feather},
+            {"effects.vignette.highlights", recipe.effects.vignette_highlights},
+            {"effects.grain.amount", recipe.effects.grain_amount},
+            {"effects.grain.size", recipe.effects.grain_size},
+            {"effects.grain.roughness", recipe.effects.grain_roughness},
+            {"detail.sharpening", h.sharpening},
+            {"effects.clarity", static_cast<double>(h.clarity) * 100.0},
+            {"effects.dehaze", static_cast<double>(h.dehaze) * 100.0},
+            {"detail.denoise.post_rgb", h.denoise},
+            {"light.curve.apply_to_luminosity", recipe.curveApplyToLuminosity},
+            {"light.curve.parametric", buildParametric()},
+            {"color.grading.blending", recipe.colorGradingV2.blending},
+            {"color.grading.balance", recipe.colorGradingV2.balance},
         };
-        if (hv >= 2) {
-            values["tone.black_point"] = static_cast<double>(recipe.toneControls.black_point) * 100.0;
-            values["tone.white_point"] = static_cast<double>(recipe.toneControls.white_point) * 100.0;
-            values["light.s_curve"] = recipe.sCurve;
-            values["light.curve"] = buildCurve();
+        for (size_t i = 0; i < SONY2FUJI_HSL_CHANNELS; ++i) {
+            candidates[std::string("color.hsl.hue.") + kHslNames[i]] = recipe.hsl.hue[i];
+            candidates[std::string("color.hsl.saturation.") + kHslNames[i]] = recipe.hsl.saturation[i];
+            candidates[std::string("color.hsl.lightness.") + kHslNames[i]] = recipe.hsl.lightness[i];
         }
-        if (hv >= 3) {
-            values["color.vibrance"] = static_cast<double>(recipe.toneControls.vibrance) * 100.0;
-            for (size_t i = 0; i < SONY2FUJI_HSL_CHANNELS; ++i) {
-                values[std::string("color.hsl.hue.") + kHslNames[i]] = recipe.hsl.hue[i];
-                values[std::string("color.hsl.saturation.") + kHslNames[i]] = recipe.hsl.saturation[i];
-                values[std::string("color.hsl.lightness.") + kHslNames[i]] = recipe.hsl.lightness[i];
-            }
-            const bool v2Lum = hv >= 9;
-            values["color.grading.shadows"] = gradingWheelToTransferJson(
-                recipe.colorGrading.shadows_hue, recipe.colorGrading.shadows_saturation,
-                recipe.colorGradingV2.shadows_luminance, v2Lum);
-            values["color.grading.midtones"] = gradingWheelToTransferJson(
-                recipe.colorGrading.midtones_hue, recipe.colorGrading.midtones_saturation,
-                recipe.colorGradingV2.midtones_luminance, v2Lum);
-            values["color.grading.highlights"] = gradingWheelToTransferJson(
-                recipe.colorGrading.highlights_hue, recipe.colorGrading.highlights_saturation,
-                recipe.colorGradingV2.highlights_luminance, v2Lum);
+        // Zone luminance is a value rule, not a field rule: the store rejects it below v9.
+        const bool v2Lum = hv >= 9;
+        candidates["color.grading.shadows"] = gradingWheelToTransferJson(
+            recipe.colorGrading.shadows_hue, recipe.colorGrading.shadows_saturation,
+            recipe.colorGradingV2.shadows_luminance, v2Lum);
+        candidates["color.grading.midtones"] = gradingWheelToTransferJson(
+            recipe.colorGrading.midtones_hue, recipe.colorGrading.midtones_saturation,
+            recipe.colorGradingV2.midtones_luminance, v2Lum);
+        candidates["color.grading.highlights"] = gradingWheelToTransferJson(
+            recipe.colorGrading.highlights_hue, recipe.colorGrading.highlights_saturation,
+            recipe.colorGradingV2.highlights_luminance, v2Lum);
+        candidates["color.grading.global"] = gradingWheelToTransferJson(
+            recipe.colorGradingV2.global_hue, recipe.colorGradingV2.global_saturation,
+            recipe.colorGradingV2.global_luminance, true);
+        if (!recipe.lookPath.empty() && h.lookSHA256.size() == 64) {
+            const auto fname = std::filesystem::u8path(recipe.lookPath).filename().u8string();
+            candidates["hdr.look"] = {
+                {"sha256", h.lookSHA256},
+                {"name", fname},
+                {"strength", recipe.lookStrength},
+            };
+        } else {
+            candidates["hdr.look"] = nullptr;
         }
-        if (hv >= 4) {
-            values["hdr.peak_limit_ev"] = h.peakLimitEV;
-            values["hdr.sdr_exposure_ev"] = h.sdrExposureEV;
-            values["hdr.sdr_contrast"] = static_cast<double>(h.sdrContrast) * 100.0;
-            values["hdr.sdr_saturation"] = static_cast<double>(h.sdrSaturation) * 100.0;
-        }
-        if (hv >= 5) {
-            values["effects.vignette.amount"] = recipe.effects.vignette_amount;
-            values["effects.vignette.midpoint"] = recipe.effects.vignette_midpoint;
-            values["effects.vignette.roundness"] = recipe.effects.vignette_roundness;
-            values["effects.vignette.feather"] = recipe.effects.vignette_feather;
-            values["effects.vignette.highlights"] = recipe.effects.vignette_highlights;
-            values["effects.grain.amount"] = recipe.effects.grain_amount;
-            values["effects.grain.size"] = recipe.effects.grain_size;
-            values["effects.grain.roughness"] = recipe.effects.grain_roughness;
-        }
-        if (hv >= 6) {
-            values["detail.sharpening"] = h.sharpening;
-            values["effects.clarity"] = static_cast<double>(h.clarity) * 100.0;
-            values["effects.dehaze"] = static_cast<double>(h.dehaze) * 100.0;
-            values["detail.denoise.post_rgb"] = h.denoise;
-        }
-        if (hv >= 7) {
-            if (!recipe.lookPath.empty() && h.lookSHA256.size() == 64) {
-                const auto fname = std::filesystem::u8path(recipe.lookPath).filename().u8string();
-                values["hdr.look"] = {
-                    {"sha256", h.lookSHA256},
-                    {"name", fname},
-                    {"strength", recipe.lookStrength},
-                };
-            } else {
-                values["hdr.look"] = nullptr;
-            }
-        }
-        if (hv >= 9) {
-            values["light.curve.apply_to_luminosity"] = recipe.curveApplyToLuminosity;
-            values["light.curve.parametric"] = buildParametric();
-            values["color.grading.global"] = gradingWheelToTransferJson(
-                recipe.colorGradingV2.global_hue, recipe.colorGradingV2.global_saturation,
-                recipe.colorGradingV2.global_luminance, true);
-            values["color.grading.blending"] = recipe.colorGradingV2.blending;
-            values["color.grading.balance"] = recipe.colorGradingV2.balance;
-        }
+        // Input-type rule, kept here because the version table does not know the source type:
+        // camera development settings only exist for RAW sources.
         if (h.inputType == "raw") {
             const auto& cd = h.cameraDevelopment;
-            values["hdr.camera_development"] = {
+            candidates["hdr.camera_development"] = {
                 {"version", 1},
                 {"white_balance_mode", cd.white_balance == SONY2FUJI_HDR_CAMERA_WB_TEMPERATURE ? "temperature" : "as_shot"},
                 {"temperature", cd.temperature},
@@ -424,6 +422,10 @@ Json recipeToTransferPayload(const EditRecipe& recipe) {
                 {"exposure_reference", cd.exposure_reference == SONY2FUJI_HDR_CAMERA_EXPOSURE_SENSOR ? "sensor" : "metadata"},
                 {"fbdd_level", cd.fbdd_level},
             };
+        }
+        Json values = Json::object();
+        for (auto& [field, value] : candidates.items()) {
+            if (gui_store::isHdrTransferFieldSupported(field, static_cast<int>(hv))) values[field] = std::move(value);
         }
         return {
             {"payload_version", 2},
@@ -544,6 +546,69 @@ Json recipeToTransferPayload(const EditRecipe& recipe) {
             recipe.colorGradingV2.global_luminance, true);
         values["color.grading.blending"] = recipe.colorGradingV2.blending;
         values["color.grading.balance"] = recipe.colorGradingV2.balance;
+    }
+    if (recipe.schemaVersion >= 20) {
+        values["color.calibration.shadow_tint"] = recipe.calibration.shadowTint;
+        values["color.calibration.red_hue"] = recipe.calibration.redHue;
+        values["color.calibration.red_saturation"] = recipe.calibration.redSaturation;
+        values["color.calibration.green_hue"] = recipe.calibration.greenHue;
+        values["color.calibration.green_saturation"] = recipe.calibration.greenSaturation;
+        values["color.calibration.blue_hue"] = recipe.calibration.blueHue;
+        values["color.calibration.blue_saturation"] = recipe.calibration.blueSaturation;
+        Json swArr = Json::array();
+        for (uint32_t i = 0; i < recipe.pointColor.swatchCount && i < 8u; ++i) {
+            const auto& s = recipe.pointColor.swatches[i];
+            swArr.push_back({
+                {"src_hue", s.srcHue},
+                {"src_saturation", s.srcSaturation},
+                {"src_luminance", s.srcLuminance},
+                {"hue_shift", s.hueShift},
+                {"saturation_shift", s.saturationShift},
+                {"luminance_shift", s.luminanceShift},
+                {"variance", s.variance},
+                {"range", s.range},
+                {"hue_range", s.hueRange},
+                {"sat_range", s.satRange},
+                {"lum_range", s.lumRange},
+                {"enabled", s.enabled},
+            });
+        }
+        values["color.point_color"] = {{"swatches", std::move(swArr)}};
+        static const char* kSelBands[9] = {"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"};
+        Json selBands = Json::object();
+        for (size_t i = 0; i < 9; ++i) {
+            const auto& b = recipe.selectiveColor.bands[i];
+            selBands[kSelBands[i]] = {{"cyan", b.cyan}, {"magenta", b.magenta}, {"yellow", b.yellow}, {"black", b.black}};
+        }
+        values["color.selective_color"] = {
+            {"method", recipe.selectiveColor.absolute ? "absolute" : "relative"},
+            {"bands", std::move(selBands)},
+        };
+        values["color.bw.enabled"] = recipe.bw.enabled;
+        Json bwMix = Json::object();
+        for (size_t i = 0; i < SONY2FUJI_HSL_CHANNELS; ++i) {
+            bwMix[kHslNames[i]] = recipe.bw.weights[i];
+        }
+        values["color.bw.mixer"] = std::move(bwMix);
+        values["effects.texture"] = static_cast<double>(recipe.texture) * 100.0;
+        values["effects.grain.tone_curve"] = recipe.grainToneCurve == sony2fuji::EditGrainToneCurve::NegativeAsymmetric ? "negative_asymmetric" : "legacy";
+        values["effects.grain.format_preset"] = recipe.grainFormatPreset == sony2fuji::EditGrainFormatPreset::Film135 ? "135"
+            : recipe.grainFormatPreset == sony2fuji::EditGrainFormatPreset::Film120 ? "120" : "custom";
+        values["effects.halation.amount"] = recipe.filmOptics.halationAmount;
+        values["effects.halation.threshold"] = recipe.filmOptics.halationThreshold;
+        values["effects.halation.radius"] = recipe.filmOptics.halationRadius;
+        values["effects.halation.hue"] = recipe.filmOptics.halationHue;
+        values["effects.bloom.amount"] = recipe.filmOptics.bloomAmount;
+        values["effects.bloom.threshold"] = recipe.filmOptics.bloomThreshold;
+        values["effects.bloom.radius"] = recipe.filmOptics.bloomRadius;
+        values["detail.sharpening.luminance_v2"] = recipe.sharpenV2.luminanceV2;
+        values["detail.sharpening.radius"] = recipe.sharpenV2.radius;
+        values["detail.sharpening.detail"] = recipe.sharpenV2.detail;
+        values["detail.sharpening.masking"] = recipe.sharpenV2.masking;
+        values["geometry.lens.defringe_purple_amount"] = recipe.defringe.purpleAmount;
+        values["geometry.lens.defringe_purple_hue"] = recipe.defringe.purpleHue;
+        values["geometry.lens.defringe_green_amount"] = recipe.defringe.greenAmount;
+        values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
     const int procVer = static_cast<int>(recipe.processingVersion);
     return {
@@ -706,6 +771,7 @@ int runAgentCommands(int argc, char* argv[]) {
             versions.push_back(17);
             versions.push_back(18);
             if (hdrAvailable()) versions.push_back(19);
+            versions.push_back(20);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
                 {"input_types", inputs},
@@ -1027,7 +1093,8 @@ int runAgentCommands(int argc, char* argv[]) {
             }
         }
         if (status != SONY2FUJI_STATUS_OK) return fail(statusCode(status), recipe.hdr ?
-            "HDR processing failed; diagnostic reason="+std::to_string(hdrResult.diagnostic.reason) :
+            "HDR processing failed; "+(hdrResult.error.empty() ?
+                "diagnostic reason="+std::to_string(hdrResult.diagnostic.reason) : hdrResult.error) :
             (sourceError.empty() ? sony2fuji_status_message(status) : sourceError),status);
 
         if (analyze && !preview) {

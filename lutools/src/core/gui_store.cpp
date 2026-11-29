@@ -1,5 +1,6 @@
 #include "sony2fuji/gui_store.h"
 
+#include "core/adjustment_field_spec.generated.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 
@@ -509,7 +510,7 @@ std::string asciiLower(const std::string& s) {
     return out;
 }
 
-enum class FieldValueType { Boolean, Integer, Number, String, Object };
+using FieldValueType = adjustment_field_spec::ValueType;
 
 struct TransferFieldSpec {
     FieldValueType valueType;
@@ -526,92 +527,19 @@ struct TransferFieldSpec {
     std::vector<int> intEnum;
 };
 
+// 字段协议数据（类型、范围、枚举、可空、HDR 专属）由 scripts/specs/generate.py 从
+// Shared/specs/adjustment-fields-v1.json 生成；对象子字段规则与按 HDR 处理版本的字段支持
+// 不在生成范围内，仍在下方手写。
 const std::unordered_map<std::string, TransferFieldSpec>& transferFieldSpecs() {
     static const std::unordered_map<std::string, TransferFieldSpec> specs = [] {
         std::unordered_map<std::string, TransferFieldSpec> m;
-        auto addNum = [&](const char* k, double lo, double hi, bool exMin = false, bool nullable = false, bool hdrOnly = false) {
-            m[k] = TransferFieldSpec{FieldValueType::Number, nullable, true, lo, true, hi, exMin, false, false, hdrOnly, {}, {}};
-        };
-        auto addBool = [&](const char* k) {
-            m[k] = TransferFieldSpec{FieldValueType::Boolean, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        };
-        auto addIntEnum = [&](const char* k, std::vector<int> vals, bool nullable = false) {
-            const int lo = *std::min_element(vals.begin(), vals.end());
-            const int hi = *std::max_element(vals.begin(), vals.end());
-            m[k] = TransferFieldSpec{FieldValueType::Integer, nullable, true, static_cast<double>(lo), true, static_cast<double>(hi), false, false, false, false, {}, std::move(vals)};
-        };
-
-        m["looks.reference"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        addNum("looks.strength", 0.0, 2.0);
-        addNum("light.exposure", -20.0, 20.0);
-        m["light.exposure_mode"] = TransferFieldSpec{FieldValueType::String, false, false, 0, false, 0, false, false, false, false, {"scene", "preview", "sensor"}, {}};
-        addNum("light.contrast", 0.0, 2.0);
-        addNum("light.highlights", -1.0, 1.0);
-        addNum("light.shadows", -1.0, 1.0);
-        addNum("light.s_curve", -1.0, 1.0);
-        m["light.curve"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        addBool("light.curve.apply_to_luminosity");
-        m["light.curve.parametric"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        addNum("tone.black_point", -100.0, 100.0);
-        addNum("tone.white_point", -100.0, 100.0);
-        addNum("color.vibrance", -100.0, 100.0);
-        m["color.grading.shadows"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        m["color.grading.midtones"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        m["color.grading.highlights"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        m["color.grading.global"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, false, {}, {}};
-        addNum("color.grading.blending", 0.0, 100.0);
-        addNum("color.grading.balance", -100.0, 100.0);
-        m["color.white_balance.mode"] = TransferFieldSpec{FieldValueType::String, false, false, 0, false, 0, false, false, false, false, {"camera", "temperature", "relative", "none"}, {}};
-        addNum("color.white_balance.temperature_kelvin", 2000.0, 50000.0, false, true);
-        addNum("color.white_balance.tint", -150.0, 150.0, false, true);
-        addNum("color.saturation", 0.0, 2.0);
-        addNum("hdr.relative_temperature", 2000.0, 50000.0, false, false, true);
-        addNum("hdr.relative_tint", -150.0, 150.0, false, false, true);
-        addNum("hdr.peak_limit_ev", 0.0, 6.0, false, false, true);
-        addNum("hdr.sdr_exposure_ev", -4.0, 4.0, false, false, true);
-        addNum("hdr.sdr_contrast", -100.0, 100.0, false, false, true);
-        addNum("hdr.sdr_saturation", -100.0, 100.0, false, false, true);
-        m["hdr.look"] = TransferFieldSpec{FieldValueType::Object, true, false, 0, false, 0, false, false, false, true, {}, {}};
-        m["hdr.camera_development"] = TransferFieldSpec{FieldValueType::Object, false, false, 0, false, 0, false, false, false, true, {}, {}};
-
-        for (const char* axis : {"hue", "saturation", "lightness"}) {
-            for (const char* ch : {"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}) {
-                const std::string key = std::string("color.hsl.") + axis + "." + ch;
-                m[key] = TransferFieldSpec{FieldValueType::Number, false, true, -100.0, true, 100.0, false, false, false, false, {}, {}};
-            }
+        for (const auto& f : adjustment_field_spec::kTransferFields) {
+            m.emplace(f.id, TransferFieldSpec{
+                f.valueType, f.nullable, f.hasMin, f.minVal, f.hasMax, f.maxVal,
+                f.exclusiveMin, f.exclusiveMax, f.nonEmpty, f.hdrOnly,
+                std::vector<std::string>(f.allowedStrings, f.allowedStrings + f.allowedStringCount),
+                std::vector<int>(f.allowedInts, f.allowedInts + f.allowedIntCount)});
         }
-
-        addNum("effects.vignette.amount", -100.0, 100.0);
-        addNum("effects.vignette.midpoint", 0.0, 100.0);
-        addNum("effects.vignette.roundness", -100.0, 100.0);
-        addNum("effects.vignette.feather", 0.0, 100.0);
-        addNum("effects.vignette.highlights", 0.0, 100.0);
-        addNum("effects.grain.amount", 0.0, 100.0);
-        addNum("effects.clarity", -100.0, 100.0);
-        addNum("effects.dehaze", -100.0, 100.0);
-        addNum("effects.grain.size", 0.0, 100.0);
-        addNum("effects.grain.roughness", 0.0, 100.0);
-        addNum("detail.sharpening", 0.0, 2.0);
-        addIntEnum("detail.denoise.raw_level", {0, 1, 2});
-        addNum("detail.denoise.post_rgb", 0.0, 1.0);
-        addIntEnum("detail.denoise.chroma_mode", {0, 1, 2}, true);
-        m["detail.denoise.wavelet"] = TransferFieldSpec{FieldValueType::Object, true, false, 0, false, 0, false, false, false, false, {}, {}};
-        addNum("geometry.crop.x", 0.0, 1.0);
-        addNum("geometry.crop.y", 0.0, 1.0);
-        addNum("geometry.crop.width", 0.0, 1.0, true);
-        addNum("geometry.crop.height", 0.0, 1.0, true);
-        addIntEnum("geometry.quarter_turns", {0, 1, 2, 3});
-        addBool("geometry.flip_horizontal");
-        addBool("geometry.flip_vertical");
-        addNum("geometry.straighten_degrees", -45.0, 45.0);
-        addNum("geometry.perspective.horizontal", -1.0, 1.0);
-        addNum("geometry.perspective.vertical", -1.0, 1.0);
-        addBool("geometry.lens.distortion");
-        addBool("geometry.lens.tca");
-        addBool("geometry.lens.vignetting");
-        addBool("geometry.lens.auto_crop");
-        m["geometry.lens.profile_id"] = TransferFieldSpec{FieldValueType::String, true, false, 0, false, 0, false, false, true, false, {}, {}};
-
         return m;
     }();
     return specs;
@@ -992,6 +920,85 @@ void validateTransferValues(
             }
         } else if (key == "light.curve.parametric") {
             (void)validateParametricCurve(val, "light.curve.parametric");
+        } else if (key == "color.point_color") {
+            if (!val.is_object() || val.size() != 1 || !val.contains("swatches") || !val.at("swatches").is_array()) {
+                throw StoreError(2, "invalid_argument", "color.point_color must contain only swatches array");
+            }
+            const Json& swatches = val.at("swatches");
+            if (swatches.size() > 8) {
+                throw StoreError(2, "invalid_argument", "color.point_color.swatches exceeds max 8");
+            }
+            static const std::unordered_set<std::string> kSwatchKeys = {
+                "src_hue", "src_saturation", "src_luminance",
+                "hue_shift", "saturation_shift", "luminance_shift", "variance",
+                "range", "hue_range", "sat_range", "lum_range", "enabled",
+            };
+            for (const auto& sw : swatches) {
+                if (!sw.is_object() || !sw.contains("src_hue") || !sw.contains("src_saturation") || !sw.contains("src_luminance")) {
+                    throw StoreError(2, "invalid_argument", "color.point_color swatch requires src_hue, src_saturation, src_luminance");
+                }
+                for (const auto& sk : sw.items()) {
+                    if (kSwatchKeys.find(sk.key()) == kSwatchKeys.end()) {
+                        throw StoreError(2, "invalid_argument", "color.point_color swatch has unexpected key: " + sk.key());
+                    }
+                }
+                auto checkNum = [&](const char* k, double lo, double hi, bool exHi = false) {
+                    if (!sw.contains(k)) return;
+                    if (!isFiniteNumberJson(sw.at(k))) throw StoreError(2, "invalid_argument", std::string("color.point_color.") + k + " must be finite");
+                    const double v = sw.at(k).get<double>();
+                    if (v < lo || (exHi ? v >= hi : v > hi)) throw StoreError(2, "invalid_argument", std::string("color.point_color.") + k + " out of range");
+                };
+                checkNum("src_hue", 0.0, 360.0, true);
+                checkNum("src_saturation", 0.0, 1.0);
+                checkNum("src_luminance", 0.0, 1.0);
+                for (const char* k : {"hue_shift", "saturation_shift", "luminance_shift", "variance"}) checkNum(k, -100.0, 100.0);
+                for (const char* k : {"range", "hue_range", "sat_range", "lum_range"}) checkNum(k, 0.0, 100.0);
+                if (sw.contains("enabled") && !sw.at("enabled").is_boolean()) {
+                    throw StoreError(2, "invalid_argument", "color.point_color.enabled must be boolean");
+                }
+            }
+        } else if (key == "color.selective_color") {
+            if (!val.is_object() || !val.contains("method") || !val.contains("bands") || val.size() != 2) {
+                throw StoreError(2, "invalid_argument", "color.selective_color must contain method and bands");
+            }
+            if (!val.at("method").is_string() || (val.at("method").get<std::string>() != "relative" && val.at("method").get<std::string>() != "absolute")) {
+                throw StoreError(2, "invalid_argument", "color.selective_color.method must be relative or absolute");
+            }
+            const Json& bands = val.at("bands");
+            static const std::unordered_set<std::string> kBands = {
+                "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"
+            };
+            if (!bands.is_object() || bands.size() != kBands.size()) {
+                throw StoreError(2, "invalid_argument", "color.selective_color.bands must contain all 9 bands");
+            }
+            for (const auto& bItem : bands.items()) {
+                if (kBands.find(bItem.key()) == kBands.end()) {
+                    throw StoreError(2, "invalid_argument", "color.selective_color unexpected band: " + bItem.key());
+                }
+                const Json& comp = bItem.value();
+                if (!comp.is_object() || comp.size() != 4) {
+                    throw StoreError(2, "invalid_argument", "color.selective_color band must contain cyan, magenta, yellow, black");
+                }
+                for (const char* ck : {"cyan", "magenta", "yellow", "black"}) {
+                    if (!comp.contains(ck) || !isFiniteNumberJson(comp.at(ck)) ||
+                        comp.at(ck).get<double>() < -100.0 || comp.at(ck).get<double>() > 100.0) {
+                        throw StoreError(2, "invalid_argument", "color.selective_color component out of range");
+                    }
+                }
+            }
+        } else if (key == "color.bw.mixer") {
+            static const std::unordered_set<std::string> kChannels = {
+                "red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"
+            };
+            if (!val.is_object() || val.size() != kChannels.size()) {
+                throw StoreError(2, "invalid_argument", "color.bw.mixer must contain all 8 channel keys");
+            }
+            for (const auto& item2 : val.items()) {
+                if (kChannels.find(item2.key()) == kChannels.end() || !isFiniteNumberJson(item2.value()) ||
+                    item2.value().get<double>() < -100.0 || item2.value().get<double>() > 100.0) {
+                    throw StoreError(2, "invalid_argument", "color.bw.mixer channel out of range");
+                }
+            }
         } else if (key == "detail.denoise.wavelet") {
             if (!val.is_object() || val.size() != 5 ||
                 !val.contains("enabled") || !val.contains("preset") ||
@@ -1283,7 +1290,14 @@ struct ParsedAdjustments {
     bool hasToneControls = false;
     double clarity = 0.0;
     double dehaze = 0.0;
+    double texture = 0.0;
     bool hasAtmosphere = false;
+    std::optional<Json> calibration;
+    std::optional<Json> pointColor;
+    std::optional<Json> selectiveColor;
+    std::optional<Json> bwMixer;
+    std::optional<Json> sharpenV2;
+    std::optional<Json> filmOptics;
     std::optional<Json> toneCurveConfig;
     std::optional<Json> colorGradingCanonical; // lowercase keys
     std::optional<Json> hsl;                   // {hue:[8], saturation:[8], lightness:[8]}
@@ -1296,6 +1310,8 @@ struct ParsedAdjustments {
         double grainAmount = 0.0;
         double grainSize = 25.0;
         double grainRoughness = 50.0;
+        std::string grainToneCurve = "legacy";
+        std::string grainFormatPreset = "custom";
     };
     std::optional<Effects> effects;
     struct Lens {
@@ -1304,6 +1320,10 @@ struct ParsedAdjustments {
         bool vignetting = false;
         bool autoCrop = true;
         std::optional<std::string> profileId;
+        double defringePurpleAmount = 0.0;
+        double defringePurpleHue = 50.0;
+        double defringeGreenAmount = 0.0;
+        double defringeGreenHue = 50.0;
     };
     std::optional<Lens> lens;
     struct Geometry {
@@ -1323,12 +1343,96 @@ struct ParsedAdjustments {
     std::optional<std::string> masterRecipeId;
     std::string filmId;
 
-    // Track which canonical adjustment inputs were explicitly passed (non-null)
+    // Track which canonical adjustment inputs were explicitly passed (non-null or explicit null reset)
     std::unordered_set<std::string> explicitInputs;
+    std::unordered_set<std::string> explicitNulls;
     bool hasWhiteBalanceMode = false;
     bool hasTemp = false;
     bool hasTint = false;
 };
+
+bool isDefaultEffects(const ParsedAdjustments::Effects& e) {
+    return e.vignetteAmount == 0.0 && e.vignetteMidpoint == 50.0 &&
+        e.vignetteRoundness == 0.0 && e.vignetteFeather == 50.0 &&
+        e.vignetteHighlights == 0.0 && e.grainAmount == 0.0 &&
+        e.grainSize == 25.0 && e.grainRoughness == 50.0 &&
+        e.grainToneCurve == "legacy" && e.grainFormatPreset == "custom";
+}
+
+bool isDefaultLens(const ParsedAdjustments::Lens& l) {
+    return !l.distortion && !l.tca && !l.vignetting && l.autoCrop &&
+        !l.profileId.has_value() && l.defringePurpleAmount == 0.0 &&
+        l.defringePurpleHue == 50.0 && l.defringeGreenAmount == 0.0 &&
+        l.defringeGreenHue == 50.0;
+}
+
+bool isDefaultGeometry(const ParsedAdjustments::Geometry& g) {
+    return g.cropX == 0.0 && g.cropY == 0.0 && g.cropWidth == 1.0 && g.cropHeight == 1.0 &&
+        g.quarterTurns == 0 && !g.flipHorizontal && !g.flipVertical &&
+        g.straightenDegrees == 0.0 && g.perspectiveHorizontal == 0.0 && g.perspectiveVertical == 0.0;
+}
+
+bool isDefaultHsl(const Json& hsl) {
+    for (const char* axis : {"hue", "saturation", "lightness"}) {
+        if (!hsl.contains(axis) || !hsl.at(axis).is_array()) return false;
+        for (const auto& v : hsl.at(axis)) {
+            if (v.get<double>() != 0.0) return false;
+        }
+    }
+    return true;
+}
+
+Json defaultWindowsEffectsJson() {
+    return Json{
+        {"VignetteAmount", 0.0}, {"VignetteMidpoint", 50.0}, {"VignetteRoundness", 0.0},
+        {"VignetteFeather", 50.0}, {"VignetteHighlights", 0.0},
+        {"GrainAmount", 0.0}, {"GrainSize", 25.0}, {"GrainRoughness", 50.0},
+    };
+}
+
+Json buildWindowsEffectsJson(const ParsedAdjustments::Effects& e) {
+    Json fx = {
+        {"VignetteAmount", e.vignetteAmount},
+        {"VignetteMidpoint", e.vignetteMidpoint},
+        {"VignetteRoundness", e.vignetteRoundness},
+        {"VignetteFeather", e.vignetteFeather},
+        {"VignetteHighlights", e.vignetteHighlights},
+        {"GrainAmount", e.grainAmount},
+        {"GrainSize", e.grainSize},
+        {"GrainRoughness", e.grainRoughness},
+    };
+    if (e.grainToneCurve != "legacy") fx["GrainToneCurve"] = e.grainToneCurve;
+    if (e.grainFormatPreset != "custom") fx["GrainFormatPreset"] = e.grainFormatPreset;
+    return fx;
+}
+
+Json defaultWindowsLensJson() {
+    return Json{
+        {"Distortion", false}, {"Tca", false}, {"AutoCrop", true}, {"Manual", false},
+        {"ProfileId", nullptr}, {"FocalLength", nullptr}, {"CropFactor", nullptr}, {"Vignetting", false},
+    };
+}
+
+Json buildWindowsLensJson(const ParsedAdjustments::Lens& l) {
+    Json lc = {
+        {"Distortion", l.distortion},
+        {"Tca", l.tca},
+        {"AutoCrop", l.autoCrop},
+        {"Manual", l.profileId.has_value()},
+        {"ProfileId", l.profileId.has_value() ? Json(*l.profileId) : Json(nullptr)},
+        {"FocalLength", nullptr},
+        {"CropFactor", nullptr},
+        {"Vignetting", l.vignetting},
+    };
+    if (l.defringePurpleAmount != 0.0 || l.defringePurpleHue != 50.0 ||
+        l.defringeGreenAmount != 0.0 || l.defringeGreenHue != 50.0) {
+        lc["DefringePurpleAmount"] = l.defringePurpleAmount;
+        lc["DefringePurpleHue"] = l.defringePurpleHue;
+        lc["DefringeGreenAmount"] = l.defringeGreenAmount;
+        lc["DefringeGreenHue"] = l.defringeGreenHue;
+    }
+    return lc;
+}
 
 ParsedAdjustments parseAndValidateAdjustments(
     const Json& adjustments,
@@ -1342,10 +1446,11 @@ ParsedAdjustments parseAndValidateAdjustments(
         "processing_version", "x3f_mode", "exposure_mode",
         "exposure", "contrast", "highlights", "shadows", "s_curve",
         "saturation", "vibrance", "black_point", "white_point",
-        "clarity", "dehaze", "sharpening", "strength",
+        "clarity", "dehaze", "texture", "sharpening", "sharpen_v2", "strength",
         "white_balance_mode", "temperature", "tint",
         "raw_noise_reduction", "chroma_noise_reduction", "wavelet",
-        "hsl", "tone_curve", "color_grading", "photo_effects",
+        "hsl", "tone_curve", "color_grading", "calibration", "point_color",
+        "selective_color", "bw", "photo_effects", "film_optics",
         "geometry", "lens_correction", "master_recipe_settings_version",
         "ai_denoise_enabled", "ai_denoise_blend",
     };
@@ -1363,7 +1468,8 @@ ParsedAdjustments parseAndValidateAdjustments(
     out.masterRecipeId = masterRecipeId;
 
     for (const auto& kv : adjustments.items()) {
-        if (!kv.value().is_null()) out.explicitInputs.insert(kv.key());
+        if (kv.value().is_null()) out.explicitNulls.insert(kv.key());
+        else out.explicitInputs.insert(kv.key());
     }
 
     if (adjustments.contains("processing_version")) {
@@ -1517,7 +1623,261 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     out.clarity = roundDigits(numIn(adjustments, "clarity", 0.0, -100.0, 100.0), 4);
     out.dehaze = roundDigits(numIn(adjustments, "dehaze", 0.0, -100.0, 100.0), 4);
-    out.hasAtmosphere = (out.clarity != 0.0 || out.dehaze != 0.0);
+    out.texture = roundDigits(numIn(adjustments, "texture", 0.0, -100.0, 100.0), 4);
+    out.hasAtmosphere = (out.clarity != 0.0 || out.dehaze != 0.0 || out.texture != 0.0);
+
+    if (adjustments.contains("calibration") && !adjustments.at("calibration").is_null()) {
+        const Json& cal = adjustments.at("calibration");
+        if (!cal.is_object()) throw StoreError(2, "invalid_argument", "calibration must be an object");
+        static const std::unordered_set<std::string> kCalKeys = {
+            "shadow_tint", "red_hue", "red_saturation",
+            "green_hue", "green_saturation", "blue_hue", "blue_saturation"
+        };
+        for (const auto& kv : cal.items()) {
+            if (kCalKeys.find(kv.key()) == kCalKeys.end()) {
+                throw StoreError(2, "invalid_argument", "Unsupported calibration key: " + kv.key());
+            }
+        }
+        const double st = roundDigits(numIn(cal, "shadow_tint", 0.0, -100.0, 100.0), 4);
+        const double rh = roundDigits(numIn(cal, "red_hue", 0.0, -100.0, 100.0), 4);
+        const double rs = roundDigits(numIn(cal, "red_saturation", 0.0, -100.0, 100.0), 4);
+        const double gh = roundDigits(numIn(cal, "green_hue", 0.0, -100.0, 100.0), 4);
+        const double gs = roundDigits(numIn(cal, "green_saturation", 0.0, -100.0, 100.0), 4);
+        const double bh = roundDigits(numIn(cal, "blue_hue", 0.0, -100.0, 100.0), 4);
+        const double bs = roundDigits(numIn(cal, "blue_saturation", 0.0, -100.0, 100.0), 4);
+        if (st != 0.0 || rh != 0.0 || rs != 0.0 || gh != 0.0 || gs != 0.0 || bh != 0.0 || bs != 0.0) {
+            out.calibration = Json{
+                {"shadowTint", st},
+                {"redHue", rh},
+                {"redSaturation", rs},
+                {"greenHue", gh},
+                {"greenSaturation", gs},
+                {"blueHue", bh},
+                {"blueSaturation", bs},
+            };
+        }
+    }
+
+    if (adjustments.contains("point_color") && !adjustments.at("point_color").is_null()) {
+        const Json& pc = adjustments.at("point_color");
+        if (!pc.is_object() || pc.size() != 1 || !pc.contains("swatches") || !pc.at("swatches").is_array()) {
+            throw StoreError(2, "invalid_argument", "point_color must contain swatches array");
+        }
+        if (pc.at("swatches").size() > 8) {
+            throw StoreError(2, "invalid_argument", "point_color.swatches exceeds max 8");
+        }
+        static const std::unordered_set<std::string> kSwatchKeys = {
+            "src_hue", "src_saturation", "src_luminance",
+            "hue_shift", "saturation_shift", "luminance_shift", "variance",
+            "range", "hue_range", "sat_range", "lum_range", "enabled",
+        };
+        Json swOut = Json::array();
+        for (const auto& sw : pc.at("swatches")) {
+            if (!sw.is_object() || !sw.contains("src_hue") || !sw.contains("src_saturation") || !sw.contains("src_luminance")) {
+                throw StoreError(2, "invalid_argument", "point_color swatch missing required coordinates");
+            }
+            for (const auto& sk : sw.items()) {
+                if (kSwatchKeys.find(sk.key()) == kSwatchKeys.end()) {
+                    throw StoreError(2, "invalid_argument", "Unsupported point_color swatch key: " + sk.key());
+                }
+            }
+            if (sw.at("src_hue").is_null() || sw.at("src_saturation").is_null() || sw.at("src_luminance").is_null()) {
+                throw StoreError(2, "invalid_argument", "point_color swatch source coordinates cannot be null");
+            }
+            const double srcHue = roundDigits(numIn(sw, "src_hue", 0.0, 0.0, 360.0), 4);
+            if (srcHue >= 360.0) throw StoreError(2, "invalid_argument", "point_color.src_hue must be < 360");
+            bool enabled = true;
+            if (sw.contains("enabled")) {
+                if (!sw.at("enabled").is_boolean()) {
+                    throw StoreError(2, "invalid_argument", "point_color.enabled must be boolean");
+                }
+                enabled = sw.at("enabled").get<bool>();
+            }
+            swOut.push_back({
+                {"srcHue", srcHue},
+                {"srcSaturation", roundDigits(numIn(sw, "src_saturation", 0.0, 0.0, 1.0), 6)},
+                {"srcLuminance", roundDigits(numIn(sw, "src_luminance", 0.0, 0.0, 1.0), 6)},
+                {"hueShift", roundDigits(numIn(sw, "hue_shift", 0.0, -100.0, 100.0), 4)},
+                {"saturationShift", roundDigits(numIn(sw, "saturation_shift", 0.0, -100.0, 100.0), 4)},
+                {"luminanceShift", roundDigits(numIn(sw, "luminance_shift", 0.0, -100.0, 100.0), 4)},
+                {"variance", roundDigits(numIn(sw, "variance", 0.0, -100.0, 100.0), 4)},
+                {"range", roundDigits(numIn(sw, "range", 50.0, 0.0, 100.0), 4)},
+                {"hueRange", roundDigits(numIn(sw, "hue_range", 50.0, 0.0, 100.0), 4)},
+                {"satRange", roundDigits(numIn(sw, "sat_range", 50.0, 0.0, 100.0), 4)},
+                {"lumRange", roundDigits(numIn(sw, "lum_range", 50.0, 0.0, 100.0), 4)},
+                {"enabled", enabled},
+            });
+        }
+        if (!swOut.empty()) {
+            out.pointColor = Json{{"swatches", std::move(swOut)}};
+        }
+    }
+
+    if (adjustments.contains("selective_color") && !adjustments.at("selective_color").is_null()) {
+        const Json& sc = adjustments.at("selective_color");
+        if (!sc.is_object()) throw StoreError(2, "invalid_argument", "selective_color must be an object");
+        for (const auto& kv : sc.items()) {
+            if (kv.key() != "method" && kv.key() != "bands") {
+                throw StoreError(2, "invalid_argument", "Unsupported selective_color key: " + kv.key());
+            }
+        }
+        std::string method = "relative";
+        if (sc.contains("method") && !sc.at("method").is_null()) {
+            if (!sc.at("method").is_string()) throw StoreError(2, "invalid_argument", "selective_color.method must be string");
+            method = sc.at("method").get<std::string>();
+            if (method != "relative" && method != "absolute") throw StoreError(2, "invalid_argument", "selective_color.method invalid");
+        }
+        Json bandsOut = Json::object();
+        static const std::array<const char*, 9> kBands = {
+            "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"
+        };
+        static const std::unordered_set<std::string> kBandSet(kBands.begin(), kBands.end());
+        static const std::unordered_set<std::string> kCompSet = {"cyan", "magenta", "yellow", "black"};
+        bool hasNonZeroBand = false;
+        if (sc.contains("bands") && !sc.at("bands").is_null()) {
+            if (!sc.at("bands").is_object()) {
+                throw StoreError(2, "invalid_argument", "selective_color.bands must be an object");
+            }
+            const Json& bIn = sc.at("bands");
+            for (const auto& kv : bIn.items()) {
+                if (kBandSet.find(kv.key()) == kBandSet.end()) {
+                    throw StoreError(2, "invalid_argument", "Unsupported selective_color band: " + kv.key());
+                }
+            }
+            for (const char* bName : kBands) {
+                if (bIn.contains(bName) && !bIn.at(bName).is_null()) {
+                    const Json& c = bIn.at(bName);
+                    if (!c.is_object()) {
+                        throw StoreError(2, "invalid_argument", std::string("selective_color.bands.") + bName + " must be an object");
+                    }
+                    for (const auto& ckv : c.items()) {
+                        if (kCompSet.find(ckv.key()) == kCompSet.end()) {
+                            throw StoreError(2, "invalid_argument", "Unsupported selective_color component: " + ckv.key());
+                        }
+                    }
+                    const double cy = roundDigits(numIn(c, "cyan", 0.0, -100.0, 100.0), 4);
+                    const double mg = roundDigits(numIn(c, "magenta", 0.0, -100.0, 100.0), 4);
+                    const double yl = roundDigits(numIn(c, "yellow", 0.0, -100.0, 100.0), 4);
+                    const double bk = roundDigits(numIn(c, "black", 0.0, -100.0, 100.0), 4);
+                    if (cy != 0.0 || mg != 0.0 || yl != 0.0 || bk != 0.0) hasNonZeroBand = true;
+                    bandsOut[bName] = {{"cyan", cy}, {"magenta", mg}, {"yellow", yl}, {"black", bk}};
+                } else {
+                    bandsOut[bName] = {{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+                }
+            }
+        } else {
+            for (const char* bName : kBands) {
+                bandsOut[bName] = {{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+            }
+        }
+        if (method != "relative" || hasNonZeroBand) {
+            out.selectiveColor = Json{{"method", method}, {"bands", std::move(bandsOut)}};
+        }
+    }
+
+    if (adjustments.contains("bw") && !adjustments.at("bw").is_null()) {
+        const Json& bw = adjustments.at("bw");
+        if (!bw.is_object()) throw StoreError(2, "invalid_argument", "bw must be an object");
+        for (const auto& kv : bw.items()) {
+            if (kv.key() != "enabled" && kv.key() != "mixer") {
+                throw StoreError(2, "invalid_argument", "Unsupported bw key: " + kv.key());
+            }
+        }
+        bool enabled = false;
+        if (bw.contains("enabled") && !bw.at("enabled").is_null()) {
+            if (!bw.at("enabled").is_boolean()) {
+                throw StoreError(2, "invalid_argument", "bw.enabled must be boolean");
+            }
+            enabled = bw.at("enabled").get<bool>();
+        }
+        Json mixerOut = Json::object();
+        static const std::array<const char*, 8> kCh = {
+            "red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"
+        };
+        static const std::unordered_set<std::string> kChSet(kCh.begin(), kCh.end());
+        bool hasNonZeroWeight = false;
+        if (bw.contains("mixer") && !bw.at("mixer").is_null()) {
+            if (!bw.at("mixer").is_object()) throw StoreError(2, "invalid_argument", "bw.mixer must be an object");
+            const Json& mx = bw.at("mixer");
+            for (const auto& kv : mx.items()) {
+                if (kChSet.find(kv.key()) == kChSet.end()) {
+                    throw StoreError(2, "invalid_argument", "Unsupported bw.mixer channel: " + kv.key());
+                }
+            }
+            for (const char* ck : kCh) {
+                const double w = roundDigits(numIn(mx, ck, 0.0, -100.0, 100.0), 4);
+                if (w != 0.0) hasNonZeroWeight = true;
+                mixerOut[ck] = w;
+            }
+        } else {
+            for (const char* ck : kCh) mixerOut[ck] = 0.0;
+        }
+        if (enabled || hasNonZeroWeight) {
+            out.bwMixer = Json{{"enabled", enabled}, {"mixer", std::move(mixerOut)}};
+        }
+    }
+
+    if (adjustments.contains("sharpen_v2") && !adjustments.at("sharpen_v2").is_null()) {
+        const Json& sv = adjustments.at("sharpen_v2");
+        if (!sv.is_object()) throw StoreError(2, "invalid_argument", "sharpen_v2 must be an object");
+        for (const auto& kv : sv.items()) {
+            if (kv.key() != "luminance_v2" && kv.key() != "radius" &&
+                kv.key() != "detail" && kv.key() != "masking") {
+                throw StoreError(2, "invalid_argument", "Unsupported sharpen_v2 key: " + kv.key());
+            }
+        }
+        bool lumV2 = false;
+        if (sv.contains("luminance_v2") && !sv.at("luminance_v2").is_null()) {
+            if (!sv.at("luminance_v2").is_boolean()) {
+                throw StoreError(2, "invalid_argument", "sharpen_v2.luminance_v2 must be boolean");
+            }
+            lumV2 = sv.at("luminance_v2").get<bool>();
+        }
+        const double radius = roundDigits(numIn(sv, "radius", 1.0, 0.5, 3.0), 4);
+        const double detail = roundDigits(numIn(sv, "detail", 25.0, 0.0, 100.0), 4);
+        const double masking = roundDigits(numIn(sv, "masking", 0.0, 0.0, 100.0), 4);
+        if (lumV2 || radius != 1.0 || detail != 25.0 || masking != 0.0) {
+            out.sharpenV2 = Json{
+                {"luminanceV2", lumV2},
+                {"radius", radius},
+                {"detail", detail},
+                {"masking", masking},
+            };
+        }
+    }
+
+    if (adjustments.contains("film_optics") && !adjustments.at("film_optics").is_null()) {
+        const Json& fo = adjustments.at("film_optics");
+        if (!fo.is_object()) throw StoreError(2, "invalid_argument", "film_optics must be an object");
+        static const std::unordered_set<std::string> kFoKeys = {
+            "halation_amount", "halation_threshold", "halation_radius", "halation_hue",
+            "bloom_amount", "bloom_threshold", "bloom_radius",
+        };
+        for (const auto& kv : fo.items()) {
+            if (kFoKeys.find(kv.key()) == kFoKeys.end()) {
+                throw StoreError(2, "invalid_argument", "Unsupported film_optics key: " + kv.key());
+            }
+        }
+        const double hAmt = roundDigits(numIn(fo, "halation_amount", 0.0, 0.0, 100.0), 4);
+        const double hThr = roundDigits(numIn(fo, "halation_threshold", 75.0, 0.0, 100.0), 4);
+        const double hRad = roundDigits(numIn(fo, "halation_radius", 35.0, 0.0, 100.0), 4);
+        const double hHue = roundDigits(numIn(fo, "halation_hue", 0.0, -100.0, 100.0), 4);
+        const double bAmt = roundDigits(numIn(fo, "bloom_amount", 0.0, 0.0, 100.0), 4);
+        const double bThr = roundDigits(numIn(fo, "bloom_threshold", 70.0, 0.0, 100.0), 4);
+        const double bRad = roundDigits(numIn(fo, "bloom_radius", 40.0, 0.0, 100.0), 4);
+        if (hAmt != 0.0 || hThr != 75.0 || hRad != 35.0 || hHue != 0.0 ||
+            bAmt != 0.0 || bThr != 70.0 || bRad != 40.0) {
+            out.filmOptics = Json{
+                {"halationAmount", hAmt},
+                {"halationThreshold", hThr},
+                {"halationRadius", hRad},
+                {"halationHue", hHue},
+                {"bloomAmount", bAmt},
+                {"bloomThreshold", bThr},
+                {"bloomRadius", bRad},
+            };
+        }
+    }
 
     if (adjustments.contains("tone_curve") && !adjustments.at("tone_curve").is_null()) {
         const Json& tcIn = adjustments.at("tone_curve");
@@ -1644,6 +2004,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         static const std::unordered_set<std::string> kEffKeys = {
             "vignette_amount", "vignette_midpoint", "vignette_roundness", "vignette_feather",
             "vignette_highlights", "grain_amount", "grain_size", "grain_roughness",
+            "grain_tone_curve", "grain_format_preset",
         };
         for (const auto& kv : eff.items()) {
             if (kEffKeys.find(kv.key()) == kEffKeys.end()) {
@@ -1659,6 +2020,18 @@ ParsedAdjustments parseAndValidateAdjustments(
         e.grainAmount = roundDigits(numIn(eff, "grain_amount", 0.0, 0.0, 100.0), 2);
         e.grainSize = roundDigits(numIn(eff, "grain_size", 25.0, 0.0, 100.0), 2);
         e.grainRoughness = roundDigits(numIn(eff, "grain_roughness", 50.0, 0.0, 100.0), 2);
+        if (eff.contains("grain_tone_curve")) {
+            if (!eff.at("grain_tone_curve").is_string()) throw StoreError(2, "invalid_argument", "grain_tone_curve must be string");
+            e.grainToneCurve = eff.at("grain_tone_curve").get<std::string>();
+            if (e.grainToneCurve != "legacy" && e.grainToneCurve != "negative_asymmetric")
+                throw StoreError(2, "invalid_argument", "Unsupported grain_tone_curve");
+        }
+        if (eff.contains("grain_format_preset")) {
+            if (!eff.at("grain_format_preset").is_string()) throw StoreError(2, "invalid_argument", "grain_format_preset must be string");
+            e.grainFormatPreset = eff.at("grain_format_preset").get<std::string>();
+            if (e.grainFormatPreset != "custom" && e.grainFormatPreset != "135" && e.grainFormatPreset != "120")
+                throw StoreError(2, "invalid_argument", "Unsupported grain_format_preset");
+        }
         out.effects = e;
     }
 
@@ -1667,7 +2040,9 @@ ParsedAdjustments parseAndValidateAdjustments(
         if (!lc.is_object()) throw StoreError(2, "invalid_argument", "lens_correction must be an object");
         for (const auto& kv : lc.items()) {
             if (kv.key() != "distortion" && kv.key() != "tca" && kv.key() != "vignetting" &&
-                kv.key() != "auto_crop" && kv.key() != "profile_id") {
+                kv.key() != "auto_crop" && kv.key() != "profile_id" &&
+                kv.key() != "defringe_purple_amount" && kv.key() != "defringe_purple_hue" &&
+                kv.key() != "defringe_green_amount" && kv.key() != "defringe_green_hue") {
                 throw StoreError(2, "invalid_argument", "Unsupported lens_correction key: " + kv.key());
             }
         }
@@ -1687,6 +2062,10 @@ ParsedAdjustments parseAndValidateAdjustments(
             }
             l.profileId = lc.at("profile_id").get<std::string>();
         }
+        l.defringePurpleAmount = roundDigits(numIn(lc, "defringe_purple_amount", 0.0, 0.0, 20.0), 4);
+        l.defringePurpleHue = roundDigits(numIn(lc, "defringe_purple_hue", 50.0, 0.0, 100.0), 4);
+        l.defringeGreenAmount = roundDigits(numIn(lc, "defringe_green_amount", 0.0, 0.0, 20.0), 4);
+        l.defringeGreenHue = roundDigits(numIn(lc, "defringe_green_hue", 50.0, 0.0, 100.0), 4);
         out.lens = l;
     }
 
@@ -1771,7 +2150,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         {"supportsRawNoiseReduction", !isRaster},
         {"masterRecipeSettingsVersion", adj.masterRecipeSettingsVersion},
     };
-    if (adj.aiDenoiseBlend.has_value()) {
+    if (adj.aiDenoiseBlend.has_value() && *adj.aiDenoiseBlend != 100.0) {
         settings["aiDenoiseBlend"] = *adj.aiDenoiseBlend;
     }
     if (adj.chromaNoiseReduction.has_value() && *adj.chromaNoiseReduction != 0) {
@@ -1794,22 +2173,30 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         };
     }
     if (adj.hasAtmosphere) {
-        settings["atmosphere"] = {
+        Json atm = {
             {"clarity", adj.clarity},
             {"dehaze", adj.dehaze},
         };
+        if (adj.texture != 0.0) atm["texture"] = adj.texture;
+        settings["atmosphere"] = std::move(atm);
     }
+    if (adj.calibration.has_value()) settings["cameraCalibration"] = *adj.calibration;
+    if (adj.pointColor.has_value()) settings["pointColor"] = *adj.pointColor;
+    if (adj.selectiveColor.has_value()) settings["selectiveColor"] = *adj.selectiveColor;
+    if (adj.bwMixer.has_value()) settings["bwMixer"] = *adj.bwMixer;
+    if (adj.sharpenV2.has_value()) settings["sharpenV2"] = *adj.sharpenV2;
+    if (adj.filmOptics.has_value()) settings["filmOptics"] = *adj.filmOptics;
     if (adj.toneCurveConfig.has_value()) {
         settings["toneCurveConfig"] = *adj.toneCurveConfig;
     }
     if (adj.colorGradingCanonical.has_value()) {
         settings["colorGrading"] = *adj.colorGradingCanonical;
     }
-    if (adj.hsl.has_value()) {
+    if (adj.hsl.has_value() && !isDefaultHsl(*adj.hsl)) {
         settings["hsl"] = *adj.hsl;
     }
-    if (adj.effects.has_value()) {
-        settings["photoEffects"] = {
+    if (adj.effects.has_value() && !isDefaultEffects(*adj.effects)) {
+        Json fx = {
             {"vignetteAmount", adj.effects->vignetteAmount},
             {"vignetteMidpoint", adj.effects->vignetteMidpoint},
             {"vignetteRoundness", adj.effects->vignetteRoundness},
@@ -1819,9 +2206,12 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
             {"grainSize", adj.effects->grainSize},
             {"grainRoughness", adj.effects->grainRoughness},
         };
+        if (adj.effects->grainToneCurve != "legacy") fx["grainToneCurve"] = adj.effects->grainToneCurve;
+        if (adj.effects->grainFormatPreset != "custom") fx["grainFormatPreset"] = adj.effects->grainFormatPreset;
+        settings["photoEffects"] = std::move(fx);
     }
-    if (adj.lens.has_value()) {
-        settings["lensCorrection"] = {
+    if (adj.lens.has_value() && !isDefaultLens(*adj.lens)) {
+        Json lc = {
             {"distortion", adj.lens->distortion},
             {"tca", adj.lens->tca},
             {"vignetting", adj.lens->vignetting},
@@ -1829,8 +2219,13 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
             {"mode", adj.lens->profileId.has_value() ? "manual" : "automatic"},
             {"profileID", adj.lens->profileId.has_value() ? Json(*adj.lens->profileId) : Json(nullptr)},
         };
+        if (adj.lens->defringePurpleAmount != 0.0) lc["defringePurpleAmount"] = adj.lens->defringePurpleAmount;
+        if (adj.lens->defringePurpleHue != 50.0) lc["defringePurpleHue"] = adj.lens->defringePurpleHue;
+        if (adj.lens->defringeGreenAmount != 0.0) lc["defringeGreenAmount"] = adj.lens->defringeGreenAmount;
+        if (adj.lens->defringeGreenHue != 50.0) lc["defringeGreenHue"] = adj.lens->defringeGreenHue;
+        settings["lensCorrection"] = std::move(lc);
     }
-    if (adj.geometry.has_value()) {
+    if (adj.geometry.has_value() && !isDefaultGeometry(*adj.geometry)) {
         settings["geometry"] = {
             {"cropX", adj.geometry->cropX},
             {"cropY", adj.geometry->cropY},
@@ -1866,6 +2261,12 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         {"wavelet", "waveletNoiseReduction"},
         {"tone_curve", "toneCurveConfig"},
         {"color_grading", "colorGrading"},
+        {"calibration", "cameraCalibration"},
+        {"point_color", "pointColor"},
+        {"selective_color", "selectiveColor"},
+        {"bw", "bwMixer"},
+        {"sharpen_v2", "sharpenV2"},
+        {"film_optics", "filmOptics"},
         {"hsl", "hsl"},
         {"photo_effects", "photoEffects"},
         {"lens_correction", "lensCorrection"},
@@ -1875,7 +2276,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     };
     std::unordered_set<std::string> explicitKeys;
     for (const auto& [adjKey, settingsKey] : kKeyMap) {
-        if (adj.explicitInputs.count(adjKey) && settings.contains(settingsKey)) {
+        if ((adj.explicitInputs.count(adjKey) || adj.explicitNulls.count(adjKey)) && settings.contains(settingsKey)) {
             explicitKeys.insert(settingsKey);
         }
     }
@@ -1884,15 +2285,18 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     }
     if (adj.hasTemp) explicitKeys.insert("temperature");
     if (adj.hasTint) explicitKeys.insert("tint");
-    if ((adj.explicitInputs.count("black_point") || adj.explicitInputs.count("white_point") || adj.explicitInputs.count("vibrance")) &&
+    if ((adj.explicitInputs.count("black_point") || adj.explicitInputs.count("white_point") || adj.explicitInputs.count("vibrance") ||
+         adj.explicitNulls.count("black_point") || adj.explicitNulls.count("white_point") || adj.explicitNulls.count("vibrance")) &&
         settings.contains("toneControls")) {
         explicitKeys.insert("toneControls");
     }
-    if ((adj.explicitInputs.count("clarity") || adj.explicitInputs.count("dehaze")) &&
+    if ((adj.explicitInputs.count("clarity") || adj.explicitInputs.count("dehaze") || adj.explicitInputs.count("texture") ||
+         adj.explicitNulls.count("clarity") || adj.explicitNulls.count("dehaze") || adj.explicitNulls.count("texture")) &&
         settings.contains("atmosphere")) {
         explicitKeys.insert("atmosphere");
     }
-    if (explicitKeys.count("toneCurveConfig") && settings.at("toneCurveConfig").value("mode", "") == "custom") {
+    if (explicitKeys.count("toneCurveConfig") && settings.contains("toneCurveConfig") &&
+        settings.at("toneCurveConfig").value("mode", "") == "custom") {
         explicitKeys.insert("toneCurve");
     }
     if (adj.masterRecipeId.has_value()) {
@@ -2052,33 +2456,55 @@ std::string syncMacEditsFile(
                     mergedSettings[k] = v;
                 }
             }
-            if (adj.chromaNoiseReduction.has_value()) {
-                if (*adj.chromaNoiseReduction == 0) {
-                    mergedSettings.erase("chromaNoiseReduction");
-                } else {
-                    mergedSettings["chromaNoiseReduction"] = static_cast<double>(*adj.chromaNoiseReduction);
+            auto touched = [&](const char* key) -> bool {
+                return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
+            };
+            static const std::array<std::pair<const char*, const char*>, 15> kResetEraseKeys = {{
+                {"ai_denoise_blend", "aiDenoiseBlend"},
+                {"wavelet", "waveletNoiseReduction"},
+                {"tone_curve", "toneCurveConfig"},
+                {"color_grading", "colorGrading"},
+                {"calibration", "cameraCalibration"},
+                {"point_color", "pointColor"},
+                {"selective_color", "selectiveColor"},
+                {"bw", "bwMixer"},
+                {"sharpen_v2", "sharpenV2"},
+                {"film_optics", "filmOptics"},
+                {"hsl", "hsl"},
+                {"photo_effects", "photoEffects"},
+                {"lens_correction", "lensCorrection"},
+                {"geometry", "geometry"},
+                {"chroma_noise_reduction", "chromaNoiseReduction"},
+            }};
+            for (const auto& [adjKey, settingsKey] : kResetEraseKeys) {
+                if (touched(adjKey) && !newState.at("settings").contains(settingsKey)) {
+                    mergedSettings.erase(settingsKey);
                 }
             }
-            if (adj.explicitInputs.count("black_point") || adj.explicitInputs.count("white_point") || adj.explicitInputs.count("vibrance")) {
+            if (touched("black_point") || touched("white_point") || touched("vibrance")) {
                 Json tc = (mergedSettings.contains("toneControls") && mergedSettings.at("toneControls").is_object())
                     ? mergedSettings.at("toneControls")
                     : Json{{"blackPoint", 0.0}, {"whitePoint", 0.0}, {"vibrance", 0.0}};
-                if (adj.explicitInputs.count("black_point")) tc["blackPoint"] = adj.blackPoint;
-                if (adj.explicitInputs.count("white_point")) tc["whitePoint"] = adj.whitePoint;
-                if (adj.explicitInputs.count("vibrance")) tc["vibrance"] = adj.vibrance;
+                if (touched("black_point")) tc["blackPoint"] = adj.blackPoint;
+                if (touched("white_point")) tc["whitePoint"] = adj.whitePoint;
+                if (touched("vibrance")) tc["vibrance"] = adj.vibrance;
                 if (tc.value("blackPoint", 0.0) == 0.0 && tc.value("whitePoint", 0.0) == 0.0 && tc.value("vibrance", 0.0) == 0.0) {
                     mergedSettings.erase("toneControls");
                 } else {
                     mergedSettings["toneControls"] = std::move(tc);
                 }
             }
-            if (adj.explicitInputs.count("clarity") || adj.explicitInputs.count("dehaze")) {
+            if (touched("clarity") || touched("dehaze") || touched("texture")) {
                 Json atm = (mergedSettings.contains("atmosphere") && mergedSettings.at("atmosphere").is_object())
                     ? mergedSettings.at("atmosphere")
                     : Json{{"clarity", 0.0}, {"dehaze", 0.0}};
-                if (adj.explicitInputs.count("clarity")) atm["clarity"] = adj.clarity;
-                if (adj.explicitInputs.count("dehaze")) atm["dehaze"] = adj.dehaze;
-                if (atm.value("clarity", 0.0) == 0.0 && atm.value("dehaze", 0.0) == 0.0) {
+                if (touched("clarity")) atm["clarity"] = adj.clarity;
+                if (touched("dehaze")) atm["dehaze"] = adj.dehaze;
+                if (touched("texture")) {
+                    if (adj.texture == 0.0) atm.erase("texture");
+                    else atm["texture"] = adj.texture;
+                }
+                if (atm.value("clarity", 0.0) == 0.0 && atm.value("dehaze", 0.0) == 0.0 && atm.value("texture", 0.0) == 0.0) {
                     mergedSettings.erase("atmosphere");
                 } else {
                     mergedSettings["atmosphere"] = std::move(atm);
@@ -2323,20 +2749,23 @@ std::string syncWindowsEditsFile(
         Json mergedSettings = existingSettings;
         mergedSettings["SettingsVersion"] = 2;
 
+        auto touched = [&](const char* key) -> bool {
+            return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
+        };
         std::array<double, 10> vals = extractOrMigrateWindowsValues(existingSettings);
-        if (adj.explicitInputs.count("strength")) vals[0] = adj.strength;
-        if (adj.explicitInputs.count("exposure")) vals[1] = adj.exposure;
+        if (touched("strength")) vals[0] = adj.strength;
+        if (touched("exposure")) vals[1] = adj.exposure;
         if (adj.hasWhiteBalanceMode || adj.hasTemp) vals[2] = adj.effectiveTemp;
         if (adj.hasWhiteBalanceMode || adj.hasTint) vals[3] = adj.effectiveTint;
-        if (adj.explicitInputs.count("contrast")) vals[4] = 1.0 + adj.contrastPct / 100.0;
-        if (adj.explicitInputs.count("highlights")) vals[5] = -adj.highlightsPct / 100.0;
-        if (adj.explicitInputs.count("shadows")) vals[6] = adj.shadowsPct / 100.0;
-        if (adj.explicitInputs.count("s_curve") ||
+        if (touched("contrast")) vals[4] = 1.0 + adj.contrastPct / 100.0;
+        if (touched("highlights")) vals[5] = -adj.highlightsPct / 100.0;
+        if (touched("shadows")) vals[6] = adj.shadowsPct / 100.0;
+        if (touched("s_curve") ||
             (adj.toneCurveConfig.has_value() && adj.toneCurveConfig->value("mode", "") == "custom")) {
             vals[7] = adj.sCurvePct / 100.0;
         }
-        if (adj.explicitInputs.count("saturation")) vals[8] = 1.0 + adj.saturationPct / 100.0;
-        if (adj.explicitInputs.count("sharpening")) vals[9] = adj.sharpeningPct / 100.0;
+        if (touched("saturation")) vals[8] = 1.0 + adj.saturationPct / 100.0;
+        if (touched("sharpening")) vals[9] = adj.sharpeningPct / 100.0;
         mergedSettings["Values"] = Json::array({
             vals[0], vals[1], vals[2], vals[3], vals[4],
             vals[5], vals[6], vals[7], vals[8], vals[9],
@@ -2354,15 +2783,15 @@ std::string syncWindowsEditsFile(
         if (adj.explicitInputs.count("x3f_mode") || !mergedSettings.contains("X3fMode")) {
             mergedSettings["X3fMode"] = adj.x3fMode;
         }
-        if (adj.explicitInputs.count("ai_denoise_enabled") || !mergedSettings.contains("AIDenoiseEnabled")) {
+        if (touched("ai_denoise_enabled") || !mergedSettings.contains("AIDenoiseEnabled")) {
             mergedSettings["AIDenoiseEnabled"] = adj.aiDenoiseEnabled;
         }
-        if (adj.explicitInputs.count("ai_denoise_blend")) {
-            if (*adj.aiDenoiseBlend == 100.0) mergedSettings.erase("AIDenoiseBlend");
+        if (touched("ai_denoise_blend")) {
+            if (!adj.aiDenoiseBlend.has_value() || *adj.aiDenoiseBlend == 100.0) mergedSettings.erase("AIDenoiseBlend");
             else mergedSettings["AIDenoiseBlend"] = *adj.aiDenoiseBlend;
         }
-        if (adj.chromaNoiseReduction.has_value()) {
-            mergedSettings["DisplayChromaDenoise"] = *adj.chromaNoiseReduction;
+        if (touched("chroma_noise_reduction")) {
+            mergedSettings["DisplayChromaDenoise"] = adj.chromaNoiseReduction.value_or(0);
         } else if (!mergedSettings.contains("DisplayChromaDenoise")) {
             mergedSettings["DisplayChromaDenoise"] = 0;
         }
@@ -2373,18 +2802,13 @@ std::string syncWindowsEditsFile(
                 {"Chroma", adj.wavelet->chroma},
                 {"Coarse", adj.wavelet->coarse},
             };
+        } else if (adj.explicitNulls.count("wavelet")) {
+            mergedSettings["Denoise"] = {{"Enabled", false}, {"Luma", 0.0}, {"Chroma", 46.0}, {"Coarse", 50.0}};
         }
         if (adj.effects.has_value()) {
-            mergedSettings["Effects"] = {
-                {"VignetteAmount", adj.effects->vignetteAmount},
-                {"VignetteMidpoint", adj.effects->vignetteMidpoint},
-                {"VignetteRoundness", adj.effects->vignetteRoundness},
-                {"VignetteFeather", adj.effects->vignetteFeather},
-                {"VignetteHighlights", adj.effects->vignetteHighlights},
-                {"GrainAmount", adj.effects->grainAmount},
-                {"GrainSize", adj.effects->grainSize},
-                {"GrainRoughness", adj.effects->grainRoughness},
-            };
+            mergedSettings["Effects"] = buildWindowsEffectsJson(*adj.effects);
+        } else if (adj.explicitNulls.count("photo_effects")) {
+            mergedSettings["Effects"] = defaultWindowsEffectsJson();
         }
         if (adj.hsl.has_value()) {
             Json hslArr = Json::array();
@@ -2392,18 +2816,13 @@ std::string syncWindowsEditsFile(
                 for (const Json& v : adj.hsl->at(axis)) hslArr.push_back(v);
             }
             mergedSettings["Hsl"] = {{"Values", std::move(hslArr)}};
+        } else if (adj.explicitNulls.count("hsl")) {
+            mergedSettings["Hsl"] = {{"Values", std::vector<double>(24, 0.0)}};
         }
         if (adj.lens.has_value()) {
-            mergedSettings["Lens"] = {
-                {"Distortion", adj.lens->distortion},
-                {"Tca", adj.lens->tca},
-                {"AutoCrop", adj.lens->autoCrop},
-                {"Manual", adj.lens->profileId.has_value()},
-                {"ProfileId", adj.lens->profileId.has_value() ? Json(*adj.lens->profileId) : Json(nullptr)},
-                {"FocalLength", nullptr},
-                {"CropFactor", nullptr},
-                {"Vignetting", adj.lens->vignetting},
-            };
+            mergedSettings["Lens"] = buildWindowsLensJson(*adj.lens);
+        } else if (adj.explicitNulls.count("lens_correction")) {
+            mergedSettings["Lens"] = defaultWindowsLensJson();
         }
         if (adj.geometry.has_value()) {
             mergedSettings["Geometry"] = {
@@ -2418,37 +2837,59 @@ std::string syncWindowsEditsFile(
                 {"PerspectiveHorizontal", adj.geometry->perspectiveHorizontal},
                 {"PerspectiveVertical", adj.geometry->perspectiveVertical},
             };
+        } else if (adj.explicitNulls.count("geometry")) {
+            mergedSettings["Geometry"] = {
+                {"CropX", 0.0}, {"CropY", 0.0}, {"CropWidth", 1.0}, {"CropHeight", 1.0},
+                {"QuarterTurns", 0}, {"FlipHorizontal", false}, {"FlipVertical", false},
+                {"StraightenDegrees", 0.0}, {"PerspectiveHorizontal", 0.0}, {"PerspectiveVertical", 0.0},
+            };
         }
-        if (adj.explicitInputs.count("black_point") || adj.explicitInputs.count("white_point") || adj.explicitInputs.count("vibrance")) {
+        if (touched("black_point") || touched("white_point") || touched("vibrance")) {
             Json tc = (mergedSettings.contains("ToneControls") && mergedSettings.at("ToneControls").is_object())
                 ? mergedSettings.at("ToneControls")
                 : Json{{"BlackPoint", 0.0}, {"WhitePoint", 0.0}, {"Vibrance", 0.0}};
-            if (adj.explicitInputs.count("black_point")) tc["BlackPoint"] = adj.blackPoint;
-            if (adj.explicitInputs.count("white_point")) tc["WhitePoint"] = adj.whitePoint;
-            if (adj.explicitInputs.count("vibrance")) tc["Vibrance"] = adj.vibrance;
+            if (touched("black_point")) tc["BlackPoint"] = adj.blackPoint;
+            if (touched("white_point")) tc["WhitePoint"] = adj.whitePoint;
+            if (touched("vibrance")) tc["Vibrance"] = adj.vibrance;
             if (tc.value("BlackPoint", 0.0) == 0.0 && tc.value("WhitePoint", 0.0) == 0.0 && tc.value("Vibrance", 0.0) == 0.0) {
                 mergedSettings.erase("ToneControls");
             } else {
                 mergedSettings["ToneControls"] = std::move(tc);
             }
         }
-        if (adj.explicitInputs.count("clarity") || adj.explicitInputs.count("dehaze")) {
+        if (touched("clarity") || touched("dehaze") || touched("texture")) {
             Json atm = (mergedSettings.contains("Atmosphere") && mergedSettings.at("Atmosphere").is_object())
                 ? mergedSettings.at("Atmosphere")
                 : Json{{"Clarity", 0.0}, {"Dehaze", 0.0}};
-            if (adj.explicitInputs.count("clarity")) atm["Clarity"] = adj.clarity;
-            if (adj.explicitInputs.count("dehaze")) atm["Dehaze"] = adj.dehaze;
-            if (atm.value("Clarity", 0.0) == 0.0 && atm.value("Dehaze", 0.0) == 0.0) {
+            if (touched("clarity")) atm["Clarity"] = adj.clarity;
+            if (touched("dehaze")) atm["Dehaze"] = adj.dehaze;
+            if (touched("texture")) atm["Texture"] = adj.texture;
+            if (atm.value("Clarity", 0.0) == 0.0 && atm.value("Dehaze", 0.0) == 0.0 && atm.value("Texture", 0.0) == 0.0) {
                 mergedSettings.erase("Atmosphere");
             } else {
+                if (atm.value("Texture", 0.0) == 0.0) atm.erase("Texture");
                 mergedSettings["Atmosphere"] = std::move(atm);
             }
         }
+        auto syncOptionalBlock = [&](const char* adjKey, const char* winKey, const std::optional<Json>& value) {
+            if (value.has_value()) mergedSettings[winKey] = *value;
+            else if (touched(adjKey)) mergedSettings.erase(winKey);
+        };
+        syncOptionalBlock("calibration", "CameraCalibration", adj.calibration);
+        syncOptionalBlock("point_color", "PointColor", adj.pointColor);
+        syncOptionalBlock("selective_color", "SelectiveColor", adj.selectiveColor);
+        syncOptionalBlock("bw", "BwMixer", adj.bwMixer);
+        syncOptionalBlock("sharpen_v2", "SharpenV2", adj.sharpenV2);
+        syncOptionalBlock("film_optics", "FilmOptics", adj.filmOptics);
         if (adj.colorGradingCanonical.has_value()) {
             mergedSettings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
+        } else if (adj.explicitNulls.count("color_grading")) {
+            mergedSettings.erase("ColorGrading");
         }
         if (adj.toneCurveConfig.has_value()) {
             mergedSettings["Curve"] = *adj.toneCurveConfig;
+        } else if (adj.explicitNulls.count("tone_curve")) {
+            mergedSettings.erase("Curve");
         }
         if (adj.explicitInputs.count("master_recipe_settings_version") || !mergedSettings.contains("MasterRecipeSettingsVersion")) {
             mergedSettings["MasterRecipeSettingsVersion"] = adj.masterRecipeSettingsVersion;
@@ -2502,26 +2943,13 @@ std::string syncWindowsEditsFile(
                 ? Json{{"Enabled", adj.wavelet->enabled}, {"Luma", adj.wavelet->luma}, {"Chroma", adj.wavelet->chroma}, {"Coarse", adj.wavelet->coarse}}
                 : Json{{"Enabled", false}, {"Luma", 0.0}, {"Chroma", 46.0}, {"Coarse", 50.0}}},
             {"Effects", adj.effects.has_value()
-                ? Json{
-                    {"VignetteAmount", adj.effects->vignetteAmount}, {"VignetteMidpoint", adj.effects->vignetteMidpoint},
-                    {"VignetteRoundness", adj.effects->vignetteRoundness}, {"VignetteFeather", adj.effects->vignetteFeather},
-                    {"VignetteHighlights", adj.effects->vignetteHighlights}, {"GrainAmount", adj.effects->grainAmount},
-                    {"GrainSize", adj.effects->grainSize}, {"GrainRoughness", adj.effects->grainRoughness}}
-                : Json{
-                    {"VignetteAmount", 0.0}, {"VignetteMidpoint", 50.0}, {"VignetteRoundness", 0.0},
-                    {"VignetteFeather", 50.0}, {"VignetteHighlights", 0.0}, {"GrainAmount", 0.0},
-                    {"GrainSize", 25.0}, {"GrainRoughness", 50.0}}},
+                ? buildWindowsEffectsJson(*adj.effects)
+                : defaultWindowsEffectsJson()},
             {"DisplayChromaDenoise", adj.chromaNoiseReduction.value_or(0)},
             {"MasterRecipeID", adj.masterRecipeId.has_value() ? Json(*adj.masterRecipeId) : Json(nullptr)},
             {"Lens", adj.lens.has_value()
-                ? Json{
-                    {"Distortion", adj.lens->distortion}, {"Tca", adj.lens->tca},
-                    {"AutoCrop", adj.lens->autoCrop}, {"Manual", adj.lens->profileId.has_value()},
-                    {"ProfileId", adj.lens->profileId.has_value() ? Json(*adj.lens->profileId) : Json(nullptr)},
-                    {"FocalLength", nullptr}, {"CropFactor", nullptr}, {"Vignetting", adj.lens->vignetting}}
-                : Json{
-                    {"Distortion", false}, {"Tca", false}, {"AutoCrop", true}, {"Manual", false},
-                    {"ProfileId", nullptr}, {"FocalLength", nullptr}, {"CropFactor", nullptr}, {"Vignetting", false}}},
+                ? buildWindowsLensJson(*adj.lens)
+                : defaultWindowsLensJson()},
             {"Geometry", adj.geometry.has_value()
                 ? Json{
                     {"CropX", adj.geometry->cropX}, {"CropY", adj.geometry->cropY},
@@ -2555,8 +2983,16 @@ std::string syncWindowsEditsFile(
             settings["ToneControls"] = {{"BlackPoint", adj.blackPoint}, {"WhitePoint", adj.whitePoint}, {"Vibrance", adj.vibrance}};
         }
         if (adj.hasAtmosphere) {
-            settings["Atmosphere"] = {{"Clarity", adj.clarity}, {"Dehaze", adj.dehaze}};
+            Json atm = {{"Clarity", adj.clarity}, {"Dehaze", adj.dehaze}};
+            if (adj.texture != 0.0) atm["Texture"] = adj.texture;
+            settings["Atmosphere"] = std::move(atm);
         }
+        if (adj.calibration.has_value()) settings["CameraCalibration"] = *adj.calibration;
+        if (adj.pointColor.has_value()) settings["PointColor"] = *adj.pointColor;
+        if (adj.selectiveColor.has_value()) settings["SelectiveColor"] = *adj.selectiveColor;
+        if (adj.bwMixer.has_value()) settings["BwMixer"] = *adj.bwMixer;
+        if (adj.sharpenV2.has_value()) settings["SharpenV2"] = *adj.sharpenV2;
+        if (adj.filmOptics.has_value()) settings["FilmOptics"] = *adj.filmOptics;
         if (adj.colorGradingCanonical.has_value()) {
             settings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         }
@@ -3029,6 +3465,10 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
     } catch (const std::exception& err) {
         return GuiStoreResult{false, GuiStoreStatus::InvalidArgument, "invalid_argument", err.what(), ""};
     }
+}
+
+bool isHdrTransferFieldSupported(const std::string& field, int hdrProcessingVersion) {
+    return hdrSupportedFields(hdrProcessingVersion).count(field) != 0;
 }
 
 } // namespace gui_store

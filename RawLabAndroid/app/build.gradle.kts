@@ -100,6 +100,7 @@ val prepareExternalLuts by tasks.registering {
         }
     }
 }
+apply(from = "library-notices.gradle.kts")
 val prepareAssets by tasks.registering(Sync::class) {
     dependsOn(prepareExternalLuts)
     into(generatedAssets)
@@ -135,11 +136,18 @@ val prepareAssets by tasks.registering(Sync::class) {
     }
     from(repo.resolve("RawLabMac/Resources/Licenses")) {
         into("licenses"); include("LibRaw-COPYRIGHT", "LibRaw-LICENSE.*", "LibRaw-X3F-BSD.txt",
-            "libjpeg-turbo-LICENSE.md", "libjpeg-turbo-README.ijg", "libspng-LICENSE.txt",
-            "stb-MIT-LICENSE.txt")
+            "libjpeg-turbo-LICENSE.md", "libjpeg-turbo-README.ijg", "libspng-LICENSE.txt")
     }
     from("src/main/notices") { into("licenses") }
-    from(hdrCodecSources.map { it[0] }) { into("licenses/libultrahdr"); include("LICENSE", "LICENSE_*") }
+    from(hdrCodecSources.map { it[0] }) { into("licenses/libultrahdr"); include("LICENSE", "LICENSE-*") }
+    // uhdr 静态链接其 third_party/image_io（含 BSD 许可的 modp_b64）；文件名与 lutools/cmake/hdr-codec.cmake 一致
+    for ((source, name) in listOf(
+        "third_party/image_io/LICENSE" to "image_io-LICENSE",
+        "third_party/image_io/src/modp_b64/LICENSE" to "modp_b64-LICENSE",
+        "adobe-hdr-gain-map-license/NOTICE" to "adobe-hdr-gain-map-NOTICE",
+    )) {
+        from(hdrCodecSources.map { it[0].resolve(source) }) { into("licenses/libultrahdr"); rename { name } }
+    }
     from(hdrCodecSources.map { it[2].resolve("COPYING") }) { into("licenses/libheif") }
     from(hdrCodecSources.map { it[3].resolve("COPYING") }) { into("licenses/libde265") }
     from(hdrCodecSources.map { it[4].resolve("LICENSE") }) { into("licenses/lcms2") }
@@ -160,8 +168,8 @@ android {
         applicationId = "com.rawlab.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.13.0"
+        versionCode = 26
+        versionName = "0.14.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared") } }
@@ -213,12 +221,13 @@ val compileHostCameraJni by tasks.registering {
     val sonyPtpipCpp = File(repoRoot, "lutools/src/core/sony_ptpip.cpp")
     val sonyPtpipH = File(repoRoot, "lutools/src/core/sony_ptpip.h")
     val sonyPtpipCCpp = File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp")
-    val jniCameraCpp = file("src/main/cpp/jni_camera.cpp")
+    val jniCameraSources = listOf(file("src/main/cpp/jni_camera_protocol.cpp"), file("src/main/cpp/jni_camera_focus.cpp"))
+    val jniCameraHeader = file("src/main/cpp/jni_camera_common.h")
     val cHeader = File(repoRoot, "lutools/include/sony2fuji/ffi/sony2fuji_c.h")
     val includeDir = File(repoRoot, "lutools/include")
     val srcDir = File(repoRoot, "lutools/src")
 
-    inputs.files(sonyPtpipCpp, sonyPtpipH, sonyPtpipCCpp, jniCameraCpp, cHeader)
+    inputs.files(sonyPtpipCpp, sonyPtpipH, sonyPtpipCCpp, jniCameraSources, jniCameraHeader, cHeader)
     inputs.property("osName", System.getProperty("os.name").orEmpty())
     inputs.property("osArch", System.getProperty("os.arch").orEmpty())
     outputs.file(hostCameraJniLib)
@@ -278,7 +287,9 @@ val compileHostCameraJni by tasks.registering {
             "-I${File(jdkHome, "include/$osInclude").absolutePath}",
             sonyPtpipCpp.absolutePath,
             sonyPtpipCCpp.absolutePath,
-            jniCameraCpp.absolutePath,
+        )
+        cmd += jniCameraSources.map { it.absolutePath }
+        cmd += listOf(
             "-o",
             outFile.absolutePath,
         )
@@ -303,6 +314,15 @@ for (variant in listOf("Debug", "Release")) {
         dependsOn("externalNativeBuild$variant")
     }
 }
+// 依赖许可清单作为生成的 assets 源挂到每个应用变体：debug 与 release 的许可对话框都显示它，
+// AGP 把它接到合并 assets 的任务上并带上对生成任务的依赖（lint 不读生成的 assets）；JVM 单元测试不触发它。
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(tasks.named("generateLibraryNotices")) { task ->
+            task.extensions.getByName("outputDirectory") as DirectoryProperty
+        }
+    }
+}
 tasks.matching {
     it.name.endsWith("AndroidTestAssets") || it.name.endsWith("AndroidTestLintModel") ||
         (it.name.startsWith("lintAnalyze") && it.name.endsWith("AndroidTest"))
@@ -323,6 +343,12 @@ dependencies {
     implementation("com.fasterxml.jackson.core:jackson-core:2.18.3")
     implementation("com.github.mwiede:jsch:2.28.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    val cameraXVersion = "1.4.2"
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
+    implementation("androidx.camera:camera-view:$cameraXVersion")
+    implementation("com.google.zxing:core:3.5.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Keep ActivityScenario helpers in the debug app instead of launching another package.
     debugImplementation("androidx.test:core:1.6.1")

@@ -324,7 +324,7 @@ public static class AdjustmentTransfer
         var result=new Dictionary<F,float> {[F.Strength]=(float)a[Parameter.Strength],[F.Exposure]=r.ExposureEv,[F.Contrast]=r.Contrast,
             [F.Highlights]=r.Highlights,[F.Shadows]=r.Shadows,[F.SCurve]=(float)Math.Clamp(a[Parameter.ToneCurve]*a.RefinementScale,-1,1),[F.Saturation]=r.Saturation,[F.Sharpening]=r.Sharpening,
             [F.BlackPoint]=(float)a.RenderToneControls.BlackPoint,[F.WhitePoint]=(float)a.RenderToneControls.WhitePoint,[F.Vibrance]=(float)a.RenderToneControls.Vibrance,
-            [F.Clarity]=(float)a.RenderAtmosphere.Clarity,[F.Dehaze]=(float)a.RenderAtmosphere.Dehaze};
+            [F.Clarity]=(float)a.RenderAtmosphere.Clarity,[F.Dehaze]=(float)a.RenderAtmosphere.Dehaze,[F.Texture]=(float)a.RenderAtmosphere.Texture};
         var hsl=a.RenderHsl.Values;
         foreach(var field in AdjustmentFields.All) if(field.HslIndex() is {} index) result[field]=(float)hsl[index];
         return result;
@@ -347,8 +347,18 @@ public static class AdjustmentTransfer
             s.MasterRecipeSettingsVersion>=4 && AdjustmentFields.RefinementScalars.Contains(field);
         var identity=field is F.Contrast or F.Saturation ? 1.0 : 0.0;var scale=Scale(s);
         if(scaled && scale==0 && value!=identity) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
+        var model=field.Spec().WindowsModel;
+        AdjustmentSnapshot? TryClamped(double raw)
+        {
+            if(!scaled || s.MasterRecipeID==null || scale==1 || !double.IsFinite(raw) ||
+                model.Min is not {} min || model.Max is not {} max || raw>=min && raw<=max) return null;
+            var clamped=AdjustmentTransferValues.SetLogical(s,field,Math.Clamp(raw,min,max));
+            return EffectiveNumbers(clamped)[field]==value ? clamped : null;
+        }
         if(precise is {} exact) {
-            var preferred=AdjustmentTransferValues.SetLogical(s,field,!scaled ? exact : scale==0 ? identity : identity+(exact-identity)/scale);
+            var rawExact=!scaled ? exact : scale==0 ? identity : identity+(exact-identity)/scale;
+            if(TryClamped(rawExact) is {} clampedExact) return clampedExact;
+            var preferred=AdjustmentTransferValues.SetLogical(s,field,rawExact);
             if(EffectiveNumbers(preferred)[field]==value)return preferred;
         }
         var logical=!scaled ? value : scale==0 ? identity : identity+(value-identity)/scale;

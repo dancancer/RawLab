@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.drawscope.Stroke
 import com.rawlab.android.editor.controls.HslTargetActions
+import com.rawlab.android.editor.controls.PointColorProbeActions
 import com.rawlab.android.editor.controls.WbProbeActions
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
@@ -133,10 +134,11 @@ private fun DetailOverlayTiles(
     val resolved = ArrayList<Pair<PreviewDetailOverlay, androidx.compose.ui.graphics.ImageBitmap>>(tiles.size)
     for (tile in tiles) {
         key(tile.tileKey ?: tile.normalizedRect) {
+            val tileResetKey = tile.tileKey ?: tile.normalizedRect
             val rawBitmap = if (useNeutral) {
-                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrNeutral, hdrParameters, fp16Enabled)) ?: tile.neutral
+                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrNeutral, hdrParameters, fp16Enabled, resetKey = tileResetKey)) ?: tile.neutral
             } else {
-                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrResult, hdrParameters, fp16Enabled)) ?: tile.result
+                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrResult, hdrParameters, fp16Enabled, resetKey = tileResetKey)) ?: tile.result
             }
             if (rawBitmap != null) {
                 val displayBitmap = InspectionBitmap.rememberBitmap(rawBitmap, overlayMode)
@@ -171,6 +173,7 @@ internal fun PhotoCanvas(
     hslTarget: HslTargetActions? = null, workspaceControls: Boolean = false,
     histogramExpanded: Boolean? = null, onHistogramExpandedChange: (Boolean) -> Unit = {},
     hdrPreview: PhotoHDRPreview = rememberPhotoHDRPreview(pair.hdr?.result),
+    hdrResetKey: Any? = null,
     detail: PreviewDetailOverlay? = null,
     detailTiles: List<PreviewDetailOverlay> = emptyList(),
     onDetailRequest: (ViewportRoiRequest?) -> Unit = {},
@@ -178,6 +181,8 @@ internal fun PhotoCanvas(
     onInspectionMove: (Float, Float) -> Unit = { _, _ -> },
     onInspectionAnchorSelect: (Long) -> Unit = {},
     wbProbe: WbProbeActions? = null,
+    pointColorProbe: PointColorProbeActions? = null,
+    sharpenMaskBitmap: android.graphics.Bitmap? = null,
 ) {
     val wipeDescription = stringResource(R.string.editor_compare_split)
     val fitDescription = stringResource(R.string.zoom_fit)
@@ -191,6 +196,7 @@ internal fun PhotoCanvas(
     val hold by rememberUpdatedState(onHoldBefore)
     val target by rememberUpdatedState(hslTarget)
     val probe by rememberUpdatedState(wbProbe)
+    val pointProbe by rememberUpdatedState(pointColorProbe)
     val latestOnDetailRequest by rememberUpdatedState(onDetailRequest)
     val latestInspection by rememberUpdatedState(inspection)
     val latestOnInspectionMove by rememberUpdatedState(onInspectionMove)
@@ -203,7 +209,7 @@ internal fun PhotoCanvas(
     var inspectionTouch by remember { mutableStateOf<Offset?>(null) }
     var inspectionAnchorPt by remember { mutableStateOf<Offset?>(null) }
     val hdrParameters = hdrPreview.parameters
-    DisposableEffect(Unit) { onDispose { hold(false); target?.cancel(); probe?.cancel() } }
+    DisposableEffect(Unit) { onDispose { hold(false); target?.cancel(); probe?.cancel(); pointProbe?.cancel() } }
     BoxWithConstraints(Modifier.fillMaxSize().padding(if (margins) photoViewMargin else 0.dp).clipToBounds()) {
         if (constraints.maxWidth == 0 || constraints.maxHeight == 0) return@BoxWithConstraints
         val canvasWidth = constraints.maxWidth.toFloat(); val canvasHeight = constraints.maxHeight.toFloat()
@@ -230,20 +236,10 @@ internal fun PhotoCanvas(
             if (pair.hdr != null) 1280 else 2048,
             active = true,
         )
-        // Use the current pane geometry, not globally-positioned hit-test bounds: those
-        // also contain this overlay and arrive a frame after a resize/zoom/mode change.
-        val captionTop = if (sideBySide && horizontal) {
-            val labelStyle = MaterialTheme.typography.labelSmall
-            val measurer = rememberTextMeasurer()
-            val labelHeight = maxOf(measurer.measure(beforeLabel, labelStyle, maxLines = 1).size.height,
-                measurer.measure(afterLabel, labelStyle, maxLines = 1).size.height)
-            photoImageRect(primary, projectedZoom).bottom - labelHeight -
-                with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
-        } else null
         LaunchedEffect(previewEdge) { onPreviewSizeChange(previewEdge) }
         LaunchedEffect(detailRequest, pair.nativeWidth, pair.nativeHeight) { latestOnDetailRequest(detailRequest) }
         val percent = "${(projectedZoom.scale * 100).roundToInt()}%"
-        val before = holdingBefore && !compare && hslTarget == null && wbProbe == null
+        val before = holdingBefore && !compare && hslTarget == null && wbProbe == null && pointColorProbe == null
         val resultOrigin = Offset(if (sideBySide && horizontal) primary.width + gapPx else 0f,
             if (sideBySide && !horizontal) primary.height + gapPx else 0f)
         val touchImage by rememberUpdatedState(pair.result)
@@ -268,15 +264,16 @@ internal fun PhotoCanvas(
                 }
                 val wipe = compare && mode == ComparisonMode.WIPE
                 val overlayActive = inspection.overlay.isActive
-                val hdrBitmap = if (overlayActive) null else if (neutralOnly || before)
-                    HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled)
+                val activeMaskBitmap = if (!neutralOnly && !before) sharpenMaskBitmap else null
+                val hdrBitmap = if (overlayActive || activeMaskBitmap != null) null else if (neutralOnly || before)
+                    HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey)
                 else hdrPreview.bitmap
                 val rawShownBitmap = hdrBitmap ?: if (neutralOnly || before) pair.neutral else pair.result
-                val shownBitmap = InspectionBitmap.rememberBitmap(rawShownBitmap, inspection.overlay)
-                val activeTiles = if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else listOfNotNull(detail)
+                val shownBitmap = activeMaskBitmap ?: InspectionBitmap.rememberBitmap(rawShownBitmap, inspection.overlay)
+                val activeTiles = if (activeMaskBitmap != null) emptyList() else if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else listOfNotNull(detail)
                 Box(Modifier.fillMaxSize()
-                    .pointerInput(state, area, compare, mode, viewingEnabled, hslTarget != null, wbProbe != null, inspection.monitorEnabled) {
-                        if (hslTarget == null && wbProbe == null && !inspection.monitorEnabled) detectTapGestures(onDoubleTap = { hold(false); state.doubleTap(it, area) },
+                    .pointerInput(state, area, compare, mode, viewingEnabled, hslTarget != null, wbProbe != null, pointColorProbe != null, inspection.monitorEnabled) {
+                        if (hslTarget == null && wbProbe == null && pointColorProbe == null && !inspection.monitorEnabled) detectTapGestures(onDoubleTap = { hold(false); state.doubleTap(it, area) },
                             onLongPress = { if (!compare && viewingEnabled) hold(true) },
                             onPress = { try { tryAwaitRelease() } finally { hold(false) } }, onTap = { if (viewingEnabled || !showOverlays) tap() })
                     }) {
@@ -291,7 +288,7 @@ internal fun PhotoCanvas(
                             clipRect(image.left, image.top, x, image.bottom) { this@drawWithContent.drawContent() }
                             drawLine(Color.White, Offset(x, image.top), Offset(x, image.bottom), 1.dp.toPx())
                         }) {
-                            val neutralBase = if (overlayActive) null else HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled)
+                            val neutralBase = if (overlayActive) null else HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey)
                             val neutralShown = InspectionBitmap.rememberBitmap(neutralBase ?: pair.neutral, inspection.overlay)
                             Image(neutralShown.asImageBitmap(), null, transform, contentScale = ContentScale.Fit)
                             DetailOverlayTiles(activeTiles, useNeutral = true, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
@@ -323,17 +320,22 @@ internal fun PhotoCanvas(
                             val labels = if (paneLabel != null) listOf(paneLabel) else listOf(beforeLabel, afterLabel)
                             val labelStyle = MaterialTheme.typography.labelSmall
                             val measurer = rememberTextMeasurer()
-                            // 短照片放不下两条完整文案时分居两行；通常仍留在底部避开信息入口。
+                            // 底部两角被撤销与对比操作条占用，标签贴画面顶部；短照片放不下两条完整文案时分居上下两行。
                             val separateRows = paneLabel == null && labels.sumOf { measurer.measure(it, labelStyle).size.width } +
                                 with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.toPx() } > image.width
                             val labelPadding = if (separateRows) 0.dp else 4.dp
+                            // 滑动对比的“调整后”在右上角，会落到对比方式按钮（距顶 8–56dp）下面时让到按钮下方。
+                            val afterTop = with(androidx.compose.ui.platform.LocalDensity.current) {
+                                if (paneLabel == null && !separateRows && image.right > area.width - 60.dp.toPx())
+                                    (60.dp.toPx() - image.top).coerceAtLeast(0f).toDp() else 0.dp
+                            }
                             for ((index, label) in labels.withIndex()) {
                                 val labelKey = "$neutralOnly-$index"
                                 DisposableEffect(labelKey) { onDispose { labelBounds.remove(labelKey) } }
                                 Text(label,
-                                Modifier.align(if (paneLabel != null || index == 0 && !separateRows) Alignment.BottomStart
-                                    else if (index == 0) Alignment.TopStart else Alignment.BottomEnd)
-                                    .padding(labelPadding).testTag(if (neutralOnly || paneLabel == null && index == 0) "comparison-label-before" else "comparison-label-after")
+                                Modifier.align(if (paneLabel != null || index == 0) Alignment.TopStart
+                                    else if (separateRows) Alignment.BottomEnd else Alignment.TopEnd)
+                                    .padding(top = if (index == 1) afterTop else 0.dp).padding(labelPadding).testTag(if (neutralOnly || paneLabel == null && index == 0) "comparison-label-before" else "comparison-label-after")
                                     .background(Color.Black.copy(alpha = .65f)).padding(labelPadding)
                                     .onGloballyPositioned { labelBounds[labelKey] = it.boundsInWindow() }, color = Color.White,
                                 style = labelStyle, maxLines = 1)
@@ -359,8 +361,8 @@ internal fun PhotoCanvas(
             customActions = buildList {
                 add(CustomAccessibilityAction("100%") { state.zoom = PhotoZoom(1f); true })
                 add(CustomAccessibilityAction(fitDescription) { state.view = PhotoViewTransform(); true })
-                if (hslTarget == null && wbProbe == null && (viewingEnabled || !showOverlays)) add(CustomAccessibilityAction(pureAction) { tap(); true })
-                if (hslTarget == null && wbProbe == null && viewingEnabled && !compare) add(CustomAccessibilityAction(holdAction) { hold(!holdingBefore); true })
+                if (hslTarget == null && wbProbe == null && pointColorProbe == null && (viewingEnabled || !showOverlays)) add(CustomAccessibilityAction(pureAction) { tap(); true })
+                if (hslTarget == null && wbProbe == null && pointColorProbe == null && viewingEnabled && !compare) add(CustomAccessibilityAction(holdAction) { hold(!holdingBefore); true })
             }
         }) {
             // 手势接收层只包住照片，保证跨 pane 的两指仍在同一命中链；控件叠层保持优先。
@@ -369,15 +371,15 @@ internal fun PhotoCanvas(
                 hslTargetCoordinates(primary, state.view.project(primary), local.x, local.y, null, 0f)
                     ?.let { Offset(it.first.coerceIn(0f, 1f), it.second.coerceIn(0f, 1f)) }
             }
-            Box(Modifier.fillMaxSize().pointerInput(state, primary, compare, mode, horizontal, hslTarget != null, hslTarget?.state?.axis, hslTarget?.state?.curveMode, hslTarget?.state?.curveChannel, wbProbe != null, inspection.monitorEnabled) {
+            Box(Modifier.fillMaxSize().pointerInput(state, primary, compare, mode, horizontal, hslTarget != null, hslTarget?.state?.axis, hslTarget?.state?.curveMode, hslTarget?.state?.curveChannel, wbProbe != null, pointColorProbe != null, inspection.monitorEnabled) {
                 photoGestures(state, primary, compare && mode == ComparisonMode.WIPE, { hold(false) },
-                    target = { target }, wbProbe = { probe }, targetHit = targetHit, targetFocus = { focusRequester.requestFocus() },
+                    target = { target }, wbProbe = { probe }, pointColorProbe = { pointProbe }, targetHit = targetHit, targetFocus = { focusRequester.requestFocus() },
                     targetPointer = { position, anchor ->
                         targetTouch = position
                         if (anchor != null) { targetAnchor = anchor; targetImage = touchImage }
                         if (position == null) targetImage = null
                     },
-                    inspectionProbe = { target == null && probe == null && latestInspection.monitorEnabled },
+                    inspectionProbe = { target == null && probe == null && pointProbe == null && latestInspection.monitorEnabled },
                     inspectionHit = inspectionHit,
                     inspectionMove = { x, y -> latestOnInspectionMove(x, y) },
                     inspectionPointer = { pos, anchor ->
@@ -401,9 +403,9 @@ internal fun PhotoCanvas(
                     HDRMonitoring((if (before) hdr.neutral else hdr.result).statistics, hdrPreview.display,
                         hdrParameters.mode, hdrParameters.falseColor, hdrPreview.onModeChange, hdrPreview.onFalseColorChange,
                         Modifier.align(Alignment.TopEnd)
-                            .padding(top = if (compare || workspaceControls) 48.dp else 8.dp, end = 8.dp))
+                            .padding(top = if (compare) 64.dp else if (workspaceControls) 48.dp else 8.dp, end = 8.dp))
                 }
-                if (hslTarget == null && wbProbe == null) {
+                if (hslTarget == null && wbProbe == null && pointColorProbe == null) {
                     BoxWithConstraints(Modifier.fillMaxSize().padding(top = if (workspaceControls) 48.dp else 0.dp)) {
                         PhotoInfoOverlay(info, infoMode, onInfoClick, maxHeight, if (compare) 112.dp else 64.dp, !workspaceControls)
                     }
@@ -411,16 +413,17 @@ internal fun PhotoCanvas(
                 DisposableEffect(Unit) { onDispose { labelBounds.remove("bottom-overlay") } }
                 Box(Modifier.align(Alignment.BottomCenter).wrapContentWidth().layout { measurable, constraints ->
                     val overlay = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                    val inset = maxOf(bottomOverlayInset.roundToPx(),
-                        captionTop?.let { (canvasHeight - it + 8.dp.toPx()).roundToInt() } ?: 0)
+                    val inset = bottomOverlayInset.roundToPx()
                         .coerceIn(0, (constraints.maxHeight - overlay.height).coerceAtLeast(0))
                     layout(overlay.width, overlay.height + inset) { overlay.placeRelative(0, 0) }
                 }.onGloballyPositioned { labelBounds["bottom-overlay"] = it.boundsInWindow() }) { bottomOverlay() }
                 if (compare) {
                     var menu by remember { mutableStateOf(false) }
-                    Box(Modifier.align(Alignment.TopEnd).padding(top = if (workspaceControls) 48.dp else 0.dp, end = 56.dp)) {
-                        IconButton(onClick = { menu = true }, Modifier.size(48.dp).testTag("comparison-mode")) {
-                            Icon(AppIcons.Outlined.SwapHoriz, stringResource(R.string.editor_compare_mode))
+                    // 贴右上角并带底色；直方图与 HDR 监看在对比时让到它下方（见各自的 top）。
+                    Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) {
+                        IconButton(onClick = { menu = true }, Modifier.size(48.dp)
+                            .background(Color.Black.copy(alpha = .65f), CircleShape).testTag("comparison-mode")) {
+                            Icon(AppIcons.Outlined.SwapHoriz, stringResource(R.string.editor_compare_mode), tint = Color.White)
                         }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text(stringResource(R.string.editor_compare_side_by_side)) }, onClick = { menu = false; onModeChange(ComparisonMode.SIDE_BY_SIDE) })
@@ -557,7 +560,7 @@ internal fun PhotoCanvas(
                 }
             } else null
             RgbHistogramOverlay(if (before) pair.neutralHistogram else pair.resultHistogram, before, showOverlays && hslTarget == null && wbProbe == null && pair.hdr == null,
-                Modifier.align(Alignment.TopEnd).padding(top = if (workspaceControls) 48.dp else 8.dp, end = 8.dp),
+                Modifier.align(Alignment.TopEnd).padding(top = if (compare) 56.dp else if (workspaceControls) 48.dp else 8.dp, end = 8.dp),
                 showToggle = !workspaceControls, expandedOverride = histogramExpanded, onExpandedChange = onHistogramExpandedChange,
                 luminanceCursor = liveLumCursor)
         }
@@ -624,6 +627,7 @@ private fun InfoLine(title: String, value: String?) {
 
 private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, area: PhotoViewport, wipe: Boolean,
     cancelHold: () -> Unit, target: () -> HslTargetActions? = { null }, wbProbe: () -> WbProbeActions? = { null },
+    pointColorProbe: () -> PointColorProbeActions? = { null },
     targetHit: (Offset) -> Offset? = { null }, targetPointer: (Offset?, Offset?) -> Unit = { _, _ -> }, targetFocus: () -> Unit = {},
     inspectionProbe: () -> Boolean = { false }, inspectionHit: (Offset) -> Offset? = { null },
     inspectionMove: (Float, Float) -> Unit = { _, _ -> }, inspectionPointer: (Offset?, Offset?) -> Unit = { _, _ -> },
@@ -640,9 +644,11 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         val wipeHit = wipe && abs(downPosition.x - handleX) <= 24.dp.toPx() && downPosition.x in image.left..image.right && downPosition.y in image.top..image.bottom
         var targeting = target()
         var activeProbe = if (targeting == null) wbProbe() else null
+        var activePointProbe = if (targeting == null && activeProbe == null) pointColorProbe() else null
         if (wipeHit) {
             targeting?.cancel(); targeting = null
             activeProbe?.cancel(); activeProbe = null
+            activePointProbe?.cancel(); activePointProbe = null
         }
         var targetStarted = false; var targetEnded = false
         var inspectionStarted = false
@@ -653,7 +659,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 targetStarted = true; targeting.begin(point.x, point.y); targetPointer(down.position, point)
                 targetFocus(); down.consume()
             } else targeting.reject()
-        } else if (activeProbe != null) {
+        } else if (activeProbe != null || activePointProbe != null) {
             probeDownPoint = targetHit(down.position)
         } else if (!wipeHit && inspectionProbe()) {
             val point = inspectionHit(down.position)
@@ -675,7 +681,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 if (fingers >= 2) {
                     if (targetStarted) { targeting?.cancel(); targetStarted = false; targetPointer(null, null) }
                     if (inspectionStarted) { inspectionStarted = false; inspectionPointer(null, null) }
-                    activeProbe = null; probeDownPoint = null
+                    activeProbe = null; activePointProbe = null; probeDownPoint = null
                     cancelHold(); transformed = true
                     val zoom = state.view.project(area)
                     val pointers = event.changes.filter { it.pressed && it.previousPressed }
@@ -702,7 +708,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                         }
                         change.consume()
                     } else if (dragging) {
-                        activeProbe = null; probeDownPoint = null
+                        activeProbe = null; activePointProbe = null; probeDownPoint = null
                         cancelHold()
                         if (wipeHit) state.split = (initialSplit + (change.position.x - down.position.x) / image.width).coerceIn(0f, 1f)
                         else state.transform(1f, event.calculatePan(), change.previousPosition - origin, area)
@@ -713,11 +719,17 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                     event.changes.firstOrNull { it.id == down.id }?.let { targeting?.move((down.position.y-it.position.y)*targetScale) }
                     targeting?.end(); targetEnded = true
                 }
-                if (fingers == 0 && activeProbe != null && !transformed && !dragging) {
+                if (fingers == 0 && (activeProbe != null || activePointProbe != null) && !transformed && !dragging) {
                     val sampled = probeDownPoint
-                    if (sampled != null) activeProbe.sample(sampled.x, sampled.y)
-                    else activeProbe.reject()
+                    if (activeProbe != null) {
+                        if (sampled != null) activeProbe.sample(sampled.x, sampled.y)
+                        else activeProbe.reject()
+                    } else if (activePointProbe != null) {
+                        if (sampled != null) activePointProbe.sample(sampled.x, sampled.y)
+                        else activePointProbe.reject()
+                    }
                     activeProbe = null
+                    activePointProbe = null
                 }
             } while (event.changes.any { it.pressed })
         } finally {

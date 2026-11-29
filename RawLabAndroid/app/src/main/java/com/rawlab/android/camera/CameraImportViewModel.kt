@@ -20,6 +20,7 @@ import com.rawlab.android.camera.protocol.SonyTetherSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -179,7 +180,9 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     private val importsDirectory = File(application.filesDir, "camera-media-imports")
     private val tetherRunsDirectory = File(application.filesDir, "camera-tether-runs")
     private val store = CameraImportStore(importsDirectory,
-        File(application.cacheDir, "camera-media-partials"), MediaPhotoLibrary(application), CameraCaptureDateReader::read)
+        File(application.cacheDir, "camera-media-partials"), MediaPhotoLibrary(application), CameraCaptureDateReader::read,
+        processJpeg = { source, destination, options -> CameraJPEGProcessing.process(application, source, destination, options) },
+        verifyJpeg = CameraJPEGProcessing::ensureAdjustmentSupported)
     private val authStore = CameraAccessAuthStore(application)
     private val connection = SonyCameraConnection(application, this)
     private val sessionLock = Mutex()
@@ -196,6 +199,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     private var transfer: Job? = null
     private var importPreparation: Job? = null
     private var connectionWork: Job? = null
+    private var heartbeat: Job? = null
     private var closingWork: Job? = null
     private var pendingConnected: PendingConnection? = null
     private var pendingAuthTarget: PendingConnection? = null
@@ -277,6 +281,12 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         if (mutable.value.transferring || mutable.value.preparing || mutable.value.closing) return
         mutable.update { it.copy(model = SonyCameraModel.UNKNOWN, failure = null, message = null) }
         connectAfterStop { connection.useLegacyWifi() }
+    }
+    fun connectWithWifiQr(credentials: CameraWifiQrCredentials) {
+        if (mutable.value.transferring || mutable.value.preparing || mutable.value.closing) return
+        val model = credentials.model?.let(SonyCameraModel::fromAdvertisement) ?: SonyCameraModel.UNKNOWN
+        mutable.update { it.copy(model = model, failure = null, message = null) }
+        connectAfterStop { connection.connectWithWifiCredentials(credentials.ssid, credentials.password, credentials.model) }
     }
     private fun connectAfterStop(connect: () -> Unit) {
         disconnect()
@@ -369,6 +379,22 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     fun setTetherResume(resume: Boolean) { if (!tether.state.value.active) resumeTether = resume }
     fun confirmCardSaving(confirmed: Boolean) { if (!tether.state.value.active) mutable.update { it.copy(cardSavingConfirmed = confirmed) } }
     fun permissionDenied() { mutable.update { it.copy(message = R.string.camera_permissions) } }
+    fun qrCameraPermissionDenied() {
+        CameraDiagnostics.breadcrumb(
+            stage = "qrCameraPermissionDenied",
+            message = "Camera permission denied for QR scanner",
+            level = "warn",
+        )
+        mutable.update { it.copy(message = R.string.camera_qr_permission) }
+    }
+    fun qrScannerUnavailable() {
+        CameraDiagnostics.breadcrumb(
+            stage = "qrScannerUnavailable",
+            message = "Camera QR scanner unavailable",
+            level = "warn",
+        )
+        mutable.update { it.copy(message = R.string.camera_qr_unavailable) }
+    }
     fun dismissMessage() { mutable.update { it.copy(failure = null, message = null) } }
     /** 放弃全部读不出的导入记录：删除隔离日志，其待发布媒体由随后的孤儿清理回收。 */
     fun discardUnreadableLogs() {
@@ -412,8 +438,18 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
 
     override fun onCandidates(items: List<CameraCandidate>) { mutable.update { it.copy(candidates = items) } }
     override fun onStage(stage: SonyCameraConnection.Stage) { mutable.update { it.copy(stage = stage, failure = null, message = null) } }
+    override fun onManualWifiFallback() { mutable.update { it.copy(message = R.string.camera_ble_manual_wifi) } }
     override fun onConnected(network: Network, address: InetAddress, cameraId: String) {
         debugCameraLog("onConnected mode=${mutable.value.mode} closing=${mutable.value.closing} foreground=$foreground")
+        CameraDiagnostics.breadcrumb(
+            stage = "networkConnected",
+            message = "Camera Wi-Fi network ready",
+            context = mapOf(
+                "mode" to mutable.value.mode.name,
+                "closing" to mutable.value.closing.toString(),
+                "foreground" to foreground.toString(),
+            ),
+        )
         if (mutable.value.closing) return
         if (!foreground) {
             pendingConnected = PendingConnection(network, address, cameraId)
@@ -468,7 +504,16 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                             null
                         }
                     },
-                    onDiagnostic = { debugCameraLog(SonySshTunnel.redactIps(it)) },
+                    onDiagnostic = { message ->
+                        val redacted = SonySshTunnel.redactIps(message)
+                        debugCameraLog(redacted)
+                        CameraDiagnostics.breadcrumb(
+                            stage = "sessionAuthProbe",
+                            message = redacted,
+                            level = "warn",
+                            context = mapOf("mode" to targetMode.name),
+                        )
+                    },
                 )
             }
 
@@ -481,6 +526,11 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
 
             when (resolution) {
                 is CameraAuthResolution.Direct -> {
+                    CameraDiagnostics.breadcrumb(
+                        stage = "sessionResolved",
+                        message = "Camera session resolved over direct PTP/IP",
+                        context = mapOf("transport" to "direct", "mode" to targetMode.name),
+                    )
                     if (targetMode == CameraMode.IMPORT) {
                         val connected = resolution.importSession
                             ?: return@launch onFailure(SonyCameraConnection.Failure.DISCONNECTED)
@@ -505,6 +555,11 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                     }
                 }
                 is CameraAuthResolution.SshConnected -> {
+                    CameraDiagnostics.breadcrumb(
+                        stage = "sessionResolved",
+                        message = "Camera session resolved over SSH tunnel",
+                        context = mapOf("transport" to "ssh", "mode" to targetMode.name),
+                    )
                     val tunnel = resolution.tunnel
                     sshTunnel?.close()
                     sshTunnel = tunnel
@@ -533,10 +588,23 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                     }
                 }
                 is CameraAuthResolution.PromptAuth -> {
+                    CameraDiagnostics.breadcrumb(
+                        stage = "sessionAuthPrompt",
+                        message = "Camera requires SSH Access Authentication",
+                        context = mapOf(
+                            "fingerprintChanged" to resolution.prompt.fingerprintChanged.toString(),
+                            "hasSavedCredentials" to resolution.prompt.hasSavedCredentials.toString(),
+                        ),
+                    )
                     pendingAuthTarget = PendingConnection(network, address, cameraId)
                     mutable.update { it.copy(stage = null, accessAuth = resolution.prompt, message = null) }
                 }
                 is CameraAuthResolution.Failed -> {
+                    CameraDiagnostics.failure(
+                        stage = "sessionAuthFailed",
+                        reason = resolution.failure.name,
+                        context = mapOf("mode" to targetMode.name),
+                    )
                     pendingDirectTether?.close()
                     onFailure(resolution.failure)
                 }
@@ -650,6 +718,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                     }
                     else -> {
                         debugCameraLog("submitAccessAuth failed: ${error.javaClass.simpleName}: ${SonySshTunnel.redactIps(error.message)}")
+                        CameraDiagnostics.error(stage = "sshAuthSubmit", error = error)
                         onFailure(SonyCameraConnection.Failure.DISCONNECTED)
                     }
                 }
@@ -726,6 +795,11 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         }.onFailure { error ->
             val redactedMessage = error.message?.replace(Regex("""\b\d{1,3}(?:\.\d{1,3}){3}\b"""), "<ip>")
             debugCameraLog("connectImport failed ${error.javaClass.simpleName} at ${error.stackTrace.firstOrNull()} msg=$redactedMessage")
+            CameraDiagnostics.error(
+                stage = "openImportSession",
+                error = error,
+                context = mapOf("initializeRemote" to initializeRemote.toString()),
+            )
             onFailure(
                 if (error is CameraMediaSession.UnsupportedCameraException) {
                     SonyCameraConnection.Failure.UNSUPPORTED
@@ -738,6 +812,15 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
 
     private fun finishImportConnect(connected: ConnectedCameraImport, cameraId: String) {
         debugCameraLog("connectImport success assets=${connected.listing.assets.size} model=${connected.device.model} fw=${connected.device.firmware}")
+        CameraDiagnostics.breadcrumb(
+            stage = "importConnected",
+            message = "Camera import session connected",
+            context = mapOf(
+                "assetCount" to connected.listing.assets.size.toString(),
+                "knownModel" to SonyCameraModel.fromIdentity(connected.device.model, connected.device.firmware).name,
+                "legacySession" to (connected.session is SonyLegacyImportSession).toString(),
+            ),
+        )
         device = connected.device
         this@CameraImportViewModel.cameraId = cameraId
         assets = connected.listing.assets.associateBy { it.key() }
@@ -755,23 +838,47 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                 jpeg = settings.jpeg,
             )
         }
+        startImportHeartbeat(generation)
+    }
+
+    /**
+     * 空闲导入会话没有任何 PTP 流量时，相机会在一段时间后自行断开（用户停下来挑片、锁屏片刻就得重连 BLE + Wi-Fi）。
+     * 定期发一次只读 GetDeviceInfo 维持会话；传输或预览占用会话时跳过，失败时立即把断开同步到界面。
+     */
+    private fun startImportHeartbeat(current: Int) {
+        heartbeat?.cancel()
+        heartbeat = viewModelScope.launch {
+            while (true) {
+                delay(CAMERA_IMPORT_HEARTBEAT_MS)
+                if (current != generation || !mutable.value.connected || mutable.value.mode != CameraMode.IMPORT) return@launch
+                val alive = withContext(Dispatchers.IO) {
+                    if (!sessionLock.tryLock()) return@withContext true
+                    try { current != generation || pingCameraSession(session) } finally { sessionLock.unlock() }
+                }
+                if (!alive && current == generation) {
+                    debugCameraLog("import heartbeat failed")
+                    CameraDiagnostics.failure(stage = "importHeartbeat", reason = "DISCONNECTED")
+                    onFailure(SonyCameraConnection.Failure.DISCONNECTED)
+                    return@launch
+                }
+            }
+        }
     }
 
     override fun onFailure(reason: SonyCameraConnection.Failure) {
-        val message = when (reason) {
-            SonyCameraConnection.Failure.UNSUPPORTED -> R.string.camera_supported
-            SonyCameraConnection.Failure.PERMISSION -> R.string.camera_permissions
-            SonyCameraConnection.Failure.BLUETOOTH_OFF -> R.string.camera_bluetooth_off
-            SonyCameraConnection.Failure.LOCATION_OFF -> R.string.camera_location_off
-            SonyCameraConnection.Failure.NOT_FOUND -> R.string.camera_not_found
-            SonyCameraConnection.Failure.DISCONNECTED -> R.string.camera_disconnected
-            else -> R.string.camera_connection_failed
-        }
+        CameraDiagnostics.breadcrumb(
+            stage = "cameraFailureUi",
+            message = "Presenting camera connection failure",
+            level = "warn",
+            context = mapOf("reason" to reason.name),
+        )
+        val message = cameraFailureMessage(reason)
         disconnect()
         mutable.update { it.copy(message = message) }
     }
     fun disconnect() {
         generation++
+        heartbeat?.cancel(); heartbeat = null
         pendingConnected = null
         pendingAuthTarget = null
         permit?.cancel()
@@ -1076,6 +1183,33 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             connection.close()
         }, 2_100)
         super.onCleared()
+    }
+}
+
+internal const val CAMERA_IMPORT_HEARTBEAT_MS = 10_000L
+
+internal fun cameraFailureMessage(reason: SonyCameraConnection.Failure): Int = when (reason) {
+    SonyCameraConnection.Failure.UNSUPPORTED -> R.string.camera_supported
+    SonyCameraConnection.Failure.PERMISSION -> R.string.camera_permissions
+    SonyCameraConnection.Failure.BLUETOOTH_OFF -> R.string.camera_bluetooth_off
+    SonyCameraConnection.Failure.LOCATION_OFF -> R.string.camera_location_off
+    SonyCameraConnection.Failure.NOT_FOUND -> R.string.camera_not_found
+    SonyCameraConnection.Failure.PAIRING -> R.string.camera_pairing_failed
+    SonyCameraConnection.Failure.DISCONNECTED -> R.string.camera_disconnected
+    else -> R.string.camera_connection_failed
+}
+
+/** 相机能完整应答（含错误响应码）即视为会话仍在；只有已关闭或传输层异常才算断开。 */
+internal fun pingCameraSession(opened: CameraMediaSession?): Boolean {
+    if (opened == null) return true
+    if (!opened.isOpen) return false
+    return try {
+        opened.deviceInfo()
+        true
+    } catch (error: CameraMediaSession.PhotoTransferException) {
+        !error.isSessionFailure
+    } catch (_: java.io.IOException) {
+        false
     }
 }
 

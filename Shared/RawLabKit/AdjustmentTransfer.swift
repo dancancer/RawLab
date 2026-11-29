@@ -66,12 +66,26 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
     case hslLightnessYellow = "color.hsl.lightness.yellow", hslLightnessGreen = "color.hsl.lightness.green"
     case hslLightnessAqua = "color.hsl.lightness.aqua", hslLightnessBlue = "color.hsl.lightness.blue"
     case hslLightnessPurple = "color.hsl.lightness.purple", hslLightnessMagenta = "color.hsl.lightness.magenta"
+    case calibrationShadowTint = "color.calibration.shadow_tint"
+    case calibrationRedHue = "color.calibration.red_hue", calibrationRedSaturation = "color.calibration.red_saturation"
+    case calibrationGreenHue = "color.calibration.green_hue", calibrationGreenSaturation = "color.calibration.green_saturation"
+    case calibrationBlueHue = "color.calibration.blue_hue", calibrationBlueSaturation = "color.calibration.blue_saturation"
+    case pointColor = "color.point_color"
+    case selectiveColor = "color.selective_color"
+    case bwEnabled = "color.bw.enabled", bwMixer = "color.bw.mixer"
     case vignetteAmount = "effects.vignette.amount", vignetteMidpoint = "effects.vignette.midpoint"
     case vignetteRoundness = "effects.vignette.roundness", vignetteFeather = "effects.vignette.feather"
     case vignetteHighlights = "effects.vignette.highlights", grainAmount = "effects.grain.amount"
-    case clarity = "effects.clarity", dehaze = "effects.dehaze"
+    case clarity = "effects.clarity", dehaze = "effects.dehaze", texture = "effects.texture"
     case grainSize = "effects.grain.size", grainRoughness = "effects.grain.roughness"
-    case sharpening = "detail.sharpening", rawDenoise = "detail.denoise.raw_level"
+    case grainToneCurve = "effects.grain.tone_curve", grainFormatPreset = "effects.grain.format_preset"
+    case halationAmount = "effects.halation.amount", halationThreshold = "effects.halation.threshold"
+    case halationRadius = "effects.halation.radius", halationHue = "effects.halation.hue"
+    case bloomAmount = "effects.bloom.amount", bloomThreshold = "effects.bloom.threshold", bloomRadius = "effects.bloom.radius"
+    case sharpening = "detail.sharpening"
+    case sharpeningLuminanceV2 = "detail.sharpening.luminance_v2", sharpeningRadius = "detail.sharpening.radius"
+    case sharpeningDetail = "detail.sharpening.detail", sharpeningMasking = "detail.sharpening.masking"
+    case rawDenoise = "detail.denoise.raw_level"
     case postRGBDenoise = "detail.denoise.post_rgb"
     case chromaDenoise = "detail.denoise.chroma_mode", waveletDenoise = "detail.denoise.wavelet"
     case cropX = "geometry.crop.x", cropY = "geometry.crop.y"
@@ -82,6 +96,8 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
     case lensDistortion = "geometry.lens.distortion", lensTCA = "geometry.lens.tca"
     case lensVignetting = "geometry.lens.vignetting"
     case lensAutoCrop = "geometry.lens.auto_crop", lensProfile = "geometry.lens.profile_id"
+    case lensDefringePurpleAmount = "geometry.lens.defringe_purple_amount", lensDefringePurpleHue = "geometry.lens.defringe_purple_hue"
+    case lensDefringeGreenAmount = "geometry.lens.defringe_green_amount", lensDefringeGreenHue = "geometry.lens.defringe_green_hue"
 
     public var spec: AdjustmentFieldDefinition { AdjustmentFieldSpec.forId(rawValue)! }
     public var isHDRRelative: Bool { spec.protocolSpec.isHDRRelative }
@@ -281,13 +297,103 @@ public extension ColorGradingWheel {
     }
 }
 
+public extension AdjustmentTransferValue {
+    var pointColorSettings: PointColorSettings? {
+        let sf = AdjustmentFieldSpec.SubFields.PointColor.self
+        guard let object, Set(object.keys) == Set(AdjustmentFieldSpec.Fields.colorPointColor.protocolSpec.objectKeys),
+              let rawSwatches = object["swatches"]?.array, rawSwatches.count <= sf.maxSwatches else { return nil }
+        let expectedSwatchKeys = Set(["src_hue", "src_saturation", "src_luminance",
+                                      "hue_shift", "saturation_shift", "luminance_shift",
+                                      "range", "hue_range", "sat_range", "lum_range", "variance", "enabled"])
+        var parsed: [PointColorSwatch] = []
+        for item in rawSwatches {
+            guard let sw = item.object, Set(sw.keys) == expectedSwatchKeys,
+                  let srcHue = sw["src_hue"]?.number, let srcSat = sw["src_saturation"]?.number, let srcLum = sw["src_luminance"]?.number,
+                  let hueShift = sw["hue_shift"]?.number, let satShift = sw["saturation_shift"]?.number, let lumShift = sw["luminance_shift"]?.number,
+                  let range = sw["range"]?.number, let hueRange = sw["hue_range"]?.number, let satRange = sw["sat_range"]?.number,
+                  let lumRange = sw["lum_range"]?.number, let variance = sw["variance"]?.number,
+                  let enabled = sw["enabled"]?.boolean else { return nil }
+            let s = PointColorSwatch(srcHue: srcHue, srcSaturation: srcSat, srcLuminance: srcLum,
+                                     hueShift: hueShift, saturationShift: satShift, luminanceShift: lumShift,
+                                     range: range, hueRange: hueRange, satRange: satRange, lumRange: lumRange,
+                                     variance: variance, enabled: enabled)
+            guard s.isValid else { return nil }
+            parsed.append(s)
+        }
+        return PointColorSettings(swatches: parsed)
+    }
+
+    var selectiveColorSettings: SelectiveColorSettings? {
+        let sf = AdjustmentFieldSpec.SubFields.SelectiveColor.self
+        guard let object, Set(object.keys) == Set(AdjustmentFieldSpec.Fields.colorSelectiveColor.protocolSpec.objectKeys),
+              let methodStr = object["method"]?.string, sf.allowedMethods.contains(methodStr),
+              let method = SelectiveColorMethod(rawValue: methodStr),
+              let bandsObj = object["bands"]?.object, Set(bandsObj.keys) == Set(sf.allowedBands) else { return nil }
+        let compKeys = Set(sf.allowedComponents)
+        func parseBand(_ name: String) -> SelectiveColorBand? {
+            guard let b = bandsObj[name]?.object, Set(b.keys) == compKeys,
+                  let c = b["cyan"]?.number, let m = b["magenta"]?.number,
+                  let y = b["yellow"]?.number, let k = b["black"]?.number else { return nil }
+            let band = SelectiveColorBand(cyan: c, magenta: m, yellow: y, black: k)
+            return band.isValid ? band : nil
+        }
+        guard let reds = parseBand("reds"), let yellows = parseBand("yellows"), let greens = parseBand("greens"),
+              let cyans = parseBand("cyans"), let blues = parseBand("blues"), let magentas = parseBand("magentas"),
+              let whites = parseBand("whites"), let neutrals = parseBand("neutrals"), let blacks = parseBand("blacks") else { return nil }
+        return SelectiveColorSettings(method: method, bands: .init(reds: reds, yellows: yellows, greens: greens, cyans: cyans,
+                                                                   blues: blues, magentas: magentas, whites: whites, neutrals: neutrals, blacks: blacks))
+    }
+
+    var bwMixerWeights: BwMixerChannelWeights? {
+        let sf = AdjustmentFieldSpec.SubFields.BwMixer.self
+        guard let object, Set(object.keys) == Set(sf.allowedChannels),
+              let r = object["red"]?.number, let o = object["orange"]?.number, let y = object["yellow"]?.number,
+              let g = object["green"]?.number, let a = object["aqua"]?.number, let b = object["blue"]?.number,
+              let p = object["purple"]?.number, let m = object["magenta"]?.number else { return nil }
+        let w = BwMixerChannelWeights(red: r, orange: o, yellow: y, green: g, aqua: a, blue: b, purple: p, magenta: m)
+        return w.isValid ? w : nil
+    }
+}
+
+public extension PointColorSettings {
+    var transferValue: AdjustmentTransferValue {
+        .object(["swatches": .array(swatches.map { s in
+            .object([
+                "src_hue": .number(s.srcHue), "src_saturation": .number(s.srcSaturation), "src_luminance": .number(s.srcLuminance),
+                "hue_shift": .number(s.hueShift), "saturation_shift": .number(s.saturationShift), "luminance_shift": .number(s.luminanceShift),
+                "range": .number(s.range), "hue_range": .number(s.hueRange), "sat_range": .number(s.satRange),
+                "lum_range": .number(s.lumRange), "variance": .number(s.variance), "enabled": .boolean(s.enabled)
+            ])
+        })])
+    }
+}
+
+public extension SelectiveColorSettings {
+    var transferValue: AdjustmentTransferValue {
+        .object([
+            "method": .string(method.rawValue),
+            "bands": .object(Dictionary(uniqueKeysWithValues: bands.allBands.map { name, band in
+                (name, .object(["cyan": .number(band.cyan), "magenta": .number(band.magenta),
+                                "yellow": .number(band.yellow), "black": .number(band.black)]))
+            }))
+        ])
+    }
+}
+
+public extension BwMixerChannelWeights {
+    var transferValue: AdjustmentTransferValue {
+        .object(Dictionary(uniqueKeysWithValues: allChannels.map { ($0.0, .number($0.1)) }))
+    }
+}
+
 // 曲线和色轮在完整复制时保留逻辑值；部分复制只转换一次实际效果。
 public enum AdjustmentTransferRefinement {
     public typealias Value = AdjustmentTransferValue
     public typealias Field = AdjustmentTransferField
 
     public static func values(curve: ToneCurveSettings, grading: ColorGradingSettings) -> [Field: Value] {
-        var result: [Field: Value] = [.curve: curve.transferValue, .curveParametric: curve.parametric.transferValue]
+        var result: [Field: Value] = [.curve: curve.transferValue, .curveParametric: curve.parametric.transferValue,
+                                      .gradingGlobal: grading.global.transferValue]
         for field in Field.refinementObjects { if let zone = field.gradingZone { result[field] = grading[zone].transferValue } }
         return result
     }
@@ -295,8 +401,8 @@ public enum AdjustmentTransferRefinement {
     public static func applying(_ payload: AdjustmentTransferPayload, original: [Field: Value],
                                 previousScale: Double, targetScale: Double, fullRecipe: Bool) throws -> [Field: Value] {
         var result = original
-        for field in Array(Field.refinementObjects) + [.curveParametric] {
-            guard let originalValue = original[field] ?? (field == .curveParametric ? ToneCurveParametric().transferValue : nil) else { continue }
+        for field in Array(Field.refinementObjects) + [.curveParametric, .gradingGlobal] {
+            guard let originalValue = original[field] ?? (field == .curveParametric ? ToneCurveParametric().transferValue : field == .gradingGlobal ? ColorGradingWheel().transferValue : nil) else { continue }
             let expected = try payload[field].map { try scaled($0, field: field, by: payload.source.recipe?.refinementScale ?? 1) } ?? scaled(originalValue, field: field, by: previousScale)
             let preferred = fullRecipe ? payload[field] ?? originalValue : originalValue
             let value = try logical(expected, field: field, strength: targetScale, preserving: preferred)
@@ -309,7 +415,7 @@ public enum AdjustmentTransferRefinement {
     public static func scaled(_ value: Value, field: Field, by strength: Double) throws -> Value {
         if field == .curve, let curve = value.curve { return curve.scaled(by: strength).transferValue }
         if field == .curveParametric, let parametric = value.parametricCurve { return parametric.scaled(by: strength).transferValue }
-        guard field.gradingZone != nil, let wheel = value.gradingWheel else { throw AdjustmentTransferError.invalidPayload(field.rawValue) }
+        guard (field.gradingZone != nil || field == .gradingGlobal), let wheel = value.gradingWheel else { throw AdjustmentTransferError.invalidPayload(field.rawValue) }
         return ColorGradingWheel(hue: wheel.hue, saturation: min(100, max(0, wheel.saturation * strength)), luminance: min(100, max(-100, wheel.luminance * strength))).transferValue
     }
 
@@ -325,9 +431,10 @@ public enum AdjustmentTransferRefinement {
                 if shape.mode == .custom {
                     let last = shape.points.count - 1
                     let inverted = shape.points.enumerated().map { idx, pt in
-                        if idx == 0 { return ToneCurvePoint(x: pt.x / strength, y: pt.y / strength) }
-                        if idx == last { return ToneCurvePoint(x: 1 + (pt.x - 1) / strength, y: 1 + (pt.y - 1) / strength) }
-                        return ToneCurvePoint(x: pt.x, y: pt.x + (pt.y - pt.x) / strength)
+                        let clamp01 = { (v: Double) in min(1, max(0, v)) }
+                        if idx == 0 { return ToneCurvePoint(x: clamp01(pt.x / strength), y: clamp01(pt.y / strength)) }
+                        if idx == last { return ToneCurvePoint(x: clamp01(1 + (pt.x - 1) / strength), y: clamp01(1 + (pt.y - 1) / strength)) }
+                        return ToneCurvePoint(x: pt.x, y: clamp01(pt.x + (pt.y - pt.x) / strength))
                     }
                     inverse = inverse.replacing(channel, with: .init(mode: .custom, points: inverted))
                 }
@@ -337,13 +444,17 @@ public enum AdjustmentTransferRefinement {
         } else if field == .curveParametric, let p = effective.parametricCurve {
             if p.isIdentity { return effective }
             guard strength != 0 else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
-            let inverse = ToneCurveParametric(highlights: p.highlights / strength, lights: p.lights / strength, darks: p.darks / strength,
-                                              shadows: p.shadows / strength, splitShadow: p.splitShadow, splitMidtone: p.splitMidtone, splitHighlight: p.splitHighlight)
+            let clampBand = { (v: Double) in min(100, max(-100, v)) }
+            let inverse = ToneCurveParametric(highlights: clampBand(p.highlights / strength), lights: clampBand(p.lights / strength),
+                                              darks: clampBand(p.darks / strength), shadows: clampBand(p.shadows / strength),
+                                              splitShadow: p.splitShadow, splitMidtone: p.splitMidtone, splitHighlight: p.splitHighlight)
             guard inverse.isValid else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             result = inverse.transferValue
-        } else if field.gradingZone != nil, let wheel = effective.gradingWheel {
+        } else if (field.gradingZone != nil || field == .gradingGlobal), let wheel = effective.gradingWheel {
             guard strength != 0 || (wheel.saturation == 0 && wheel.luminance == 0) else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
-            let inverse = ColorGradingWheel(hue: wheel.hue, saturation: strength == 0 ? 0 : wheel.saturation / strength, luminance: strength == 0 ? 0 : wheel.luminance / strength)
+            let sat = strength == 0 ? 0 : min(100, max(0, wheel.saturation / strength))
+            let lum = strength == 0 ? 0 : min(100, max(-100, wheel.luminance / strength))
+            let inverse = ColorGradingWheel(hue: wheel.hue, saturation: sat, luminance: lum)
             guard inverse.isValid else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             result = inverse.transferValue
         } else { throw AdjustmentTransferError.invalidPayload(field.rawValue) }
@@ -488,6 +599,9 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         switch field {
         case .hdrLook: return value.hdrLookSettings != nil
         case .hdrCameraDevelopment: return value.hdrCameraDevelopment != nil
+        case .pointColor: return value.pointColorSettings != nil
+        case .selectiveColor: return value.selectiveColorSettings != nil
+        case .bwMixer: return value.bwMixerWeights != nil
         case .look:
             guard let object = value.object, Set(object.keys) == Set(proto.objectKeys),
                   let kind = object["kind"]?.string, AdjustmentFieldSpec.SubFields.LookReference.allowedKinds.contains(kind) else { return false }
@@ -698,17 +812,17 @@ public enum AdjustmentTransfer {
         for (field, key) in scalarKeys {
             if let value = payload[field]?.number {
                 if fullRecipe { resultSettings[keyPath: key] = value }
-                else { try assignEffective(sourceEffective(value, field: field, recipe: payload.source.recipe), field: field, to: &resultSettings) }
+                else { try assignEffective(sourceEffective(value, field: field, recipe: payload.source.recipe), field: field, to: &resultSettings, context: context) }
             } else if contextChanged && effectiveNumbers(resultSettings, context: context)[field] != before[field] {
-                try assignEffective(before[field]!, field: field, to: &resultSettings)
+                try assignEffective(before[field]!, field: field, to: &resultSettings, context: context)
             }
         }
         for field in Field.allCases where field.hslLocation != nil {
             if let value = payload[field]?.number {
                 if fullRecipe { try assignHSL(value, field: field, to: &resultSettings) }
-                else { try assignEffective(sourceEffective(value, field: field, recipe: payload.source.recipe), field: field, to: &resultSettings) }
+                else { try assignEffective(sourceEffective(value, field: field, recipe: payload.source.recipe), field: field, to: &resultSettings, context: context) }
             } else if contextChanged && effectiveNumbers(resultSettings, context: context)[field] != before[field] {
-                try assignEffective(before[field]!, field: field, to: &resultSettings)
+                try assignEffective(before[field]!, field: field, to: &resultSettings, context: context)
             }
         }
         if context.storesLookOnSettings {
@@ -716,7 +830,7 @@ public enum AdjustmentTransfer {
                 guard let value = payload[field]?.number else { continue }
                 let expected = sourceEffective(value, field: field, recipe: payload.source.recipe)
                 if Float(effectiveNumbers(resultSettings, context: context)[field]!) != Float(expected) {
-                    try assignEffective(expected, field: field, to: &resultSettings)
+                    try assignEffective(expected, field: field, to: &resultSettings, context: context)
                 }
             }
         }
@@ -736,7 +850,7 @@ public enum AdjustmentTransfer {
         if let lum = payload[.curveApplyToLuminosity]?.boolean { resultSettings.curveSettings.applyToLuminosity = lum }
         if let p = refinements[.curveParametric]?.parametricCurve { resultSettings.curveSettings.parametric = p }
         for field in Field.refinementObjects { if let z = field.gradingZone, let w = refinements[field]?.gradingWheel { resultSettings.gradingSettings[z] = w } }
-        if let g = payload[.gradingGlobal]?.gradingWheel { resultSettings.gradingSettings.global = g }
+        if let g = refinements[.gradingGlobal]?.gradingWheel { resultSettings.gradingSettings.global = g }
         if let b = payload[.gradingBlending]?.number { resultSettings.gradingSettings.blending = b }
         if let bal = payload[.gradingBalance]?.number { resultSettings.gradingSettings.balance = bal }
         try validate(resultSettings)
@@ -773,17 +887,35 @@ public enum AdjustmentTransfer {
         }
         return isRecipeScaled(field) ? value * scale : value
     }
-    public static func assignEffective(_ value: Double, field: Field, to settings: inout Adjustments) throws {
+    public static func assignEffective(_ value: Double, field: Field, to settings: inout Adjustments,
+                                       context: AdjustmentTransferContext? = nil) throws {
         let scale = settings.recipeScale
+        let range = (context?.storesLookOnSettings == true ? field.spec.iosModel : field.spec.macosModel).closedRange
         if field.hslLocation != nil {
             let hslScale = settings.recipeSettingsVersion >= 3 ? scale : 1
             guard hslScale != 0 || value == 0 else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
-            try assignHSL(hslScale == 0 ? 0 : value / hslScale, field: field, to: &settings); return
+            let raw = hslScale == 0 ? 0 : value / hslScale
+            if hslScale != 1, raw.isFinite, let range, !range.contains(raw) {
+                var candidate = settings
+                try assignHSL(min(range.upperBound, max(range.lowerBound, raw)), field: field, to: &candidate)
+                if Float(effectiveNumbers(candidate, context: context)[field]!) == Float(value) {
+                    settings = candidate; return
+                }
+            }
+            try assignHSL(raw, field: field, to: &settings); return
         }
         let identity: Double = [.contrast, .saturation].contains(field) ? 1 : 0
         if isRecipeScaled(field, version: settings.recipeSettingsVersion) {
             guard scale != 0 || value == identity else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
-            settings[keyPath: scalarKeys[field]!] = scale == 0 ? identity : identity + (value - identity) / scale
+            let raw = scale == 0 ? identity : identity + (value - identity) / scale
+            if scale != 1, raw.isFinite, let range, !range.contains(raw) {
+                var candidate = settings
+                candidate[keyPath: scalarKeys[field]!] = min(range.upperBound, max(range.lowerBound, raw))
+                if Float(effectiveNumbers(candidate, context: context)[field]!) == Float(value) {
+                    settings = candidate; return
+                }
+            }
+            settings[keyPath: scalarKeys[field]!] = raw
         } else { settings[keyPath: scalarKeys[field]!] = value }
     }
     public static func assignHSL(_ value: Double, field: Field, to settings: inout Adjustments) throws {
@@ -796,7 +928,26 @@ public enum AdjustmentTransfer {
     public static let scalarKeys: [Field: WritableKeyPath<Adjustments, Double>] = [
         .strength: \.strength, .exposure: \.exposure, .contrast: \.contrast, .highlights: \.highlights,
         .shadows: \.shadows, .sCurve: \.toneCurve, .saturation: \.saturation, .sharpening: \.sharpening,
-        .blackPoint: \.blackPoint, .whitePoint: \.whitePoint, .vibrance: \.vibrance, .clarity: \.clarity, .dehaze: \.dehaze
+        .blackPoint: \.blackPoint, .whitePoint: \.whitePoint, .vibrance: \.vibrance,
+        .clarity: \.clarity, .dehaze: \.dehaze, .texture: \.texture
+    ]
+    public static let calibrationKeys: [Field: WritableKeyPath<CameraCalibrationSettings, Double>] = [
+        .calibrationShadowTint: \.shadowTint,
+        .calibrationRedHue: \.redHue, .calibrationRedSaturation: \.redSaturation,
+        .calibrationGreenHue: \.greenHue, .calibrationGreenSaturation: \.greenSaturation,
+        .calibrationBlueHue: \.blueHue, .calibrationBlueSaturation: \.blueSaturation
+    ]
+    public static let filmOpticsKeys: [Field: WritableKeyPath<FilmOpticsSettings, Double>] = [
+        .halationAmount: \.halationAmount, .halationThreshold: \.halationThreshold,
+        .halationRadius: \.halationRadius, .halationHue: \.halationHue,
+        .bloomAmount: \.bloomAmount, .bloomThreshold: \.bloomThreshold, .bloomRadius: \.bloomRadius
+    ]
+    public static let sharpenV2Keys: [Field: WritableKeyPath<SharpenV2Settings, Double>] = [
+        .sharpeningRadius: \.radius, .sharpeningDetail: \.detail, .sharpeningMasking: \.masking
+    ]
+    public static let defringeKeys: [Field: WritableKeyPath<LensCorrectionSettings, Double>] = [
+        .lensDefringePurpleAmount: \.defringePurpleAmount, .lensDefringePurpleHue: \.defringePurpleHue,
+        .lensDefringeGreenAmount: \.defringeGreenAmount, .lensDefringeGreenHue: \.defringeGreenHue
     ]
     public static let effectKeys: [Field: WritableKeyPath<PhotoEffectsSettings, Double>] = [
         .vignetteAmount: \.vignetteAmount, .vignetteMidpoint: \.vignetteMidpoint, .vignetteRoundness: \.vignetteRoundness,
@@ -822,7 +973,10 @@ public enum AdjustmentTransfer {
             .sCurve: Double(Float(min(1, max(-1, settings.toneCurve * settings.refinementScale)))),
             .saturation: Double(r.saturation), .sharpening: Double(r.sharpening),
             .blackPoint: settings.renderToneSettings.blackPoint, .whitePoint: settings.renderToneSettings.whitePoint,
-            .vibrance: settings.renderToneSettings.vibrance, .clarity: settings.renderAtmosphereSettings.clarity, .dehaze: settings.renderAtmosphereSettings.dehaze
+            .vibrance: settings.renderToneSettings.vibrance,
+            .clarity: settings.renderAtmosphereSettings.clarity,
+            .dehaze: settings.renderAtmosphereSettings.dehaze,
+            .texture: settings.renderAtmosphereSettings.texture
         ]
         for f in Field.allCases { if let loc = f.hslLocation { result[f] = settings.renderHSLSettings.value(HSLAxis(rawValue: loc.axis)!, channel: loc.channel) } }
         return result
@@ -835,7 +989,7 @@ public enum AdjustmentTransfer {
         result[Field.curveApplyToLuminosity.rawValue] = .boolean(s.curveSettings.applyToLuminosity)
         result[Field.curveParametric.rawValue] = s.curveSettings.parametric.transferValue
         for (field, key) in scalarKeys { result[field.rawValue] = .number(s[keyPath: key]) }
-        if context.storesLookOnSettings { result[Field.strength.rawValue] = .number(Double(s.clampedLUTStrength)) }
+        if context.storesLookOnSettings { result[Field.strength.rawValue] = .number(s.masterRecipeID != nil ? s.recipeScale : Double(s.clampedLUTStrength)) }
         let look: [String: Value]
         if let recipe = s.masterRecipeID { look = ["kind": .string("recipe"), "id": .string(recipe)] }
         else if context.storesLookOnSettings {
@@ -865,7 +1019,17 @@ public enum AdjustmentTransfer {
         result[Field.gradingGlobal.rawValue] = s.gradingSettings.global.transferValue
         result[Field.gradingBlending.rawValue] = .number(s.gradingSettings.blending)
         result[Field.gradingBalance.rawValue] = .number(s.gradingSettings.balance)
+        for (field, key) in calibrationKeys { result[field.rawValue] = .number(s.calibrationSettings[keyPath: key]) }
+        result[Field.pointColor.rawValue] = s.pointColorSettings.transferValue
+        result[Field.selectiveColor.rawValue] = s.selectiveColorSettings.transferValue
+        result[Field.bwEnabled.rawValue] = .boolean(s.bwMixerSettings.enabled)
+        result[Field.bwMixer.rawValue] = s.bwMixerSettings.mixer.transferValue
         for (field, key) in effectKeys { result[field.rawValue] = .number(s.effectSettings[keyPath: key]) }
+        result[Field.grainToneCurve.rawValue] = .string(s.effectSettings.grainToneCurve.rawValue)
+        result[Field.grainFormatPreset.rawValue] = .string(s.effectSettings.grainFormatPreset.rawValue)
+        for (field, key) in filmOpticsKeys { result[field.rawValue] = .number(s.filmOpticsSettings[keyPath: key]) }
+        for (field, key) in sharpenV2Keys { result[field.rawValue] = .number(s.sharpenV2Settings[keyPath: key]) }
+        result[Field.sharpeningLuminanceV2.rawValue] = .boolean(s.sharpenV2Settings.luminanceV2)
         let w = s.waveletNoiseReduction
         result[Field.rawDenoise.rawValue] = .number(context.supportsRawDenoise && isRaw ? s.rawNoiseReduction : 0)
         result[Field.postRGBDenoise.rawValue] = .number(0)
@@ -879,10 +1043,43 @@ public enum AdjustmentTransfer {
         result[Field.lensDistortion.rawValue] = .boolean(lens.distortion); result[Field.lensTCA.rawValue] = .boolean(lens.tca)
         result[Field.lensVignetting.rawValue] = .boolean(lens.vignetting); result[Field.lensAutoCrop.rawValue] = .boolean(lens.autoCrop)
         result[Field.lensProfile.rawValue] = lens.mode == .automatic ? .null : .string(lens.coreProfileID)
+        for (field, key) in defringeKeys { result[field.rawValue] = .number(s.lensSettings[keyPath: key]) }
         return result
     }
 
     public static func applyObjects(_ payload: AdjustmentTransferPayload, to settings: inout Adjustments, context: AdjustmentTransferContext) throws {
+        if !payload.fields.isDisjoint(with: Set(calibrationKeys.keys)) {
+            var cal = settings.calibrationSettings
+            for (field, key) in calibrationKeys { if let v = payload[field]?.number { cal[keyPath: key] = v } }
+            settings.calibrationSettings = cal
+        }
+        if let pc = payload[.pointColor]?.pointColorSettings { settings.pointColorSettings = pc }
+        if let sc = payload[.selectiveColor]?.selectiveColorSettings { settings.selectiveColorSettings = sc }
+        if payload[.bwEnabled] != nil || payload[.bwMixer] != nil {
+            var bw = settings.bwMixerSettings
+            if let b = payload[.bwEnabled]?.boolean { bw.enabled = b }
+            if let m = payload[.bwMixer]?.bwMixerWeights { bw.mixer = m }
+            settings.bwMixerSettings = bw
+        }
+        if let rawCurve = payload[.grainToneCurve]?.string, let curve = GrainToneCurve(rawValue: rawCurve) {
+            var effects = settings.effectSettings; effects.grainToneCurve = curve
+            settings.photoEffects = effects.isDefault ? nil : effects
+        }
+        if let rawPreset = payload[.grainFormatPreset]?.string, let preset = GrainFormatPreset(rawValue: rawPreset) {
+            var effects = settings.effectSettings; effects.grainFormatPreset = preset
+            settings.photoEffects = effects.isDefault ? nil : effects
+        }
+        if !payload.fields.isDisjoint(with: Set(filmOpticsKeys.keys)) {
+            var optics = settings.filmOpticsSettings
+            for (field, key) in filmOpticsKeys { if let v = payload[field]?.number { optics[keyPath: key] = v } }
+            settings.filmOpticsSettings = optics
+        }
+        if payload[.sharpeningLuminanceV2] != nil || !payload.fields.isDisjoint(with: Set(sharpenV2Keys.keys)) {
+            var sh = settings.sharpenV2Settings
+            if let b = payload[.sharpeningLuminanceV2]?.boolean { sh.luminanceV2 = b }
+            for (field, key) in sharpenV2Keys { if let v = payload[field]?.number { sh[keyPath: key] = v } }
+            settings.sharpenV2Settings = sh
+        }
         if !context.supportsRawDenoise {
             if (payload[.rawDenoise]?.number ?? 0) != 0 { context.transferNotices?(.ignoredRawDenoise) }
         } else if let raw = payload[.rawDenoise]?.number, payload.source.isRaw || !context.isRaw {
@@ -950,6 +1147,11 @@ public enum AdjustmentTransfer {
                 }
             }
         }
+        if !payload.fields.isDisjoint(with: Set(defringeKeys.keys)) {
+            var lens = settings.lensSettings
+            for (field, key) in defringeKeys { if let v = payload[field]?.number { lens[keyPath: key] = v } }
+            settings.lensCorrection = lens == LensCorrectionSettings() ? nil : lens
+        }
     }
 
     public static func renderWB(_ settings: Adjustments, context: AdjustmentTransferContext) -> ResolvedWB {
@@ -986,7 +1188,15 @@ public enum AdjustmentTransfer {
         if selected.isEmpty {
             if context.isRaw && contextChanged && renderWB(result, context: context) != renderWB(target, context: context) {
                 try requireTargetCalibration(target, context: context)
-                try applyResolvedWB(renderWB(target, context: context), to: &result, target: target, context: context)
+                let desired = renderWB(target, context: context)
+                try applyResolvedWB(desired, to: &result, target: target, context: context)
+                let targetIsAsShot = context.usesAsShotWhiteBalanceFromSettings ? target.usesAsShotWhiteBalance : (target.whiteBalanceMode == .camera)
+                if targetIsAsShot && result.masterRecipeID != nil {
+                    var camera = result
+                    camera.whiteBalanceMode = .camera
+                    camera.temperature = target.temperature
+                    if renderWB(camera, context: context) == desired { result = camera }
+                }
             }
             return
         }
@@ -1101,7 +1311,13 @@ public enum AdjustmentTransfer {
         if settings.masterRecipeID != nil {
             let delta = desired.tint - (try targetCamera(target ?? settings, context: context)).tint, scale = settings.recipeScale
             guard scale != 0 || delta == 0 else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-            settings.tint = scale == 0 ? 0 : delta / scale
+            let raw = scale == 0 ? 0 : delta / scale
+            settings.tint = raw
+            if raw.isFinite, !Adjustments.tintRange.contains(raw) {
+                var clamped = settings
+                clamped.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, raw))
+                if renderWB(clamped, context: context) == desired { settings = clamped }
+            }
         } else { settings.tint = desired.tint }
         guard renderWB(settings, context: context) == desired else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
     }

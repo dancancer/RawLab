@@ -19,7 +19,6 @@ public partial class MainWindow
             if(file!=null && !exporting) {
                 if(hdr && !button.IsEnabled)reason="HDR 模式暂不支持此工具。";
                 else if(ReferenceEquals(button,LensCategory) && PhotoInput.IsNormalX3f(file,settings))reason="此输入不支持镜头校正";
-                else if(ReferenceEquals(button,LensCategory) && raster)reason="仅 RAW 照片支持镜头校正。";
                 else if(ReferenceEquals(button,WhiteBalanceCategory) && !hdr && !raster && settings.AsShot==null)reason="此照片没有可用的相机白平衡校准。";
             }
             AutomationProperties.SetHelpText(button,reason==null ? "" : Loc.Text(reason));
@@ -163,14 +162,7 @@ public partial class MainWindow
         if (mode == workspaceLayout.Mode || closing || exporting || UpdateInstallationActive || pendingAllReset != null ||
             (mode == WorkspaceMode.Preview && result == null)) return;
         if (workspaceLayout.Mode == WorkspaceMode.Editing && !SuspendInspectorTool()) return;
-        if (mode != WorkspaceMode.Editing && hslTargetEnabled) SetHslTargetMode(false, hslTargetAxis);
-        if (mode != WorkspaceMode.Editing && curveTargetEnabled) SetCurveTargetMode(false, curveTargetChannel);
-        if (mode != WorkspaceMode.Editing && wbProbeEnabled) CancelWbProbe();
-        if (mode != WorkspaceMode.Editing && inspection.PinModeEnabled)
-        {
-            inspection.PinModeEnabled = false;
-            RefreshInspection();
-        }
+        if (mode != WorkspaceMode.Editing) CancelAllCanvasProbes(includeInspectionPin: true);
         CancelViewingInput();
         HistogramPopup.IsOpen = ProcessingPopup.IsOpen = false;
         workspaceLayout.SetMode(mode);
@@ -232,14 +224,7 @@ public partial class MainWindow
         if (ShowsInspector)
         {
             if (!SuspendInspectorTool()) return;
-            if (hslTargetEnabled) SetHslTargetMode(false, hslTargetAxis);
-            if (curveTargetEnabled) SetCurveTargetMode(false, curveTargetChannel);
-            if (wbProbeEnabled) CancelWbProbe();
-            if (inspection.PinModeEnabled)
-            {
-                inspection.PinModeEnabled = false;
-                RefreshInspection();
-            }
+            CancelAllCanvasProbes(includeInspectionPin: true);
         }
         workspaceLayout.ToggleInspector();
         ProcessingPopup.IsOpen = false;

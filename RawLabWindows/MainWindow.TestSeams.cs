@@ -62,7 +62,7 @@ public partial class MainWindow
     internal object? HslAcceptedWorkToken => hslAcceptedWork;
     internal HslTargetInteraction HslTarget => hslTarget;
     internal bool HslHistoryActive => hslHistoryActive;
-    internal bool HslTargetEnabled => hslTargetEnabled;
+    internal bool HslTargetEnabled => canvasProbes.IsHslTarget;
     internal HslTargetAvailability? HslTargetNotice => hslTargetNotice;
     internal object? EditGestureInstance => editGesture;
     internal EditorToolMode ToolMode => toolMode;
@@ -184,6 +184,7 @@ public partial class MainWindow
         exportStagingDirectory = isolatedPaths.ExportStagingDirectory;
         aiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
         aiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
+        RebindAIModelManagerForTests(isolatedPaths);
         diagnosticSession = new DiagnosticSessionStore(isolatedPaths.DiagnosticsDirectory);
         aiPreference = new AIGpuPreference();
         library.SettingsPath = isolatedPaths.FoldersPath;
@@ -192,6 +193,7 @@ public partial class MainWindow
         {
             photoPreviews.Store.Changed -= PhotoEditChanged;
             photoPreviews.Ready -= PhotoPreviewReady;
+            photoPreviews.AIPreparationChanged -= PhotoPreviewAIPreparationChanged;
             _ = photoPreviews.DisposeAsync();
             photoPreviews = null;
         }
@@ -205,4 +207,14 @@ public partial class MainWindow
     internal void HandleExternalPresetsFileChangeForTests() => HandleExternalPresetsFileChange();
     internal void HandleExternalEditsFileChangeForTests() => HandleExternalEditsFileChange();
     internal EditedPhotoPreviews? PhotoPreviewsForTests() => PhotoPreviews();
+    internal bool CanRemoveDownloadedAIModelForTests => CanRemoveDownloadedAIModel;
+    internal bool TryRemoveDownloadedAIModelForTests() => RemoveDownloadedAIModelCore();
+    internal void SetAIModelManagerForTests(AIModelPackageManager manager)
+    {
+        DetachAIModelManager(aiModelManager);
+        aiModelManager.CancelDownload();
+        aiModelManager = manager;
+        AttachAIModelManager(aiModelManager);
+        RefreshControls();
+    }
 }

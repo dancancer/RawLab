@@ -16,6 +16,7 @@ public extension Adjustments {
 public enum EditorToolSelection: Hashable, Codable, Sendable {
     case adjustment(AdjustmentKind)
     case film, recipe, lens, geometry
+    case pointColor, selectiveColor, bwMixer, cameraCalibration
     case hdrPeakLimit, hdrSDRExposure, hdrSDRContrast, hdrSDRSaturation
 
     public var hdrRenditionKeyPath: WritableKeyPath<HDRRenditionSettings, Double>? {
@@ -31,6 +32,8 @@ public enum EditorToolSelection: Hashable, Codable, Sendable {
     public var adjustmentTool: EditorAdjustmentTool {
         switch self {
         case .film: return .film; case .recipe: return .recipe; case .lens: return .lens; case .geometry: return .geometry
+        case .pointColor: return .pointColor; case .selectiveColor: return .selectiveColor
+        case .bwMixer: return .bwMixer; case .cameraCalibration: return .cameraCalibration
         case .hdrPeakLimit: return .hdrPeakLimit; case .hdrSDRExposure: return .hdrSDRExposure
         case .hdrSDRContrast: return .hdrSDRContrast; case .hdrSDRSaturation: return .hdrSDRSaturation
         case .adjustment(.temperature), .adjustment(.tint): return .whiteBalance
@@ -102,8 +105,9 @@ public enum EditorAdjustmentRules {
         (.looks, [.film, .recipe, .adjustment(.strength)]),
         (.light, [.adjustment(.exposure), .adjustment(.highlights), .adjustment(.shadows),
                   .adjustment(.blackPoint), .adjustment(.whitePoint), .adjustment(.contrast), .adjustment(.toneCurve)]),
-        (.color, [.adjustment(.temperature), .adjustment(.saturation), .adjustment(.vibrance), .adjustment(.hsl), .adjustment(.colorGrading)]),
-        (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.vignette), .adjustment(.grain)]),
+        (.color, [.adjustment(.temperature), .adjustment(.saturation), .adjustment(.vibrance), .adjustment(.hsl),
+                  .pointColor, .selectiveColor, .bwMixer, .adjustment(.colorGrading), .cameraCalibration]),
+        (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain)]),
         (.detail, [.adjustment(.noiseReduction), .adjustment(.sharpening)]),
         (.geometry, [.geometry, .lens]),
         (.hdrRendition, [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
@@ -146,8 +150,18 @@ public enum EditorAdjustmentRules {
             case .toneCurve: return settings.toneCurve != 0 || !settings.curveSettings.isDefault
             case .colorGrading: return !settings.gradingSettings.isDefault
             case .hsl: return !settings.hslSettings.isIdentity
+            case .pointColor: return !settings.pointColorSettings.isDefault
+            case .selectiveColor: return !settings.selectiveColorSettings.isDefault
+            case .bwMixer: return !settings.bwMixerSettings.isDefault
+            case .cameraCalibration: return !settings.calibrationSettings.isDefault
             case .vignette: return PhotoEffectParameter.allCases.filter(\.isVignette).contains { settings.effectSettings[keyPath: $0.keyPath] != $0.defaultValue }
-            case .grain: return PhotoEffectParameter.allCases.filter { !$0.isVignette }.contains { settings.effectSettings[keyPath: $0.keyPath] != $0.defaultValue }
+            case .grain:
+                return PhotoEffectParameter.allCases.filter { !$0.isVignette }.contains {
+                    settings.effectSettings[keyPath: $0.keyPath] != $0.defaultValue
+                } || settings.effectSettings.grainToneCurve != .legacy
+                    || settings.effectSettings.grainFormatPreset != .custom
+            case .sharpening:
+                return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
                 return settings.aiDenoiseEnabled || settings.aiDenoiseStrength != 100 || settings.rawNoiseReduction != 0 ||
                     settings.chromaNoiseReduction != 0 || settings.waveletNoiseReduction != WaveletDenoiseSettings()
@@ -166,6 +180,10 @@ public enum EditorAdjustmentRules {
             return HSLAxis.allCases.contains { settings.hslSettings.value($0, channel: channel) != 0 }
         case .group(let group):
             if group == .hdrRendition { return false }
+            if group == .color && (!settings.calibrationSettings.isDefault || !settings.pointColorSettings.isDefault
+                || !settings.selectiveColorSettings.isDefault || !settings.bwMixerSettings.isDefault) { return true }
+            if group == .effects && !settings.filmOpticsSettings.isDefault { return true }
+            if group == .detail && !settings.sharpenV2Settings.isDefault { return true }
             return group.tools.contains { isModified(scope: .tool($0), snapshot: snapshot, context: context) }
         }
     }
@@ -288,7 +306,7 @@ public enum EditorAdjustmentRules {
         for (kp, name) in scalars where before[keyPath: kp] != after[keyPath: kp] { fields.append(name) }
         if before.whiteBalanceMode != after.whiteBalanceMode || before.temperature != after.temperature || before.tint != after.tint { fields.append("白平衡") }
         if before.hslSettings != after.hslSettings { fields.append("HSL") }
-        let extras: [(KeyPath<Adjustments, Double>, String)] = [(\.blackPoint, "黑场"), (\.whitePoint, "白场"), (\.vibrance, "鲜艳度"), (\.clarity, "清晰度"), (\.dehaze, "去朦胧")]
+        let extras: [(KeyPath<Adjustments, Double>, String)] = [(\.blackPoint, "黑场"), (\.whitePoint, "白场"), (\.vibrance, "鲜艳度"), (\.clarity, "清晰度"), (\.dehaze, "去朦胧"), (\.texture, "纹理")]
         for (kp, name) in extras where before[keyPath: kp] != after[keyPath: kp] { fields.append(name) }
         if before.curveSettings != after.curveSettings { fields.append("曲线") }
         if before.gradingSettings != after.gradingSettings { fields.append("颜色分级") }
@@ -332,8 +350,15 @@ public enum EditorAdjustmentRules {
             case .toneCurve: result.toneCurve = defaults.toneCurve; result.toneCurveConfig = nil
             case .colorGrading: result.colorGrading = nil
             case .hsl: result.hsl = nil
+            case .pointColor: result.pointColor = nil
+            case .selectiveColor: result.selectiveColor = nil
+            case .bwMixer: result.bwMixer = nil
+            case .cameraCalibration: result.cameraCalibration = nil
             case .vignette: result.resetEffect(.vignetteAmount)
             case .grain: result.resetEffect(.grainAmount)
+            case .sharpening:
+                result.sharpening = defaults.sharpening
+                result.sharpenV2 = nil
             case .denoise:
                 result.aiDenoiseEnabled = false; result.aiDenoiseStrength = 100
                 result.rawNoiseReduction = 0; result.chromaNoiseReduction = 0; result.waveletNoiseReduction = WaveletDenoiseSettings()
@@ -352,6 +377,13 @@ public enum EditorAdjustmentRules {
             result.lutID = nil; result.masterRecipeID = nil; result.strength = 1
         case .group(let group):
             for tool in group.tools { result = resetting(.tool(tool), settings: result, context: context) }
+            if group == .color {
+                result.cameraCalibration = nil; result.pointColor = nil; result.selectiveColor = nil; result.bwMixer = nil
+            } else if group == .effects {
+                result.atmosphere = nil; result.filmOptics = nil
+            } else if group == .detail {
+                result.sharpenV2 = nil
+            }
         }
         return result
     }

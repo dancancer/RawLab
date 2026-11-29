@@ -6,13 +6,13 @@ Get current packages and checksums from the [latest release](https://github.com/
 
 | Platform | Package | Requirements |
 | --- | --- | --- |
-| Windows | [0.13.0 current-user Setup](https://github.com/dancancer/RawLab/releases/download/v0.13.0/RawLab.Desktop-stable-Setup.exe), [manual ZIP](https://github.com/dancancer/RawLab/releases/download/v0.13.0/RawLab-Windows-0.13.0-x64.zip) | Windows 10/11 x64 |
-| macOS Apple Silicon | [0.13.0 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.13.0/RawLab-Mac-0.13.0-arm64.zip) | macOS 14+; HDR editing requires macOS 15+ |
-| macOS Intel | [0.13.0 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.13.0/RawLab-Mac-0.13.0-x86_64.zip) | macOS 14+; HDR editing requires macOS 15+; no AI denoising |
-| Android | [0.13.0 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.13.0/RawLab-Android-0.13.0.apk) | Android 8+, ARM64 or x86_64 |
-| iOS | [0.13.0 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.13.0/RawLab-iOS-0.13.0-unsigned.ipa) | iOS 18+; valid user signing/provisioning required |
+| Windows | [0.14.0 current-user Setup](https://github.com/dancancer/RawLab/releases/download/v0.14.0/RawLab.Desktop-stable-Setup.exe), [manual ZIP](https://github.com/dancancer/RawLab/releases/download/v0.14.0/RawLab-Windows-0.14.0-x64.zip) | Windows 10/11 x64 |
+| macOS Apple Silicon | [0.14.0 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.14.0/RawLab-Mac-0.14.0-arm64.zip) | macOS 14+; HDR editing requires macOS 15+ |
+| macOS Intel | [0.14.0 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.14.0/RawLab-Mac-0.14.0-x86_64.zip) | macOS 14+; HDR editing requires macOS 15+; no AI denoising |
+| Android | [0.14.0 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.14.0/RawLab-Android-0.14.0.apk) | Android 8+, ARM64 or x86_64 |
+| iOS | [0.14.0 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.14.0/RawLab-iOS-0.14.0-unsigned.ipa) | iOS 18+; valid user signing/provisioning required |
 
-[0.13.0 SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.13.0/SHA256SUMS.txt)
+[0.14.0 SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.14.0/SHA256SUMS.txt)
 cover all release assets. No directly installable iOS package is published.
 
 ## Windows
@@ -20,7 +20,10 @@ cover all release assets. No directly installable iOS package is published.
 Use the current-user Setup for automatic-update support. Alternatively, extract
 the manual ZIP and run `RawLab.exe`, keeping the entire directory; ZIP installs
 require manual updates. The packages include .NET 8, runtime libraries, LUTs,
-ExifTool and GPU AI models. AI denoising requires a hardware DirectML/D3D12 GPU.
+ExifTool and the DirectML AI runtime. Starting with `0.14.0`, AI denoise model
+weights are no longer bundled — trigger the one-time in-app download (~294 MB,
+noncommercial use only) when first using AI denoising. AI denoising requires a
+hardware DirectML/D3D12 GPU.
 
 The packages do not use Authenticode. SmartScreen may require **More info → Run
 anyway** on first installation. Later updates verify a signed release manifest
@@ -38,11 +41,13 @@ launch may require **System Settings → Privacy & Security → Open Anyway**.
 Automatic checks are enabled by default; automatic download and installation on
 quit require the user to enable that option.
 
-Apple Silicon packages include GPU AI denoising with Core ML; Intel packages
-omit AI models and controls. Ordinary editing targets macOS 14, while HDR
-editing/export requires macOS 15+. A newer-system build does not establish
-minimum-OS or physical Intel acceptance; see the exact coverage in the
-[release notes](../releases/v0.13/v0.13.0.md) and
+Apple Silicon packages include the Core ML AI denoising runtime; starting with
+`0.14.0`, AI denoise model weights are downloaded on demand in the app (~588 MB,
+noncommercial use only) on first use. Intel packages omit AI runtimes, models
+and controls. Ordinary editing targets macOS 14, while HDR editing/export
+requires macOS 15+. A newer-system build does not establish minimum-OS or
+physical Intel acceptance; see the exact coverage in the
+[release notes](../releases/v0.14/v0.14.0.md) and
 [macOS documentation](../../RawLabMac/README.md).
 
 ## Android
@@ -72,6 +77,6 @@ memory and thermal validation remain outstanding. See the
 The release provides corresponding source, pinned dependency sources and build
 instructions alongside the binaries. Original project code is distributed
 under [GPLv3 only](../../LICENSE); dependencies and resources retain their own
-licenses. See [licensing](../reference/licensing.md) and the [release notes](../releases/v0.13/v0.13.0.md).
+licenses. See [licensing](../reference/licensing.md) and the [release notes](../releases/v0.14/v0.14.0.md).
 
 RAW files and private signing material are never included in source packages.

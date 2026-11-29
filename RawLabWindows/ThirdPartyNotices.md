@@ -4,14 +4,20 @@
   https://github.com/velopack/velopack; original notice: `Licenses/Velopack-MIT.txt`.
   The net8.0 dependency graph has no additional NuGet dependencies.
 
-- AI denoise in release packages: DualDn by OpenImagingLab
-  (https://github.com/OpenImagingLab/DualDn), CC BY-NC 4.0, OpenImagingLab 2024. The exported package
-  carries the upstream license and model/checkpoint provenance. ONNX Runtime
-  DirectML 1.23.0 is MIT-licensed; DirectML 1.15.4 is distributed under Microsoft's
-  package license. AI-enabled builds include their original notices under
-  `Licenses/DualDn`; development builds may omit these components. Restormer real denoising
-  (https://github.com/swz30/Restormer) retains its upstream Academic Public License for noncommercial use
-  in `Licenses/DualDn/Restormer-LICENSE.txt`.
+- AI denoise runtime and external on-demand models: Windows release packages ship
+  ONNX Runtime DirectML 1.23.0 (MIT) and DirectML 1.15.4 (Microsoft's package
+  license), with their original notices under `Licenses/DualDn`, plus
+  `ai-model-catalog.json`. Release packages do not distribute the DualDn or
+  Restormer model weights; users trigger an explicit one-time in-app download
+  when they enable AI denoise. The externally downloaded model package contains
+  DualDn by OpenImagingLab (https://github.com/OpenImagingLab/DualDn, CC BY-NC
+  4.0, OpenImagingLab 2024) and Restormer real denoising
+  (https://github.com/swz30/Restormer, Academic Public License for noncommercial
+  use) together with their upstream license texts (`DualDn-LICENSE.txt`,
+  `Restormer-LICENSE.txt`) and model/checkpoint provenance. Non-release builds
+  that opt in to `-DualDnModel` bundle those models and place their notices under
+  `Licenses/DualDn`; development builds without `-AIDenoise` or `-DualDnModel`
+  omit the AI runtime as well.
 
 - Lens correction: Lensfun 0.3.4 (LGPL-3.0-or-later), GLib 2.84.4
   (LGPL-2.1-or-later), PCRE2 10.44 (BSD), proxy-libintl (LGPL-2.0-or-later)
@@ -54,9 +60,31 @@
   are included in `Licenses/libjpeg-turbo/`.
 - LibRaw's Sigma X3F tools are enabled; Roland Karlsson's BSD-style notice is
   included in `Licenses/LibRaw-X3F-BSD.txt`.
+- x3fuse-core / x3f-tools: https://github.com/sagwaco/x3fuse-core, commit
+  00f9ef206a2d629bca35ceead4b3951833b85d3d, with its locked Rust crates and the Rust
+  standard library. Statically linked into sony2fuji.dll for normal X3F rendering;
+  pins in `lutools/x3f-bridge/Cargo.toml` and `Cargo.lock`. Notices (Apache-2.0 and
+  upstream BSD) are in `Licenses/X3F-Dependencies.txt` and `Licenses/x3f-rust/`.
+- libultrahdr 2.0.2: https://github.com/google/libultrahdr/tree/v2.0.2, Apache-2.0 OR MIT.
+  Statically linked for gain-map HDR JPEG. Licenses in `Licenses/libultrahdr/`, including
+  its bundled image_io (Apache-2.0, `image_io-LICENSE`) and modp_b64 (BSD 3-Clause,
+  `modp_b64-LICENSE`). This product includes Gain Map technology under license by Adobe.
+- libheif 1.23.7: https://github.com/strukturag/libheif/tree/v1.23.7, LGPL-3.0-or-later,
+  with libde265 1.1.3: https://github.com/strukturag/libde265/tree/v1.1.3, LGPL-3.0-or-later.
+  Statically linked into sony2fuji.dll for HDR HEIF input; plugins and encoders are disabled.
+  Full license texts are in `Licenses/libheif/COPYING` and `Licenses/libde265/COPYING`.
+- Little CMS 2.19.1: https://github.com/mm2/Little-CMS/tree/lcms2.19.1, MIT.
+  Statically linked for ICC color conversion; license in `Licenses/lcms2/LICENSE`.
+  Archive URLs and SHA-256 for these three are pinned in `lutools/cmake/hdr-codec-dependencies.json`.
+- libspng 0.7.4: https://github.com/randy408/libspng/tree/v0.7.4, BSD-2-Clause AND libpng-2.0.
+  Statically linked for 16-bit PNG export; archive pinned in `lutools/cmake/raw-png.cmake`.
+  See `Licenses/libspng-LICENSE.txt`.
 - OpenCV 4.12.0: https://github.com/opencv/opencv/tree/4.12.0, Apache 2.0.
-  Static core/imgproc libraries support linear-light wavelet denoising.
-  See `Licenses/OpenCV-LICENSE`.
+  Static core, imgproc and ximgproc (opencv_contrib 4.12.0) libraries, with their
+  calib3d, features2d, flann, imgcodecs and video dependencies, support wavelet and
+  chroma denoising. See `Licenses/OpenCV-LICENSE`; notices of the third-party code
+  compiled into these modules (SoftFloat, MSCR chi table, opencv_contrib, guided filter)
+  are in `Licenses/OpenCV/`.
 - libtiff 4.7.1: https://gitlab.com/libtiff/libtiff, libtiff license.
   The static Windows build is used only by the rendered-DNG writer. The exact
   source archive and SHA-256 are pinned in `lutools/cmake/tiff-dependencies.cmake`;
@@ -74,7 +102,6 @@
   `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
   The Windows launcher is CC0; see `readme_windows.txt` in that directory.
   Archive URL and SHA-256 are pinned in `build-exiftool.ps1`.
-- stb image and image write: MIT option; license in `Licenses/stb-MIT-LICENSE.txt`.
 - Adobe DNG SDK temperature conversion: retained notice in
   `Licenses/Adobe-DNG-SDK-LICENSE.txt`.
 - Adobe DNG SDK 1.7.1 Build 2724 and its bundled JPEG XL, Brotli, Highway and

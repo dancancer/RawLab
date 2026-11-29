@@ -91,6 +91,7 @@ set(CORE_SOURCES
     src/core/hdr_rendering.cpp
     src/core/hdr_pipeline.cpp
     src/core/hdr_detail.cpp
+    src/core/hdr_display.cpp
     src/core/hdr_look.cpp
     src/core/photo_color.cpp
     src/core/photo_tone_controls.cpp
@@ -98,6 +99,13 @@ set(CORE_SOURCES
     src/core/processing_migration.cpp
     src/core/photo_atmosphere.cpp
     src/core/photo_color_grading.cpp
+    src/core/photo_calibration.cpp
+    src/core/photo_point_color.cpp
+    src/core/photo_selective_color.cpp
+    src/core/photo_bw_mixer.cpp
+    src/core/photo_sharpen_v2.cpp
+    src/core/photo_defringe.cpp
+    src/core/photo_film_optics.cpp
     src/core/photo_tone_curve.cpp
     src/core/white_balance.cpp
     src/core/preview_exposure.cpp
@@ -112,6 +120,7 @@ set(CORE_SOURCES
     src/core/photo_pipeline_stages.cpp
     src/core/hsl_probe.cpp
     src/core/bsh_diagnostics.cpp
+    src/core/gpu_admission.cpp
     src/core/pipeline.cpp
     src/core/pipeline_raw.cpp
     src/core/pipeline_lens.cpp
@@ -139,6 +148,8 @@ set(CORE_SOURCES
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
     set_source_files_properties(src/core/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    # HDR 显示统计与映射须与客户端原逐步舍入及 GPU 着色器一致（GCC 不识别源码内 pragma）。
+    set_source_files_properties(src/core/hdr_display.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 elseif(MSVC)
     set_source_files_properties(src/core/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
 endif()
@@ -336,6 +347,12 @@ if(BUILD_TESTING AND NOT IOS)
         INCLUDES third_party
         LIBRARIES sony2fuji_core
         LABELS core lut ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME gpu_admission
+        SOURCES tests/gpu_admission_tests.cpp
+        LIBRARIES sony2fuji_core
+        LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     set(hsl_boundary_libs)
     if(SONY2FUJI_DENOISE_LIBRARIES)
@@ -785,6 +802,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME hdr_resample
         SOURCES tests/hdr_resample_tests.cpp
+        LIBRARIES sony2fuji_core
+        LABELS hdr ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME hdr_display_mapping
+        SOURCES tests/hdr_display_mapping_tests.cpp
+        INCLUDES third_party
+        DEFINES SONY2FUJI_HDR_DISPLAY_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/hdr-display-goldens-v1.json"
         LIBRARIES sony2fuji_core
         LABELS hdr ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -1401,7 +1426,12 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/gpu/denoise.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
             src/core/chroma_denoise.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
             src/core/color_converter.cpp src/core/photo_color.cpp src/core/photo_effects.cpp
-            src/core/photo_tone_controls.cpp src/core/photo_basic_controls_v3.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp)
+            src/core/photo_tone_controls.cpp src/core/photo_basic_controls_v3.cpp
+            src/core/dcp_look.cpp src/core/pinned_source_file.cpp
+            src/core/photo_atmosphere.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
+            src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
+            src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
+            src/core/photo_film_optics.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
@@ -1719,6 +1749,24 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS core external_raw ci_macos_arm64 ci_macos_x86_64
     )
     rawlab_add_test(
+        NAME photo_color_science
+        SOURCES tests/photo_color_science_tests.cpp
+        INCLUDES third_party
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(APPLE AND SONY2FUJI_ENABLE_GPU)
+        rawlab_add_test(
+            NAME metal_color_science
+            COMMAND photo_color_science_tests --metal
+            ENVIRONMENT
+                "MTL_SHADER_VALIDATION=1"
+                "MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1"
+                "MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1"
+            LABELS gpu metal metal_arm64 ci_macos_arm64
+        )
+    endif()
+    rawlab_add_test(
         NAME photo_color
         SOURCES tests/photo_color_tests.cpp
         LIBRARIES sony2fuji_core
@@ -1739,11 +1787,28 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME photo_film_optics_tests
+        TARGET photo_film_optics_tests
+        SOURCES tests/photo_film_optics_tests.cpp
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME gpu_diagnostics
         SOURCES tests/gpu_diagnostics_tests.cpp
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME photo_spatial_gpu
+        TARGET photo_spatial_gpu_tests
+        SOURCES tests/photo_spatial_gpu_tests.cpp
+        INCLUDES third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME cpu_parallel_determinism
@@ -2030,7 +2095,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME viewport_roi
         SOURCES tests/viewport_roi_tests.cpp
-        DEFINES TEST_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
+        DEFINES TEST_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples" TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )

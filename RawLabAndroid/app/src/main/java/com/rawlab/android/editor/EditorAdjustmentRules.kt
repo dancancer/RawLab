@@ -76,8 +76,8 @@ object EditorAdjustmentRules {
     private val toolGroups = mapOf(
         EditorAdjustmentGroup.LOOKS to listOf(0, 15, 1),
         EditorAdjustmentGroup.LIGHT to listOf(2, 3, 4, 18, 19, 5, 6),
-        EditorAdjustmentGroup.COLOR to listOf(8, 7, 20, 14, 21),
-        EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 12, 13),
+        EditorAdjustmentGroup.COLOR to listOf(8, 7, 20, 14, 29, 30, 31, 21, 32),
+        EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 28, 12, 13),
         EditorAdjustmentGroup.DETAIL to listOf(11, 10),
         EditorAdjustmentGroup.GEOMETRY to listOf(17, 16),
         EditorAdjustmentGroup.HDR_RENDITION to listOf(24, 25, 26, 27),
@@ -169,7 +169,16 @@ object EditorAdjustmentRules {
         is EditorResetScope.HslChannel -> s.withEditingHsl(HslSettings(s.editingHsl.packed().mapIndexed { index, value ->
             if (index % 8 == scope.channel) d.editingHsl.value(index / 8, scope.channel) else value
         }))
-        is EditorResetScope.Group -> tools(scope.group).fold(s) { state, id -> resetTool(id, state, d) }
+        is EditorResetScope.Group -> {
+            val base = tools(scope.group).fold(s) { state, id -> resetTool(id, state, d) }
+            if (s.isHDREditing) base else when (scope.group) {
+                EditorAdjustmentGroup.COLOR -> base.copy(calibration = d.calibration, pointColor = d.pointColor,
+                    selectiveColor = d.selectiveColor, bwMixer = d.bwMixer)
+                EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics)
+                EditorAdjustmentGroup.DETAIL -> base.copy(sharpenV2 = d.sharpenV2)
+                else -> base
+            }
+        }
         is EditorResetScope.Tool -> resetTool(scope.id, s, d)
     }
 
@@ -184,7 +193,8 @@ object EditorAdjustmentRules {
         6 -> s.withEditingCurveStrength(d.editingCurveStrength).withEditingCurve(d.editingCurve)
         7 -> s.copy(saturation = d.saturation)
         8, 9 -> s.copy(customWb = d.customWb, temperature = d.temperature, tint = d.tint)
-        10 -> s.withEditingSharpening(d.editingSharpening)
+        10 -> if (s.isHDREditing) s.withEditingSharpening(d.editingSharpening)
+            else s.withEditingSharpening(d.editingSharpening).copy(sharpenV2 = d.sharpenV2)
         11 -> if (s.isHDREditing) s.withHDRDenoise(0f)
             else s.copy(denoise = d.denoise, displayChromaDenoise = d.displayChromaDenoise)
         12 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = true))
@@ -198,10 +208,15 @@ object EditorAdjustmentRules {
         21 -> s.withEditingGrading(d.editingGrading)
         22 -> s.withEditingClarity(d.editingClarity)
         23 -> s.withEditingDehaze(d.editingDehaze)
+        28 -> if (s.isHDREditing) s else s.copy(texture = d.texture)
         24 -> if (s.isHDREditing) s.copy(hdr = s.hdr!!.withRendition(s.hdr.renditionSettings.copy(peakLimitEV = 0f))) else s
         25 -> if (s.isHDREditing) s.copy(hdr = s.hdr!!.withRendition(s.hdr.renditionSettings.copy(sdrExposureEV = 0f))) else s
         26 -> if (s.isHDREditing) s.copy(hdr = s.hdr!!.withRendition(s.hdr.renditionSettings.copy(sdrContrast = 0f))) else s
         27 -> if (s.isHDREditing) s.copy(hdr = s.hdr!!.withRendition(s.hdr.renditionSettings.copy(sdrSaturation = 0f))) else s
+        29 -> s.copy(pointColor = d.pointColor)
+        30 -> s.copy(selectiveColor = d.selectiveColor)
+        31 -> s.copy(bwMixer = d.bwMixer)
+        32 -> s.copy(calibration = d.calibration)
         else -> s
     }
 

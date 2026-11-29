@@ -12,13 +12,21 @@ deploy, sign, notarize or create releases. Verification is not release authoriza
 
 Full macOS and Windows checks compile with the pinned GPU AI models and inference
 runtimes. Model provisioning and shared-cache paths are specified in
-[desktop release packaging](desktop-release.md). `ai-inputs.py` validates an
-already-provisioned licensed model package; it does not download that package.
-A fresh hosted VM has no such local package: macOS arm64 `native` and desktop
-`full` remain hard-failing until an authorized cloud provisioning path supplies
-it. Do not drop those steps, upload private models, add secrets, or call a
-model-free `build` run a full pass. Windows `build/native`, macOS `build`, and
-iOS/Android groups do not require that model package. No signing keys are used in CI.
+[desktop release packaging](desktop-release.md). When the default shared-cache
+directory (`$RAWLAB_AI_SHARED_CACHE/ai-models/<manifest-sha256>/complete`) is
+already present, `ai-inputs.py` validates it offline without downloading; an
+explicit `RAWLAB_DUALDN_MODEL_DIR` is likewise validated in place without
+downloading. When that default directory is absent (such as on a fresh hosted
+VM), `ai-inputs.py` fetches the pinned `macos-arm64` model archive from
+`Shared/ai-models/catalog.json` and the CI replay-tensor archive from
+`scripts/ci/ai-replay-tensors.json` (both published on `assets-v1`), checks each
+archive's size and SHA-256 before decompressing, extracts into a private staging
+directory, verifies the unpacked tree against both descriptions, and renames it
+atomically to `complete`. A download or verification failure, or an existing
+invalid directory, remains a hard failure for desktop `full` and the Apple
+Silicon hardware AI gate (`RawLabMac/tests/dualdn-api-package.sh`). Do not drop those steps, upload private models, add secrets, or call a
+model-free `build` run a full pass. Windows `build/native`, macOS `build`, and iOS/Android groups do not
+require that model package. No signing keys are used in CI.
 Native checks include direct HLSL compilation without a hardware adapter and
 GLES source validation with glslang. CPU neural-inference validation is excluded;
 ordinary CPU photo processing and deterministic ISP tests remain applicable.
@@ -34,8 +42,9 @@ The supported camera/settings boundary remains the [X3F contract](../../lutools/
 
 | Event or request | Automatic coverage |
 | --- | --- |
-| Ordinary PR / `development` push | Static contracts plus fast models for affected platforms; affected Windows also runs the isolated `batch-selection` WPF suite with its native prerequisites |
+| Ordinary PR / `development` push | Static contracts plus fast models for affected platforms; affected Windows also runs the isolated `batch-selection` WPF suite with its native prerequisites; core changes add the macOS core CTest row, and changes to the standalone D3D11 test project's inputs add its Windows configure/build (see [Core CTest on ordinary runs](#core-ctest-on-ordinary-runs) and [Automatic D3D11 build](#automatic-d3d11-build)) |
 | Draft PR | Contracts only; platform checks and aggregate result stay skipped |
+| PR title/body edit | No checks; **CI result** restates the head's latest automatic result (see [Safety and Results](#safety-and-results)) |
 | External fork PR | Contracts and affected-platform models on GitHub-hosted runners, including macOS/iOS; external branch names never request a full cold gate (see [External fork pull requests](#external-fork-pull-requests)) |
 | Release or hotfix PR | Every platform, complete non-UI coverage and cold native dependencies |
 | Manual run | Exactly the requested platform and check group; a separately named result |
@@ -71,15 +80,27 @@ this is not reuse of an unverified product binary.
 An explicitly requested `platform=windows`, `checks=models` run also builds and
 runs the isolated WARP regressions under `RawLabWindows/tests/native/d3d11` on
 hosted Windows. This narrow native exception exercises production renderer/filter
-sources with a compile-time test device factory and software adapter. Ordinary
-PR model checks retain their existing scope. WARP does not establish hardware GPU
-behavior; production builds continue to reject software adapters.
+sources with a compile-time test device factory and software adapter. Ordinary PR
+model checks do not run the WARP tests or mutation checks. WARP does not establish
+hardware GPU behavior; production builds continue to reject software adapters.
 The same run uses `RawLabWindows/tests/native/d3d11/check-mutations.ps1`
 (tracked in the manual WARP script inventory) to check test sensitivity by removing
 buffer reuse and idle trimming
 in generated test-only source copies. Each mutation must fail at its corresponding
 resource assertion; compile errors or unrelated test failures are rejected. The
 normal backend is restored and the reuse test must pass again before the step ends.
+
+### Automatic D3D11 build
+
+An ordinary PR or `development` push that selects Windows also configures and builds
+the standalone D3D11 test project, inside the existing Windows job, when changed files
+can affect it: the project's own directory, the `lutools/src/core/`, `lutools/src/gpu/`,
+`lutools/include/` and `lutools/third_party/nlohmann/` trees its CMake source list and
+includes draw from, and `lutools/tests/d3d11_shader_tests.cpp`. This is a build gate
+only, so that a compile or link break in the project is caught when it is introduced;
+the WARP regressions and mutation checks still run only on the explicit `windows` +
+`models` request above. If the changed-file diff is unavailable the build is included.
+Directory guidance files, drafts, release/hotfix full gates and manual runs do not add it.
 
 ## Execution Procedure
 
@@ -142,11 +163,11 @@ protocols, resource validity, and build/test failure propagation.
 | --- | --- | --- |
 | Select affected platforms | Ubuntu 24.04 | Selects platforms, groups, matrix and cold/warm mode |
 | Contracts and CI policy | Ubuntu 24.04 | Static source/contracts, localization, LUT and MCP protocol checks |
-| macOS | GitHub-hosted `macos-26` arm64 and `macos-26-intel` x86_64 | Models run once on arm64. `build` runs once per architecture. `native/full` use arm64 all plus Intel core/agent/render shards |
+| macOS | GitHub-hosted `macos-26` arm64 and `macos-26-intel` x86_64 | Models run once on arm64; a core change in an automatic models run adds the arm64 `ctest` row. `build` runs once per architecture. `native` uses arm64 all plus Intel core/agent/render shards; the cold `full` gate uses arm64 all plus one Intel job that builds once and runs core, agent and render |
 | Windows | GitHub-hosted `windows-2022` for every group | Managed model projects and runner checks; separate automatic WPF batch-selection job / self-contained package, CTest, DCP and RAW/raster CLI parity |
 | Android | GitHub-hosted `ubuntu-24.04` / JDK 17 | JVM unit tests / lint, debug/instrumentation + unsigned minified release APK builds, both native ABIs, DEX JNI class verification and alignment/cache checks |
 | iOS | GitHub-hosted arm64 `xcode-27`, selected Xcode 27.1 | Standalone settings/viewing/persistence models / all framework slices, unsigned simulator app and UI-test compilation, simulator look-import integration |
-| CI result | Ubuntu 24.04 | Automatic gate: every selected job succeeds and every unselected job is skipped |
+| CI result | Ubuntu 24.04 | Automatic gate: every selected job succeeds and every unselected job is skipped; after a core change the macOS job must include the core CTest row and succeed |
 | Manual verification (platform, group) | Ubuntu 24.04 | Checks the requested scope without presenting it as the automatic PR gate |
 
 Desktop updater model checks include persisted failure/installation state, admission,
@@ -182,6 +203,8 @@ Preview paths with `git diff --name-only origin/development... | python3 scripts
 - `docs/` except packaged licensing, `.impeccable/`, AGENTS/CLAUDE files
   and root README/CHANGELOG/DESIGN/PRODUCT/.gitignore select no platform.
 - Shared core/resources, CI/tooling, licensing and unknown paths select all platforms.
+- Core inputs additionally request the macOS core CTest row; see
+  [Core CTest on ordinary runs](#core-ctest-on-ordinary-runs).
 
 PRs compare the test merge against its base. Pushes compare with the last
 successful `development` push run, so a cancelled run cannot conceal unverified
@@ -238,14 +261,22 @@ gate's honest skip pair otherwise.
   Each invocation shares one temporary compiler-module cache between the adjustment
   transfer suites, then removes it on success or failure. Test executables and
   results are always rebuilt; no compiled product or test result is reused.
-  The standalone `RawLabMac/tests/chroma-settings.sh` and `wavelet-settings.sh`
-  likewise need only the Swift models and C ABI declarations, not native libraries.
+  The Mac and iOS zero-dependency model checks (chroma, wavelet, geometry, localization, lens
+  localization, RUM configuration, error diagnostics, recent photos, adjustment persistence, HDR
+  model, control groups, master recipe, and adjustment transfer/session/preset suites) run inside
+  `RawLabKitTests` via `swift test`, needing only the Swift models/native bridge types and no native
+  libraries.
+  The `macos` models route runs `RawLabKitTests` in both Debug and Release
+  (`swift test -c release -Xswiftc -enable-testing`) using separate scratch
+  directories so release-configuration coverage is preserved without affecting
+  the non-testable release prewarm linked by the remaining shell suites; it also
+  runs `RawLabMac/tests/usage-termination.sh` and `RawLabMac/tests/text-fit.sh`.
 - iOS Files/LUT UI: `IOS_SIMULATOR_UDID=<dedicated-device> bash RawLab/tests/document-import-ui.sh <build-for-testing-products> <new-output-directory>`.
   The runner stages generated PNG/CUBE fixtures in a test app copy and executes
   picker opening, selection, cancellation and reopening. Run on each required
   iPadOS runtime; `RAWLAB_DOCUMENT_IMPORT_TEST` selects a narrower XCTest case.
 - iOS Recently Opened UI: `IOS_SIMULATOR_UDID=<dedicated-device> bash RawLab/tests/recent-photo-ui.sh <build-for-testing-products> <new-output-directory>`. Seed one photo with `simctl addmedia` first. The runner grants Photos access only on that simulator and verifies edit filters, reopening across process restart, reset and removal. It rejects skipped tests.
-- Edited-preview cache and iOS recent-source retention checks run in the fast Apple model groups; `RawLabMac/tests/thumbnail-cache.sh` likewise runs in the standalone macOS model route. Mac rendered-preview and resource-watcher checks use `bash RawLabMac/tests/edited-photo-previews.sh` after building the native core; `edited-photo-ui.sh <output-directory>` builds an isolated native editor harness for marker, selection and reset inspection. `RawLabMac/tests/batch-cancellation.sh` delegates to `batch-render.sh` (requiring the prebuilt C++ core and native dependencies), `RawLab/tests/ios-photo-previews.sh` requires a booted iOS Simulator, and `RawLab/tests/raw-unpack-export.sh` and `RawLab/tests/subtool-menu-draft.sh` require both a built simulator `RawLab.app` and a booted iOS Simulator, so these four remain local/native-gate suites rather than `apple-models.sh` entries. Within that gate the iOS items split by drive mode: `ios-photo-previews.sh` (built-in harness app, headless `simctl spawn`, needs only a booted Simulator beyond the Xcode toolchain) and `raw-unpack-export.sh` (reuses the `RawLab.app` framework, headless `simctl spawn` with interpose counters, third argument is an absolute-path real RAW fixture) are latent-runnable without a GUI session or permission grant; `subtool-menu-draft.sh` launches the full `UIWindowScene` app through `simctl launch --console-pty`, so it stays a manual local UI gate: `bash RawLab/tests/subtool-menu-draft.sh <simulator RawLab.app> <booted simulator UDID>` and expect `VERIFIED: <N> checks passed` with exit 0.
+- Edited-preview cache and iOS recent-source retention checks run in the fast Apple model groups; `RawLabMac/tests/thumbnail-cache.sh` likewise runs in the standalone macOS model route. After building the native core, Mac rendered-preview/resource-watcher checks (`bash RawLabMac/tests/edited-photo-previews.sh`) and no-argument AI denoise model/recovery checks (`bash RawLabMac/tests/ai-denoise.sh`) run in the macOS `native`/`full` workflow (`in_suite model`); the argument form `bash RawLabMac/tests/ai-denoise.sh <MODEL_DIR> <RAW> <CACHE_DIR>` requires a real model package and RAW fixture and stays a local check, while `edited-photo-ui.sh <output-directory>` builds an isolated local native editor harness for marker, selection and reset inspection. `RawLabMac/tests/batch-cancellation.sh` delegates to `batch-render.sh` (requiring the prebuilt C++ core and native dependencies), `RawLab/tests/ios-photo-previews.sh` requires a booted iOS Simulator, and `RawLab/tests/raw-unpack-export.sh` and `RawLab/tests/subtool-menu-draft.sh` require both a built simulator `RawLab.app` and a booted iOS Simulator, so these four remain local/native-gate suites rather than `apple-models.sh` entries. Within that gate the iOS items split by drive mode: `ios-photo-previews.sh` (built-in harness app, headless `simctl spawn`, needs only a booted Simulator beyond the Xcode toolchain) and `raw-unpack-export.sh` (reuses the `RawLab.app` framework, headless `simctl spawn` with interpose counters, third argument is an absolute-path real RAW fixture) are latent-runnable without a GUI session or permission grant; `subtool-menu-draft.sh` launches the full `UIWindowScene` app through `simctl launch --console-pty`, so it stays a manual local UI gate: `bash RawLab/tests/subtool-menu-draft.sh <simulator RawLab.app> <booted simulator UDID>` and expect `VERIFIED: <N> checks passed` with exit 0.
 - iOS `RawLab/tests/hdr-batch.sh` is not simulator-applicable (real device plus an HDR-capable
   environment required): the mixed HDR-JPEG collection assertions fail on the simulator even on a
   pristine `development` base with the same framework and harness, so a simulator failure is not
@@ -295,19 +326,31 @@ gate's honest skip pair otherwise.
   launches a packaged app, executes emulator/device smoke, uses secrets or sends
   RUM traffic; running `RawLabAndroid/scripts/smoke-release-apk.sh` on the
   actual signed release APK remains a mandatory pre-publish gate.
-- macOS explicitly excludes `native_dcp_metal`, `gpu_photo` and `metal_denoise`
-  from the CI CTest invocation. Other tests may exercise an available GPU
-  opportunistically; this is not a guaranteed physical GPU gate.
+- macOS explicitly excludes `native_dcp_metal`, `gpu_photo`, `metal_denoise`,
+  and (on AI-enabled builds) the three Core ML hardware-GPU tests
+  `ai_session_memory`, `dualdn_native` and `dualdn_api` (`hw_gpu` label, no
+  `ci_macos_*` label) from the CI CTest invocation. Other tests may exercise an
+  available GPU opportunistically; this is not a guaranteed physical GPU gate.
 - The fast macOS CTest selects `dualdn_api` only in its no-package
-  `dualdn_api_disabled` form, because `RAWLAB_DUALDN_TEST_PACKAGE` is unset
-  there and the `RAWLAB_TEST_AI` Core ML assertions are compiled out. The
-  arm64 `native` gate retains that check through
-  `RawLabMac/tests/dualdn-api-package.sh`, which configures a dedicated
-  AI-enabled build against the pinned ONNX Runtime and the validated DualDn
-  package and runs the real `dualdn_api` test. In `full`, `ai-inputs.py` injects
-  the package into `build.sh`, so its `build-macos` CTest runs the real-package
-  tests. A missing model or runtime is a hard failure, not a skip; hosted routing
-  does not provide a license or silently manufacture a model package.
+  `dualdn_api_disabled` form, because `SONY2FUJI_ENABLE_AI_DENOISE` is OFF
+  there (and `RAWLAB_TEST_AI` is defined only when `SONY2FUJI_ENABLE_AI_DENOISE`
+  is ON with `RAWLAB_DUALDN_TEST_PACKAGE` set). Hosted macOS arm64 `native` does
+  not run `RawLabMac/tests/dualdn-api-package.sh` and records in the job log and
+  step summary that the real-package `dualdn_api` check is not applicable on
+  hosted machines (while `dualdn_api_disabled` still runs in `native` CTest and
+  `ai_session_memory`/`dualdn_native` are not built in `native`). In `full`,
+  `ai-inputs.py` still provisions the pinned ONNX Runtime and validated DualDn
+  package into `build.sh`, builds with AI enabled, validates the package, and
+  runs `dualdn_session`, `dualdn_package*`, `coreml_gpu_placement` and all other
+  non-hardware CTests; `check_ctest_inventory.py` is invoked with
+  `--ai-enabled --ai-package-enabled` so it fails closed unless all three
+  (`ai_session_memory`, `dualdn_native`, `dualdn_api`) are registered with
+  `hw_gpu` and without `ci_macos_arm64`, and emits the job-log and step-summary
+  notice directly from the observed CTest inventory. Those three run on a real
+  Apple Silicon Mac via `bash RawLabMac/tests/dualdn-api-package.sh` as a
+  mandatory pre-release gate. A missing model or runtime remains a hard failure,
+  not a skip; hosted routing does not provide a license or silently manufacture
+  a model package.
 - Windows does not invoke `build.ps1 -Test`: that entry point's default suite
   requires physical D3D11 and an external RAW path. The hosted suite uses the
   already-public tracked DJI DNG and explicitly selected CPU-safe cases.
@@ -359,8 +402,26 @@ manual runs include `inputs.platform` and `inputs.checks` in their concurrency
 group so concurrent manual runs for different targets/suites on the same branch
 do not cancel one another or automatic PR/push checks. Pull request `edited`
 events re-evaluate checks only when `base` changes; title/body edits use an
-isolated `-noop` concurrency group and skip job execution without cancelling
-active checks.
+isolated `-noop` concurrency group and do not cancel active checks.
+
+A title/body edit still creates a `pull_request` run on the same head. GitHub was
+observed (#691, #698) to read the required **CI result** from the newest such run,
+so an edit run without that check blocks a PR whose head already passed. An edit
+run therefore selects no checks. Its selection job (named *Reuse the CI result of
+this head*) finds the newest earlier automatic run for this PR and head, polling
+once a minute for up to 170 minutes, and the edit run's **CI result** passes only
+if that run's result passed. Earlier edit runs are passed over, and so is a run
+cancelled before it started a job (normally an edit run superseded by the next
+edit). Every other outcome fails closed instead of falling back to an older run:
+a failed, cancelled, missing, unfinished or timed-out result, and a run that never
+started for another reason, such as one awaiting fork approval (`action_required`)
+or a `startup_failure`. So an edit cannot turn an unverified head green, including
+one whose base changed. Edits on drafts stay skipped. A newer push or base change
+supersedes the edit run.
+
+Because the newest run decides, re-running the automatic run does not clear a
+failed edit run's **CI result**: once the automatic result has passed, edit the
+title or body again (the new edit run reuses it) or push a new commit.
 
 The separate [PR cache cleanup](../../.github/workflows/pr-cache-cleanup.yml)
 workflow runs when a same-repository PR closes (external fork PRs never save
@@ -420,6 +481,30 @@ hosted runner. The native dependency key includes workspace, host, image
 and compiler identities, and product outputs and test results are always
 rebuilt.
 
+### Core CTest on ordinary runs
+
+The `models` group never builds the core, so an automatic models run (PR or `development`
+push) whose changes touch core inputs adds one `macOS models (arm64, ctest)` row to the macOS
+job. Core inputs are every `lutools/` path except documentation and the iOS framework glue
+under `lutools/platform/ios/`, plus what the core tests read or run outside `lutools/`
+(`Shared/BundledLooks/`, `Shared/assets-manifest.json`, `scripts/assets/prepare.py`, the
+CTest drivers and requirements under `scripts/ci/`), the row's Rust and dependency-cache
+helpers, and the scripts `RawLabMac/build.sh` runs up to the core build.
+`affected_platforms.py` owns the list. An unavailable diff runs the row. Drafts,
+release/hotfix `full` gates (which already run native CTest on both architectures) and manual
+groups never add it.
+
+The row reuses the macOS job: it restores the arm64 dependency cache, builds the core and its
+tests with `RAWLAB_CORE_ONLY=1 RawLabMac/build.sh` (no app, Sparkle or usage SDK; refused
+together with `RAWLAB_RELEASE=1`), checks the CTest inventory and runs the complete
+`ci_macos_arm64` label set with the same command as the native `core` group; no test is
+filtered. **CI result** fails when core inputs changed and the row is missing,
+failed, cancelled or skipped. Intel CTest stays in the native and full gates.
+
+A successful row saves the shared arm64 dependency key, so a core change pushed to
+`development` warms it for later PRs. The row occupies one hosted macOS runner for roughly
+half as long as a native macOS job, plus any queueing for a macOS slot.
+
 ## GitHub-Hosted Apple Runners
 
 The active macOS matrix uses `macos-26` arm64 (two build workers) and the existing
@@ -439,10 +524,15 @@ currently document three-core/7 GB arm64 VMs, four-core/14 GB Intel VMs and Xcod
 not a claim of GA availability. Logs and the SDK guard determine the actual
 image/toolchain. No larger paid runner, signing identity or persistent Mac is
 required by this route. Hosted VMs do not establish physical Metal/Core ML or
-iPhone acceptance; retained hardware-dependent tests may fail without a device,
-and that is not permission to skip them or claim a hardware pass.
+iPhone acceptance, and a hosted run is never a hardware pass. The three Core ML
+hardware-GPU AI tests (`ai_session_memory`, `dualdn_native`, `dualdn_api`) are
+marked not applicable on hosted macOS arm64 (excluded via `hw_gpu` and named
+explicitly in the job log and step summary) and run instead on a real Apple
+Silicon Mac via `bash RawLabMac/tests/dualdn-api-package.sh` as a mandatory
+pre-release gate; any other retained hardware-dependent test may fail without a
+device, and that is never permission to skip it or claim a hardware pass.
 
-The Intel shards and arm64 `all` coverage, cache cold/warm rules and bounded
+The arm64 `all` coverage, Intel suite coverage, cache cold/warm rules and bounded
 CTest parallelism stay unchanged. Moving hosts does not authorize model uploads;
 see the model prerequisites above.
 
@@ -453,12 +543,16 @@ checksum and installs it under `RUNNER_TEMP/rawlab-x3f-tools`, exporting the job
 Cargo/Rustup paths. It does not require an administrator or change the runner's
 login profile. Windows prepares the same pinned toolchain in its own job directory.
 
-The Intel `agent` shard isolates Agent recipe rendering from the remaining
-`render` checks. Every Intel shard still builds the complete app and executes
-its assigned suites; arm64 `all` executes every group once. Only Intel `core`
-saves their shared dependency key, while the arm64 job saves its own key. The build-only Intel row also saves its key.
-An additional shard uses another hosted macOS execution slot, so concurrent
-PRs may still queue at the account's macOS concurrency limit.
+For `native`, the Intel `agent` shard isolates Agent recipe rendering from the remaining
+`render` checks; each shard restores the warm dependency cache, builds the app and
+executes its assigned suites. The cold `full` gate cannot restore that cache, so separate
+shards would each rebuild every dependency, lutools and the app (33–44 minutes apiece);
+instead its single Intel `intel` job builds once and runs `core`, `agent` and `render` in
+turn, reusing one SwiftPM scratch directory. arm64 `all` executes every group once. Only
+Intel `core` (native) or `intel` (full) saves the shared dependency key, while the arm64
+job saves its own key. The build-only Intel row also saves its key. Each additional shard
+uses another hosted macOS execution slot, so concurrent PRs may still queue at the
+account's macOS concurrency limit.
 
 Both Mac architectures (the Intel `core` shard) run the existing CPU-safe CTest selection with at most
 two test processes. This limit is separate from build parallelism because RAW
@@ -471,12 +565,14 @@ still fail the job rather than being hidden by the timing wrapper.
 
 ## Native Dependency Caches
 
-Model-only checks do not configure or restore native caches. Explicit warm build
+Model-only checks do not configure or restore native caches; the macOS core CTest row and the
+Windows D3D11 test project build (which needs no dependency cache) are the only native steps of a
+models run. Explicit warm build
 and native groups use an exact dependency key. **Cold builds never restore native
 caches**: manual full runs and release/hotfix PRs build dependencies from source. They
 look up the exact key without downloading its contents and skip saving when that
 accessible cache already exists. Any miss builds from source and saves only after
-the full job succeeds; of the three Intel shards, only `core` saves their shared key.
+the full job succeeds; on Intel only the `core` shard (native) or the single `intel` job (full) saves the shared key.
 Cache lookup/restore failures leave builds enabled and suppress the cache save.
 A cache miss or cache-service outage is not permission to skip a build. Keys hash
 every dependency input and toolchain. Cold release/hotfix and explicit full runs
@@ -523,6 +619,30 @@ records the selected file count and bytes. Compare cold and warm hosted runs on
 the same source, separating queue time from job time. A successful restore alone
 does not demonstrate a speedup. Hosted Intel uses four build workers and two CTest processes; hosted Android
 and Windows jobs use the bounded worker settings documented above.
+
+### Download Caches and iOS Slices
+
+Separately from the exact native caches, every native build job keeps two download-only
+caches: the Cargo registry/git database for the pinned X3F crates (keyed by job and
+`lutools/x3f-bridge/Cargo.lock`, in the `CARGO_HOME` that `prepare-rust.sh` or the Windows
+Rust step exports, since each job fetches only its own targets' crates), and the dependency
+source archives (`RAWLAB_SOURCE_ARCHIVE_CACHE`, the Mac `.cache/shared/macos-sources`, which
+also holds the Mac Lensfun/GLib downloads, and the iOS `build-ios-libraw/*/sources/*.tar.gz`),
+keyed by the files that pin them. `rawlab_download_archive` locks each archive, so parallel
+configures sharing the directory wait for one verified download instead of truncating each
+other's partial file. Windows keeps its
+existing `native_cache.py archives` key. These caches hold only downloads that are still
+checked against their pinned SHA-256 (or `Cargo.lock`) before use, so unlike native caches
+they do use prefix restore keys, and cold gates restore them: a cold build still compiles
+every dependency from source, it just does not depend on crates.io, GitHub or Adobe being
+reachable. They are saved under the same fork-PR rule as every other cache.
+
+The iOS job builds the three framework slices concurrently
+(`RAWLAB_IOS_PARALLEL_SLICES=1` in `lutools/platform/ios/build-framework.sh`); each slice
+keeps its own build tree, Cargo target directory and `-j "$JOBS"`, the logs are replayed per
+slice after all finish, and any failed slice fails the step by name. CMake's Xcode configure
+is dominated by serial `try_compile` latency (about eight minutes per slice in the
+2026-11-25 cold run), which the slices now overlap. Local scripts keep the serial default.
 
 ### Hosted Measurement: 2026-10-18
 
@@ -627,7 +747,7 @@ local/pre-release integration harnesses:
   `RawLabMac/tests/processing-migration-input.sh`, `RawLabMac/tests/proraw-stream.sh`,
   `RawLabMac/tests/rendered-dng.sh`,
   `RawLabMac/tests/sparkle-signature.sh`,
-  `RawLabMac/tests/text-fit.sh`, `RawLabMac/tests/tone-curve-input.sh`,
+  `RawLabMac/tests/tone-curve-input.sh`,
   `RawLabMac/tests/tone-curve-render.sh`, `RawLabMac/tests/update-ui.sh`,
   `RawLabMac/tests/wavelet-render.sh`, `RawLabMac/tests/x3f-workflow.sh`.
 

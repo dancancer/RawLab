@@ -6,11 +6,13 @@
 #include "sony2fuji/dcp_look.h"
 #include "core/chroma_denoise.h"
 #include "core/display_lens_correction.h"
+#include "core/gpu_admission.h"
 #include "core/hdr_rendering.h"
 #include "core/image_header_probe.h"
 #include "core/lut_compatibility.h"
 #include "core/parallel_pixels.h"
 #include "core/photo_basic_controls_v3.h"
+#include "core/photo_defringe.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/x3f_processor.h"
 #include "gpu/denoise.h"
@@ -23,10 +25,17 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace sony2fuji {
 namespace {
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+constexpr bool kGpuBackendCompiled = true;
+#else
+constexpr bool kGpuBackendCompiled = false;
+#endif
+
 GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
     switch (fault) {
     case GpuBackendFault::GpuDisabled: return GpuFallbackReason::GpuDisabled;
@@ -61,6 +70,13 @@ void Pipeline::copyConfigurationFrom(const Pipeline& source) {
     toneControls_ = source.toneControls_;
     atmosphere_ = source.atmosphere_;
     colorGrading_ = source.colorGrading_;
+    cameraCalibration_ = source.cameraCalibration_;
+    pointColor_ = source.pointColor_;
+    selectiveColor_ = source.selectiveColor_;
+    bwMixer_ = source.bwMixer_;
+    sharpenV2_ = source.sharpenV2_;
+    defringe_ = source.defringe_;
+    filmOptics_ = source.filmOptics_;
     toneCurve_ = source.toneCurve_;
     channelCurves_ = source.channelCurves_;
     curveApplyToLuminosity_ = source.curveApplyToLuminosity_;
@@ -422,6 +438,48 @@ RenderStatus Pipeline::setColorGrading(const ColorGradingOptions& options) {
     return RenderStatus::Ok;
 }
 
+RenderStatus Pipeline::setCameraCalibration(const CameraCalibrationOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    cameraCalibration_ = options;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::setPointColor(const PointColorOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    pointColor_ = options;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::setSelectiveColor(const SelectiveColorOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    selectiveColor_ = options;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::setBwMixer(const BwMixerOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    bwMixer_ = options;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::setSharpenV2(const SharpenV2Options& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    sharpenV2_ = options;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::setDefringe(const DefringeOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    defringe_ = options;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::setFilmOptics(const FilmOpticsOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    filmOptics_ = options;
+    return RenderStatus::Ok;
+}
+
 RenderStatus Pipeline::setToneCurve(const ToneCurveConfig& config) {
     if (!validToneCurve(config)) return RenderStatus::InvalidArgument;
     try {
@@ -549,17 +607,24 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.toneControls = recipe.toneControls;
     state.atmosphere = recipe.atmosphere;
     state.colorGrading = recipe.colorGrading;
+    state.calibration = recipe.calibration;
+    state.pointColor = recipe.pointColor;
+    state.selectiveColor = recipe.selectiveColor;
+    state.bw = recipe.bw;
     state.sharpening = recipe.sharpening;
+    state.sharpenV2 = recipe.sharpenV2;
     state.rawNoiseReduction = recipe.rawNoiseReduction;
     state.chromaDenoise = recipe.chromaDenoise;
     state.wavelet = recipe.wavelet;
     state.hsl = recipe.hsl;
     state.effects = recipe.effects;
+    state.filmOptics = recipe.filmOptics;
     state.lensDistortion = recipe.lensDistortion;
     state.lensTca = recipe.lensTca;
     state.lensVignetting = recipe.lensVignetting;
     state.lensAutoCrop = recipe.lensAutoCrop;
     state.lensProfileId = recipe.lensProfileId;
+    state.defringe = recipe.defringe;
     state.hasAiDenoiseBlend = recipe.hasAiDenoiseBlend;
     state.aiDenoiseBlend = recipe.aiDenoiseBlend;
     state.masterRecipe = recipe.masterRecipe;
@@ -621,6 +686,9 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
             : state.schemaVersion >= 17 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
         if (!state.effects.valid() || !state.hsl.valid() || !state.toneControls.valid() ||
             !state.atmosphere.valid() || !state.colorGrading.valid() || !state.parametricCurve.valid() ||
+            !state.calibration.valid() || !state.pointColor.valid() || !state.selectiveColor.valid() ||
+            !state.bw.valid() || !state.sharpenV2.valid() || !state.defringe.valid() ||
+            !state.filmOptics.valid() ||
             state.outputSharpening < OutputSharpening::Off || state.outputSharpening > OutputSharpening::High) {
             return RenderStatus::InvalidArgument;
         }
@@ -674,6 +742,13 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         toneControls_ = state.toneControls;
         atmosphere_ = state.atmosphere;
         colorGrading_ = state.colorGrading;
+        cameraCalibration_ = state.calibration;
+        pointColor_ = state.pointColor;
+        selectiveColor_ = state.selectiveColor;
+        bwMixer_ = state.bw;
+        sharpenV2_ = state.sharpenV2;
+        defringe_ = state.defringe;
+        filmOptics_ = state.filmOptics;
         toneCurve_ = std::move(masterCurve);
         channelCurves_ = std::move(channelCurves);
         curveApplyToLuminosity_ = state.curveApplyToLuminosity;
@@ -1273,7 +1348,7 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
             local.shadows = values[3];
             local.saturation = values[4];
             worker.toneControls_ = {values[5], values[6], values[7]};
-            worker.atmosphere_ = {values[8], values[9]};
+            worker.atmosphere_ = {values[8], values[9], atmosphere_.texture};
             MigrationFrame frame;
             frame.retainNativePixels = exact;
             frame.validationReference = reference;
@@ -1621,12 +1696,15 @@ RenderStatus Pipeline::processPreviewRoi(
 
     const BasicToneV3 basicTone{-local.highlights, local.shadows};
     const bool basicToneActive = basicV3 && basicTone.active();
-    const bool needGuides = basicToneActive || atmosphere_.dehaze != 0.0f || atmosphere_.clarity != 0.0f;
+    const bool needGuides = basicToneActive || atmosphere_.dehaze != 0.0f || atmosphere_.clarity != 0.0f || filmOptics_.active();
 
     int halo = geometry_.active() ? 4 : 2;
+    if (defringe_.active()) halo += 4;
     if (waveletActive) halo += 96;
     if (chromaMode != 0) halo += 32;
     if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) halo += 16;
+    if (atmosphere_.texture != 0.0f) halo += 14;
+    if (sharpenV2_.luminanceV2 && local.sharpening > 0.0f) halo += 12;
 
     const auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, geometry_,
         plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
@@ -1695,6 +1773,48 @@ RenderStatus Pipeline::processPreviewRoi(
     BasicToneV3Field basicField;
     DehazeAnalysis dehazeState;
     ClarityField clarityField;
+    FilmOpticsField opticsField;
+    local.lut = lut;
+    local.dcp = dcp;
+    local.relativeWB = wb;
+    local.effects = photoEffects_;
+    local.filmOptics = filmOptics_;
+    local.atmosphere = atmosphere_;
+    local.chromaDenoise = chromaMode;
+    local.preserveSourceResolution = waveletActive || geometry_.active();
+    local.hsl = hsl_;
+    local.toneControls = toneControls_;
+    local.colorGrading = colorGrading_;
+    local.calibration = cameraCalibration_;
+    local.pointColor = pointColor_;
+    local.selectiveColor = selectiveColor_;
+    local.bw = bwMixer_;
+    local.sharpenV2 = sharpenV2_;
+    local.defringe = defringe_;
+    local.atmosphereSourceWidth = canvasW;
+    local.atmosphereSourceHeight = canvasH;
+    local.processingVersion = processingVersion_;
+    local.customCurve = toneCurve_;
+    local.channelCurves = channelCurves_;
+    local.curveApplyToLuminosity = curveApplyToLuminosity_;
+    local.parametricCurve = parametricCurve_;
+    local.aiDenoiseBlend = aiDenoiseBlend_;
+    local.outputSharpening = outputSharpening_;
+
+    CpuStagePass roiPass;
+    roiPass.kind = CpuStagePass::Kind::RoiTile;
+    roiPass.basicV3 = basicV3;
+    roiPass.basicTone = basicTone;
+    roiPass.exposureWB = RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    roiPass.displayInput = displayInput;
+    roiPass.lookConfig = gpuConfig_;
+    roiPass.lookConfig.mode = GpuMode::Off;
+    roiPass.analysisWidth = canvasW;
+    roiPass.analysisHeight = canvasH;
+    roiPass.basicField = &basicField;
+    roiPass.dehaze = &dehazeState;
+    roiPass.clarity = &clarityField;
+    roiPass.filmOptics = &opticsField;
     if (needGuides) {
         ImageData guideImage;
         if (local.inputType == RenderInputType::Raw) {
@@ -1732,42 +1852,14 @@ RenderStatus Pipeline::processPreviewRoi(
             ColorConverter().convertImage(guideImage, gSpace, ColorSpace::sRGB);
         }
 
-        parallelPixelRanges(guideImage.pixels.size(), [&](size_t first, size_t last) {
-            for (size_t i = first; i < last; ++i) {
-                applyExposureAndWhiteBalance(guideImage.pixels[i], exposure, wb);
-            }
-        });
+        // 链条会改写传入的参数（Basic 影调后归零高光/阴影），引导图用副本运行。
         RenderParams guideParams = local;
-        if (basicToneActive) {
-            basicField = buildBasicToneV3Field(guideImage, canvasW, canvasH);
-            if (atmosphere_.dehaze != 0.0f || atmosphere_.clarity != 0.0f) {
-                applyBasicToneV3WithField(guideImage, basicTone, basicField);
-            }
-            guideParams.highlights = guideParams.shadows = 0.0f;
-        }
-        if (atmosphere_.dehaze != 0.0f || atmosphere_.clarity != 0.0f) {
-            GpuConfig cpuLook = gpuConfig_;
-            cpuLook.mode = GpuMode::Off;
-            status = applyPhotoLook(guideImage, lut, dcp, guideParams.lutStrength, displayInput, cpuLook);
-            if (status != RenderStatus::Ok) return status;
-            checkProcessingCancellation();
-            if (atmosphere_.dehaze != 0.0f) {
-                dehazeState = buildDehazeAnalysis(guideImage, canvasW, canvasH, processingVersion_);
-                if (atmosphere_.clarity != 0.0f) {
-                    applyDehazeWithAnalysis(guideImage, atmosphere_.dehaze, dehazeState);
-                }
-            }
-            if (atmosphere_.clarity != 0.0f) {
-                if (basicV3) applyBasicBlackWhiteV3(guideImage, toneControls_);
-                else applyBlackWhite(guideImage, toneControls_);
-                applyToneAdjustments(guideImage, guideParams, channelCurves_, basicV3);
-                if (basicV3) applyBasicVibranceV3(guideImage, toneControls_.vibrance);
-                else applyVibrance(guideImage, toneControls_);
-                applyHsl(guideImage, hsl_);
-                applyColorGrading(guideImage, colorGrading_);
-                clarityField = buildClarityField(guideImage, canvasW, canvasH, processingVersion_);
-            }
-        }
+        CpuStagePass guidePass = roiPass;
+        guidePass.kind = CpuStagePass::Kind::RoiGuide;
+        guidePass.basicField = nullptr;
+        guidePass.basicFieldOut = &basicField;
+        status = runCpuStageChain(guideImage, guideParams, guidePass);
+        if (status != RenderStatus::Ok) return status;
     }
 
     const SubRectMap roiMap{
@@ -1790,56 +1882,12 @@ RenderStatus Pipeline::processPreviewRoi(
         colorSpace = ColorSpace::sRGB;
     }
 
-    local.lut = lut;
-    local.dcp = dcp;
-    local.relativeWB = wb;
-    local.effects = photoEffects_;
-    local.chromaDenoise = chromaMode;
-    local.preserveSourceResolution = waveletActive || geometry_.active();
-    local.hsl = hsl_;
-    local.toneControls = toneControls_;
-    local.colorGrading = colorGrading_;
-    local.customCurve = toneCurve_;
-    local.channelCurves = channelCurves_;
-    local.curveApplyToLuminosity = curveApplyToLuminosity_;
-    local.parametricCurve = parametricCurve_;
-    local.aiDenoiseBlend = aiDenoiseBlend_;
-    local.outputSharpening = outputSharpening_;
-
-    ColorConverter converter;
-    converter.convertImage(image, colorSpace, ColorSpace::sRGB);
+    roiPass.roiMap = roiMap;
+    roiPass.applyMatrix = colorSpace != ColorSpace::sRGB;
+    roiPass.toSrgb = ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
     colorSpace = ColorSpace::sRGB;
-    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) applyExposureAndWhiteBalance(image.pixels[i], exposure, wb);
-    });
-    if (basicToneActive) {
-        applyBasicToneV3WithField(image, basicTone, basicField, roiMap);
-        local.highlights = local.shadows = 0.0f;
-    }
-
-    GpuConfig lookConfig = gpuConfig_;
-    lookConfig.mode = GpuMode::Off;
-    status = applyPhotoLook(image, lut, dcp, local.lutStrength, displayInput, lookConfig);
+    status = runCpuStageChain(image, local, roiPass);
     if (status != RenderStatus::Ok) return status;
-    checkProcessingCancellation();
-    if (atmosphere_.dehaze != 0.0f) {
-        applyDehazeWithAnalysis(image, atmosphere_.dehaze, dehazeState, roiMap);
-    }
-    if (basicV3) applyBasicBlackWhiteV3(image, toneControls_);
-    else applyBlackWhite(image, toneControls_);
-    applyToneAdjustments(image, local, channelCurves_, basicV3);
-    if (basicV3) applyBasicVibranceV3(image, toneControls_.vibrance);
-    else applyVibrance(image, toneControls_);
-    applyHsl(image, hsl_);
-    applyColorGrading(image, colorGrading_);
-    const auto chromaResult = applyChromaDenoiseWorking(image, chromaMode);
-    checkProcessingCancellation();
-    if (chromaResult != ErrorCode::Success) return mapErrorCode(chromaResult);
-    applyDetailAdjustments(image, local.noiseReduction, local.sharpening, atmosphere_.clarity,
-        canvasW, canvasH, processingVersion_,
-        atmosphere_.clarity != 0.0f ? &clarityField : nullptr, roiMap);
-    checkProcessingCancellation();
-    applyPhotoEffectsROI(image, photoEffects_, roiMap);
 
     image = applyGeometryROI(image, srcRect, canvasW, canvasH, geometry_, plan);
     if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
@@ -1909,91 +1957,75 @@ RenderStatus Pipeline::processImpl(
     }
     const bool unsupportedDisplayLens = lensCorrection_.active() &&
         (normalX3f || !hasDisplayLensMetadata_);
-    if (displayInput && (rawNoiseReduction_ != 0 || unsupportedDisplayLens ||
-        effectiveGpuMode == GpuMode::Force)) {
-        if (normalX3f) {
-            x3fError_ = rawNoiseReduction_ != 0
-                ? "Normal X3F rendering does not support FBDD RAW denoise"
-                : lensCorrection_.active() ? "Normal X3F rendering does not support additional lens correction"
-                : "Normal X3F rendering uses CPU filtering; GPU Force is not supported";
-        }
-        if (rawNoiseReduction_ == 0 && !unsupportedDisplayLens && effectiveGpuMode == GpuMode::Force) {
-            unsupportedReason_ = UnsupportedReason::ForceGpu;
-            gpuFallbackReason_ = GpuFallbackReason::DisplayInput;
-        }
-        return RenderStatus::Unsupported;
-    }
-    if (displayInput && !cpuAnalysis && gpuConfig_.mode != GpuMode::Off) {
-        gpuFallbackReason_ = GpuFallbackReason::DisplayInput;
-    }
-    local.lutStrength = clampFloat(local.lutStrength, 0.0f, 2.0f);
-    lastBackend_ = RenderBackend::Cpu;
-    const bool waveletActive = !useAI && waveletDenoise_.active();
     const int chromaMode = useAI ? 0 : chromaDenoise_;
-    const bool effectsActive = photoEffects_.active();
-    const bool hslActive = hsl_.active();
-    const bool toneControlsActive = toneControls_.active();
-    const bool atmosphereActive = atmosphere_.active();
+    const FilmOpticsOptions effectiveFilmOptics =
+        (hasCommittedEditState_ || !filmOptics_.isDefault() || local.filmOptics.isDefault())
+            ? filmOptics_ : local.filmOptics;
     const bool basicV3 = processingVersion_ == ProcessingVersion::BasicV3;
     const BasicToneV3 basicTone{-local.highlights, local.shadows};
-    const bool basicToneActive = basicV3 && basicTone.active();
-    const bool basicControlsActive = basicV3 && (basicTone.active() || local.contrast != 1.0f || toneControlsActive);
-    const bool neighborhoodActive = atmosphereActive || basicToneActive;
-    const bool colorGradingActive = colorGrading_.active();
-    const bool geometryActive = geometry_.active();
-    if (geometryActive && effectiveGpuMode == GpuMode::Force) {
-        unsupportedReason_ = UnsupportedReason::ForceGpu;
-        gpuFallbackReason_ = GpuFallbackReason::Geometry;
-        return RenderStatus::Unsupported;
-    }
+    ActiveFeatures features;
+    features.wavelet = !useAI && waveletDenoise_.active();
+    features.chromaDenoise = chromaMode != 0;
+    features.effects = photoEffects_.active();
+    features.filmOptics = effectiveFilmOptics.active();
+    features.hsl = hsl_.active();
+    features.toneControls = toneControls_.active();
+    features.atmosphere = atmosphere_.active();
+    features.basicTone = basicV3 && basicTone.active();
+    features.basicControls = basicV3 && (basicTone.active() || local.contrast != 1.0f || features.toneControls);
+    features.colorGrading = colorGrading_.active();
+    features.calibration = cameraCalibration_.active();
+    features.bwMixer = bwMixer_.active();
+    features.pointColor = pointColor_.active();
+    features.selectiveColor = selectiveColor_.active();
+    features.geometry = geometry_.active();
+    features.masterCurve = toneCurve_.active();
+    features.channelCurves = std::any_of(channelCurves_.begin(), channelCurves_.end(),
+        [](const auto& curve) { return curve.active(); });
+    features.defringe = defringe_.active();
+    features.sharpenV2Luminance = sharpenV2_.luminanceV2 && local.sharpening > 0.0f;
+    const bool waveletActive = features.wavelet;
+    const bool effectsActive = features.effects;
+    const bool filmOpticsActive = features.filmOptics;
+    const bool atmosphereActive = features.atmosphere;
+    const bool basicToneActive = features.basicTone;
+    const bool neighborhoodActive = features.neighborhood();
+    const bool geometryActive = features.geometry;
     // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
     // 只有导出才把工作图移走缓存来省一次整幅拷贝。
     const bool previewToBuffer = local.intent == RenderIntent::Preview &&
         local.outputTarget == RenderOutputTarget::Buffer;
     const bool roiActive = viewportRoi_.enabled && previewToBuffer && !preHsl && !migrationFrame;
-    if (roiActive && effectiveGpuMode == GpuMode::Force) {
-        unsupportedReason_ = UnsupportedReason::ForceGpu;
-        if (gpuFallbackReason_ == GpuFallbackReason::None) {
-            gpuFallbackReason_ = GpuFallbackReason::UnsupportedCapability;
-        }
-        return RenderStatus::Unsupported;
-    }
-    bool viewportPreview = viewportPreview_ && previewToBuffer && !roiActive;
-    const bool channelCurvesUnsupported = std::any_of(channelCurves_.begin(), channelCurves_.end(),
-        [](const auto& curve) { return !curve.gpuSupported(); });
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
-    const bool curvesGpuUnsupported = !toneCurve_.gpuSupported() || channelCurvesUnsupported;
-    const bool cpuOnlyStages = atmosphereActive || curvesGpuUnsupported;
-#else
-    const bool channelCurvesActive = std::any_of(channelCurves_.begin(), channelCurves_.end(),
-        [](const auto& curve) { return curve.active(); });
-    const bool curvesGpuUnsupported = channelCurvesActive || !toneCurve_.gpuSupported();
-    const bool cpuOnlyStages = neighborhoodActive || basicControlsActive || curvesGpuUnsupported ||
-        toneCurve_.active() || colorGradingActive || toneControlsActive || hslActive ||
-        effectsActive || waveletActive || chromaMode != 0;
-#endif
     const bool c5Wavelet = waveletActive && usesC5Denoise(waveletDenoise_.processingVersion);
-    const bool fastWavelet = !neighborhoodActive && !geometryActive && waveletActive && !effectsActive &&
-        chromaMode == 0 && interactivePreview_ &&
-        local.intent == RenderIntent::Preview && local.outputTarget == RenderOutputTarget::Buffer;
-    auto cpuStageFallbackReason = [&]() {
-        if (atmosphereActive) return GpuFallbackReason::Atmosphere;
-#if !defined(SONY2FUJI_ENABLE_METAL) && !defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_ENABLE_D3D11)
-        if (basicControlsActive) return GpuFallbackReason::BasicV3Controls;
-#endif
-        if (curvesGpuUnsupported) return GpuFallbackReason::Curves;
-        if (c5Wavelet) return GpuFallbackReason::C5Wavelet;
-        return GpuFallbackReason::GpuDisabled;
-    };
-    if ((cpuOnlyStages || c5Wavelet) && effectiveGpuMode == GpuMode::Force) {
-        unsupportedReason_ = UnsupportedReason::ForceGpu;
-        gpuFallbackReason_ = cpuStageFallbackReason();
+
+    GpuAdmissionFacts admissionFacts;
+    admissionFacts.gpuMode = gpuConfig_.mode;
+    admissionFacts.cpuAnalysis = cpuAnalysis;
+    admissionFacts.gpuBackendCompiled = kGpuBackendCompiled;
+    admissionFacts.displayInput = displayInput;
+    admissionFacts.normalX3f = normalX3f;
+    admissionFacts.rawNoiseReduction = rawNoiseReduction_ != 0;
+    admissionFacts.unsupportedDisplayLens = unsupportedDisplayLens;
+    admissionFacts.features = features;
+    admissionFacts.masterCurveGpuSupported = toneCurve_.gpuSupported();
+    admissionFacts.channelCurvesGpuSupported = std::all_of(channelCurves_.begin(), channelCurves_.end(),
+        [](const auto& curve) { return curve.gpuSupported(); });
+    admissionFacts.c5Wavelet = c5Wavelet;
+    admissionFacts.roiActive = roiActive;
+    GpuAdmission admission = admitGpuBeforeLook(admissionFacts);
+    gpuFallbackReason_ = admission.fallbackReason;
+    if (admission.unsupported) {
+        unsupportedReason_ = admission.unsupportedReason;
+        if (admission.x3fError != X3fAdmissionError::None) x3fError_ = x3fAdmissionErrorText(admission.x3fError);
+        if (!admission.rejectedAtInput) lastBackend_ = RenderBackend::Cpu;
         return RenderStatus::Unsupported;
     }
-    if (cpuOnlyStages && !cpuAnalysis && gpuConfig_.mode != GpuMode::Off &&
-        gpuFallbackReason_ == GpuFallbackReason::None) {
-        gpuFallbackReason_ = cpuStageFallbackReason();
-    }
+    local.lutStrength = clampFloat(local.lutStrength, 0.0f, 2.0f);
+    lastBackend_ = RenderBackend::Cpu;
+    bool viewportPreview = viewportPreview_ && previewToBuffer && !roiActive;
+    const bool fastWavelet = !neighborhoodActive && !geometryActive && waveletActive && !effectsActive &&
+        !filmOpticsActive && chromaMode == 0 && interactivePreview_ &&
+        local.intent == RenderIntent::Preview && local.outputTarget == RenderOutputTarget::Buffer;
     if (needsSourceSizePreflight(local)) {
         uint32_t sourceWidth = local.inputWidth;
         uint32_t sourceHeight = local.inputHeight;
@@ -2044,17 +2076,6 @@ RenderStatus Pipeline::processImpl(
         } else if (LUTParser::detectFormat(local.lutPath) == "rlook") {
             dcp = DcpLook::loadCached(local.lutPath);
             if (!dcp) return RenderStatus::Unsupported;
-#if !defined(SONY2FUJI_ENABLE_METAL)
-            if (!cpuAnalysis && gpuConfig_.mode != GpuMode::Off &&
-                gpuFallbackReason_ == GpuFallbackReason::None) {
-                gpuFallbackReason_ = GpuFallbackReason::DcpLook;
-            }
-            if (effectiveGpuMode == GpuMode::Force) {
-                unsupportedReason_ = UnsupportedReason::ForceGpu;
-                gpuFallbackReason_ = GpuFallbackReason::DcpLook;
-                return RenderStatus::Unsupported;
-            }
-#endif
         } else {
             status = loadLUT(local.lutPath.c_str(), &lut);
             if (status != RenderStatus::Ok) return status;
@@ -2062,41 +2083,18 @@ RenderStatus Pipeline::processImpl(
         }
     }
 
-#if defined(SONY2FUJI_ENABLE_METAL)
-    bool sessionGpuPipeline = !cpuOnlyStages && gpuConfig_.mode != GpuMode::Off;
-#elif defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
-    bool sessionGpuPipeline = !cpuOnlyStages && !dcp && gpuConfig_.mode != GpuMode::Off;
-#else
-    bool sessionGpuPipeline = false;
-    if (!cpuAnalysis && gpuConfig_.mode != GpuMode::Off &&
-        gpuFallbackReason_ == GpuFallbackReason::None) {
-        gpuFallbackReason_ = GpuFallbackReason::GpuDisabled;
-    }
-    if (effectiveGpuMode == GpuMode::Force) {
-        unsupportedReason_ = UnsupportedReason::ForceGpu;
-        if (gpuFallbackReason_ == GpuFallbackReason::None) {
-            gpuFallbackReason_ = GpuFallbackReason::GpuDisabled;
-        }
+    const bool contractCPU = lut && lut->requiresCPU();
+    GpuLookTraits lookTraits;
+    lookTraits.dcpLook = dcp != nullptr;
+    lookTraits.lutRequiresCpu = contractCPU;
+    admission = admitGpuAfterLook(admissionFacts, admission, lookTraits);
+    gpuFallbackReason_ = admission.fallbackReason;
+    if (admission.unsupported) {
+        unsupportedReason_ = admission.unsupportedReason;
         return RenderStatus::Unsupported;
     }
-#endif
-    // Reuse the reference stages; scene-view GPU shaders retain their existing
-    // contract. Auto explicitly falls back for display-referred input.
-    if (displayInput) sessionGpuPipeline = false;
-    const bool contractCPU = lut && lut->requiresCPU();
-    if (contractCPU) {
-        if (!cpuAnalysis && gpuConfig_.mode != GpuMode::Off &&
-            gpuFallbackReason_ == GpuFallbackReason::None) {
-            gpuFallbackReason_ = GpuFallbackReason::LutContract;
-        }
-        if (effectiveGpuMode == GpuMode::Force) {
-            unsupportedReason_ = UnsupportedReason::ForceGpu;
-            gpuFallbackReason_ = GpuFallbackReason::LutContract;
-            return RenderStatus::Unsupported;
-        }
-        sessionGpuPipeline = false;
-    }
-    bool gpuPipeline = !cpuAnalysis && sessionGpuPipeline && !roiActive;
+    const bool sessionGpuPipeline = admission.sessionGpuPipeline;
+    bool gpuPipeline = admission.gpuPipeline;
     checkProcessingCancellation();
 
     RGB wb(1.0f, 1.0f, 1.0f);
@@ -2401,11 +2399,22 @@ RenderStatus Pipeline::processImpl(
     local.dcp = dcp;
     local.relativeWB = wb;
     local.effects = photoEffects_;
+    local.filmOptics = effectiveFilmOptics;
+    local.atmosphere = atmosphere_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview);
     local.hsl = hsl_;
     local.toneControls = toneControls_;
     local.colorGrading = colorGrading_;
+    local.calibration = cameraCalibration_;
+    local.pointColor = pointColor_;
+    local.selectiveColor = selectiveColor_;
+    local.bw = bwMixer_;
+    local.sharpenV2 = sharpenV2_;
+    local.defringe = defringe_;
+    local.atmosphereSourceWidth = atmosphereSourceWidth;
+    local.atmosphereSourceHeight = atmosphereSourceHeight;
+    local.processingVersion = processingVersion_;
     local.customCurve = toneCurve_;
     local.channelCurves = channelCurves_;
     local.curveApplyToLuminosity = curveApplyToLuminosity_;
@@ -2457,8 +2466,13 @@ RenderStatus Pipeline::processImpl(
         }
     }
 
-#if defined(SONY2FUJI_ENABLE_METAL)
-    if (gpuPipeline) {
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+    // 后端直接读取 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
+    const bool rawGpuSource = local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview;
+    // 运行一个编译进来的 GPU 后端并统一处理结果：成功即出图；显存不足直接失败；Force 不伪装成功；
+    // Auto 恢复 CPU 工作图后返回 nullopt，继续走 CPU 链。
+    auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, auto&& render)
+        -> std::optional<RenderStatus> {
         checkProcessingCancellation();
         uint32_t width = static_cast<uint32_t>(image.width);
         uint32_t height = static_cast<uint32_t>(image.height);
@@ -2466,12 +2480,10 @@ RenderStatus Pipeline::processImpl(
             status = computeTargetSize(local, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), &width, &height);
             if (status != RenderStatus::Ok) return status;
         }
-        const auto& source = local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview
-            ? rawCache_ : image;
         ImageData rendered;
-        const auto outcome = renderPhotoMetalWithOutcome(source, colorSpace, local, width, height, rendered);
+        const GpuRenderOutcome outcome = render(rawGpuSource ? rawCache_ : image, width, height, rendered);
         if (outcome.succeeded()) {
-            lastBackend_ = RenderBackend::Metal;
+            lastBackend_ = backend;
             gpuFallbackReason_ = GpuFallbackReason::None;
             gpuErrorDetail_.clear();
             return finishOutput(local, rendered, outBuffer, nativeWidth, nativeHeight, migrationFrame, outImage);
@@ -2486,86 +2498,52 @@ RenderStatus Pipeline::processImpl(
             }
             return RenderStatus::ProcessingError;
         }
-        if (local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview) {
-            if (rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer)
+        if (rawGpuSource) {
+            if (moveLargeRawCache &&
+                rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer)
                 image = std::move(rawCache_);
             else
                 image = rawCache_;
         }
+        return std::nullopt;
+    };
+#endif
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (gpuPipeline) {
+        // Metal 不持有会话纹理，导出回退时可把超预算的 RAW 缓存直接移交 CPU，省一次整幅拷贝。
+        const auto finished = runGpuBackend(RenderBackend::Metal, true,
+            [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
+                return renderPhotoMetalWithOutcome(source, colorSpace, local, width, height, rendered);
+            });
+        if (finished) return *finished;
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
     if (gpuPipeline) {
-        checkProcessingCancellation();
-        uint32_t width = static_cast<uint32_t>(image.width);
-        uint32_t height = static_cast<uint32_t>(image.height);
-        if (!geometryActive) {
-            status = computeTargetSize(local, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), &width, &height);
-            if (status != RenderStatus::Ok) return status;
-        }
-        if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
-        const bool raw = local.inputType == RenderInputType::Raw && !viewportPreview;
-        const auto& source = raw && !waveletActive ? rawCache_ : image;
-        ImageData rendered;
-        const auto outcome = runtime_->glesRenderer->renderWithOutcome(source, colorSpace, local, width, height,
-                raw && !waveletActive ? runtime_->rawRevision : 0, rendered);
-        if (outcome.succeeded()) {
-            lastBackend_ = RenderBackend::Gles;
-            gpuFallbackReason_ = GpuFallbackReason::None;
-            gpuErrorDetail_.clear();
-            return finishOutput(local, rendered, outBuffer, nativeWidth, nativeHeight, migrationFrame, outImage);
-        }
-        gpuFallbackReason_ = fallbackReasonFromFault(outcome.fault);
-        gpuErrorDetail_ = outcome.message;
-        if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
-        if (gpuConfig_.mode == GpuMode::Force) {
-            if (outcome.failure == GpuFailureKind::Unsupported) {
-                unsupportedReason_ = UnsupportedReason::ForceGpu;
-                return RenderStatus::Unsupported;
-            }
-            return RenderStatus::ProcessingError;
-        }
-        if (raw && !waveletActive) image = rawCache_;
+        const auto finished = runGpuBackend(RenderBackend::Gles, false,
+            [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
+                if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
+                return runtime_->glesRenderer->renderWithOutcome(source, colorSpace, local, width, height,
+                    rawGpuSource ? runtime_->rawRevision : 0, rendered);
+            });
+        if (finished) return *finished;
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
     if (gpuPipeline) {
-        checkProcessingCancellation();
-        uint32_t width = static_cast<uint32_t>(image.width);
-        uint32_t height = static_cast<uint32_t>(image.height);
-        if (!geometryActive) {
-            status = computeTargetSize(local, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), &width, &height);
-            if (status != RenderStatus::Ok) return status;
-        }
-        if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
-        const bool raw = local.inputType == RenderInputType::Raw && !viewportPreview;
-        const auto& source = raw && !waveletActive ? rawCache_ : image;
-        ImageData rendered;
-        const auto outcome = runtime_->d3dRenderer->renderWithOutcome(source, colorSpace, local, width, height,
-                raw && !waveletActive ? runtime_->rawRevision : 0, rendered);
-        if (outcome.succeeded()) {
-            lastBackend_ = RenderBackend::D3d11;
-            gpuFallbackReason_ = GpuFallbackReason::None;
-            gpuErrorDetail_.clear();
-            return finishOutput(local, rendered, outBuffer, nativeWidth, nativeHeight, migrationFrame, outImage);
-        }
-        gpuFallbackReason_ = fallbackReasonFromFault(outcome.fault);
-        gpuErrorDetail_ = outcome.message;
-        if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
-        if (gpuConfig_.mode == GpuMode::Force) {
-            if (outcome.failure == GpuFailureKind::Unsupported) {
-                unsupportedReason_ = UnsupportedReason::ForceGpu;
-                return RenderStatus::Unsupported;
-            }
-            return RenderStatus::ProcessingError;
-        }
-        if (raw && !waveletActive) image = rawCache_;
+        const auto finished = runGpuBackend(RenderBackend::D3d11, false,
+            [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
+                if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
+                return runtime_->d3dRenderer->renderWithOutcome(source, colorSpace, local, width, height,
+                    rawGpuSource ? runtime_->rawRevision : 0, rendered);
+            });
+        if (finished) return *finished;
     }
 #endif
 
     // A pixel-radius filter must run at source resolution for preview/export parity.
     if (!neighborhoodActive && !geometryActive && local.intent == RenderIntent::Preview && local.sharpening <= 0.0f &&
-        local.noiseReduction <= 0.0f && chromaMode == 0 && !effectsActive && (!waveletActive || fastWavelet)) {
+        local.noiseReduction <= 0.0f && !defringe_.active() && chromaMode == 0 && !effectsActive && (!waveletActive || fastWavelet)) {
         uint32_t width = 0, height = 0;
         status = computeTargetSize(local, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), &width, &height);
         if (status != RenderStatus::Ok) return status;
@@ -2577,51 +2555,35 @@ RenderStatus Pipeline::processImpl(
         ? local.customToSrgb
         : ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
     const bool applyMatrix = local.hasCustomToSrgb || colorSpace != ColorSpace::sRGB;
-    const RGB exposureWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
-    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            RGB p = applyMatrix ? ColorConverter::applyMatrix(image.pixels[i], cpuToSrgb) : image.pixels[i];
-            p.r *= exposureWB.r;
-            p.g *= exposureWB.g;
-            p.b *= exposureWB.b;
-            image.pixels[i] = p;
-        }
-    });
-    colorSpace = ColorSpace::sRGB;
-    if (basicToneActive) {
-        if (local.basicToneField && !local.basicToneField->empty() &&
-            image.width == basicFieldSourceWidth && image.height == basicFieldSourceHeight) {
-            applyBasicToneV3WithField(image, basicTone, *local.basicToneField, {});
-        } else {
-            applyBasicToneV3(image, basicTone, atmosphereSourceWidth, atmosphereSourceHeight);
-        }
-        local.highlights = local.shadows = 0.0f;
-    }
-
     auto lookConfig = gpuConfig_;
-    if (cpuAnalysis || contractCPU || gpuPipeline || neighborhoodActive || basicControlsActive ||
-        hslActive || toneControlsActive || colorGradingActive || chromaMode != 0 || waveletActive || effectsActive) {
+    if (cpuAnalysis || contractCPU || gpuPipeline || features.stagedOperatorActive() ||
+        features.defringe || features.sharpenV2Luminance) {
         lookConfig.mode = GpuMode::Off;
     }
-    status = applyPhotoLook(image, lut, dcp, local.lutStrength, displayInput, lookConfig);
+    CpuStagePass pass;
+    pass.basicV3 = basicV3;
+    pass.basicTone = basicTone;
+    pass.applyMatrix = applyMatrix;
+    pass.toSrgb = cpuToSrgb;
+    pass.exposureWB = RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+    pass.displayInput = displayInput;
+    pass.lookConfig = lookConfig;
+    pass.analysisWidth = atmosphereSourceWidth;
+    pass.analysisHeight = atmosphereSourceHeight;
+    pass.stopBeforeHsl = preHsl != nullptr;
+    pass.dehaze = &dehazeAnalysis_;
+    if (local.basicToneField && !local.basicToneField->empty() &&
+        image.width == basicFieldSourceWidth && image.height == basicFieldSourceHeight) {
+        pass.basicField = local.basicToneField.get();
+    }
+    colorSpace = ColorSpace::sRGB;
+    status = runCpuStageChain(image, local, pass);
     if (status != RenderStatus::Ok) return status;
-    checkProcessingCancellation();
-    applyDehaze(image, atmosphere_.dehaze, &dehazeAnalysis_,
-        atmosphereSourceWidth, atmosphereSourceHeight, processingVersion_);
-    applyPostLookStages(image, local, toneControls_, hsl_, colorGrading_,
-        channelCurves_, basicV3, !preHsl);
     if (preHsl) {
         status = finishGeometry(local, image, nativeWidth, nativeHeight);
         if (status == RenderStatus::Ok) *preHsl = std::move(image);
         return status;
     }
-    const auto chromaResult = applyChromaDenoiseWorking(image, chromaMode);
-    checkProcessingCancellation();
-    if (chromaResult != ErrorCode::Success) return mapErrorCode(chromaResult);
-    applyDetailAdjustments(image, local.noiseReduction, local.sharpening, atmosphere_.clarity,
-        atmosphereSourceWidth, atmosphereSourceHeight, processingVersion_);
-    checkProcessingCancellation();
-    applyPhotoEffects(image, photoEffects_);
 
     return finishOutput(local, image, outBuffer, nativeWidth, nativeHeight, migrationFrame, outImage);
 }
@@ -2644,6 +2606,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     int32_t chroma = chromaDenoise_;
     WaveletDenoiseOptions wavelet = waveletDenoise_;
     PhotoEffectsOptions effects = photoEffects_;
+    FilmOpticsOptions filmOptics = filmOptics_;
     AtmosphereOptions atmosphere = atmosphere_;
     GeometryOptions geometry = geometry_;
     bool masterCurveGpuSupported = toneCurve_.gpuSupported();
@@ -2699,6 +2662,9 @@ RenderStatus Pipeline::supportsFastFullResGpu(
                 : parsed.schemaVersion >= 17 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
             if (!parsed.effects.valid() || !parsed.hsl.valid() || !parsed.toneControls.valid() ||
                 !parsed.atmosphere.valid() || !parsed.colorGrading.valid() || !parsed.parametricCurve.valid() ||
+                !parsed.calibration.valid() || !parsed.pointColor.valid() || !parsed.selectiveColor.valid() ||
+                !parsed.bw.valid() || !parsed.sharpenV2.valid() || !parsed.defringe.valid() ||
+                !parsed.filmOptics.valid() ||
                 parsed.outputSharpening < OutputSharpening::Off || parsed.outputSharpening > OutputSharpening::High ||
                 !validToneCurve(parsed.toneCurve, freeCurveEndpoints) ||
                 !std::all_of(parsed.channelCurves.begin(), parsed.channelCurves.end(),
@@ -2721,6 +2687,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             chroma = parsed.chromaDenoise;
             wavelet = parsedWavelet;
             effects = parsed.effects;
+            filmOptics = parsed.filmOptics;
             atmosphere = parsed.atmosphere;
             geometry = parsedGeometry;
             masterCurveGpuSupported = masterCurve.gpuSupported();
@@ -2747,7 +2714,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (isNormalX3f(effectiveInputPath.c_str(), x3f)) {
         return RenderStatus::Ok;
     }
-    if (wavelet.active() || chroma != 0 || geometry.active() || atmosphere.active() ||
+    if (wavelet.active() || chroma != 0 || geometry.active() ||
         !masterCurveGpuSupported || !channelCurvesGpuSupported) {
         return RenderStatus::Ok;
     }
@@ -2780,11 +2747,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             if (!dcp) {
                 return RenderStatus::Ok;
             }
-#if !defined(SONY2FUJI_ENABLE_METAL)
-            return RenderStatus::Ok;
-#else
             useDcp = true;
-#endif
         } else {
             std::shared_ptr<LUT3D> lut;
             if (loadLUT(lookPath.c_str(), &lut) != RenderStatus::Ok || !lut || !lut->isPhotoLUT() || lut->requiresCPU()) {
@@ -2792,6 +2755,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             }
         }
     }
+    (void)useDcp;
 
 #if defined(SONY2FUJI_ENABLE_METAL)
     const PhotoGpuCapabilities caps = queryMetalPhotoCapabilities(gpuCheckW, gpuCheckH);
@@ -2799,6 +2763,9 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
     if (effects.active() && !caps.supportsEffects) {
+        return RenderStatus::Ok;
+    }
+    if (filmOptics.active() && !caps.supportsFilmOptics) {
         return RenderStatus::Ok;
     }
     if (useDcp && !caps.supportsDcp) {

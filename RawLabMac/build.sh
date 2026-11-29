@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# RAWLAB_CORE_ONLY=1 只构建核心与测试（CI 的核心 CTest 行）；正式构建必须产出应用。
+CORE_ONLY="${RAWLAB_CORE_ONLY:-0}"
+if [ "$CORE_ONLY" = 1 ] && [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
+    echo "RAWLAB_CORE_ONLY=1 builds no app and cannot be combined with RAWLAB_RELEASE=1." >&2; exit 2
+fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}"
 source "$ROOT/RawLabMac/build-env.sh"
 # 对齐 RawLabWindows/build.ps1：在任何下载或编译之前解析并向 CMake 透传解释器绝对路径，
@@ -24,13 +29,14 @@ if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     APP="${RAWLAB_APP_PATH:-$ROOT/build/release-$RAWLAB_RELEASE_VERSION-$RAWLAB_RELEASE_BUILD-$ARCH/RawLab Mac.app}"
     test ! -e "$APP" || { echo "Release app output already exists: $APP" >&2; exit 2; }
 fi
-SPARKLE_FRAMEWORK="$(bash "$ROOT/RawLabMac/prepare-sparkle.sh")"
+# Sparkle 与使用统计 SDK 只用于应用链接，不影响核心的 CMake 配置和依赖前缀。
+SPARKLE_FRAMEWORK=""
+if [ "$CORE_ONLY" != 1 ]; then SPARKLE_FRAMEWORK="$(bash "$ROOT/RawLabMac/prepare-sparkle.sh")"; fi
 DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET"
 AI_CMAKE_FLAGS=(-DSONY2FUJI_ENABLE_AI_DENOISE=OFF)
 AI_LINK_FLAGS=()
 if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
     : "${RAWLAB_ONNXRUNTIME_ROOT:?Set RAWLAB_ONNXRUNTIME_ROOT to ONNX Runtime 1.23.2}"
-    : "${RAWLAB_DUALDN_MODEL_DIR:?Set RAWLAB_DUALDN_MODEL_DIR to the validated 640-pixel model package}"
     if [ "$(cat "$RAWLAB_ONNXRUNTIME_ROOT/VERSION_NUMBER")" != 1.23.2 ]; then
         echo "DualDn currently requires ONNX Runtime 1.23.2." >&2; exit 2
     fi
@@ -39,8 +45,9 @@ if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
         x86_64) ORT_SHA256=8c9c78de65ea3786f987c0d980e9c1b13a3a5fbc6b3e2965ba05b450e6e4c054 ;;
     esac
     printf '%s  %s\n' "$ORT_SHA256" "$RAWLAB_ONNXRUNTIME_ROOT/lib/libonnxruntime.1.23.2.dylib" | shasum -a 256 -c -
+    # 编译 AI 运行时不强依赖本地模型目录；未提供时清空缓存变量，避免增量构建沿用旧测试包路径。
     AI_CMAKE_FLAGS=(-DSONY2FUJI_ENABLE_AI_DENOISE=ON -DONNXRUNTIME_ROOT="$RAWLAB_ONNXRUNTIME_ROOT"
-        -DRAWLAB_DUALDN_TEST_PACKAGE="$RAWLAB_DUALDN_MODEL_DIR")
+        -DRAWLAB_DUALDN_TEST_PACKAGE="${RAWLAB_DUALDN_MODEL_DIR:-}")
     AI_LINK_FLAGS=("$BUILD/librawlab_dualdn_runtime.a" "$BUILD/librawlab_dualdn_core.a" -L "$RAWLAB_ONNXRUNTIME_ROOT/lib" -lonnxruntime -framework CoreML)
 fi
 # ----------------------------------------------------------------------------
@@ -61,7 +68,7 @@ if [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
     esac
     RUM_FLAGS+=(-D RAWLAB_RUM_LOCAL)
 fi
-if [ "${RAWLAB_RUM:-1}" = 1 ] || [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
+if [ "$CORE_ONLY" != 1 ] && { [ "${RAWLAB_RUM:-1}" = 1 ] || [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; }; then
     RUM_BUILD="$BUILD/rum-sdk"
     bash "$ROOT/scripts/rum/prepare-macos.sh" "$RUM_BUILD"
     RUM_LIB="$RUM_BUILD/AlibabaCloud_RUM_macOS_0.4.4/lib/$ARCH/Release"
@@ -77,7 +84,8 @@ if [ "${RAWLAB_CI_CACHE_HIT:-}" != true ]; then
     if ! pkg-config --exists "libraw_r >= $RAWLAB_LIBRAW_VERSION" 'rawlab-dng-sdk >= 1.7.1' || ! rawlab_libraw_patch_current; then
         RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-dependencies.sh"
     fi
-    if [ ! -f "$CHROMA_PREFIX/lib/pkgconfig/opencv4.pc" ] || ! pkg-config --exact-version=4.12.0 opencv4; then
+    if [ ! -f "$CHROMA_PREFIX/lib/pkgconfig/opencv4.pc" ] || ! pkg-config --exact-version=4.12.0 opencv4 ||
+        { [ "$ARCH" = arm64 ] && [ ! -f "$CHROMA_PREFIX/share/licenses/opencv4/carotene-LICENSE" ]; }; then
         RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-chroma-dependency.sh"
     fi
     RAWLAB_ARCH="$ARCH" bash "$ROOT/RawLabMac/build-wavelet-dependency.sh"
@@ -94,6 +102,8 @@ if grep -qs '^SONY2FUJI_ENABLE_X3F:BOOL=ON$' "$BUILD/CMakeCache.txt"; then
     X3F_LINK_FLAGS=("$BUILD/x3f-rust/$X3F_TARGET/release/librawlab_x3f.a" -liconv)
 fi
 "$BUILD/dng_jxl_tests"
+# CI 的核心 CTest 行只需要上面构建出的核心与测试；应用、打包和签名留给其他构建。
+if [ "$CORE_ONLY" = 1 ]; then exit 0; fi
 if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
     test -n "$APP" && test "$APP" != "/"
     rm -rf "$APP"
@@ -107,32 +117,36 @@ fi
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/Licenses/RawLab-GPL-3.0.txt"
 cp "$ROOT/LICENSE-ALIYUN-RUM-EXCEPTION" "$APP/Contents/Resources/Licenses/RawLab-Aliyun-RUM-Exception.txt"
 cp "$ROOT/docs/reference/licensing.md" "$APP/Contents/Resources/Licenses/RawLab-Licensing.md"
+rm -rf "$APP/Contents/Resources/AI/DualDn" "$APP/Contents/Resources/Licenses/DualDn"
 if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
-    "$BUILD/dualdn_probe" --validate "$RAWLAB_DUALDN_MODEL_DIR"
-    rm -rf "$APP/Contents/Resources/AI/DualDn"
-    mkdir -p "$APP/Contents/Resources/AI/DualDn" "$APP/Contents/Resources/Licenses/DualDn"
-    for resource in manifest.json raw.onnx isp.onnx rgb.onnx DualDn-LICENSE.txt; do
-        cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-    done
-    for resource in blind_rgb.onnx Restormer-LICENSE.txt; do
-        if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
-            cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-        fi
-    done
-    for resource in raw.mlmodelc rgb.mlmodelc blind_rgb.mlmodelc; do
-        if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
-            cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
-        fi
-    done
-    "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
-    cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
-    if [ -f "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" ]; then
-        cp "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/"
-    fi
+    mkdir -p "$APP/Contents/Resources/Licenses/DualDn"
     cp "$RAWLAB_ONNXRUNTIME_ROOT/LICENSE" "$APP/Contents/Resources/Licenses/DualDn/ONNX-Runtime-LICENSE"
     cp "$RAWLAB_ONNXRUNTIME_ROOT/ThirdPartyNotices.txt" "$APP/Contents/Resources/Licenses/DualDn/ONNX-Runtime-ThirdPartyNotices.txt"
-else
-    rm -rf "$APP/Contents/Resources/AI/DualDn" "$APP/Contents/Resources/Licenses/DualDn"
+    if [ -n "${RAWLAB_DUALDN_MODEL_DIR:-}" ]; then
+        "$BUILD/dualdn_probe" --validate "$RAWLAB_DUALDN_MODEL_DIR"
+        # 正式发布包只做构建期校验，不复制模型权重及模型许可文件；非发布构建按需随包复制供测试使用。
+        if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
+            mkdir -p "$APP/Contents/Resources/AI/DualDn"
+            for resource in manifest.json raw.onnx isp.onnx rgb.onnx DualDn-LICENSE.txt; do
+                cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+            done
+            for resource in blind_rgb.onnx Restormer-LICENSE.txt; do
+                if [ -f "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                    cp "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                fi
+            done
+            for resource in raw.mlmodelc rgb.mlmodelc blind_rgb.mlmodelc; do
+                if [ -d "$RAWLAB_DUALDN_MODEL_DIR/$resource" ]; then
+                    cp -R "$RAWLAB_DUALDN_MODEL_DIR/$resource" "$APP/Contents/Resources/AI/DualDn/"
+                fi
+            done
+            "$BUILD/dualdn_probe" --validate "$APP/Contents/Resources/AI/DualDn"
+            cp "$RAWLAB_DUALDN_MODEL_DIR/DualDn-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/LICENSE"
+            if [ -f "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" ]; then
+                cp "$RAWLAB_DUALDN_MODEL_DIR/Restormer-LICENSE.txt" "$APP/Contents/Resources/Licenses/DualDn/"
+            fi
+        fi
+    fi
 fi
 cp "$ROOT/lutools/third_party/Adobe-DNG-SDK-LICENSE.txt" "$APP/Contents/Resources/Licenses/"
 cp "$ROOT/lutools/third_party/nlohmann/LICENSE.MIT" "$APP/Contents/Resources/Licenses/nlohmann-JSON-MIT.txt"
@@ -147,6 +161,8 @@ cp -R "$LENS_PREFIX/licenses/lensfun/." "$APP/Contents/Resources/Licenses/Lensfu
 OPENCV_PREFIX="$(pkg-config --variable=prefix opencv4)"
 mkdir -p "$APP/Contents/Resources/Licenses/OpenCV"
 cp -R "$OPENCV_PREFIX/share/licenses/opencv4/." "$APP/Contents/Resources/Licenses/OpenCV/"
+# OpenCV 安装时总会登记 ade（G-API）与 flatbuffers（dnn）的许可；这两个模块不在 BUILD_LIST 里，不随应用发布。
+rm -f "$APP/Contents/Resources/Licenses/OpenCV/ade-LICENSE" "$APP/Contents/Resources/Licenses/OpenCV/flatbuffers-LICENSE.txt"
 cp "$CHROMA_PREFIX/share/licenses/wavelib/COPYRIGHT" "$APP/Contents/Resources/Licenses/wavelib-COPYRIGHT"
 cp "$CHROMA_PREFIX/share/licenses/libtiff/LICENSE.md" "$APP/Contents/Resources/Licenses/libtiff-LICENSE.md"
 mkdir -p "$APP/Contents/Resources/Licenses/dng-sdk"
@@ -220,6 +236,7 @@ cp "$ROOT"/Shared/BundledLooks/*.cube "$APP/Contents/Resources/LUTs/"
 mkdir -p "$APP/Contents/Resources/BundledLooks/HDR"
 cp "$ROOT"/Shared/BundledLooks/HDR/* "$APP/Contents/Resources/BundledLooks/HDR/"
 cp "$ROOT/Shared/BundledLooks/catalog.json" "$APP/Contents/Resources/bundled-looks.json"
+cp "$ROOT/Shared/ai-models/catalog.json" "$APP/Contents/Resources/ai-model-catalog.json"
 cp "$ROOT"/Shared/BundledLooks/Artwork/*.png "$APP/Contents/Resources/FilmIcons/"
 cp "$ROOT/Shared/BundledLooks/NOTICE.md" "$APP/Contents/Resources/Licenses/Bundled-Looks.md"
 if [ -d "$ROOT/RawLabMac/Resources/MasterRecipes" ]; then
@@ -292,6 +309,13 @@ bash "$ROOT/RawLabMac/sign-bundle.sh" "$APP"
 RAWLAB_RUM_EXPECTED="$([ -n "$RUM_LIB" ] && echo 1 || echo 0)" RAWLAB_ARCH="$ARCH" \
     MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" bash "$ROOT/RawLabMac/tests/bundle.sh" "$APP"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
+    # 正式发布包不得内置模型文件，且必须保留按需下载目录清单。
+    if [ -e "$APP/Contents/Resources/AI/DualDn" ]; then
+        echo "Release app must not contain bundled AI models: $APP/Contents/Resources/AI/DualDn" >&2; exit 2
+    fi
+    test -f "$APP/Contents/Resources/ai-model-catalog.json" || {
+        echo "Release app is missing ai-model-catalog.json: $APP" >&2; exit 2
+    }
     RELEASE_ZIP="${RAWLAB_RELEASE_ZIP:-$(dirname "$APP")/RawLab-Mac-$RAWLAB_RELEASE_VERSION-$ARCH.zip}"
     test ! -e "$RELEASE_ZIP" || { echo "Release archive already exists: $RELEASE_ZIP" >&2; exit 2; }
     ditto -c -k --keepParent "$APP" "$RELEASE_ZIP"

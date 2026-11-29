@@ -3,6 +3,7 @@ package com.rawlab.android
 import com.rawlab.android.camera.CameraImportScreen
 import com.rawlab.android.camera.CameraImportViewModel
 import com.rawlab.android.editor.controls.HslTargetActions
+import com.rawlab.android.editor.controls.PointColorProbeActions
 import com.rawlab.android.editor.controls.WbProbeActions
 
 import android.os.Build
@@ -56,6 +57,7 @@ import com.rawlab.android.editor.ui.DcpImportDialog
 import com.rawlab.android.editor.ui.EditorScreen
 import com.rawlab.android.editor.ui.LUTCompatibilityDialog
 import com.rawlab.android.editor.ui.AdjustmentSheet
+import com.rawlab.android.editor.ui.AdjustmentSheetSaver
 import com.rawlab.android.editor.ui.AdjustmentTransferSheet
 import com.rawlab.android.editor.ui.AdjustmentPresetSheet
 import com.rawlab.android.editor.ui.AdjustmentPresetAction
@@ -139,17 +141,21 @@ private fun RawLabApp(
     diagnostics: com.rawlab.android.diagnostics.DiagnosticViewModel,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
     val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
     var presetLibraryRevision by remember { mutableIntStateOf(0) }
     val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
     val wbProbe by model.wbProbe.collectAsStateWithLifecycle()
+    val pointColorEyedropper by model.pointColorEyedropperEnabled.collectAsStateWithLifecycle()
+    val selectedPointColorSwatch by model.selectedPointColorSwatch.collectAsStateWithLifecycle()
+    val selectedSelectiveColorBand by model.selectedSelectiveColorBand.collectAsStateWithLifecycle()
     val updateState by updates.state.collectAsStateWithLifecycle()
     val usageState by usage.state.collectAsStateWithLifecycle()
     var about by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(updates) { updates.check(manual = false) }
-    var adjustmentSheet by remember { mutableStateOf<AdjustmentSheet?>(null) }
-    var presetLibrary by remember { mutableStateOf(false) }
-    var savingPreset by remember { mutableStateOf(false) }
+    var adjustmentSheet by rememberSaveable(stateSaver = AdjustmentSheetSaver) { mutableStateOf<AdjustmentSheet?>(null) }
+    var presetLibrary by rememberSaveable { mutableStateOf(false) }
+    var savingPreset by rememberSaveable { mutableStateOf(false) }
     var selectedPreset by remember { mutableStateOf<AdjustmentPreset?>(null) }
     var presetAction by remember { mutableStateOf<AdjustmentPresetAction?>(null) }
     fun history(undo: Boolean) {
@@ -295,12 +301,21 @@ private fun RawLabApp(
                     completed(accepted)
                 }
             },
+            sharpenMaskOverlay = sharpenMaskOverlay,
+            onSharpenMaskPreviewChange = { active, radius, masking -> model.setSharpenMaskPreview(active, radius, masking) },
+            onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,
                 model::setCurveTargetChannel),
             wbProbe = WbProbeActions(wbProbe, model::setWbProbeEnabled, model::beginWbProbe,
                 model::cancelWbProbe, model::rejectWbProbe),
+            pointColorProbe = PointColorProbeActions(pointColorEyedropper, model::setPointColorEyedropperEnabled,
+                model::samplePointColor, model::cancelPointColorEyedropper, model::cancelPointColorEyedropper),
+            selectedPointColorSwatch = selectedPointColorSwatch,
+            onSelectedPointColorSwatchChange = model::setSelectedPointColorSwatch,
+            selectedSelectiveColorBand = selectedSelectiveColorBand,
+            onSelectedSelectiveColorBandChange = model::setSelectedSelectiveColorBand,
             onEdit = model::edit, onRetry = model::retry, onSelectFilm = model::selectFilm,
             onPrepareReset = model::prepareReset, onCommitReset = model::commitReset,
             onResetUnusableRecord = model::resetUnusableImportRecord,

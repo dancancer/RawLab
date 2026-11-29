@@ -209,6 +209,658 @@ class AdjustmentTransferTest {
         assertEquals(self, prepare(AdjustmentTransfer.capture(AdjustmentScope.All, self, context), self))
     }
 
+    @Test fun fullV4RawRecipeAtDoubleStrengthPreservesNonFloatExactContrastAndSaturation() {
+        val recipe = AdjustmentRecipeContext("hamada_daylight_v2", 2.0, 4)
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        val values = linkedMapOf<F, V>(
+            F.LOOK to AdjustmentValue.Object(mapOf("kind" to AdjustmentValue.Text("recipe"), "id" to AdjustmentValue.Text("hamada_daylight_v2"))),
+            F.STRENGTH to AdjustmentValue.Number(2.0),
+            F.EXPOSURE to AdjustmentValue.Number(0.5),
+            F.CONTRAST to AdjustmentValue.Number(0.9),
+            F.HIGHLIGHTS to AdjustmentValue.Number(0.125),
+            F.SHADOWS to AdjustmentValue.Number(0.25),
+            F.SATURATION to AdjustmentValue.Number(0.92),
+            F.WHITE_BALANCE_MODE to AdjustmentValue.Text("camera"),
+            F.TEMPERATURE to AdjustmentValue.Null,
+            F.TINT to AdjustmentValue.Number(5.0),
+            F.S_CURVE to AdjustmentValue.Number(0.8),
+            F.BLACK_POINT to AdjustmentValue.Number(80.0),
+            F.WHITE_POINT to AdjustmentValue.Number(0.0),
+            F.VIBRANCE to AdjustmentValue.Number(80.0),
+            F.CLARITY to AdjustmentValue.Number(0.0),
+            F.DEHAZE to AdjustmentValue.Number(0.0),
+            F.CURVE to AdjustmentValue.Object(mapOf("mode" to AdjustmentValue.Text("custom"), "points" to AdjustmentValue.Array(listOf(
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(0.0), AdjustmentValue.Number(0.0))),
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(0.5), AdjustmentValue.Number(0.7))),
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(1.0), AdjustmentValue.Number(1.0))),
+            )))),
+            F.GRADING_SHADOWS to AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(30.0), "saturation" to AdjustmentValue.Number(80.0), "luminance" to AdjustmentValue.Number(20.0))),
+            F.GRADING_MIDTONES to AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(0.0), "saturation" to AdjustmentValue.Number(0.0))),
+            F.GRADING_HIGHLIGHTS to AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(0.0), "saturation" to AdjustmentValue.Number(0.0))),
+        )
+        for (field in F.entries) if (field.hslLocation != null) {
+            values[field] = AdjustmentValue.Number(if (field == F.HSL_HUE_RED) 80.0 else 0.0)
+        }
+        val request = AdjustmentPayload(AdjustmentSource("full-v4-rounding.ARW", true, 3, recipe), values)
+        val result = prepare(request, EditSettings(), ctx)
+        assertEquals("hamada_daylight_v2", result.recipeID)
+        assertEquals(4, result.masterRecipeSettingsVersion)
+        assertEquals(2.0f, result.strength)
+        assertEquals(0.5f, result.exposure)
+        assertEquals(0.9f, result.contrast)
+        assertEquals(0.125f, result.highlights)
+        assertEquals(0.25f, result.shadows)
+        assertEquals(0.92f, result.saturation)
+        assertEquals(5.0f, result.tint)
+        assertEquals(0.8f, result.toneCurve)
+        assertEquals(80.0f, result.blackPoint)
+        assertEquals(80.0f, result.vibrance)
+        assertEquals(80.0f, result.hsl.value(0, 0))
+        assertEquals(result, prepare(request, result, ctx))
+    }
+
+    @Test fun fullV4RawRecipePreservesLogicalValuesAcrossAllPercentStrengthsAndStillRejectsOutOfRange() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        fun fullPayload(strength: Double, overrides: Map<F, V> = emptyMap()): AdjustmentPayload {
+            val values = linkedMapOf<F, V>(
+                F.LOOK to AdjustmentValue.Object(mapOf("kind" to AdjustmentValue.Text("recipe"), "id" to AdjustmentValue.Text("hamada_daylight_v2"))),
+                F.STRENGTH to AdjustmentValue.Number(strength),
+                F.EXPOSURE to AdjustmentValue.Number(-0.3),
+                F.CONTRAST to AdjustmentValue.Number(0.9),
+                F.HIGHLIGHTS to AdjustmentValue.Number(-0.15),
+                F.SHADOWS to AdjustmentValue.Number(0.3),
+                F.SATURATION to AdjustmentValue.Number(0.92),
+                F.WHITE_BALANCE_MODE to AdjustmentValue.Text("camera"),
+                F.TEMPERATURE to AdjustmentValue.Null,
+                F.TINT to AdjustmentValue.Number(5.1),
+                F.S_CURVE to AdjustmentValue.Number(0.3),
+                F.BLACK_POINT to AdjustmentValue.Number(-33.3),
+                F.WHITE_POINT to AdjustmentValue.Number(15.5),
+                F.VIBRANCE to AdjustmentValue.Number(7.1),
+                F.CLARITY to AdjustmentValue.Number(-7.1),
+                F.DEHAZE to AdjustmentValue.Number(33.3),
+                F.CURVE to AdjustmentValue.Object(mapOf("mode" to AdjustmentValue.Text("custom"), "points" to AdjustmentValue.Array(listOf(
+                    AdjustmentValue.Array(listOf(AdjustmentValue.Number(0.0), AdjustmentValue.Number(0.0))),
+                    AdjustmentValue.Array(listOf(AdjustmentValue.Number(0.5), AdjustmentValue.Number(0.7))),
+                    AdjustmentValue.Array(listOf(AdjustmentValue.Number(1.0), AdjustmentValue.Number(1.0))),
+                )))),
+                F.CURVE_PARAMETRIC to AdjustmentValue.Object(mapOf(
+                    "highlights" to AdjustmentValue.Number(25.0),
+                    "lights" to AdjustmentValue.Number(0.0),
+                    "darks" to AdjustmentValue.Number(0.0),
+                    "shadows" to AdjustmentValue.Number(-10.0),
+                    "split_shadow" to AdjustmentValue.Number(0.25),
+                    "split_midtone" to AdjustmentValue.Number(0.5),
+                    "split_highlight" to AdjustmentValue.Number(0.75),
+                )),
+                F.GRADING_SHADOWS to AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(210.0), "saturation" to AdjustmentValue.Number(33.3), "luminance" to AdjustmentValue.Number(-12.7))),
+                F.GRADING_MIDTONES to AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(0.0), "saturation" to AdjustmentValue.Number(0.0))),
+                F.GRADING_HIGHLIGHTS to AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(0.0), "saturation" to AdjustmentValue.Number(0.0))),
+            )
+            for (field in F.entries) if (field.hslLocation != null) {
+                values[field] = AdjustmentValue.Number(if (field == F.HSL_HUE_RED) -33.3 else 0.0)
+            }
+            values.putAll(overrides)
+            return AdjustmentPayload(AdjustmentSource("full-v4-grid.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", strength, 4)), values)
+        }
+
+        for (pct in 0..200) {
+            val strength = pct / 100.0
+            val payload = fullPayload(strength)
+            val result = prepare(payload, EditSettings(), ctx)
+            assertEquals("strength $strength", strength.toFloat(), result.strength)
+            assertEquals("exposure at $strength", -0.3f, result.exposure)
+            assertEquals("contrast at $strength", 0.9f, result.contrast)
+            assertEquals("highlights at $strength", -0.15f, result.highlights)
+            assertEquals("shadows at $strength", 0.3f, result.shadows)
+            assertEquals("saturation at $strength", 0.92f, result.saturation)
+            assertEquals("tint at $strength", 5.1f, result.tint)
+            assertEquals("s_curve at $strength", 0.3f, result.toneCurve)
+            assertEquals("black_point at $strength", -33.3f, result.blackPoint)
+            assertEquals("white_point at $strength", 15.5f, result.whitePoint)
+            assertEquals("vibrance at $strength", 7.1f, result.vibrance)
+            assertEquals("clarity at $strength", -7.1f, result.clarity)
+            assertEquals("dehaze at $strength", 33.3f, result.dehaze)
+            assertEquals("hsl red hue at $strength", -33.3f, result.hsl.value(0, 0))
+            assertEquals("grading shadows sat at $strength", 33.3f, result.colorGrading.shadows.saturation)
+            assertEquals("grading shadows lum at $strength", -12.7f, result.colorGrading.shadows.luminance)
+            assertEquals("curve mid y at $strength", 0.7, result.curve.points[1].y, 0.0)
+            assertEquals("parametric highlights at $strength", 25.0, result.curve.parametric.highlights, 0.0)
+            assertEquals("idempotent at $strength", result, prepare(payload, result, ctx))
+        }
+
+        // Genuine unrepresentable full-recipe requests remain rejected.
+        val outOfRangeExposure = assertThrows(AdjustmentTransferException::class.java) {
+            prepare(fullPayload(1.0, mapOf(F.EXPOSURE to AdjustmentValue.Number(6.0))), EditSettings(), ctx)
+        }
+        assertEquals(AdjustmentFailure.UNREPRESENTABLE, outOfRangeExposure.reason)
+        val outOfRangeTint = assertThrows(AdjustmentTransferException::class.java) {
+            prepare(fullPayload(2.0, mapOf(F.TINT to AdjustmentValue.Number(150.0))), EditSettings(), ctx)
+        }
+        assertEquals(AdjustmentFailure.UNREPRESENTABLE, outOfRangeTint.reason)
+        assertEquals(F.TINT.id, outOfRangeTint.field)
+    }
+
+    @Test fun partialRecipeExposurePasteBetweenSameRecipeAndStrengthPreservesLogicalValue() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        val request = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.3, 4)),
+            mapOf(F.EXPOSURE to AdjustmentValue.Number(-1.3)),
+        )
+        val target = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.3f,
+            masterRecipeSettingsVersion = 4,
+            exposure = 0f,
+        )
+        val result = prepare(request, target, ctx)
+        assertEquals("hamada_daylight_v2", result.recipeID)
+        assertEquals(0.3f, result.strength)
+        assertEquals(-1.3f, result.exposure)
+        assertEquals(result, prepare(request, result, ctx))
+    }
+
+    @Test fun partialRecipePastesBetweenSameRecipeAndStrengthAcceptAllScaledFamiliesAndKeepGenuineRejections() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        for (strength in listOf(0.01, 0.09, 0.3, 0.62, 0.7, 1.3, 1.99, 2.0)) {
+            val recipe = AdjustmentRecipeContext("hamada_daylight_v2", strength, 4)
+            val src = AdjustmentSource("src.ARW", true, 3, recipe)
+            val target = EditSettings(recipeID = "hamada_daylight_v2", strength = strength.toFloat(), masterRecipeSettingsVersion = 4)
+
+            val contrast = prepare(AdjustmentPayload(src, mapOf(F.CONTRAST to AdjustmentValue.Number(0.9))), target, ctx)
+            assertEquals(AdjustmentTransfer.nativeSourceEffective(0.9, F.CONTRAST, recipe), AdjustmentTransfer.effectiveNumbers(contrast)[F.CONTRAST])
+
+            val hsl = prepare(AdjustmentPayload(src, mapOf(F.HSL_HUE_RED to AdjustmentValue.Number(-33.3))), target, ctx)
+            assertEquals(AdjustmentTransfer.nativeSourceEffective(-33.3, F.HSL_HUE_RED, recipe), AdjustmentTransfer.effectiveNumbers(hsl)[F.HSL_HUE_RED])
+
+            val tint = prepare(AdjustmentPayload(src, mapOf(F.TINT to AdjustmentValue.Number(-12.3))), target, ctx)
+            assertEquals(8f + (-12.3f) * strength.toFloat(), 8f + tint.tint * tint.strength)
+
+            val wheel = AdjustmentValue.Object(mapOf("hue" to AdjustmentValue.Number(30.0), "saturation" to AdjustmentValue.Number(80.0), "luminance" to AdjustmentValue.Number(20.0)))
+            val grading = prepare(AdjustmentPayload(src, mapOf(F.GRADING_SHADOWS to wheel)), target, ctx)
+            assertEquals(ColorGradingWheel(30f, 80f, 20f).scaled(strength.toFloat()), grading.renderColorGrading.shadows)
+
+            val curveObj = AdjustmentValue.Object(mapOf("mode" to AdjustmentValue.Text("custom"), "points" to AdjustmentValue.Array(listOf(
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(0.0), AdjustmentValue.Number(0.0))),
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(0.5), AdjustmentValue.Number(1.0))),
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(1.0), AdjustmentValue.Number(1.0))),
+            ))))
+            val curved = prepare(AdjustmentPayload(src, mapOf(F.CURVE to curveObj)), target, ctx)
+            assertEquals(AdjustmentPayload.curve(curveObj).scaled(strength.toFloat()), curved.renderCurve)
+        }
+
+        // Genuine rejections stay rejected: out of neutral range.
+        val outOfNeutralRange = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.3, 4)),
+            mapOf(F.CONTRAST to AdjustmentValue.Number(0.2)),
+        )
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) { prepare(outOfNeutralRange, EditSettings(), ctx) }.reason,
+        )
+        // Contrast 0.2 at 1.0x onto 2.0x has no exact Float (0.59999996f -> 0.19999993f, 0.6f -> 0.20000005f),
+        // so Android stores the nearer representable Float (0.6f).
+        val bracketedAt2x = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.0, 4)),
+            mapOf(F.CONTRAST to AdjustmentValue.Number(0.2)),
+        )
+        val target2x = EditSettings(recipeID = "hamada_daylight_v2", strength = 2.0f, masterRecipeSettingsVersion = 4)
+        val nearestAt2x = prepare(bracketedAt2x, target2x, ctx)
+        assertEquals(0.6f, nearestAt2x.contrast)
+        assertEquals(0.20000005f, AdjustmentTransfer.effectiveNumbers(nearestAt2x)[F.CONTRAST])
+        assertEquals(nearestAt2x, prepare(bracketedAt2x, nearestAt2x, ctx))
+    }
+
+    @Test fun partialRecipePasteAcceptsSliderEndpointsAcrossSameAndCrossStrength() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        // Exposure endpoints (-5.0, +5.0) at strength 0.97: inversion gives +/-5.0000005f.
+        val src97 = AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.97, 4))
+        val target97 = EditSettings(recipeID = "hamada_daylight_v2", strength = 0.97f, masterRecipeSettingsVersion = 4)
+        assertEquals(-5.0f, prepare(AdjustmentPayload(src97, mapOf(F.EXPOSURE to AdjustmentValue.Number(-5.0))), target97, ctx).exposure)
+        assertEquals(5.0f, prepare(AdjustmentPayload(src97, mapOf(F.EXPOSURE to AdjustmentValue.Number(5.0))), target97, ctx).exposure)
+        // Cross-strength exposure endpoint where inversion overshoots -5.0f.
+        val neutralSrc = AdjustmentSource("neutral.ARW", true, 3, null)
+        assertEquals(-5.0f, prepare(AdjustmentPayload(neutralSrc, mapOf(F.EXPOSURE to AdjustmentValue.Number(-4.850000381469727))), target97, ctx).exposure)
+
+        // Contrast endpoints (0.0 and 2.0) at low strength 0.09: inversion overshoots legal range by >1 ULP.
+        val src09 = AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.09, 4))
+        val target09 = EditSettings(recipeID = "hamada_daylight_v2", strength = 0.09f, masterRecipeSettingsVersion = 4)
+        assertEquals(0.0f, prepare(AdjustmentPayload(src09, mapOf(F.CONTRAST to AdjustmentValue.Number(0.0))), target09, ctx).contrast)
+        assertEquals(2.0f, prepare(AdjustmentPayload(src09, mapOf(F.CONTRAST to AdjustmentValue.Number(2.0))), target09, ctx).contrast)
+        // Cross-strength contrast endpoints exercising clamping of the inverted candidate back into [0, 2].
+        assertEquals(0.0f, prepare(AdjustmentPayload(neutralSrc, mapOf(F.CONTRAST to AdjustmentValue.Number(0.9099999666213989))), target09, ctx).contrast)
+        assertEquals(2.0f, prepare(AdjustmentPayload(neutralSrc, mapOf(F.CONTRAST to AdjustmentValue.Number(1.090000033378601))), target09, ctx).contrast)
+
+        // Relative tint endpoints when inversion overshoots +/-150f (by 1 ULP at 0.061 and by >1 ULP at 0.001 with camTint=100).
+        val tintCtx0 = ctx.copy(cameraTint = 0f)
+        val targetTint061 = EditSettings(recipeID = "hamada_daylight_v2", strength = 0.061f, masterRecipeSettingsVersion = 4)
+        val srcTint061 = AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.061, 4))
+        assertEquals(-150.0f, prepare(AdjustmentPayload(srcTint061, mapOf(F.TINT to AdjustmentValue.Number(-150.0))), targetTint061, tintCtx0).tint)
+        assertEquals(-150.0f, prepare(AdjustmentPayload(neutralSrc, mapOf(
+            F.WHITE_BALANCE_MODE to AdjustmentValue.Text("temperature"),
+            F.TEMPERATURE to AdjustmentValue.Number(5200.0),
+            F.TINT to AdjustmentValue.Number(-9.15000057220459),
+        )), targetTint061, tintCtx0).tint)
+        val tintCtx100 = ctx.copy(cameraTint = 100f)
+        val targetTint001 = EditSettings(recipeID = "hamada_daylight_v2", strength = 0.001f, masterRecipeSettingsVersion = 4)
+        assertEquals(-150.0f, prepare(AdjustmentPayload(neutralSrc, mapOf(
+            F.WHITE_BALANCE_MODE to AdjustmentValue.Text("temperature"),
+            F.TEMPERATURE to AdjustmentValue.Number(5200.0),
+            F.TINT to AdjustmentValue.Number(99.8499984741211),
+        )), targetTint001, tintCtx100).tint)
+
+        // Genuine unrepresentable requests just beyond the representable endpoints remain rejected.
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) {
+                prepare(AdjustmentPayload(neutralSrc, mapOf(F.EXPOSURE to AdjustmentValue.Number(-4.850000858306885))), target97, ctx)
+            }.reason,
+        )
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) {
+                prepare(AdjustmentPayload(neutralSrc, mapOf(F.CONTRAST to AdjustmentValue.Number(0.9099999070167542))), target09, ctx)
+            }.reason,
+        )
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) {
+                prepare(AdjustmentPayload(neutralSrc, mapOf(F.CONTRAST to AdjustmentValue.Number(1.0900001525878906))), target09, ctx)
+            }.reason,
+        )
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) {
+                prepare(AdjustmentPayload(neutralSrc, mapOf(
+                    F.WHITE_BALANCE_MODE to AdjustmentValue.Text("temperature"),
+                    F.TEMPERATURE to AdjustmentValue.Number(5200.0),
+                    F.TINT to AdjustmentValue.Number(-9.150001525878906),
+                )), targetTint061, tintCtx0)
+            }.reason,
+        )
+    }
+
+    @Test fun partialRecipePasteInvertsInManyToOneStrengthZeroAndClampRegions() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:r"),
+            cameraTemperature = 5200f,
+            cameraTint = 60f,
+        )
+        // Guard: strength-0 target writes neutral logical values and reports applied (not unchanged).
+        val zeroTarget = EditSettings(
+            recipeID = "r",
+            strength = 0f,
+            masterRecipeSettingsVersion = 4,
+            exposure = 2.5f,
+            contrast = 1.8f,
+            toneCurve = 0.7f,
+            vibrance = 60f,
+            tint = 45f,
+            hsl = HslSettings(List(24) { if (it == 0) -80f else 0f }),
+        )
+        val zeroRecipe = AdjustmentRecipeContext("r", 0.0, 4)
+        val zeroReset = prepare(
+            payload(
+                F.EXPOSURE to AdjustmentValue.Number(0.0),
+                F.CONTRAST to AdjustmentValue.Number(1.0),
+                F.S_CURVE to AdjustmentValue.Number(0.0),
+                F.VIBRANCE to AdjustmentValue.Number(0.0),
+                F.HSL_HUE_RED to AdjustmentValue.Number(0.0),
+                F.TINT to AdjustmentValue.Number(0.0),
+                recipe = zeroRecipe,
+            ),
+            zeroTarget,
+            ctx,
+        )
+        assertNotEquals(zeroTarget, zeroReset)
+        assertEquals(0f, zeroReset.exposure)
+        assertEquals(1f, zeroReset.contrast)
+        assertEquals(0f, zeroReset.toneCurve)
+        assertEquals(0f, zeroReset.vibrance)
+        assertEquals(0f, zeroReset.hsl.value(0, 0))
+        assertEquals(0f, zeroReset.tint)
+
+        // Guard: pasting {STRENGTH: 0, EXPOSURE: 0, CONTRAST: 1, TINT: 0} onto a strength-1 target writes neutral values.
+        val strengthOneTarget = EditSettings(
+            recipeID = "r",
+            strength = 1.0f,
+            masterRecipeSettingsVersion = 4,
+            exposure = 2.5f,
+            contrast = 1.8f,
+            tint = 35f,
+        )
+        val toZero = prepare(
+            payload(
+                F.STRENGTH to AdjustmentValue.Number(0.0),
+                F.EXPOSURE to AdjustmentValue.Number(0.0),
+                F.CONTRAST to AdjustmentValue.Number(1.0),
+                F.TINT to AdjustmentValue.Number(0.0),
+                recipe = zeroRecipe,
+            ),
+            strengthOneTarget,
+            ctx,
+        )
+        assertNotEquals(strengthOneTarget, toZero)
+        assertEquals(0f, toZero.strength)
+        assertEquals(0f, toZero.exposure)
+        assertEquals(1f, toZero.contrast)
+        assertEquals(0f, toZero.tint)
+
+        // Guard: no-recipe HSL / vibrance 100 onto a strength-2.0 v4 target stores 50 (not 100).
+        val target2x = EditSettings(recipeID = "r", strength = 2.0f, masterRecipeSettingsVersion = 4)
+        val fromNoRecipeClamp = prepare(
+            payload(
+                F.HSL_HUE_RED to AdjustmentValue.Number(100.0),
+                F.VIBRANCE to AdjustmentValue.Number(100.0),
+            ),
+            target2x,
+            ctx,
+        )
+        assertEquals(50.0f, fromNoRecipeClamp.hsl.value(0, 0))
+        assertEquals(50.0f, fromNoRecipeClamp.vibrance)
+
+        // Guard: no-recipe tint 150 onto a recipe target with cameraTint 60 stores 90 (not 150).
+        val target1x = EditSettings(recipeID = "r", strength = 1.0f, masterRecipeSettingsVersion = 4)
+        val tintClamped = prepare(
+            payload(
+                F.WHITE_BALANCE_MODE to AdjustmentValue.Text("temperature"),
+                F.TEMPERATURE to AdjustmentValue.Number(5200.0),
+                F.TINT to AdjustmentValue.Number(150.0),
+            ),
+            target1x,
+            ctx,
+        )
+        assertEquals(90.0f, tintClamped.tint)
+
+        // Guard: same recipe & strength with a clamped source value (HSL = -100 at 1.3) stores -76.92308f.
+        val target13 = EditSettings(recipeID = "r", strength = 1.3f, masterRecipeSettingsVersion = 4)
+        val sameStrengthClamped = prepare(
+            payload(F.HSL_HUE_RED to AdjustmentValue.Number(-100.0), recipe = AdjustmentRecipeContext("r", 1.3, 4)),
+            target13,
+            ctx,
+        )
+        assertEquals(-76.92308f, sameStrengthClamped.hsl.value(0, 0))
+    }
+
+    @Test fun partialRecipePasteStoresNearestRepresentableFloatAndPreservesGuards() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        // Exposure 1.0 at source strength 1.0 -> wanted rendered exposure is 1.0f (0x3f800000).
+        // At target strength 1.7f (0x3fd9999a):
+        //   0x3f169696 (0.58823526f) * 1.7f = 0x3f7fffff (0.99999994f), |diff| = 2^-24 (1 Float step below 1.0f)
+        //   0x3f169697 (0.5882353f)  * 1.7f = 0x3f800001 (1.0000001f),  |diff| = 2^-23 (1 Float step above 1.0f)
+        // No Float renders 1.0f exactly; 0.58823526f is strictly nearer.
+        val request = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.0, 4)),
+            mapOf(F.EXPOSURE to AdjustmentValue.Number(1.0)),
+        )
+        val target17 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 1.7f,
+            masterRecipeSettingsVersion = 4,
+        )
+        val applied = prepare(request, target17, ctx)
+        assertEquals(0x3f169696, applied.exposure.toRawBits())
+        assertEquals(0.58823526f, applied.exposure)
+        val rendered = AdjustmentTransfer.effectiveNumbers(applied)[F.EXPOSURE]!!
+        assertEquals(Math.nextDown(1.0f), rendered)
+        assertEquals(1, kotlin.math.abs(rendered.toRawBits() - 1.0f.toRawBits()))
+        assertEquals(applied, prepare(request, applied, ctx))
+
+        // Guard: strength-0 target with non-neutral wanted result remains rejected.
+        val targetZero = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0f,
+            masterRecipeSettingsVersion = 4,
+        )
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) { prepare(request, targetZero, ctx) }.reason,
+        )
+
+        // Guard: out-of-range wanted result remains rejected.
+        val outOfRange = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.7, 4)),
+            mapOf(F.EXPOSURE to AdjustmentValue.Number(4.0)),
+        )
+        assertEquals(
+            AdjustmentFailure.UNREPRESENTABLE,
+            assertThrows(AdjustmentTransferException::class.java) { prepare(outOfRange, EditSettings(), ctx) }.reason,
+        )
+
+        // All other strength-scaled families (HSL, refinement scalar, grading wheel, relative tint)
+        // and unselected re-solve on strength change also store the nearest representable Float.
+        val src100 = AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.0, 4))
+        val target111 = EditSettings(recipeID = "hamada_daylight_v2", strength = 1.11f, masterRecipeSettingsVersion = 4)
+
+        val hslApplied = prepare(AdjustmentPayload(src100, mapOf(F.HSL_HUE_RED to AdjustmentValue.Number(80.0))), target111, ctx)
+        assertEquals(1, kotlin.math.abs(hslApplied.renderHsl.value(0, 0).toRawBits() - 80.0f.toRawBits()))
+
+        val bpApplied = prepare(AdjustmentPayload(src100, mapOf(F.BLACK_POINT to AdjustmentValue.Number(80.0))), target111, ctx)
+        assertEquals(1, kotlin.math.abs(bpApplied.renderBlackPoint.toRawBits() - 80.0f.toRawBits()))
+
+        val wheelObj = AdjustmentValue.Object(mapOf(
+            "hue" to AdjustmentValue.Number(30.0),
+            "saturation" to AdjustmentValue.Number(80.0),
+            "luminance" to AdjustmentValue.Number(45.5),
+        ))
+        val wheelApplied = prepare(AdjustmentPayload(src100, mapOf(F.GRADING_SHADOWS to wheelObj)), target111, ctx)
+        assertEquals(1, kotlin.math.abs(wheelApplied.renderColorGrading.shadows.saturation.toRawBits() - 80.0f.toRawBits()))
+
+        val src75 = AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.75, 4))
+        val target116 = EditSettings(recipeID = "hamada_daylight_v2", strength = 1.16f, masterRecipeSettingsVersion = 4)
+        val tintApplied = prepare(AdjustmentPayload(src75, mapOf(F.TINT to AdjustmentValue.Number(-150.0))), target116, ctx)
+        val tintRendered = 8f + tintApplied.tint * tintApplied.strength
+        assertEquals(1, kotlin.math.abs(tintRendered.toRawBits() - (-104.5f).toRawBits()))
+
+        // Unselected field re-solved when strength changes from 1.0 to 1.7.
+        val strengthChangePayload = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.7, 4)),
+            mapOf(F.STRENGTH to AdjustmentValue.Number(1.7)),
+        )
+        val targetWithExposure = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 1.0f,
+            masterRecipeSettingsVersion = 4,
+            exposure = 1.0f,
+        )
+        val resolvedUnselected = prepare(strengthChangePayload, targetWithExposure, ctx)
+        assertEquals(0x3f169696, resolvedUnselected.exposure.toRawBits())
+        assertEquals(Math.nextDown(1.0f), AdjustmentTransfer.effectiveNumbers(resolvedUnselected)[F.EXPOSURE])
+    }
+
+    @Test fun contrastBelowHalfPlateauRequiresOrdinalBinarySearch() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        // Contrast 0.2 at 1.0x onto 1.01x: clamped (0.20792079f) and both immediate Float neighbors
+        // all render 0.19999999f < 0.2f because x < 0.5f loses precision in (x - 1f);
+        // ordinal binary search finds the adjacent bracket (0.20792082f -> 0.19999999f,
+        // 0.20792083f -> 0.20000005f) and stores 0.20792079f.
+        val src100 = AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 1.0, 4))
+        val target101 = EditSettings(recipeID = "hamada_daylight_v2", strength = 1.01f, masterRecipeSettingsVersion = 4)
+        val request = AdjustmentPayload(src100, mapOf(F.CONTRAST to AdjustmentValue.Number(0.2)))
+        val applied = prepare(request, target101, ctx)
+        assertEquals(0.20792079f, applied.contrast)
+        assertEquals(0.19999999f, AdjustmentTransfer.effectiveNumbers(applied)[F.CONTRAST])
+        assertEquals(applied, prepare(request, applied, ctx))
+    }
+
+    @Test fun customCurveRangeLimitOvershootClampsBeforeExactEquivalence() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        fun curveValue(vararg points: Pair<Double, Double>) = AdjustmentValue.Object(mapOf(
+            "mode" to AdjustmentValue.Text("custom"),
+            "points" to AdjustmentValue.Array(points.map { (x, y) ->
+                AdjustmentValue.Array(listOf(AdjustmentValue.Number(x), AdjustmentValue.Number(y)))
+            }),
+        ))
+        val targetHalf = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.5f,
+            masterRecipeSettingsVersion = 4,
+        )
+
+        // Same-strength 0.5 -> 0.5: [0.2, 1.0] scales to 0.6000000000000001 and inverts to 1.0000000000000002.
+        val sameStrengthPayload = AdjustmentPayload(
+            AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.5, 4)),
+            mapOf(F.CURVE to curveValue(0.0 to 0.0, 0.2 to 1.0, 1.0 to 1.0)),
+        )
+        val sameStrengthResult = prepare(sameStrengthPayload, targetHalf, ctx)
+        assertEquals(
+            listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.2, 1.0), ToneCurvePoint(1.0, 1.0)),
+            sameStrengthResult.curve.points,
+        )
+        assertEquals(
+            listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.2, 0.6000000000000001), ToneCurvePoint(1.0, 1.0)),
+            sameStrengthResult.renderCurve.points,
+        )
+
+        // No-recipe [0.2, 0.6] onto v4 target at 0.5 stores [0.2, 1.0] and renders [0.2, 0.6000000000000001].
+        val noRecipe06 = AdjustmentPayload(
+            AdjustmentSource("plain.ARW", true, 3, null),
+            mapOf(F.CURVE to curveValue(0.0 to 0.0, 0.2 to 0.6, 1.0 to 1.0)),
+        )
+        val noRecipe06Result = prepare(noRecipe06, targetHalf, ctx)
+        assertEquals(
+            listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.2, 1.0), ToneCurvePoint(1.0, 1.0)),
+            noRecipe06Result.curve.points,
+        )
+        assertEquals(
+            listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.2, 0.6000000000000001), ToneCurvePoint(1.0, 1.0)),
+            noRecipe06Result.renderCurve.points,
+        )
+
+        // No-recipe [0.1, 0.55] onto v4 target at 0.5 also overshoots (1.0000000000000002) and must clamp to 1.0.
+        val noRecipe055 = AdjustmentPayload(
+            AdjustmentSource("plain.ARW", true, 3, null),
+            mapOf(F.CURVE to curveValue(0.0 to 0.0, 0.1 to 0.55, 1.0 to 1.0)),
+        )
+        val noRecipe055Result = prepare(noRecipe055, targetHalf, ctx)
+        assertEquals(
+            listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.1, 1.0), ToneCurvePoint(1.0, 1.0)),
+            noRecipe055Result.curve.points,
+        )
+        assertEquals(
+            listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.1, 0.55), ToneCurvePoint(1.0, 1.0)),
+            noRecipe055Result.renderCurve.points,
+        )
+
+        // Guard: genuinely out-of-range custom curve remains rejected with UNREPRESENTABLE: light.curve.
+        val outOfRange = AdjustmentPayload(
+            AdjustmentSource("plain.ARW", true, 3, null),
+            mapOf(F.CURVE to curveValue(0.0 to 0.0, 0.5 to 0.9, 1.0 to 1.0)),
+        )
+        val thrown = assertThrows(AdjustmentTransferException::class.java) { prepare(outOfRange, targetHalf, ctx) }
+        assertEquals(AdjustmentFailure.UNREPRESENTABLE, thrown.reason)
+        assertEquals("light.curve", thrown.field)
+    }
+
+    @Test fun parametricCurveRangeLimitOvershootClampsBeforeExactEquivalence() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2"),
+            cameraTemperature = 5200f,
+            cameraTint = 8f,
+        )
+        fun parametricValue(highlights: Double, lights: Double = 0.0, darks: Double = 0.0, shadows: Double = 0.0) =
+            AdjustmentValue.Object(mapOf(
+                "highlights" to AdjustmentValue.Number(highlights),
+                "lights" to AdjustmentValue.Number(lights),
+                "darks" to AdjustmentValue.Number(darks),
+                "shadows" to AdjustmentValue.Number(shadows),
+                "split_shadow" to AdjustmentValue.Number(0.25),
+                "split_midtone" to AdjustmentValue.Number(0.5),
+                "split_highlight" to AdjustmentValue.Number(0.75),
+            ))
+
+        // 21% (highlights = 100.0) -> 28% -> 21%: round-trip quotient is 100.00000000000001.
+        val source21 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.21f,
+            masterRecipeSettingsVersion = 4,
+            curve = ToneCurveSettings(parametric = ToneCurveParametric(highlights = 100.0)),
+        )
+        val target28 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.28f,
+            masterRecipeSettingsVersion = 4,
+        )
+        val pasted28 = prepare(
+            AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(F.CURVE_PARAMETRIC)), source21, ctx),
+            target28,
+            ctx,
+        )
+        assertEquals(74.99999733907838, pasted28.curve.parametric.highlights, 0.0)
+
+        // (a) Paste parametric curve from 28% photo back onto a 21% target.
+        val target21 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.21f,
+            masterRecipeSettingsVersion = 4,
+        )
+        val pastedBack21 = prepare(
+            AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(F.CURVE_PARAMETRIC)), pasted28, ctx),
+            target21,
+            ctx,
+        )
+        assertEquals(100.0, pastedBack21.curve.parametric.highlights, 0.0)
+        assertEquals(20.999999344348907, pastedBack21.renderCurve.parametric.highlights, 0.0)
+
+        // (b) Paste looks.strength = 0.21 onto the 28% photo (unselected parametric curve preservation).
+        val strengthBack21 = prepare(
+            AdjustmentPayload(
+                AdjustmentSource("src.ARW", true, 3, AdjustmentRecipeContext("hamada_daylight_v2", 0.21f.toDouble(), 4)),
+                mapOf(F.STRENGTH to AdjustmentValue.Number(0.21f.toDouble())),
+            ),
+            pasted28,
+            ctx,
+        )
+        assertEquals(100.0, strengthBack21.curve.parametric.highlights, 0.0)
+        assertEquals(20.999999344348907, strengthBack21.renderCurve.parametric.highlights, 0.0)
+
+        // Guard: genuinely out-of-range parametric band stays rejected with UNREPRESENTABLE: light.curve.parametric.
+        val targetHalf = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.5f,
+            masterRecipeSettingsVersion = 4,
+        )
+        val outOfRange = AdjustmentPayload(
+            AdjustmentSource("plain.ARW", true, 3, null),
+            mapOf(F.CURVE_PARAMETRIC to parametricValue(highlights = 60.0)),
+        )
+        val thrown = assertThrows(AdjustmentTransferException::class.java) { prepare(outOfRange, targetHalf, ctx) }
+        assertEquals(AdjustmentFailure.UNREPRESENTABLE, thrown.reason)
+        assertEquals("light.curve.parametric", thrown.field)
+    }
+
     @Test fun whiteBalanceUsesTargetCalibrationAndFixedValuesRemainFixed() {
         val source = EditSettings(recipeID = "r", strength = .5f, tint = 12f)
         val relative = capture(source, F.WHITE_BALANCE_MODE, F.TEMPERATURE, F.TINT)
@@ -229,6 +881,56 @@ class AdjustmentTransferTest {
         assertFalse(rasterTarget.customWb)
         assertEquals(5800f, rasterTarget.temperature)
         assertEquals(12f, rasterTarget.tint)
+    }
+
+    @Test fun strengthOnlyPastePreservesCameraWhiteBalanceWithRecipeTint() {
+        val wbContext = context.copy(cameraTemperature = 5200f, cameraTint = 8f)
+        val target = EditSettings(
+            recipeID = "r",
+            strength = 0.5f,
+            customWb = false,
+            temperature = 6500f,
+            tint = 10f,
+        )
+        val beforeRender = requireNotNull(target.resetRenderValues(PhotoInputKind.RAW, 5200f, 8f))
+        val pasted = prepare(payload(F.STRENGTH to AdjustmentValue.Number(1.0)), target, wbContext)
+        val afterRender = requireNotNull(pasted.resetRenderValues(PhotoInputKind.RAW, 5200f, 8f))
+
+        assertFalse(pasted.customWb)
+        assertEquals(6500f, pasted.temperature)
+        assertEquals(5.0f, pasted.tint)
+        assertEquals(1f, afterRender.core[8])
+        assertEquals(5200f, afterRender.core[9])
+        assertEquals(13f, afterRender.core[10])
+        assertEquals(beforeRender.core[8], afterRender.core[8])
+        assertEquals(beforeRender.core[9], afterRender.core[9])
+        assertEquals(beforeRender.core[10], afterRender.core[10])
+
+        val values = AdjustmentTransferValues.values(pasted, wbContext)
+        assertEquals(AdjustmentValue.Text("camera"), values[F.WHITE_BALANCE_MODE])
+        assertEquals(AdjustmentValue.Null, values[F.TEMPERATURE])
+        assertEquals(AdjustmentValue.Number(5.0), values[F.TINT])
+
+        // Round-tripping strength back to 0.5 restores the exact original settings.
+        val roundTripped = prepare(payload(F.STRENGTH to AdjustmentValue.Number(0.5)), pasted, wbContext)
+        assertEquals(target, roundTripped)
+
+        // Explicit fixed temperature matching camera temperature stays fixed.
+        val fixedTarget = target.copy(customWb = true, temperature = 5200f)
+        val fixedPasted = prepare(payload(F.STRENGTH to AdjustmentValue.Number(1.0)), fixedTarget, wbContext)
+        assertTrue(fixedPasted.customWb)
+        assertEquals(5200f, fixedPasted.temperature)
+        assertEquals(5.0f, fixedPasted.tint)
+
+        // Removing the recipe via neutral look still converts recipe tint to fixed temperature WB.
+        val detached = prepare(
+            payload(F.LOOK to AdjustmentValue.Object(mapOf("kind" to AdjustmentValue.Text("neutral"), "id" to AdjustmentValue.Null))),
+            target,
+            wbContext,
+        )
+        assertTrue(detached.customWb)
+        assertEquals(5200f, detached.temperature)
+        assertEquals(13f, detached.tint)
     }
 
     @Test fun nullLegacyDenoiseMapsToTheExistingDisabledPathButUnsupportedRequestsNotify() {

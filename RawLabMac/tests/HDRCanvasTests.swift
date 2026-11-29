@@ -15,7 +15,8 @@ private final class TestLinearHDRImage: HDRLinearDisplayImage {
     private(set) var linearPlaneAccessThreads: [Bool] = []
     private(set) var rgba16FCallCount = 0
 
-    init(width: Int = 8, height: Int = 4, hdrValues: [Float]? = nil, sdrValues: [Float]? = nil) throws {
+    init(width: Int = 8, height: Int = 4, hdrValues: [Float]? = nil, sdrValues: [Float]? = nil,
+         contentHeadroom: Float = 4) throws {
         self.width = width
         self.height = height
         let count = width * height * 3
@@ -34,9 +35,9 @@ private final class TestLinearHDRImage: HDRLinearDisplayImage {
         }
         self.hdrPixels = hdr
         self.sdrPixels = sdr
-        self.statistics = try hdr.withUnsafeBufferPointer { buf in
-            try HDRStatistics.analyze(buf, width: width, height: height, stride: width * 3)
-        }
+        // 统计由共享核心计算，这里只需要 Metal 内核读取的内容峰值。
+        self.statistics = HDRStatistics(bins: [Double](repeating: 0, count: 256), aboveWhite: 0,
+                                        headroom: contentHeadroom, pixels: width * height)
         let rgba = [UInt8](repeating: 255, count: width * height * 4)
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         let provider = CGDataProvider(data: Data(rgba) as CFData)!
@@ -135,6 +136,9 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
     private(set) var calls: [HDRPreviewMode] = []
     let sdrEntered = DispatchSemaphore(value: 0)
     let releaseSDR = DispatchSemaphore(value: 0)
+    // Signalled when the blocked .sdr call has really returned, so tests wait on the event
+    // instead of guessing how long the released worker takes to resume.
+    let sdrExited = DispatchSemaphore(value: 0)
 
     init() {
         let rgba = [UInt8](repeating: 128, count: 4 * 4 * 4)
@@ -157,6 +161,7 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
         lock.lock()
         calls.append(parameters.mode)
         lock.unlock()
+        defer { if parameters.mode == .sdr { sdrExited.signal() } }
         if parameters.mode == .sdr {
             sdrEntered.signal()
             releaseSDR.wait()
@@ -228,6 +233,16 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         }
     }
 
+    // The first visible frame can be followed by layout-driven frames; idle checks must start
+    // from a quiet canvas. A canvas that never goes quiet still fails the following idle check.
+    @MainActor static func drainPendingDraws(_ mtk: HDRMTKView, quiet: TimeInterval = 0.2, attempts: Int = 15) {
+        for _ in 0..<attempts {
+            mtk.resetDrawCallCount()
+            pumpMain(seconds: quiet)
+            if mtk.drawCallCount == 0 { return }
+        }
+    }
+
     @MainActor static func waitUntil(timeout: TimeInterval = 3.0, _ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
@@ -287,6 +302,7 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(linear.allPlaneAccessesOffMainThread, "HDRLinearDisplayImage plane prep runs off the main thread")
         try check(linear.rgba16FCallCount == 0, "HDRLinearDisplayImage path uses Metal compute instead of CPU rgba16F")
 
+        drainPendingDraws(mtk)
         mtk.resetDrawCallCount()
         pumpMain(seconds: 0.4)
         try check(mtk.drawCallCount == 0, "Idle HDRCanvas produces 0 draw calls over 0.4s (actual: \(mtk.drawCallCount))")
@@ -357,43 +373,20 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(waitUntil { !state.displayFailed && !mtk.isHidden && mtk.drawCallCount >= 1 },
                   "Replacing failed presentation clears isHidden and resumes rendering")
 
-        // 4. Metal compute shader vs HDRDisplayMath pixel parity
+        // 4. Metal compute shader vs shared-core golden pixel parity. Pixels and goldens come from
+        // Shared/fixtures/hdr-display-goldens-v1.json, which the core test checks bit-exact.
         let device = MTLCreateSystemDefaultDevice()!
-        let testPixels: [(SIMD3<Float>, SIMD3<Float>)] = [
-            (SIMD3(0.002, 0.005, 0.001), SIMD3(0.002, 0.005, 0.001)), // dark (y <= 0.01)
-            (SIMD3(0.5, 0.4, 0.3), SIMD3(0.5, 0.4, 0.3)),             // midtone (0.01 < y <= 1)
-            (SIMD3(1.5, 1.4, 1.2), SIMD3(1.0, 0.9, 0.8)),             // HDR highlight (1 < y <= h)
-            (SIMD3(6.0, 5.0, 4.0), SIMD3(1.0, 1.0, 1.0)),             // shoulder (y > h)
-            (SIMD3(12.0, 9.0, 7.0), SIMD3(1.0, 1.0, 1.0)),            // peak highlight
-            (SIMD3(0.0, 1.2, 0.3), SIMD3(0.0, 1.0, 0.3))              // saturated green
-        ]
-        var hdrFlat: [Float] = []
-        var sdrFlat: [Float] = []
-        for (h, s) in testPixels {
-            hdrFlat.append(contentsOf: [h.x, h.y, h.z])
-            sdrFlat.append(contentsOf: [s.x, s.y, s.z])
-        }
-        let parityImage = try TestLinearHDRImage(width: testPixels.count, height: 1, hdrValues: hdrFlat, sdrValues: sdrFlat)
-        let parityCases = [
-            HDRDisplayParameters(headroom: 1.0, mode: .automatic, falseColor: false),
-            HDRDisplayParameters(headroom: 1.005, mode: .automatic, falseColor: false),
-            HDRDisplayParameters(headroom: 2.0, mode: .automatic, falseColor: false),
-            HDRDisplayParameters(headroom: 4.0, mode: .automatic, falseColor: false),
-            HDRDisplayParameters(headroom: 8.0, mode: .automatic, falseColor: false),
-            HDRDisplayParameters(headroom: 4.0, mode: .sdr, falseColor: false),
-            HDRDisplayParameters(headroom: 2.0, mode: .automatic, falseColor: true)
-        ]
-        for params in parityCases {
+        let goldens = try HDRDisplayGoldenSet.load("mac")
+        let parityImage = try TestLinearHDRImage(width: goldens.pixelCount, height: 1, hdrValues: goldens.hdr,
+                                                 sdrValues: goldens.sdr, contentHeadroom: goldens.contentHeadroom)
+        let parityCases = goldens.cases.map { ($0.parameters, $0.halves) }
+        for (params, expected) in parityCases {
             let gpuData = try HDRCanvasRenderer.metalRGBA16F(linear: parityImage, parameters: params, device: device)
-            try check(gpuData.count == testPixels.count * 8, "Metal compute output byte count matches RGBA16F")
+            try check(gpuData.count == goldens.pixelCount * 8, "Metal compute output byte count matches RGBA16F")
             try gpuData.withUnsafeBytes { raw in
                 let gpuWords = raw.bindMemory(to: UInt16.self)
-                for i in 0..<testPixels.count {
-                    let expectedVec = try HDRDisplayMath.pixel(
-                        hdr: testPixels[i].0, sdr: testPixels[i].1,
-                        contentHeadroom: parityImage.statistics.headroom, parameters: params
-                    )
-                    let expectedBits = try HDRDisplayMath.half(expectedVec)
+                for i in 0..<goldens.pixelCount {
+                    let expectedBits = expected[(i * 3)..<(i * 3 + 3)].map { $0 }
                     let gpuAlpha = gpuWords[i * 4 + 3]
                     try check(gpuAlpha == 0x3c00, "Metal compute alpha channel is 1.0h")
                     for c in 0..<3 {
@@ -445,6 +438,7 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(waitUntil { slowSpy.callSnapshot.count >= 1 && raceMTK.drawCallCount >= 1 },
                   "Race test initial .automatic render completes")
 
+        drainPendingDraws(raceMTK)
         raceMTK.resetDrawCallCount()
         raceState.mode = .sdr
         try check(waitUntil { slowSpy.sdrEntered.wait(timeout: .now()) == .success },
@@ -456,6 +450,9 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         let drawsBeforeRelease = raceMTK.drawCallCount
 
         slowSpy.releaseSDR.signal()
+        try check(waitUntil { slowSpy.sdrExited.wait(timeout: .now()) == .success },
+                  "Released stale rgba16F(.sdr) returns")
+        // The stale result now hops back to the main queue; give it the same window as before.
         pumpMain(seconds: 0.3)
         let callsAfter = slowSpy.callSnapshot.count
         let drawsAfter = raceMTK.drawCallCount

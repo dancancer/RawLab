@@ -1,11 +1,16 @@
 """Platform selection and result-gate regressions."""
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.parse
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -154,11 +159,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((platforms, draft), (set(), True))
 
     def test_edited_pull_request_reselects_only_when_base_changed(self):
-        title_edit = pull(action="edited", changes={"title": {"from": "old"}})
-        self.assertEqual(
-            selection.select("pull_request", title_edit, "s", unavailable, unavailable)[:3],
-            (set(), False, True),
-        )
+        # Title/body edits never reach select(); main() routes them (EditSelectionOutputTests).
+        self.assertTrue(selection.is_description_edit("pull_request", pull(action="edited", changes={"title": {"from": "old"}})))
 
         to_main = pull(base="main", action="edited", changes={"base": {"ref": {"from": "development"}}})
         self.assertEqual(
@@ -250,9 +252,11 @@ class SelectionTests(unittest.TestCase):
     def test_mac_matrix_runs_models_once_and_builds_once_per_architecture(self):
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("models")], [("arm64", "all")])
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("build")], [("arm64", "all"), ("x86_64", "build")])
-        for checks in ("native", "full"):
-            self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix(checks)],
-                [("arm64", "all"), ("x86_64", "core"), ("x86_64", "agent"), ("x86_64", "render")])
+        self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("native")],
+            [("arm64", "all"), ("x86_64", "core"), ("x86_64", "agent"), ("x86_64", "render")])
+        # The cold full gate builds x86_64 once; one job runs every Intel suite.
+        self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("full")],
+            [("arm64", "all"), ("x86_64", "intel")])
 
 
 class WindowsSchedulingTests(unittest.TestCase):
@@ -293,6 +297,464 @@ class WindowsSchedulingTests(unittest.TestCase):
                 self.assertEqual(values["models"], "true")
 
 
+class DescriptionEditTests(unittest.TestCase):
+    """A title/body edit run is the newest run on the head, so it must restate the head's real verdict."""
+
+    @staticmethod
+    def workflow_run(run_id, status, *jobs, conclusion=None):
+        return ({"id": run_id, "status": status, "conclusion": conclusion},
+                [{"name": name, "status": job_status, "conclusion": job_conclusion}
+                 for name, job_status, job_conclusion in jobs])
+
+    def reference(self, *runs, own_id=100):
+        jobs = {run["id"]: run_jobs for run, run_jobs in runs}
+        return selection.edit_reference([run for run, _ in runs], lambda run: jobs[run["id"]], own_id)
+
+    SELECTED = (selection.SELECT_JOB, "completed", "success")
+    EDIT = (selection.EDIT_JOB, "completed", "success")
+
+    def test_only_title_and_body_edits_reuse_the_head_result(self):
+        self.assertTrue(selection.is_description_edit("pull_request", pull(action="edited", changes={"body": {"from": ""}})))
+        self.assertFalse(selection.is_description_edit(
+            "pull_request", pull(action="edited", changes={"base": {"ref": {"from": "development"}}})))
+        self.assertFalse(selection.is_description_edit("pull_request", pull(action="synchronize")))
+        self.assertFalse(selection.is_description_edit("push", {}))
+
+    def test_edit_after_a_passing_run_reports_that_result(self):
+        for conclusion in ("success", "failure", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                automatic = self.workflow_run(10, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", conclusion))
+                earlier_edit = self.workflow_run(11, "completed", self.EDIT, (selection.RESULT_JOB, "completed", "success"))
+                pre_change_edit = self.workflow_run(12, "completed", (selection.SELECT_JOB, "completed", "skipped"))
+                self.assertEqual(self.reference(automatic, earlier_edit, pre_change_edit), conclusion)
+
+    def test_edit_waits_while_the_automatic_run_is_unfinished(self):
+        not_started = self.workflow_run(10, "queued")
+        running = self.workflow_run(10, "in_progress", self.SELECTED, ("Android models", "in_progress", None))
+        for automatic in (not_started, running):
+            with self.subTest(jobs=len(automatic[1])):
+                self.assertIsNone(self.reference(automatic))
+
+    def test_newest_automatic_run_decides_even_after_an_older_pass(self):
+        older_pass = self.workflow_run(10, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "success"))
+        base_change = self.workflow_run(20, "in_progress", self.SELECTED)
+        self.assertIsNone(self.reference(older_pass, base_change))
+        failed = self.workflow_run(20, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "failure"))
+        self.assertEqual(self.reference(older_pass, failed), "failure")
+
+    def test_missing_or_never_reported_results_are_not_a_pass(self):
+        draft_run = self.workflow_run(10, "completed", self.SELECTED)
+        self.assertEqual(self.reference(draft_run), "missing")
+        self.assertEqual(self.reference(), "missing")
+        cancelled_before_start = self.workflow_run(11, "completed", conclusion="cancelled")
+        self.assertEqual(self.reference(cancelled_before_start), "missing")
+        later_run = self.workflow_run(150, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "success"))
+        self.assertEqual(self.reference(later_run), "missing")
+
+    # The selection job's name is an expression; a run cancelled before it was named lists it unexpanded.
+    UNNAMED = ("${{ github.event_name == 'pull_request' && 'x' || 'y' }}", "completed", "cancelled")
+
+    def test_superseded_runs_cancelled_before_start_are_passed_over(self):
+        older_pass = self.workflow_run(10, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "success"))
+        for jobs in ((), (self.UNNAMED,)):
+            with self.subTest(jobs=len(jobs)):
+                cancelled = self.workflow_run(20, "completed", *jobs, conclusion="cancelled")
+                self.assertEqual(self.reference(older_pass, cancelled), "success")
+
+    def test_runs_that_never_started_otherwise_fail_closed(self):
+        # A fork PR retargeted to main waits for approval (action_required, no jobs); an
+        # approved edit run must not restate the older pass on the previous base.
+        older_pass = self.workflow_run(10, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "success"))
+        for conclusion, expected in (("action_required", "not started (action_required)"),
+                                     ("startup_failure", "not started (startup_failure)"),
+                                     ("stale", "not started (stale)"), (None, "not started (None)"),
+                                     ("success", "not started (success)")):
+            for jobs in ((), (self.UNNAMED[:2] + (conclusion,),)):
+                with self.subTest(conclusion=conclusion, jobs=len(jobs)):
+                    never_ran = self.workflow_run(20, "completed", *jobs, conclusion=conclusion)
+                    self.assertEqual(self.reference(older_pass, never_ran), expected)
+        unnamed_running = self.workflow_run(20, "in_progress", (self.UNNAMED[0], "queued", None))
+        self.assertIsNone(self.reference(older_pass, unnamed_running))
+
+    def needs(self, reference, **results):
+        outputs = {platform: "false" for platform in selection.PLATFORMS}
+        outputs.update(mode="edit", contracts="false", reference=reference)
+        jobs = {"changes": "success", "contracts": "skipped", "windows-batch-selection": "skipped",
+                **{platform: "skipped" for platform in selection.PLATFORMS}, **results}
+        return {job: {"result": result, **({"outputs": outputs} if job == "changes" else {})}
+                for job, result in jobs.items()}
+
+    def test_edit_gate_passes_only_on_the_reused_success(self):
+        self.assertEqual(selection.verify(self.needs("success")), [])
+        for reference in ("failure", "cancelled", "missing", "still pending", ""):
+            with self.subTest(reference=reference):
+                self.assertTrue(selection.verify(self.needs(reference)))
+        self.assertTrue(selection.verify(self.needs("success", android="success")))
+        self.assertTrue(selection.verify(self.needs("success", changes="failure")))
+
+
+class EditPollingTests(unittest.TestCase):
+    """github_edit_reference against a scripted API and clock; no network."""
+
+    PULL = {"number": 42, "head": {"sha": "abc", "ref": "feature/x"}}
+
+    def api(self, runs, jobs, error=None):
+        calls = []
+        def get(path):
+            calls.append(path)
+            if error:
+                raise error
+            if "/jobs" in path:
+                run_id = int(path.split("actions/runs/")[1].split("/")[0])
+                return {"jobs": jobs(run_id) if callable(jobs) else jobs[run_id]}
+            return {"workflow_runs": runs() if callable(runs) else runs}
+        return get, calls
+
+    def clock(self):
+        now = [0.0]
+        return (lambda: now[0]), (lambda seconds: now.__setitem__(0, now[0] + seconds))
+
+    def poll(self, get, limit_minutes=10):
+        clock, sleep = self.clock()
+        with contextlib.redirect_stdout(io.StringIO()):
+            return selection.github_edit_reference(self.PULL, 100, "ci.yml", get=get, clock=clock, sleep=sleep,
+                                                   limit_minutes=limit_minutes)
+
+    @staticmethod
+    def workflow_run(run_id, status="completed", conclusion="success", pulls=(42,), branch="feature/x", attempt=1):
+        return {"id": run_id, "status": status, "conclusion": conclusion, "run_attempt": attempt,
+                "pull_requests": [{"number": number} for number in pulls], "head_branch": branch}
+
+    @staticmethod
+    def jobs(result):
+        return [{"name": selection.SELECT_JOB, "status": "completed", "conclusion": "success"},
+                {"name": selection.RESULT_JOB, "status": "completed", "conclusion": result}]
+
+    def test_only_runs_of_this_pull_request_count(self):
+        runs = [self.workflow_run(10), self.workflow_run(20, pulls=(7,)), self.workflow_run(30, pulls=(), branch="contributor:other")]
+        jobs = {10: self.jobs("failure"), 20: self.jobs("success"), 30: self.jobs("success")}
+        self.assertEqual(self.poll(self.api(runs, jobs)[0]), "failure")
+        fork_run = [self.workflow_run(10), self.workflow_run(30, pulls=())]
+        self.assertEqual(self.poll(self.api(fork_run, {10: self.jobs("failure"), 30: self.jobs("success")})[0]), "success")
+
+    def test_lookup_errors_and_timeouts_never_pass(self):
+        import urllib.error
+        failing, calls = self.api([], {}, error=urllib.error.URLError("unreachable"))
+        self.assertEqual(self.poll(failing), "still pending")
+        self.assertGreater(len(calls), 1)
+        running = [self.workflow_run(10, status="in_progress", conclusion=None)]
+        pending, _ = self.api(running, {10: [{"name": selection.SELECT_JOB, "status": "completed", "conclusion": "success"}]})
+        self.assertEqual(self.poll(pending), "still pending")
+
+    def test_a_transient_error_is_retried(self):
+        outcomes = [urllib_error(), None]
+        def get(path):
+            if outcomes and outcomes.pop(0):
+                raise urllib_error()
+            if "/jobs" in path:
+                return {"jobs": self.jobs("success")}
+            return {"workflow_runs": [self.workflow_run(10)]}
+        self.assertEqual(self.poll(get), "success")
+
+    def test_a_rerun_attempt_is_fetched_again(self):
+        # Run 11 is first cancelled before start (skipped, its empty job list cached); a rerun
+        # makes attempt 2 the newest automatic result, which must be fetched rather than reused.
+        rounds = []
+        def runs():
+            rounds.append(None)
+            rerun = len(rounds) > 2
+            return [self.workflow_run(10, status="in_progress", conclusion=None),
+                    self.workflow_run(11, conclusion="success" if rerun else "cancelled", attempt=2 if rerun else 1)]
+        def jobs(run_id):
+            if run_id == 10:
+                return self.jobs("failure")[:1]
+            return self.jobs("success") if len(rounds) > 2 else []
+        get, calls = self.api(runs, jobs)
+        self.assertEqual(self.poll(get), "success")
+        self.assertEqual(len([path for path in calls if "runs/11/jobs" in path]), 2)
+
+    def test_requests_do_not_grow_with_earlier_edits(self):
+        edits = 7
+        rounds = []
+        def runs():
+            rounds.append(None)
+            done = len(rounds) > 20
+            automatic = self.workflow_run(10, status="completed" if done else "in_progress", conclusion="success" if done else None)
+            return [automatic] + [self.workflow_run(11 + index, conclusion="cancelled") for index in range(edits)]
+        def jobs(run_id):
+            if run_id != 10:
+                return [{"name": selection.EDIT_JOB, "status": "completed", "conclusion": "cancelled"}]
+            return self.jobs("success") if len(rounds) > 20 else self.jobs("success")[:1]
+        get, calls = self.api(runs, jobs)
+        self.assertEqual(self.poll(get, limit_minutes=60), "success")
+        job_calls = [path for path in calls if "/jobs" in path]
+        # Each earlier edit run's jobs are fetched once; afterwards a round costs one runs and one jobs request.
+        self.assertEqual(len(job_calls), edits + len(rounds))
+        self.assertEqual(len(calls), edits + 2 * len(rounds))
+
+
+def urllib_error():
+    import urllib.error
+    return urllib.error.URLError("transient")
+
+
+class EditPollingDefaultTransportTests(unittest.TestCase):
+    """github_edit_reference with its production GitHub client; only urlopen is stubbed, no network."""
+
+    PULL = EditPollingTests.PULL
+    TOKEN = "fake-token-for-tests"
+    ENV = {"GITHUB_API_URL": "https://ghe.example.test/api/v3", "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": TOKEN}
+
+    def poll(self, urlopen, env=None):
+        now = [0.0]
+        stdout = io.StringIO()
+        # clear=True: the client may only see what this test puts in the environment.
+        with mock.patch.dict(os.environ, env or self.ENV, clear=True), \
+                mock.patch.object(selection.urllib.request, "urlopen", urlopen), \
+                contextlib.redirect_stdout(stdout):
+            result = selection.github_edit_reference(
+                self.PULL, 100, "ci.yml", clock=lambda: now[0],
+                sleep=lambda seconds: now.__setitem__(0, now[0] + seconds), limit_minutes=10)
+        self.assertNotIn(self.TOKEN, stdout.getvalue())
+        return result
+
+    def api(self, jobs_result="failure"):
+        requests = []
+        def urlopen(request, timeout=None):
+            requests.append((request, timeout))
+            path = urllib.parse.urlsplit(request.full_url).path
+            if path.endswith("/jobs"):
+                payload = {"jobs": EditPollingTests.jobs(jobs_result)}
+            else:
+                payload = {"workflow_runs": [EditPollingTests.workflow_run(10)]}
+            return io.BytesIO(json.dumps(payload).encode())
+        return urlopen, requests
+
+    def test_default_client_calls_the_repository_actions_api_with_the_environment_token(self):
+        urlopen, requests = self.api("failure")
+        # The verdict comes only from the decoded JSON bodies, so "failure" proves they were parsed.
+        self.assertEqual(self.poll(urlopen), "failure")
+        self.assertEqual(len(requests), 2)
+        for request, timeout in requests:
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.get_header("Authorization"), f"Bearer {self.TOKEN}")
+            self.assertEqual(request.get_header("Accept"), "application/vnd.github+json")
+            self.assertTrue(timeout and timeout > 0, "a GitHub request must not wait forever")
+        runs, jobs = (urllib.parse.urlsplit(request.full_url) for request, _ in requests)
+        self.assertEqual((runs.scheme, runs.netloc, runs.path),
+                         ("https", "ghe.example.test", "/api/v3/repos/o/r/actions/workflows/ci.yml/runs"))
+        self.assertEqual(urllib.parse.parse_qs(runs.query),
+                         {"head_sha": ["abc"], "event": ["pull_request"], "per_page": ["100"]})
+        self.assertEqual((jobs.netloc, jobs.path), ("ghe.example.test", "/api/v3/repos/o/r/actions/runs/10/jobs"))
+        self.assertEqual(urllib.parse.parse_qs(jobs.query), {"per_page": ["100"]})
+
+    def test_default_client_uses_the_public_api_without_an_override(self):
+        urlopen, requests = self.api("success")
+        env = {key: value for key, value in self.ENV.items() if key != "GITHUB_API_URL"}
+        self.assertEqual(self.poll(urlopen, env), "success")
+        self.assertEqual({urllib.parse.urlsplit(request.full_url)[:2] for request, _ in requests},
+                         {("https", "api.github.com")})
+        self.assertTrue(all(urllib.parse.urlsplit(request.full_url).path.startswith("/repos/o/r/actions/")
+                            for request, _ in requests))
+
+    def test_http_transport_and_decoding_errors_fail_closed(self):
+        import urllib.error
+        url = "https://ghe.example.test/api/v3/repos/o/r/actions/workflows/ci.yml/runs"
+        failures = {
+            "http 401": urllib.error.HTTPError(url, 401, "Bad credentials", {}, None),
+            "http 503": urllib.error.HTTPError(url, 503, "Service Unavailable", {}, None),
+            "transport": urllib.error.URLError("connection refused"),
+            "timeout": TimeoutError("timed out"),
+        }
+        for label, error in failures.items():
+            with self.subTest(label):
+                calls = []
+                def urlopen(request, timeout=None, error=error):
+                    calls.append(request)
+                    raise error
+                self.assertEqual(self.poll(urlopen), "still pending")
+                self.assertGreater(len(calls), 1, "a failed lookup is retried until the deadline")
+        with self.subTest("not json"):
+            self.assertEqual(self.poll(lambda request, timeout=None: io.BytesIO(b"<html>rate limited</html>")),
+                             "still pending")
+
+
+class EditSelectionOutputTests(unittest.TestCase):
+    """The edit path of `select` mode: no checks are selected; only the reused result is reported."""
+
+    def outputs(self, event, reference="success"):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
+            event_path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event_path),
+                   "GITHUB_OUTPUT": str(output_path), "GITHUB_RUN_ID": "100", "GITHUB_SHA": "m",
+                   "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/ci.yml@refs/pull/1/merge"}
+            calls = []
+            def lookup(pull, own_id, workflow):
+                calls.append((own_id, workflow))
+                return reference
+            original, argv, saved = selection.github_edit_reference, sys.argv, {k: os.environ.get(k) for k in env}
+            selection.github_edit_reference, sys.argv = lookup, ["affected_platforms.py", "select"]
+            os.environ.update(env)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(selection.main(), 0)
+            finally:
+                selection.github_edit_reference, sys.argv = original, argv
+                for key, value in saved.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+            return values, calls
+
+    def test_title_or_body_edit_selects_no_checks(self):
+        values, calls = self.outputs(pull(action="edited", changes={"title": {"from": "old"}}))
+        self.assertEqual(calls, [(100, "ci.yml")])
+        self.assertEqual({key: values[key] for key in (*selection.PLATFORMS, "contracts", "draft", "mode", "reference")},
+                         {**{platform: "false" for platform in selection.PLATFORMS}, "contracts": "false",
+                          "draft": "false", "mode": "edit", "reference": "success"})
+
+    def test_draft_edit_stays_skipped_without_a_lookup(self):
+        values, calls = self.outputs(pull(draft=True, action="edited", changes={"body": {"from": ""}}))
+        self.assertEqual(calls, [])
+        self.assertEqual((values["draft"], values["reference"], values["mode"]), ("true", "draft", "edit"))
+
+
+class CoreCtestSelectionTests(unittest.TestCase):
+    """Core-touching automatic models runs add one arm64 core CTest row; nothing else does."""
+
+    CORE = ("lutools/src/core/pipeline.cpp", "lutools/include/sony2fuji_c_api.h", "lutools/tests/viewport_roi_tests.cpp",
+            "lutools/CMakeLists.txt", "lutools/cmake/lens-dependencies.json", "lutools/examples/DJI_20250602164503_0444_D.DNG",
+            "lutools/docs/edit-json-v3.schema.json", "lutools/x3f-bridge/Cargo.lock", "lutools/lutprep/dcp.py",
+            "lutools/requirements-lutprep.txt", "lutools/third_party/lensfun/README.md",
+            "Shared/BundledLooks/HDR/HDR Silver.cube", "Shared/assets-manifest.json", "scripts/assets/prepare.py",
+            "Shared/fixtures/hdr-display-goldens-v1.json",
+            "scripts/ci/test_abi_layout.py", "scripts/ci/check_ctest_inventory.py", "scripts/ci/requirements.txt",
+            "scripts/ci/apple-sdk-env.sh", "scripts/ci/prepare-rust.sh", "scripts/ci/native_cache.py",
+            "RawLabMac/build.sh", "RawLabMac/build-env.sh", "RawLabMac/release-config.sh",
+            "RawLabMac/build-dependencies.sh", "RawLabMac/build-lens-dependency.sh")
+    NOT_CORE = ("lutools/README.md", "lutools/PROJECT_SUMMARY.md", "lutools/AGENTS.md", "lutools/docs/color-contract.md",
+                "lutools/tests/README.md", "lutools/x3f-bridge/NOTES.md", "lutools/platform/ios/build-framework.sh",
+                "lutools/platform/ios/ThirdPartyNotices.md", "RawLabMac/Sources/Editor/Model/EditorModel.swift",
+                "RawLabMac/build-icon.sh", "RawLabMac/sign-bundle.sh", "RawLabMac/tests/edit-model.sh",
+                "RawLab/RawLab/App.swift", "RawLabWindows/README.md", "RawLabAndroid/app/build.gradle.kts",
+                "Shared/specs/adjustments.json", "Shared/RawLabKit/Edit.swift", "scripts/ci/affected_platforms.py",
+                ".github/workflows/ci.yml", "docs/process/ci.md", "README.md", "tools/mcp/server.py",
+                # RAWLAB_CORE_ONLY skips Sparkle and usage-SDK preparation, so the row never runs these.
+                "RawLabMac/prepare-sparkle.sh", "scripts/rum/prepare-macos.sh", "scripts/rum/shared-cache.sh")
+
+    def test_core_inputs_are_exactly_what_feeds_the_core_ctest_build(self):
+        for path in self.CORE:
+            with self.subTest(path=path):
+                self.assertTrue(selection.is_core_path(path))
+                # A core change always selects macOS, so the row can never be dropped with its platform.
+                self.assertIn("macos", selection.platforms_for(path))
+        for path in self.NOT_CORE:
+            with self.subTest(path=path):
+                self.assertFalse(selection.is_core_path(path))
+
+    def outputs(self, event_name, event, changed=None, diff_error=None):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
+            event_path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event_path),
+                   "GITHUB_OUTPUT": str(output_path), "GITHUB_SHA": "m"}
+            def changed_files(base):
+                if diff_error:
+                    raise diff_error
+                return list(changed)
+            saved = {name: getattr(selection, name) for name in ("git_changed_files", "github_last_success")}
+            saved_env, argv = {k: os.environ.get(k) for k in env}, sys.argv
+            selection.git_changed_files, selection.github_last_success = changed_files, lambda event: "base"
+            sys.argv = ["affected_platforms.py", "select"]
+            os.environ.update(env)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(selection.main(), 0)
+            finally:
+                for name, value in saved.items():
+                    setattr(selection, name, value)
+                sys.argv = argv
+                for key, value in saved_env.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+            values["macos_matrix"] = json.loads(values["macos_matrix"])
+            return values
+
+    ARM = {"runner": "macos-26", "arch": "arm64", "jobs": "2", "suite": "all"}
+    CTEST = {**ARM, "suite": "ctest"}
+
+    def test_core_changes_add_the_ctest_row_to_automatic_models_runs(self):
+        for event_name, event in (("pull_request", pull(action="synchronize")), ("push", {})):
+            for path in ("lutools/src/core/pipeline.cpp", "Shared/BundledLooks/RawLab_look_2383_sRGB_v1.cube",
+                         "RawLabMac/build.sh"):
+                with self.subTest(event=event_name, path=path):
+                    values = self.outputs(event_name, event, changed=["docs/process/ci.md", path])
+                    self.assertEqual((values["core_ctest"], values["checks"], values["macos"]), ("true", "models", "true"))
+                    self.assertEqual(values["macos_matrix"], [self.ARM, self.CTEST])
+
+    def test_other_changes_add_no_row(self):
+        for changed in (["lutools/README.md", "lutools/docs/color-contract.md"], ["lutools/platform/ios/build-framework.sh"],
+                        ["RawLab/RawLab/App.swift"], ["RawLabMac/Sources/Editor/Model/EditorModel.swift"],
+                        ["Shared/RawLabKit/Edit.swift"], [".github/workflows/ci.yml"], ["docs/process/ci.md"]):
+            with self.subTest(changed=changed):
+                values = self.outputs("pull_request", pull(action="synchronize"), changed=changed)
+                self.assertEqual(values["core_ctest"], "false")
+                self.assertNotIn(self.CTEST, values["macos_matrix"])
+
+    def test_an_unavailable_diff_runs_the_row(self):
+        values = self.outputs("pull_request", pull(action="synchronize"), diff_error=subprocess.CalledProcessError(1, "git"))
+        self.assertEqual((values["core_ctest"], values["macos"]), ("true", "true"))
+        self.assertEqual(values["macos_matrix"], [self.ARM, self.CTEST])
+
+    def test_drafts_release_gates_and_manual_runs_keep_their_coverage(self):
+        core = ["lutools/src/core/pipeline.cpp"]
+        draft = self.outputs("pull_request", pull(draft=True, action="opened"), changed=core)
+        self.assertEqual((draft["core_ctest"], draft["macos_matrix"]), ("false", [self.ARM]))
+        release = self.outputs("pull_request", pull(base="main", head="release/1.0.0", action="synchronize"), changed=core)
+        self.assertEqual((release["core_ctest"], release["checks"]), ("false", "full"))
+        self.assertEqual(release["macos_matrix"], selection.macos_matrix("full"))
+        for checks in ("models", "native", "full"):
+            manual = self.outputs("workflow_dispatch", {"inputs": {"platform": "macos", "checks": checks}})
+            with self.subTest(checks=checks):
+                self.assertEqual(manual["core_ctest"], "false")
+                self.assertEqual(manual["macos_matrix"], selection.macos_matrix(checks))
+
+    def test_the_row_only_exists_in_the_models_matrix(self):
+        self.assertEqual(selection.macos_matrix("models", core_ctest=True), [self.ARM, self.CTEST])
+        for checks in ("contracts", "models", "build", "native", "full"):
+            self.assertNotIn("ctest", [row["suite"] for row in selection.macos_matrix(checks)])
+        for checks in ("build", "native", "full"):
+            with self.assertRaises(ValueError):
+                selection.macos_matrix(checks, core_ctest=True)
+
+    def needs(self, macos_result="success", core_ctest="true", rows=None, checks="models", mode="automatic"):
+        outputs = {platform: "true" for platform in selection.PLATFORMS}
+        outputs.update(mode=mode, scope="affected", checks=checks, contracts="true", models="true", build="false",
+                       native="false", cold="false", core_ctest=core_ctest,
+                       macos_matrix=json.dumps(rows if rows is not None else [self.ARM, self.CTEST]))
+        return {"changes": {"result": "success", "outputs": outputs}, "contracts": {"result": "success"},
+                "windows-batch-selection": {"result": "success"},
+                **{platform: {"result": "success"} for platform in selection.PLATFORMS}, "macos": {"result": macos_result}}
+
+    def test_ci_result_requires_the_row_to_succeed_after_a_core_change(self):
+        self.assertEqual(selection.verify(self.needs()), [])
+        for result in ("failure", "cancelled", "skipped", None):
+            with self.subTest(result=result):
+                errors = selection.verify(self.needs(macos_result=result))
+                self.assertTrue(any("core CTest job finished as" in error for error in errors), errors)
+        missing = selection.verify(self.needs(rows=[self.ARM]))
+        self.assertTrue(any("no core CTest row" in error for error in missing), missing)
+        unplanned = selection.verify(self.needs(core_ctest="false"))
+        self.assertTrue(any("without a core change" in error for error in unplanned), unplanned)
+        self.assertTrue(selection.verify(self.needs(core_ctest="maybe")))
+
+
 class VerifyTests(unittest.TestCase):
     def needs(self, selected, results, changes="success", contracts="success"):
         outputs = {platform: "true" if platform in selected else "false" for platform in selection.PLATFORMS}
@@ -327,6 +789,21 @@ class VerifyTests(unittest.TestCase):
             with self.subTest(result=result):
                 needs["windows-batch-selection"]["result"] = result
                 self.assertTrue(selection.verify(needs))
+
+    def test_d3d11_build_requires_the_windows_job_to_succeed(self):
+        results = dict.fromkeys(selection.PLATFORMS, "skipped") | {"windows": "success"}
+        needs = self.needs({"windows"}, results)
+        needs["changes"]["outputs"]["d3d11_build"] = "true"
+        self.assertEqual(selection.verify(needs), [])
+        for result in ("failure", "cancelled", "skipped", None):
+            with self.subTest(result=result):
+                needs["windows"]["result"] = result
+                errors = selection.verify(needs)
+                self.assertTrue(any("D3D11 build was selected" in error for error in errors), errors)
+        needs["windows"]["result"] = "skipped"
+        needs["changes"]["outputs"]["windows"] = "false"
+        errors = selection.verify(needs)
+        self.assertTrue(any("D3D11 build was selected" in error for error in errors), errors)
 
     def test_unselected_batch_selection_cannot_report_success(self):
         needs = self.needs(set(), dict.fromkeys(selection.PLATFORMS, "skipped"))
@@ -366,6 +843,83 @@ class VerifyTests(unittest.TestCase):
         needs["changes"]["outputs"]["windows"] = "true"
         needs["windows"]["result"] = "success"
         self.assertTrue(selection.verify(needs))
+
+
+class D3D11BuildSelectionTests(unittest.TestCase):
+    def outputs(self, event_name, event, changed=None, diff_error=None):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
+            event_path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event_path),
+                   "GITHUB_OUTPUT": str(output_path), "GITHUB_SHA": "m"}
+
+            def changed_files(base):
+                if diff_error:
+                    raise diff_error
+                return list(changed or [])
+
+            saved = {name: getattr(selection, name) for name in ("git_changed_files", "github_last_success")}
+            saved_env, argv = {key: os.environ.get(key) for key in env}, sys.argv
+            selection.git_changed_files, selection.github_last_success = changed_files, lambda event: "base"
+            sys.argv = ["affected_platforms.py", "select"]
+            os.environ.update(env)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(selection.main(), 0)
+            finally:
+                for name, value in saved.items():
+                    setattr(selection, name, value)
+                sys.argv = argv
+                for key, value in saved_env.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            return dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+
+    def test_automatic_selection_tracks_only_standalone_d3d11_inputs(self):
+        inputs = {
+            "lutools/src/core/photo_effects.cpp": True,
+            "lutools/src/gpu/d3d11_photo.cpp": True,
+            "lutools/include/sony2fuji/common.h": True,
+            "lutools/third_party/nlohmann/json.hpp": True,
+            "lutools/tests/d3d11_shader_tests.cpp": True,
+            "RawLabWindows/tests/native/d3d11/CMakeLists.txt": True,
+            "RawLabWindows/tests/native/d3d11/check-mutations.ps1": True,
+            # 目录级说明文件不选任何平台，也就不能单独选中这次构建（否则 CI result 会因 Windows job 被跳过而误红）。
+            "RawLabWindows/tests/native/d3d11/AGENTS.md": False,
+            "lutools/src/core/AGENTS.md": False,
+            "lutools/src/gpu/CLAUDE.md": False,
+            "lutools/include/AGENTS.md": False,
+            "RawLabWindows/src/Rendering/Renderer.cs": False,
+            "lutools/src/ai/directml_device.cpp": False,
+            "Shared/specs/adjustments.json": False,
+            "docs/process/ci.md": False,
+        }
+        for event_name, event in (("pull_request", pull(action="synchronize")), ("push", {})):
+            for path, expected in inputs.items():
+                with self.subTest(event=event_name, path=path):
+                    values = self.outputs(event_name, event, changed=[path])
+                    self.assertEqual(values["d3d11_build"], str(expected).lower())
+                    if expected:
+                        self.assertEqual(values["windows"], "true")
+        mixed = self.outputs("pull_request", pull(action="synchronize"),
+                             changed=["lutools/src/core/AGENTS.md", "RawLabWindows/README.md"])
+        self.assertEqual(mixed["d3d11_build"], "false")
+
+    def test_diff_failure_builds_conservatively_and_manual_dispatch_does_not_add_a_build(self):
+        automatic = self.outputs("pull_request", pull(action="synchronize"),
+                                 diff_error=subprocess.CalledProcessError(1, "git"))
+        self.assertEqual((automatic["d3d11_build"], automatic["windows"]), ("true", "true"))
+        manual = self.outputs("workflow_dispatch", {"inputs": {"platform": "windows", "checks": "models"}})
+        self.assertEqual((manual["d3d11_build"], manual["windows"]), ("false", "true"))
+        # 发布与热修复的完整冷门禁保持原有覆盖，不因拿不到差异而附带这一步。
+        release = self.outputs("pull_request", pull("main", "release/0.9.0"),
+                               changed=["lutools/src/gpu/d3d11_photo.cpp"])
+        self.assertEqual((release["d3d11_build"], release["windows"]), ("false", "true"))
+        draft = self.outputs("pull_request", pull(action="synchronize", draft=True),
+                             changed=["lutools/src/gpu/d3d11_photo.cpp"])
+        self.assertEqual(draft["d3d11_build"], "false")
 
 
 if __name__ == "__main__":

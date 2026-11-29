@@ -119,9 +119,7 @@ public partial class MainWindow
             interacting = false;
         }
 
-        CancelHslTarget();
-        CancelCurveTarget();
-        CancelWbProbe();
+        CancelCanvasProbeInputs();
         CancelProcessingMigration();
         ApplyAdoptedEditToUi(reloadResult.AdoptedRecord, reloadResult.PreviousRecord);
         processingMigrationReceipt = file != null ? editStore?.ReadProcessingMigration(file) : null;

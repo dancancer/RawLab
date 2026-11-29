@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace RawLab.Windows;
 
 public enum PhotoEffectParameter
@@ -56,7 +58,9 @@ public sealed record PhotoEffectsSettings(
     double VignetteHighlights = 0,
     double GrainAmount = 0,
     double GrainSize = 25,
-    double GrainRoughness = 50)
+    double GrainRoughness = 50,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] GrainToneCurve GrainToneCurve = GrainToneCurve.Legacy,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] GrainFormatPreset GrainFormatPreset = GrainFormatPreset.Custom)
 {
     public static PhotoEffectsSettings Default => new();
 
@@ -79,6 +83,10 @@ public sealed record PhotoEffectsSettings(
             var spec = PhotoEffectSpec.For(param);
             Validate(this[param], spec.Min, spec.Max, param.ToString());
         }
+        if (!Enum.IsDefined(GrainToneCurve))
+            throw new ArgumentOutOfRangeException(nameof(GrainToneCurve));
+        if (!Enum.IsDefined(GrainFormatPreset))
+            throw new ArgumentOutOfRangeException(nameof(GrainFormatPreset));
         return new() {
             Version = 1,
             StructSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.PhotoEffectsConfig>(),
@@ -97,5 +105,21 @@ public sealed record PhotoEffectsSettings(
     {
         if (!double.IsFinite(value) || value < min || value > max)
             throw new ArgumentOutOfRangeException(name, $"{name} must be finite and between {min} and {max}.");
+    }
+
+    public PhotoEffectsSettings ApplyGrainFormatPreset(GrainFormatPreset preset) => preset switch
+    {
+        GrainFormatPreset.Custom => this with { GrainFormatPreset = preset },
+        GrainFormatPreset.Film135 => this with { GrainFormatPreset = preset, GrainSize = 18, GrainRoughness = 65 },
+        GrainFormatPreset.Film120 => this with { GrainFormatPreset = preset, GrainSize = 34, GrainRoughness = 22 },
+        _ => throw new ArgumentOutOfRangeException(nameof(preset))
+    };
+
+    public PhotoEffectsSettings WithCustomPresetIfDeviated()
+    {
+        if (GrainFormatPreset == GrainFormatPreset.Custom) return this;
+        bool matches = (GrainFormatPreset == GrainFormatPreset.Film135 && GrainSize == 18 && GrainRoughness == 65) ||
+                       (GrainFormatPreset == GrainFormatPreset.Film120 && GrainSize == 34 && GrainRoughness == 22);
+        return matches ? this : this with { GrainFormatPreset = GrainFormatPreset.Custom };
     }
 }

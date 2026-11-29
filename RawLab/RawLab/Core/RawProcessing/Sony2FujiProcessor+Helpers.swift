@@ -1,36 +1,11 @@
 import Accelerate
 import RawLabKit
+import RawLabNativeTypes
 import CoreGraphics
 import Foundation
 import ImageIO
 import UIKit
 import UniformTypeIdentifiers
-
-extension ProcessingIdentity {
-    var core: sony2fuji_processing_version {
-        switch version {
-        case 1: return SONY2FUJI_PROCESSING_LEGACY
-        case 2: return SONY2FUJI_PROCESSING_C5_V2
-        default: return SONY2FUJI_PROCESSING_BASIC_V3
-        }
-    }
-}
-
-extension X3fMode {
-    var core: sony2fuji_x3f_mode {
-        self == .normal ? SONY2FUJI_X3F_NORMAL : SONY2FUJI_X3F_LEGACY
-    }
-}
-
-extension RawExposureMode {
-    var core: sony2fuji_raw_exposure_mode {
-        switch self {
-        case .scene: return SONY2FUJI_EXPOSURE_SCENE
-        case .preview: return SONY2FUJI_EXPOSURE_PREVIEW
-        case .sensor: return SONY2FUJI_EXPOSURE_SENSOR
-        }
-    }
-}
 
 extension Sony2FujiProcessor {
     func semanticInputType(for buffer: Buffer) -> sony2fuji_input_type {
@@ -101,6 +76,16 @@ extension Sony2FujiProcessor {
             return L10n.text("无效或不可用的降噪参数")
         case .invalidWhiteBalance:
             return L10n.text("无效的白平衡参数")
+        case .invalidCameraCalibration:
+            return L10n.text("无效的相机校准参数")
+        case .invalidPointColor, .invalidSelectiveColor, .invalidBwMixer:
+            return L10n.text("无效的色彩调整参数")
+        case .invalidSharpenV2:
+            return L10n.text("无效的锐化参数")
+        case .invalidFilmOptics:
+            return L10n.text("无效的光学效果参数")
+        case .invalidLensCorrection:
+            return L10n.text("无效或不可用的镜头校正设置")
         }
     }
 
@@ -455,43 +440,6 @@ extension Sony2FujiProcessor {
         }
     }
 
-    func applyViewportROI(session: OpaquePointer, roi: ViewportROI?) -> sony2fuji_status {
-        var nativeRoi = sony2fuji_viewport_roi()
-        nativeRoi.struct_size = UInt32(MemoryLayout<sony2fuji_viewport_roi>.size)
-        if let roi {
-            nativeRoi.enabled = 1
-            nativeRoi.norm_x0 = Double(roi.normalizedRect.minX)
-            nativeRoi.norm_y0 = Double(roi.normalizedRect.minY)
-            nativeRoi.norm_x1 = Double(roi.normalizedRect.maxX)
-            nativeRoi.norm_y1 = Double(roi.normalizedRect.maxY)
-            nativeRoi.max_output_long_edge = UInt32(max(0, roi.maxOutputLongEdge))
-        } else {
-            nativeRoi.enabled = 0
-        }
-        return sony2fuji_session_set_viewport_roi(session, &nativeRoi)
-    }
-
-    func readViewportROIResult(session: OpaquePointer) -> ViewportROIResult? {
-        var result = sony2fuji_viewport_roi_result()
-        result.struct_size = UInt32(MemoryLayout<sony2fuji_viewport_roi_result>.size)
-        guard sony2fuji_session_get_viewport_roi_result(session, &result) == SONY2FUJI_STATUS_OK,
-              result.active != 0,
-              result.native_x1 > result.native_x0,
-              result.native_y1 > result.native_y0,
-              result.full_native_width > 0,
-              result.full_native_height > 0 else {
-            return nil
-        }
-        return ViewportROIResult(
-            nativeX0: Int(result.native_x0),
-            nativeY0: Int(result.native_y0),
-            nativeX1: Int(result.native_x1),
-            nativeY1: Int(result.native_y1),
-            fullNativeWidth: Int(result.full_native_width),
-            fullNativeHeight: Int(result.full_native_height)
-        )
-    }
-
     func processRaw(
         session: OpaquePointer,
         request: inout sony2fuji_request,
@@ -780,6 +728,55 @@ extension Sony2FujiProcessor {
         guard status == SONY2FUJI_STATUS_OK else {
             throw displayImageFailure(status)
         }
+    }
+
+    func extractRGBA8Preview(from cgImage: CGImage) -> (width: Int, height: Int, data: Data)? {
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0 else { return nil }
+        let stride = width * 4
+        var data = Data(count: stride * height)
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: stride,
+                      space: outputColorSpace(),
+                      bitmapInfo: bitmapInfo(for: 4).rawValue
+                  ) else { return false }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return ok ? (width, height, data) : nil
+    }
+
+    func renderSharpenMaskPreview(
+        fromRGBA8 rgba8: Data,
+        width: Int,
+        height: Int,
+        radius: Double,
+        masking: Double
+    ) -> UIImage? {
+        guard width > 0, height > 0, rgba8.count >= width * height * 4 else { return nil }
+        var out = sony2fuji_buffer()
+        defer { sony2fuji_release_buffer(&out) }
+        let status: sony2fuji_status = rgba8.withUnsafeBytes { raw in
+            var src = sony2fuji_buffer()
+            src.data = UnsafeMutableRawPointer(mutating: raw.baseAddress)
+            src.size_bytes = rgba8.count
+            src.width = UInt32(width)
+            src.height = UInt32(height)
+            src.stride_bytes = UInt32(width * 4)
+            src.pixel_format = SONY2FUJI_PIXEL_RGBA8
+            return sony2fuji_render_sharpen_mask_preview(&src, Float(radius), Float(masking), &out)
+        }
+        guard status == SONY2FUJI_STATUS_OK,
+              let buffer = try? takeBuffer(&out),
+              let cgImage = makeCGImage(from: buffer) else { return nil }
+        return UIImage(cgImage: cgImage, scale: 1, orientation: .up)
     }
 }
 

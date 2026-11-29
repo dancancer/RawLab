@@ -543,6 +543,8 @@ internal class SonySshTunnel private constructor(
         const val DEFAULT_SSH_PORT = 22
         const val DEFAULT_FORWARD_PORT = 15740
         const val DEFAULT_TIMEOUT_MS = 10_000
+        const val DEFAULT_KEEPALIVE_MS = 15_000
+        private const val KEEPALIVE_COUNT_MAX = 3
         private const val FORWARD_TARGET_HOST = "localhost"
         private val IPV4_REGEX = Regex("""\b\d{1,3}(?:\.\d{1,3}){3}\b""")
         private val CHANNEL_SEQ = AtomicInteger(0)
@@ -564,6 +566,7 @@ internal class SonySshTunnel private constructor(
             port: Int = DEFAULT_SSH_PORT,
             rawSocketFactory: SocketFactory = SocketFactory.getDefault(),
             timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+            keepAliveMs: Int = DEFAULT_KEEPALIVE_MS,
         ): SonySshTunnel {
             val expectedNormalized = normalizeSha256Fingerprint(expectedFingerprint)
                 ?: throw SshFingerprintMismatchException(expectedFingerprint, "", "unknown")
@@ -579,7 +582,12 @@ internal class SonySshTunnel private constructor(
             val kbAttempts = AtomicInteger(0)
 
             val session = jsch.getSession(trimmedUser, address.hostAddress ?: address.hostName, port).apply {
-                timeout = timeoutMs
+                // 必须在 connect 之前设置：握手读超时由 connect(timeoutMs) 控制，认证后 JSch 先把这里的间隔装到
+                // socket 上再启动读线程，首个空闲读就会按 keepAliveMs 发送 keepalive@openssh.com。connect 返回后
+                // 再设置会与读线程竞态：它可能已带着旧超时阻塞在首次 read 中，首个 keepalive 被推迟，相机端按空闲断开。
+                // 连续 KEEPALIVE_COUNT_MAX 次无任何回应才判定断开。
+                serverAliveCountMax = KEEPALIVE_COUNT_MAX
+                setServerAliveInterval(keepAliveMs)
                 setPassword(password)
                 setConfig("StrictHostKeyChecking", "yes")
                 setConfig("PreferredAuthentications", "keyboard-interactive,password")
@@ -653,11 +661,6 @@ internal class SonySshTunnel private constructor(
                 throw SshFingerprintMismatchException(expectedNormalized, "", "unknown")
             }
 
-            // Clear connect/KEX socket timeout so idle PTP/IP event sockets (setSoTimeout(0)) stay open.
-            rawSocketHolder[0]?.let { raw ->
-                runCatching { raw.soTimeout = 0 }
-            }
-            runCatching { session.timeout = 0 }
             debugLog("SSH connect succeeded keyType=${probe.keyType}")
 
             return SonySshTunnel(address, port, session, rawSocketHolder[0], probe)

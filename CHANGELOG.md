@@ -3,6 +3,62 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.14.0]
+
+### Added
+
+- **On-Demand AI Denoise Model Download (macOS Apple Silicon & Windows)**:
+  Desktop release packages no longer bundle DualDn / Restormer weights; they
+  ship the GPU inference runtime and pinned `ai-model-catalog.json` for
+  user-initiated in-app download (~588 MB on Apple Silicon macOS, ~294 MB on
+  Windows x64; noncommercial licenses preserved, hardware GPU only, no CPU
+  neural-inference fallback; `#728`, `#731`, `#735`, `#736`).
+- **v0.14 Color Science, Spatial Detail & Film Optics (SDR schema `20`)**:
+  Added Camera Calibration, Point Color (up to 8 swatches), Selective Color
+  (9 CMYK bands), Classic B&W 8-channel Mixer, Spatial GPU detail migration,
+  Texture, Luminance USM v2, Defringe (purple/green), Halation, Bloom, Negative
+  Asymmetric Grain with 135/120 format presets, and updated `rawlab_mcp` / CLI
+  sync (`#681`–`#684`, `#687`).
+- **Sony Camera QR Wi-Fi Connect & ZV-E10 Tethering**: Added QR-code Wi-Fi
+  connection on Android and iOS and streamlined ZV-E10 tethering (`#749`).
+
+### Changed
+
+- **Core Pipeline & Spec Consolidation**: Unified GPU admission (`#689`),
+  single CPU stage ordering across full/ROI renders (`#696`), core HDR display
+  statistics/mapping loops (`#694`), spec-generated field tables and MCP
+  catalog snapshots (`#692`), and Apple SwiftPM model test consolidation
+  (`#726`, `#729`, `#730`).
+- **Release & CI Infrastructure**: Restored AI models and replay tensors in CI
+  (`#737`), switched macOS ONNX Runtime download to NuGet 1.23.2 (`#742`),
+  added ExifTool download fallback (`#741`), moved the three real-model Core ML
+  tests to a mandatory Apple Silicon hardware release gate (`#747`), and updated
+  the packaged ONNX Runtime third-party notice URL to NuGet.
+- Downgrading to `0.13.x` or earlier is not supported for edits saved with SDR
+  schema `20` (writers continue emitting `<= 18` when all `0.14.0` fields are
+  at default).
+
+### Fixed
+
+- **Cross-Client Adjustment Paste Parity**: Aligned global grading wheel
+  strength conversion, as-shot white balance preservation, Android
+  nearest-representable rounding, and range-limit edge cases across all four
+  clients (`#733`, `#734`, `#739`, `#740`, `#744`, `#745`, `#748`).
+- **X3F Load Auto-Repair & iOS WB Picker**: Auto-repaired legacy normal-mode
+  X3F lens and AI-denoise flags on load on macOS, iOS, and Android (`#746`) and
+  disabled the white-balance picker on normal-mode X3F on iOS (`#727`).
+- **Rendering, Persistence & UI Polish**: Fixed 1:1 ROI preview-to-export
+  parity (`#699`), Basic v3 tone field ordering before calibration (`#703`),
+  Android HDR display SDR lockout and drag flicker (`#680`), Android comparison
+  mode button and label overlap (`#750`, `#751`), Android saveable dialog state
+  (`#690`), Windows canonical preview cache key (`#688`), macOS memory-pressure
+  preview cache reclamation (`#724`), and mobile camera keep-alive/JPEG resize
+  memory handling (`#670`, `#671`).
+
+Version `0.14.0`, build `26`. See the
+[release notes](docs/releases/v0.14/v0.14.0.md) for compatibility, known
+issues, and coverage.
+
 ## [0.13.0]
 
 ### Added

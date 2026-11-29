@@ -20,8 +20,9 @@ internal sealed partial class RenderEngine : IDisposable
     private Native.CancellationCallback? cancellationCallback;
     private readonly StatisticsAnalyzer statisticsAnalyzer;
     private sealed record Stamp(string Path,long Length,long Time,long Created=0);
-    private sealed record PreviewKey(Native.Request Request,DenoiseSettings Denoise,PhotoEffectsSettings Effects,ToneControlsSettings ToneControls,AtmosphereSettings Atmosphere,ColorGradingSettings ColorGrading,ToneCurveSettings Curve,int DisplayChromaDenoise,
-        int ExposureMode,HslSettings Hsl,LensSettings Lens,GeometrySettings Geometry,ProcessingIdentity Processing,X3fMode X3fMode,int RecipeSettingsVersion,double Strength,bool AIEnabled,double AIBlend,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,HDRSettings? HDR,int? ProRAWDecodeVersion,string? SourceFingerprint);
+    // EditState 是 SDR 渲染实际交给 sony2fuji_session_render 的规范编辑状态 JSON，新增编辑字段无需在此逐项登记；
+    // HDR 编辑走 HDRNative.Render、不消费该 JSON（为 null），由 HDR 记录参与键。
+    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint);
     private readonly string lensDatabase;
     private readonly AppPaths appPaths;
     private Stamp? lensStamp;
@@ -31,6 +32,7 @@ internal sealed partial class RenderEngine : IDisposable
     private ((NeutralReferenceKey Reference, int GpuMode, int? ProRAWDecodeVersion) Key, RenderedImage Frame)? original;
     private readonly PreviewRevisionCache<(PreviewKey Key, int Edge), PreviewFrame> previewCache =
         new(256L * 1024 * 1024, FrameBytes, maximumEntries: 16);
+    internal int CurrentGpuMode => gpuMode;
     internal Native.Session Session => session;
     internal Native.CancellationCallback? CancellationCallback { get => cancellationCallback; set => cancellationCallback = value; }
     internal bool HasOriginal => original != null;
@@ -49,7 +51,7 @@ internal sealed partial class RenderEngine : IDisposable
         this.appPaths=appPaths ?? AppPaths.Default;
         this.statisticsAnalyzer=statisticsAnalyzer ?? AnalyzeStatistics;
         this.lensDatabase = lensDatabase ?? Path.Combine(AppContext.BaseDirectory,"Lensfun");
-        this.aiModelDirectory=aiModelDirectory ?? BundledAIModel;
+        this.aiModelDirectory=aiModelDirectory ?? ResolveAIModelDirectory(this.appPaths);
         this.aiCacheDirectory=aiCacheDirectory ?? this.appPaths.DualDnCacheDirectory;
         aiBackendOverride=aiBackend;
         this.aiDeviceID=aiDeviceID;aiDiagnosticStore=aiDiagnostics ?? (appPaths != null ? new(this.appPaths.AiDiagnosticsDirectory) : AIDiagnosticStore.Default);
@@ -210,11 +212,11 @@ internal sealed partial class RenderEngine : IDisposable
                 PhotoInput.ProbeCameraRaw(path, out var cameraInfo, settings.Processing.Version) == HDRProbeState.Supported)
                 sourceFingerprint = cameraInfo!.CacheIdentity;
             var preparedRecipe = settings.IsHDREditing ? (PreparedRecipeSettings?)null : PrepareRecipe(path, settings);
-            var keySettings = preparedRecipe?.Settings ?? settings;
-            var key=new PreviewKey(
-                preparedRecipe is { } resolved ? resolved.Request(path,lut,2000,null) : settings.Request(path,lut,2000,null),
-                keySettings.Denoise,keySettings.Effects,keySettings.ToneControls,keySettings.Atmosphere,keySettings.ColorGrading,keySettings.Curve,keySettings.DisplayChromaDenoise,
-                keySettings.ExposureMode,keySettings.Hsl,keySettings.Lens,keySettings.Geometry,keySettings.Processing,keySettings.X3fMode,keySettings.MasterRecipeSettingsVersion,keySettings[Parameter.Strength],keySettings.ActiveAIDenoise,keySettings.AIDenoiseStrength,gpuMode,rawStamp,lutStamp,keySettings.HDR,keySettings.ProRAWDecodeVersion,sourceFingerprint);
+            // 与 PrepareExecution 为预览生成的编码一致：同一已解析配方设置、栅格判定和 LUT 路径。
+            var editState = preparedRecipe is { } resolved
+                ? CanonicalEditRecipe.EncodeState(resolved.Settings, PhotoInput.IsRaster(path), lutPath: lut)
+                : null;
+            var key=new PreviewKey(editState,settings.HDR,settings.ProRAWDecodeVersion,gpuMode,rawStamp,lutStamp,sourceFingerprint);
             var fingerprintChanged = lastSourceFingerprint != sourceFingerprint;
             lastSourceFingerprint = sourceFingerprint;
             // HDR previews have a 2000px ceiling, including the viewport's native-size request.
@@ -287,32 +289,70 @@ internal sealed partial class RenderEngine : IDisposable
 
     internal static BitmapSource CreateClippingMask(BitmapSource image)
     {
-        var width = image.PixelWidth;
-        var height = image.PixelHeight;
-        var stride = checked(width * 4);
-        // 显影结果是已冻结的不透明 BGRA 像素。分块读取，遮罩每像素只存一个调色板索引。
-        const int chunkRows = 32;
-        var pixels = new byte[checked(stride * Math.Min(chunkRows, height))];
-        var indices = new byte[checked(width * height)];
-        for (var row = 0; row < height; row += chunkRows)
+        // 高光/黑位分类与 HDR 路径、完整渲染共用核心 sony2fuji_analyze_image 的遮罩，不在 C# 重算。
+        var (pixels, width, height, stride) = ExtractBGRA8Preview(image);
+        var pin = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+        Native.Buffer mask = default;
+        try
         {
-            var rows = Math.Min(chunkRows, height - row);
-            image.CopyPixels(new Int32Rect(0, row, width, rows), pixels, stride, 0);
-            var start = row * width;
-            for (int i = 0, offset = 0; i < rows * width; i++, offset += 4)
+            var buffer = new Native.Buffer
             {
-                var b = pixels[offset];
-                var g = pixels[offset + 1];
-                var r = pixels[offset + 2];
-                if (r == 255 || g == 255 || b == 255) indices[start + i] = 1;
-                else if (r == 0 && g == 0 && b == 0) indices[start + i] = 2;
-            }
+                Data = pin.AddrOfPinnedObject(), Size = (nuint)pixels.Length, Width = (uint)width, Height = (uint)height,
+                Stride = (uint)stride, PixelFormat = Native.PixelFormatBgra8
+            };
+            Native.CheckWithoutSession(AnalyzeStatistics(ref buffer, true, new uint[768], out _, out _, out mask));
+            return Bitmap(mask, opaque: false);
         }
-        // 与原有统计一致：高光标红，黑位标蓝，其余透明。
-        var palette = new BitmapPalette([Color.FromArgb(0, 0, 0, 0), Color.FromArgb(160, 255, 0, 0), Color.FromArgb(160, 0, 130, 255)]);
-        var mask = BitmapSource.Create(width, height, image.DpiX, image.DpiY, PixelFormats.Indexed8, palette, indices, width);
-        mask.Freeze();
-        return mask;
+        finally
+        {
+            Native.sony2fuji_release_buffer(ref mask);
+            pin.Free();
+        }
+    }
+
+    internal static (byte[] Bgra8, int Width, int Height, int Stride) ExtractBGRA8Preview(BitmapSource image)
+    {
+        var bgra = image.Format == PixelFormats.Bgra32 || image.Format == PixelFormats.Pbgra32
+            ? image
+            : new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+        var width = bgra.PixelWidth;
+        var height = bgra.PixelHeight;
+        var stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        bgra.CopyPixels(pixels, stride, 0);
+        return (pixels, width, height, stride);
+    }
+
+    internal static unsafe BitmapSource? RenderSharpenMaskPreview(
+        byte[] bgra8, int width, int height, int stride, double radius, double masking)
+    {
+        if (width <= 0 || height <= 0 || stride < width * 4 || bgra8.Length < checked(stride * height))
+            return null;
+        Native.Buffer outMask = default;
+        try
+        {
+            fixed (byte* ptr = bgra8)
+            {
+                var src = new Native.Buffer
+                {
+                    Data = (IntPtr)ptr,
+                    Size = (nuint)bgra8.Length,
+                    Width = (uint)width,
+                    Height = (uint)height,
+                    Stride = (uint)stride,
+                    PixelFormat = 3 // SONY2FUJI_PIXEL_BGRA8
+                };
+                Native.CheckWithoutSession(Native.sony2fuji_render_sharpen_mask_preview(
+                    ref src, (float)radius, (float)masking, out outMask));
+            }
+            if (outMask.Data == IntPtr.Zero || outMask.Width == 0 || outMask.Height == 0)
+                return null;
+            return Bitmap(outMask);
+        }
+        finally
+        {
+            Native.sony2fuji_release_buffer(ref outMask);
+        }
     }
     public RenderedImage? Render(string path, Adjustments settings, string? lut, int edge, bool interactive = false, string? output = null, bool statistics = true, bool clipping = true, int? longEdge = null, bool viewportPreview = false, ExportFormat? formatOverride = null, OutputSharpening outputSharpening = OutputSharpening.Off)
     {

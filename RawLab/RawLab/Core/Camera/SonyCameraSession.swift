@@ -63,6 +63,11 @@ final class SonyCameraSession {
     }
 
     var stopped: Bool { stateLock.lock(); defer { stateLock.unlock() }; return stopping || client.isClosed }
+    /// 只读 GetDeviceInfo：空闲导入期间维持相机会话（含 SSH 隧道）不因无流量被相机断开。
+    func keepAlive() throws {
+        try checkRunning()
+        _ = try client.operation(0x1001, requiresData: true, limit: 1 << 20)
+    }
     func checkRunning() throws { if stopped { throw CameraProtocolError.cancelled } }
     func requestStop() {
         stateLock.lock(); stopping = true; let mayClose = !capturing; stateLock.unlock()
@@ -642,8 +647,31 @@ final class SonyCameraSession {
             var bytes = Data(); bytes.appendLE(value)
             _ = try client.operation(0x9207, parameters: [code], outgoing: bytes)
         }
+        let pollAutofocus = state[0xd213] != nil && state[0x500a]?.number != 1
+        func waitForShutterAutofocus() throws {
+            let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+            for attempt in 0..<15 where ProcessInfo.processInfo.systemUptime < deadline {
+                try pause(0.1)
+                let current: [UInt16: CameraProperty]
+                do {
+                    current = try properties()
+                } catch CameraProtocolError.response {
+                    // Keep polling until the deadline rather than aborting capture before S2 on
+                    // a stream-aligned transient error (e.g. prolonged 0x2019 DeviceBusy).
+                    continue
+                }
+                guard let indication = current[0xd213]?.number else {
+                    if attempt >= 4 { break }
+                    continue
+                }
+                if indication == 2 || indication == 6 { break }
+                if indication == 3 && attempt >= 4 { break }
+            }
+        }
         do {
-            half = true; try button(0xd2c1, 2); try pause(0.5)
+            half = true; try button(0xd2c1, 2)
+            if pollAutofocus { try waitForShutterAutofocus() }
+            else { try pause(0.5) }
             full = true; try button(0xd2c2, 2); try pause(0.035)
             try button(0xd2c2, 1); full = false; try pause(1)
             try button(0xd2c1, 1); half = false

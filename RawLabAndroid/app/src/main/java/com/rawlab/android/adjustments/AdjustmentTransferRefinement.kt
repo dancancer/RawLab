@@ -5,7 +5,8 @@ import kotlin.math.abs
 
 internal object AdjustmentTransferRefinement {
     fun apply(payload: AdjustmentPayload, original: EditSettings, target: EditSettings, fullRecipe: Boolean): EditSettings {
-        val sourceScale = if ((payload.source.recipe?.settingsVersion ?: 3) >= 4) payload.source.recipe!!.strength else 1.0
+        val sourceScaleFloat = if ((payload.source.recipe?.settingsVersion ?: 3) >= 4) payload.source.recipe!!.strength.toFloat().canonicalZero() else 1f
+        val sourceScale = sourceScaleFloat.toDouble()
         val selectedCurve = payload[AdjustmentField.CURVE]?.let(AdjustmentPayload::curve)
         val selectedApply = payload[AdjustmentField.CURVE_APPLY_TO_LUMINOSITY]?.boolean
         val selectedParametric = payload[AdjustmentField.CURVE_PARAMETRIC]?.let(AdjustmentPayload::parametricCurve)
@@ -44,11 +45,7 @@ internal object AdjustmentTransferRefinement {
             selected["luminance"]?.number ?: 0.0,
         )
         fun desiredWheel(selected: Map<String, AdjustmentValue>?, fallback: ColorGradingWheel): ColorGradingWheel =
-            if (selected == null) fallback else ColorGradingWheel.fromNumbers(
-                selected["hue"]!!.number!!,
-                (selected["saturation"]!!.number!! * sourceScale).coerceIn(0.0, 100.0),
-                ((selected["luminance"]?.number ?: 0.0) * sourceScale).coerceIn(-100.0, 100.0),
-            )
+            if (selected == null) fallback else wheelFromObject(selected).scaled(sourceScaleFloat)
         for (field in AdjustmentField.REFINEMENT_OBJECTS) {
             val zone = field.gradingZone ?: continue
             val selected = payload[field]?.objectValue
@@ -86,9 +83,9 @@ internal object AdjustmentTransferRefinement {
                 val inverted = try {
                     ToneCurveShape(ToneCurveMode.CUSTOM, shape.points.mapIndexed { idx, pt ->
                         when (idx) {
-                            0 -> ToneCurvePoint(pt.x / strength, pt.y / strength)
-                            last -> ToneCurvePoint(1.0 + (pt.x - 1.0) / strength, 1.0 + (pt.y - 1.0) / strength)
-                            else -> ToneCurvePoint(pt.x, pt.x + (pt.y - pt.x) / strength)
+                            0 -> ToneCurvePoint((pt.x / strength).coerceIn(0.0, 1.0), (pt.y / strength).coerceIn(0.0, 1.0))
+                            last -> ToneCurvePoint((1.0 + (pt.x - 1.0) / strength).coerceIn(0.0, 1.0), (1.0 + (pt.y - 1.0) / strength).coerceIn(0.0, 1.0))
+                            else -> ToneCurvePoint(pt.x, (pt.x + (pt.y - pt.x) / strength).coerceIn(0.0, 1.0))
                         }
                     })
                 } catch (_: IllegalArgumentException) {
@@ -99,12 +96,19 @@ internal object AdjustmentTransferRefinement {
         }
         val p = desired.parametric
         val logicalParametric = if (p.isIdentity || strength == 1.0) p else {
-            val h = p.highlights / strength
-            val l = p.lights / strength
-            val d = p.darks / strength
-            val s = p.shadows / strength
-            if (listOf(h, l, d, s).any { !it.isFinite() || it !in -100.0..100.0 }) unrepresentable(AdjustmentField.CURVE_PARAMETRIC)
-            ToneCurveParametric(h, l, d, s, p.splitShadow, p.splitMidtone, p.splitHighlight)
+            val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
+            val raw = listOf(p.highlights, p.lights, p.darks, p.shadows).map { it / strength }
+            if (raw.any { !it.isFinite() }) unrepresentable(AdjustmentField.CURVE_PARAMETRIC)
+            val clamped = raw.map { it.coerceIn(sub.bandMin, sub.bandMax) }
+            val candidate = ToneCurveParametric(clamped[0], clamped[1], clamped[2], clamped[3], p.splitShadow, p.splitMidtone, p.splitHighlight)
+            val scaled = candidate.scaled(strength)
+            if (abs(scaled.highlights - p.highlights) > 1e-12 ||
+                abs(scaled.lights - p.lights) > 1e-12 ||
+                abs(scaled.darks - p.darks) > 1e-12 ||
+                abs(scaled.shadows - p.shadows) > 1e-12) {
+                unrepresentable(AdjustmentField.CURVE_PARAMETRIC)
+            }
+            candidate
         }
         return ToneCurveSettings(scaledShape.mode, scaledShape.points, scaledShape.channels, desired.applyToLuminosity, logicalParametric)
     }
@@ -114,17 +118,22 @@ internal object AdjustmentTransferRefinement {
             if (!desired.isIdentity) unrepresentable(field)
             return desired
         }
-        val sat = (desired.saturation.toDouble() / strength.toDouble()).toFloat()
-        val lum = (desired.luminance.toDouble() / strength.toDouble()).toFloat()
-        val satCandidates = listOf(sat, Math.nextDown(sat), Math.nextUp(sat)).filter { it in 0f..100f }
-        val lumCandidates = listOf(lum, Math.nextDown(lum), Math.nextUp(lum)).filter { it in -100f..100f }
-        for (sc in satCandidates) {
-            for (lc in lumCandidates) {
-                val value = desired.copy(saturation = sc.canonicalZero(), luminance = lc.canonicalZero())
-                if (scaled(value, strength) == desired) return value
-            }
-        }
-        unrepresentable(field)
+        val sub = AdjustmentFieldSpec.SubFields.ColorGradingWheel
+        val satRange = sub.saturationMin.toFloat()..sub.saturationMax.toFloat()
+        val lumRange = sub.luminanceMin.toFloat()..sub.luminanceMax.toFloat()
+        val sat = AdjustmentTransfer.solveScaledFloat(
+            desired.saturation.canonicalZero(),
+            (desired.saturation.toDouble() / strength.toDouble()).toFloat(),
+            satRange,
+        ) { x -> scaled(desired.copy(saturation = x), strength).saturation }
+            ?: unrepresentable(field)
+        val lum = AdjustmentTransfer.solveScaledFloat(
+            desired.luminance.canonicalZero(),
+            (desired.luminance.toDouble() / strength.toDouble()).toFloat(),
+            lumRange,
+        ) { x -> scaled(desired.copy(luminance = x), strength).luminance }
+            ?: unrepresentable(field)
+        return desired.copy(saturation = sat, luminance = lum)
     }
 
     private fun scaled(value: ColorGradingWheel, strength: Float) = value.scaled(strength)

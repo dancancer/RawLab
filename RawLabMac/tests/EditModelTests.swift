@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import AppKit
 
 private struct Failure: Error { let message: String }
@@ -442,6 +443,143 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: EditorModel raster open, oriented dimensions, metadata isolation, persistence and rejection")
     }
 
+    static func memoryPressureReclaimChecks(root: URL, lut: URL) throws {
+        let fixtureRoot = root.appendingPathComponent("memory-pressure-reclaim")
+        try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
+        let width = 32, height = 24
+        var bytes = [UInt8](repeating: 0, count: width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = (y * width + x) * 3
+                bytes[offset] = UInt8((x * 255) / max(1, width - 1))
+                bytes[offset + 1] = UInt8((y * 255) / max(1, height - 1))
+                bytes[offset + 2] = UInt8(((x + y) * 255) / max(1, width + height - 2))
+            }
+        }
+        let gradient = CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 24,
+            bytesPerRow: width * 3, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent
+        )!
+        let photo = fixtureRoot.appendingPathComponent("reclaim.png")
+        try writeRasterFixture(gradient, to: photo, type: "public.png" as CFString)
+
+        let model = makeRasterModel(root: fixtureRoot, lut: lut)
+        model.open(photo)
+        try waitForRender(model, "memory-pressure initial open")
+        model.selectFilm(lut.path)
+        model.settings.exposure = 0.35
+        model.settings.contrast = 1.2
+        model.settings.rotateGeometry(clockwise: true)
+        try check(model.saveEdits(), "memory-pressure edits save to history")
+        try waitForRender(model, "memory-pressure edited exact render")
+
+        // Populate every rebuildable cache: exactPreviewCache, inspection sampler/overlay,
+        // sharpen mask, completedEditPreview, originalCache, geometryReferenceCache, engine.displayCache.
+        let sample = model.sampleInspectionAfter(atOutputPoint: CGPoint(x: 0.5, y: 0.5))
+        try check(sample != nil, "inspection sampler produces a color sample before reclaim")
+        let overlay = InspectionOverlayRenderer.shared.render(model.result!.image, mode: .sketchLuminance)
+        try check(overlay != nil, "inspection overlay renders before reclaim")
+        model.setSharpenMaskPreview(true)
+        let maskDeadline = Date().addingTimeInterval(30)
+        while (model.sharpenMaskOverlay == nil || model.sharpenMaskCacheBytes == 0) && Date() < maskDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+
+        let beforeQueue = model.queue.sync {
+            (hasOriginal: model.originalCache != nil,
+             hasGeometryRef: model.geometryReferenceCache != nil,
+             hasEngine: model.engine != nil,
+             rasterBytes: model.engine?.cachedRasterBytes ?? 0)
+        }
+        try check(model.exactPreviewCache.totalBytes > 0, "exactPreviewCache is populated before reclaim")
+        try check(model.completedEditPreview != nil, "completedEditPreview is populated before reclaim")
+        try check(InspectionSamplerCache.shared.entryCount > 0, "InspectionSamplerCache is populated before reclaim")
+        try check(InspectionOverlayRenderer.shared.entryCount > 0, "InspectionOverlayRenderer is populated before reclaim")
+        try check(model.sharpenMaskOverlay != nil && model.sharpenMaskCacheBytes > 0,
+                  "sharpen-mask cache is populated before reclaim")
+        try check(beforeQueue.hasOriginal && beforeQueue.hasGeometryRef && beforeQueue.hasEngine && beforeQueue.rasterBytes > 0,
+                  "render-queue caches (original, geometry reference, engine display buffer) are populated before reclaim")
+
+        let beforeResult = model.result!
+        let beforeNeutral = model.neutral!
+        let beforeResultPixels = pixels(beforeResult.image)
+        let beforeNeutralPixels = pixels(beforeNeutral.image)
+        let beforeHistogram = beforeResult.histogram
+        let beforeSettings = model.settings
+        let beforeFilmID = model.selectedFilmID
+        let beforeFile = model.file
+        let beforeSourceRevision = model.sourceRevision
+        let beforeCommittedEdit = model.committedEdit
+        let beforeCanUndo = model.canUndoAdjustment
+        let beforeHistoryRevision = model.adjustmentHistoryRevision
+        try check(beforeCanUndo, "saved edit establishes undoable adjustment history")
+
+        model.reclaimPreviewCaches()
+        let afterQueue = model.queue.sync {
+            (hasOriginal: model.originalCache != nil,
+             hasGeometryRef: model.geometryReferenceCache != nil,
+             hasEngine: model.engine != nil)
+        }
+        try check(model.exactPreviewCache.totalBytes == 0, "reclaim clears exactPreviewCache")
+        try check(model.completedEditPreview == nil, "reclaim clears completedEditPreview")
+        try check(InspectionSamplerCache.shared.entryCount == 0, "reclaim clears InspectionSamplerCache")
+        try check(InspectionOverlayRenderer.shared.entryCount == 0, "reclaim clears InspectionOverlayRenderer")
+        try check(model.sharpenMaskOverlay == nil && !model.sharpenMaskPreviewActive && model.sharpenMaskCacheBytes == 0,
+                  "reclaim clears sharpen-mask preview cache")
+        try check(!afterQueue.hasOriginal && !afterQueue.hasGeometryRef && !afterQueue.hasEngine,
+                  "reclaim clears render-queue caches and releases RenderEngine on the render queue")
+        try check(HDRSourceCache.shared.bytes == 0, "reclaim clears shared HDRSourceCache")
+
+        try check(model.result?.image === beforeResult.image && model.neutral?.image === beforeNeutral.image,
+                  "reclaim preserves currently displayed result and neutral frames")
+        try check(model.settings == beforeSettings && model.selectedFilmID == beforeFilmID &&
+                  model.file == beforeFile && model.sourceRevision == beforeSourceRevision &&
+                  model.committedEdit == beforeCommittedEdit &&
+                  model.canUndoAdjustment == beforeCanUndo &&
+                  model.adjustmentHistoryRevision == beforeHistoryRevision &&
+                  model.error == nil,
+                  "reclaim preserves edit settings, history and file identity")
+
+        model.schedule(forceExact: true)
+        try waitForRender(model, "post-reclaim exact re-render")
+        let rebuiltQueue = model.queue.sync {
+            (hasOriginal: model.originalCache != nil,
+             hasGeometryRef: model.geometryReferenceCache != nil,
+             hasEngine: model.engine != nil)
+        }
+        try check(rebuiltQueue.hasOriginal && rebuiltQueue.hasGeometryRef && rebuiltQueue.hasEngine &&
+                  model.exactPreviewCache.totalBytes > 0,
+                  "following exact render rebuilds preview and engine caches")
+        try check(pixels(model.result!.image) == beforeResultPixels &&
+                  pixels(model.neutral!.image) == beforeNeutralPixels &&
+                  model.result!.histogram == beforeHistogram,
+                  "following exact render matches pre-reclaim pixels and histogram")
+
+        // In-flight safety: reclaim queued while a render is actively running on the serial render queue
+        // must not crash, publish a blank/stale frame, or leave caches populated after the queue drains.
+        model.settings.exposure = 0.65
+        model.launchNextRender()
+        try check(model.workerActive, "in-flight safety check starts a real render on the render queue")
+        model.reclaimPreviewCaches()
+        try waitForRender(model, "in-flight render during memory-pressure reclaim")
+        let postInFlightQueue = model.queue.sync {
+            (hasOriginal: model.originalCache != nil,
+             hasGeometryRef: model.geometryReferenceCache != nil,
+             hasEngine: model.engine != nil)
+        }
+        let expectedInFlight = try RenderEngine().render(photo, settings: model.settings, lut: lut,
+                                                         edge: model.renderPreviewLongEdge, viewportPreview: true)!
+        try check(pixels(model.result!.image) == pixels(expectedInFlight.image),
+                  "in-flight render during reclaim publishes the exact updated pixels without blanking")
+        try check(model.exactPreviewCache.totalBytes == 0 &&
+                  !postInFlightQueue.hasOriginal && !postInFlightQueue.hasGeometryRef && !postInFlightQueue.hasEngine,
+                  "reclaim queued behind an in-flight render still clears caches once the render finishes")
+        print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
+    }
+
     static func resetTransactionChecks(root: URL, source: URL, otherSource: URL) throws {
         let model = EditorModel(lookDirectory: root.appendingPathComponent("reset-looks"),
                                 editDirectory: root.appendingPathComponent("reset-edits"),
@@ -640,6 +778,89 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: EditorModel reset preparation, stale guards, single commit, draft boundary and retry")
     }
 
+    private static func x3fOpenRepairFailureAndLedgerChecks(root: URL) throws {
+        // Point 1: read-only edits dir must not abort opening a legacy normal-X3F photo.
+        let roDir = root.appendingPathComponent("x3f-ro-edits")
+        let roX3f = root.appendingPathComponent("readonly-open.X3F")
+        try Data("x3f-ro-open".utf8).write(to: roX3f)
+        var broken = Adjustments()
+        broken.x3fMode = .normal
+        broken.exposure = 0.6
+        broken.aiDenoiseEnabled = true
+        broken.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, profileID: "sigma-45", vignetting: true)
+        try MacEditPersistence(directory: roDir).save(roX3f, state: MacPhotoEditState(settings: broken, filmID: ""))
+
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: roDir.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: roDir.path) }
+
+        let roModel = EditorModel(
+            lookDirectory: root.appendingPathComponent("looks"),
+            editDirectory: roDir,
+            batchDirectory: root.appendingPathComponent("x3f-ro-batch")
+        )
+        roModel.open(roX3f)
+        try check(roModel.file == roX3f,
+                  "EditorModel.open must still open legacy normal X3F when repair write-back fails")
+        try check(!roModel.settings.aiDenoiseEnabled && !roModel.settings.lensSettings.isEnabled &&
+                  roModel.settings.exposure == 0.6 && roModel.settings.lensCorrection?.profileID == "sigma-45",
+                  "EditorModel.open keeps repaired settings in memory when repair write-back fails")
+        try check(roModel.saveError == nil && !roModel.dirty,
+                  "EditorModel.open does not surface a save-error banner or dirty state when open-repair cannot write")
+
+        // Restoring write permissions lets a later user edit save and persist the repaired record.
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: roDir.path)
+        roModel.settings.exposure = 1.25
+        try check(roModel.saveEdits() && roModel.saveError == nil && !roModel.dirty,
+                  "Later user edit saves once store is writable")
+        let persistedRaw = try Data(contentsOf: roDir.appendingPathComponent("edits.json"))
+        let persistedText = String(decoding: persistedRaw, as: UTF8.self)
+        try check(!persistedText.contains("\"aiDenoiseEnabled\":true") &&
+                  !persistedText.contains("\"distortion\":true"),
+                  "Persisted edits.json clears stale AI and lens flags after later user edit")
+        let persistedRead = try MacEditPersistence(directory: roDir).readState(for: roX3f)
+        try check(persistedRead.state?.settings.exposure == 1.25 &&
+                  persistedRead.state?.settings.lensCorrection?.profileID == "sigma-45",
+                  "Persisted record retains the user edit and non-flag lens preferences")
+
+        // Point 5: open-repair syncs adjustmentSession ledger so editing back to previously known exposure saves.
+        let ledgerDir = root.appendingPathComponent("x3f-ledger-edits")
+        let ledgerX3f = root.appendingPathComponent("ledger-sync.X3F")
+        let otherArw = root.appendingPathComponent("ledger-other.ARW")
+        try Data("x3f-ledger".utf8).write(to: ledgerX3f)
+        try Data("arw-ledger".utf8).write(to: otherArw)
+        let ledgerModel = EditorModel(
+            lookDirectory: root.appendingPathComponent("looks"),
+            editDirectory: ledgerDir,
+            batchDirectory: root.appendingPathComponent("x3f-ledger-batch")
+        )
+        ledgerModel.open(ledgerX3f)
+        ledgerModel.settings.exposure = 0.5
+        try check(ledgerModel.saveEdits(), "initial edit to 0.5 saves and populates ledger")
+        ledgerModel.open(otherArw)
+
+        // Externally write a legacy normal-X3F record with exposure 1.0 + lens/AI on.
+        var externalBroken = broken
+        externalBroken.exposure = 1.0
+        try MacEditPersistence(directory: ledgerDir).save(ledgerX3f, state: MacPhotoEditState(settings: externalBroken, filmID: ""))
+
+        let genBefore = ledgerModel.adjustmentSession?.editGeneration(for: ledgerX3f) ?? 0
+        ledgerModel.open(ledgerX3f)
+        let genAfter = ledgerModel.adjustmentSession?.editGeneration(for: ledgerX3f) ?? 0
+        try check(genAfter > genBefore, "EditorModel.open repair advances adjustmentSession editGeneration")
+        try check(ledgerModel.settings.exposure == 1.0 && !ledgerModel.settings.aiDenoiseEnabled && !ledgerModel.settings.lensSettings.isEnabled,
+                  "EditorModel.open restores repaired external record")
+
+        // Now edit exposure back to the previously known 0.5 and save asynchronously; must actually write 0.5 to disk.
+        ledgerModel.settings.exposure = 0.5
+        _ = ledgerModel.saveEditsAsync()
+        try check(ledgerModel.saveEdits(), "saving back to previously known 0.5 after open-repair must succeed")
+        let finalDisk = try MacEditPersistence(directory: ledgerDir).readState(for: ledgerX3f)
+        try check(finalDisk.state?.settings.exposure == 0.5 && finalDisk.state?.settings.aiDenoiseEnabled == false,
+                  "editing back to previously known exposure after open-repair persists to disk instead of returning unchanged")
+        print("PASS: EditorModel open-repair write failure recovery and ledger sync")
+    }
+
     static func main() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -836,7 +1057,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(FileManager.default.isReadableFile(atPath: rasterLUT.path),
                   "raster EditorModel integration has a real PROVIA LUT")
         try rasterEditorChecks(root: root, lut: rasterLUT)
+        try memoryPressureReclaimChecks(root: root, lut: rasterLUT)
         try unusableRecordOpenRecoveryChecks(root: root)
+        try x3fOpenRepairFailureAndLedgerChecks(root: root)
         print("PASS: EditorModel persistent restore, unseen defaults, reset and failed-save protection")
         try referenceFrameCapChecks(root: root)
         if CommandLine.arguments.count > 1 {
