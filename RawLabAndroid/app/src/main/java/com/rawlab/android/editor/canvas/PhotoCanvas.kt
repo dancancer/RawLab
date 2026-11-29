@@ -236,16 +236,6 @@ internal fun PhotoCanvas(
             if (pair.hdr != null) 1280 else 2048,
             active = true,
         )
-        // Use the current pane geometry, not globally-positioned hit-test bounds: those
-        // also contain this overlay and arrive a frame after a resize/zoom/mode change.
-        val captionTop = if (sideBySide && horizontal) {
-            val labelStyle = MaterialTheme.typography.labelSmall
-            val measurer = rememberTextMeasurer()
-            val labelHeight = maxOf(measurer.measure(beforeLabel, labelStyle, maxLines = 1).size.height,
-                measurer.measure(afterLabel, labelStyle, maxLines = 1).size.height)
-            photoImageRect(primary, projectedZoom).bottom - labelHeight -
-                with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
-        } else null
         LaunchedEffect(previewEdge) { onPreviewSizeChange(previewEdge) }
         LaunchedEffect(detailRequest, pair.nativeWidth, pair.nativeHeight) { latestOnDetailRequest(detailRequest) }
         val percent = "${(projectedZoom.scale * 100).roundToInt()}%"
@@ -330,17 +320,22 @@ internal fun PhotoCanvas(
                             val labels = if (paneLabel != null) listOf(paneLabel) else listOf(beforeLabel, afterLabel)
                             val labelStyle = MaterialTheme.typography.labelSmall
                             val measurer = rememberTextMeasurer()
-                            // 短照片放不下两条完整文案时分居两行；通常仍留在底部避开信息入口。
+                            // 底部两角被撤销与对比操作条占用，标签贴画面顶部；短照片放不下两条完整文案时分居上下两行。
                             val separateRows = paneLabel == null && labels.sumOf { measurer.measure(it, labelStyle).size.width } +
                                 with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.toPx() } > image.width
                             val labelPadding = if (separateRows) 0.dp else 4.dp
+                            // 滑动对比的“调整后”在右上角，会落到对比方式按钮（距顶 8–56dp）下面时让到按钮下方。
+                            val afterTop = with(androidx.compose.ui.platform.LocalDensity.current) {
+                                if (paneLabel == null && !separateRows && image.right > area.width - 60.dp.toPx())
+                                    (60.dp.toPx() - image.top).coerceAtLeast(0f).toDp() else 0.dp
+                            }
                             for ((index, label) in labels.withIndex()) {
                                 val labelKey = "$neutralOnly-$index"
                                 DisposableEffect(labelKey) { onDispose { labelBounds.remove(labelKey) } }
                                 Text(label,
-                                Modifier.align(if (paneLabel != null || index == 0 && !separateRows) Alignment.BottomStart
-                                    else if (index == 0) Alignment.TopStart else Alignment.BottomEnd)
-                                    .padding(labelPadding).testTag(if (neutralOnly || paneLabel == null && index == 0) "comparison-label-before" else "comparison-label-after")
+                                Modifier.align(if (paneLabel != null || index == 0) Alignment.TopStart
+                                    else if (separateRows) Alignment.BottomEnd else Alignment.TopEnd)
+                                    .padding(top = if (index == 1) afterTop else 0.dp).padding(labelPadding).testTag(if (neutralOnly || paneLabel == null && index == 0) "comparison-label-before" else "comparison-label-after")
                                     .background(Color.Black.copy(alpha = .65f)).padding(labelPadding)
                                     .onGloballyPositioned { labelBounds[labelKey] = it.boundsInWindow() }, color = Color.White,
                                 style = labelStyle, maxLines = 1)
@@ -418,8 +413,7 @@ internal fun PhotoCanvas(
                 DisposableEffect(Unit) { onDispose { labelBounds.remove("bottom-overlay") } }
                 Box(Modifier.align(Alignment.BottomCenter).wrapContentWidth().layout { measurable, constraints ->
                     val overlay = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                    val inset = maxOf(bottomOverlayInset.roundToPx(),
-                        captionTop?.let { (canvasHeight - it + 8.dp.toPx()).roundToInt() } ?: 0)
+                    val inset = bottomOverlayInset.roundToPx()
                         .coerceIn(0, (constraints.maxHeight - overlay.height).coerceAtLeast(0))
                     layout(overlay.width, overlay.height + inset) { overlay.placeRelative(0, 0) }
                 }.onGloballyPositioned { labelBounds["bottom-overlay"] = it.boundsInWindow() }) { bottomOverlay() }
