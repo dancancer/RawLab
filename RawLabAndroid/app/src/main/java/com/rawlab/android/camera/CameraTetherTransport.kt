@@ -171,22 +171,6 @@ internal class CameraTetherTransport(
 
     fun hasPendingHostImage(): Boolean = (pendingHostHint() and 0x8000L) != 0L
 
-    fun drainHostImages(): List<CameraHostOriginal> {
-        checkRunning()
-        val opened = remote ?: throw IOException("Remote session unavailable")
-        val result = mutableListOf<CameraHostOriginal>()
-        repeat(4) {
-            val photo = opened.pendingLegacyCapture() ?: return result
-            val digest = opened.downloadLegacyPending(photo, object : OutputStream() {
-                override fun write(value: Int) { checkRunning() }
-                override fun write(bytes: ByteArray, offset: Int, length: Int) { checkRunning() }
-            })
-            result += CameraHostOriginal(photo.name, photo.size, digest)
-        }
-        if (opened.pendingLegacyCapture() != null) throw CameraTetherBacklogException()
-        return result
-    }
-
     fun stop() {
         stopped = true
         pendingInitialRemote?.requestStop()

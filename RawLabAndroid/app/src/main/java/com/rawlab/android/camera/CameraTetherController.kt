@@ -458,7 +458,7 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
     suspend fun join() { work?.join(); confirmWork?.join() }
 
     private suspend fun observe(current: Active, cameraId: String, model: SonyCameraModel,
-        destination: CameraImportDestination, host: List<CameraHostOriginal> = emptyList()): Boolean {
+        destination: CameraImportDestination): Boolean {
         val snapshot = current.transport.readCard(incremental = !current.initialObservation)
         var receivedNewOriginal = false
         storeLock.withLock {
@@ -490,23 +490,13 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                 return@withLock
             }
             if (current.run?.hardwareIdentity?.let { it != snapshot.hardwareIdentity } == true) throw CameraTetherSourceException()
-            val run = checkNotNull(current.run)
-            val allCardPhotos = (run.observedPhotos + snapshot.photos).distinctBy { it.key }
-            val expected = hostDigestsForCard(host, allCardPhotos)
-            val activeBatchIds = run.batches.drop(run.rebasedBatches).map { it.id }.toSet()
-            for (job in mutable.value.jobs.filter { it.id in activeBatchIds }) for (item in job.items) {
-                if (item.saved != null && expected[item.photo.key]?.let { it != item.digest } == true)
-                    throw CameraTetherSourceException()
-            }
             var receivedAfterRequest = false
             try {
                 current.run = queue.receive(checkNotNull(current.run), snapshot.photos, current.permit, { photo, output ->
                     mutable.update { it.copy(phase = CameraTetherPhase.RECEIVING, current = photo, currentBytes = 0) }
-                    val digest = snapshot.download(photo, output) { bytes ->
+                    snapshot.download(photo, output) { bytes ->
                         current.permit.check(); mutable.update { it.copy(currentBytes = bytes) }
                     }
-                    if (expected[photo.key]?.let { it != digest } == true) throw CameraTetherSourceException()
-                    digest
                 }, { run -> current.run = run; updateRun(run) }, { job ->
                     val before = mutable.value.jobs.find { it.id == job.id }?.savedCount ?: 0
                     if (job.savedCount > before) {
