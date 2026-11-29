@@ -176,6 +176,7 @@ class SonyCameraConnectionTest {
         private val requestMtuReturn: Boolean = true,
         private val pairingInitStatus: Int = BluetoothGatt.GATT_SUCCESS,
         private val serviceSummary: String = if (requiredCharacteristics) "8000cc00:[cc06,cc07,cc08],8000ee00:[ee01]" else "none",
+        private val autoCompleteDiscovery: Boolean = true,
     ) : SonyCameraConnection.GattHandle {
         var callback: SonyCameraConnection.GattClientCallback? = null
         var disconnected = false
@@ -191,7 +192,9 @@ class SonyCameraConnectionTest {
         }
         override fun discoverServices(): Boolean {
             discoverServicesCalls++
-            callback?.onServicesDiscovered(this, BluetoothGatt.GATT_SUCCESS)
+            if (autoCompleteDiscovery) {
+                callback?.onServicesDiscovered(this, BluetoothGatt.GATT_SUCCESS)
+            }
             return true
         }
         override fun hasRequiredCharacteristics(): Boolean = requiredCharacteristics
@@ -1658,5 +1661,256 @@ class SonyCameraConnectionTest {
         assertNull(platform.requestedSsid)
         assertEquals(listOf(SonyCameraConnection.Failure.WIFI), listener.failures)
         conn.close()
+    }
+
+    @Test
+    fun alreadyBondingAtDiscoveryWaitsForBondBroadcastWithoutCreateBond() {
+        val platform = FakePlatform()
+        val listener = RecordingListener()
+        val gatt = FakeGatt(address = "B0:65:3A:51:C5:E9", requiredCharacteristics = true, autoCompleteDiscovery = false)
+        var liveBondState = BluetoothDevice.BOND_NONE
+        var createBondCalls = 0
+        val (conn, _) = createConnection(platform, listener)
+
+        conn.scan()
+        platform.drain()
+        platform.onScanEntry?.invoke(
+            SonyCameraConnection.BleScanEntry(
+                id = gatt.address,
+                name = "ILCE-7CM2",
+                isSony = true,
+                isBonded = false,
+                connectGatt = { cb -> gatt.callback = cb; gatt },
+                createBond = { createBondCalls++; false },
+                bondState = { liveBondState },
+            ),
+        )
+        platform.drain()
+        conn.connect(gatt.address)
+        platform.drain()
+        assertNotNull("Bond receiver must be registered before GATT opens", platform.onBondChangedCallback)
+
+        // Camera initiates SMP security request during GATT connect / discovery.
+        gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        platform.drain()
+        liveBondState = BluetoothDevice.BOND_BONDING
+        platform.onBondChangedCallback!!.invoke(gatt.address, BluetoothDevice.BOND_BONDING)
+        gatt.callback!!.onServicesDiscovered(gatt, BluetoothGatt.GATT_SUCCESS)
+        platform.drain()
+
+        assertEquals(0, createBondCalls)
+        assertEquals(SonyCameraConnection.Stage.PAIRING, listener.stages.last())
+        assertTrue("Already BOND_BONDING at discovery must not fail pairing", listener.failures.isEmpty())
+        assertFalse(gatt.writePairingInitCalled)
+
+        liveBondState = BluetoothDevice.BOND_BONDED
+        platform.onBondChangedCallback!!.invoke(gatt.address, BluetoothDevice.BOND_BONDED)
+        platform.drain()
+
+        assertEquals(0, createBondCalls)
+        assertTrue(platform.bondReceiverClosed)
+        assertTrue(gatt.writePairingInitCalled)
+        assertTrue(gatt.writeWifiOnCalled)
+        assertEquals(SonyCameraConnection.Stage.WIFI_STARTING, listener.stages.last())
+        assertTrue(listener.failures.isEmpty())
+        conn.close()
+    }
+
+    @Test
+    fun alreadyBondedAtDiscoveryDespiteUnbondedScanEntryContinuesWithoutCreateBond() {
+        // Case A: device bonded after advertisement was cached, before connect().
+        run {
+            val platform = FakePlatform()
+            val listener = RecordingListener()
+            val gatt = FakeGatt(address = "B0:65:3A:51:C5:EA", requiredCharacteristics = true)
+            var createBondCalls = 0
+            val (conn, _) = createConnection(platform, listener)
+
+            conn.scan()
+            platform.drain()
+            platform.onScanEntry?.invoke(
+                SonyCameraConnection.BleScanEntry(
+                    id = gatt.address,
+                    name = "ILCE-7CM2",
+                    isSony = true,
+                    isBonded = false,
+                    connectGatt = { cb -> gatt.callback = cb; gatt },
+                    createBond = { createBondCalls++; false },
+                    bondState = { BluetoothDevice.BOND_BONDED },
+                ),
+            )
+            platform.drain()
+            conn.connect(gatt.address)
+            platform.drain()
+            gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+            platform.drain()
+
+            assertEquals(0, createBondCalls)
+            assertTrue(gatt.writePairingInitCalled)
+            assertTrue(gatt.writeWifiOnCalled)
+            assertEquals(SonyCameraConnection.Stage.WIFI_STARTING, listener.stages.last())
+            assertTrue(listener.failures.isEmpty())
+            conn.close()
+        }
+
+        // Case B: live bondState becomes BOND_BONDED by discovery even if no broadcast arrived.
+        run {
+            val platform = FakePlatform()
+            val listener = RecordingListener()
+            val gatt = FakeGatt(address = "B0:65:3A:51:C5:EB", requiredCharacteristics = true, autoCompleteDiscovery = false)
+            var liveBondState = BluetoothDevice.BOND_NONE
+            var createBondCalls = 0
+            val (conn, _) = createConnection(platform, listener)
+
+            conn.scan()
+            platform.drain()
+            platform.onScanEntry?.invoke(
+                SonyCameraConnection.BleScanEntry(
+                    id = gatt.address,
+                    name = "ILCE-7CM2",
+                    isSony = true,
+                    isBonded = false,
+                    connectGatt = { cb -> gatt.callback = cb; gatt },
+                    createBond = { createBondCalls++; false },
+                    bondState = { liveBondState },
+                ),
+            )
+            platform.drain()
+            conn.connect(gatt.address)
+            platform.drain()
+            gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+            platform.drain()
+            liveBondState = BluetoothDevice.BOND_BONDED
+            gatt.callback!!.onServicesDiscovered(gatt, BluetoothGatt.GATT_SUCCESS)
+            platform.drain()
+
+            assertEquals(0, createBondCalls)
+            assertTrue(platform.bondReceiverClosed)
+            assertTrue(gatt.writePairingInitCalled)
+            assertTrue(gatt.writeWifiOnCalled)
+            assertEquals(SonyCameraConnection.Stage.WIFI_STARTING, listener.stages.last())
+            assertTrue(listener.failures.isEmpty())
+            conn.close()
+        }
+    }
+
+    @Test
+    fun bondBondedDeliveredDuringDiscoveryWaitsForDiscoveryAndIsNotLost() {
+        val platform = FakePlatform()
+        val listener = RecordingListener()
+        val gatt = FakeGatt(address = "B0:65:3A:51:C5:EC", requiredCharacteristics = true, autoCompleteDiscovery = false)
+        var liveBondState = BluetoothDevice.BOND_NONE
+        var createBondCalls = 0
+        val (conn, _) = createConnection(platform, listener)
+
+        conn.scan()
+        platform.drain()
+        platform.onScanEntry?.invoke(
+            SonyCameraConnection.BleScanEntry(
+                id = gatt.address,
+                name = "ILCE-7CM2",
+                isSony = true,
+                isBonded = false,
+                connectGatt = { cb -> gatt.callback = cb; gatt },
+                createBond = { createBondCalls++; false },
+                bondState = { liveBondState },
+            ),
+        )
+        platform.drain()
+        conn.connect(gatt.address)
+        platform.drain()
+        gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+        platform.drain()
+        assertEquals(1, gatt.discoverServicesCalls)
+
+        // BOND_BONDED arrives while service discovery is still in flight.
+        liveBondState = BluetoothDevice.BOND_BONDED
+        platform.onBondChangedCallback!!.invoke(gatt.address, BluetoothDevice.BOND_BONDED)
+        platform.drain()
+
+        assertFalse("Post-bond ee01 write must not start before services are discovered", gatt.writePairingInitCalled)
+        assertTrue(platform.bondReceiverClosed)
+        assertTrue(listener.failures.isEmpty())
+
+        // Once discovery finishes, flow continues directly without createBond().
+        gatt.callback!!.onServicesDiscovered(gatt, BluetoothGatt.GATT_SUCCESS)
+        platform.drain()
+
+        assertEquals(0, createBondCalls)
+        assertTrue(gatt.writePairingInitCalled)
+        assertTrue(gatt.writeWifiOnCalled)
+        assertEquals(SonyCameraConnection.Stage.WIFI_STARTING, listener.stages.last())
+        assertTrue(listener.failures.isEmpty())
+        conn.close()
+    }
+
+    @Test
+    fun unbondedAtDiscoveryCallsCreateBondAndFailsWhenFalseAndUnregistersOnManualFallback() {
+        // Case A: unbonded -> createBond() called, returning false fails with PAIRING and unregisters receiver.
+        run {
+            val platform = FakePlatform()
+            val listener = RecordingListener()
+            val gatt = FakeGatt(address = "B0:65:3A:51:C5:ED", requiredCharacteristics = true)
+            var createBondCalls = 0
+            val (conn, _) = createConnection(platform, listener)
+
+            conn.scan()
+            platform.drain()
+            platform.onScanEntry?.invoke(
+                SonyCameraConnection.BleScanEntry(
+                    id = gatt.address,
+                    name = "ILCE-7CM2",
+                    isSony = true,
+                    isBonded = false,
+                    connectGatt = { cb -> gatt.callback = cb; gatt },
+                    createBond = { createBondCalls++; false },
+                    bondState = { BluetoothDevice.BOND_NONE },
+                ),
+            )
+            platform.drain()
+            conn.connect(gatt.address)
+            platform.drain()
+            gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+            platform.drain()
+
+            assertEquals(1, createBondCalls)
+            assertEquals(listOf(SonyCameraConnection.Failure.PAIRING), listener.failures)
+            assertTrue(platform.bondReceiverClosed)
+        }
+
+        // Case B: camera without cc08 falls back to MANUAL_WIFI without bonding and unregisters receiver.
+        run {
+            val platform = FakePlatform()
+            val listener = RecordingListener()
+            val gatt = FakeGatt(address = "34:90:EA:E6:D5:3B", requiredCharacteristics = false, wifiOnCharacteristic = false)
+            var createBondCalls = 0
+            val (conn, _) = createConnection(platform, listener)
+
+            conn.scan()
+            platform.drain()
+            platform.onScanEntry?.invoke(
+                SonyCameraConnection.BleScanEntry(
+                    id = gatt.address,
+                    name = "ZV-E10",
+                    isSony = true,
+                    isBonded = false,
+                    connectGatt = { cb -> gatt.callback = cb; gatt },
+                    createBond = { createBondCalls++; true },
+                    bondState = { BluetoothDevice.BOND_NONE },
+                ),
+            )
+            platform.drain()
+            conn.connect(gatt.address)
+            platform.drain()
+            gatt.callback!!.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+            platform.drain()
+
+            assertEquals(0, createBondCalls)
+            assertEquals(SonyCameraConnection.Stage.MANUAL_WIFI, listener.stages.last())
+            assertEquals(1, listener.manualWifiFallbackCount)
+            assertTrue(platform.bondReceiverClosed)
+            assertTrue(listener.failures.isEmpty())
+            conn.close()
+        }
     }
 }

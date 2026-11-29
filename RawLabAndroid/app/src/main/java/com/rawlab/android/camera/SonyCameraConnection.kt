@@ -92,6 +92,7 @@ internal class SonyCameraConnection internal constructor(
         val isBonded: Boolean,
         val connectGatt: (GattClientCallback) -> GattHandle?,
         val createBond: () -> Boolean,
+        val bondState: () -> Int = { if (isBonded) BluetoothDevice.BOND_BONDED else BluetoothDevice.BOND_NONE },
     )
 
     internal enum class WifiSecurity {
@@ -420,6 +421,7 @@ internal class SonyCameraConnection internal constructor(
                     startBonding()
                     return@post
                 }
+                unregisterBondReceiver()
                 proceedAfterBondedAndDiscovered(source)
             }
         }
@@ -650,12 +652,13 @@ internal class SonyCameraConnection internal constructor(
             ?: return fail(Failure.NOT_FOUND, "selected BLE candidate missing")
         selectedDevice = selected
         selectedId = selected.id
-        deviceBonded = try {
-            selected.isBonded
+        val liveBondState = try {
+            selected.bondState()
         } catch (_: SecurityException) {
-            fail(Failure.PERMISSION, "isBonded SecurityException")
+            fail(Failure.PERMISSION, "bondState SecurityException")
             return
         }
+        deviceBonded = liveBondState == BluetoothDevice.BOND_BONDED
         scanning = false
         stopBleScan()
         CameraDiagnostics.breadcrumb(
@@ -671,6 +674,9 @@ internal class SonyCameraConnection internal constructor(
         // instead of failing at createBond().
         setStage(Stage.BLUETOOTH)
         if (!active) return
+        // Register the bond receiver before opening GATT so SMP pairing initiated
+        // during connect / MTU / discovery is not missed.
+        if (!deviceBonded && !registerBondReceiver()) return
         startBleTimeout()
         openGatt()
     }
@@ -735,16 +741,45 @@ internal class SonyCameraConnection internal constructor(
 
     private fun startBonding() {
         val selected = selectedDevice ?: return fail(Failure.PAIRING, "missing selected device for bonding")
+        val liveBondState = try {
+            selected.bondState()
+        } catch (_: SecurityException) {
+            fail(Failure.PERMISSION, "bondState SecurityException")
+            return
+        }
+        if (liveBondState == BluetoothDevice.BOND_BONDED) {
+            deviceBonded = true
+            usingPreBondGatt = true
+            unregisterBondReceiver()
+            val currentGatt = gatt
+            if (currentGatt != null && gattConnected && gattServicesDiscovered) {
+                proceedAfterBondedAndDiscovered(currentGatt)
+            } else {
+                closeGatt()
+                gattConnectAttempts = 0
+                openGatt()
+            }
+            return
+        }
         setStage(Stage.PAIRING)
         if (!active) return
         startBleTimeout()
+        if (!registerBondReceiver() || !active) return
+        if (liveBondState == BluetoothDevice.BOND_BONDING) {
+            CameraDiagnostics.breadcrumb(
+                stage = "bleBondStart",
+                message = "Waiting for in-progress Bluetooth bond after verifying Sony BLE services",
+                context = mapOf("mtu" to negotiatedMtu.toString(), "bondState" to "BOND_BONDING"),
+            )
+            return
+        }
         CameraDiagnostics.breadcrumb(
             stage = "bleBondStart",
             message = "Initiating Bluetooth bond after verifying Sony BLE services",
             context = mapOf("mtu" to negotiatedMtu.toString()),
         )
         try {
-            if (registerBondReceiver() && active && !selected.createBond()) {
+            if (!selected.createBond()) {
                 fail(Failure.PAIRING, "createBond returned false")
             }
         } catch (_: SecurityException) {
@@ -1221,6 +1256,12 @@ internal class SonyCameraConnection internal constructor(
                                 "reuseGatt" to reuseGatt.toString(),
                             ),
                         )
+                        if (stage != Stage.PAIRING) {
+                            // Bond completed before service discovery finished; keep waiting for
+                            // onServicesDiscovered() instead of starting post-bond steps early.
+                            usingPreBondGatt = true
+                            return@registerBondReceiver
+                        }
                         setStage(Stage.BLUETOOTH)
                         if (!active) return@registerBondReceiver
                         if (reuseGatt) {
@@ -1362,6 +1403,7 @@ internal class SonyCameraConnection internal constructor(
                     isBonded = bonded,
                     connectGatt = { cb -> connectAndroidGatt(device, cb) },
                     createBond = { device.createBond() },
+                    bondState = { device.bondState },
                 )
             }
             debugLog("Connected GATT devices checked total=${connected.size} matchedSony=${matched.size}")
@@ -1384,6 +1426,7 @@ internal class SonyCameraConnection internal constructor(
                 isBonded = device.bondState == BluetoothDevice.BOND_BONDED,
                 connectGatt = { cb -> connectAndroidGatt(device, cb) },
                 createBond = { device.createBond() },
+                bondState = { device.bondState },
             )
         }
 
