@@ -715,6 +715,7 @@ final class CameraWorkspaceBackend {
                     run.listingLimitExceeded = false
                     run.emit(.listingLimitCleared)
                 }
+                var receivedCount = 0
                 if run.needsTetherResume {
                     try finishTetherResume(run: run, store: store, session: sessionNow, assets: assets)
                     run.needsTetherResume = false
@@ -724,7 +725,7 @@ final class CameraWorkspaceBackend {
                     run.needsTetherBaseline = false
                     run.knownAssets = assets
                 } else {
-                    try receivePendingTether(run, assets: assets)
+                    receivedCount += try receivePendingTether(run, assets: assets)
                     run.knownAssets = assets
                     let baseline = store.snapshot.tether?.baseline ?? []
                     let newAssets = assets.filter { !baseline.contains($0.snapshot.key) }
@@ -738,10 +739,14 @@ final class CameraWorkspaceBackend {
                         }
                         let job = try store.registerTetherAssets(batch, listingOwner: sessionNow.id)
                         publishManifest(run)
-                        try receive(job, assets: assets, run: run)
+                        receivedCount += try receive(job, assets: assets, run: run)
                     }
                     try store.finishConfirmedShutter(owner: run.id)
                 }
+                // Forget the remembered hint only after receiving a new original so a
+                // back-to-back legacy shot with the same D215 value is not suppressed,
+                // while a sticky non-zero hint with nothing new does not loop.
+                if receivedCount > 0 { run.lastHostHint = 0 }
                 run.receiving = false
                 publishManifest(run)
                 if wasLegacy { try startRemoteDisplay(run, session: remoteSession(run)) }
@@ -769,18 +774,21 @@ final class CameraWorkspaceBackend {
            Date().timeIntervalSince(requested) > shutterTimeout { throw CameraProtocolError.captureUnknown }
     }
 
-    private func receivePendingTether(_ run: IOSCameraRun, assets: [CameraRemoteAsset]) throws {
+    private func receivePendingTether(_ run: IOSCameraRun, assets: [CameraRemoteAsset]) throws -> Int {
         let snapshot = try store().snapshot
         let ids = Set(snapshot.tether?.jobIDs ?? [])
+        var savedCount = 0
         for job in snapshot.jobs where ids.contains(job.id) && !job.complete {
-            try receive(job, assets: assets, run: run)
+            savedCount += try receive(job, assets: assets, run: run)
         }
+        return savedCount
     }
-    private func receive(_ job: CameraTransferJob, assets: [CameraRemoteAsset], run: IOSCameraRun) throws {
+    @discardableResult
+    private func receive(_ job: CameraTransferJob, assets: [CameraRemoteAsset], run: IOSCameraRun) throws -> Int {
         let session = try run.currentSession()
         let pending = try job.pendingAssets(device: session.device, connectionKey: run.endpoint.connectionKey,
             assets: assets, allowAlternateConnection: run.mode == .importing)
-        try receive(jobID: job.id, pending: pending, run: run)
+        return try receive(jobID: job.id, pending: pending, run: run)
     }
     private func isItemFailure(_ error: Error, session: SonyCameraSession, run: IOSCameraRun) -> Bool {
         guard run.mode == .importing, owns(run), !session.stopped else { return false }
@@ -833,9 +841,11 @@ final class CameraWorkspaceBackend {
         case saved(CameraStoredOriginal)
         case itemFailed(Error)
     }
-    private func receive(jobID: UUID, pending: [CameraTransferJob.BoundItem], run: IOSCameraRun) throws {
+    @discardableResult
+    private func receive(jobID: UUID, pending: [CameraTransferJob.BoundItem], run: IOSCameraRun) throws -> Int {
         let store = try store(), session = try run.currentSession()
         run.emit(.phase(.receiving))
+        var savedCount = 0
         var firstItemError: Error?
         var photoLibraryAuthorized = true
         var photoLibraryPermissionDenied = false
@@ -913,6 +923,7 @@ final class CameraWorkspaceBackend {
                     }
                 }
                 publishManifest(run); run.emit(.saved(original))
+                savedCount += 1
             case .itemFailed(let itemError):
                 publishManifest(run)
                 if firstItemError == nil { firstItemError = itemError }
@@ -927,6 +938,7 @@ final class CameraWorkspaceBackend {
         } else if photoLibrarySaveFailed {
             run.emit(.failure(CameraProtocolError.photoLibrarySaveFailed))
         }
+        return savedCount
     }
     private func reuseByMobileSampling(jobID: UUID, item: CameraTransferItem, asset: CameraRemoteAsset,
                                        store: CameraOriginalStore, session: SonyCameraSession,
@@ -1068,6 +1080,7 @@ final class CameraWorkspaceBackend {
             do {
                 try session.capture(cardConfirmed: run.cardConfirmed) { try store.markShutterRequested(owner: run.id) }
                 try store.acknowledgeShutter(owner: run.id)
+                run.lastHostHint = 0
                 self.publishManifest(run); run.nextCardCheck = Date().addingTimeInterval(session.family == .legacy ? 6 : 1.5)
                 run.emit(.phase(.waiting))
             } catch CameraProtocolError.captureNotSent(let reason) {

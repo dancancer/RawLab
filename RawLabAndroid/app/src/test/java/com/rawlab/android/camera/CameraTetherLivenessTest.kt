@@ -1640,4 +1640,53 @@ class CameraTetherLivenessTest {
             }
         }
     }
+
+    @Test
+    fun legacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew() = withWorkspace { _, store, journal, lock ->
+        val shot1 = FakeCardEntry(201, 1, "DSC00201.ARW", 1_730_000_001_000L, rawPayload(61))
+        val shot2 = FakeCardEntry(202, 1, "DSC00202.ARW", 1_730_000_002_000L, rawPayload(62))
+        FakeTetherCameraServer(legacy = true).use { camera ->
+            camera.extraProps += FakeTetherCameraServer.ExtraProp(0xd215, 4, false, 1, 0L)
+            val clock = VirtualLoopClock(camera, initialMillis = 10_000L)
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val controller = CameraTetherController(controllerScope, store, journal, lock, {}, clock::now, clock::pause)
+            try {
+                controller.start(
+                    camera.socketFactory(), InetAddress.getLoopbackAddress(), UUID.randomUUID(),
+                    SonyCameraModel.ZVE10, "qr-wifi:DIRECT-6hE1:ZV-E10", CameraImportDestination(), false, true,
+                )
+                clock.awaitParked(controller)
+                assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
+                camera.resetCounters()
+
+                // Shot 1 via camera-body shutter reports 0xD215 = 0x8001.
+                camera.addEntry(shot1)
+                camera.setExtraProp(0xd215, 0x8001L, enabled = 1)
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(listOf("DSC00201.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(1, camera.handles1007Calls.get())
+
+                // Shot 2 arrives while 0xD215 still reports the exact same 0x8001 without returning to 0 first.
+                camera.addEntry(shot2)
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(listOf("DSC00202.ARW", "DSC00201.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(2, camera.handles1007Calls.get())
+
+                // If 0xD215 remains non-zero with no new original on card, one reconciliation runs and then
+                // subsequent polls must not re-reconcile in a loop before the 120s idle check.
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(3, camera.handles1007Calls.get())
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 250L))
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 10_000L))
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 30_000L))
+                assertEquals(
+                    "Sticky non-zero 0xD215 after an empty reconciliation must not trigger a second reconciliation",
+                    3,
+                    camera.handles1007Calls.get(),
+                )
+            } finally {
+                controller.stop(); controller.join(); clock.close(); controllerScope.cancel()
+            }
+        }
+    }
 }

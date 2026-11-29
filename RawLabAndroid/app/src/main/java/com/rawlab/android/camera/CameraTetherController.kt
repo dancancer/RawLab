@@ -274,13 +274,18 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                                 stopLive(current)
                                 mutable.update { it.copy(phase = CameraTetherPhase.RECEIVING) }
                             }
+                            var receivedNewOriginal = false
                             try {
-                                observe(current, cameraId, model, destination)
+                                receivedNewOriginal = observe(current, cameraId, model, destination)
                                 busy = 0
                             } catch (error: SonyTetherSession.RemoteResponseException) {
                                 if (current.transport.usesLegacyContents || error.kind != CameraMediaSession.FailureKind.TRANSIENT_READ || ++busy > 10) throw error
                             }
                             current.permit.check()
+                            // Forget the remembered hint only after receiving a new original so a
+                            // back-to-back legacy shot with the same D215 value is not suppressed,
+                            // while a sticky non-zero hint with nothing new does not loop.
+                            if (receivedNewOriginal) lastHostHint = 0L
                             if (current.transport.usesLegacyContents) openLive(current, current.transport.activateRemote(), this)
                             lastCheck = clock()
                             ready(current)
@@ -453,8 +458,9 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
     suspend fun join() { work?.join(); confirmWork?.join() }
 
     private suspend fun observe(current: Active, cameraId: String, model: SonyCameraModel,
-        destination: CameraImportDestination, host: List<CameraHostOriginal> = emptyList()) {
+        destination: CameraImportDestination, host: List<CameraHostOriginal> = emptyList()): Boolean {
         val snapshot = current.transport.readCard(incremental = !current.initialObservation)
+        var receivedNewOriginal = false
         storeLock.withLock {
             current.permit.check()
             // 恢复先核实原件；活动接收不反复散列历史媒体，打开编辑前会再次核实目标文件。
@@ -503,8 +509,11 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                     digest
                 }, { run -> current.run = run; updateRun(run) }, { job ->
                     val before = mutable.value.jobs.find { it.id == job.id }?.savedCount ?: 0
-                    if (job.savedCount > before && canFinishShutterWait(current.requestAcknowledged, current.requestBatchIds, job))
-                        receivedAfterRequest = true
+                    if (job.savedCount > before) {
+                        receivedNewOriginal = true
+                        if (canFinishShutterWait(current.requestAcknowledged, current.requestBatchIds, job))
+                            receivedAfterRequest = true
+                    }
                     updateJob(job)
                 }, mode = snapshot.observationMode)
                 snapshot.commit()
@@ -524,6 +533,7 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
             mutable.update { it.copy(current = null, currentBytes = 0) }
             publishLimitNotice(checkNotNull(current.run).truncatedListing)
         }
+        return receivedNewOriginal
     }
 
     /** 列表超限是运行期属性：持续提示直到新会话开始，避免被下一次增量轮询清掉。 */
