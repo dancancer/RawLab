@@ -24,6 +24,8 @@ internal data class CameraWifiQrCredentials(
 internal object CameraWifiQrCode {
     private const val MAX_PAYLOAD_LENGTH = 1024
     private val ALLOWED_WIFI_SECURITY = setOf("", "WPA", "WPA2", "WPA3", "SAE", "WPA/WPA2", "WPA2/WPA3")
+    private val KNOWN_W01_KEYS = setOf("S", "P", "C", "M")
+    private val KNOWN_WIFI_KEYS = setOf("T", "S", "P", "H")
 
     fun parse(raw: String): CameraWifiQrCredentials? {
         val trimmed = raw.trim()
@@ -50,19 +52,26 @@ internal object CameraWifiQrCode {
             "WIFI" -> trimmed.substring(5)
             else -> ""
         }
-        val keys = if (body.isEmpty()) {
-            ""
+        val parsedKeys = if (body.isEmpty()) {
+            emptySet()
         } else {
-            splitEscapedFields(body, unescapeColons = scheme == "WIFI")
-                .keys
-                .sorted()
-                .joinToString(",")
+            splitEscapedFields(body, unescapeColons = scheme == "WIFI").keys
         }
+        val knownTagSet = when (scheme) {
+            "W01" -> KNOWN_W01_KEYS
+            "WIFI" -> KNOWN_WIFI_KEYS
+            else -> emptySet()
+        }
+        // Only emit whitelisted tag names; malformed/unescaped payloads can turn password
+        // fragments into field keys, so summarize unrecognized tags as a count only.
+        val keys = parsedKeys.filter { it in knownTagSet }.sorted().joinToString(",")
+        val otherKeys = parsedKeys.count { it !in knownTagSet }
         val parsed = parse(trimmed)
         return buildString {
             append("scheme=").append(scheme)
             append(",len=").append(trimmed.length)
             if (keys.isNotEmpty()) append(",keys=").append(keys)
+            if (otherKeys > 0) append(",otherKeys=").append(otherKeys)
             append(",valid=").append(parsed != null)
             if (parsed != null) {
                 append(",ssidLen=").append(parsed.ssid.toByteArray(StandardCharsets.UTF_8).size)

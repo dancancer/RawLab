@@ -77,10 +77,30 @@ class CameraWifiQrCodeTest {
         val raw = "W01:S:6hE1;P:SuperSecretPass99;C:ZV-E10;M:3690EAE65539;"
         val summary = CameraWifiQrCode.safeSummary(raw)
         assertTrue(summary.contains("scheme=W01"))
+        assertTrue(summary.contains("keys=C,M,P,S"))
+        assertFalse(summary.contains("otherKeys="))
         assertTrue(summary.contains("valid=true"))
         assertTrue(summary.contains("knownModel=ZVE10"))
         assertFalse(summary.contains("6hE1"))
         assertFalse(summary.contains("SuperSecretPass99"))
         assertFalse(summary.contains("3690EAE65539"))
+    }
+
+    @Test
+    fun safeSummaryRedactsUnknownFieldKeysAndReportsCountOnly() {
+        val malformed = "WIFI:T:WPA;S:MyHome;P:ab;SecretPass:12;;"
+        val summary = CameraWifiQrCode.safeSummary(malformed)
+        assertTrue(summary.contains("scheme=WIFI"))
+        assertTrue(summary.contains("keys=P,S,T"))
+        assertTrue(summary.contains("otherKeys=1"))
+        assertTrue(summary.contains("valid=false"))
+        assertFalse(summary.contains("SecretPass", ignoreCase = true))
+        assertFalse(summary.contains("MyHome"))
+
+        val onlyUnknown = "WIFI:PrivateTagA:1;PrivateTagB:2;;"
+        val unknownSummary = CameraWifiQrCode.safeSummary(onlyUnknown)
+        assertFalse(unknownSummary.contains(",keys="))
+        assertTrue(unknownSummary.contains("otherKeys=2"))
+        assertFalse(unknownSummary.contains("PrivateTag", ignoreCase = true))
     }
 }
