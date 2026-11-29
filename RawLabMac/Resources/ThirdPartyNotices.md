@@ -14,7 +14,7 @@ and code signatures. LibRaw also includes the source patches described below.
 | Restormer real denoising | Upstream pretrained checkpoint (external on-demand download; not distributed in release packages) | https://github.com/swz30/Restormer | Restormer-LICENSE.txt shipped inside the downloaded model package (Academic Public License, noncommercial); bundled under DualDn/ only in opt-in non-release builds |
 | JSON for Modern C++ | Vendored header | https://github.com/nlohmann/json | nlohmann-JSON-MIT.txt |
 | DualDn Big | 7ec5f6a21c04321beb0d3297d6e9ac5f50635555 (external on-demand download; not distributed in release packages) | https://github.com/OpenImagingLab/DualDn | DualDn-LICENSE.txt shipped inside the downloaded model package (CC BY-NC 4.0, OpenImagingLab 2024); bundled under DualDn/ only in opt-in non-release builds |
-| ONNX Runtime | 1.23.2 | https://github.com/microsoft/onnxruntime/tree/v1.23.2 | DualDn/ONNX-Runtime-LICENSE, DualDn/ONNX-Runtime-ThirdPartyNotices.txt |
+| ONNX Runtime | 1.23.2 | https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.23.2 | DualDn/ONNX-Runtime-LICENSE, DualDn/ONNX-Runtime-ThirdPartyNotices.txt |
 | LibRaw | 0.22.2 | https://github.com/LibRaw/LibRaw/tree/0.22.2 | LibRaw-LICENSE.CDDL, LibRaw-LICENSE.LGPL, LibRaw-COPYRIGHT |
 | Nikon HE decoder | Local C++ adaptation of dnglab 0f044c2c and LibRaw PR 826 | https://github.com/dnglab/dnglab/pull/835 | nikon-he/README.md, nikon-he/LICENSE.LGPL-2.1 |
 | LLVM OpenMP runtime | 21.1.8 | https://github.com/llvm/llvm-project/tree/llvmorg-21.1.8/openmp | libomp-LICENSE.TXT |
