@@ -36,8 +36,8 @@ class EditorUiSmokeTest {
     private val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val rule = RuleChain.outerRule(LanguageTestRule("zh-Hans")).around(ForegroundTestRule()).around(compose)
 
-    private fun rasterFixture(name: String): File = File(compose.activity.cacheDir, "$name-${UUID.randomUUID()}.png").also { file ->
-        Bitmap.createBitmap(96, 64, Bitmap.Config.ARGB_8888).let { bitmap ->
+    private fun rasterFixture(name: String, width: Int = 96, height: Int = 64): File = File(compose.activity.cacheDir, "$name-${UUID.randomUUID()}.png").also { file ->
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).let { bitmap ->
             bitmap.eraseColor(0xFF336699.toInt())
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
@@ -199,6 +199,41 @@ class EditorUiSmokeTest {
             val exportRobot = ExportRobot(compose)
             exportRobot.openExportSheet(compose.activity.getString(R.string.export))
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        } finally {
+            EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
+            source.delete()
+        }
+    }
+
+    @Test fun comparisonLabelsStayClearOfCanvasControls() {
+        // 竖幅照片会铺到画布底边，标签贴底时正好落在撤销与对比操作条下面。
+        val source = rasterFixture("comparison-labels", width = 64, height = 96)
+        val model = compose.activity.model
+        try {
+            compose.runOnUiThread { model.setGpuEnabled(false); model.importPhoto(Uri.fromFile(source)) }
+            compose.waitUntilEditorReady(model)
+            fun bounds(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().let {
+                androidx.compose.ui.geometry.Rect(it.positionOnScreen, androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat()))
+            }
+            val compareToggle = compose.onNodeWithContentDescription(compose.activity.getString(R.string.editor_compare_enable))
+            fun assertLabelsClear(mode: String) {
+                val controls = mapOf("undo" to bounds(compose.onNodeWithTag("workspace-undo")), "redo" to bounds(compose.onNodeWithTag("workspace-redo")),
+                    "compare toggle" to bounds(compareToggle),
+                    "mode button" to bounds(compose.onNodeWithTag("comparison-mode")))
+                for (label in listOf("comparison-label-before", "comparison-label-after")) {
+                    val rect = bounds(compose.onNodeWithTag(label).assertIsDisplayed())
+                    for ((name, control) in controls) assertFalse("$mode: $label is covered by $name", rect.overlaps(control))
+                }
+            }
+
+            compareToggle.performClick()
+            compose.onNodeWithTag("comparison-before").assertIsDisplayed()
+            assertLabelsClear("side by side")
+
+            compose.onNodeWithTag("comparison-mode").performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.editor_compare_wipe)).performClick()
+            compose.onNodeWithTag("comparison-wipe").assertIsDisplayed()
+            assertLabelsClear("wipe")
         } finally {
             EditStore(File(compose.activity.filesDir, "edits")).reset(PhotoIdentity(Uri.fromFile(source).toString()))
             source.delete()
