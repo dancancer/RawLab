@@ -71,6 +71,7 @@ final class FakeSonyCameraChannel: CameraByteChannel {
     private(set) var legacyFullReads: [String: Int] = [:]
     private(set) var bytesReadByName: [String: Int] = [:]
     private(set) var objectInfoCalls = 0
+    private(set) var handles1007Calls = 0
     private(set) var deviceInfoCalls = 0
     private(set) var shutterCommands = 0
     private(set) var recorded9207: [(UInt32, UInt32)] = []
@@ -80,6 +81,7 @@ final class FakeSonyCameraChannel: CameraByteChannel {
     var next9207Status: UInt16?
     var on9207: ((UInt32, UInt32) -> Void)?
     var onShutter: (() -> Void)?
+    var onHandles1007: (() -> Void)?
     var onMobileDownloadChunk: ((String, Int) -> Void)?
     private var pendingOutgoing: [UInt32: (op: UInt16, param: UInt32)] = [:]
     private var dropNextRead = false
@@ -364,6 +366,8 @@ final class FakeSonyCameraChannel: CameraByteChannel {
             var storages = Data(); storages.appendLE(UInt32(1)); storages.appendLE(UInt32(0x10001))
             appendResponse(tid, data: storages)
         case 0x1007:
+            handles1007Calls += 1
+            onHandles1007?()
             let total = legacyHandleCountOverride ?? entries.count
             var handles = Data(); handles.appendLE(UInt32(total))
             if let overrideCount = legacyHandleCountOverride {
@@ -581,6 +585,8 @@ struct CameraSkipAndLimitTests {
             ("testManualBrowseOrderNewestFirst", testManualBrowseOrderNewestFirst),
             ("testCameraImportSavesToPhotoLibraryWithoutDuplicatingOrLosingOnDenial", testCameraImportSavesToPhotoLibraryWithoutDuplicatingOrLosingOnDenial),
             ("testTetheringAutomaticallySavesNewShotsToPhotoLibrary", testTetheringAutomaticallySavesNewShotsToPhotoLibrary),
+            ("testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew", testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew),
+            ("testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter", testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter),
             ("testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary", testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary),
             ("testSSHAccessAuthFlowAndLiveViewOverTunnel", testSSHAccessAuthFlowAndLiveViewOverTunnel)
         ]
@@ -3062,6 +3068,176 @@ struct CameraSkipAndLimitTests {
 
         await withCheckedContinuation { continuation in
             controller.stop { continuation.resume() }
+        }
+        await drainBackend(backend)
+    }
+
+    @MainActor static func testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-hint-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CameraOriginalStore(directory: root)
+        let stateLock = NSLock()
+        var sharedEntries: [FakeSonyCameraEntry] = []
+        var sharedHostHint: Int64 = 0
+        var activeChannel: FakeSonyCameraChannel?
+        var cardListCount = 0
+        var onCaptureHook: (() -> Void)?
+
+        func setHostHint(_ value: Int64) {
+            stateLock.lock()
+            sharedHostHint = value
+            let channel = activeChannel
+            stateLock.unlock()
+            channel?.setExtraProperty(0xd215, value: value, enabled: 1)
+        }
+
+        func appendEntry(_ entry: FakeSonyCameraEntry) {
+            stateLock.lock()
+            sharedEntries.append(entry)
+            let channel = activeChannel
+            stateLock.unlock()
+            channel?.updateEntries { $0.append(entry) }
+        }
+
+        func currentCardListCount() -> Int {
+            stateLock.lock(); defer { stateLock.unlock() }
+            return cardListCount
+        }
+
+        let backend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+            stateLock.lock()
+            let entriesSnapshot = sharedEntries
+            let hintSnapshot = sharedHostHint
+            stateLock.unlock()
+            let ch = FakeSonyCameraChannel(mode: .legacy, supportsTethering: true, entries: entriesSnapshot)
+            ch.tetherExtraProps = [(0xd215, 4, false, 1, hintSnapshot)]
+            ch.onHandles1007 = {
+                stateLock.lock(); cardListCount += 1; stateLock.unlock()
+            }
+            ch.onShutter = {
+                stateLock.lock(); let hook = onCaptureHook; stateLock.unlock()
+                hook?()
+            }
+            stateLock.lock(); activeChannel = ch; stateLock.unlock()
+            return try SonyCameraSession(client: CameraPTPClient(command: ch, event: nil), purpose: purpose)
+        }
+        let controller = IOSCameraController(backend: backend)
+        let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:LEGACY-HINT", label: "ZV-E10")
+        controller.connect(endpoint: endpoint, mode: .tethering, cardConfirmed: true, resume: false)
+        try await waitUntil(timeout: 20) { controller.phase == .ready }
+        let baselineLists = currentCardListCount()
+
+        // Shot 1 via camera-body shutter reports 0xD215 = 0x8001.
+        appendEntry(FakeSonyCameraEntry(content: 201, name: "DSC00201.ARW", createdMillis: 1_730_000_001_000, bytes: validRAWBytes(61)))
+        setHostHint(0x8001)
+        try await waitUntil(timeout: 20) { controller.phase == .ready && controller.recentTetherOriginals.count == 1 }
+        try check(controller.recentTetherOriginals.first?.name == "DSC00201.ARW",
+                  "Legacy host hint receives shot 1 without waiting for 120s idle check")
+
+        // Shot 2 arrives while 0xD215 stays 0x8001 (never observed as 0 between shots).
+        appendEntry(FakeSonyCameraEntry(content: 202, name: "DSC00202.ARW", createdMillis: 1_730_000_002_000, bytes: validRAWBytes(62)))
+        try await waitUntil(timeout: 20) { controller.phase == .ready && controller.recentTetherOriginals.count == 2 }
+        try check(Set(controller.recentTetherOriginals.map(\.name)) == ["DSC00201.ARW", "DSC00202.ARW"],
+                  "Legacy same host-hint value receives shot 2 without waiting for 120s idle check")
+
+        // Sticky 0xD215 with no new original triggers one empty reconciliation and then stays quiet.
+        let listsBeforeSticky = currentCardListCount()
+        try await waitUntil(timeout: 20) { currentCardListCount() == listsBeforeSticky + 1 && controller.phase == .ready }
+        try await Task.sleep(nanoseconds: 3_500_000_000)
+        try check(currentCardListCount() == listsBeforeSticky + 1 && currentCardListCount() == baselineLists + 3,
+                  "Sticky non-zero 0xD215 after an empty reconciliation does not trigger a second reconciliation")
+
+        // App shutter forgets the remembered sticky hint so the next poll reconciles before the 6s fallback.
+        let listsBeforeCapture = currentCardListCount()
+        var shutterFiredAt: Date?
+        stateLock.withLock {
+            onCaptureHook = {
+                stateLock.withLock { shutterFiredAt = Date() }
+                appendEntry(FakeSonyCameraEntry(content: 203, name: "DSC00203.ARW", createdMillis: 1_730_000_003_000, bytes: validRAWBytes(63)))
+            }
+        }
+        controller.capture()
+        try await waitUntil(timeout: 20) { currentCardListCount() == listsBeforeCapture + 1 }
+        let capturedAt = stateLock.withLock { shutterFiredAt }
+        let reconcileTriggeredDelay = Date().timeIntervalSince(capturedAt ?? .distantPast)
+        try await waitUntil(timeout: 20) { controller.phase == .ready && controller.recentTetherOriginals.count == 3 }
+        // Post-S2 pause (1.035s) + enterContents (3.5s): immediate poll hits ~4.5-6.0s vs ~10.5-12.0s on the 6s fallback.
+        try check(capturedAt != nil && reconcileTriggeredDelay < 8.5,
+                  "Legacy capture() forgets lastHostHint so same 0xD215 triggers immediate poll instead of 6s fallback (elapsed=\(String(format: "%.2f", reconcileTriggeredDelay))s)")
+
+        await withCheckedContinuation { continuation in
+            controller.stop { continuation.resume() }
+        }
+        await drainBackend(backend)
+    }
+
+    @MainActor static func testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-resume-retry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CameraOriginalStore(directory: root)
+        let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:LEGACY-RESUME", label: "ZV-E10")
+        let shot1Bytes = validRAWBytes(71)
+        let shot1Entry = FakeSonyCameraEntry(content: 1, name: "DSC00301.ARW", createdMillis: 1_730_000_001_000, bytes: shot1Bytes)
+        let legacyOps: Set<UInt16> = [0x1001, 0x1002, 0x9201, 0x9202, 0x9205, 0x9207, 0x9209, 0x9212, 0x1004, 0x1007, 0x1008, 0x1009]
+        let device = CameraDeviceIdentity(
+            manufacturer: "Sony Corporation", model: "ILCE-6700", firmware: "2.00", serial: "FAKE-SERIAL-01", operations: legacyOps
+        )
+        let shot1Snapshot = CameraAssetSnapshot(
+            content: 1, file: 0, storage: 0x10001, format: 0xb101,
+            name: "DSC00301.ARW", size: UInt64(shot1Bytes.count), created: "20261113T100000", modified: ""
+        )
+        try store.beginTether(device: device, connectionKey: endpoint.connectionKey, baseline: [])
+        let job = try store.registerTetherAssets([shot1Snapshot], listingOwner: UUID())
+        let target = try store.begin(job: job.id, item: job.items[0].id)
+        try target.handle.write(contentsOf: shot1Bytes)
+        try target.handle.close()
+        _ = try store.complete(job: job.id, item: job.items[0].id, digest: sha256Hex(shot1Bytes))
+        // Leave an unconfirmed shutter owned by an earlier run.
+        try store.markShutterRequested(owner: UUID())
+        try check(store.snapshot.canResumeTether, "Seeded legacy tether record is resumable")
+
+        let stateLock = NSLock()
+        var sharedHostHint: Int64 = 0
+        var activeChannel: FakeSonyCameraChannel?
+        var cardListCount = 0
+        var lastPhase: IOSCameraPhase = .idle
+
+        let backend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+            let hintSnapshot = stateLock.withLock { sharedHostHint }
+            let ch = FakeSonyCameraChannel(mode: .legacy, supportsTethering: true, entries: [shot1Entry])
+            ch.tetherExtraProps = [(0xd215, 4, false, 1, hintSnapshot)]
+            ch.onHandles1007 = {
+                stateLock.withLock { cardListCount += 1 }
+            }
+            stateLock.withLock { activeChannel = ch }
+            return try SonyCameraSession(client: CameraPTPClient(command: ch, event: nil), purpose: purpose)
+        }
+        let run = IOSCameraRun(endpoint: endpoint, mode: .tethering, cardConfirmed: true, resumeTether: true) { event in
+            if case .phase(let phase) = event {
+                stateLock.withLock { lastPhase = phase }
+            }
+        }
+        backend.connect(run, resumeTether: true)
+        try await waitUntil(timeout: 20) {
+            stateLock.withLock { cardListCount >= 1 && (lastPhase == .waiting || lastPhase == .ready) }
+        }
+        let listsAfterResume = stateLock.withLock { cardListCount }
+
+        // Trigger one empty reconciliation via host hint and verify nextCardCheck stays on the 120s idle schedule.
+        let ch = stateLock.withLock {
+            sharedHostHint = 0x8001
+            return activeChannel
+        }
+        ch?.setExtraProperty(0xd215, value: 0x8001, enabled: 1)
+        try await waitUntil(timeout: 20) {
+            stateLock.withLock { cardListCount == listsAfterResume + 1 && (lastPhase == .waiting || lastPhase == .ready) }
+        }
+        let nextDelay = backend.queue.sync { run.nextCardCheck.timeIntervalSinceNow }
+        try check(nextDelay > 60,
+                  "Resumed legacy run schedules 120s idle check instead of 8s retry for an earlier run's shutter (nextDelay=\(String(format: "%.1f", nextDelay))s)")
+
+        await withCheckedContinuation { continuation in
+            backend.stop(run) { continuation.resume() }
         }
         await drainBackend(backend)
     }

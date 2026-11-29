@@ -1567,4 +1567,175 @@ class CameraTetherLivenessTest {
             }
         }
     }
+
+    @Test
+    fun legacyHostHintDownloadsCardOriginalOnceWithoutDrainingTemporaryHostObject() = withWorkspace { _, store, journal, lock ->
+        val shot = FakeCardEntry(101, 1, "DSC00101.ARW", 1_730_000_001_000L, rawPayload(51))
+        FakeTetherCameraServer(legacy = true).use { camera ->
+            camera.extraProps += FakeTetherCameraServer.ExtraProp(0xd215, 4, false, 1, 0L)
+            camera.onShutterTriggered = {
+                camera.addEntry(shot)
+                camera.setExtraProp(0xd215, 0x8001L, enabled = 1)
+            }
+            val clock = VirtualLoopClock(camera, initialMillis = 10_000L)
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val controller = CameraTetherController(controllerScope, store, journal, lock, {}, clock::now, clock::pause)
+            try {
+                controller.start(
+                    camera.socketFactory(), InetAddress.getLoopbackAddress(), UUID.randomUUID(),
+                    SonyCameraModel.ZVE10, "qr-wifi:DIRECT-6hE1:ZV-E10", CameraImportDestination(), false, true,
+                )
+                clock.awaitParked(controller)
+                assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
+                camera.resetCounters()
+
+                controller.capture()
+                // One tick processes capture + immediate 0xD215 host hint -> switches straight to card without draining 0xffffc001.
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(listOf("DSC00101.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
+                assertNull(controller.state.value.failure)
+                assertEquals("Card original must be downloaded exactly once (never drained first via 0xffffc001)", 1, camera.downloadCalls.get())
+            } finally {
+                controller.stop(); controller.join(); clock.close(); controllerScope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun legacyCaptureRetriesReconciliationWhenCardWriteFinishesAfterFirstCheck() = withWorkspace { _, store, journal, lock ->
+        val delayedShot = FakeCardEntry(102, 1, "DSC00102.ARW", 1_730_000_002_000L, rawPayload(52))
+        FakeTetherCameraServer(legacy = true).use { camera ->
+            val clock = VirtualLoopClock(camera, initialMillis = 10_000L)
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val controller = CameraTetherController(controllerScope, store, journal, lock, {}, clock::now, clock::pause)
+            try {
+                controller.start(
+                    camera.socketFactory(), InetAddress.getLoopbackAddress(), UUID.randomUUID(),
+                    SonyCameraModel.ZVE10, "qr-wifi:DIRECT-6hE1:ZV-E10", CameraImportDestination(), false, true,
+                )
+                clock.awaitParked(controller)
+                camera.resetCounters()
+
+                controller.capture()
+                // Capture runs on first tick; no host hint yet, so no premature card check before 6s.
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(CameraTetherPhase.WAITING, controller.state.value.phase)
+                assertEquals(0, camera.handles1007Calls.get())
+
+                // At +6s, first fallback reconciliation runs and finds nothing yet.
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 6_000L))
+                assertEquals(1, camera.handles1007Calls.get())
+                assertEquals(CameraTetherPhase.WAITING, controller.state.value.phase)
+
+                // Photo finishes writing to card after the first check; +8s retry must discover and download it.
+                camera.addEntry(delayedShot)
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 8_000L))
+                assertEquals(2, camera.handles1007Calls.get())
+                assertEquals(listOf("DSC00102.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
+                assertNull(controller.state.value.failure)
+            } finally {
+                controller.stop(); controller.join(); clock.close(); controllerScope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun legacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew() = withWorkspace { _, store, journal, lock ->
+        val shot1 = FakeCardEntry(201, 1, "DSC00201.ARW", 1_730_000_001_000L, rawPayload(61))
+        val shot2 = FakeCardEntry(202, 1, "DSC00202.ARW", 1_730_000_002_000L, rawPayload(62))
+        FakeTetherCameraServer(legacy = true).use { camera ->
+            camera.extraProps += FakeTetherCameraServer.ExtraProp(0xd215, 4, false, 1, 0L)
+            val clock = VirtualLoopClock(camera, initialMillis = 10_000L)
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val controller = CameraTetherController(controllerScope, store, journal, lock, {}, clock::now, clock::pause)
+            try {
+                controller.start(
+                    camera.socketFactory(), InetAddress.getLoopbackAddress(), UUID.randomUUID(),
+                    SonyCameraModel.ZVE10, "qr-wifi:DIRECT-6hE1:ZV-E10", CameraImportDestination(), false, true,
+                )
+                clock.awaitParked(controller)
+                assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
+                camera.resetCounters()
+
+                // Shot 1 via camera-body shutter reports 0xD215 = 0x8001.
+                camera.addEntry(shot1)
+                camera.setExtraProp(0xd215, 0x8001L, enabled = 1)
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(listOf("DSC00201.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(1, camera.handles1007Calls.get())
+
+                // Shot 2 arrives while 0xD215 still reports the exact same 0x8001 without returning to 0 first.
+                camera.addEntry(shot2)
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(listOf("DSC00202.ARW", "DSC00201.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(2, camera.handles1007Calls.get())
+
+                // If 0xD215 remains non-zero with no new original on card, one reconciliation runs and then
+                // subsequent polls must not re-reconcile in a loop before the 120s idle check.
+                assertTrue(clock.stepParkedTick(controller))
+                assertEquals(3, camera.handles1007Calls.get())
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 250L))
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 10_000L))
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 30_000L))
+                assertEquals(
+                    "Sticky non-zero 0xD215 after an empty reconciliation must not trigger a second reconciliation",
+                    3,
+                    camera.handles1007Calls.get(),
+                )
+            } finally {
+                controller.stop(); controller.join(); clock.close(); controllerScope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun shutterAutofocusWaitToleratesProlongedDeviceBusyAndCompletesCapture() {
+        FakeTetherCameraServer().use { camera ->
+            camera.extraProps.addAll(
+                listOf(
+                    FakeTetherCameraServer.ExtraProp(0x500a, 4, true, 1, 2L),
+                    FakeTetherCameraServer.ExtraProp(0xd213, 2, false, 1, 1L),
+                ),
+            )
+            var busyCountForNextS1 = 4
+            camera.on9207 = { control, value ->
+                if (control == 0xd2c1 && value == 2L) {
+                    camera.rejectNext(0x9209, *IntArray(busyCountForNextS1) { 0x2019 })
+                    camera.setExtraProp(0xd213, 6L, enabled = 1)
+                } else if (control == 0xd2c1 && value == 1L) {
+                    camera.setExtraProp(0xd213, 1L, enabled = 1)
+                }
+            }
+            com.rawlab.android.camera.protocol.SonyTetherSession(
+                camera.socketFactory(),
+                InetAddress.getLoopbackAddress(),
+                UUID.randomUUID(),
+            ) {}.use { session ->
+                session.connectRemote()
+
+                // 4 consecutive 0x2019 responses exhaust properties()'s 3-attempt retry; AF wait
+                // must keep polling, observe lock, and send S2 without failing capture.
+                session.capture()
+                assertTrue(session.isOpen)
+                assertEquals(1, camera.shutterCaptures.get())
+                assertEquals(
+                    listOf(0xd2c1 to 2L, 0xd2c2 to 2L, 0xd2c2 to 1L, 0xd2c1 to 1L),
+                    camera.recorded9207.toList(),
+                )
+
+                // Prolonged 0x2019 past the AF wait deadline still proceeds to S2 instead of throwing.
+                camera.recorded9207.clear()
+                busyCountForNextS1 = 20
+                session.capture()
+                assertTrue(session.isOpen)
+                assertEquals(2, camera.shutterCaptures.get())
+                assertEquals(
+                    listOf(0xd2c1 to 2L, 0xd2c2 to 2L, 0xd2c2 to 1L, 0xd2c1 to 1L),
+                    camera.recorded9207.toList(),
+                )
+            }
+        }
+    }
 }

@@ -213,10 +213,9 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                         .onSuccess { publishParameters(current, it) }
                         .onFailure { publishParameterFailure(current, CameraParameterFailure.UNAVAILABLE, it.message) }
                     openLive(current, liveUrl, this)
-                    // 基线之前的临时手机队列不属于这次新拍范围。
-                    if (current.transport.usesLegacyContents) current.transport.drainHostImages()
                     var lastCheck = clock()
                     var requestedAt = 0L
+                    var lastHostHint = 0L
                     var busy = 0
                     var lastParameterRead = clock()
                     ready(current)
@@ -239,7 +238,6 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                                 current.run = checkNotNull(current.run).copy(shutterRequestedAt = System.currentTimeMillis()).also(journal::save)
                                 updateRun(checkNotNull(current.run))
                             }
-                            requestedAt = clock()
                             try { current.transport.capture() }
                             catch (notSent: SonyTetherSession.CaptureNotSentException) {
                                 storeLock.withLock {
@@ -251,22 +249,43 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                                 mutable.update { it.copy(phase = CameraTetherPhase.READY, failure = CameraTetherFailure.SETTINGS) }
                                 continue
                             }
+                            requestedAt = clock()
+                            lastHostHint = 0L
                             current.requestAcknowledged = true
+                            if (com.rawlab.android.BuildConfig.DEBUG) {
+                                android.util.Log.d("RawLabCamera", "tether capture acknowledged legacy=${current.transport.usesLegacyContents}")
+                            }
                             mutable.update { it.copy(phase = CameraTetherPhase.WAITING) }
                         }
                         val now = clock()
-                        val pending = current.transport.usesLegacyContents && current.transport.hasPendingHostImage()
+                        val hostHint = if (current.transport.usesLegacyContents) current.transport.pendingHostHint() else 0L
+                        val pending = (hostHint and 0x8000L) != 0L && hostHint != lastHostHint
+                        lastHostHint = hostHint
                         if (needsCardReconciliation(model, pending, now, lastCheck, requestedAt, current.transport.usesLegacyContents)) {
-                            val host = if (pending) current.transport.drainHostImages() else emptyList()
-                            if (current.transport.usesLegacyContents) stopLive(current)
-                            if (current.transport.usesLegacyContents) mutable.update { it.copy(phase = CameraTetherPhase.RECEIVING) }
+                            if (com.rawlab.android.BuildConfig.DEBUG) {
+                                android.util.Log.d(
+                                    "RawLabCamera",
+                                    "tether reconcile pending=$pending legacy=${current.transport.usesLegacyContents} sinceReq=${if (requestedAt != 0L) now - requestedAt else -1} sinceCheck=${now - lastCheck}",
+                                )
+                            }
+                            if (current.transport.usesLegacyContents) {
+                                // D215 仅作为有新拍照片的发现线索；直接停取景并切到 0x9212 从卡内下载一次原件，
+                                // 避免先经 0xffffc001 白白下载一遍再丢弃，同时切 0x9212 本身也会清掉旧 D215 状态。
+                                stopLive(current)
+                                mutable.update { it.copy(phase = CameraTetherPhase.RECEIVING) }
+                            }
+                            var receivedNewOriginal = false
                             try {
-                                observe(current, cameraId, model, destination, host)
+                                receivedNewOriginal = observe(current, cameraId, model, destination)
                                 busy = 0
                             } catch (error: SonyTetherSession.RemoteResponseException) {
                                 if (current.transport.usesLegacyContents || error.kind != CameraMediaSession.FailureKind.TRANSIENT_READ || ++busy > 10) throw error
                             }
                             current.permit.check()
+                            // Forget the remembered hint only after receiving a new original so a
+                            // back-to-back legacy shot with the same D215 value is not suppressed,
+                            // while a sticky non-zero hint with nothing new does not loop.
+                            if (receivedNewOriginal) lastHostHint = 0L
                             if (current.transport.usesLegacyContents) openLive(current, current.transport.activateRemote(), this)
                             lastCheck = clock()
                             ready(current)
@@ -439,8 +458,9 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
     suspend fun join() { work?.join(); confirmWork?.join() }
 
     private suspend fun observe(current: Active, cameraId: String, model: SonyCameraModel,
-        destination: CameraImportDestination, host: List<CameraHostOriginal> = emptyList()) {
+        destination: CameraImportDestination): Boolean {
         val snapshot = current.transport.readCard(incremental = !current.initialObservation)
+        var receivedNewOriginal = false
         storeLock.withLock {
             current.permit.check()
             // 恢复先核实原件；活动接收不反复散列历史媒体，打开编辑前会再次核实目标文件。
@@ -470,27 +490,20 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
                 return@withLock
             }
             if (current.run?.hardwareIdentity?.let { it != snapshot.hardwareIdentity } == true) throw CameraTetherSourceException()
-            val run = checkNotNull(current.run)
-            val allCardPhotos = (run.observedPhotos + snapshot.photos).distinctBy { it.key }
-            val expected = hostDigestsForCard(host, allCardPhotos)
-            val activeBatchIds = run.batches.drop(run.rebasedBatches).map { it.id }.toSet()
-            for (job in mutable.value.jobs.filter { it.id in activeBatchIds }) for (item in job.items) {
-                if (item.saved != null && expected[item.photo.key]?.let { it != item.digest } == true)
-                    throw CameraTetherSourceException()
-            }
             var receivedAfterRequest = false
             try {
                 current.run = queue.receive(checkNotNull(current.run), snapshot.photos, current.permit, { photo, output ->
                     mutable.update { it.copy(phase = CameraTetherPhase.RECEIVING, current = photo, currentBytes = 0) }
-                    val digest = snapshot.download(photo, output) { bytes ->
+                    snapshot.download(photo, output) { bytes ->
                         current.permit.check(); mutable.update { it.copy(currentBytes = bytes) }
                     }
-                    if (expected[photo.key]?.let { it != digest } == true) throw CameraTetherSourceException()
-                    digest
                 }, { run -> current.run = run; updateRun(run) }, { job ->
                     val before = mutable.value.jobs.find { it.id == job.id }?.savedCount ?: 0
-                    if (job.savedCount > before && canFinishShutterWait(current.requestAcknowledged, current.requestBatchIds, job))
-                        receivedAfterRequest = true
+                    if (job.savedCount > before) {
+                        receivedNewOriginal = true
+                        if (canFinishShutterWait(current.requestAcknowledged, current.requestBatchIds, job))
+                            receivedAfterRequest = true
+                    }
                     updateJob(job)
                 }, mode = snapshot.observationMode)
                 snapshot.commit()
@@ -510,6 +523,7 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
             mutable.update { it.copy(current = null, currentBytes = 0) }
             publishLimitNotice(checkNotNull(current.run).truncatedListing)
         }
+        return receivedNewOriginal
     }
 
     /** 列表超限是运行期属性：持续提示直到新会话开始，避免被下一次增量轮询清掉。 */
@@ -725,11 +739,12 @@ internal fun monotonicMillis() = System.nanoTime() / 1_000_000
 /** 只结束本连接中已确认请求的收片等待；恢复旧任务不能代替未知快门结果的人工确认。 */
 internal fun canFinishShutterWait(acknowledged: Boolean, priorBatches: Set<String>?, job: CameraImportJob): Boolean =
     acknowledged && priorBatches != null && job.id !in priorBatches && job.status == CameraJobStatus.COMPLETE
-/** 快门请求本身也是核对线索，不能因 host 通知缺失而一直等到空闲周期。 */
+/** 快门请求本身也是核对线索，不能因 host 通知缺失而一直等到空闲周期；首检未见到新片时按有界间隔重试，避免单次过早切卡后干等超时。 */
 internal fun needsCardReconciliation(model: SonyCameraModel, hostPending: Boolean, now: Long, lastCheck: Long, requestedAt: Long, legacyContents: Boolean = model == SonyCameraModel.ZVE10): Boolean {
-    val requestedSinceCheck = requestedAt > lastCheck && now - requestedAt >= 3_000
+    val requestedFirstCheck = requestedAt > lastCheck && now - requestedAt >= if (legacyContents) 6_000L else 3_000L
+    val requestedRetryCheck = requestedAt != 0L && lastCheck >= requestedAt && now - lastCheck >= if (legacyContents) 8_000L else 1_500L
     // ZV 逐对象核对会暂停取景；有拍摄线索时立即处理，空闲时降低完整核对频率。
-    return hostPending || requestedSinceCheck || now - lastCheck >= if (legacyContents) 120_000L else 1_500L
+    return hostPending || requestedFirstCheck || requestedRetryCheck || now - lastCheck >= if (legacyContents) 120_000L else 1_500L
 }
 private class CameraTetherLiveException : IOException("Camera live view unavailable")
 private class CameraTetherUnknownShotException : IOException("Capture result needs confirmation")
