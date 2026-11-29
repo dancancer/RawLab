@@ -649,9 +649,17 @@ final class SonyCameraSession {
         }
         let pollAutofocus = state[0xd213] != nil && state[0x500a]?.number != 1
         func waitForShutterAutofocus() throws {
-            for attempt in 0..<15 {
+            let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+            for attempt in 0..<15 where ProcessInfo.processInfo.systemUptime < deadline {
                 try pause(0.1)
-                let current = try properties()
+                let current: [UInt16: CameraProperty]
+                do {
+                    current = try properties()
+                } catch CameraProtocolError.response {
+                    // Keep polling until the deadline rather than aborting capture before S2 on
+                    // a stream-aligned transient error (e.g. prolonged 0x2019 DeviceBusy).
+                    continue
+                }
                 guard let indication = current[0xd213]?.number else {
                     if attempt >= 4 { break }
                     continue

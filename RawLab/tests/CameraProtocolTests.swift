@@ -139,6 +139,7 @@ import Foundation
         try test552IncrementalCursorVerification()
         try testFocusCoordinateMappingAndMetadata()
         try testSonySessionTouchFocusAndFocusArea()
+        try testShutterAutofocusWaitToleratesDeviceBusy()
         try testDualSlot0x923bAndForwardCompatible0x9202()
         try testSequentialPTPIPInitializationAndNetworkErrors()
         try testDualSlotListingPreviewRangeAndOriginal()
@@ -584,6 +585,43 @@ import Foundation
         catch CameraProtocolError.response(0x9209, 0x2019) { exhaustedBusy = true }
         try check(exhaustedBusy && !touchChannel.closed && touchChannel.queued9209Statuses.isEmpty,
                   "properties() propagates 0x2019 after 3 exhausted attempts without closing channel")
+    }
+
+    static func testShutterAutofocusWaitToleratesDeviceBusy() throws {
+        // 1. Prolonged 0x2019 during S1 AF wait (past properties()'s 3-attempt retry) recovers and sends S2.
+        let channel = MockFocusCameraChannel(
+            controls: [0xd2c1, 0xd2c2],
+            props: [
+                (0x5013, 4, false, 1, 1, []),
+                (0xd222, 4, false, 1, 0x10, []),
+                (0x500a, 4, true, 1, 2, [2, 1]),
+                (0xd213, 2, false, 1, 1, []),
+            ]
+        )
+        var busyCount = 4
+        channel.on9207 = { code, value in
+            if code == 0xd2c1 && value == 2 {
+                channel.queued9209Statuses = Array(repeating: 0x2019, count: busyCount)
+                channel.setPropValue(0xd213, 6)
+            } else if code == 0xd2c1 && value == 1 {
+                channel.setPropValue(0xd213, 1)
+            }
+        }
+        let session = try SonyCameraSession(client: CameraPTPClient(command: channel, event: nil), purpose: .tethering)
+        var beforeSendCalls = 0
+        try session.capture(cardConfirmed: false) { beforeSendCalls += 1 }
+        try check(beforeSendCalls == 1 && !channel.closed &&
+                  channel.recorded9207.map(\.0) == [0xd2c1, 0xd2c2, 0xd2c2, 0xd2c1] &&
+                  channel.recorded9207.map(\.1) == [2, 2, 1, 1],
+                  "waitForShutterAutofocus tolerates 0x2019 past properties() retry and completes S2 capture")
+
+        // 2. Continuous 0x2019 past the AF wait deadline still proceeds to S2 instead of throwing captureUnknown.
+        busyCount = 20
+        try session.capture(cardConfirmed: false) { beforeSendCalls += 1 }
+        try check(beforeSendCalls == 2 && !channel.closed &&
+                  channel.recorded9207.suffix(4).map(\.0) == [0xd2c1, 0xd2c2, 0xd2c2, 0xd2c1] &&
+                  channel.recorded9207.suffix(4).map(\.1) == [2, 2, 1, 1],
+                  "waitForShutterAutofocus proceeds to S2 at deadline when 0x9209 stays 0x2019 DeviceBusy")
     }
 
     static func testDualSlot0x923bAndForwardCompatible0x9202() throws {

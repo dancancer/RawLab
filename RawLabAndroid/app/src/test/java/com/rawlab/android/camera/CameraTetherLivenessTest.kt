@@ -1689,4 +1689,53 @@ class CameraTetherLivenessTest {
             }
         }
     }
+
+    @Test
+    fun shutterAutofocusWaitToleratesProlongedDeviceBusyAndCompletesCapture() {
+        FakeTetherCameraServer().use { camera ->
+            camera.extraProps.addAll(
+                listOf(
+                    FakeTetherCameraServer.ExtraProp(0x500a, 4, true, 1, 2L),
+                    FakeTetherCameraServer.ExtraProp(0xd213, 2, false, 1, 1L),
+                ),
+            )
+            var busyCountForNextS1 = 4
+            camera.on9207 = { control, value ->
+                if (control == 0xd2c1 && value == 2L) {
+                    camera.rejectNext(0x9209, *IntArray(busyCountForNextS1) { 0x2019 })
+                    camera.setExtraProp(0xd213, 6L, enabled = 1)
+                } else if (control == 0xd2c1 && value == 1L) {
+                    camera.setExtraProp(0xd213, 1L, enabled = 1)
+                }
+            }
+            com.rawlab.android.camera.protocol.SonyTetherSession(
+                camera.socketFactory(),
+                InetAddress.getLoopbackAddress(),
+                UUID.randomUUID(),
+            ) {}.use { session ->
+                session.connectRemote()
+
+                // 4 consecutive 0x2019 responses exhaust properties()'s 3-attempt retry; AF wait
+                // must keep polling, observe lock, and send S2 without failing capture.
+                session.capture()
+                assertTrue(session.isOpen)
+                assertEquals(1, camera.shutterCaptures.get())
+                assertEquals(
+                    listOf(0xd2c1 to 2L, 0xd2c2 to 2L, 0xd2c2 to 1L, 0xd2c1 to 1L),
+                    camera.recorded9207.toList(),
+                )
+
+                // Prolonged 0x2019 past the AF wait deadline still proceeds to S2 instead of throwing.
+                camera.recorded9207.clear()
+                busyCountForNextS1 = 20
+                session.capture()
+                assertTrue(session.isOpen)
+                assertEquals(2, camera.shutterCaptures.get())
+                assertEquals(
+                    listOf(0xd2c1 to 2L, 0xd2c2 to 2L, 0xd2c2 to 1L, 0xd2c1 to 1L),
+                    camera.recorded9207.toList(),
+                )
+            }
+        }
+    }
 }

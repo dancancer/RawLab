@@ -741,9 +741,17 @@ public final class SonyTetherSession implements Closeable {
     }
 
     private void waitForShutterAutofocus() throws IOException {
-        for (int attempt = 0; attempt < 15; attempt++) {
+        long deadlineNanos = System.nanoTime() + 1_500_000_000L;
+        for (int attempt = 0; attempt < 15 && System.nanoTime() < deadlineNanos; attempt++) {
             pause(100);
-            Map<Integer,Property> current = properties();
+            Map<Integer,Property> current;
+            try {
+                current = properties();
+            } catch (RemoteResponseException ignored) {
+                // Keep polling until the deadline rather than aborting capture before S2 on
+                // a stream-aligned transient error (e.g. prolonged 0x2019 DeviceBusy).
+                continue;
+            }
             reportKeyProperties("af_wait", current);
             Property indication = current.get(0xd213);
             Long value = null;
