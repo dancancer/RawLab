@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -11,11 +12,16 @@
 namespace sony2fuji {
 namespace {
 
-constexpr uint32_t kBaselinePrimary = 0x80030000;
-constexpr uint32_t kRepresentative = 0x20000000;
-constexpr uint32_t kDependentChild = 0x40000000;
+constexpr uint32_t kDataFormatMask = 0x07000000;
+constexpr uint32_t kTypeMask = 0x00ffffff;
+constexpr uint32_t kUndefinedType = 0x000000;
+constexpr uint32_t kBaselinePrimary = 0x030000;
 constexpr uint32_t kVgaThumbnail = 0x010001;
 constexpr uint32_t kHdThumbnail = 0x010002;
+constexpr uint32_t kMultiFrameFirst = 0x020000;
+constexpr uint32_t kMultiFrameLast = 0x02ffff;
+constexpr uint32_t kGainMapType = 0x050000;
+constexpr size_t kMaxMpfImages = 64;
 
 class JpegReader {
 public:
@@ -90,15 +96,22 @@ struct JpegRange {
 };
 
 struct MpfIndex {
-    std::array<JpegRange, 3> ranges{};
-    size_t count = 0;
+    std::vector<JpegRange> ranges;
 };
+
+bool isSupportedAuxiliaryType(uint32_t type) {
+    if (type == kGainMapType || (type >= kMultiFrameFirst && type <= kMultiFrameLast)) {
+        return false;
+    }
+    return type == kVgaThumbnail || type == kHdThumbnail || type == kUndefinedType;
+}
 
 bool parseIndex(const std::vector<uint8_t>& tiff, uint64_t tiffBase, uint64_t fileSize, MpfIndex& result) {
     tiff::Reader reader(tiff.data(), tiff.size());
     uint32_t first = 0;
     tiff::Directory directory;
-    if (!reader.header(first) || first < 8 || !reader.directory(first, directory) || directory.next != 0)
+    // CIPA DC-007 允许 MP Index IFD 指向可选的 MP Attribute IFD（directory.next != 0）。
+    if (!reader.header(first) || first < 8 || !reader.directory(first, directory))
         return false;
     const size_t directoryEnd = directory.entriesOffset + size_t(directory.count) * 12 + 4;
 
@@ -113,7 +126,7 @@ bool parseIndex(const std::vector<uint8_t>& tiff, uint64_t tiffBase, uint64_t fi
             break;
         case 0xb001:
             if (images || entry.type != 4 || entry.count != 1 ||
-                entry.value < 2 || entry.value > result.ranges.size()) return false;
+                entry.value < 1 || entry.value > kMaxMpfImages) return false;
             images = entry.value;
             break;
         case 0xb002:
@@ -127,60 +140,100 @@ bool parseIndex(const std::vector<uint8_t>& tiff, uint64_t tiffBase, uint64_t fi
     if (!version || !images || entriesSize != images * 16 || entriesOffset < directoryEnd ||
         entriesOffset > tiff.size() || entriesSize > tiff.size() - entriesOffset) return false;
 
+    result.ranges.clear();
+    result.ranges.reserve(images);
     for (size_t index = 0; index < images; ++index) {
         const size_t entry = entriesOffset + index * 16;
-        uint64_t attributes = 0, length = 0, offset = 0, dependency1 = 0, dependency2 = 0;
+        uint64_t attributes = 0, length = 0, offset = 0;
         if (!reader.integer(entry, 4, attributes) || !reader.integer(entry + 4, 4, length) ||
-            !reader.integer(entry + 8, 4, offset) || !reader.integer(entry + 12, 2, dependency1) ||
-            !reader.integer(entry + 14, 2, dependency2)) return false;
-        const auto type = static_cast<uint32_t>(attributes & 0xffffff);
+            !reader.integer(entry + 8, 4, offset)) return false;
+        if ((attributes & kDataFormatMask) != 0) return false;
+        const auto type = static_cast<uint32_t>(attributes & kTypeMask);
         const uint64_t start = index == 0 ? 0 : tiffBase + offset;
         if (length < 4 || start > fileSize || length > fileSize - start) return false;
         if (index == 0) {
-            // The representative bit is a presentation hint. The type and dependency identify the primary.
-            if ((attributes & ~kRepresentative) != kBaselinePrimary || offset != 0 ||
+            if ((type != kBaselinePrimary && type != kUndefinedType) || offset != 0 ||
                 length < tiffBase + tiff.size()) return false;
-            if (images == 2 ? dependency1 != 2 || dependency2 != 0 :
-                !((dependency1 == 2 && dependency2 == 3) || (dependency1 == 3 && dependency2 == 2))) return false;
-        } else if ((type != kVgaThumbnail && type != kHdThumbnail) || attributes != (kDependentChild | type) ||
-                   dependency1 != 0 || dependency2 != 0) {
+        } else if (!isSupportedAuxiliaryType(type)) {
             return false;
         }
 
         const uint64_t end = start + length;
-        for (size_t previous = 0; previous < index; ++previous) {
-            const auto& range = result.ranges[previous];
-            if (type == range.type || (start < range.end && range.start < end)) return false;
+        for (const auto& range : result.ranges) {
+            if (start < range.end && range.start < end) return false;
         }
-        result.ranges[index] = {start, end, type};
+        result.ranges.push_back({start, end, type});
     }
-    result.count = images;
     return true;
 }
 
-bool validThumbnail(JpegReader& reader, const JpegRange& range) {
-    reader.setLimit(range.end);
-    if (!reader.seek(range.end - 2) || reader.word() != 0xffd9 ||
-        !reader.seek(range.start) || reader.word() != 0xffd8) return false;
+bool startsWithBytes(const uint8_t* data, size_t size, const char* prefix, size_t prefixLen) {
+    return size >= prefixLen && std::memcmp(data, prefix, prefixLen) == 0;
+}
 
-    reader.setLimit(range.end - 2);
+bool containsInsensitive(const uint8_t* data, size_t size, const char* needle) {
+    const size_t needleLen = std::strlen(needle);
+    if (needleLen == 0 || size < needleLen) return false;
+    for (size_t i = 0; i + needleLen <= size; ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needleLen; ++j) {
+            if (std::tolower(static_cast<unsigned char>(data[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+bool declaresGainMapHeader(int marker, const uint8_t* data, size_t size) {
+    if (marker == 0xe2) {
+        return containsInsensitive(data, size, "urn:iso:std:iso:ts:21496");
+    }
+    if (marker == 0xe1 && startsWithBytes(data, size, "http://ns.adobe.com/xap/1.0/\0", 29)) {
+        static constexpr const char* kMarkers[] = {
+            "http://ns.adobe.com/hdr-gain-map/",
+            "hdrgm:",
+            "urn:com:apple:photo:2020:aux:hdrgainmap",
+            "http://ns.apple.com/hdrgainmap/",
+            "urn:iso:std:iso:ts:21496",
+            "android:gainmap",
+            "item:semantic=\"gainmap\"",
+            "item:semantic='gainmap'",
+            "<item:semantic>gainmap</item:semantic>",
+        };
+        for (const char* token : kMarkers) {
+            if (containsInsensitive(data, size, token)) return true;
+        }
+    }
+    return false;
+}
+
+bool validAuxiliaryJpeg(JpegReader& reader, const JpegRange& range) {
+    if (range.end <= range.start || range.end - range.start < 4) return false;
+    reader.setLimit(range.end);
+    if (!reader.seek(range.start) || reader.word() != 0xffd8) return false;
+    bool inScan = false;
+    bool sawScan = false;
     for (;;) {
-        const int marker = nextMarker(reader);
+        const int marker = nextMarker(reader, inScan);
         if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-        if (marker < 0xc0 || marker == 0xda || marker == 0xd8 || marker == 0xd9) return false;
+        if (marker == 0xd9) return sawScan;
+        if (marker < 0xc0 || marker == 0xd8) return false;
         const int length = reader.word();
         if (length < 2) return false;
-        const bool frame = marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc;
-        if (frame) {
-            if (marker > 0xc2 || length != 17 || reader.byte() != 8) return false;
-            const int height = reader.word();
-            const int width = reader.word();
-            const bool vga = range.type == kVgaThumbnail;
-            return reader.byte() == 3 && width > 0 && height > 0 &&
-                std::max(width, height) <= (vga ? 640 : 1920) && std::min(width, height) <= (vga ? 480 : 1080) &&
-                reader.skip(length - 8);
+        const size_t payloadSize = static_cast<size_t>(length - 2);
+        if (!sawScan && (marker == 0xe1 || marker == 0xe2)) {
+            std::vector<uint8_t> payload(payloadSize);
+            if (!reader.read(payload.data(), payload.size())) return false;
+            if (declaresGainMapHeader(marker, payload.data(), payload.size())) return false;
+        } else {
+            if (!reader.skip(payloadSize)) return false;
         }
-        if (!reader.skip(length - 2)) return false;
+        inScan = marker == 0xda;
+        sawScan |= inScan;
     }
 }
 
@@ -193,21 +246,28 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
     MpfIndex index;
     bool inScan = false;
     bool sawScan = false;
+    bool primaryGainMap = false;
     for (;;) {
         const int marker = nextMarker(reader, inScan);
         if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
         if (marker == 0xd9) break;
-        if (marker < 0xc0 || marker == 0xd8) return index.count ? -1 : 0;
-        if (marker == 0xda && !index.count) return 0;
+        if (marker < 0xc0 || marker == 0xd8) return !index.ranges.empty() ? -1 : 0;
+        if (marker == 0xda && index.ranges.empty()) return 0;
         const int length = reader.word();
-        if (length < 2) return index.count ? -1 : 0;
+        if (length < 2) return !index.ranges.empty() ? -1 : 0;
         size_t payloadSize = static_cast<size_t>(length - 2);
+        if (!sawScan && marker == 0xe1) {
+            std::vector<uint8_t> payload(payloadSize);
+            if (!reader.read(payload.data(), payload.size())) return !index.ranges.empty() ? -1 : 0;
+            if (declaresGainMapHeader(marker, payload.data(), payload.size())) primaryGainMap = true;
+            continue;
+        }
         if (marker == 0xe2 && payloadSize >= 4) {
             std::array<uint8_t, 4> signature{};
-            if (!reader.read(signature.data(), signature.size())) return index.count ? -1 : 0;
+            if (!reader.read(signature.data(), signature.size())) return !index.ranges.empty() ? -1 : 0;
             payloadSize -= signature.size();
             if (std::memcmp(signature.data(), "MPF\0", signature.size()) == 0) {
-                if (index.count || payloadSize < 8) return -1;
+                if (!index.ranges.empty() || payloadSize < 8) return -1;
                 const auto tiffBase = reader.position();
                 std::vector<uint8_t> tiff(payloadSize);
                 if (!reader.read(tiff.data(), tiff.size()) || !parseIndex(tiff, tiffBase, fileSize, index))
@@ -215,25 +275,27 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
                 reader.setLimit(index.ranges.front().end);
                 continue;
             }
+            if (!sawScan) {
+                std::vector<uint8_t> payload(4 + payloadSize);
+                std::memcpy(payload.data(), signature.data(), 4);
+                if (payloadSize > 0 && !reader.read(payload.data() + 4, payloadSize))
+                    return !index.ranges.empty() ? -1 : 0;
+                if (declaresGainMapHeader(marker, payload.data(), payload.size())) primaryGainMap = true;
+                continue;
+            }
         }
-        if (!reader.skip(payloadSize)) return index.count ? -1 : 0;
+        if (!reader.skip(payloadSize)) return !index.ranges.empty() ? -1 : 0;
         inScan = marker == 0xda;
         sawScan |= inScan;
     }
 
-    if (!index.count) return 0;
-    if (!sawScan || reader.position() != index.ranges.front().end) return -1;
-    uint64_t indexedEnd = reader.position();
-    for (size_t image = 1; image < index.count; ++image) {
-        const auto& range = index.ranges[image];
-        if (!validThumbnail(reader, range)) return -1;
-        indexedEnd = std::max(indexedEnd, range.end);
+    if (index.ranges.empty()) return 0;
+    if (primaryGainMap) return -1;
+    if (!sawScan || reader.position() > index.ranges.front().end) return -1;
+    for (size_t image = 1; image < index.ranges.size(); ++image) {
+        if (!validAuxiliaryJpeg(reader, index.ranges[image])) return -1;
     }
-
-    // A camera may append private bytes beyond its last index entry.
-    reader.setLimit(fileSize);
-    if (!reader.seek(indexedEnd) || reader.word() == 0xffd8) return -1;
-    return static_cast<int>(index.count);
+    return static_cast<int>(index.ranges.size());
 }
 
 } // namespace sony2fuji

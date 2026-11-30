@@ -35,8 +35,20 @@ struct Fixture {
     std::vector<size_t> thumbnailStarts;
 };
 
+Bytes makeAppSegment(uint8_t marker, const std::string& payload) {
+    Bytes seg;
+    seg.push_back(0xff);
+    seg.push_back(marker);
+    const auto len = static_cast<uint16_t>(payload.size() + 2);
+    seg.push_back(static_cast<uint8_t>(len >> 8));
+    seg.push_back(static_cast<uint8_t>(len & 0xff));
+    seg.insert(seg.end(), payload.begin(), payload.end());
+    return seg;
+}
+
 Fixture makeMpf(uint32_t attributes = 0xa0030000, std::vector<uint32_t> types = {0x010002},
-                bool littleEndian = true, bool vendorTail = false, uint16_t thumbnailWidth = 480) {
+                bool littleEndian = true, bool vendorTail = false, uint16_t thumbnailWidth = 480,
+                const Bytes& primaryExtra = {}, const Bytes& auxExtra = {}) {
     Bytes bytes(2 + 4 + 54 + (types.size() + 1) * 16);
     bytes[0] = 0xff; bytes[1] = 0xd8; bytes[2] = 0xff; bytes[3] = 0xe2;
     put(bytes, 4, static_cast<uint32_t>(bytes.size() - 4), 2, false);
@@ -50,8 +62,14 @@ Fixture makeMpf(uint32_t attributes = 0xa0030000, std::vector<uint32_t> types = 
     word(32, 0xb001); word(34, 4); number(36, 1); number(40, static_cast<uint32_t>(types.size() + 1));
     word(44, 0xb002); word(46, 7); number(48, static_cast<uint32_t>((types.size() + 1) * 16)); number(52, 50);
 
-    const auto primary = jpeg();
-    const auto thumbnail = jpeg(thumbnailWidth, 360);
+    auto primary = jpeg();
+    if (!primaryExtra.empty()) {
+        primary.insert(primary.begin() + 2, primaryExtra.begin(), primaryExtra.end());
+    }
+    auto thumbnail = jpeg(thumbnailWidth, 360);
+    if (!auxExtra.empty()) {
+        thumbnail.insert(thumbnail.begin() + 2, auxExtra.begin(), auxExtra.end());
+    }
     bytes.insert(bytes.end(), primary.begin() + 2, primary.end());
     const size_t primaryEnd = bytes.size();
     number(60, attributes); number(64, static_cast<uint32_t>(primaryEnd)); word(72, 2);
@@ -131,47 +149,86 @@ int main(int argc, char** argv) {
             put(badTableSize, 48 + shift, 31, 4, littleEndian);
             test.expect(badTableSize, -1, "MPEntry byte count must match the number of images");
         }
-        for (uint32_t type : {0u, 0x050000u, 0x020002u}) {
-            test.expect(makeMpf(0xa0030000, {type}).bytes, -1, "unknown, gain map, or stereo auxiliary image");
+        for (uint32_t type : {0x050000u, 0x020001u, 0x020002u}) {
+            test.expect(makeMpf(0xa0030000, {type}).bytes, -1, "gain map, panorama, or stereo auxiliary image");
         }
-        test.expect(makeMpf(0xa0030000, {0x010002, 0x010002}).bytes, -1, "duplicate thumbnail class");
-        test.expect(makeMpf(0xa0030000, {0x010002}, true, false, 2000).bytes, -1, "oversized thumbnail");
+        test.expect(makeMpf(0xa0030000, {0u}).bytes, 2, "OEM/watermark undefined auxiliary type (0x000000)");
+        test.expect(makeMpf(0x00000000, {0u}).bytes, 2, "unspecified primary type without parent/representative flags");
+        test.expect(makeMpf(0xa0030000, {0x010002, 0x010002}).bytes, 3, "duplicate thumbnail class is allowed");
+        test.expect(makeMpf(0xa0030000, {0x010002}, true, false, 2000).bytes, 2, "high-res thumbnail above 1920px is allowed");
+        test.expect(makeMpf(0xa0030000, {}).bytes, 1, "single-entry MPF index is allowed");
+        test.expect(makeMpf(0xa0030000, {0x010002, 0x010001, 0u}).bytes, 4, "more than 3 MPF images are allowed");
 
         const auto valid = makeMpf();
-        auto malformed = [&](size_t offset, uint32_t value, size_t width, const char* description) {
+        auto expectStatus = [&](size_t offset, uint32_t value, size_t width, int expected, const char* description) {
             auto bytes = valid.bytes;
             put(bytes, offset, value, width);
-            test.expect(bytes, -1, description);
+            test.expect(bytes, expected, description);
         };
-        malformed(40, 1, 4, "missing auxiliary entry");
-        malformed(40, 4, 4, "too many auxiliary entries");
+        auto malformed = [&](size_t offset, uint32_t value, size_t width, const char* description) {
+            expectStatus(offset, value, width, -1, description);
+        };
+        malformed(40, 1, 4, "MPEntry byte count disagrees with image count 1");
+        malformed(40, 4, 4, "MPEntry byte count disagrees with image count 4");
         malformed(84, UINT32_MAX, 4, "thumbnail starts beyond EOF");
         malformed(84, static_cast<uint32_t>(valid.primaryEnd - 11), 4, "overlapping JPEG ranges");
         malformed(64, static_cast<uint32_t>(valid.primaryEnd - 1), 4, "primary EOI outside indexed range");
         malformed(52, UINT32_MAX, 4, "MPEntry table outside APP2");
-        malformed(56, 50, 4, "unexpected extra attribute directory");
-        malformed(60, 0x20030000, 4, "primary is missing the parent flag");
-        malformed(60, 0xc0030000, 4, "unexpected child flag on primary");
-        malformed(76, 0x00010002, 4, "thumbnail is missing the child flag");
-        malformed(72, 1, 2, "primary depends on itself");
-        malformed(72, 2u << 16, 4, "single thumbnail must be the first dependency");
+        expectStatus(56, 50, 4, 2, "MP Attribute IFD next-IFD pointer is allowed");
+        expectStatus(60, 0x20030000, 4, 2, "primary without dependent-parent flag is allowed");
+        expectStatus(60, 0xc0030000, 4, 2, "primary with extra attribute bits is allowed");
+        expectStatus(76, 0x00010002, 4, 2, "auxiliary without dependent-child flag is allowed");
+        expectStatus(72, 1, 2, 2, "non-standard dependency1 field is ignored");
+        expectStatus(72, 2u << 16, 4, 2, "non-standard dependency2 field is ignored");
         malformed(valid.thumbnailStarts.front(), 0, 1, "thumbnail has no SOI");
         malformed(valid.bytes.size() - 1, 0, 1, "thumbnail has no EOI");
         test.expect(Bytes(valid.bytes.begin(), valid.bytes.end() - 3), -1, "truncated thumbnail");
         test.expect(Bytes(valid.bytes.begin(), valid.bytes.begin() + 50), -1, "truncated MPF segment");
 
+        auto paddedAux = valid.bytes;
+        paddedAux.insert(paddedAux.end(), 64, 0x00);
+        put(paddedAux, 80, static_cast<uint32_t>(paddedAux.size() - valid.thumbnailStarts.front()), 4);
+        test.expect(paddedAux, 2, "auxiliary JPEG with 64-byte DMA trailing zero padding is allowed");
+
+        // Regression: Apple legacy HDR & UltraHDR v1 use MPF auxiliary type 0x000000 with gain-map
+        // metadata in the auxiliary APP1/APP2 (or GContainer Semantic="GainMap" in primary XMP).
+        const std::string xmpPrefix = std::string("http://ns.adobe.com/xap/1.0/") + '\0';
+        const auto appleAuxXmp = makeAppSegment(0xe1,
+            xmpPrefix + "<rdf:Description xmlns:HDRGainMap=\"http://ns.apple.com/HDRGainMap/1.0/\" HDRGainMap:HDRGainMapVersion=\"131072\"/>");
+        test.expect(makeMpf(0xa0030000, {0u}, true, false, 480, {}, appleAuxXmp).bytes, -1,
+            "type-0 MPF auxiliary carrying Apple HDRGainMap XMP must be rejected");
+        const auto hdrgmAuxXmp = makeAppSegment(0xe1,
+            xmpPrefix + "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/>");
+        test.expect(makeMpf(0xa0030000, {0u}, true, false, 480, {}, hdrgmAuxXmp).bytes, -1,
+            "type-0 MPF auxiliary carrying Adobe/UltraHDR hdrgm XMP must be rejected");
+        const auto isoAuxApp2 = makeAppSegment(0xe2, std::string("urn:iso:std:iso:ts:21496:-1") + '\0' + "payload");
+        test.expect(makeMpf(0xa0030000, {0u}, true, false, 480, {}, isoAuxApp2).bytes, -1,
+            "type-0 MPF auxiliary carrying ISO 21496-1 APP2 must be rejected");
+        const auto gcontainerPrimaryXmp = makeAppSegment(0xe1,
+            xmpPrefix + "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" Item:Semantic=\"GainMap\"/>");
+        test.expect(makeMpf(0xa0030000, {0u}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, -1,
+            "MPF primary carrying GContainer Item:Semantic=\"GainMap\" XMP must be rejected");
+
+        const auto appleFixture = fs::path(__FILE__).parent_path() / "fixtures" / "hdr" / "apple-legacy-macos26.jpg";
+        if (!fs::exists(appleFixture)) {
+            throw std::runtime_error("missing apple-legacy-macos26.jpg HDR fixture");
+        }
+        if (sony2fuji::inspectSdrJpegMpf(appleFixture) != -1) {
+            throw std::runtime_error("apple-legacy-macos26.jpg HDR gain-map JPEG must be rejected by SDR MPF validator");
+        }
+
         auto appended = valid.bytes;
         const auto unindexed = jpeg(4, 3);
         appended.insert(appended.end(), unindexed.begin(), unindexed.end());
-        test.expect(appended, -1, "unindexed JPEG immediately after MPF ranges");
+        test.expect(appended, 2, "unindexed trailing JPEG after MPF ranges is allowed");
         auto duplicate = valid.bytes;
         duplicate.insert(duplicate.begin() + 2, valid.bytes.begin() + 2, valid.bytes.begin() + 92);
         test.expect(duplicate, -1, "duplicate MPF index");
         auto declaredPastEoi = valid.bytes;
         put(declaredPastEoi, 64, static_cast<uint32_t>(valid.primaryEnd + 2), 4);
-        declaredPastEoi[valid.primaryEnd] = 0xff;
-        declaredPastEoi[valid.primaryEnd + 1] = 0xd9;
-        test.expect(declaredPastEoi, -1, "later EOI in gap cannot extend primary JPEG");
+        declaredPastEoi[valid.primaryEnd] = 0x00;
+        declaredPastEoi[valid.primaryEnd + 1] = 0x00;
+        test.expect(declaredPastEoi, 2, "primary EOI padding within indexed range is allowed");
 
         if (argc > 1 && sony2fuji::inspectSdrJpegMpf(fs::u8path(argv[1])) != 2) {
             throw std::runtime_error("reported JPEG should contain an accepted MPF thumbnail");

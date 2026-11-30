@@ -263,9 +263,19 @@ public partial class MainWindow
             var sameOpenFile = work.OpenRevision == openRevision && work.File == file;
             if (sameOpenFile)
             {
-                if (!work.Settings.IsHDREditing && work.Lut == lut)
+                if (!work.Settings.IsHDREditing && work.Lut == lut && (current || workerLookAvailable))
                     lookAvailability.ApplyWorkerCheck(work.Lut, workerLookAvailable, work.LookGeneration);
-                viewSourceState.ApplyProbeResult(work.File, work.OpenRevision, afterRenderSource, work.SourceGeneration);
+                if (current || afterRenderSource != null)
+                {
+                    var probeOutcome = viewSourceState.ApplyProbeResult(work.File, work.OpenRevision, afterRenderSource, work.SourceGeneration);
+                    // 当前渲染已核验渲染前后源文件一致；若排队期间缓存身份曾被瞬时探针清空，立即恢复而不误判不可用。
+                    if (current && failure == null && probeOutcome == ViewSourceProbeOutcome.Stale &&
+                        CurrentViewSource == null && beforeRenderSource != null && afterRenderSource != null &&
+                        beforeRenderSource.SameFile(afterRenderSource))
+                    {
+                        viewSourceState.ApplyProbeResult(work.File, work.OpenRevision, afterRenderSource);
+                    }
+                }
             }
             if (sameOpenFile && !work.Settings.IsHDREditing && !workerLookAvailable && work.Lut == lut && failure == null)
                 failure = new FileNotFoundException(Loc.Text("上次使用的外观不可用，请重新选择或导入外观。"), work.Lut);

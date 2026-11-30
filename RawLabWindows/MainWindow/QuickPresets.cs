@@ -25,6 +25,7 @@ public partial class MainWindow
     internal void ShowQuickPresets()
     {
         if (file == null || closing || exporting) return;
+        if (!ResolveTransformDraft()) return;
         PreserveQuickPresetInputs(); CancelCanvasProbeInputs();
         quickPresetsVisible = true; expandedGroup = EditorAdjustmentGroup.Looks;
         suspendedTransform = null;

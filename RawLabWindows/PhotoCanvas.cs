@@ -12,13 +12,14 @@ public sealed class Viewport
     public bool ActualPixels { get; private set; }
     public double Zoom { get; private set; } = 1;
     private double focusX=.5,focusY=.5;
+    private double lastActualToFitRatio=1;
     private Size lastProjection;
     public Vector Pan=>new(Math.Round((.5-focusX)*lastProjection.Width,8),Math.Round((.5-focusY)*lastProjection.Height,8));
     public Size SourceSize { get; private set; }
     public void SetSourceSize(int width,int height) { SourceSize=width>0 && height>0 ? new(width,height) : default;Changed?.Invoke(); }
     public event Action? Changed;
     public event Action? ResolutionChanged;
-    public void Fit() { var wasActual=ActualPixels;ActualPixels=false; Zoom=1; focusX=focusY=.5; Changed?.Invoke();if(wasActual)ResolutionChanged?.Invoke(); }
+    public void Fit() { var wasActual=ActualPixels;ActualPixels=false; Zoom=1; focusX=focusY=.5; lastActualToFitRatio=1; Changed?.Invoke();if(wasActual)ResolutionChanged?.Invoke(); }
     public void Actual() { var wasActual=ActualPixels;ActualPixels=true; Zoom=1; focusX=focusY=.5; Changed?.Invoke();if(!wasActual)ResolutionChanged?.Invoke(); }
     public void ToggleActualPixels() { if(ActualPixels || Zoom!=1)Fit();else Actual(); }
     public void ToggleActualPixelsAt(Point cursor,Rect imageBounds)
@@ -36,16 +37,38 @@ public sealed class Viewport
         Changed?.Invoke();
         if(!wasActual)ResolutionChanged?.Invoke();
     }
-    public void Magnify(double factor) { Zoom=Math.Clamp(Zoom*factor,.1,16); Changed?.Invoke(); }
+    private double EffectiveZoom(double zoom)=>ActualPixels && lastActualToFitRatio>0 ? zoom*lastActualToFitRatio : zoom;
+    public void Magnify(double factor)
+    {
+        if(!double.IsFinite(factor) || factor<=0)return;
+        var old=Zoom;
+        var next=Math.Clamp(old*factor,.1,16);
+        if(next<old)
+        {
+            var oldEffective=EffectiveZoom(old);
+            var nextEffective=EffectiveZoom(next);
+            focusX=PhotoViewProjection.ZoomOutFocus(focusX,oldEffective,nextEffective);
+            focusY=PhotoViewProjection.ZoomOutFocus(focusY,oldEffective,nextEffective);
+        }
+        Zoom=next;
+        Changed?.Invoke();
+    }
     public void MagnifyAt(double factor,Point cursor,Rect imageBounds)
     {
         if(!double.IsFinite(factor) || factor<=0)return;
         var old=Zoom;
         var next=Math.Clamp(old*factor,.1,16);
-        if(next!=old && imageBounds.Width>0 && imageBounds.Height>0 && imageBounds.Contains(cursor))
+        if(next>old && imageBounds.Width>0 && imageBounds.Height>0 && imageBounds.Contains(cursor))
         {
             focusX=PhotoViewProjection.ZoomFocus(focusX,(cursor.X-imageBounds.X)/imageBounds.Width,old,next);
             focusY=PhotoViewProjection.ZoomFocus(focusY,(cursor.Y-imageBounds.Y)/imageBounds.Height,old,next);
+        }
+        else if(next<old)
+        {
+            var oldEffective=EffectiveZoom(old);
+            var nextEffective=EffectiveZoom(next);
+            focusX=PhotoViewProjection.ZoomOutFocus(focusX,oldEffective,nextEffective);
+            focusY=PhotoViewProjection.ZoomOutFocus(focusY,oldEffective,nextEffective);
         }
         Zoom=next;
         Changed?.Invoke();
@@ -57,6 +80,15 @@ public sealed class Viewport
     {
         var value=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,Zoom,focusX,focusY,margin,
             ActualPixels ? 1/dpi.DpiScaleX : 0,ActualPixels ? 1/dpi.DpiScaleY : 0);
+        if(ActualPixels && Zoom>0 && value.Width>0)
+        {
+            var fit=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,1,.5,.5,margin);
+            if(fit.Width>0)lastActualToFitRatio=(value.Width/Zoom)/fit.Width;
+        }
+        else if(!ActualPixels)
+        {
+            lastActualToFitRatio=1;
+        }
         lastProjection=new(value.Width,value.Height);return new(value.X,value.Y,value.Width,value.Height);
     }
     internal int PreviewLongEdge(Size area,DpiScale dpi,Size fallback)

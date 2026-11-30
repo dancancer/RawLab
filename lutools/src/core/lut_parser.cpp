@@ -11,6 +11,18 @@
 #ifdef __APPLE__
 #include <xlocale.h>
 #endif
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+#endif
 #include <set>
 #include <string_view>
 #include <sys/stat.h>
@@ -477,24 +489,77 @@ std::unique_ptr<LUT3D> LUTParser::loadLUT(const std::string& path) {
     return lut->loadFromFile(path) == ErrorCode::Success ? std::move(lut) : nullptr;
 }
 
+namespace {
+bool readLutBytes(const std::filesystem::path& fsPath, std::string& bytes) {
+    constexpr uint64_t kMaxLutBytes = 256ull * 1024ull * 1024ull;
+#ifdef _WIN32
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        handle = ::CreateFileW(
+            fsPath.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (handle != INVALID_HANDLE_VALUE) break;
+        const DWORD err = ::GetLastError();
+        if (attempt < 3 && (err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION)) {
+            ::Sleep(15u << attempt);
+            continue;
+        }
+        return false;
+    }
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    struct HandleGuard {
+        HANDLE h;
+        ~HandleGuard() { ::CloseHandle(h); }
+    } guard{handle};
+    LARGE_INTEGER size{};
+    if (!::GetFileSizeEx(handle, &size) || size.QuadPart < 0 ||
+        static_cast<uint64_t>(size.QuadPart) > kMaxLutBytes) {
+        return false;
+    }
+    const auto total = static_cast<size_t>(size.QuadPart);
+    bytes.resize(total);
+    size_t offset = 0;
+    while (offset < total) {
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(4u * 1024u * 1024u, total - offset));
+        DWORD got = 0;
+        if (!::ReadFile(handle, bytes.data() + offset, chunk, &got, nullptr) || got == 0) {
+            return false;
+        }
+        offset += got;
+    }
+    unsigned char probe = 0;
+    DWORD extra = 0;
+    if (!::ReadFile(handle, &probe, 1, &extra, nullptr) || extra != 0) {
+        return false;
+    }
+    return true;
+#else
+    std::ifstream file(fsPath, std::ios::binary | std::ios::ate);
+    if (!file) return false;
+    const auto length = file.tellg();
+    if (length < 0 || static_cast<uint64_t>(length) > kMaxLutBytes) return false;
+    file.seekg(0);
+    bytes.resize(static_cast<size_t>(length));
+    if ((length > 0 && !file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) ||
+        file.peek() != std::char_traits<char>::eof()) {
+        return false;
+    }
+    return true;
+#endif
+}
+} // namespace
+
 std::shared_ptr<LUT3D> LUTParser::loadLUTCached(const std::string& path) {
     static ParsedResourceCache<std::shared_ptr<LUT3D>> cache;
     const auto format = detectFormat(path);
     if (format != "cube" && format != "vlt") return nullptr;
-    std::ifstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
-    if (!file) {
-        cache.evict(path);
-        return nullptr;
-    }
-    const auto length = file.tellg();
-    if (length < 0 || length > 256u * 1024u * 1024u) {
-        cache.evict(path);
-        return nullptr;
-    }
-    file.seekg(0);
-    std::string bytes(static_cast<size_t>(length), '\0');
-    if ((length > 0 && !file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) ||
-        file.peek() != std::char_traits<char>::eof()) {
+    std::string bytes;
+    if (!readLutBytes(std::filesystem::u8path(path), bytes)) {
         cache.evict(path);
         return nullptr;
     }

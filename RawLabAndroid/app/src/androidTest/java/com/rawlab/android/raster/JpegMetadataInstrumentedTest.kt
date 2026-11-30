@@ -24,7 +24,9 @@ class JpegMetadataInstrumentedTest {
             val description = box("jumd", uuid + byteArrayOf(3) + "c2pa\u0000".toByteArray())
             val c2pa = segment(byteArrayOf(0x4a, 0x50, 0, 1, 0, 0, 0, 1) + box("jumb", description))
             val cases = listOf(jpeg + byteArrayOf(0, 0, 0, 24) + "ftypmp42".toByteArray(),
-                jpeg + "SEFT".toByteArray(), jpeg.copyOfRange(0, 2) + c2pa + jpeg.copyOfRange(2, jpeg.size))
+                jpeg + "SEFT".toByteArray(), jpeg.copyOfRange(0, 2) + c2pa + jpeg.copyOfRange(2, jpeg.size),
+                jpeg + jpeg,
+                jpeg.copyOfRange(0, 2) + segment("JPEG XT".toByteArray()) + jpeg.copyOfRange(2, jpeg.size))
             NativeProcessor(NativeProcessor.CPU).use { processor ->
                 for ((index, bytes) in cases.withIndex()) {
                     val file = File(root, "case-$index.jpg").apply { writeBytes(bytes) }
@@ -34,13 +36,47 @@ class JpegMetadataInstrumentedTest {
                         assertPixelClose(0xff336699.toInt(), rendered.getPixel(0, 0), 2, "JPEG case $index")
                     } finally { rendered.recycle() }
                 }
-                for ((index, bytes) in listOf(jpeg + jpeg,
-                    jpeg.copyOfRange(0, 2) + segment("JPEG XT".toByteArray()) + jpeg.copyOfRange(2, jpeg.size)).withIndex()) {
-                    val rejected = File(root, "rejected-$index.jpg").apply { writeBytes(bytes) }
-                    assertThrows(IOException::class.java) {
-                        processor.preview(rejected, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
-                    }
+                val xmpGainMap = "http://ns.adobe.com/xap/1.0/\u0000<rdf:Description hdrgm:Version=\"1.0\"/>".toByteArray()
+                val gainMapSeg = byteArrayOf(-1, 0xe1.toByte(), ((xmpGainMap.size + 2) shr 8).toByte(), (xmpGainMap.size + 2).toByte()) + xmpGainMap
+                val rejected = File(root, "rejected-gainmap.jpg").apply {
+                    writeBytes(jpeg.copyOfRange(0, 2) + gainMapSeg + jpeg.copyOfRange(2, jpeg.size))
                 }
+                assertThrows(IOException::class.java) {
+                    processor.preview(rejected, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun customMatrixRgbIccAndCoexistingPngCicpDecodeCleanly() {
+        val root = testRoot(InstrumentationRegistry.getInstrumentation().targetContext, "custom-icc-png")
+        try {
+            // Custom bounded matrix-TRC RGB ICC profile (custom primaries not matching Android ColorSpace.Named,
+            // so Android names the decoded ColorSpace.Rgb "Unknown").
+            val customSpace = android.graphics.ColorSpace.Rgb(
+                "CustomCameraRGB",
+                floatArrayOf(0.66f, 0.32f, 0.25f, 0.68f, 0.15f, 0.07f),
+                android.graphics.ColorSpace.ILLUMINANT_D65,
+                2.2,
+            )
+            val bitmap = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888, false, customSpace).apply {
+                eraseColor(0xff336699.toInt())
+            }
+            val customPng = File(root, "custom-icc.png")
+            try { writeBitmap(customPng, bitmap, Bitmap.CompressFormat.PNG) } finally { bitmap.recycle() }
+            RasterImageDecoder.decode(customPng).use { decoded ->
+                assertEquals(4, decoded.width)
+                assertEquals(3, decoded.height)
+            }
+            // Add coexisting Display P3 cICP chunk alongside the PNG's iCCP profile (macOS/iOS/Photoshop pattern).
+            val bytes = customPng.readBytes()
+            val withCicp = bytes.copyOfRange(0, 33) +
+                makePngChunk("cICP", byteArrayOf(12, 13, 0, 1)) +
+                bytes.copyOfRange(33, bytes.size)
+            val coexisting = File(root, "coexisting-cicp.png").apply { writeBytes(withCicp) }
+            RasterImageDecoder.decode(coexisting).use { decoded ->
+                assertEquals(4, decoded.width)
+                assertEquals(3, decoded.height)
             }
         } finally { root.deleteRecursively() }
     }

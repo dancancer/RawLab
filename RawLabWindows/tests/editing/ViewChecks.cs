@@ -50,6 +50,21 @@ internal static class ViewChecks
         check(Math.Abs(cursorScreenBefore - cursorScreenAfter) < 1e-9, "Cursor-anchored zoom keeps the hovered normalized pixel stationary on screen");
         check(PhotoViewProjection.ZoomFocus(0.5, 2.0, 1.0, 0.25) == 0 && PhotoViewProjection.ZoomFocus(0.5, -1.0, 1.0, 0.25) == 1,
             "Cursor-anchored zoom clamps out-of-range normalized anchors inside [0, 1]");
+        var pannedOutMid = PhotoViewProjection.ZoomOutFocus(0.8, 4.0, 2.5);
+        var beforeCenter = PhotoViewProjection.Project(200, 100, 400, 200, 4.0, 0.8, 0.5);
+        var midCenter = PhotoViewProjection.Project(200, 100, 400, 200, 2.5, pannedOutMid, 0.5);
+        var beforeOffset = (beforeCenter.X + beforeCenter.Width / 2) - 100;
+        var midOffset = (midCenter.X + midCenter.Width / 2) - 100;
+        check(Math.Abs(midOffset / beforeOffset - (2.5 - 1.0) / (4.0 - 1.0)) < 1e-9,
+            "Zooming out pulls the image center linearly toward the viewport center");
+        var stepOut = PhotoViewProjection.ZoomOutFocus(pannedOutMid, 2.5, 1.5);
+        var directOut = PhotoViewProjection.ZoomOutFocus(0.8, 4.0, 1.5);
+        check(Math.Abs(stepOut - directOut) < 1e-9, "Center-directed zoom out is independent of step granularity");
+        check(PhotoViewProjection.ZoomOutFocus(0.8, 2.0, 1.0) == 0.5 && PhotoViewProjection.ZoomOutFocus(0.2, 1.5, 0.8) == 0.5,
+            "Zooming out to or below fit aligns the image center with the viewport center");
+        var zoomedTwice = PhotoViewProjection.ZoomFocus(zoomedFocusX, 0.75, 2.0, 4.0);
+        var backToTwo = PhotoViewProjection.ZoomOutFocus(zoomedTwice, 4.0, 2.0);
+        check(Math.Abs(backToTwo - zoomedFocusX) < 1e-9, "Center-directed zoom out retraces cursor-anchored zoom in back to centered fit");
         Console.WriteLine("PASS: view preference, hold/source cancellation, normalized projection, margins and neutral composition");
     }
 }

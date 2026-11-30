@@ -708,6 +708,16 @@ internal static class HotPathIoAndRefreshChecks
                 "Concurrent Retry worker with pre-UnchangedUnavailable generation recovers to Initialized");
             Check(ViewSourceState.ResolveWorkerFrameSource(idA, state.Current(photoA, 10), state.Current(photoA, 10), idA, sameOpenFile: true)?.SameFile(idA) == true,
                 "Recovered ViewSourceState publishes worker frame cleanly without false Stale degrade");
+
+            // Overlapping renders capturing the same generation must not stale-out each other on Unchanged.
+            state.SetOpenPhoto(photoA, revision: 11, idA);
+            var sharedGen = state.Generation;
+            Check(state.ApplyProbeResult(photoA, revision: 11, idA, sharedGen) == ViewSourceProbeOutcome.Unchanged,
+                "First overlapping worker probe reports Unchanged");
+            Check(state.Generation == sharedGen,
+                "Unchanged worker probe must not advance ViewSourceState generation");
+            Check(state.ApplyProbeResult(photoA, revision: 11, idA, sharedGen) == ViewSourceProbeOutcome.Unchanged,
+                "Second overlapping worker with the same generation is not rejected as Stale");
         }
         finally
         {

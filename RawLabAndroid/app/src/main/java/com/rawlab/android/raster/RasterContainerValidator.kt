@@ -28,8 +28,19 @@ internal object RasterContainerValidator {
     const val MAX_PIXELS = 128_000_000L
     const val MAX_PNG16_PIXELS = 32_000_000L
     const val PNG16_TOO_LARGE = "16-bit PNG exceeds the 32 MP decode limit"
-    private val gainMapMarkers = listOf("gainmap", "hdrgm", "hdr-gain-map", "android:gainmap",
-        "urn:iso:std:iso:ts:21496", "iso:ts:21496")
+    private val xmpPrefix = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.US_ASCII)
+    private val isoGainMapPrefix = "urn:iso:std:iso:ts:21496"
+    private val gainMapMarkers = listOf(
+        "http://ns.adobe.com/hdr-gain-map/",
+        "hdrgm:",
+        "urn:com:apple:photo:2020:aux:hdrgainmap",
+        "http://ns.apple.com/hdrgainmap/",
+        isoGainMapPrefix,
+        "android:gainmap",
+        "item:semantic=\"gainmap\"",
+        "item:semantic='gainmap'",
+        "<item:semantic>gainmap</item:semantic>",
+    )
 
     fun inspect(bytes: ByteArray): RasterValidation = inspect(bytes.inputStream(), null)
 
@@ -54,7 +65,7 @@ internal object RasterContainerValidator {
                 prefix[0] == 0xFF.toByte() && prefix[1] == 0xD8.toByte() -> {
                     val mpfCount = file?.let(NativeMpf::inspectSdrJpegMpf) ?: 0
                     if (mpfCount < 0) invalid("Unsupported or invalid MPF images")
-                    else inspectJpeg(stream, mpfCount > 0)
+                    else inspectJpeg(stream)
                 }
                 else -> invalid("Only JPEG and PNG are supported")
             }
@@ -82,10 +93,9 @@ internal object RasterContainerValidator {
         if (depth == 16 && width.toLong() * height > MAX_PNG16_PIXELS) return invalid(PNG16_TOO_LARGE)
         var sawIend = false
         var hasTransparencyChunk = false
-        var hasSrgbProfile = false
         var hasIccProfile = false
+        var hasNonSrgbSdrCicp = false
         var iccProfile: ByteArray? = null
-        var hasUnresolvedColorMetadata = false
         while (!sawIend) {
             val chunkHeader = ByteArray(8)
             if (!readFully(stream, chunkHeader, 0, chunkHeader.size)) return invalid("Truncated PNG")
@@ -97,7 +107,8 @@ internal object RasterContainerValidator {
                 return invalid("Invalid PNG color metadata")
             if (type.contentEquals("iCCP".toByteArray()) && length > IccProfiles.MAX_PROFILE_BYTES)
                 return invalid("PNG ICC profile is too large")
-            val data = if (isMetadataChunk(type) || type.contentEquals("acTL".toByteArray()) ||
+            val isTextChunk = isTextMetadataChunk(type)
+            val data = if (isTextChunk || isColorMetadataChunk(type) || type.contentEquals("acTL".toByteArray()) ||
                 type.contentEquals("tRNS".toByteArray())) ByteArray(length) else null
             if (data != null && !readFully(stream, data, 0, length)) return invalid("Truncated PNG")
             else if (data == null && !skipFully(stream, length)) return invalid("Truncated PNG")
@@ -109,12 +120,14 @@ internal object RasterContainerValidator {
                 type.contentEquals("sRGB".toByteArray()) -> {
                     if (data == null || (data[0].toInt() and 0xFF) !in 0..3)
                         return invalid("Invalid PNG sRGB rendering intent")
-                    hasSrgbProfile = true
                 }
                 type.contentEquals("cICP".toByteArray()) -> {
-                    if (data == null || !data.contentEquals(byteArrayOf(1, 13, 0, 1)))
+                    val isSrgb = data != null && data.contentEquals(byteArrayOf(1, 13, 0, 1))
+                    val isDisplayP3OrBt709 = data != null &&
+                        (data.contentEquals(byteArrayOf(12, 13, 0, 1)) || data.contentEquals(byteArrayOf(1, 1, 0, 1)))
+                    if (!isSrgb && !isDisplayP3OrBt709)
                         return invalid("PNG color metadata is not supported")
-                    hasSrgbProfile = true
+                    if (isDisplayP3OrBt709) hasNonSrgbSdrCicp = true
                 }
                 type.contentEquals("iCCP".toByteArray()) -> {
                     val decoded = if (!hasIccProfile && data != null) IccProfiles.decodePngChunk(data) else null
@@ -122,37 +135,31 @@ internal object RasterContainerValidator {
                     hasIccProfile = true
                     if (depth == 16) iccProfile = decoded
                 }
-                type.contentEquals("gAMA".toByteArray()) || type.contentEquals("cHRM".toByteArray()) ->
-                    hasUnresolvedColorMetadata = true
                 type.contentEquals("mDCv".toByteArray()) ||
                     type.contentEquals("mDCV".toByteArray()) ||
-                    type.contentEquals("cLLi".toByteArray()) -> return invalid("HDR PNG color metadata is not supported")
+                    type.contentEquals("cLLi".toByteArray()) ||
+                    type.contentEquals("cLLI".toByteArray()) -> return invalid("HDR PNG color metadata is not supported")
             }
-            if (data != null && containsGainMapMarker(data)) return invalid("HDR gain maps are not supported")
+            if (isTextChunk && data != null && containsGainMapMarker(data)) return invalid("HDR gain maps are not supported")
             if (type.contentEquals("IEND".toByteArray())) {
                 if (length != 0) return invalid("Invalid PNG end marker")
                 sawIend = true
             }
         }
-        if (stream.read() >= 0) return invalid("Trailing PNG data is not supported")
         if (hasTransparencyChunk) return invalid("Transparent PNG is not supported")
-        if (hasSrgbProfile && hasIccProfile) return invalid("PNG has conflicting color profiles")
-        if (hasUnresolvedColorMetadata && !hasSrgbProfile && !hasIccProfile)
-            return invalid("PNG color metadata is not supported")
+        if (hasNonSrgbSdrCicp && !hasIccProfile) return invalid("PNG color metadata is not supported")
         return RasterValidation(RasterContainerInfo("PNG", width, height, colorType == 6, hasIccProfile, depth, iccProfile))
     }
 
-    private fun inspectJpeg(stream: InputStream, hasMpf: Boolean): RasterValidation {
+    private fun inspectJpeg(stream: InputStream): RasterValidation {
         var marker = nextJpegMarker(stream)
         var frame: RasterContainerInfo? = null
         var iccTotal: Int? = null
         val iccChunks = mutableMapOf<Int, ByteArray>()
         var sawScan = false
-        val c2pa = C2paJpegMetadata()
         while (marker != null) {
             if (marker == 0xD9) {
-                if (!sawScan || !c2pa.isComplete) return invalid("Invalid JPEG frame")
-                if (!hasMpf && hasTrailingJpeg(stream)) return invalid("Invalid JPEG frame")
+                if (!sawScan) return invalid("Invalid JPEG frame")
                 if (iccTotal != null && !IccProfiles.validateJpegChunks(iccChunks, iccTotal))
                     return invalid("Invalid JPEG ICC profile")
                 return frame?.copy(hasColorProfile = iccTotal != null)?.let(::RasterValidation)
@@ -177,26 +184,26 @@ internal object RasterContainerValidator {
             if (length < 2) return invalid("Invalid JPEG segment")
             val bodyLength = length - 2
             val isFrame = marker in setOf(0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF)
-            val body = if (isFrame || marker in 0xE0..0xEF) ByteArray(bodyLength) else null
+            val body = if (isFrame || marker == 0xE1 || marker == 0xE2) ByteArray(bodyLength) else null
             if (body != null && !readFully(stream, body, 0, bodyLength)) return invalid("Truncated JPEG")
             else if (body == null && !skipFully(stream, bodyLength)) return invalid("Truncated JPEG")
-            if (marker == 0xEB) {
-                if (body == null || !c2pa.accept(body)) return invalid("Unsupported JPEG metadata")
-            } else {
-                if (!c2pa.isComplete) return invalid("Truncated JPEG metadata")
-                if (body != null && containsGainMapMarker(body)) return invalid("HDR gain maps are not supported")
-            }
-            if (marker == 0xE2 && body != null && IccProfiles.isJpegPrefix(body)) {
-                if (body.size < 14 || body[11] != 0.toByte()) return invalid("Invalid JPEG ICC profile")
-                val sequence = body[12].toInt() and 0xFF
-                val total = body[13].toInt() and 0xFF
-                if (total == 0 || sequence == 0 || sequence > total ||
-                    (iccTotal != null && iccTotal != total)) return invalid("Invalid JPEG ICC profile")
-                iccTotal = total
-                if (iccChunks.put(sequence, body.copyOfRange(14, body.size)) != null)
-                    return invalid("Invalid JPEG ICC profile")
-                if (iccChunks.values.sumOf { it.size.toLong() } > IccProfiles.MAX_PROFILE_BYTES)
-                    return invalid("JPEG ICC profile is too large")
+            if (marker == 0xE1 && body != null && hasPrefix(body, xmpPrefix) && containsGainMapMarker(body))
+                return invalid("HDR gain maps are not supported")
+            if (marker == 0xE2 && body != null) {
+                if (IccProfiles.isJpegPrefix(body)) {
+                    if (body.size < 14 || body[11] != 0.toByte()) return invalid("Invalid JPEG ICC profile")
+                    val sequence = body[12].toInt() and 0xFF
+                    val total = body[13].toInt() and 0xFF
+                    if (total == 0 || sequence == 0 || sequence > total ||
+                        (iccTotal != null && iccTotal != total)) return invalid("Invalid JPEG ICC profile")
+                    iccTotal = total
+                    if (iccChunks.put(sequence, body.copyOfRange(14, body.size)) != null)
+                        return invalid("Invalid JPEG ICC profile")
+                    if (iccChunks.values.sumOf { it.size.toLong() } > IccProfiles.MAX_PROFILE_BYTES)
+                        return invalid("JPEG ICC profile is too large")
+                } else if (body.toString(Charsets.ISO_8859_1).lowercase().contains(isoGainMapPrefix)) {
+                    return invalid("HDR gain maps are not supported")
+                }
             }
             if (isFrame) {
                 if (frame != null || body == null || body.size < 6) return invalid("Multiple JPEG frames are not supported")
@@ -212,9 +219,6 @@ internal object RasterContainerValidator {
         }
         return invalid("Truncated JPEG")
     }
-
-    internal fun hasTrailingJpeg(stream: InputStream): Boolean =
-        stream.read() == 0xFF && stream.read() == 0xD8
 
     private fun nextJpegScanMarker(stream: InputStream): Int? {
         while (true) {
@@ -245,11 +249,19 @@ internal object RasterContainerValidator {
         return value
     }
 
-    private fun isMetadataChunk(type: ByteArray): Boolean =
+    private fun isTextMetadataChunk(type: ByteArray): Boolean =
         type.contentEquals("iTXt".toByteArray()) || type.contentEquals("tEXt".toByteArray()) ||
-            type.contentEquals("zTXt".toByteArray()) || type.contentEquals("eXIf".toByteArray()) ||
-            type.contentEquals("iCCP".toByteArray()) || type.contentEquals("sRGB".toByteArray()) ||
+            type.contentEquals("zTXt".toByteArray())
+
+    private fun isColorMetadataChunk(type: ByteArray): Boolean =
+        type.contentEquals("iCCP".toByteArray()) || type.contentEquals("sRGB".toByteArray()) ||
             type.contentEquals("cICP".toByteArray())
+
+    private fun hasPrefix(data: ByteArray, prefix: ByteArray): Boolean {
+        if (data.size < prefix.size) return false
+        for (i in prefix.indices) if (data[i] != prefix[i]) return false
+        return true
+    }
 
     private fun containsGainMapMarker(data: ByteArray): Boolean {
         val text = data.toString(Charsets.ISO_8859_1).lowercase()

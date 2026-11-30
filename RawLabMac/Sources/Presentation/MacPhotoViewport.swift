@@ -16,22 +16,42 @@ struct PhotoViewport: Equatable {
             }
         }
     }
-    mutating func zoom(by multiplier: CGFloat) {
-        magnification = min(16, max(0.1, magnification * multiplier))
-    }
-    mutating func zoom(by multiplier: CGFloat, anchor: CGPoint) {
+    mutating func zoom(by multiplier: CGFloat, fitRatio: CGFloat = 1) {
         guard multiplier.isFinite, multiplier > 0 else { return }
         let old = magnification
         let next = min(16, max(0.1, old * multiplier))
-        if next != old, anchor.x.isFinite, anchor.y.isFinite {
+        if next < old {
+            let scale = pixelMode && fitRatio.isFinite && fitRatio > 0 ? fitRatio : 1
+            focus = Self.zoomOutFocus(from: focus, oldEffectiveZoom: old * scale, newEffectiveZoom: next * scale)
+        }
+        magnification = next
+    }
+    mutating func zoom(by multiplier: CGFloat, anchor: CGPoint, fitRatio: CGFloat = 1) {
+        guard multiplier.isFinite, multiplier > 0 else { return }
+        let old = magnification
+        let next = min(16, max(0.1, old * multiplier))
+        if next > old, anchor.x.isFinite, anchor.y.isFinite {
             let clamped = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
             let ratio = old / next
             focus = CGPoint(
                 x: min(1, max(0, clamped.x - (clamped.x - focus.x) * ratio)),
                 y: min(1, max(0, clamped.y - (clamped.y - focus.y) * ratio))
             )
+        } else if next < old {
+            let scale = pixelMode && fitRatio.isFinite && fitRatio > 0 ? fitRatio : 1
+            focus = Self.zoomOutFocus(from: focus, oldEffectiveZoom: old * scale, newEffectiveZoom: next * scale)
         }
         magnification = next
+    }
+    private static func zoomOutFocus(from focus: CGPoint, oldEffectiveZoom: CGFloat, newEffectiveZoom: CGFloat) -> CGPoint {
+        guard focus.x.isFinite, focus.y.isFinite, oldEffectiveZoom.isFinite, newEffectiveZoom.isFinite,
+              oldEffectiveZoom > 0, newEffectiveZoom > 0, newEffectiveZoom < oldEffectiveZoom else { return focus }
+        if newEffectiveZoom <= 1 { return CGPoint(x: 0.5, y: 0.5) }
+        let keep = (1 - 1 / newEffectiveZoom) / (1 - 1 / oldEffectiveZoom)
+        return CGPoint(
+            x: 0.5 + (focus.x - 0.5) * keep,
+            y: 0.5 + (focus.y - 0.5) * keep
+        )
     }
     func factor(fit: CGFloat, displayScale: CGFloat, sourceWidth: CGFloat = 1, renderedWidth: CGFloat = 1) -> CGFloat {
         let pixelFactor = sourceWidth / max(1, renderedWidth) / max(1, displayScale)

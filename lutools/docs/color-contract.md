@@ -179,45 +179,44 @@ the source needs no resizing. Windows decoding and ICC behavior require native
 Windows verification rather than inference from Mac results.
 Windows chooses JPEG/PNG/TIFF/HEIF validation from the file signature, so a misleading
 supported extension does not select the wrong metadata parser. The four clients
-share the SDR MPF validator. It accepts a baseline primary image with only
-VGA/Full HD thumbnails and permits the primary's representative flag to be
-unset. Bytes after the last indexed thumbnail are allowed unless they start with
-a JPEG signature. The validator rejects MPF gain maps, stereo/multi-angle images,
-unknown auxiliary types and invalid image ranges. Each client decodes the
-primary JPEG at full resolution with its platform decoder.
-Unknown non-sRGB PNG color metadata
-without a supported ICC profile is rejected instead of guessed. On Apple,
-SDR PNG8/PNG16 cICP `{1,13,0,1}` (sRGB), `{12,13,0,1}` (Display P3), and
-`{1,1,0,1}` (BT.709) are accepted when ImageIO decodes the declared color space,
-then converted to sRGB. This also applies when a matching ICC profile is present.
-The adapter verifies the decoded space rather than assuming every OS version
-understands cICP. Other combinations remain unsupported: ImageIO on macOS
-27.0.1 ignores `{1,6,0,1}` and returns sRGB with unchanged code values, so accepting
-it would lose the declared transfer function. HDR cICP (including PQ/HLG),
-mastering/content-light metadata and malformed cICP lengths remain rejected.
-Windows and Android retain their existing stricter cICP admission rules;
-Apple's additional SDR combinations rely on the verified ImageIO conversion.
+share the SDR MPF validator. It accepts a primary JPEG with camera or OEM
+auxiliary images (`0x010001`, `0x010002`, or `0x000000`, with or without an MP
+Attribute IFD, parent/child/representative flags, or trailing data) and
+rejects explicit MPF gain maps (`0x050000`), primary/auxiliary XMP or ISO
+21496-1 gain maps (including Apple legacy HDR and UltraHDR v1 auxiliaries
+tagged as `0x000000`), stereo/panorama/multi-angle images
+(`0x020000..0x02ffff`), and structurally invalid, overlapping, or out-of-bounds
+image ranges. Each client decodes the primary JPEG at full resolution with its
+platform decoder.
+Unknown non-sRGB PNG `cICP` metadata without a supported ICC profile is rejected
+instead of guessed; legacy `gAMA`/`cHRM` chunks and `sRGB`/`cICP` coexisting
+with a valid `iCCP` profile are accepted. On Apple, SDR PNG8/PNG16 `cICP`
+`{1,13,0,1}` (sRGB), `{12,13,0,1}` (Display P3), and `{1,1,0,1}` (BT.709) are
+accepted when ImageIO decodes the declared color space, then converted to sRGB.
+This also applies when a matching ICC profile is present. The adapter verifies
+the decoded space rather than assuming every OS version understands `cICP`.
+Other combinations remain unsupported: ImageIO on macOS 27.0.1 ignores
+`{1,6,0,1}` and returns sRGB with unchanged code values, so accepting it would
+lose the declared transfer function. HDR `cICP` (including PQ/HLG),
+mastering/content-light metadata (`mDCv`/`cLLi`), and malformed `cICP` lengths
+remain rejected across all clients. Windows and Android accept `cICP`
+`{1,13,0,1}` directly and accept `{12,13,0,1}` / `{1,1,0,1}` when accompanied by
+a valid `iCCP` profile for color conversion.
 Android uses a separate API-26-compatible platform decoder for validated 8-bit
-JPEG/PNG files.
+JPEG/PNG files and accepts bounded `[0, 1]` SDR RGB color spaces (including
+custom camera/monitor matrix-TRC ICC profiles) while rejecting HDR/extended
+color spaces.
 Opaque integer RGB/RGBA16 PNG uses the bundled PNG decoder to retain all 16 bits,
-applies EXIF orientation once and validates the platform's bounded SDR RGB
-color-space description. Unlike the 8-bit platform decoder, the PNG16 adapter
-converts that RGB description with transfer-function tables and a 3×3 matrix;
-it does not apply the complete embedded ICC through Skia. PNG16 rejects ICC
-profiles with A2B/B2A/D2B/B2D transform tags, including matrix/TRC fallbacks,
-and multi-sample TRC curves that cannot be represented parametrically.
-Accepted matrix/parametric-TRC profiles still depend on Android's color-space
-identification; this is not a claim of arbitrary ICC equivalence to the 8-bit
-decoder or Apple's ColorSync. The platform's
-RGBA_F16/scRGB-nl bounds description of integer-sRGB PNG16 is normalized to
-bounded sRGB before validation. Its owned native RGBA16
-buffer reaches the display-buffer C API without an 8-bit or half-float intermediate;
-untagged RGB assumes sRGB. Actual transparency remains unsupported at either depth.
-After a single JPEG's EOI, Android ignores
-non-JPEG trailing data such as Motion Photo video or SEFT, checking only the
-start of the tail for an unregistered JPEG signature. C2PA-labelled JUMBF APP11
-metadata is accepted, including matching continuations; other APP11 data such
-as JPEG XT remains unsupported.
+applies EXIF orientation once, and converts embedded ICC profiles (matrix/TRC,
+sampled curves, and LUT transforms) to sRGB via native `lcms2`. Its owned native
+RGBA16 buffer reaches the display-buffer C API without an 8-bit or half-float
+intermediate; untagged RGB assumes sRGB. Actual transparency remains unsupported
+at either depth.
+After a primary JPEG's EOI (or PNG's `IEND`), Android ignores trailing data such
+as Motion Photo video, SEFT, or camera trailers. Non-XMP/non-ICC JPEG APP
+segments (including APP11 C2PA/JUMBF and vendor metadata) are ignored; HDR
+gain-map rejection is scoped to APP1 XMP (`http://ns.adobe.com/xap/1.0/\0`),
+APP2 ISO 21496-1, and PNG text chunks.
 Android also supports validated SDR HEIF through the platform decoder on API 28+.
 TIFF and the native file-loader entry point remain unsupported on Android.
 The native clients resolve camera-only settings separately for every mixed-batch

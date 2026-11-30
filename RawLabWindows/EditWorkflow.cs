@@ -203,8 +203,7 @@ public partial class MainWindow
     {
         if(!ready || syncing || file==null || closing || exporting)return null;
         try { return EditorResetTransaction.Prepare(scope,file,openRevision,editRevision,CaptureCurrentEdit(),CurrentResetContext()); }
-        catch(IOException) { return null; }
-        catch(UnauthorizedAccessException) { return null; }
+        catch(Exception error) when (PreviewFallback.IsFileIdentityFailure(error)) { return null; }
     }
 
     internal bool CommitReset(EditorResetTransaction prepared,long expectedRevision)
@@ -212,8 +211,7 @@ public partial class MainWindow
         if(!ready || syncing || file==null || closing || exporting || editRevision!=expectedRevision)return false;
         SavedEdit current;
         try { current=CaptureCurrentEdit(); }
-        catch(IOException) { return false; }
-        catch(UnauthorizedAccessException) { return false; }
+        catch(Exception error) when (PreviewFallback.IsFileIdentityFailure(error)) { return false; }
         return prepared.TryCommit(file,openRevision,editRevision,current,CurrentResetContext(),candidate=>{
             if(prepared.TargetsDraft)
             {
