@@ -5,9 +5,9 @@
 <h1 align="center">RawLab</h1>
 
 <p align="center">
-  <strong>RAW development, film color, and wireless camera workflow — native on every screen.</strong><br>
-  Local-illumination tone mapping, RGB channel curves, built-in film looks &amp; master recipes,<br>
-  and mobile Sony Wi-Fi transfer — powered by one C++ core on macOS, Windows, iPhone, iPad and Android.
+  <strong>RAW development, color science, film optics, and wireless camera workflow — native on every screen.</strong><br>
+  Point Color, Camera Calibration, Selective Color, 8-channel B&amp;W, Halation &amp; Bloom, GPU spatial detail,<br>
+  tone curves, master recipes, and Sony Wi-Fi camera transfer — powered by one C++17 core across macOS, Windows, iPhone, iPad and Android.
 </p>
 
 <p align="center">
@@ -32,36 +32,48 @@
 
 ## Why RawLab
 
-- **Highlight-safe RAW & HDR development.** Develops RAW files from Sony,
-  Fujifilm, Canon, Nikon, Panasonic, Pentax, Sigma X3F and other cameras
-  supported by LibRaw, alongside phone gain-map HDR, Apple ProRAW and ordinary
-  JPEG, PNG, TIFF and HEIF images — non-destructively, with local-illumination
-  highlights/shadows and RGB channel curves.
-- **Film color without brand lock-in.** Built-in film looks and 14 master
-  recipes scale smoothly from 0–200% strength. Import your own CUBE or RLOOK
-  LUTs and split-compare against the neutral rendering at any time.
+- **Highlight-safe RAW & HDR development with full color science.** Develops RAW
+  files from Sony, Fujifilm, Canon, Nikon, Panasonic, Pentax, Sigma X3F and
+  other cameras supported by LibRaw, alongside phone gain-map HDR, Apple ProRAW
+  and ordinary JPEG, PNG, TIFF and HEIF images — non-destructively, with
+  local-illumination highlights/shadows, Tone Curve v2 (free endpoint X/Y,
+  Luminosity and 4-band parametric curves), Camera Calibration, Point Color,
+  Selective Color, Classic 8-channel B&W and GPU spatial detail.
+- **Film color & optical character without brand lock-in.** Built-in film looks
+  and 14 master recipes scale smoothly from 0–200% strength, paired with
+  Halation, Bloom and Negative Asymmetric Grain (`135` / `120` format presets).
+  Import your own CUBE or RLOOK LUTs and split-compare against the neutral
+  rendering at any time.
 - **Camera-to-editor workflow, one engine everywhere.** Connect wirelessly to
-  Sony cameras on Android (**preview** on iOS) for incremental import and
-  live-view tethering, while native SwiftUI/AppKit, Compose and WPF apps render
-  identically through one shared C++17 core.
+  Sony cameras via QR-code Wi-Fi, SSH Access Auth, dual-slot or incremental
+  import and live-view tethering on Android (**preview** on iOS), inspect edits
+  with quantitative RGB/HSB sampling and non-destructive overlays, and render
+  identically across native SwiftUI/AppKit, Compose, WPF, CLI and MCP through
+  one shared C++17 core.
 - **Local, private and open source.** Licensed under `GPL-3.0-only` with no
-  account, no cloud upload and no subscription — every edit runs on your device.
+  account, no cloud upload and no subscription — every edit runs on your device,
+  with optional on-demand hardware-GPU AI denoise models on desktop.
 
-## What's new in 0.11
+## What's new in 0.14
 
 | | |
 | --- | --- |
-| 📷 **Sony Wi-Fi camera import** | Browse, preview and import photos straight from a Sony camera on Android (**preview** on iOS). One-tap incremental import brings in only the new shots, resumes after a disconnect, never downloads a photo twice, and supports JPEG resize in both manual and incremental import. |
-| 🎯 **Wireless tethering** | Live view, phone shutter, tap-to-focus with live-view focus frames and focus area controls, plus automatic transfer of every new shot (including camera-shutter shots) on Android (**preview** on iOS). Verified with Sony α7C II. |
-| 🎚️ **Processing version 3** | Retuned highlights, shadows, contrast, black/white points, vibrance, clarity and dehaze. SDR exposure now covers ±5 EV. Existing edits are validated before upgrading; once saved in 0.11.0, edits **do not support downgrading** to 0.10.x or earlier. |
-| ✏️ **Edited-photo previews & 1:1 mobile zoom** | Pencil markers and thumbnails showing your adjustments on all clients, Edited/Unedited filters on mobile, Recently Opened on iOS, and 1:1 native viewport ROI tiling with progressive zoom on iOS and Android. |
-| 📱 **Redesigned mobile editor** | Compact tool workspaces with Apply/Cancel for each tool, RGB channel curves, cancellable mobile HDR export progress, and a vignetting-correction switch. |
+| 🎨 **Color science suite** | Added **Camera Calibration** (shadow tint & RGB primary hue/saturation), **Point Color** (up to 8 independent swatches), **Selective Color** (9 CMYK bands, relative/absolute), and **Classic B&W 8-Channel Mixer** across all four clients, GPU backends, CLI and MCP. |
+| 🎞️ **Film optics** | Added **Halation**, **Bloom**, and **Negative Asymmetric Grain** with `135` and `120` film format presets plus custom fine-grain controls for organic highlight roll-off and shadow grain behavior. |
+| 🔍 **GPU spatial detail & defringe** | Migrated spatial detail filters to GPU and added **Texture**, **Luminance USM v2** (radius, detail and edge masking), and purple/green **Defringe** for both RAW and raster photos. |
+| ⚡ **On-demand desktop AI denoise models** | Desktop installers for Apple Silicon macOS and Windows x64 no longer pre-bundle AI denoise weights. Models download explicitly in-app on first use (~588 MB on Apple Silicon macOS, ~294 MB on Windows x64; hardware GPU only, noncommercial licenses). |
+| 📷 **Sony QR Wi-Fi connect & cross-client parity** | Added Sony camera **QR-code Wi-Fi connection** and streamlined ZV-E10 tethering on Android and iOS, aligned copy/paste across all four clients, auto-repaired legacy normal-mode X3F edits, and fixed 1:1 ROI preview-to-export parity. |
 
-There are also full-frame Sony 4:3/16:9/1:1 RAW development, more compatible
-rendered DNG, staged exports that never damage existing files, support for
-images over 128 MP and automatic storage cleanup. See the
-[0.11.0 release notes](docs/releases/v0.11/v0.11.0.md) for details, preview
-status and known limits.
+Active `0.14.0` SDR fields write edit JSON schema `20` (rejected by `0.13.x`
+and earlier; edits leaving `0.14.0` fields at defaults still emit schema
+`<= 18`). Recent releases (`0.12`–`0.13`) also brought **Tone Curve v2**
+(free endpoint X/Y, Luminosity mode and 4-band parametric curves), **Color
+Grading v2** with WB Eyedropper and raster relative WB, a **quantitative
+sampling & 5-overlay inspection suite**, continuous **0–100% DualDn AI denoise
+blend**, **Sony SSH Access Auth & α7M5 dual-slot import**, iOS 16-bit PNG
+export, and opt-in redacted diagnostic logging. See the
+[0.14.0 release notes](docs/releases/v0.14/v0.14.0.md) for full details,
+compatibility boundaries and known limits.
 
 ## Screenshots
 
@@ -104,18 +116,31 @@ status and known limits.
 <details open>
 <summary><b>Develop</b></summary>
 
-- Exposure, camera-space white balance, tone, highlights/shadows, black/white
-  points, curves (including RGB channels), HSL with on-photo sampling, color
-  grading, clarity, dehaze, sharpening and vignette.
-- Linear-light wavelet noise reduction with separate luma, chroma and
-  coarse-chroma controls, and deterministic grain.
-- Lens correction, plus crop, rotate, straighten, flip and perspective
-  correction.
-- Normal X3F rendering for supported Sigma DP1S, Merrill and Quattro files.
-  See [scope and limits](lutools/docs/x3f-rendering.md).
-- GPU AI denoising on Apple Silicon macOS and Windows. It requires a hardware
-  GPU, and the models have
+- Exposure (±5 EV SDR), camera-space white balance, on-canvas **WB Eyedropper**,
+  **SDR raster relative WB**, local-illumination highlights/shadows, contrast,
+  black/white points, vibrance, clarity and dehaze.
+- **Tone Curve v2**: master and R/G/B channel curves with unrestricted endpoint
+  X/Y coordinates, monotonic PCHIP interpolation, **Luminosity** curve mode,
+  4-band **Parametric Curves** with adjustable split points, and on-canvas
+  targeted curve dragging.
+- **Color Science**: **Camera Calibration** (shadow tint & RGB primary hue/sat),
+  **Point Color** (up to 8 swatches), **Selective Color** (9 CMYK bands,
+  relative/absolute), **Classic B&W 8-Channel Mixer**, HSL with on-photo
+  sampling, and **Color Grading v2** (per-zone luminance, Global wheel, Blending
+  and Balance).
+- **Spatial Detail & Film Optics**: GPU-accelerated **Texture**, **Luminance
+  USM v2** (radius, detail and edge masking), purple/green **Defringe** (RAW &
+  raster), vignette, **Halation**, **Bloom**, and **Negative Asymmetric Grain**
+  (`135` / `120` format presets + custom controls).
+- Linear-light wavelet noise reduction (luma, chroma, coarse-chroma) and
+  on-demand hardware-GPU **AI denoising** on Apple Silicon macOS (Core ML) and
+  Windows x64 (DirectML) with continuous 0–100% DualDn strength blending.
+  Models download explicitly in-app on first use, require a hardware GPU with
+  no CPU neural fallback (excluded on Intel macOS), and keep
   [separate noncommercial licenses](docs/reference/licensing.md).
+- Lens correction (distortion, TCA, vignetting), crop, rotate, straighten, flip
+  and perspective correction, plus normal X3F rendering for supported Sigma
+  DP1S, Merrill and Quattro files ([scope and limits](lutools/docs/x3f-rendering.md)).
 
 </details>
 
@@ -124,8 +149,8 @@ status and known limits.
 
 - Built-in film looks and 14 master recipes with 0–200% strength.
 - CUBE/RLOOK import, look categories, search and a Recent list.
-- Presets, selective copy/paste and synchronization that show which fields
-  will change before they are applied.
+- Presets, cross-client selective copy/paste and synchronization that show
+  which fields will change before they are applied.
 
 </details>
 
@@ -143,12 +168,19 @@ status and known limits.
 <details>
 <summary><b>Workflow</b></summary>
 
-- Sony Wi-Fi camera import and wireless tethering (with tap-to-focus and focus
-  area controls) on Android, with iOS in preview.
+- Sony Wi-Fi camera import (QR-code Wi-Fi connect, SSH Access Auth, dual-slot
+  import, incremental resume and JPEG resize) and live-view wireless tethering
+  (tap-to-focus, focus area controls, α7C II & streamlined ZV-E10 workflow) on
+  Android, with iOS in preview.
+- **Quantitative sampling & inspection suite**: live `RGB + HSB` probe,
+  histogram luminance cursor, up to 4 geometry-tracking pinned anchors, and 5
+  non-destructive viewport overlays (Sketch Luminance, Warm/Cool B&W Contrast,
+  Oversaturation Thermal Map, Skin-Hue Zoom, and 50% Neutral Gray Rest Overlay).
 - Per-photo edit memory, collections, and resumable batch export with frozen
   settings, cancellation and retry.
-- Pencil markers and thumbnails showing your adjustments, 1:1 mobile viewport
-  ROI zoom, plus desktop Edit, Select and Preview workspaces.
+- Pencil markers and thumbnails showing your adjustments, 1:1 viewport ROI
+  zoom, desktop Edit / Select / Preview workspaces, and opt-in redacted
+  diagnostic logging ([contract](docs/reference/diagnostic-logging.md)).
 - System Open With, file drop and photo sharing; multiple photos open as a
   collection.
 - Six interface languages: English, 简体中文, 日本語, Deutsch, Español and
@@ -159,9 +191,11 @@ status and known limits.
 <details>
 <summary><b>Export</b></summary>
 
-- JPEG on all clients, 16-bit PNG on Windows, macOS and Android, and rendered
-  DNG with embedded previews on all clients.
-- Original size or long-edge sizing. Readable capture metadata is retained.
+- JPEG (with embedded `sRGB IEC61966-2.1` ICC profile and deterministic 8-bit
+  dithering), lossless **16-bit PNG**, and 16-bit rendered DNG with embedded
+  previews on all four clients.
+- Original size or long-edge sizing with post-resize **Output Sharpening**
+  (`Off / Low / Standard / High`) and preserved capture metadata.
 - Exports write to a temporary file and replace the target only when complete,
   so a cancelled or failed export never damages an existing file.
 
@@ -172,8 +206,12 @@ status and known limits.
 
 - A shared C++17 core with Metal, Direct3D 11 and OpenGL ES acceleration and
   automatic CPU fallback.
-- A command-line tool, desktop Agent recipes and an MCP server that use the
-  same processing core as the apps. See [Edit JSON and Agent interface](lutools/docs/edit-json.md).
+- A command-line tool (`sony2fuji` with `--analyze`, `--sample`,
+  `--print-transfer` and unified `gui_store` sync), schema `20` Edit JSON,
+  desktop hot-reload transfer (`rawlab-transfer-v1.json`) and the
+  [`rawlab_mcp`](tools/mcp/README.md) MCP server (read-only B→S→H diagnostics,
+  catalog look lookup and gated `--enable-gui-sync`). See
+  [Edit JSON and Agent interface](lutools/docs/edit-json.md).
 - A [color and rendering contract](lutools/docs/color-contract.md) shared by
   every client.
 
@@ -217,7 +255,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 ## Documentation
 
 - [Documentation index](docs/README.md): guides, references and design documents
-- [Release notes](docs/releases/v0.11/v0.11.0.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.14.0)](docs/releases/v0.14/v0.14.0.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md)
 
@@ -234,7 +272,11 @@ forks run on hosted CI.
 Editing happens entirely on your device. Anonymous usage statistics are
 on by default and can be turned off in the app. They never include photos,
 previews, file names, paths or EXIF data. See the
-[usage statistics contract](docs/reference/rum-analytics.md).
+[usage statistics contract](docs/reference/rum-analytics.md). Optional
+diagnostic session recording is off by default, bounded to a 30-minute lease,
+redacts local paths and media file names, and stays offline unless you
+explicitly export or upload a bundle; see the
+[diagnostic logging contract](docs/reference/diagnostic-logging.md).
 
 ## License
 
