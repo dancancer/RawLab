@@ -929,8 +929,13 @@ final class CameraOriginalStore {
         }
     }
 
-    func beginTether(device: CameraDeviceIdentity, connectionKey: String, baseline: [CameraRemoteAsset]) throws {
-        try change { state.tether = CameraTetherRecord(id: UUID(), camera: device, connectionKey: connectionKey, baseline: Set(baseline.map { $0.snapshot.key })) }
+    func beginTether(device: CameraDeviceIdentity, connectionKey: String, baseline: [CameraRemoteAsset],
+                     hasUninspectedHandles: Bool = false) throws {
+        var baselineKeys = Set(baseline.map { $0.snapshot.key })
+        if hasUninspectedHandles, baselineKeys.isEmpty {
+            baselineKeys.insert("legacy-uninspected-baseline")
+        }
+        try change { state.tether = CameraTetherRecord(id: UUID(), camera: device, connectionKey: connectionKey, baseline: baselineKeys) }
     }
     func resumeTether(device: CameraDeviceIdentity, connectionKey: String, assets: [CameraRemoteAsset],
                       verifySaved: (CameraTransferJob.BoundItem) throws -> String,

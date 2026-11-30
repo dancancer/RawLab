@@ -1738,4 +1738,47 @@ class CameraTetherLivenessTest {
             }
         }
     }
+
+    @Test
+    fun legacyFreshTetherStartBoundsInitialObjectInfoQueriesOnLargeCard() = withWorkspace { _, store, journal, lock ->
+        val basePayload = rawPayload(60)
+        val initialEntries = (1..1_000).map { index ->
+            FakeCardEntry(index, 1, "DSC%05d.ARW".format(index), 1_730_000_000_000L + index * 1_000L, basePayload)
+        }
+        FakeTetherCameraServer(legacy = true, initialEntries = initialEntries).use { camera ->
+            val clock = VirtualLoopClock(camera)
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val controller = CameraTetherController(controllerScope, store, journal, lock, {}, clock::now, clock::pause)
+            try {
+                controller.start(
+                    camera.socketFactory(),
+                    InetAddress.getLoopbackAddress(),
+                    UUID.randomUUID(),
+                    SonyCameraModel.ZVE10,
+                    "qr-wifi:DIRECT-6hE1:ZV-E10",
+                    CameraImportDestination(),
+                    resume = false,
+                    cardSavingConfirmed = true,
+                )
+                clock.awaitParked(controller)
+                assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
+                val initial1008 = camera.objectInfo1008Calls.get()
+                assertTrue(
+                    "Fresh legacy tether start on 1000-file card must bound 0x1008 queries to <= $LEGACY_BASELINE_ANCHOR_LIMIT (actual=$initial1008)",
+                    initial1008 in 1..LEGACY_BASELINE_ANCHOR_LIMIT,
+                )
+
+                camera.resetCounters()
+                camera.addEntry(FakeCardEntry(1_001, 1, "DSC01001.ARW", 1_730_002_000_000L, rawPayload(61)))
+                assertTrue(clock.stepParkedTick(controller, deltaMillis = 120_000L))
+                assertEquals(listOf("DSC01001.ARW"), controller.state.value.saved.map { it.photo.name })
+                assertEquals(3, camera.objectInfo1008Calls.get())
+            } finally {
+                controller.stop(ended = true)
+                controller.join()
+                clock.close()
+                controllerScope.cancel()
+            }
+        }
+    }
 }

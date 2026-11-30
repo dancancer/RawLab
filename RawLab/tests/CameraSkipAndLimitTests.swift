@@ -588,7 +588,8 @@ struct CameraSkipAndLimitTests {
             ("testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew", testLegacySameHostHintReceivesConsecutiveShotsAndDoesNotLoopWhenNothingNew),
             ("testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter", testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter),
             ("testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary", testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary),
-            ("testSSHAccessAuthFlowAndLiveViewOverTunnel", testSSHAccessAuthFlowAndLiveViewOverTunnel)
+            ("testSSHAccessAuthFlowAndLiveViewOverTunnel", testSSHAccessAuthFlowAndLiveViewOverTunnel),
+            ("testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline", testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline)
         ]
         #if os(macOS)
         suite.append(("testP222HardExitSubprocessDurabilityAndOrphanCleanup", testP222HardExitSubprocessDurabilityAndOrphanCleanup))
@@ -3708,5 +3709,117 @@ struct CameraSkipAndLimitTests {
             controller.stop { continuation.resume() }
         }
         await drainBackend(backend)
+    }
+
+    @MainActor static func testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-stream-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CameraOriginalStore(directory: root)
+        let rawBytes = validRAWBytes(88)
+
+        // 1) Legacy import with 90 handles enters .browsing immediately and streams newest handles first.
+        let importEntries = (1...90).map { index in
+            FakeSonyCameraEntry(
+                content: UInt32(index),
+                name: String(format: "DSC%05d.ARW", index),
+                createdMillis: 1_730_000_000_000 + UInt64(index) * 1_000,
+                bytes: rawBytes,
+                legacyCreated: String(format: "20261130T15%02d%02d", (index / 60) % 60, index % 60)
+            )
+        }
+        let importChannel = FakeSonyCameraChannel(mode: .legacy, entries: importEntries)
+        var observedProgress: [(Int, Int)] = []
+        let importBackend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+            try SonyCameraSession(client: CameraPTPClient(command: importChannel, event: nil), purpose: purpose)
+        }
+        let importEndpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:ZVE10-STREAM", label: "ZV-E10")
+        var sawBrowsingBeforeFullScan = false
+        var firstAssetNameSeen: String?
+        let stateLock = NSLock()
+        let importRun = IOSCameraRun(endpoint: importEndpoint, mode: .importing, cardConfirmed: false, resumeTether: false) { event in
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            switch event {
+            case .phase(let phase) where phase == .browsing:
+                if importChannel.objectInfoCalls < importEntries.count {
+                    sawBrowsingBeforeFullScan = true
+                }
+            case .listingProgress(let value):
+                if let value { observedProgress.append(value) }
+            case .assets(let values):
+                if firstAssetNameSeen == nil, let first = values.first {
+                    firstAssetNameSeen = first.snapshot.name
+                }
+            default:
+                break
+            }
+        }
+        importBackend.connect(importRun, resumeTether: false)
+        try await waitUntil(timeout: 20) {
+            importBackend.queue.sync { importRun.knownAssets.count == 90 }
+        }
+        let (enteredEarly, firstSeen, progressSnapshots) = stateLock.withLock {
+            (sawBrowsingBeforeFullScan, firstAssetNameSeen, observedProgress)
+        }
+        try check(enteredEarly,
+                  "Legacy import enters .browsing before scanning all 90 handles via 0x1008")
+        try check(firstSeen == "DSC00090.ARW",
+                  "Legacy import streams newest handle first (got \(String(describing: firstSeen)))")
+        try check(progressSnapshots.first?.0 == 0 && progressSnapshots.first?.1 == 90 && progressSnapshots.count >= 3,
+                  "Legacy import emits determinate progress updates across batches (\(progressSnapshots))")
+        await withCheckedContinuation { continuation in
+            importBackend.stop(importRun) { continuation.resume() }
+        }
+        await drainBackend(importBackend)
+
+        // 2) Legacy fresh tether on 500-handle card bounds initial 0x1008 queries and reconciles new shot with 1 discovery 0x1008.
+        var sharedEntries = (1...500).map { index in
+            FakeSonyCameraEntry(
+                content: UInt32(index),
+                name: String(format: "DSC%05d.ARW", index),
+                createdMillis: 1_730_000_000_000 + UInt64(index) * 1_000,
+                bytes: rawBytes
+            )
+        }
+        var sharedHint: Int64 = 0
+        var total1008 = 0
+        var countingChannels: [FakeSonyCameraChannel] = []
+        let tetherBackendCounted = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+            let snapshot = stateLock.withLock { (sharedEntries, sharedHint) }
+            let ch = FakeSonyCameraChannel(mode: .legacy, supportsTethering: true, entries: snapshot.0)
+            ch.tetherExtraProps = [(0xd215, 4, false, 1, snapshot.1)]
+            stateLock.withLock { countingChannels.append(ch) }
+            return try SonyCameraSession(client: CameraPTPClient(command: ch, event: nil), purpose: purpose)
+        }
+        let tetherController = IOSCameraController(backend: tetherBackendCounted)
+        tetherController.connect(
+            endpoint: IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:ZVE10-TETHER-500", label: "ZV-E10"),
+            mode: .tethering,
+            cardConfirmed: true,
+            resume: false
+        )
+        try await waitUntil(timeout: 20) { tetherController.phase == .ready }
+        total1008 = stateLock.withLock { countingChannels.reduce(0) { $0 + $1.objectInfoCalls } }
+        try check(total1008 > 0 && total1008 <= 8,
+                  "Fresh legacy tether on 500-file card bounds initial 0x1008 calls to <= 8 (got \(total1008))")
+
+        let currentRemoteChannel = stateLock.withLock { () -> FakeSonyCameraChannel? in
+            let latest = countingChannels.last
+            countingChannels.removeAll()
+            sharedEntries.append(FakeSonyCameraEntry(content: 501, name: "DSC00501.ARW", createdMillis: 1_730_001_000_000, bytes: validRAWBytes(89)))
+            sharedHint = 0x8001
+            return latest
+        }
+        currentRemoteChannel?.setExtraProperty(0xd215, value: 0x8001, enabled: 1)
+        try await waitUntil(timeout: 20) {
+            tetherController.phase == .ready && tetherController.recentTetherOriginals.count == 1
+        }
+        let shot1008 = stateLock.withLock { countingChannels.reduce(0) { $0 + $1.objectInfoCalls } }
+        try check(tetherController.recentTetherOriginals.first?.name == "DSC00501.ARW" && shot1008 <= 3,
+                  "Legacy tether incremental shot on 500-file card only queries new handle (0x1008 calls=\(shot1008))")
+        await withCheckedContinuation { continuation in
+            tetherController.stop { continuation.resume() }
+        }
+        await drainBackend(tetherBackendCounted)
     }
 }

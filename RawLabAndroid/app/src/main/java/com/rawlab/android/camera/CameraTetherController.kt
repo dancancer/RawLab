@@ -459,7 +459,10 @@ internal class CameraTetherController(private val scope: CoroutineScope, private
 
     private suspend fun observe(current: Active, cameraId: String, model: SonyCameraModel,
         destination: CameraImportDestination): Boolean {
-        val snapshot = current.transport.readCard(incremental = !current.initialObservation)
+        val snapshot = current.transport.readCard(
+            incremental = !current.initialObservation,
+            initialBaselineOnly = current.initialObservation && current.run == null,
+        )
         var receivedNewOriginal = false
         storeLock.withLock {
             current.permit.check()

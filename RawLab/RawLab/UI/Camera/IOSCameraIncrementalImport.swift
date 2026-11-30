@@ -14,7 +14,8 @@ struct IOSCameraIncrementalImport: View {
     var body: some View {
         let job = model.displayedIncrementalJob
         let pending = job.flatMap { !$0.complete ? $0 : nil }
-        let scan = model.phase == .browsing && !model.scanning && pending == nil
+        let scanningCard = model.scanning || model.isListingCard
+        let scan = model.phase == .browsing && !scanningCard && pending == nil
             ? model.incrementalScan(customCutoff: model.customCutoff, includeUndated: model.includeUndated) : nil
         VStack(spacing: 0) {
             ScrollView {
@@ -30,9 +31,19 @@ struct IOSCameraIncrementalImport: View {
                     }
                     if model.phase == .receiving || pending != nil {
                         taskStatus(job)
-                    } else if model.scanning {
-                        HStack { ProgressView(); Text(L10n.text("正在扫描相机…")) }
+                    } else if scanningCard {
+                        if let listing = model.cardListingProgress, listing.total > 0 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ProgressView(value: Double(listing.scanned), total: Double(listing.total))
+                                    .tint(.yellow)
+                                Text("\(L10n.text("正在扫描相机…")) \(listing.scanned) / \(listing.total)")
+                                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                            }
                             .accessibilityIdentifier("camera.incremental.scanning")
+                        } else {
+                            HStack { ProgressView(); Text(L10n.text("正在扫描相机…")) }
+                                .accessibilityIdentifier("camera.incremental.scanning")
+                        }
                     } else if let scan {
                         if let job, job.complete {
                             completion(job)
@@ -57,7 +68,8 @@ struct IOSCameraIncrementalImport: View {
                     }
                 } else if let pending {
                     action(L10n.text(model.connected ? "继续未完成" : "重新连接并继续"),
-                           id: "camera.incremental.resume", perform: { resume(pending) })
+                           id: "camera.incremental.resume", disabled: model.connected && model.isListingCard,
+                           perform: { resume(pending) })
                 } else if !model.connected {
                     action(L10n.text("重新连接"), id: "camera.incremental.reconnect", perform: reconnect)
                 } else if let scan, scan.needsCutoffConfirmation {

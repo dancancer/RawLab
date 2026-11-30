@@ -193,6 +193,176 @@ class CameraConnectionLifecycleTest {
     }
 
     @Test
+    fun resolveCameraAccessAuthSkipsSshProbeWhenCancelledDuringDirectAttempt() {
+        runBlocking {
+            val loopback = InetAddress.getLoopbackAddress()
+            var probeCalled = 0
+            val resolution = resolveCameraAccessAuth(
+                cameraId = "qr-wifi:DIRECT-6hE1:ZV-E10",
+                loadSaved = { null },
+                probeSsh = {
+                    probeCalled++
+                    error("probeSsh must not run after local cancellation")
+                },
+                connectSsh = { _, _, _ -> error("unexpected") },
+                tryDirect = { throw java.net.SocketException("Socket closed") },
+                isCancelled = { true },
+            )
+            assertEquals(0, probeCalled)
+            assertEquals(
+                CameraAuthResolution.Failed(SonyCameraConnection.Failure.DISCONNECTED),
+                resolution,
+            )
+        }
+    }
+
+    @Test
+    fun openCameraImportSessionDefersLegacyObjectInfoAndStreamsNewestHandlesFirst() {
+        runBlocking {
+            val objectInfoHandles = CopyOnWriteArrayList<Int>()
+            val serverFailure = AtomicReference<Throwable?>(null)
+            val totalHandles = 80
+            val rawHeader = byteArrayOf(0x49, 0x49, 0x2a, 0x00, 1, 2, 3, 4)
+            val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
+            val worker = Thread {
+                try {
+                    // Connection #1: mobile probe (0x1001) -> closed, Connection #2: legacy session.
+                    repeat(2) {
+                        server.accept().use { command ->
+                            val (initType, _) = readPtpPacket(command)
+                            assertEquals(1, initType)
+                            writePtpPacket(command, 2, ByteArray(24))
+                            server.accept().use { event ->
+                                val (eventType, _) = readPtpPacket(event)
+                                assertEquals(3, eventType)
+                                writePtpPacket(event, 4, ByteArray(0))
+                                while (true) {
+                                    val (packetType, packetBytes) = try {
+                                        readPtpPacket(command)
+                                    } catch (_: IOException) {
+                                        break
+                                    }
+                                    if (packetType != 6) continue
+                                    val buf = ByteBuffer.wrap(packetBytes).order(ByteOrder.LITTLE_ENDIAN)
+                                    buf.int
+                                    val op = buf.short.toInt() and 0xFFFF
+                                    val tid = buf.int
+                                    when (op) {
+                                        0x1001 -> {
+                                            val deviceData = buildSonyDeviceInfo(
+                                                intArrayOf(0x1001, 0x1002, 0x1004, 0x1007, 0x1008, 0x1009, 0x100a, 0x9201, 0x9202, 0x9209, 0x9212),
+                                                model = "ZV-E10",
+                                                firmware = "2.02",
+                                            )
+                                            sendPtpData(command, tid, deviceData)
+                                            sendPtpResponse(command, 0x2001, tid)
+                                        }
+                                        0x1002, 0x9201, 0x9212 -> sendPtpResponse(command, 0x2001, tid)
+                                        0x9202 -> {
+                                            val desc = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                                                .putShort(0x12c.toShort())
+                                                .putInt(0)
+                                                .putInt(1)
+                                                .putShort(0xd2c1.toShort())
+                                                .array()
+                                            sendPtpData(command, tid, desc)
+                                            sendPtpResponse(command, 0x2001, tid)
+                                        }
+                                        0x1004 -> {
+                                            sendPtpData(command, tid, leU32(1) + leU32(0x10001))
+                                            sendPtpResponse(command, 0x2001, tid)
+                                        }
+                                        0x1007 -> {
+                                            val handles = ByteArrayOutputStream().apply {
+                                                write(leU32(totalHandles))
+                                                for (h in 1..totalHandles) write(leU32(h))
+                                            }.toByteArray()
+                                            sendPtpData(command, tid, handles)
+                                            sendPtpResponse(command, 0x2001, tid)
+                                        }
+                                        0x1008 -> {
+                                            val handle = buf.int
+                                            objectInfoHandles += handle
+                                            val name = "DSC%05d.ARW".format(handle)
+                                            val info = ByteArrayOutputStream().apply {
+                                                write(leU32(0x10001))
+                                                write(leU16(0xb101))
+                                                write(leU16(0))
+                                                write(leU32(rawHeader.size))
+                                                write(ByteArray(40))
+                                                write(ptpText(name))
+                                                write(ptpText("20261130T150000"))
+                                                write(ptpText(""))
+                                                write(ptpText(""))
+                                            }.toByteArray()
+                                            sendPtpData(command, tid, info)
+                                            sendPtpResponse(command, 0x2001, tid)
+                                        }
+                                        0x1009 -> {
+                                            sendPtpData(command, tid, rawHeader)
+                                            sendPtpResponse(command, 0x2001, tid)
+                                        }
+                                        else -> sendPtpResponse(command, 0x2005, tid)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    serverFailure.set(t)
+                }
+            }.apply { start() }
+
+            val factory = object : SocketFactory() {
+                override fun createSocket(): Socket = object : Socket() {
+                    override fun connect(ignored: SocketAddress?, timeout: Int) {
+                        super.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), server.localPort), timeout)
+                    }
+                }
+                override fun createSocket(host: String?, port: Int) = throw UnsupportedOperationException()
+                override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+                override fun createSocket(host: InetAddress?, port: Int) = throw UnsupportedOperationException()
+                override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int) = throw UnsupportedOperationException()
+            }
+
+            try {
+                val connected = openCameraImportSession(
+                    createMobile = { SonyMobileSession(factory, InetAddress.getLoopbackAddress(), UUID.randomUUID()) {} },
+                    createLegacy = { com.rawlab.android.camera.protocol.SonyLegacyImportSession(factory, InetAddress.getLoopbackAddress(), UUID.randomUUID()) {} },
+                    initializeRemote = false,
+                    deferLegacyListing = true,
+                )
+                try {
+                    assertEquals("Connection must complete with 0 GetObjectInfo (0x1008) calls", 0, objectInfoHandles.size)
+                    assertTrue(connected.listing.assets.isEmpty())
+                    assertEquals((totalHandles downTo 1).toList(), connected.pendingLegacyHandles)
+
+                    val legacy = connected.session as com.rawlab.android.camera.protocol.SonyLegacyImportSession
+                    val firstChunk = legacy.inspectHandlesBatch(connected.pendingLegacyHandles.subList(0, LEGACY_LISTING_BATCH_SIZE))
+                    assertEquals(LEGACY_LISTING_BATCH_SIZE, objectInfoHandles.size)
+                    assertEquals("Newest handle on card must be inspected first", totalHandles, objectInfoHandles.first())
+                    assertEquals("DSC00080.ARW", firstChunk.first().name)
+                    assertEquals("DSC00056.ARW", firstChunk.last().name)
+
+                    // Newest photo can be downloaded immediately before older card handles are scanned.
+                    val downloaded = ByteArrayOutputStream()
+                    legacy.download(connected.device, firstChunk.first(), downloaded, null)
+                    org.junit.Assert.assertArrayEquals(rawHeader, downloaded.toByteArray())
+                    assertEquals("Only the first batch + 2 pre/post download checks should have called 0x1008",
+                        LEGACY_LISTING_BATCH_SIZE + 2, objectInfoHandles.size)
+                } finally {
+                    connected.session.close()
+                }
+                server.close()
+                worker.join(3_000)
+                serverFailure.get()?.let { throw AssertionError("Server failed", it) }
+            } finally {
+                server.close()
+            }
+        }
+    }
+
+    @Test
     fun openCameraImportSessionRetriesWithRemoteInitWhen0x923cRejects2005() {
         runBlocking {
         val observedOps = CopyOnWriteArrayList<Int>()
@@ -424,7 +594,11 @@ class CameraConnectionLifecycleTest {
         socket.getOutputStream().flush()
     }
 
-    private fun buildSonyDeviceInfo(ops: IntArray): ByteArray {
+    private fun buildSonyDeviceInfo(
+        ops: IntArray,
+        model: String = "ILCE-7M5",
+        firmware: String = "1.00",
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(leU16(100))
         out.write(leU32(17))
@@ -435,8 +609,8 @@ class CameraConnectionLifecycleTest {
         for (op in ops) out.write(leU16(op))
         out.write(ByteArray(16))
         out.write(ptpText("Sony Corporation"))
-        out.write(ptpText("ILCE-7M5"))
-        out.write(ptpText("1.00"))
+        out.write(ptpText(model))
+        out.write(ptpText(firmware))
         out.write(ptpText("fixture"))
         return out.toByteArray()
     }

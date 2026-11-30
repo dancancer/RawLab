@@ -100,6 +100,7 @@ struct IOSCameraImportPreferences: Codable {
     @Published private(set) var latestOriginal: CameraStoredOriginal?
     @Published private(set) var importPreferences = IOSCameraImportPreferences()
     @Published private(set) var scanning = false
+    @Published private(set) var cardListingProgress: (scanned: Int, total: Int)?
     @Published private(set) var incrementalJobID: UUID?
     @Published var customCutoff: Date?
     @Published var includeUndated = false
@@ -154,6 +155,7 @@ struct IOSCameraImportPreferences: Codable {
         liveViewFrames = focusController.liveViewFrames
     }
     var connected: Bool { run != nil && phase != .connecting && phase != .paused && phase != .idle }
+    var isListingCard: Bool { cardListingProgress != nil }
     var busy: Bool { [.connecting, .receiving, .capturing].contains(phase) || parameterBusy || focusBusy || scanning }
     var selectedAssets: [CameraRemoteAsset] { assets.filter { selection.contains($0.id) } }
     var selectionBytes: UInt64 { selectedAssets.reduce(0) { $0 + $1.snapshot.size } }
@@ -197,7 +199,7 @@ struct IOSCameraImportPreferences: Codable {
         skippedCameraKey = nil; skippedAssets = []
         accessAuthPrompt = nil; accessAuthSubmitting = false
         self.endpoint = endpoint; self.mode = mode; sessionStartedAt = Date()
-        scanning = false; incrementalJobID = nil; contentsFamily = nil
+        scanning = false; cardListingProgress = nil; incrementalJobID = nil; contentsFamily = nil
         customCutoff = nil; includeUndated = false
         assets = []; manualAssets = []; selection = []; thumbnails = [:]; pendingThumbnails = []; unavailableThumbnails = []; thumbnailOrder = []
         latestOriginal = nil; previewLoading = false
@@ -265,7 +267,11 @@ struct IOSCameraImportPreferences: Codable {
             listingLimitExceeded = false
             assets = values
             manualAssets = Self.manualBrowseOrder(values)
-            selection.formIntersection(Set(values.map(\.id))); scanning = false
+            selection.formIntersection(Set(values.map(\.id)))
+            if cardListingProgress == nil { scanning = false }
+        case .listingProgress(let value):
+            cardListingProgress = value
+            if value == nil { scanning = false }
         case .properties(let values, let writable, let shutter, let canCancelTouchFocus):
             properties = values; self.writable = writable; shutterReady = shutter; self.canCancelTouchFocus = canCancelTouchFocus
             focusController.onProperties(
@@ -317,7 +323,7 @@ struct IOSCameraImportPreferences: Codable {
         case .failure(let error):
             accessAuthPrompt = nil; accessAuthSubmitting = false
             parameterBusy = false
-            previewLoading = false; shutterReady = false; scanning = false; progress = nil
+            previewLoading = false; shutterReady = false; scanning = false; cardListingProgress = nil; progress = nil
             if case CameraProtocolError.tetherRecoveryRequired = error { manualImportRequired = true }
             else { manualImportRequired = false }
             if case CameraProtocolError.localNetworkDenied = error { localNetworkDenied = true }
@@ -364,7 +370,7 @@ struct IOSCameraImportPreferences: Codable {
         callbackOwner = UUID(); run = nil; phase = .paused; parameterBusy = false
         canCancelTouchFocus = false; shutterReady = false
         focusController.reset(preserveLastRatio: false)
-        previewLoading = false; pendingThumbnails = []; scanning = false; progress = nil; listingLimitExceeded = false
+        previewLoading = false; pendingThumbnails = []; scanning = false; cardListingProgress = nil; progress = nil; listingLimitExceeded = false
         localNetworkDenied = false; photoLibraryPermissionDenied = false
         accessAuthPrompt = nil; accessAuthSubmitting = false
         lastSavedToPhotoLibraryCount = 0; lastManualImportOriginals = []
@@ -426,7 +432,7 @@ struct IOSCameraImportPreferences: Codable {
         backend.importAssets(selectedAssets, jpeg: jpeg, run: run)
     }
     func resumeImport(_ job: CameraTransferJob) {
-        guard let run, mode == .importing, phase == .browsing, !scanning else { return }
+        guard let run, mode == .importing, phase == .browsing, !scanning, !isListingCard else { return }
         phase = .receiving; notice = nil; photoLibraryPermissionDenied = false
         lastSavedToPhotoLibraryCount = 0; lastManualImportOriginals = []
         receivingSavedToPhotoLibraryCount = 0; receivingOriginals = []
@@ -558,7 +564,7 @@ struct IOSCameraImportPreferences: Codable {
         customCutoff = scan.start
     }
     func startIncremental(_ scan: CameraIncrementalScan) {
-        guard let run, mode == .importing, phase == .browsing, !scanning, !scan.assets.isEmpty,
+        guard let run, mode == .importing, phase == .browsing, !scanning, !isListingCard, !scan.assets.isEmpty,
               scan.assets.count <= CameraIncrementalScan.maximumAssets,
               scan.assets.allSatisfy({ $0.snapshot.transferable }) else { return }
         let plan = CameraIncrementalPlan(format: importPreferences.format, jpeg: importPreferences.jpeg,
@@ -569,7 +575,7 @@ struct IOSCameraImportPreferences: Codable {
         backend.importAssets(scan.assets, incremental: plan, run: run)
     }
     func refreshImport() {
-        guard let run, mode == .importing, phase == .browsing, !scanning else { return }
+        guard let run, mode == .importing, phase == .browsing, !scanning, !isListingCard else { return }
         scanning = true; notice = nil; photoLibraryPermissionDenied = false
         lastSavedToPhotoLibraryCount = 0; lastManualImportOriginals = []
         receivingSavedToPhotoLibraryCount = 0; receivingOriginals = []
