@@ -19,6 +19,7 @@ struct PhotoCanvas: View {
     var onDoubleClickPoint: ((CGPoint?) -> Void)? = nil
     var sourceHeight: Int? = nil
     var onPreviewSizeChange: ((Int) -> Void)? = nil
+    var onActualToFitRatioChange: ((CGFloat) -> Void)? = nil
     var cropSettings: GeometrySettings? = nil
     var pendingGeometry: GeometrySettings? = nil
     var cropAspectRatio: Double? = nil
@@ -56,6 +57,7 @@ struct PhotoCanvas: View {
                                      (geometry.size.height - 2 * margin) / fitted.height))
             let factor = viewport.factor(fit: fit, displayScale: displayScale,
                                          sourceWidth: CGFloat(sourceWidth), renderedWidth: CGFloat(frame.image.width))
+            let actualToFitRatio = viewport.pixelMode ? (factor / max(0.0001, viewport.magnification)) / fit : 1
             let previewEdge = viewport.previewLongEdge(canvas: geometry.size, displayScale: displayScale,
                 source: CGSize(width: CGFloat(sourceWidth), height: sourceHeight.map(CGFloat.init) ??
                     CGFloat(sourceWidth) * CGFloat(frame.image.height) / CGFloat(frame.image.width)), margin: margin)
@@ -120,8 +122,7 @@ struct PhotoCanvas: View {
                                 } else {
                                     anchor = CGPoint(x: 0.5, y: 0.5)
                                 }
-                                let fitRatio = viewport.pixelMode ? (factor / max(0.0001, viewport.magnification)) / fit : 1
-                                viewport.zoom(by: multiplier, anchor: anchor, fitRatio: fitRatio)
+                                viewport.zoom(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
                             },
                             onScrollPan: { delta in
                                 if viewport.pixelMode || viewport.magnification > 1.001 {
@@ -232,6 +233,7 @@ struct PhotoCanvas: View {
                 .onPreferenceChange(PhotoLabelBounds.self) { labelRects = $0 }
                 .onChange(of: viewport) { _, _ in hslTarget?.cancel() }
                 .onChange(of: previewEdge, initial: true) { _, edge in onPreviewSizeChange?(edge) }
+                .onChange(of: actualToFitRatio, initial: true) { _, ratio in onActualToFitRatioChange?(ratio) }
         }
     }
     @ViewBuilder private func photo(_ frame: RenderedImage) -> some View {

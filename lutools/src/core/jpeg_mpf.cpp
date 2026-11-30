@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -166,16 +167,74 @@ bool parseIndex(const std::vector<uint8_t>& tiff, uint64_t tiffBase, uint64_t fi
     return true;
 }
 
+bool startsWithBytes(const uint8_t* data, size_t size, const char* prefix, size_t prefixLen) {
+    return size >= prefixLen && std::memcmp(data, prefix, prefixLen) == 0;
+}
+
+bool containsInsensitive(const uint8_t* data, size_t size, const char* needle) {
+    const size_t needleLen = std::strlen(needle);
+    if (needleLen == 0 || size < needleLen) return false;
+    for (size_t i = 0; i + needleLen <= size; ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needleLen; ++j) {
+            if (std::tolower(static_cast<unsigned char>(data[i + j])) !=
+                std::tolower(static_cast<unsigned char>(needle[j]))) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+bool declaresGainMapHeader(int marker, const uint8_t* data, size_t size) {
+    if (marker == 0xe2) {
+        return containsInsensitive(data, size, "urn:iso:std:iso:ts:21496");
+    }
+    if (marker == 0xe1 && startsWithBytes(data, size, "http://ns.adobe.com/xap/1.0/\0", 29)) {
+        static constexpr const char* kMarkers[] = {
+            "http://ns.adobe.com/hdr-gain-map/",
+            "hdrgm:",
+            "urn:com:apple:photo:2020:aux:hdrgainmap",
+            "http://ns.apple.com/hdrgainmap/",
+            "urn:iso:std:iso:ts:21496",
+            "android:gainmap",
+            "item:semantic=\"gainmap\"",
+            "item:semantic='gainmap'",
+            "<item:semantic>gainmap</item:semantic>",
+        };
+        for (const char* token : kMarkers) {
+            if (containsInsensitive(data, size, token)) return true;
+        }
+    }
+    return false;
+}
+
 bool validAuxiliaryJpeg(JpegReader& reader, const JpegRange& range) {
     if (range.end <= range.start || range.end - range.start < 4) return false;
     reader.setLimit(range.end);
     if (!reader.seek(range.start) || reader.word() != 0xffd8) return false;
-    const size_t tailLen = static_cast<size_t>(std::min<uint64_t>(6, range.end - range.start - 2));
-    std::array<uint8_t, 6> tail{};
-    if (!reader.seek(range.end - tailLen) || !reader.read(tail.data(), tailLen)) return false;
-    size_t end = tailLen;
-    while (end > 2 && tail[end - 1] == 0x00) --end;
-    return end >= 2 && tail[end - 2] == 0xff && tail[end - 1] == 0xd9;
+    bool inScan = false;
+    bool sawScan = false;
+    for (;;) {
+        const int marker = nextMarker(reader, inScan);
+        if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+        if (marker == 0xd9) return sawScan;
+        if (marker < 0xc0 || marker == 0xd8) return false;
+        const int length = reader.word();
+        if (length < 2) return false;
+        const size_t payloadSize = static_cast<size_t>(length - 2);
+        if (!sawScan && (marker == 0xe1 || marker == 0xe2)) {
+            std::vector<uint8_t> payload(payloadSize);
+            if (!reader.read(payload.data(), payload.size())) return false;
+            if (declaresGainMapHeader(marker, payload.data(), payload.size())) return false;
+        } else {
+            if (!reader.skip(payloadSize)) return false;
+        }
+        inScan = marker == 0xda;
+        sawScan |= inScan;
+    }
 }
 
 } // namespace
@@ -187,6 +246,7 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
     MpfIndex index;
     bool inScan = false;
     bool sawScan = false;
+    bool primaryGainMap = false;
     for (;;) {
         const int marker = nextMarker(reader, inScan);
         if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
@@ -196,6 +256,12 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
         const int length = reader.word();
         if (length < 2) return !index.ranges.empty() ? -1 : 0;
         size_t payloadSize = static_cast<size_t>(length - 2);
+        if (!sawScan && marker == 0xe1) {
+            std::vector<uint8_t> payload(payloadSize);
+            if (!reader.read(payload.data(), payload.size())) return !index.ranges.empty() ? -1 : 0;
+            if (declaresGainMapHeader(marker, payload.data(), payload.size())) primaryGainMap = true;
+            continue;
+        }
         if (marker == 0xe2 && payloadSize >= 4) {
             std::array<uint8_t, 4> signature{};
             if (!reader.read(signature.data(), signature.size())) return !index.ranges.empty() ? -1 : 0;
@@ -209,6 +275,14 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
                 reader.setLimit(index.ranges.front().end);
                 continue;
             }
+            if (!sawScan) {
+                std::vector<uint8_t> payload(4 + payloadSize);
+                std::memcpy(payload.data(), signature.data(), 4);
+                if (payloadSize > 0 && !reader.read(payload.data() + 4, payloadSize))
+                    return !index.ranges.empty() ? -1 : 0;
+                if (declaresGainMapHeader(marker, payload.data(), payload.size())) primaryGainMap = true;
+                continue;
+            }
         }
         if (!reader.skip(payloadSize)) return !index.ranges.empty() ? -1 : 0;
         inScan = marker == 0xda;
@@ -216,6 +290,7 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
     }
 
     if (index.ranges.empty()) return 0;
+    if (primaryGainMap) return -1;
     if (!sawScan || reader.position() > index.ranges.front().end) return -1;
     for (size_t image = 1; image < index.ranges.size(); ++image) {
         if (!validAuxiliaryJpeg(reader, index.ranges[image])) return -1;

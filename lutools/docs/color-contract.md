@@ -182,7 +182,9 @@ supported extension does not select the wrong metadata parser. The four clients
 share the SDR MPF validator. It accepts a primary JPEG with camera or OEM
 auxiliary images (`0x010001`, `0x010002`, or `0x000000`, with or without an MP
 Attribute IFD, parent/child/representative flags, or trailing data) and
-rejects explicit MPF gain maps (`0x050000`), stereo/panorama/multi-angle images
+rejects explicit MPF gain maps (`0x050000`), primary/auxiliary XMP or ISO
+21496-1 gain maps (including Apple legacy HDR and UltraHDR v1 auxiliaries
+tagged as `0x000000`), stereo/panorama/multi-angle images
 (`0x020000..0x02ffff`), and structurally invalid, overlapping, or out-of-bounds
 image ranges. Each client decodes the primary JPEG at full resolution with its
 platform decoder.

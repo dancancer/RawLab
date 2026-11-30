@@ -686,6 +686,29 @@ int main(int argc, char** argv) {
         addMpfThumbnail(jpeg, root / "mpf-gain-map.jpg", 0x050000);
         reject(root / "mpf-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
             "MPF gain maps remain unsupported instead of losing HDR interpretation");
+        {
+            // Apple legacy HDR / UltraHDR v1: type-0 auxiliary with XMP HDRGainMap and no XMP in primary.
+            const std::string xmpPrefix = std::string("http://ns.adobe.com/xap/1.0/") + '\0';
+            const std::string xmp = xmpPrefix + "<rdf:Description xmlns:HDRGainMap=\"http://ns.apple.com/HDRGainMap/1.0/\"/>";
+            auto auxBytes = read(thumbnail);
+            std::vector<uint8_t> app1{0xff, 0xe1, static_cast<uint8_t>((xmp.size() + 2) >> 8), static_cast<uint8_t>((xmp.size() + 2) & 0xff)};
+            app1.insert(app1.end(), xmp.begin(), xmp.end());
+            auxBytes.insert(auxBytes.begin() + 2, app1.begin(), app1.end());
+            const auto gainMapAux = root / "apple-gain-map-aux.jpg";
+            write(gainMapAux, auxBytes);
+            addMpfThumbnail(jpeg, root / "mpf-type0-apple-gain-map.jpg", 0, true, gainMapAux);
+            reject(root / "mpf-type0-apple-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
+                "Type-0 MPF auxiliary carrying Apple HDRGainMap XMP is rejected");
+
+            const std::string gcontainer = xmpPrefix + "<rdf:Description Item:Semantic=\"GainMap\"/>";
+            auto gcBytes = read(jpeg);
+            std::vector<uint8_t> gcApp1{0xff, 0xe1, static_cast<uint8_t>((gcontainer.size() + 2) >> 8), static_cast<uint8_t>((gcontainer.size() + 2) & 0xff)};
+            gcApp1.insert(gcApp1.end(), gcontainer.begin(), gcontainer.end());
+            gcBytes.insert(gcBytes.begin() + 2, gcApp1.begin(), gcApp1.end());
+            write(root / "gcontainer-gain-map.jpg", gcBytes);
+            reject(root / "gcontainer-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
+                "Primary XMP GContainer Item:Semantic=\"GainMap\" is rejected");
+        }
         auto invalidMpf = read(root / "camera-mpf.jpg");
         std::fill(invalidMpf.begin() + 84, invalidMpf.begin() + 88, 0xff);
         write(root / "mpf-out-of-bounds.jpg", invalidMpf);

@@ -37,6 +37,9 @@ internal object RasterContainerValidator {
         "http://ns.apple.com/hdrgainmap/",
         isoGainMapPrefix,
         "android:gainmap",
+        "item:semantic=\"gainmap\"",
+        "item:semantic='gainmap'",
+        "<item:semantic>gainmap</item:semantic>",
     )
 
     fun inspect(bytes: ByteArray): RasterValidation = inspect(bytes.inputStream(), null)

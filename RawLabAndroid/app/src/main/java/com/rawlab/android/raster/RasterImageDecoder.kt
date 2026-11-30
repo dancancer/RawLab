@@ -166,7 +166,8 @@ internal object RasterImageDecoder {
         if (space.model != ColorSpace.Model.RGB) return false
         val name = space.name.lowercase()
         if (name.contains("pq") || name.contains("hlg") || name.contains("extended") ||
-            name.contains("scrgb") || name.contains("bt2020")) return false
+            name.contains("scrgb") || name.contains("bt2020") ||
+            name.contains("bt.2020") || name.contains("rec.2020")) return false
         return space.getMinValue(0) >= 0f && space.getMaxValue(0) <= 1f
     }
 }

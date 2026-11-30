@@ -53,6 +53,8 @@ class JpegMetadataTest {
             xmpPrefix + "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/>",
             xmpPrefix + "<rdf:Description Item:Semantic=\"urn:com:apple:photo:2020:aux:hdrgainmap\"/>",
             xmpPrefix + "<rdf:Description android:gainmap=\"1\"/>",
+            xmpPrefix + "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" Item:Semantic=\"GainMap\"/>",
+            xmpPrefix + "<rdf:Description><Item:Semantic>GainMap</Item:Semantic></rdf:Description>",
         )) {
             assertFalse(payload, RasterContainerValidator.inspect(jpeg(segment(0xe1, payload.toByteArray()))).isValid)
         }

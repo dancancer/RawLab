@@ -329,7 +329,11 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
                 containsInsensitive(text.data(), text.size(), "hdrgm:") ||
                 containsInsensitive(text.data(), text.size(), "urn:com:apple:photo:2020:aux:hdrgainmap") ||
                 containsInsensitive(text.data(), text.size(), "http://ns.apple.com/hdrgainmap/") ||
-                containsInsensitive(text.data(), text.size(), "urn:iso:std:iso:ts:21496")) {
+                containsInsensitive(text.data(), text.size(), "urn:iso:std:iso:ts:21496") ||
+                containsInsensitive(text.data(), text.size(), "android:gainmap") ||
+                containsInsensitive(text.data(), text.size(), "item:semantic=\"gainmap\"") ||
+                containsInsensitive(text.data(), text.size(), "item:semantic='gainmap'") ||
+                containsInsensitive(text.data(), text.size(), "<item:semantic>gainmap</item:semantic>")) {
                 fail(sony2fuji::RenderStatus::Unsupported);
             }
         } else {
@@ -401,7 +405,11 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
                  containsInsensitive(payload.data(), payload.size(), "hdrgm:") ||
                  containsInsensitive(payload.data(), payload.size(), "urn:com:apple:photo:2020:aux:hdrgainmap") ||
                  containsInsensitive(payload.data(), payload.size(), "http://ns.apple.com/hdrgainmap/") ||
-                 containsInsensitive(payload.data(), payload.size(), "urn:iso:std:iso:ts:21496"))) {
+                 containsInsensitive(payload.data(), payload.size(), "urn:iso:std:iso:ts:21496") ||
+                 containsInsensitive(payload.data(), payload.size(), "android:gainmap") ||
+                 containsInsensitive(payload.data(), payload.size(), "item:semantic=\"gainmap\"") ||
+                 containsInsensitive(payload.data(), payload.size(), "item:semantic='gainmap'") ||
+                 containsInsensitive(payload.data(), payload.size(), "<item:semantic>gainmap</item:semantic>"))) {
                 fail(sony2fuji::RenderStatus::Unsupported);
             }
         } else {
