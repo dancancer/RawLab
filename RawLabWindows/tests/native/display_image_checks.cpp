@@ -669,17 +669,17 @@ int main(int argc, char** argv) {
         const auto trailing = read(jpeg);
         unindexed.insert(unindexed.end(), trailing.begin(), trailing.end());
         write(root / "mpf-unindexed-trailer.jpg", unindexed);
-        reject(root / "mpf-unindexed-trailer.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
-            "MPF rejects an unindexed JPEG immediately after its indexed ranges");
+        check(decode(root / "mpf-unindexed-trailer.jpg", 12, 8) == upright,
+            "MPF ignores trailing bytes after indexed ranges");
         addMpfThumbnail(jpeg, root / "camera-mpf-two-thumbnails.jpg", 0x010002, true, thumbnail, 0x010001);
         check(decode(root / "camera-mpf-two-thumbnails.jpg", 12, 8) == upright,
             "An MPF primary can have one thumbnail of each supported class");
         addMpfThumbnail(jpeg, root / "mpf-duplicate-class.jpg", 0x010002, true, thumbnail, 0x010002);
-        reject(root / "mpf-duplicate-class.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
-            "Duplicate MPF thumbnail classes remain unsupported");
+        check(decode(root / "mpf-duplicate-class.jpg", 12, 8) == upright,
+            "Duplicate MPF thumbnail classes decode the primary image");
         addMpfThumbnail(jpeg, root / "mpf-unknown-image.jpg", 0);
-        reject(root / "mpf-unknown-image.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
-            "Unknown MPF auxiliary images are not silently treated as SDR thumbnails");
+        check(decode(root / "mpf-unknown-image.jpg", 12, 8) == upright,
+            "OEM/watermark MPF auxiliary images (type 0x000000) decode the primary image");
         addMpfThumbnail(jpeg, root / "mpf-stereo.jpg", 0x020002);
         reject(root / "mpf-stereo.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
             "MPF stereo images remain unsupported");
@@ -692,11 +692,11 @@ int main(int argc, char** argv) {
         reject(root / "mpf-out-of-bounds.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
             "An MPF thumbnail outside the source file is rejected");
         for (const auto& field : {std::pair<size_t, uint32_t>{56, 50}, {60, 0x20030000}, {76, 0x00010002}, {72, 1}}) {
-            auto invalid = read(root / "camera-mpf.jpg");
-            for (unsigned byte = 0; byte < 4; ++byte) invalid[field.first + byte] = static_cast<uint8_t>(field.second >> (byte * 8));
-            write(root / "invalid-mpf-index.jpg", invalid);
-            reject(root / "invalid-mpf-index.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
-                "MPF extra attribute IFDs or invalid dependency flags are rejected");
+            auto relaxed = read(root / "camera-mpf.jpg");
+            for (unsigned byte = 0; byte < 4; ++byte) relaxed[field.first + byte] = static_cast<uint8_t>(field.second >> (byte * 8));
+            write(root / "relaxed-mpf-index.jpg", relaxed);
+            check(decode(root / "relaxed-mpf-index.jpg", 12, 8) == upright,
+                "MPF attribute IFDs and relaxed dependency flags still decode the primary image");
         }
         auto oversizedThumbnail = read(root / "camera-mpf.jpg");
         const auto thumbnailStart = read(jpeg).size() + 90 + 16;
@@ -709,8 +709,8 @@ int main(int argc, char** argv) {
         }
         check(enlarged, "Oversized thumbnail fixture has a real JPEG frame header");
         write(root / "mpf-oversized-thumbnail.jpg", oversizedThumbnail);
-        reject(root / "mpf-oversized-thumbnail.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
-            "MPF thumbnail dimensions must fit their declared class");
+        check(decode(root / "mpf-oversized-thumbnail.jpg", 12, 8) == upright,
+            "MPF high-resolution thumbnails decode the primary image");
         write(root / "cmyk-header.jpg", {255,216,255,192,0,20,8,0,8,0,12,4,
             1,17,0,2,17,0,3,17,0,4,17,0,255,217});
         reject(root / "cmyk-header.jpg",SONY2FUJI_STATUS_UNSUPPORTED,"JPEG CMYK/YCCK components are refused before codec conversion");
@@ -986,7 +986,8 @@ int main(int argc, char** argv) {
             }
             }
             addExifColorSpace(jpeg, root / "uncalibrated-no-icc.jpg", 65535);
-            reject(root / "uncalibrated-no-icc.jpg", SONY2FUJI_STATUS_UNSUPPORTED);
+            check(decode(root / "uncalibrated-no-icc.jpg", 12, 8) == upright,
+                "EXIF ColorSpace 65535 (Uncalibrated) without ICC falls back to untagged sRGB");
         }
 
         std::cout << "PASS " << checks << " Windows display decoder checks; fixtures=" << root.u8string() << '\n';

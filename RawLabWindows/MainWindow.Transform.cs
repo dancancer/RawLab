@@ -21,15 +21,30 @@ public partial class MainWindow
         if(file==null || exporting || (transform.Active && transform.Tool==tool))return;
         CancelViewingInput();
         ClearSharpenMaskPreview();
-        if(!ResolveTransformDraft() || !SaveEdits())return;
+        if(!ResolveTransformDraft())return;
+        if(!SaveEdits())
+        {
+            var detail=SaveState.ToolTip as string;
+            SetStatus(() => string.IsNullOrWhiteSpace(detail)
+                ? Loc.Text("调整未保存 · 重试")
+                : Loc.Text("调整未保存 · 重试") + " · " + detail, true);
+            return;
+        }
         try { transformSource=new(file,openRevision,editRevision,CaptureCurrentEdit(),lut); }
-        catch(Exception error) when(error is System.IO.IOException or UnauthorizedAccessException)
-        { SetSaveNotice("调整未保存 · 重试",AdjustmentTransferPresentation.Detail(error),true);return; }
+        catch(Exception error) when(PreviewFallback.IsFileIdentityFailure(error))
+        {
+            var detail=AdjustmentTransferPresentation.Detail(error);
+            SetSaveNotice("调整未保存 · 重试",detail,true);
+            SetStatus(() => Loc.Text("调整未保存 · 重试") + " · " + detail, true);
+            return;
+        }
         transformSaveFailed=false;
         savedTransformCompare=compare;
         transform.Begin(settings.Geometry,settings.Lens,tool);++transformGeneration;transformPreviewReady=false;ClearTransferNoticesOnUserEdit();
         view.SetEnabled(false);NeutralCanvas.Visibility=Visibility.Collapsed;NeutralColumn.Width=new(0);ResultCanvas.ComparisonEnabled=false;
         toolMode=EditorToolModeRules.ModeFor(tool);
+        expandedGroup=EditorAdjustmentGroup.Geometry;
+        suspendedTransform=null;
         if(toolMode==EditorToolMode.Geometry){GeometryEditor.Begin(transform.Geometry);ResultCanvas.GeometryEditing=true;}
         viewport.Fit();interacting=false;RefreshControls();Schedule();ResultCanvas.Focus();
     }

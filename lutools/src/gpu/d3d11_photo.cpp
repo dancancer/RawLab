@@ -198,6 +198,7 @@ struct D3D11PhotoRenderer::Impl {
             allocateTyped(dcpInvalid, 1, sizeof(uint32_t), true);
         }
         if (!dcp) {
+            cachedDcp.reset();
             currentDcpUniforms = {};
             if (dcpData.bytes == 0) {
                 const float dummy[1]{0.0f};

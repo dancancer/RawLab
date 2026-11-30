@@ -334,7 +334,7 @@ void read(File& file, const char* path) {
     readMetadataSource(file,path);
     const auto count = CGImageSourceGetCount(file.source);
     const auto type = CGImageSourceGetType(file.source);
-    if (count > 1 && count <= 3 && type && CFEqual(type, CFSTR("public.jpeg")) &&
+    if (count > 1 && type && CFEqual(type, CFSTR("public.jpeg")) &&
         !declaresGainMap(file.data) && inspectSdrJpegMpf(std::filesystem::u8path(path)) == static_cast<int>(count)) {
         // ImageIO can expose SDR thumbnails as frames. HDR gain maps still follow the HDR probe.
         bool gainMap = CFBridgingRelease(CGImageSourceCopyAuxiliaryDataInfoAtIndex(

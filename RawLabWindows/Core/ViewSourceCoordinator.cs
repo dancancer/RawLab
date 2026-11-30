@@ -103,8 +103,6 @@ internal sealed class ViewSourceState
             return ViewSourceProbeOutcome.Replaced;
         }
 
-        if (expectedGeneration != null)
-            ++generation;
         return ViewSourceProbeOutcome.Unchanged;
     }
 

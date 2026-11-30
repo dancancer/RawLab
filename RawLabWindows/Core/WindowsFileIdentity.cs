@@ -80,10 +80,30 @@ internal static class WindowsFileIdentity
         return Read(source) == Read(destination);
     }
 
+    private const int ErrorSharingViolation = unchecked((int)0x80070020);
+    private const int ErrorLockViolation = unchecked((int)0x80070021);
+    private static readonly int[] TransientReadRetryDelaysMs = [15, 30, 60];
+
+    private static bool IsTransientSharingError(Exception ex) =>
+        ex is IOException io &&
+        io is not (FileNotFoundException or DirectoryNotFoundException or PathTooLongException or DriveNotFoundException or EndOfStreamException) &&
+        (io.HResult is ErrorSharingViolation or ErrorLockViolation);
+
     internal static OriginalIdentity ReadIdentity(string path)
     {
-        using var stream=OpenReadLock(path);
-        return ReadIdentityFromStream(path, stream);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None);
+                return ReadIdentityFromStream(path, stream);
+            }
+            catch (Exception ex) when (attempt < TransientReadRetryDelaysMs.Length && IsTransientSharingError(ex))
+            {
+                Thread.Sleep(TransientReadRetryDelaysMs[attempt]);
+            }
+        }
     }
 
     internal static OriginalIdentity ReadCacheIdentity(string path)

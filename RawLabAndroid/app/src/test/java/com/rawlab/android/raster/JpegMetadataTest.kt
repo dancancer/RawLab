@@ -14,8 +14,8 @@ class JpegMetadataTest {
         }
     }
 
-    @Test fun onlyAnImmediateJpegSignatureIsRejectedAfterEoi() {
-        assertFalse(RasterContainerValidator.inspect(jpeg() + jpeg()).isValid)
+    @Test fun trailingBytesIncludingAnotherJpegAfterEoiAreIgnored() {
+        assertTrue(RasterContainerValidator.inspect(jpeg() + jpeg()).isValid)
         assertTrue(RasterContainerValidator.inspect(jpeg() + byteArrayOf(0) + jpeg()).isValid)
     }
 
@@ -39,35 +39,25 @@ class JpegMetadataTest {
         assertTrue(RasterContainerValidator.inspect(stream).isValid)
     }
 
-    @Test fun c2paJumbfIsAcceptedWithoutInterpretingItsAssertionsAsImageMetadata() {
-        val body = c2paBox("c2pa", "gainmap provenance".toByteArray())
-        assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xeb, packet(1, body)))).isValid)
+    @Test fun app11AndNonXmpMetadataAreIgnoredWithoutFalseGainMapRejections() {
+        val c2paBody = c2paBox("c2pa", "gainmap provenance".toByteArray())
+        assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xeb, packet(1, c2paBody)))).isValid)
+        assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xeb, "JPEG XT or vendor APP11".toByteArray()))).isValid)
+        assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xe1, "Exif\u0000\u0000MakerNote gainmap".toByteArray()))).isValid)
+        assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xe1, "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta>ordinary gainmap note</x:xmpmeta>".toByteArray()))).isValid)
     }
 
-    @Test fun c2paContinuationMustMatchTheRegisteredBoxAndSequence() {
-        val box = c2paBox("c2pa", ByteArray(80))
-        val first = segment(0xeb, packet(1, box.copyOfRange(0, 48)))
-        val rest = segment(0xeb, packet(2, box.copyOfRange(0, 8) + box.copyOfRange(48, box.size)))
-        assertTrue(RasterContainerValidator.inspect(jpeg(first + rest)).isValid)
-        assertFalse(RasterContainerValidator.inspect(jpeg(first)).isValid)
-        assertFalse(RasterContainerValidator.inspect(jpeg(rest)).isValid)
-        assertFalse(RasterContainerValidator.inspect(jpeg(first + rest + rest)).isValid)
-        val wrongInstance = rest.copyOf().also { it[7] = 2 }
-        assertFalse(RasterContainerValidator.inspect(jpeg(first + wrongInstance)).isValid)
-        val wrongType = rest.copyOf().also { it[16] = 'x'.code.toByte() }
-        assertFalse(RasterContainerValidator.inspect(jpeg(first + wrongType)).isValid)
-        val wrongLength = rest.copyOf().also { it[15] = 0 }
-        assertFalse(RasterContainerValidator.inspect(jpeg(first + wrongLength)).isValid)
-    }
-
-    @Test fun jpegXtAndOtherApp11MetadataRemainUnsupported() {
-        for (body in listOf("JPEG XT c2pa".toByteArray(), packet(1, c2paBox("hdr ")),
-            packet(1, c2paBox("c2pa").also { it[19] = 0 }),
-            packet(1, c2paBox("c2pa")).copyOf(30))) {
-            assertFalse(RasterContainerValidator.inspect(jpeg(segment(0xeb, body))).isValid)
+    @Test fun explicitHdrGainMapXmpAndIsoApp2MarkersAreRejected() {
+        val xmpPrefix = "http://ns.adobe.com/xap/1.0/\u0000"
+        for (payload in listOf(
+            xmpPrefix + "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/>",
+            xmpPrefix + "<rdf:Description Item:Semantic=\"urn:com:apple:photo:2020:aux:hdrgainmap\"/>",
+            xmpPrefix + "<rdf:Description android:gainmap=\"1\"/>",
+        )) {
+            assertFalse(payload, RasterContainerValidator.inspect(jpeg(segment(0xe1, payload.toByteArray()))).isValid)
         }
-        val c2pa = segment(0xeb, packet(1, c2paBox("c2pa")))
-        assertFalse(RasterContainerValidator.inspect(jpeg(c2pa + segment(0xeb, "JPEG XT".toByteArray()))).isValid)
+        val isoGainMap = "urn:iso:std:iso:ts:21496:-1\u0000payload".toByteArray()
+        assertFalse(RasterContainerValidator.inspect(jpeg(segment(0xe2, isoGainMap))).isValid)
     }
 
     private fun packet(sequence: Int, body: ByteArray): ByteArray =

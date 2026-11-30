@@ -120,7 +120,8 @@ struct PhotoCanvas: View {
                                 } else {
                                     anchor = CGPoint(x: 0.5, y: 0.5)
                                 }
-                                viewport.zoom(by: multiplier, anchor: anchor)
+                                let fitRatio = viewport.pixelMode ? (factor / max(0.0001, viewport.magnification)) / fit : 1
+                                viewport.zoom(by: multiplier, anchor: anchor, fitRatio: fitRatio)
                             },
                             onScrollPan: { delta in
                                 if viewport.pixelMode || viewport.magnification > 1.001 {

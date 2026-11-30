@@ -219,21 +219,24 @@ std::optional<uint32_t> parseExifOrientation(const uint8_t* data, size_t size) {
     sony2fuji::tiff::Directory dir;
     if (!reader.header(ifdOffset) || !reader.directory(ifdOffset, dir))
         fail(sony2fuji::RenderStatus::Unsupported);
+    bool foundOrientation = false;
     std::optional<uint32_t> orientation;
     if (!reader.entries(dir, [&](const sony2fuji::tiff::Entry& entry) {
         if (entry.tag != 274) return true;
+        foundOrientation = true;
         if (entry.count != 1 || (entry.type != 3 && entry.type != 4))
             fail(sony2fuji::RenderStatus::Unsupported);
         sony2fuji::tiff::Payload payload;
         uint64_t value = 0;
         if (!reader.payload(entry, payload) || !reader.integer(payload.offset, payload.width, value) ||
-            value < 1 || value > 8) {
+            value > 8) {
             fail(sony2fuji::RenderStatus::Unsupported);
         }
+        if (value == 0) return false;
         orientation = static_cast<uint32_t>(value);
         return false;
     })) {
-        if (!orientation) fail(sony2fuji::RenderStatus::Unsupported);
+        if (!foundOrientation) fail(sony2fuji::RenderStatus::Unsupported);
     }
     return orientation;
 }
@@ -243,16 +246,17 @@ struct MetadataInfo {
     bool orientationSpecified = false;
     bool colorProfileMarker = false;
     bool explicitSrgb = false;
+    bool nonSrgbSdrCicp = false;
     uint32_t jpegImageCount = 1;
     bool sigmaTIFFPreview = false;
 };
 
 void mergeOrientation(MetadataInfo& info, const std::optional<uint32_t>& value) {
-    if (!value) return;
-    if (info.orientationSpecified && info.orientation != *value)
-        fail(sony2fuji::RenderStatus::Unsupported);
-    info.orientation = *value;
-    info.orientationSpecified = true;
+    if (!value || *value == 0) return;
+    if (!info.orientationSpecified) {
+        info.orientation = *value;
+        info.orientationSpecified = true;
+    }
 }
 
 void scanPng(const std::wstring& path, MetadataInfo& info) {
@@ -265,8 +269,6 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
 
     bool seenHeader = false;
     bool seenEnd = false;
-    bool hasGamma = false;
-    bool hasChromaticities = false;
     size_t metadataBytes = 0;
     while (!seenEnd) {
         const auto length = reader.readU32BE();
@@ -294,12 +296,17 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
             if (length != 4) fail(sony2fuji::RenderStatus::Unsupported);
             std::array<uint8_t, 4> cicp{};
             reader.readExact(cicp.data(), cicp.size());
-            // PNG cICP's only accepted SDR form is BT.709/sRGB. In
-            // particular, 9/16/0/1 is a valid BT.2020/PQ marker and is HDR.
-            if (cicp[0] != 1 || cicp[1] != 13 || cicp[2] != 0 || cicp[3] != 1)
+            // 仅放行 SDR cICP（sRGB、Display P3、BT.709）；PQ/HLG 等 HDR cICP 仍拒绝。
+            // 非 sRGB 的 cICP 需要配套 iCCP，避免 WIC 在缺 ICC 时按 sRGB 误解释。
+            if (cicp == std::array<uint8_t, 4>{1, 13, 0, 1}) {
+                info.explicitSrgb = true;
+            } else if (cicp == std::array<uint8_t, 4>{12, 13, 0, 1} ||
+                       cicp == std::array<uint8_t, 4>{1, 1, 0, 1}) {
+                info.nonSrgbSdrCicp = true;
+            } else {
                 fail(sony2fuji::RenderStatus::Unsupported);
-            info.explicitSrgb = true;
-        } else if (is("acTL") || is("fcTL") || is("mDCv") || is("cLLi")) {
+            }
+        } else if (is("acTL") || is("fcTL") || is("mDCv") || is("mDCV") || is("cLLi") || is("cLLI")) {
             fail(sony2fuji::RenderStatus::Unsupported);
         } else if (is("iCCP")) {
             info.colorProfileMarker = true;
@@ -309,15 +316,6 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
             const auto renderingIntent = reader.readByte();
             if (renderingIntent > 3) fail(sony2fuji::RenderStatus::Unsupported);
             info.explicitSrgb = true;
-        } else if (is("gAMA") || is("cHRM")) {
-            if (is("gAMA")) {
-                if (length != 4) fail(sony2fuji::RenderStatus::Unsupported);
-                hasGamma = true;
-            } else {
-                if (length != 32) fail(sony2fuji::RenderStatus::Unsupported);
-                hasChromaticities = true;
-            }
-            reader.skip(length);
         } else if (is("eXIf")) {
             if (length > kMetadataChunkLimit) fail(sony2fuji::RenderStatus::Unsupported);
             std::vector<uint8_t> exif(length);
@@ -327,9 +325,11 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
             if (length > kMetadataChunkLimit) fail(sony2fuji::RenderStatus::Unsupported);
             std::vector<uint8_t> text(length);
             reader.readExact(text.data(), text.size());
-            if (containsInsensitive(text.data(), text.size(), "gainmap") ||
-                containsInsensitive(text.data(), text.size(), "hdrgm") ||
-                containsInsensitive(text.data(), text.size(), "hdrgainmap")) {
+            if (containsInsensitive(text.data(), text.size(), "http://ns.adobe.com/hdr-gain-map/") ||
+                containsInsensitive(text.data(), text.size(), "hdrgm:") ||
+                containsInsensitive(text.data(), text.size(), "urn:com:apple:photo:2020:aux:hdrgainmap") ||
+                containsInsensitive(text.data(), text.size(), "http://ns.apple.com/hdrgainmap/") ||
+                containsInsensitive(text.data(), text.size(), "urn:iso:std:iso:ts:21496")) {
                 fail(sony2fuji::RenderStatus::Unsupported);
             }
         } else {
@@ -342,9 +342,7 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
         }
     }
     if (!seenHeader || !seenEnd) fail(sony2fuji::RenderStatus::ProcessingError);
-    if (info.explicitSrgb && info.colorProfileMarker)
-        fail(sony2fuji::RenderStatus::Unsupported);
-    if ((hasGamma || hasChromaticities) && !info.colorProfileMarker && !info.explicitSrgb)
+    if (info.nonSrgbSdrCicp && !info.colorProfileMarker)
         fail(sony2fuji::RenderStatus::Unsupported);
 }
 
@@ -393,13 +391,17 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
             reader.readExact(payload.data(), payload.size());
             if (marker == 0xe2 && equalBytes(payload.data(), payload.size(), "ICC_PROFILE\0", 12))
                 info.colorProfileMarker = true;
+            if (marker == 0xe2 && containsInsensitive(payload.data(), payload.size(), "urn:iso:std:iso:ts:21496"))
+                fail(sony2fuji::RenderStatus::Unsupported);
             // 长度 6 保证 payload.size() >= 6，下面的 size - 6 不会下溢。
             if (marker == 0xe1 && equalBytes(payload.data(), payload.size(), "Exif\0\0", 6))
                 mergeOrientation(info, parseExifOrientation(payload.data() + 6, payload.size() - 6));
-            if (marker == 0xe1 &&
-                (containsInsensitive(payload.data(), payload.size(), "gainmap") ||
-                 containsInsensitive(payload.data(), payload.size(), "hdrgm") ||
-                 containsInsensitive(payload.data(), payload.size(), "hdrgainmap"))) {
+            if (marker == 0xe1 && equalBytes(payload.data(), payload.size(), "http://ns.adobe.com/xap/1.0/\0", 29) &&
+                (containsInsensitive(payload.data(), payload.size(), "http://ns.adobe.com/hdr-gain-map/") ||
+                 containsInsensitive(payload.data(), payload.size(), "hdrgm:") ||
+                 containsInsensitive(payload.data(), payload.size(), "urn:com:apple:photo:2020:aux:hdrgainmap") ||
+                 containsInsensitive(payload.data(), payload.size(), "http://ns.apple.com/hdrgainmap/") ||
+                 containsInsensitive(payload.data(), payload.size(), "urn:iso:std:iso:ts:21496"))) {
                 fail(sony2fuji::RenderStatus::Unsupported);
             }
         } else {
@@ -716,9 +718,9 @@ std::optional<uint32_t> metadataOrientation(IWICBitmapFrameDecode* frame, Contai
                     fail(sony2fuji::RenderStatus::Unsupported);
             }
             PropVariantClear(&value);
-            if (orientation < 1 || orientation > 8) fail(sony2fuji::RenderStatus::Unsupported);
-            if (result && *result != orientation) fail(sony2fuji::RenderStatus::Unsupported);
-            result = orientation;
+            if (orientation == 0) continue;
+            if (orientation > 8) fail(sony2fuji::RenderStatus::Unsupported);
+            if (!result) result = orientation;
         } else if (!missingMetadataProperty(metadataResult)) {
             PropVariantClear(&value);
             checkHr(metadataResult);
@@ -751,12 +753,15 @@ bool isSdrIccProfile(const std::vector<uint8_t>& profile) {
     if (!tagName(profile.data() + 20, "XYZ ") && !tagName(profile.data() + 20, "Lab ")) return false;
     const auto tagCount = readBe32(profile.data() + 128);
     if (tagCount > 1024 || 132u + static_cast<uint64_t>(tagCount) * 12u > declaredSize) return false;
-    const auto classIsDisplay = tagName(profile.data() + 12, "mntr");
-    const auto classIsOutput = tagName(profile.data() + 12, "prtr");
-    if (!classIsDisplay && !classIsOutput) return false;
+    const auto classIsSupported = tagName(profile.data() + 12, "mntr") ||
+        tagName(profile.data() + 12, "prtr") ||
+        tagName(profile.data() + 12, "scnr") ||
+        tagName(profile.data() + 12, "spac");
+    if (!classIsSupported) return false;
 
     std::vector<IccTag> tags;
     tags.reserve(tagCount);
+    bool hasForwardLut = false;
     for (uint32_t index = 0; index < tagCount; ++index) {
         const auto* entry = profile.data() + 132u + static_cast<size_t>(index) * 12u;
         IccTag tag{readBe32(entry), readBe32(entry + 4), readBe32(entry + 8)};
@@ -764,6 +769,10 @@ bool isSdrIccProfile(const std::vector<uint8_t>& profile) {
             return false;
         tags.push_back(tag);
         const auto* bytes = profile.data() + tag.offset;
+        if (tagName(entry, "A2B0") || tagName(entry, "A2B1") || tagName(entry, "A2B2") ||
+            tagName(entry, "D2B0") || tagName(entry, "D2B1") || tagName(entry, "D2B2") || tagName(entry, "D2B3")) {
+            hasForwardLut = true;
+        }
         if (tagName(entry, "desc") || tagName(entry, "mluc")) {
             if (containsInsensitive(bytes, tag.size, "hdr") ||
                 containsInsensitive(bytes, tag.size, "pq") ||
@@ -779,11 +788,12 @@ bool isSdrIccProfile(const std::vector<uint8_t>& profile) {
             const auto transfer = bytes[9];
             const auto matrix = bytes[10];
             const auto fullRange = bytes[11];
-            if ((primaries != 1 && primaries != 12) || transfer != 13 ||
+            if ((primaries != 1 && primaries != 12) || (transfer != 13 && transfer != 1) ||
                 matrix != 0 || fullRange != 1)
                 return false;
         }
     }
+    if (hasForwardLut) return true;
 
     uint32_t transferMask = 0;
     for (const auto& tag : tags) {
@@ -802,9 +812,9 @@ bool isSdrIccProfile(const std::vector<uint8_t>& profile) {
         if (tag.size < 12) return false;
         if (tagName(bytes, "para")) {
             const auto functionType = static_cast<uint16_t>((bytes[8] << 8) | bytes[9]);
-            if (functionType >= 4) return false;
+            if (functionType > 4) return false;
             const auto parameterCount = functionType == 0 ? 1u : functionType == 1 ? 3u :
-                functionType == 2 ? 4u : 5u;
+                functionType == 2 ? 4u : functionType == 3 ? 5u : 7u;
             const auto expectedSize = 12u + static_cast<uint64_t>(parameterCount) * 4u;
             if (tag.size < expectedSize) return false;
             for (uint32_t parameter = 0; parameter < parameterCount; ++parameter) {
@@ -820,11 +830,10 @@ bool isSdrIccProfile(const std::vector<uint8_t>& profile) {
         } else {
             if (tag.size < 12) return false;
             const auto count = readBe32(bytes + 8);
-            if (count == 0) return false;
             if (count > (tag.size - 12u) / 2u) return false;
             if (count == 1) {
                 const auto gamma = readEndian16(bytes + 12, false);
-                if (gamma == 0 || gamma > 0x400) return false;
+                if (gamma == 0 || gamma > 0x1000) return false;
             }
         }
     }
@@ -871,8 +880,9 @@ ColorSource getColorSource(IWICImagingFactory* factory, IWICBitmapFrameDecode* f
         } else if (type == WICColorContextExifColorSpace) {
             UINT exifColorSpace = 0;
             checkHr(context->GetExifColorSpace(&exifColorSpace), sony2fuji::RenderStatus::Unsupported);
-            exifSrgb |= exifColorSpace == 1;
-            unsupportedExif |= exifColorSpace != 1;
+            // EXIF 1 = sRGB，0xFFFF (65535) = Uncalibrated（无 ICC 时与 Apple/Android 一致按 sRGB 处理）。
+            exifSrgb |= (exifColorSpace == 1 || exifColorSpace == 0xffffu);
+            unsupportedExif |= (exifColorSpace != 1 && exifColorSpace != 0xffffu);
         } else {
             fail(sony2fuji::RenderStatus::Unsupported);
         }

@@ -131,47 +131,60 @@ int main(int argc, char** argv) {
             put(badTableSize, 48 + shift, 31, 4, littleEndian);
             test.expect(badTableSize, -1, "MPEntry byte count must match the number of images");
         }
-        for (uint32_t type : {0u, 0x050000u, 0x020002u}) {
-            test.expect(makeMpf(0xa0030000, {type}).bytes, -1, "unknown, gain map, or stereo auxiliary image");
+        for (uint32_t type : {0x050000u, 0x020001u, 0x020002u}) {
+            test.expect(makeMpf(0xa0030000, {type}).bytes, -1, "gain map, panorama, or stereo auxiliary image");
         }
-        test.expect(makeMpf(0xa0030000, {0x010002, 0x010002}).bytes, -1, "duplicate thumbnail class");
-        test.expect(makeMpf(0xa0030000, {0x010002}, true, false, 2000).bytes, -1, "oversized thumbnail");
+        test.expect(makeMpf(0xa0030000, {0u}).bytes, 2, "OEM/watermark undefined auxiliary type (0x000000)");
+        test.expect(makeMpf(0x00000000, {0u}).bytes, 2, "unspecified primary type without parent/representative flags");
+        test.expect(makeMpf(0xa0030000, {0x010002, 0x010002}).bytes, 3, "duplicate thumbnail class is allowed");
+        test.expect(makeMpf(0xa0030000, {0x010002}, true, false, 2000).bytes, 2, "high-res thumbnail above 1920px is allowed");
+        test.expect(makeMpf(0xa0030000, {}).bytes, 1, "single-entry MPF index is allowed");
+        test.expect(makeMpf(0xa0030000, {0x010002, 0x010001, 0u}).bytes, 4, "more than 3 MPF images are allowed");
 
         const auto valid = makeMpf();
-        auto malformed = [&](size_t offset, uint32_t value, size_t width, const char* description) {
+        auto expectStatus = [&](size_t offset, uint32_t value, size_t width, int expected, const char* description) {
             auto bytes = valid.bytes;
             put(bytes, offset, value, width);
-            test.expect(bytes, -1, description);
+            test.expect(bytes, expected, description);
         };
-        malformed(40, 1, 4, "missing auxiliary entry");
-        malformed(40, 4, 4, "too many auxiliary entries");
+        auto malformed = [&](size_t offset, uint32_t value, size_t width, const char* description) {
+            expectStatus(offset, value, width, -1, description);
+        };
+        malformed(40, 1, 4, "MPEntry byte count disagrees with image count 1");
+        malformed(40, 4, 4, "MPEntry byte count disagrees with image count 4");
         malformed(84, UINT32_MAX, 4, "thumbnail starts beyond EOF");
         malformed(84, static_cast<uint32_t>(valid.primaryEnd - 11), 4, "overlapping JPEG ranges");
         malformed(64, static_cast<uint32_t>(valid.primaryEnd - 1), 4, "primary EOI outside indexed range");
         malformed(52, UINT32_MAX, 4, "MPEntry table outside APP2");
-        malformed(56, 50, 4, "unexpected extra attribute directory");
-        malformed(60, 0x20030000, 4, "primary is missing the parent flag");
-        malformed(60, 0xc0030000, 4, "unexpected child flag on primary");
-        malformed(76, 0x00010002, 4, "thumbnail is missing the child flag");
-        malformed(72, 1, 2, "primary depends on itself");
-        malformed(72, 2u << 16, 4, "single thumbnail must be the first dependency");
+        expectStatus(56, 50, 4, 2, "MP Attribute IFD next-IFD pointer is allowed");
+        expectStatus(60, 0x20030000, 4, 2, "primary without dependent-parent flag is allowed");
+        expectStatus(60, 0xc0030000, 4, 2, "primary with extra attribute bits is allowed");
+        expectStatus(76, 0x00010002, 4, 2, "auxiliary without dependent-child flag is allowed");
+        expectStatus(72, 1, 2, 2, "non-standard dependency1 field is ignored");
+        expectStatus(72, 2u << 16, 4, 2, "non-standard dependency2 field is ignored");
         malformed(valid.thumbnailStarts.front(), 0, 1, "thumbnail has no SOI");
         malformed(valid.bytes.size() - 1, 0, 1, "thumbnail has no EOI");
         test.expect(Bytes(valid.bytes.begin(), valid.bytes.end() - 3), -1, "truncated thumbnail");
         test.expect(Bytes(valid.bytes.begin(), valid.bytes.begin() + 50), -1, "truncated MPF segment");
 
+        auto paddedAux = valid.bytes;
+        paddedAux.push_back(0x00);
+        paddedAux.push_back(0x00);
+        put(paddedAux, 80, static_cast<uint32_t>(paddedAux.size() - valid.thumbnailStarts.front()), 4);
+        test.expect(paddedAux, 2, "auxiliary JPEG with 2 trailing zero pad bytes is allowed");
+
         auto appended = valid.bytes;
         const auto unindexed = jpeg(4, 3);
         appended.insert(appended.end(), unindexed.begin(), unindexed.end());
-        test.expect(appended, -1, "unindexed JPEG immediately after MPF ranges");
+        test.expect(appended, 2, "unindexed trailing JPEG after MPF ranges is allowed");
         auto duplicate = valid.bytes;
         duplicate.insert(duplicate.begin() + 2, valid.bytes.begin() + 2, valid.bytes.begin() + 92);
         test.expect(duplicate, -1, "duplicate MPF index");
         auto declaredPastEoi = valid.bytes;
         put(declaredPastEoi, 64, static_cast<uint32_t>(valid.primaryEnd + 2), 4);
-        declaredPastEoi[valid.primaryEnd] = 0xff;
-        declaredPastEoi[valid.primaryEnd + 1] = 0xd9;
-        test.expect(declaredPastEoi, -1, "later EOI in gap cannot extend primary JPEG");
+        declaredPastEoi[valid.primaryEnd] = 0x00;
+        declaredPastEoi[valid.primaryEnd + 1] = 0x00;
+        test.expect(declaredPastEoi, 2, "primary EOI padding within indexed range is allowed");
 
         if (argc > 1 && sony2fuji::inspectSdrJpegMpf(fs::u8path(argv[1])) != 2) {
             throw std::runtime_error("reported JPEG should contain an accepted MPF thumbnail");

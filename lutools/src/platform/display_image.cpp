@@ -353,9 +353,9 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
         return sony2fuji::RenderStatus::Unsupported;
 
     int64_t orientation = 1;
-    if (numberValue(properties.get(), kCGImagePropertyOrientation, &orientation) &&
-        (orientation < 1 || orientation > 8)) {
-        return sony2fuji::RenderStatus::Unsupported;
+    if (numberValue(properties.get(), kCGImagePropertyOrientation, &orientation)) {
+        if (orientation == 0) orientation = 1;
+        else if (orientation < 1 || orientation > 8) return sony2fuji::RenderStatus::Unsupported;
     }
 
     const bool swapAxes = orientation >= 5;
