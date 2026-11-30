@@ -77,6 +77,29 @@ compatibility boundaries and known limits.
 
 ## Screenshots
 
+### 0.14 Color Science, Film Optics & Spatial Detail
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/readme/mac-point-color-en.jpg" alt="RawLab for Mac Point Color (3/8 swatches), Camera Calibration and Selective Color"></td>
+    <td width="50%"><img src="docs/images/readme/mac-bw-mixer-en.jpg" alt="RawLab for Mac Classic B&W 8-Channel Mixer"></td>
+  </tr>
+  <tr>
+    <td align="center">Point Color (up to 8 swatches), Camera Calibration &amp; Selective Color</td>
+    <td align="center">Classic B&amp;W 8-Channel Mixer</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/readme/mac-film-optics-en.jpg" alt="RawLab for Mac Film Optics: Halation, Bloom and Negative Asymmetric Grain"></td>
+    <td width="50%"><img src="docs/images/readme/mac-spatial-detail-en.jpg" alt="RawLab for Mac GPU Spatial Detail: Luminance USM v2 and Edge Masking"></td>
+  </tr>
+  <tr>
+    <td align="center">Film Optics: Halation, Bloom &amp; Negative Asymmetric Grain</td>
+    <td align="center">GPU Spatial Detail: Luminance USM v2 &amp; Edge Masking</td>
+  </tr>
+</table>
+
+### Mobile & Wireless Camera Workflow
+
 <table>
   <tr>
     <td width="25%"><img src="docs/images/readme/iphone-editor-en.jpg" alt="iPhone compact editor"></td>
@@ -91,6 +114,8 @@ compatibility boundaries and known limits.
     <td align="center">Wireless tethering (Android)</td>
   </tr>
 </table>
+
+### Cross-Platform Workspaces
 
 <table>
   <tr>

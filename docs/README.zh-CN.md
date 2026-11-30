@@ -51,6 +51,29 @@
 
 ## 界面预览
 
+### 0.14 色彩科学、胶片光学与空间细节
+
+<table>
+  <tr>
+    <td width="50%"><img src="images/readme/mac-point-color-zh.jpg" alt="RawLab for Mac 点颜色 3/8 色板、相机校准与可选颜色前后对比"></td>
+    <td width="50%"><img src="images/readme/mac-bw-mixer-zh.jpg" alt="RawLab for Mac 经典黑白 8 通道混合器前后对比"></td>
+  </tr>
+  <tr>
+    <td align="center">点颜色（8 色板）· 相机校准 · 可选颜色</td>
+    <td align="center">经典黑白 8 通道混合器（前后分割线对比）</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="images/readme/mac-film-optics-zh.jpg" alt="RawLab for Mac 胶片光学光晕、柔光与负片非对称颗粒对比"></td>
+    <td width="50%"><img src="images/readme/mac-spatial-detail-zh.jpg" alt="RawLab for Mac 亮度锐化 USM v2 与边缘蒙版对比"></td>
+  </tr>
+  <tr>
+    <td align="center">胶片光学：光晕 · 柔光 · 负片非对称颗粒</td>
+    <td align="center">GPU 空间细节：亮度锐化 USM v2 与边缘蒙版</td>
+  </tr>
+</table>
+
+### 移动端与无线相机工作流
+
 <table>
   <tr>
     <td width="25%"><img src="images/readme/iphone-editor-zh.jpg" alt="iPhone 紧凑移动编辑界面"></td>
@@ -65,6 +88,8 @@
     <td align="center">无线联机实拍（Android）</td>
   </tr>
 </table>
+
+### 跨端工作区
 
 <table>
   <tr>
