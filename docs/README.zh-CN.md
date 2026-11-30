@@ -5,8 +5,8 @@
 <h1 align="center">RawLab</h1>
 
 <p align="center">
-  <strong>暗房级 RAW 显影 · 胶片调色 · 相机无线直连，五端原生同色。</strong><br>
-  局部明暗自适应高光阴影、RGB 分通道曲线、内置胶片外观与大师配方，以及移动端 Sony Wi-Fi 传图联机——<br>
+  <strong>暗房级 RAW 显影 · 色彩科学 · 胶片光学 · 相机无线直连，五端原生同色。</strong><br>
+  点颜色、相机校准、可选颜色、经典 8 通道黑白、光晕与柔光、GPU 空间细节、多点/参数曲线、大师配方与 Sony Wi-Fi 联机——<br>
   由同一套 C++17 核心驱动 macOS、Windows、iPhone、iPad 与 Android 原生客户端。
 </p>
 
@@ -32,24 +32,47 @@
 
 ## 为什么选择 RawLab
 
-- **兼顾逆光高光与暗部层次的非破坏显影。** 支持 Sony、Fujifilm、Canon、Nikon、Panasonic、Pentax、Sigma X3F 等 LibRaw 覆盖机型，同时兼容手机增益图 HDR 照片、Apple ProRAW 及 JPEG、PNG、TIFF、HEIF；配备局部明暗自适应高光/阴影与 RGB 分通道曲线，从不改写原始文件。
-- **不受机身限制的胶片色彩与大师配方。** 内置胶片模拟与 14 款大师配方，支持 0–200% 强度平滑缩放，可导入兼容的 CUBE / RLOOK LUT，并随时与中性显影效果分割线对比。
-- **拍完无线直传，五端原生同核同色。** Android 端**正式支持**（iOS 端为**预览**状态）直连 Sony 相机增量导图与实时联机取景；macOS、iOS/iPadOS、Android 与 Windows 原生界面共用同一套 C++17 核心，跨端呈现一致成片。
-- **本机离线运行，自由开源。** 项目源码采用 `GPL-3.0-only` 许可，无账号体系、无云端上传、无订阅门槛，所有显影、调色与导出均在本机完成。
+- **兼顾逆光层次与完整色彩科学的非破坏显影。** 支持 Sony、Fujifilm、Canon、Nikon、Panasonic、Pentax、Sigma X3F 等 LibRaw 覆盖机型，同时兼容手机增益图 HDR 照片、Apple ProRAW 及 JPEG、PNG、TIFF、HEIF；配备局部明暗自适应高光/阴影、自由端点与明度/参数曲线（Tone Curve v2）、相机校准、点颜色、可选颜色、经典 8 通道黑白与 GPU 空间细节，从不改写原始文件。
+- **不受机身限制的胶片色彩与物理光学质感。** 内置胶片模拟与 14 款大师配方，支持 0–200% 强度平滑缩放，搭配光晕（Halation）、柔光（Bloom）与负片非对称颗粒（含 `135` / `120` 画幅预设）；可导入兼容的 CUBE / RLOOK LUT，并随时与中性显影效果分割线对比。
+- **拍完无线直传，量化检视与全端同核同色。** Android 端**正式支持**（iOS 端为**预览**状态）通过二维码扫码 Wi-Fi、SSH 访问认证、双卡槽与增量导图以及实时联机取景直连 Sony 相机；内置量化 RGB/HSB 采样与 5 种非破坏视觉检视层，macOS、iOS/iPadOS、Android、Windows、CLI 与 MCP 共用同一套 C++17 核心。
+- **本机离线运行，自由开源。** 项目源码采用 `GPL-3.0-only` 许可，无账号体系、无云端上传、无订阅门槛，所有显影、调色与导出均在本机完成；桌面端可选按需下载仅硬件 GPU 运行的 AI 降噪模型。
 
-## 0.11 新特性
+## 0.14 新特性
 
 | | |
 | --- | --- |
-| 📷 **Sony Wi-Fi 相机直连导图** | Android 端**正式支持**（iOS 端目前为**预览**状态）直连 Sony 相机浏览预览与导图。支持一键增量导入仅新增的照片，断线重连后继续传输且不重复下载，手动与增量导入均支持 JPEG 缩放，只读不改动相机存储卡。 |
-| 🎯 **无线联机实拍（Tethering）** | 支持实时取景、手机遥控快门、点按对焦与实时对焦框、对焦区域切换，并在使用相机机身快门拍摄时自动将新照片传入编辑器；Android 端**正式支持**、iOS 端为**预览**状态。已在 Sony α7C II 固件 2.00 实机验证。 |
-| 🎚️ **Processing v3 底层重调** | 重新调校高光、阴影、对比度、黑白场、鲜艳度、清晰度与去雾；SDR 曝光调节范围扩展至 ±5 EV；14 款大师配方同步升级。已有编辑记录需校验后迁移；**自 `0.11.0` 起保存的编辑记录不支持降级到 `0.10.x` 或更早版本**。 |
-| ✏️ **已编辑效果缩略图与移动端 1:1 缩放** | 全平台文件树/网格统一显示铅笔标记与渲染后效果缩略图；移动端新增「全部 / 已编辑 / 未编辑」筛选与 1:1 原生视口分块缩放，iOS 新增「最近打开」管理。 |
-| 📱 **移动端紧凑工具区与分通道曲线** | 重构移动端工具面板，工具操作统一配备应用/取消栏；新增 RGB 与红/绿/蓝分通道色调曲线、可取消的移动端 HDR 导出进度，以及暗角镜头校正开关。 |
+| 🎨 **全新色彩科学套件** | 全四端、GPU 后端及 CLI / MCP 同步上线**相机校准**（阴影色调与 RGB 三原色色相/饱和度）、**点颜色**（最多 8 组独立色板）、**可选颜色**（9 组 CMYK 相对/绝对调节）与**经典黑白 8 通道混合器**。 |
+| 🎞️ **物理感胶片光学** | 新增**光晕（Halation）**、**柔光（Bloom）**与**负片非对称颗粒**，内置 `135` / `120` 胶片画幅预设并支持自定义细腻微粒，呈现更自然的高光溢出与暗部颗粒过渡。 |
+| 🔍 **GPU 空间细节与去边** | 将空间细节滤波迁移至 GPU 管线，新增**纹理（Texture）**、**亮度锐化 USM v2**（半径 / 细节 / 边缘蒙版）以及同时支持 RAW 与普通图的**紫/绿去边（Defringe）**。 |
+| ⚡ **桌面端按需下载 AI 降噪模型** | Apple Silicon macOS 与 Windows x64 桌面安装包不再预捆 AI 降噪权重，显著瘦身；首次使用时由用户在应用内显式触发下载（Apple Silicon macOS 约 588 MB / Windows x64 约 294 MB；仅硬件 GPU 运行，模型限非商业用途）。 |
+| 📷 **Sony 扫码连 Wi-Fi 与四端一致性** | iOS / Android 新增 **Sony 相机二维码扫码连 Wi-Fi** 并理顺 ZV-E10 联机体验；统一四端参数复制/粘贴规则，自动修复旧版普通模式 X3F 记录，并修复 1:1 视口预览与导出差异。 |
 
-此外还包含 Sony `4:3 / 16:9 / 1:1` 全传感器画幅 RAW 显影、兼容性更好的 16 位渲染型 DNG 导出、写前先落临时文件且不损坏现有目标文件的 PNG/JPEG/DNG 导出、128 MP 以上高像素图像支持与自动存储清理。详细条目、预览范围与已知限制请见 [0.11.0 发布说明](releases/v0.11/v0.11.0.md)。
+启用 `0.14.0` 新增 SDR 参数的编辑记录将写入 Edit JSON Schema `20`（`0.13.x` 及更早版本会按版本号拒读以避免误解析；未启用新参数时仍保持输出 Schema `<= 18`）。近期版本（`0.12`–`0.13`）还陆续带来了**色调曲线 v2**（自由端点 X/Y、明度曲线与 4 段参数曲线）、**色彩分级 v2**（含白平衡吸管与光栅图相对白平衡）、**量化取样与 5 种非破坏视觉检视层**、**DualDn AI 降噪 0–100% 连续混合**、**Sony SSH 访问认证与 α7M5 双卡槽导入**、iOS 16 位 PNG 导出以及默认关闭的脱敏故障诊断日志。完整条目、兼容边界与已知限制请参阅 [v0.14.0 发布说明](releases/v0.14/v0.14.0.md)。
 
 ## 界面预览
+
+### 0.14 色彩科学、胶片光学与空间细节
+
+<table>
+  <tr>
+    <td width="50%"><img src="images/readme/mac-point-color-zh.jpg" alt="RawLab for Mac 点颜色 3/8 色板、相机校准与可选颜色前后对比"></td>
+    <td width="50%"><img src="images/readme/mac-bw-mixer-zh.jpg" alt="RawLab for Mac 经典黑白 8 通道混合器前后对比"></td>
+  </tr>
+  <tr>
+    <td align="center">点颜色（8 色板）· 相机校准 · 可选颜色</td>
+    <td align="center">经典黑白 8 通道混合器（前后分割线对比）</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="images/readme/mac-film-optics-zh.jpg" alt="RawLab for Mac 胶片光学光晕、柔光与负片非对称颗粒对比"></td>
+    <td width="50%"><img src="images/readme/mac-spatial-detail-zh.jpg" alt="RawLab for Mac 亮度锐化 USM v2 与边缘蒙版对比"></td>
+  </tr>
+  <tr>
+    <td align="center">胶片光学：光晕 · 柔光 · 负片非对称颗粒</td>
+    <td align="center">GPU 空间细节：亮度锐化 USM v2 与边缘蒙版</td>
+  </tr>
+</table>
+
+### 移动端与无线相机工作流
 
 <table>
   <tr>
@@ -65,6 +88,8 @@
     <td align="center">无线联机实拍（Android）</td>
   </tr>
 </table>
+
+### 跨端工作区
 
 <table>
   <tr>
@@ -90,11 +115,12 @@
 <details open>
 <summary><b>显影与调色</b></summary>
 
-- 曝光、相机空间白平衡、对比度、高光/阴影、黑白场、多点色调曲线（含 RGB 分通道）、画布取样 HSL、色彩分级、清晰度、去雾、锐化与暗角。
-- 线性光域小波降噪（独立控制亮度、色度与粗层色斑）与确定性固定种子颗粒。
-- 镜头几何/暗角/畸变校正，以及裁切、旋转、水平拉直、翻转与透视校正。
-- 支持 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影；详见 [X3F 显影说明](../lutools/docs/x3f-rendering.md)。
-- Apple Silicon macOS 与 Windows 提供仅使用硬件 GPU 的 AI 降噪，不可用时明确提示且模型保留[独立非商用许可](reference/licensing.md)。
+- 曝光（SDR ±5 EV）、相机空间白平衡、画布**白平衡吸管**、**SDR 光栅图相对白平衡**、局部明暗自适应高光/阴影、对比度、黑白场、鲜艳度、清晰度与去雾。
+- **色调曲线 v2**：主曲线与 R/G/B 分通道曲线支持自由移动首尾端点 X/Y、单调保形 PCHIP 插值、**明度（Luminosity）**曲线模式、带可调分界点的 4 段**参数曲线**，以及画布直接拖拽调点。
+- **色彩科学**：**相机校准**（阴影色调与 RGB 三原色色相/饱和度）、**点颜色**（最多 8 组色板）、**可选颜色**（9 组 CMYK 相对/绝对调节）、**经典黑白 8 通道混合器**、画布取样 HSL 与**色彩分级 v2**（分区明度、全局色轮、混合与平衡）。
+- **空间细节与胶片光学**：GPU 加速**纹理（Texture）**、**亮度锐化 USM v2**（半径 / 细节 / 边缘蒙版）、RAW 与普通图**紫/绿去边**、暗角、**光晕（Halation）**、**柔光（Bloom）**与**负片非对称颗粒**（`135` / `120` 画幅预设与自定义微粒）。
+- 线性光域小波降噪（亮度、色度与粗层色斑）及 Apple Silicon macOS（Core ML）/ Windows x64（DirectML）**按需下载硬件 GPU AI 降噪**（支持 0–100% DualDn 连续混合；首次使用时应用内显式下载，无 CPU 神经网络回退，Intel Mac 不含此功能，模型保留[独立非商用许可](reference/licensing.md)）。
+- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 [X3F 显影说明](../lutools/docs/x3f-rendering.md)）。
 
 </details>
 
@@ -103,7 +129,7 @@
 
 - 内置胶片模拟与 14 款大师配方，支持 0–200% 强度缩放当前参数、HSL 与 LUT。
 - 支持导入 CUBE / RLOOK 外观，提供分类浏览、关键词搜索与「最近使用」列表。
-- 自定义预设可直接应用，复制、粘贴与批量同步前预览实际即将覆盖的参数字段与数值。
+- 自定义预设可直接应用，跨端选择性复制、粘贴与批量同步前预览实际即将覆盖的参数字段与数值。
 
 </details>
 
@@ -119,9 +145,10 @@
 <details>
 <summary><b>工作流与无线联机</b></summary>
 
-- Sony Wi-Fi 相机导入与无线联机实拍（支持点按对焦与对焦区域切换）在 Android 端**正式支持**，iOS 端处于**预览**状态。
+- Sony Wi-Fi 相机导入（二维码扫码直连、SSH 访问认证、双卡槽导入、断线增量续传与 JPEG 缩放）与无线联机实拍（点按对焦、对焦区域切换、α7C II 实测与 ZV-E10 优化流程），Android 端**正式支持**，iOS 端处于**预览**状态。
+- **量化取样与非破坏视觉检视套件**：实时局部 `RGB + HSB` 读数、直方图亮度游标、最多 4 个跟随几何变换的对比锚点，以及 5 种非破坏视口检视层（素描明度、冷暖黑白反差、过饱和热力图、肤色色相放大、50% 中性灰视觉休整层）。
 - 逐照片本机编辑记忆、照片集合与参数冻结的可恢复批量导出（支持取消和失败重试）。
-- 全平台「已编辑」铅笔标记与效果缩略图，移动端 1:1 原生视口分块缩放，桌面端支持「编辑 / 选片 / 纯预览」三模式工作区。
+- 全平台「已编辑」铅笔标记与效果缩略图，1:1 视口分块缩放，桌面端「编辑 / 选片 / 纯预览」三模式工作区，以及默认关闭的脱敏故障诊断日志（[契约说明](reference/diagnostic-logging.md)）。
 - 支持系统打开方式、文件拖放与系统分享（多选直接进入集合）。
 - 内置六种界面语言：简体中文、English、日本語、Deutsch、Español、Français。
 
@@ -130,8 +157,8 @@
 <details>
 <summary><b>导出格式与保护</b></summary>
 
-- 全平台支持 JPEG 与 16 位渲染型 DNG（带内嵌预览图），Windows、macOS 与 Android 另支持 16 位整数 RGB PNG；格式边界见 [色彩与渲染契约](../lutools/docs/color-contract.md#rendered-dng)。
-- 支持原始尺寸或指定长边导出，保留可读 EXIF 拍摄元数据并更新成片尺寸与方向。
+- 四端全平台均支持 JPEG（内嵌 `sRGB IEC61966-2.1` ICC 配置文件与确定性 8 位抖动消除色带）、无损 **16 位整数 RGB PNG** 以及 16 位渲染型 DNG（带内嵌预览图）；格式边界见 [色彩与渲染契约](../lutools/docs/color-contract.md#rendered-dng)。
+- 支持原始尺寸或指定长边导出，内置缩放后**输出锐化**（关 / 低 / 标准 / 高），并保留可读 EXIF 拍摄元数据与方向信息。
 - 导出过程先写入临时文件，成功完成且未被取消后才替换目标文件。
 
 </details>
@@ -140,7 +167,7 @@
 <summary><b>面向开发者与自动化</b></summary>
 
 - 共享 C++17 核心集成 Metal、Direct3D 11 与 OpenGL ES 硬件加速，并在失败或降级环境自动保留 CPU 回退。
-- 提供命令行工具 `sony2fuji`、桌面 Agent 配方与 MCP 接口；详见 [Edit JSON 与 Agent 接口](../lutools/docs/edit-json.md) 及 [LUT 准备工具](../lutools/docs/lut-preparation.md)。
+- 提供命令行工具 `sony2fuji`（支持 `--analyze`、`--sample`、`--print-transfer` 与统一 `gui_store` 同步）、Schema `20` Edit JSON、桌面热重载传输格式（`rawlab-transfer-v1.json`）及 [`rawlab_mcp`](../tools/mcp/README.md) MCP 服务（只读 B→S→H 诊断、内置外观查询与受控 `--enable-gui-sync` 桌面联动）；详见 [Edit JSON 与 Agent 接口](../lutools/docs/edit-json.md) 及 [LUT 准备工具](../lutools/docs/lut-preparation.md)。
 - 全端共同遵循统一的 [色彩与渲染契约](../lutools/docs/color-contract.md)。
 
 </details>
@@ -191,7 +218,7 @@ bash lutools/build.sh ios
 
 ## 隐私声明
 
-所有照片显影与编辑均在你的设备本地完成。应用默认启用匿名使用统计（可在设置中随时关闭），统计事件绝不包含照片内容、预览图、文件名、路径或 EXIF 信息；详见[使用统计契约](reference/rum-analytics.md)。
+所有照片显影与编辑均在你的设备本地完成。应用默认启用匿名使用统计（可在设置中随时关闭），统计事件绝不包含照片内容、预览图、文件名、路径或 EXIF 信息；详见[使用统计契约](reference/rum-analytics.md)。可选的详细故障诊断日志录制默认关闭，开启后仅在 30 分钟租约内记录并自动擦除本地目录路径与媒体文件名，且仅在你主动导出或上传时离开本机；详见[故障诊断日志契约](reference/diagnostic-logging.md)。
 
 ## 开源许可
 
