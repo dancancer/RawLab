@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
-  <a href="docs/releases/v0.14/v0.14.0.md">What's new in 0.14</a> ·
+  <a href="docs/releases/v0.14/v0.14.1.md">What's new in 0.14</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -72,7 +72,7 @@ Grading v2** with WB Eyedropper and raster relative WB, a **quantitative
 sampling & 5-overlay inspection suite**, continuous **0–100% DualDn AI denoise
 blend**, **Sony SSH Access Auth & α7M5 dual-slot import**, iOS 16-bit PNG
 export, and opt-in redacted diagnostic logging. See the
-[0.14.0 release notes](docs/releases/v0.14/v0.14.0.md) for full details,
+[0.14.1 release notes](docs/releases/v0.14/v0.14.1.md) for full details,
 compatibility boundaries and known limits.
 
 ## Screenshots
@@ -280,7 +280,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 ## Documentation
 
 - [Documentation index](docs/README.md): guides, references and design documents
-- [Release notes (v0.14.0)](docs/releases/v0.14/v0.14.0.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.14.1)](docs/releases/v0.14/v0.14.1.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md)
 

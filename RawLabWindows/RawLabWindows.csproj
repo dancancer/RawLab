@@ -10,9 +10,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>RawLab</AssemblyName>
-    <Version>0.14.0</Version>
-    <FileVersion>0.14.0.26</FileVersion>
-    <InformationalVersion>0.14.0+build.26</InformationalVersion>
+    <Version>0.14.1</Version>
+    <FileVersion>0.14.1.27</FileVersion>
+    <InformationalVersion>0.14.1+build.27</InformationalVersion>
     <RawLabUpdateTrustFile Condition="'$(RawLabUpdateTrustFile)' == ''">$(MSBuildThisFileDirectory)Updates/UpdateTrust.json</RawLabUpdateTrustFile>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RawLabPrepareBundledLuts Condition="'$(RawLabPrepareBundledLuts)' == ''">true</RawLabPrepareBundledLuts>

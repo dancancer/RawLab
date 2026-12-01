@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
-  <a href="releases/v0.14/v0.14.0.md">0.14.0 发布说明</a> ·
+  <a href="releases/v0.14/v0.14.1.md">0.14.1 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -47,7 +47,7 @@
 | ⚡ **桌面端按需下载 AI 降噪模型** | Apple Silicon macOS 与 Windows x64 桌面安装包不再预捆 AI 降噪权重，显著瘦身；首次使用时由用户在应用内显式触发下载（Apple Silicon macOS 约 588 MB / Windows x64 约 294 MB；仅硬件 GPU 运行，模型限非商业用途）。 |
 | 📷 **Sony 扫码连 Wi-Fi 与四端一致性** | iOS / Android 新增 **Sony 相机二维码扫码连 Wi-Fi** 并理顺 ZV-E10 联机体验；统一四端参数复制/粘贴规则，自动修复旧版普通模式 X3F 记录，并修复 1:1 视口预览与导出差异。 |
 
-启用 `0.14.0` 新增 SDR 参数的编辑记录将写入 Edit JSON Schema `20`（`0.13.x` 及更早版本会按版本号拒读以避免误解析；未启用新参数时仍保持输出 Schema `<= 18`）。近期版本（`0.12`–`0.13`）还陆续带来了**色调曲线 v2**（自由端点 X/Y、明度曲线与 4 段参数曲线）、**色彩分级 v2**（含白平衡吸管与光栅图相对白平衡）、**量化取样与 5 种非破坏视觉检视层**、**DualDn AI 降噪 0–100% 连续混合**、**Sony SSH 访问认证与 α7M5 双卡槽导入**、iOS 16 位 PNG 导出以及默认关闭的脱敏故障诊断日志。完整条目、兼容边界与已知限制请参阅 [v0.14.0 发布说明](releases/v0.14/v0.14.0.md)。
+启用 `0.14.0` 新增 SDR 参数的编辑记录将写入 Edit JSON Schema `20`（`0.13.x` 及更早版本会按版本号拒读以避免误解析；未启用新参数时仍保持输出 Schema `<= 18`）。近期版本（`0.12`–`0.13`）还陆续带来了**色调曲线 v2**（自由端点 X/Y、明度曲线与 4 段参数曲线）、**色彩分级 v2**（含白平衡吸管与光栅图相对白平衡）、**量化取样与 5 种非破坏视觉检视层**、**DualDn AI 降噪 0–100% 连续混合**、**Sony SSH 访问认证与 α7M5 双卡槽导入**、iOS 16 位 PNG 导出以及默认关闭的脱敏故障诊断日志。完整条目、兼容边界与已知限制请参阅 [v0.14.1 发布说明](releases/v0.14/v0.14.1.md)（基线特性见 [v0.14.0](releases/v0.14/v0.14.0.md)）。
 
 ## 界面预览
 
@@ -205,7 +205,7 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [总文档索引](README.md) · [v0.14.0 发布说明（构建 26）](releases/v0.14/v0.14.0.md) · [更新日志](../CHANGELOG.md)
+- [总文档索引](README.md) · [v0.14.1 发布说明（构建 27）](releases/v0.14/v0.14.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md) · [活动架构评审](architecture/architecture-and-performance-review-2026-10-18.md) · [跨相机路线图](architecture/cross-camera-presets-roadmap.md)
 - [编辑迭代总需求](design/editing-iteration/requirements.md)与[技术方案](design/editing-iteration/technical-design.md) · [四端设计资产](design/README.md)
