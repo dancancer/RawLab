@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -80,6 +81,9 @@ internal data class CameraImportState(
     val incrementalOwner: String = "",
     val verifiedImports: Map<String, CameraVerifiedImport> = emptyMap(),
     val legacyCameraTime: Boolean = false,
+    val listingInProgress: Boolean = false,
+    val listingScannedCount: Int = 0,
+    val listingTotalCount: Int = 0,
     val closing: Boolean = false,
     val cardSavingConfirmed: Boolean = false,
     val accessAuth: CameraAccessAuthPrompt? = null,
@@ -88,7 +92,7 @@ internal data class CameraImportState(
 ) {
     val resumableIncrementalJob: CameraImportJob?
         get() {
-            if (!connected || importMode != CameraImportMode.INCREMENTAL) return null
+            if (!connected || listingInProgress || importMode != CameraImportMode.INCREMENTAL) return null
             return jobs.firstOrNull { job ->
                 job.matchesCamera(cameraId, hardwareIdentity) && job.incremental != null && !job.committed &&
                     job.items.any { it.saved == null && !it.skipped } &&
@@ -139,6 +143,7 @@ internal data class CameraImportState(
         mode: CameraImportMode = importMode,
         format: CameraImportFormat = incrementalFormat,
         jpeg: CameraJPEGOptions = incrementalJpeg,
+        pendingLegacyTotal: Int = 0,
     ): CameraImportState {
         val photos = sortedCameraPhotos(listing.assets)
         val hardwareIdentity = CameraHardwareIdentity.read(info)
@@ -154,6 +159,9 @@ internal data class CameraImportState(
             incrementalJpeg = jpeg,
             incrementalOptionsValid = true,
             legacyCameraTime = opened is SonyLegacyImportSession,
+            listingInProgress = pendingLegacyTotal > 0,
+            listingScannedCount = 0,
+            listingTotalCount = pendingLegacyTotal.coerceAtLeast(0),
             incrementalCutoffMillis = null,
             incrementalIncludeUndated = false,
             incrementalScan = null,
@@ -163,7 +171,9 @@ internal data class CameraImportState(
             failure = CameraImportFailure.PHOTO_LIMIT_EXCEEDED.takeIf { listing.limitExceeded },
             message = R.string.camera_incremental_oversized.takeIf { listing.limitExceeded },
         )
-        return if (mode == CameraImportMode.INCREMENTAL) next.copy(incrementalScan = computeCameraIncrementalScan(next, cameraId)) else next
+        return if (mode == CameraImportMode.INCREMENTAL && pendingLegacyTotal <= 0) {
+            next.copy(incrementalScan = computeCameraIncrementalScan(next, cameraId))
+        } else next
     }
 }
 
@@ -199,6 +209,8 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     private var transfer: Job? = null
     private var importPreparation: Job? = null
     private var connectionWork: Job? = null
+    private var listingWork: Job? = null
+    @Volatile private var completedLegacyListingOwner: String? = null
     private var heartbeat: Job? = null
     private var closingWork: Job? = null
     private var pendingConnected: PendingConnection? = null
@@ -343,13 +355,13 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
     private fun recomputeIncrementalScan() {
         val snapshot = mutable.value
-        if (snapshot.importMode != CameraImportMode.INCREMENTAL || !snapshot.connected || snapshot.cameraId == null) return
+        if (snapshot.importMode != CameraImportMode.INCREMENTAL || !snapshot.connected || snapshot.listingInProgress || snapshot.cameraId == null) return
         val scan = computeCameraIncrementalScan(snapshot, snapshot.cameraId)
         mutable.update { it.copy(incrementalScan = scan) }
     }
     fun refreshIncrementalScan() {
         val snapshot = mutable.value
-        if (snapshot.stage != null || snapshot.transferring || snapshot.preparing) return
+        if (snapshot.stage != null || snapshot.listingInProgress || snapshot.transferring || snapshot.preparing) return
         val opened = session
         val info = device
         if (snapshot.importMode != CameraImportMode.INCREMENTAL || !snapshot.connected || opened == null || info == null) {
@@ -357,6 +369,59 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             return
         }
         val current = generation
+        if (opened is SonyLegacyImportSession) {
+            val owner = snapshot.incrementalOwner
+            completedLegacyListingOwner = null
+            mutable.update { it.copy(failure = null, message = null, listingInProgress = true, listingScannedCount = 0, listingTotalCount = 0) }
+            listingWork?.cancel()
+            listingWork = viewModelScope.launch {
+                val handlesResult = withContext(Dispatchers.IO) {
+                    sessionLock.withLock {
+                        if (current != generation || mutable.value.closing || session !== opened) return@withLock null
+                        runCatching { opened.listHandles() }
+                    }
+                } ?: return@launch
+                if (current != generation || mutable.value.closing) return@launch
+                handlesResult.onSuccess { handles ->
+                    val reversed = handles.reversed()
+                    assets = emptyMap()
+                    previews.evictAll()
+                    mutable.update {
+                        val cleared = it.copy(
+                            photos = emptyList(),
+                            listingInProgress = reversed.isNotEmpty(),
+                            listingScannedCount = 0,
+                            listingTotalCount = reversed.size,
+                            incrementalScan = null,
+                        )
+                        if (reversed.isEmpty() && cleared.cameraId != null) {
+                            cleared.copy(incrementalScan = computeCameraIncrementalScan(cleared, cleared.cameraId))
+                        } else cleared
+                    }
+                    if (reversed.isNotEmpty()) {
+                        runLegacyListingLoop(current, opened, reversed, owner)
+                    }
+                }.onFailure { error ->
+                    if (error is CameraMediaSession.PhotoLimitExceededException) {
+                        assets = emptyMap()
+                        mutable.update {
+                            it.copy(
+                                photos = emptyList(),
+                                listingInProgress = false,
+                                listingScannedCount = 0,
+                                listingTotalCount = 0,
+                                failure = CameraImportFailure.PHOTO_LIMIT_EXCEEDED,
+                                message = R.string.camera_incremental_oversized,
+                            )
+                        }
+                        recomputeIncrementalScan()
+                    } else {
+                        onFailure(SonyCameraConnection.Failure.DISCONNECTED)
+                    }
+                }
+            }
+            return
+        }
         mutable.update { it.copy(stage = SonyCameraConnection.Stage.NETWORK, failure = null, message = null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { sessionLock.withLock { runCatching { listCameraPhotosBounded(opened, info) } } }
@@ -486,6 +551,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                                 createMobile = { SonyMobileSession(network.socketFactory, address, clientId) { debugCameraLog("mobile: $it") } },
                                 createLegacy = { SonyLegacyImportSession(network.socketFactory, address, clientId) { debugCameraLog("legacy: $it") } },
                                 initializeRemote = false,
+                                deferLegacyListing = true,
                             ) { opened ->
                                 withContext(Dispatchers.Main.immediate) {
                                     if (current != generation || !foreground) throw IOException("Stale camera connection")
@@ -504,6 +570,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                             null
                         }
                     },
+                    isCancelled = { current != generation || !foreground || mutable.value.closing },
                     onDiagnostic = { message ->
                         val redacted = SonySshTunnel.redactIps(message)
                         debugCameraLog(redacted)
@@ -778,6 +845,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                     createMobile = { SonyMobileSession(factory, address, clientId) { debugCameraLog("mobile: $it") } },
                     createLegacy = { SonyLegacyImportSession(factory, address, clientId) { debugCameraLog("legacy: $it") } },
                     initializeRemote = initializeRemote,
+                    deferLegacyListing = true,
                 ) { opened ->
                     withContext(Dispatchers.Main.immediate) {
                         if (current != generation || !foreground) throw IOException("Stale camera connection")
@@ -811,12 +879,14 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
 
     private fun finishImportConnect(connected: ConnectedCameraImport, cameraId: String) {
-        debugCameraLog("connectImport success assets=${connected.listing.assets.size} model=${connected.device.model} fw=${connected.device.firmware}")
+        val pendingHandles = connected.pendingLegacyHandles
+        debugCameraLog("connectImport success assets=${connected.listing.assets.size} pendingHandles=${pendingHandles.size} model=${connected.device.model} fw=${connected.device.firmware}")
         CameraDiagnostics.breadcrumb(
             stage = "importConnected",
             message = "Camera import session connected",
             context = mapOf(
                 "assetCount" to connected.listing.assets.size.toString(),
+                "pendingHandles" to pendingHandles.size.toString(),
                 "knownModel" to SonyCameraModel.fromIdentity(connected.device.model, connected.device.firmware).name,
                 "legacySession" to (connected.session is SonyLegacyImportSession).toString(),
             ),
@@ -824,8 +894,10 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         device = connected.device
         this@CameraImportViewModel.cameraId = cameraId
         assets = connected.listing.assets.associateBy { it.key() }
+        completedLegacyListingOwner = null
         val owner = UUID.randomUUID().toString()
         val settings = readIncrementalSettings(cameraId)
+        val current = generation
         mutable.update {
             it.copy(accessAuth = null).withConnectedListing(
                 cameraId = cameraId,
@@ -836,9 +908,89 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                 mode = settings.mode,
                 format = settings.format,
                 jpeg = settings.jpeg,
+                pendingLegacyTotal = pendingHandles.size,
             )
         }
-        startImportHeartbeat(generation)
+        startImportHeartbeat(current)
+        if (pendingHandles.isNotEmpty() && connected.session is SonyLegacyImportSession) {
+            listingWork?.cancel()
+            listingWork = viewModelScope.launch {
+                runLegacyListingLoop(current, connected.session, pendingHandles, owner)
+            }
+        }
+    }
+
+    private suspend fun runLegacyListingLoop(
+        current: Int,
+        opened: SonyLegacyImportSession,
+        handles: List<Int>,
+        owner: String,
+    ) {
+        val accumulated = LinkedHashMap<String, SonyMobileSession.Asset>()
+        var offset = 0
+        while (offset < handles.size) {
+            if (current != generation || mutable.value.closing || session !== opened) return
+            if (!foreground || mutable.value.transferring) {
+                delay(150)
+                continue
+            }
+            val end = minOf(offset + LEGACY_LISTING_BATCH_SIZE, handles.size)
+            val batch = handles.subList(offset, end)
+            val batchResult = withContext(Dispatchers.IO) {
+                sessionLock.withLock {
+                    if (current != generation || mutable.value.closing || session !== opened) return@withLock null
+                    runCatching { opened.inspectHandlesBatch(batch) }
+                }
+            } ?: return
+            if (current != generation || mutable.value.closing || session !== opened) return
+            batchResult.onFailure { error ->
+                CameraDiagnostics.error(
+                    stage = "legacyListingBatch",
+                    error = error,
+                    context = mapOf("scanned" to offset.toString(), "total" to handles.size.toString()),
+                )
+                onFailure(SonyCameraConnection.Failure.DISCONNECTED)
+                return
+            }
+            val discovered = batchResult.getOrThrow()
+            offset = end
+            val done = offset >= handles.size
+            for (asset in discovered) {
+                accumulated[asset.key()] = asset
+            }
+            val snapshotMap = LinkedHashMap(accumulated)
+            assets = snapshotMap
+            if (done) {
+                completedLegacyListingOwner = owner
+            }
+            val sorted = sortedCameraPhotos(snapshotMap.values)
+            mutable.update { state ->
+                if (!state.connected || state.incrementalOwner != owner) return@update state
+                val next = state.copy(
+                    photos = sorted,
+                    selected = if (done) state.selected.intersect(snapshotMap.keys) else state.selected,
+                    listingInProgress = !done,
+                    listingScannedCount = offset,
+                    listingTotalCount = handles.size,
+                )
+                if (done && next.importMode == CameraImportMode.INCREMENTAL && next.cameraId != null) {
+                    next.copy(incrementalScan = computeCameraIncrementalScan(next, next.cameraId))
+                } else next
+            }
+            if (done) {
+                CameraDiagnostics.breadcrumb(
+                    stage = "legacyListingComplete",
+                    message = "Completed legacy camera card scan",
+                    context = mapOf(
+                        "totalHandles" to handles.size.toString(),
+                        "photoCount" to accumulated.size.toString(),
+                    ),
+                )
+            } else {
+                // 让出执行切片，使首屏缩略图与手动导入能立即插队获取 sessionLock。
+                yield()
+            }
+        }
     }
 
     /**
@@ -879,6 +1031,9 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     fun disconnect() {
         generation++
         heartbeat?.cancel(); heartbeat = null
+        val oldListing = listingWork
+        listingWork?.cancel(); listingWork = null
+        completedLegacyListingOwner = null
         pendingConnected = null
         pendingAuthTarget = null
         permit?.cancel()
@@ -892,9 +1047,22 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         val oldTransfer = transfer
         val oldPreparation = importPreparation
         val oldConnection = connectionWork
-        mutable.update { it.copy(stage = null, connected = false, closing = true, hardwareIdentity = null, failure = null, accessAuth = null) }
+        mutable.update {
+            it.copy(
+                stage = null,
+                connected = false,
+                listingInProgress = false,
+                listingScannedCount = 0,
+                listingTotalCount = 0,
+                closing = true,
+                hardwareIdentity = null,
+                failure = null,
+                accessAuth = null,
+            )
+        }
         closingWork = viewModelScope.launch {
             prior?.join()
+            oldListing?.join()
             oldTransfer?.join()
             oldPreparation?.join()
             oldConnection?.join()
@@ -936,7 +1104,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         snapshot.resumableIncrementalJob?.let { runQueue(it, resuming = true); return }
         val scan = snapshot.incrementalScan.takeIf { snapshot.importMode == CameraImportMode.INCREMENTAL }
         if (snapshot.importMode == CameraImportMode.INCREMENTAL &&
-            (scan == null || scan.needsCutoffConfirmation || !snapshot.incrementalOptionsValid)) return
+            (snapshot.listingInProgress || scan == null || scan.needsCutoffConfirmation || !snapshot.incrementalOptionsValid)) return
         val photos = scan?.assets ?: snapshot.photos.filter { it.key in snapshot.selected }
         if (photos.isEmpty()) return
         if (snapshot.importMode == CameraImportMode.MANUAL && snapshot.incrementalJpeg.adjust &&
@@ -976,7 +1144,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
     fun resume(keepJpegOriginals: Boolean = false) {
         val snapshot = mutable.value
-        if (!snapshot.preparing) snapshot.job?.let { runQueue(it, resuming = true, keepJpegOriginals = keepJpegOriginals) }
+        if (!snapshot.preparing && !snapshot.listingInProgress) snapshot.job?.let { runQueue(it, resuming = true, keepJpegOriginals = keepJpegOriginals) }
     }
 
     fun skipFailed() {
@@ -1017,6 +1185,14 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             mutable.update { it.copy(message = R.string.camera_source_changed) }; return
         }
         val listed = assets
+        val reuseListedOnResume = resuming &&
+            opened is SonyLegacyImportSession &&
+            !snapshot.listingInProgress &&
+            completedLegacyListingOwner == snapshot.incrementalOwner &&
+            listed.isNotEmpty()
+        if (reuseListedOnResume) {
+            completedLegacyListingOwner = null
+        }
         val allowed = CameraTransferPermit(); permit = allowed
         mutable.update { it.copy(transferring = true, job = job, message = null, currentBytes = 0) }
         transfer = viewModelScope.launch {
@@ -1032,6 +1208,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                             incrementalOwner = snapshot.incrementalOwner,
                             allowed = allowed,
                             resuming = resuming,
+                            reuseListedAssetsOnResume = reuseListedOnResume,
                             keepJpegOriginals = keepJpegOriginals,
                             onListed = { current, limitExceeded ->
                                 withContext(Dispatchers.Main.immediate) {
@@ -1174,6 +1351,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
     override fun onCleared() {
         generation++; pendingConnected = null; pendingAuthTarget = null
+        listingWork?.cancel(); listingWork = null
         permit?.cancel(); tether.stop(); session?.close()
         val lingeringTunnel = sshTunnel
         sshTunnel = null
@@ -1187,6 +1365,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
 }
 
 internal const val CAMERA_IMPORT_HEARTBEAT_MS = 10_000L
+internal const val LEGACY_LISTING_BATCH_SIZE = 25
 
 internal fun cameraFailureMessage(reason: SonyCameraConnection.Failure): Int = when (reason) {
     SonyCameraConnection.Failure.UNSUPPORTED -> R.string.camera_supported
@@ -1250,6 +1429,7 @@ internal suspend fun resolveCameraAccessAuth(
     probeSsh: () -> SshHostProbe,
     connectSsh: (user: String, password: String, expectedFingerprint: String) -> SonySshTunnel,
     tryDirect: suspend () -> ConnectedCameraImport?,
+    isCancelled: () -> Boolean = { false },
     onDiagnostic: (String) -> Unit = {},
 ): CameraAuthResolution {
     val saved = cameraId.takeIf { it.isNotBlank() }?.let(loadSaved)
@@ -1318,6 +1498,9 @@ internal suspend fun resolveCameraAccessAuth(
     } catch (_: CameraMediaSession.UnsupportedCameraException) {
         CameraAuthResolution.Failed(SonyCameraConnection.Failure.UNSUPPORTED)
     } catch (error: IOException) {
+        if (isCancelled()) {
+            return CameraAuthResolution.Failed(SonyCameraConnection.Failure.DISCONNECTED)
+        }
         onDiagnostic("tryDirect failed: ${error.javaClass.simpleName}")
         val probe = try {
             probeSsh()

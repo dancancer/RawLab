@@ -46,7 +46,7 @@ internal class CameraTetherTransport(
     @Volatile private var media: SonyLegacyImportSession? = null
 
     @Synchronized
-    fun readCard(incremental: Boolean = false): CameraCardSnapshot {
+    fun readCard(incremental: Boolean = false, initialBaselineOnly: Boolean = false): CameraCardSnapshot {
         checkRunning()
         val openedRemote = activateRemoteSession()
         if (!usesLegacyContents) {
@@ -97,15 +97,21 @@ internal class CameraTetherTransport(
         val inspected = legacyInspectedHandles
         val requiredPhotos = legacyPhotoHandles
         val useIncremental = incremental && inspected != null && requiredPhotos != null
-        val listing = opened.listPhotos(info, if (useIncremental) checkNotNull(inspected) else emptySet())
+        val tailLimit = if (!useIncremental && initialBaselineOnly) LEGACY_BASELINE_ANCHOR_LIMIT else 0
+        val listing = opened.listPhotos(info, if (useIncremental) checkNotNull(inspected) else emptySet(), tailLimit)
         if (useIncremental && !listing.handles.containsAll(checkNotNull(requiredPhotos)))
             throw CameraTetherSourceException()
         val assets = listing.photos.associateBy { it.key() }
         val mode = if (useIncremental) CameraTetherObservationMode.Incremental() else CameraTetherObservationMode.Full
         val commit: () -> Unit = {
             legacyInspectedHandles = listing.handles
-            legacyPhotoHandles = if (useIncremental) checkNotNull(requiredPhotos) + listing.photoHandles
-                else listing.photoHandles
+            legacyPhotoHandles = when {
+                useIncremental -> checkNotNull(requiredPhotos) + listing.photoHandles
+                initialBaselineOnly -> listing.photoHandles.ifEmpty {
+                    listing.handles.lastOrNull()?.let(::setOf).orEmpty()
+                }
+                else -> listing.photoHandles
+            }
         }
         return CameraCardSnapshot(assets.values.map { it.photo() }, mediaIdentity, mode, commit) { photo, output, progress ->
             val target = assets[photo.key] ?: throw IOException("Legacy original outside current listing")
@@ -222,6 +228,7 @@ internal class CameraTetherTransport(
     }
 }
 
+internal const val LEGACY_BASELINE_ANCHOR_LIMIT = 8
 internal class CameraTetherSettingsException : IOException("Camera must save to card in single-shot mode")
 
 /** 手机回传可能是 2M 图；仅同名同尺寸的唯一对象参与额外摘要比对，卡内枚举始终是原件来源。 */

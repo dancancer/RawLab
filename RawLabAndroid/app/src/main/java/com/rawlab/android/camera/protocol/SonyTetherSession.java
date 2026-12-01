@@ -238,14 +238,35 @@ public final class SonyTetherSession implements Closeable {
         }
     }
 
-    public synchronized LegacyListing listLegacyPhotosIncremental(Set<Integer> baseline) throws IOException {
-        Set<Integer> handles=legacyHandles();
+    public synchronized void resetKnownLegacyObjects() {
+        knownLegacyObjects.clear();
+    }
+
+    public synchronized List<LegacyObject> inspectLegacyHandles(Collection<Integer> handles) throws IOException {
+        if(!hasLegacyContents()) throw new IOException("Legacy contents require a Sony legacy contents capability");
+        if(!operations.contains(0x1008)) throw new IOException("Legacy contents operation not advertised");
         List<LegacyObject> result=new ArrayList<>();
         for(int handle:handles) {
-            if(baseline.contains(handle)) continue;
             LegacyObject object=legacyObject(handle);
             if(object.isPhoto()) { result.add(object);knownLegacyObjects.add(object.key()); }
         }
+        return result;
+    }
+
+    public synchronized LegacyListing listLegacyPhotosIncremental(Set<Integer> baseline) throws IOException {
+        return listLegacyPhotosIncremental(baseline,0);
+    }
+
+    public synchronized LegacyListing listLegacyPhotosIncremental(Set<Integer> baseline,int maxInspectFromTail) throws IOException {
+        Set<Integer> handles=legacyHandles();
+        List<Integer> uninspected=new ArrayList<>();
+        for(int handle:handles) {
+            if(!baseline.contains(handle)) uninspected.add(handle);
+        }
+        if(maxInspectFromTail>0 && uninspected.size()>maxInspectFromTail) {
+            uninspected=uninspected.subList(uninspected.size()-maxInspectFromTail,uninspected.size());
+        }
+        List<LegacyObject> result=inspectLegacyHandles(uninspected);
         return new LegacyListing(handles,result);
     }
 

@@ -79,10 +79,14 @@ struct CameraTransferJob: Codable, Identifiable {
         }
     }
 
-    func requiresNewImport(connected: Bool, assets: [CameraRemoteAsset]) -> Bool {
-        let bound = connected ? bindToListing(assets) : [:]
+    func requiresNewImport(connected: Bool, listingComplete: Bool = true, assets: [CameraRemoteAsset]) -> Bool {
+        let bound = (connected && listingComplete) ? bindToListing(assets) : [:]
         return pendingItems.contains { item in
-            if connected ? bound[item.id] == nil : item.sourceDigest == nil {
+            if connected {
+                if listingComplete && bound[item.id] == nil {
+                    return true
+                }
+            } else if item.sourceDigest == nil {
                 return true
             }
             if let kind = item.failureKind {
@@ -929,8 +933,13 @@ final class CameraOriginalStore {
         }
     }
 
-    func beginTether(device: CameraDeviceIdentity, connectionKey: String, baseline: [CameraRemoteAsset]) throws {
-        try change { state.tether = CameraTetherRecord(id: UUID(), camera: device, connectionKey: connectionKey, baseline: Set(baseline.map { $0.snapshot.key })) }
+    func beginTether(device: CameraDeviceIdentity, connectionKey: String, baseline: [CameraRemoteAsset],
+                     hasUninspectedHandles: Bool = false) throws {
+        var baselineKeys = Set(baseline.map { $0.snapshot.key })
+        if hasUninspectedHandles, baselineKeys.isEmpty {
+            baselineKeys.insert("legacy-uninspected-baseline")
+        }
+        try change { state.tether = CameraTetherRecord(id: UUID(), camera: device, connectionKey: connectionKey, baseline: baselineKeys) }
     }
     func resumeTether(device: CameraDeviceIdentity, connectionKey: String, assets: [CameraRemoteAsset],
                       verifySaved: (CameraTransferJob.BoundItem) throws -> String,

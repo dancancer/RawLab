@@ -181,7 +181,7 @@ internal fun CameraImportScreen(model: CameraImportViewModel, onBack: () -> Unit
                         else {
                             if (needsOriginalJpeg) {
                                 Button(onClick = { if (state.connected) model.resume(keepJpegOriginals = true) else onConnect(true) },
-                                    enabled = canImport, shape = CameraControlShape,
+                                    enabled = canImport && !state.listingInProgress, shape = CameraControlShape,
                                     modifier = Modifier.fillMaxWidth().testTag("camera-jpeg-keep-original")) {
                                     val label = if (state.connected) R.string.camera_jpeg_keep_remaining_originals
                                         else R.string.camera_connect_action
@@ -192,7 +192,7 @@ internal fun CameraImportScreen(model: CameraImportViewModel, onBack: () -> Unit
                                 val hasSkippable = job.items.any { it.canSkip }
                                 if (hasRetryable || hasSkippable) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (hasRetryable) Button(onClick = { if (state.connected) model.resume() else onConnect(true) },
-                                        enabled = !state.preparing && !state.closing, shape = CameraControlShape,
+                                        enabled = !state.preparing && !state.closing && !state.listingInProgress, shape = CameraControlShape,
                                         modifier = Modifier.weight(1f).testTag("camera-resume")) {
                                         val label = when {
                                             !state.connected -> R.string.camera_connect_action
@@ -221,7 +221,7 @@ internal fun CameraImportScreen(model: CameraImportViewModel, onBack: () -> Unit
                     }
                     incremental -> Button(
                         onClick = { model.startImport(); page = "task" },
-                        enabled = canImport && (resumeIncremental != null || state.incrementalOptionsValid),
+                        enabled = canImport && !state.listingInProgress && (resumeIncremental != null || state.incrementalOptionsValid),
                         shape = CameraControlShape, modifier = Modifier.fillMaxWidth().testTag("camera-import"),
                     ) {
                         if (resumeIncremental != null) Text(stringResource(R.string.camera_resume))
@@ -362,7 +362,13 @@ internal fun CameraImportScreen(model: CameraImportViewModel, onBack: () -> Unit
                             }
                         }
                         HorizontalDivider()
-                        if (filtered.isEmpty()) CameraEmpty(if (state.photos.isEmpty()) R.string.camera_empty else R.string.camera_no_matches)
+                        if (filtered.isEmpty()) CameraEmpty(
+                            when {
+                                state.listingInProgress && state.photos.isEmpty() -> R.string.camera_network
+                                state.photos.isEmpty() -> R.string.camera_empty
+                                else -> R.string.camera_no_matches
+                            },
+                        )
                         else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                             val columns = cameraGridColumns(maxWidth.value)
                             LazyVerticalGrid(state = if (selectedOnly) selectionGrid else browseGrid,
@@ -497,6 +503,23 @@ private fun CameraTask(state: CameraImportState, needsOriginalJpeg: Boolean) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (job.savedCount > 0) Text(stringResource(R.string.camera_saved_to_album),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.connected && state.listingInProgress) {
+                val listingFraction = if (state.listingTotalCount > 0) {
+                    (state.listingScannedCount.toFloat() / state.listingTotalCount.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Column(
+                    Modifier.fillMaxWidth().testTag("camera-listing-progress"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LinearProgressIndicator(progress = { listingFraction }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        "${stringResource(R.string.camera_network)} ${state.listingScannedCount} / ${state.listingTotalCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("camera-incremental-scanning"),
+                    )
+                }
+            }
             LinearProgressIndicator(progress = { ((job.savedBytes + state.currentBytes).toFloat() / job.totalBytes.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text("${bytes((job.savedBytes + state.currentBytes).coerceAtMost(job.totalBytes))} / ${bytes(job.totalBytes)}", style = MaterialTheme.typography.bodySmall)
             if (state.transferring) Text(stringResource(R.string.camera_foreground), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -563,7 +586,26 @@ private fun CameraImportModeControls(state: CameraImportState, model: CameraImpo
                 Text(stringResource(R.string.camera_import_mode_incremental), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (state.stage == SonyCameraConnection.Stage.NETWORK) {
+        if (state.listingInProgress) {
+            val fraction = if (state.listingTotalCount > 0) {
+                (state.listingScannedCount.toFloat() / state.listingTotalCount.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+            Column(
+                Modifier.fillMaxWidth().testTag("camera-listing-progress"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "${stringResource(R.string.camera_network)} ${state.listingScannedCount} / ${state.listingTotalCount}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("camera-incremental-scanning"),
+                )
+            }
+        } else if (state.stage == SonyCameraConnection.Stage.NETWORK) {
             Text(stringResource(R.string.camera_incremental_scanning), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("camera-incremental-scanning"))
         }
@@ -598,7 +640,7 @@ private fun CameraIncrementalOptions(state: CameraImportState, model: CameraImpo
             ) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when {
-                        state.stage == SonyCameraConnection.Stage.NETWORK -> Unit
+                        state.stage == SonyCameraConnection.Stage.NETWORK || state.listingInProgress -> Unit
                         scan?.needsCutoffConfirmation == true -> Text(
                             stringResource(R.string.camera_incremental_boundary_unverified),
                             color = MaterialTheme.colorScheme.error,
@@ -657,7 +699,7 @@ private fun CameraIncrementalOptions(state: CameraImportState, model: CameraImpo
                     }
                     OutlinedButton(
                         onClick = model::refreshIncrementalScan,
-                        enabled = !state.preparing && !state.transferring && state.stage == null,
+                        enabled = !state.preparing && !state.transferring && state.stage == null && !state.listingInProgress,
                         shape = CameraControlShape,
                         modifier = Modifier.testTag("camera-incremental-refresh"),
                     ) {

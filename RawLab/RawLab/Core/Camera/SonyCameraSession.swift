@@ -216,6 +216,51 @@ final class SonyCameraSession {
         return assets
     }
 
+    func legacyHandles() throws -> [UInt32] {
+        try checkRunning()
+        guard family == .legacy, contentsEntered else {
+            throw CameraProtocolError.unsupported("Open a separate card session before reading legacy contents")
+        }
+        do {
+            var seen: Set<UInt32> = [], ordered: [UInt32] = []
+            for storage in try storageIDs() {
+                var reader = CameraDataReader(try client.operation(0x1007, parameters: [storage, 0, 0], requiresData: true, limit: CameraWire.dataLimit))
+                let count = Int(try reader.u32())
+                guard count >= 0, reader.remaining == count * 4 else { throw CameraProtocolError.invalid("Invalid camera object handles") }
+                guard count <= Self.maximumListedAssets, seen.count + count <= Self.maximumListedAssets else {
+                    throw CameraProtocolError.photoLimitExceeded
+                }
+                ordered.reserveCapacity(ordered.count + count)
+                for _ in 0..<count {
+                    try checkRunning()
+                    let handle = try reader.u32()
+                    guard seen.insert(handle).inserted else { throw CameraProtocolError.invalid("Duplicate camera handles") }
+                    ordered.append(handle)
+                }
+            }
+            return ordered
+        } catch CameraProtocolError.response(let op, let code) { throw CameraProtocolError.response(op, code) }
+        catch CameraProtocolError.photoLimitExceeded { throw CameraProtocolError.photoLimitExceeded }
+        catch { client.close(); throw error }
+    }
+
+    func inspectLegacyHandles(_ handles: ArraySlice<UInt32>) throws -> [CameraRemoteAsset] {
+        try checkRunning()
+        guard family == .legacy, contentsEntered else {
+            throw CameraProtocolError.unsupported("Open a separate card session before reading legacy contents")
+        }
+        do {
+            var assets: [CameraRemoteAsset] = []
+            for handle in handles {
+                try checkRunning()
+                let asset = try legacyAsset(handle)
+                if CameraWire.photoName(asset.snapshot.name), asset.snapshot.size > 0 { assets.append(asset) }
+            }
+            return assets
+        } catch CameraProtocolError.response(let op, let code) { throw CameraProtocolError.response(op, code) }
+        catch { client.close(); throw error }
+    }
+
     func listAssets() throws -> [CameraRemoteAsset] {
         try checkRunning()
         do {
@@ -232,24 +277,8 @@ final class SonyCameraSession {
                     return try listMobileAssets()
                 }
             case .legacy:
-                guard contentsEntered else { throw CameraProtocolError.unsupported("Open a separate card session before reading legacy contents") }
-                var handles: Set<UInt32> = [], assets: [CameraRemoteAsset] = []
-                for storage in try storageIDs() {
-                    var reader = CameraDataReader(try client.operation(0x1007, parameters: [storage, 0, 0], requiresData: true, limit: CameraWire.dataLimit))
-                    let count = Int(try reader.u32())
-                    guard count >= 0, reader.remaining == count * 4 else { throw CameraProtocolError.invalid("Invalid camera object handles") }
-                    guard count <= Self.maximumListedAssets, handles.count + count <= Self.maximumListedAssets else {
-                        throw CameraProtocolError.photoLimitExceeded
-                    }
-                    for _ in 0..<count {
-                        try checkRunning()
-                        let handle = try reader.u32()
-                        guard handles.insert(handle).inserted else { throw CameraProtocolError.invalid("Duplicate camera handles") }
-                        let asset = try legacyAsset(handle)
-                        if CameraWire.photoName(asset.snapshot.name), asset.snapshot.size > 0 { assets.append(asset) }
-                    }
-                }
-                return assets
+                let handles = try legacyHandles()
+                return try inspectLegacyHandles(handles[...])
             case nil: throw CameraProtocolError.unsupported("Original photo browsing is unavailable")
             }
         } catch CameraProtocolError.response(let op, let code) { throw CameraProtocolError.response(op, code) }

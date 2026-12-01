@@ -10,7 +10,7 @@ import javax.net.SocketFactory;
 /** Sony 旧内容协议的卡内选片会话；按操作码初始化，只执行媒体操作。 */
 public final class SonyLegacyImportSession implements CameraMediaSession {
     private final SonyTetherSession transport;
-    private final Map<SonyMobileSession.Asset,SonyTetherSession.LegacyObject> objects=new IdentityHashMap<>();
+    private final Map<SonyMobileSession.Asset,SonyTetherSession.LegacyObject> objects=Collections.synchronizedMap(new IdentityHashMap<>());
     private boolean identified,opened;
 
     public SonyLegacyImportSession(SocketFactory factory,InetAddress address,UUID guid,SonyMobileSession.Reporter reporter) throws IOException {
@@ -45,10 +45,34 @@ public final class SonyLegacyImportSession implements CameraMediaSession {
         return listPhotos(device,Collections.emptySet()).photos;
     }
 
-    public IncrementalListing listPhotos(SonyMobileSession.Device device,Set<Integer> baselineHandles) throws IOException {
+    public List<Integer> listHandles() throws IOException {
         if(!opened) throw new IOException("Legacy import session not open");
         objects.clear();
-        SonyTetherSession.LegacyListing listing=transport.listLegacyPhotosIncremental(baselineHandles);
+        transport.resetKnownLegacyObjects();
+        return new ArrayList<>(transport.legacyHandles());
+    }
+
+    public List<SonyMobileSession.Asset> inspectHandlesBatch(Collection<Integer> batchHandles) throws IOException {
+        if(!opened) throw new IOException("Legacy import session not open");
+        List<SonyTetherSession.LegacyObject> batch=transport.inspectLegacyHandles(batchHandles);
+        List<SonyMobileSession.Asset> result=new ArrayList<>(batch.size());
+        for(SonyTetherSession.LegacyObject object:batch) {
+            SonyMobileSession.Asset asset = new SonyMobileSession.Asset(this, object.storage, object.handle,
+                object.name, object.size, createdTime(object.created, TimeZone.getDefault()), "legacy:" + object.storage,
+                createdTime(object.created, TimeZone.getTimeZone("GMT")), object.key());
+            objects.put(asset,object);result.add(asset);
+        }
+        return result;
+    }
+
+    public IncrementalListing listPhotos(SonyMobileSession.Device device,Set<Integer> baselineHandles) throws IOException {
+        return listPhotos(device,baselineHandles,0);
+    }
+
+    public IncrementalListing listPhotos(SonyMobileSession.Device device,Set<Integer> baselineHandles,int maxInspectFromTail) throws IOException {
+        if(!opened) throw new IOException("Legacy import session not open");
+        objects.clear();
+        SonyTetherSession.LegacyListing listing=transport.listLegacyPhotosIncremental(baselineHandles,maxInspectFromTail);
         List<SonyMobileSession.Asset> result=new ArrayList<>();
         Set<Integer> photoHandles=new LinkedHashSet<>();
         for(SonyTetherSession.LegacyObject object:listing.photos) {

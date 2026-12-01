@@ -1,6 +1,7 @@
 package com.rawlab.android.camera
 
 import com.rawlab.android.camera.protocol.CameraMediaSession
+import com.rawlab.android.camera.protocol.SonyLegacyImportSession
 import com.rawlab.android.camera.protocol.SonyMobileSession
 import java.io.FileOutputStream
 import java.io.IOException
@@ -37,12 +38,14 @@ internal data class ConnectedCameraImport(
     val session: CameraMediaSession,
     val device: SonyMobileSession.Device,
     val listing: CameraPhotoListing,
+    val pendingLegacyHandles: List<Int> = emptyList(),
 )
 
 internal suspend fun openCameraImportSession(
     createMobile: () -> CameraMediaSession,
     createLegacy: () -> CameraMediaSession,
     initializeRemote: Boolean = false,
+    deferLegacyListing: Boolean = false,
     onOpened: suspend (CameraMediaSession) -> Unit = {},
 ): ConnectedCameraImport {
     var opened = createMobile()
@@ -58,12 +61,48 @@ internal suspend fun openCameraImportSession(
             onOpened(opened)
             info = opened.deviceInfo()
         }
+        CameraDiagnostics.breadcrumb(
+            stage = "ptpDeviceIdentified",
+            message = "Camera PTP identity verified",
+            context = mapOf(
+                "knownModel" to SonyCameraModel.fromIdentity(info.model, info.firmware).name,
+                "family" to if (isMobile) "mobile" else "legacy",
+            ),
+        )
         var remoteInitialized = false
         if (opened is SonyMobileSession && initializeRemote && info.operations.containsAll(listOf(0x9201, 0x9202))) {
             opened.openSession(info, true)
             remoteInitialized = true
         } else {
             opened.openSession()
+        }
+        if (deferLegacyListing && opened is SonyLegacyImportSession) {
+            return try {
+                val handles = opened.listHandles()
+                CameraDiagnostics.breadcrumb(
+                    stage = "legacyHandlesListed",
+                    message = "Listed legacy camera card handles",
+                    context = mapOf("handleCount" to handles.size.toString()),
+                )
+                // 最新拍摄的文件句柄在末尾，倒序批次读取优先呈现近期照片。
+                ConnectedCameraImport(
+                    session = opened,
+                    device = info,
+                    listing = CameraPhotoListing(emptyList(), limitExceeded = false),
+                    pendingLegacyHandles = handles.reversed(),
+                )
+            } catch (limit: CameraMediaSession.PhotoLimitExceededException) {
+                CameraDiagnostics.breadcrumb(
+                    stage = "legacyHandlesLimitExceeded",
+                    message = "Legacy camera card handle count exceeded limit",
+                    level = "warn",
+                )
+                ConnectedCameraImport(
+                    session = opened,
+                    device = info,
+                    listing = CameraPhotoListing(limit.recentAssets, limitExceeded = true),
+                )
+            }
         }
         val listing = try {
             listCameraPhotosBounded(opened, info)
@@ -109,6 +148,7 @@ internal suspend fun executeCameraSessionQueue(
     incrementalOwner: String,
     allowed: CameraTransferPermit,
     resuming: Boolean = false,
+    reuseListedAssetsOnResume: Boolean = false,
     keepJpegOriginals: Boolean = false,
     onListed: suspend (Map<String, SonyMobileSession.Asset>, Boolean) -> Unit = { _, _ -> },
     onProgress: (String, Long) -> Unit = { _, _ -> },
@@ -135,7 +175,7 @@ internal suspend fun executeCameraSessionQueue(
             store.save(latest)
             onJob(latest)
         }
-        val fresh = if (resuming) {
+        val fresh = if (resuming && !reuseListedAssetsOnResume) {
             val listing = listCameraPhotosBounded(opened, info)
             limitExceeded = listing.limitExceeded
             val current = listing.assets.associateBy { it.key() }
