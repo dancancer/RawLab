@@ -186,8 +186,11 @@ rejects explicit MPF gain maps (`0x050000`), primary/auxiliary XMP or ISO
 21496-1 gain maps (including Apple legacy HDR and UltraHDR v1 auxiliaries
 tagged as `0x000000`), stereo/panorama/multi-angle images
 (`0x020000..0x02ffff`), and structurally invalid, overlapping, or out-of-bounds
-image ranges. Each client decodes the primary JPEG at full resolution with its
-platform decoder.
+image ranges. Overlap and boundary checks anchor Image 0 to the actual scanned
+primary JPEG EOI so stale MPF primary sizes left behind by EXIF/XMP scrubbers
+(which shrink or grow APP1 before APP2 without rewriting MPF) do not falsely
+reject valid TIFF-relative auxiliary images. Each client decodes the primary
+JPEG at full resolution with its platform decoder.
 Unknown non-sRGB PNG `cICP` metadata without a supported ICC profile is rejected
 instead of guessed; legacy `gAMA`/`cHRM` chunks and `sRGB`/`cICP` coexisting
 with a valid `iCCP` profile are accepted. On Apple, SDR PNG8/PNG16 `cICP`
