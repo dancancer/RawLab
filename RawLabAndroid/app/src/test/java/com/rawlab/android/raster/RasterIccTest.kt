@@ -57,12 +57,20 @@ class RasterIccTest {
     }
 
     @Test
-    fun pngExplicitSrgbMarkersConflictWithIccProfiles() {
+    fun pngIccCoexistsWithSrgbAndSdrCicpWhileRejectingHdrCicp() {
         val png = pngWithIccp(syntheticIccProfile(displayP3 = true))
         val prefix = png.copyOf(png.size - 12)
-        for ((type, data) in listOf("cICP" to byteArrayOf(1, 13, 0, 1), "sRGB" to byteArrayOf(0))) {
-            assertFalse(RasterContainerValidator.inspect(prefix + pngChunk(type, data) + pngChunk("IEND", byteArrayOf())).isValid)
+        for ((type, data) in listOf(
+            "cICP" to byteArrayOf(1, 13, 0, 1),
+            "cICP" to byteArrayOf(12, 13, 0, 1),
+            "cICP" to byteArrayOf(1, 1, 0, 1),
+            "sRGB" to byteArrayOf(0),
+        )) {
+            assertTrue("Expected $type + iCCP to be accepted",
+                RasterContainerValidator.inspect(prefix + pngChunk(type, data) + pngChunk("IEND", byteArrayOf())).isValid)
         }
+        assertFalse(
+            RasterContainerValidator.inspect(prefix + pngChunk("cICP", byteArrayOf(9, 16, 0, 1)) + pngChunk("IEND", byteArrayOf())).isValid)
     }
 
     @Test
@@ -140,9 +148,31 @@ class RasterIccTest {
         val badVersion = profile.copyOf().also { writeU32(it, 8, 0x05000000) }
         val deviceLink = profile.copyOf().also { "link".toByteArray(StandardCharsets.US_ASCII).copyInto(it, 12) }
         val badD50 = profile.copyOf().also { writeS32(it, 68, 0.95) }
-        for (unsupported in listOf(badVersion, deviceLink, badD50, syntheticIccProfile(false, 94))) {
+        assertTrue("101-tag ICC profile should be accepted",
+            RasterContainerValidator.inspect(pngWithIccp(syntheticIccProfile(false, 94))).isValid)
+        for (unsupported in listOf(badVersion, deviceLink, badD50, syntheticIccProfile(false, 1018))) {
             assertFalse(RasterContainerValidator.inspect(pngWithIccp(unsupported)).isValid)
         }
+    }
+
+    @Test
+    fun iccAcceptsDuplicateBenignTagsAndPaddedXyzTags() {
+        val paddedXyz = xyzTag(0.9642, 1.0, 0.8249) + ByteArray(4)
+        val curve = parametricCurveTag(3)
+        val profile = assembleIccProfile(
+            listOf(
+                Tag("rXYZ", xyzTag(0.4361, 0.2225, 0.0139) + ByteArray(4)),
+                Tag("gXYZ", xyzTag(0.3851, 0.7169, 0.0971)),
+                Tag("bXYZ", xyzTag(0.1431, 0.0606, 0.7141)),
+                Tag("wtpt", paddedXyz),
+                Tag("rTRC", curve),
+                Tag("gTRC", curve),
+                Tag("bTRC", curve),
+                Tag("desc", ByteArray(16)),
+                Tag("desc", ByteArray(16)),
+            ),
+        )
+        assertTrue(RasterContainerValidator.inspect(pngWithIccp(profile)).isValid)
     }
 
     private fun pngWithIccp(
@@ -215,7 +245,7 @@ class RasterIccTest {
             Tag("gTRC", curve),
             Tag("bTRC", curve),
         ) + listOfNotNull(lutTag) +
-            (0 until extraTags).map { Tag("x" + it.toString().padStart(3, '0'), xyzTag(0.5, 0.5, 0.5)) }
+            (0 until extraTags).map { Tag("x" + it.toString(36).padStart(3, '0'), xyzTag(0.5, 0.5, 0.5)) }
         return assembleIccProfile(tags)
     }
 

@@ -217,8 +217,11 @@ public partial class MainWindow
         DeactivateCanvasProbeForTool(tool);
         CancelParameterInputs();
         if(tool is EditorAdjustmentTool.Geometry or EditorAdjustmentTool.Lens) {
-            BeginTransform(tool==EditorAdjustmentTool.Geometry ? TransformTool.Geometry : TransformTool.Lens);
-            if(!transform.Active || (transform.Tool==TransformTool.Geometry)!=(tool==EditorAdjustmentTool.Geometry))return;
+            var targetTransform = tool==EditorAdjustmentTool.Geometry ? TransformTool.Geometry : TransformTool.Lens;
+            var alreadyActive = transform.Active && transform.Tool==targetTransform;
+            BeginTransform(targetTransform);
+            if(!transform.Active || transform.Tool!=targetTransform)return;
+            if(!alreadyActive && expandedGroup==EditorAdjustmentGroup.Geometry)return;
         } else {
             if(!ResolveTransformDraft())return;
             var next=EditorToolModeRules.SelectTool(

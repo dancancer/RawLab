@@ -14,7 +14,7 @@ internal object IccProfiles {
     private const val ICC_HEADER_BYTES = 128L
     private const val TAG_TABLE_HEADER_BYTES = 4L
     private const val TAG_ENTRY_BYTES = 12L
-    private const val MAX_TAGS = 100L
+    private const val MAX_TAGS = 1024L
     private const val MAX_CURVE_SAMPLES = 65_536L
     private const val D50_X = 0.9642
     private const val D50_Y = 1.0
@@ -126,7 +126,7 @@ internal object IccProfiles {
             if (size == 0L || offset < tableEnd || offset > declaredSize || size > declaredSize - offset)
                 return false
             val tag = IccTag(readSignature(profile, entry), offset.toInt(), size.toInt())
-            if (tags.put(tag.signature, tag) != null) return false
+            tags.putIfAbsent(tag.signature, tag)
         }
         tags["cicp"]?.let { cicp ->
             if (cicp.size < 12 || !hasSignature(profile, cicp.offset, "cicp")) return false
@@ -202,7 +202,7 @@ internal object IccProfiles {
     }
 
     private fun readXyzTag(profile: ByteArray, tag: IccTag?): DoubleArray? {
-        if (tag == null || tag.size != 20 || !hasSignature(profile, tag.offset, "XYZ ")) return null
+        if (tag == null || tag.size < 20 || !hasSignature(profile, tag.offset, "XYZ ")) return null
         val result = doubleArrayOf(
             readS15Fixed16(profile, tag.offset + 8),
             readS15Fixed16(profile, tag.offset + 12),

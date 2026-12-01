@@ -101,15 +101,26 @@ class RasterInputTest {
     }
 
     @Test
-    fun rasterContainerValidationRejectsUnresolvedPngColorMetadata() {
-        assertFalse(RasterContainerValidator.inspect(pngWithChunk("gAMA")).isValid)
+    fun rasterContainerValidationAcceptsLegacyPngGammaAndChrmChunks() {
+        assertTrue(RasterContainerValidator.inspect(pngWithChunk("gAMA", ByteArray(4))).isValid)
+        assertTrue(RasterContainerValidator.inspect(pngWithChunk("cHRM", ByteArray(32))).isValid)
         assertFalse(RasterContainerValidator.inspect(pngWithChunk("cICP")).isValid)
+        assertFalse(RasterContainerValidator.inspect(pngWithChunk("mDCv", ByteArray(24))).isValid)
+        assertFalse(RasterContainerValidator.inspect(pngWithChunk("cLLi", ByteArray(8))).isValid)
+        assertFalse(RasterContainerValidator.inspect(pngWithChunk("cLLI", ByteArray(8))).isValid)
     }
 
     @Test
-    fun pngColorMarkersAcceptOnlyExplicitSrgb() {
+    fun pngColorMarkersRejectStandaloneNonSrgbAndHdrCicp() {
         assertTrue(RasterContainerValidator.inspect(pngWithChunk("cICP", byteArrayOf(1, 13, 0, 1))).isValid)
-        for (payload in listOf(byteArrayOf(9, 16, 0, 1), byteArrayOf(1, 13, 1, 1), byteArrayOf(1, 13, 0))) {
+        for (payload in listOf(
+            byteArrayOf(9, 16, 0, 1),
+            byteArrayOf(9, 18, 0, 1),
+            byteArrayOf(12, 13, 0, 1), // Display P3 cICP without iCCP
+            byteArrayOf(1, 1, 0, 1),   // BT.709 cICP without iCCP
+            byteArrayOf(1, 13, 1, 1),
+            byteArrayOf(1, 13, 0),
+        )) {
             assertFalse(RasterContainerValidator.inspect(pngWithChunk("cICP", payload)).isValid)
         }
     }
@@ -125,12 +136,11 @@ class RasterInputTest {
     }
 
     @Test
-    fun pngEndMustBeEmptyAndTerminateTheStream() {
+    fun pngEndMustBeEmptyWhileTrailingBytesAreIgnored() {
         val prefix = pngHeader(2, 2, 8, 2, false)
         val complete = pngHeader(2, 2, 8, 2, true)
         assertFalse(RasterContainerValidator.inspect(prefix + pngChunk("IEND", byteArrayOf(1))).isValid)
-        assertFalse(RasterContainerValidator.inspect(complete + byteArrayOf(0)).isValid)
-        assertFalse(RasterContainerValidator.inspect(complete + complete).isValid)
+        assertTrue(RasterContainerValidator.inspect(complete + byteArrayOf(0)).isValid)
     }
 
     @Test
@@ -144,9 +154,9 @@ class RasterInputTest {
     }
 
     @Test
-    fun rasterContainerValidationRejectsConcatenatedJpegs() {
+    fun rasterContainerValidationIgnoresTrailingBytesAfterJpegEoi() {
         val jpeg = Base64.getDecoder().decode(PROGRESSIVE_JPEG_BASE64)
-        assertFalse(RasterContainerValidator.inspect(jpeg + jpeg).isValid)
+        assertTrue(RasterContainerValidator.inspect(jpeg + jpeg).isValid)
     }
 
     private fun pngHeader(width: Int, height: Int, depth: Int, colorType: Int, includeIend: Boolean): ByteArray {

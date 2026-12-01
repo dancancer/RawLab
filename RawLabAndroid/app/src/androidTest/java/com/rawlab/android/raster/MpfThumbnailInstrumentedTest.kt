@@ -33,9 +33,8 @@ class MpfThumbnailInstrumentedTest {
                     assertArrayEquals(expected.pixels, frame.pixels)
                 }
                 val extra = File(root, "extra.jpg").apply { writeBytes(registered + jpeg(4, 3, 0xff000000.toInt())) }
-                assertThrows(IOException::class.java) {
-                    processor.preview(extra, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
-                }
+                val extraFrame = processor.preview(extra, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
+                assertArrayEquals(expected.pixels, extraFrame.pixels)
             }
         } finally { root.deleteRecursively() }
     }
@@ -99,6 +98,28 @@ class MpfThumbnailInstrumentedTest {
             val malformed = File(root, "bad-index.jpg").apply { writeBytes(cameraMpf + trailer) }
             assertThrows(IOException::class.java) {
                 RasterImageDecoder.decode(malformed).close()
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun oemAndroidMpfWithAttributeIfdAndUndefinedAuxTypeDecodesPrimary() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = testRoot(context, "mpf-oem-android")
+        try {
+            val primary = jpeg(48, 32, 0xff336699.toInt())
+            val oemMpf = withThumbnail(primary, jpeg(12, 8, 0xffcc3300.toInt()))
+            val index = ByteBuffer.wrap(oemMpf).order(ByteOrder.LITTLE_ENDIAN)
+            // Patch next-IFD pointer (MP Attribute IFD), clear primary parent/representative bits,
+            // and mark auxiliary as OEM undefined type 0x000000 without child flag.
+            index.putInt(56, 50)
+            index.putInt(60, 0x00030000)
+            index.putInt(76, 0x00000000)
+            val source = File(root, "oem-watermark.jpg").apply { writeBytes(oemMpf) }
+            RasterImageDecoder.decode(source).use { decoded ->
+                assertEquals(48, decoded.width)
+                assertEquals(32, decoded.height)
+                assertPixelClose(0xff336699.toInt(), decoded.bitmap.getPixel(24, 16), 8,
+                    "OEM Android MPF with attribute IFD and type-0 auxiliary must decode primary image")
             }
         } finally { root.deleteRecursively() }
     }

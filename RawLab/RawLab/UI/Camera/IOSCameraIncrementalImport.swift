@@ -14,7 +14,8 @@ struct IOSCameraIncrementalImport: View {
     var body: some View {
         let job = model.displayedIncrementalJob
         let pending = job.flatMap { !$0.complete ? $0 : nil }
-        let scan = model.phase == .browsing && !model.scanning && pending == nil
+        let scanningCard = model.scanning || model.isListingCard
+        let scan = model.phase == .browsing && !scanningCard && pending == nil
             ? model.incrementalScan(customCutoff: model.customCutoff, includeUndated: model.includeUndated) : nil
         VStack(spacing: 0) {
             ScrollView {
@@ -30,9 +31,19 @@ struct IOSCameraIncrementalImport: View {
                     }
                     if model.phase == .receiving || pending != nil {
                         taskStatus(job)
-                    } else if model.scanning {
-                        HStack { ProgressView(); Text(L10n.text("正在扫描相机…")) }
+                    } else if scanningCard {
+                        if let listing = model.cardListingProgress, listing.total > 0 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ProgressView(value: Double(listing.scanned), total: Double(listing.total))
+                                    .tint(.yellow)
+                                Text("\(L10n.text("正在扫描相机…")) \(listing.scanned) / \(listing.total)")
+                                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                            }
                             .accessibilityIdentifier("camera.incremental.scanning")
+                        } else {
+                            HStack { ProgressView(); Text(L10n.text("正在扫描相机…")) }
+                                .accessibilityIdentifier("camera.incremental.scanning")
+                        }
                     } else if let scan {
                         if let job, job.complete {
                             completion(job)
@@ -50,14 +61,16 @@ struct IOSCameraIncrementalImport: View {
                     action(L10n.text("停止导入"), id: "camera.incremental.stop", perform: { model.stop() })
                 } else if let pending, pending.pendingItems.isEmpty || requiresNewImport(pending) {
                     if model.connected {
-                        action(L10n.text("开始新的增量导入"), id: "camera.incremental.new-import", disabled: model.busy,
+                        action(L10n.text("开始新的增量导入"), id: "camera.incremental.new-import",
+                               disabled: model.busy || model.isListingCard,
                                perform: { model.dismissIncrementalJob(pending) })
                     } else {
                         action(L10n.text("重新连接"), id: "camera.incremental.reconnect", perform: reconnect)
                     }
                 } else if let pending {
                     action(L10n.text(model.connected ? "继续未完成" : "重新连接并继续"),
-                           id: "camera.incremental.resume", perform: { resume(pending) })
+                           id: "camera.incremental.resume", disabled: model.connected && (model.busy || model.isListingCard),
+                           perform: { resume(pending) })
                 } else if !model.connected {
                     action(L10n.text("重新连接"), id: "camera.incremental.reconnect", perform: reconnect)
                 } else if let scan, scan.needsCutoffConfirmation {
@@ -175,6 +188,20 @@ struct IOSCameraIncrementalImport: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L10n.text(model.phase == .receiving ? "正在导入照片…" : "上次导入未完成"))
                 .font(.headline).accessibilityIdentifier("camera.incremental.status")
+            if model.phase != .receiving {
+                if let listing = model.cardListingProgress, listing.total > 0 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: Double(listing.scanned), total: Double(listing.total))
+                            .tint(.yellow)
+                        Text("\(L10n.text("正在扫描相机…")) \(listing.scanned) / \(listing.total)")
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("camera.incremental.scanning")
+                } else if model.scanning {
+                    HStack { ProgressView(); Text(L10n.text("正在扫描相机…")).font(.caption).foregroundStyle(.secondary) }
+                        .accessibilityIdentifier("camera.incremental.scanning")
+                }
+            }
             if let job {
                 Text(L10n.format("已保存 %@ / %@ 个文件", String(job.savedCount), String(job.items.count)))
                     .monospacedDigit().accessibilityIdentifier("camera.incremental.saved")
@@ -189,7 +216,7 @@ struct IOSCameraIncrementalImport: View {
                     }
                     if model.phase != .receiving {
                         Button(L10n.text("跳过")) { model.skipFailedIncrementalItems(job) }
-                            .disabled(model.busy)
+                            .disabled(model.busy || model.isListingCard)
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("camera.incremental.skip")
                     }
@@ -205,7 +232,11 @@ struct IOSCameraIncrementalImport: View {
         }
     }
     private func requiresNewImport(_ job: CameraTransferJob) -> Bool {
-        job.requiresNewImport(connected: model.connected, assets: model.assets)
+        job.requiresNewImport(
+            connected: model.connected,
+            listingComplete: !model.isListingCard && !model.scanning,
+            assets: model.assets
+        )
     }
     private func completion(_ job: CameraTransferJob) -> some View {
         let reused = job.items.filter { $0.reused == true }.count

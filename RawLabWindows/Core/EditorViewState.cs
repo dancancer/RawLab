@@ -63,6 +63,16 @@ internal static class PhotoViewProjection
         var ratio=oldZoom/newZoom;
         return Math.Clamp(clamped-(clamped-focus)*ratio,0,1);
     }
+    // 缩小时以图片中心向视窗中心 (0.5, 0.5) 对齐为目标：屏幕偏心距按 (z - 1) 线性收敛，到达适合窗口或更小时严格居中。
+    internal static double ZoomOutFocus(double focus,double oldEffectiveZoom,double newEffectiveZoom)
+    {
+        if(!double.IsFinite(focus) || !double.IsFinite(oldEffectiveZoom) || !double.IsFinite(newEffectiveZoom) ||
+            oldEffectiveZoom<=0 || newEffectiveZoom<=0 || newEffectiveZoom>=oldEffectiveZoom)
+            return focus;
+        if(newEffectiveZoom<=1)return .5;
+        var keep=(1-1/newEffectiveZoom)/(1-1/oldEffectiveZoom);
+        return .5+(focus-.5)*keep;
+    }
 }
 
 internal sealed record NeutralReferenceKey(OriginalIdentity Source,bool Raster,ProcessingIdentity Processing,

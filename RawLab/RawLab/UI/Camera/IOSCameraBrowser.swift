@@ -39,7 +39,7 @@ struct IOSCameraBrowser: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button(L10n.text("重新扫描"), action: model.refreshImport).disabled(!model.connected || model.busy)
+                    Button(L10n.text("重新扫描"), action: model.refreshImport).disabled(!model.connected || model.busy || model.isListingCard)
                     Button(L10n.text("JPEG 保存")) { showJPEG = true }
                         .disabled(model.busy)
                         .accessibilityIdentifier("camera.jpeg.settings")
@@ -184,6 +184,16 @@ struct IOSCameraBrowser: View {
                 .accessibilityIdentifier("camera.jpeg.adjusted")
             }
             Divider()
+            if let listing = model.cardListingProgress {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(listing.scanned), total: Double(max(1, listing.total)))
+                        .tint(.yellow)
+                    Text("\(L10n.text("正在扫描相机…")) \(listing.scanned) / \(listing.total)")
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .accessibilityIdentifier("camera.listing.progress")
+            }
             if !model.connected {
                 HStack {
                     Text(L10n.text("相机连接已断开。已保存的照片仍可查看。")).font(.caption)
@@ -227,7 +237,13 @@ struct IOSCameraBrowser: View {
             GeometryReader { geometry in
                 let columns = IOSCameraLayoutPolicy.gridColumns(forWidth: geometry.size.width)
                 ScrollView {
-                    if model.assets.isEmpty {
+                    if model.assets.isEmpty && model.isListingCard {
+                        VStack(spacing: 10) {
+                            ProgressView()
+                            Text(L10n.text("正在扫描相机…")).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                    } else if model.assets.isEmpty {
                         ContentUnavailableView(L10n.text(model.listingLimitExceeded ? "已到上限" : "相机中没有可导入的 RAW 或 JPEG 照片。"),
                                                systemImage: "photo.on.rectangle")
                             .frame(minHeight: geometry.size.height)
@@ -451,7 +467,8 @@ struct IOSCameraHistory: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(job.camera.model).font(.headline)
                             Text("\(job.savedCount) / \(job.items.count)").font(.caption).monospacedDigit()
-                            Button(L10n.text("继续未完成")) { resume(job) }.disabled(model.busy)
+                            Button(L10n.text("继续未完成")) { resume(job) }
+                                .disabled(model.busy || (model.connected && model.isListingCard))
                         }
                     }
                 }

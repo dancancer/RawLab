@@ -34,6 +34,7 @@ struct EditorView: View {
     @State private var showsProcessingSettings = false
     @State private var showsHistogram = false
     @State private var viewport = PhotoViewport()
+    @State private var actualToFitRatio: CGFloat = 1
     @State private var dropTarget = false
     @State private var resetVersion = 0
     @State private var infoMode = PhotoInfoMode.hidden
@@ -963,7 +964,7 @@ struct EditorView: View {
         if !model.fullResolution { model.fullResolution = true }
     }
     private func zoom(_ multiplier: CGFloat) {
-        viewing.holdingBefore = false; viewport.zoom(by: multiplier)
+        viewing.holdingBefore = false; viewport.zoom(by: multiplier, fitRatio: actualToFitRatio)
     }
     private func toggleActualPixels(at anchor: CGPoint? = nil) {
         viewing.holdingBefore = false
@@ -1041,6 +1042,7 @@ struct EditorView: View {
                     }, onDoubleClickPoint: { point in
                         if model.geometryDraft == nil { toggleActualPixels(at: point) }
                     }, sourceHeight: model.result?.nativeHeight,
+                    onActualToFitRatioChange: { actualToFitRatio = $0 },
                     cropSettings: model.geometryDraftPreviewReady ? model.geometryDraft?.geometry : nil,
                     pendingGeometry: model.geometryDraft == nil ? model.pendingGeometryPresentation : nil,
                     cropAspectRatio: model.cropAspectRatio, cropGrid: model.cropGridEnabled,

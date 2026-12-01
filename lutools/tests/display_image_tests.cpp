@@ -323,6 +323,19 @@ void checkMpfJpeg(const std::filesystem::path& jpeg) {
     const auto probeStatus = sony2fuji_hdr_probe(path.u8string().c_str(), &info, &diagnostic);
     checkPass(probeStatus == SONY2FUJI_STATUS_UNSUPPORTED && diagnostic.reason == SONY2FUJI_HDR_REASON_NOT_HDR,
           "Apple HDR preflight lets a valid MPF thumbnail fall back to SDR");
+
+    // Android OEM / watermark MPF variant: next IFD pointer set, primary without parent flag,
+    // auxiliary type 0x000000 without child flag.
+    set(54, 50);
+    set(58, 0x00030000);
+    set(74, 0x00000000);
+    checkPass(write(), "Generate OEM-style MPF JPEG with attribute IFD and type-0 auxiliary");
+    sony2fuji_buffer oemResult{};
+    const auto oemStatus = sony2fuji_load_display_image(path.u8string().c_str(), &oemResult);
+    checkPass(oemStatus == SONY2FUJI_STATUS_OK && oemResult.width == 3 && oemResult.height == 2,
+          "Apple MPF decode accepts OEM attribute IFD and type-0 auxiliary");
+    sony2fuji_release_buffer(&oemResult);
+
     set(82, UINT32_MAX);
     checkPass(write(), "Generate MPF JPEG with an out-of-bounds thumbnail");
     expectUnsupported(path, "Apple MPF index with an out-of-bounds thumbnail", true);

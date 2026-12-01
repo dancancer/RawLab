@@ -55,14 +55,26 @@ struct IOSCameraWorkspace: View {
                 model.connect(endpoint: endpoint, mode: mode, cardConfirmed: cardConfirmed, resume: resumeTether)
             }
         }
-        .onChange(of: model.phase) { _, _ in advanceConnectedRoute() }
+        .onChange(of: model.phase) { _, _ in
+            advanceConnectedRoute()
+            runPendingImportIfReady()
+        }
+        .onChange(of: model.isListingCard) { _, _ in runPendingImportIfReady() }
+        .onChange(of: model.scanning) { _, _ in runPendingImportIfReady() }
         .onChange(of: model.manualImportRequired) { _, required in
             if required && mode == .tethering { connection.stop(); path = [.connect] }
         }
         .onChange(of: path) { old, new in
             let active: Set<Route> = [.importer, .tether]
-            if old.contains(where: active.contains), !new.contains(where: active.contains) { model.stop() }
-            if old.contains(.connect), !new.contains(.connect), !new.contains(where: active.contains) { connection.stop(); model.stop() }
+            if old.contains(where: active.contains), !new.contains(where: active.contains) {
+                pendingImport = nil
+                model.stop()
+            }
+            if old.contains(.connect), !new.contains(.connect), !new.contains(where: active.contains) {
+                pendingImport = nil
+                connection.stop()
+                model.stop()
+            }
             advanceConnectedRoute()
         }
         .onChange(of: keepsScreenAwake) { _, awake in UIApplication.shared.isIdleTimerDisabled = awake }
@@ -403,6 +415,7 @@ struct IOSCameraWorkspace: View {
         model.clearNotice(); path = [.connect]; connection.search()
     }
     private func reconnect() {
+        pendingImport = nil
         connection.stop(); model.stop()
         mode = model.mode
         resumeTether = mode == .tethering && model.manifest.canResumeTether
@@ -415,16 +428,29 @@ struct IOSCameraWorkspace: View {
     }
     private func resume(_ job: CameraTransferJob) {
         if model.connected && model.mode == .importing && model.phase == .browsing {
-            path = [.importer]; model.resumeImport(job)
+            path = [.importer]
+            if model.isListingCard || model.scanning {
+                pendingImport = job
+            } else {
+                pendingImport = nil
+                model.resumeImport(job)
+            }
         } else {
             choose(.importing, resume: false); pendingImport = job
         }
+    }
+    private func runPendingImportIfReady() {
+        guard model.connected, model.mode == .importing, model.phase == .browsing,
+              !model.isListingCard, !model.scanning,
+              let job = pendingImport else { return }
+        pendingImport = nil
+        model.resumeImport(job)
     }
     private func advanceConnectedRoute() {
         guard path.last == .connect || path.last == .manual else { return }
         if model.phase == .browsing {
             path = [.importer]
-            if let job = pendingImport { pendingImport = nil; model.resumeImport(job) }
+            runPendingImportIfReady()
         } else if mode == .tethering && (model.phase == .ready || model.phase == .waiting) { path = [.tether] }
     }
     private func open(_ original: CameraStoredOriginal) {

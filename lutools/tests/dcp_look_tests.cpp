@@ -262,6 +262,19 @@ void photoTests(const fs::path& root) {
           "PHOTO Force returns UNSUPPORTED without a GPU DCP backend");
 #endif
     sony2fuji_release_buffer(&output);
+    // Regression: switching DCP A -> nullptr (neutral/.cube) -> DCP A on the same GPU session
+    // must reset cachedDcp and re-upload uniforms instead of rendering zeroed DCP uniforms.
+    if (forced == SONY2FUJI_STATUS_OK) {
+        std::array<unsigned char, 3> firstGpu{}, secondGpu{}, clearGpu{};
+        request.lut_path = path.c_str(); request.lut_strength = 1;
+        const bool ok1 = render("PHOTO Force DCP A initial render", firstGpu);
+        request.lut_path = nullptr; request.lut_strength = 0;
+        const bool okClear = render("PHOTO Force neutral clear between DCP renders", clearGpu);
+        request.lut_path = path.c_str(); request.lut_strength = 1;
+        const bool ok2 = render("PHOTO Force DCP A re-selected after neutral clear", secondGpu);
+        checkPass(ok1 && okClear && ok2 && firstGpu == secondGpu && secondGpu == cpu,
+            "GPU DCP cache resets on nullptr so DCP A -> neutral -> DCP A preserves exact output");
+    }
     config.mode = SONY2FUJI_GPU_OFF; sony2fuji_session_set_gpu_config(session, &config);
     request.exposure_ev = 1;
     if (render("PHOTO exposure before native look", exposed))

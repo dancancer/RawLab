@@ -3,6 +3,32 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.14.1]
+
+### Fixed
+
+- **Sony Legacy Camera Card Listing & Tether Baseline (Android & iOS)**:
+  Streamed legacy `0x9212` Sony camera card listing newest-first in 25-handle
+  batches with determinate `X / N` progress so large SD cards no longer stall
+  connection admission, preserved legacy incremental import resume safety,
+  bounded fresh tether baseline inspection to the newest 8 handles with
+  deferred handle commit for burst drain safety, and skipped Android SSH
+  port-22 probing when the user cancels a connection (`#757`).
+- **Windows Stability, Geometry Tab & Desktop Zoom-Out Centering**: Fixed
+  intermittent Windows preview and `.cube`/`.vlt` LUT cache file-sharing
+  failures, stale probe races, D3D11 DCP cache reset after neutral switches,
+  Windows Geometry & Lens tab opening and error reporting, and smooth viewport
+  re-centering on zoom-out on Windows and macOS (`#756`).
+- **Cross-Client Raster & MPF Validation**: Relaxed SDR MPF, PNG metadata,
+  EXIF, and ICC validation across `lutools`, Windows, Apple, and Android to
+  accept valid OEM SDR auxiliaries and DMA padding while strictly rejecting
+  primary and auxiliary HDR gain maps (MPF `0x050000`, Apple legacy / UltraHDR
+  v1 headers, and `GContainer` `GainMap` XMP; `#756`).
+
+Version `0.14.1`, build `27`. See the
+[release notes](docs/releases/v0.14/v0.14.1.md) for compatibility, known
+issues, and coverage.
+
 ## [0.14.0]
 
 ### Added

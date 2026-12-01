@@ -43,9 +43,25 @@ import Foundation
         let panAfterIn = (cursorAnchor.x - anchored.focus.x) * anchored.magnification
         check(abs(panBefore - panAfterIn) < 1e-6 && anchored.focus.x > 0.5 && anchored.focus.y < 0.5,
               "cursor-anchored zoom keeps the hovered pixel steady while shifting focus toward the cursor")
-        anchored.zoom(by: 0.5, anchor: cursorAnchor)
+        anchored.zoom(by: 0.5, anchor: CGPoint(x: 0.1, y: 0.9))
         check(abs(anchored.focus.x - 0.5) < 1e-6 && abs(anchored.focus.y - 0.5) < 1e-6,
-              "cursor-anchored zoom out returns focus cleanly")
+              "zoom out aligns image center with viewport center regardless of cursor position")
+        var centering = PhotoViewport()
+        centering.zoom(by: 4, anchor: cursorAnchor)
+        let panAtFour = centering.pan(displayed: CGSize(width: 400 * 4, height: 300 * 4))
+        centering.zoom(by: 0.625, anchor: CGPoint(x: 0.05, y: 0.95))
+        let panAtTwoPointFive = centering.pan(displayed: CGSize(width: 400 * 2.5, height: 300 * 2.5))
+        check(abs(panAtTwoPointFive.width / panAtFour.width - (2.5 - 1) / (4 - 1)) < 1e-6 &&
+              abs(panAtTwoPointFive.height / panAtFour.height - (2.5 - 1) / (4 - 1)) < 1e-6,
+              "zoom out shrinks center offset linearly toward viewport center")
+        centering.toggleActualPixels(anchor: cursorAnchor)
+        centering.toggleActualPixels(anchor: cursorAnchor)
+        check(centering.pixelMode && centering.focus == cursorAnchor,
+              "double-click zoom to 100% centers on the clicked photo point")
+        centering.zoom(by: 0.5, anchor: CGPoint(x: 0.1, y: 0.9), fitRatio: 4)
+        check(centering.focus.x > 0.5 && centering.focus.x < cursorAnchor.x &&
+              centering.focus.y < 0.5 && centering.focus.y > cursorAnchor.y,
+              "zooming out from 1:1 pulls focus gradually toward center while still larger than fit")
         anchored.toggleActualPixels(anchor: cursorAnchor)
         check(anchored.pixelMode && anchored.focus == cursorAnchor,
               "double-click zoom to 100% centers on the clicked photo point")
