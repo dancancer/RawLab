@@ -210,6 +210,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     private var importPreparation: Job? = null
     private var connectionWork: Job? = null
     private var listingWork: Job? = null
+    @Volatile private var completedLegacyListingOwner: String? = null
     private var heartbeat: Job? = null
     private var closingWork: Job? = null
     private var pendingConnected: PendingConnection? = null
@@ -370,6 +371,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         val current = generation
         if (opened is SonyLegacyImportSession) {
             val owner = snapshot.incrementalOwner
+            completedLegacyListingOwner = null
             mutable.update { it.copy(failure = null, message = null, listingInProgress = true, listingScannedCount = 0, listingTotalCount = 0) }
             listingWork?.cancel()
             listingWork = viewModelScope.launch {
@@ -892,6 +894,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         device = connected.device
         this@CameraImportViewModel.cameraId = cameraId
         assets = connected.listing.assets.associateBy { it.key() }
+        completedLegacyListingOwner = null
         val owner = UUID.randomUUID().toString()
         val settings = readIncrementalSettings(cameraId)
         val current = generation
@@ -957,11 +960,15 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             }
             val snapshotMap = LinkedHashMap(accumulated)
             assets = snapshotMap
+            if (done) {
+                completedLegacyListingOwner = owner
+            }
             val sorted = sortedCameraPhotos(snapshotMap.values)
             mutable.update { state ->
                 if (!state.connected || state.incrementalOwner != owner) return@update state
                 val next = state.copy(
                     photos = sorted,
+                    selected = if (done) state.selected.intersect(snapshotMap.keys) else state.selected,
                     listingInProgress = !done,
                     listingScannedCount = offset,
                     listingTotalCount = handles.size,
@@ -1026,6 +1033,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         heartbeat?.cancel(); heartbeat = null
         val oldListing = listingWork
         listingWork?.cancel(); listingWork = null
+        completedLegacyListingOwner = null
         pendingConnected = null
         pendingAuthTarget = null
         permit?.cancel()
@@ -1177,6 +1185,14 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             mutable.update { it.copy(message = R.string.camera_source_changed) }; return
         }
         val listed = assets
+        val reuseListedOnResume = resuming &&
+            opened is SonyLegacyImportSession &&
+            !snapshot.listingInProgress &&
+            completedLegacyListingOwner == snapshot.incrementalOwner &&
+            listed.isNotEmpty()
+        if (reuseListedOnResume) {
+            completedLegacyListingOwner = null
+        }
         val allowed = CameraTransferPermit(); permit = allowed
         mutable.update { it.copy(transferring = true, job = job, message = null, currentBytes = 0) }
         transfer = viewModelScope.launch {
@@ -1192,6 +1208,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                             incrementalOwner = snapshot.incrementalOwner,
                             allowed = allowed,
                             resuming = resuming,
+                            reuseListedAssetsOnResume = reuseListedOnResume,
                             keepJpegOriginals = keepJpegOriginals,
                             onListed = { current, limitExceeded ->
                                 withContext(Dispatchers.Main.immediate) {

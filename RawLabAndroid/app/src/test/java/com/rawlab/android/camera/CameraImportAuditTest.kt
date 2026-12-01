@@ -48,6 +48,7 @@ class CameraImportAuditTest {
         var listed: List<SonyMobileSession.Asset> = emptyList()
         var openCalls = 0
         var closeCalls = 0
+        var listCalls = 0
         var closed = false
         val downloadedNames = mutableListOf<String>()
         var sampleBytesByName: Map<String, ByteArray> = emptyMap()
@@ -79,6 +80,7 @@ class CameraImportAuditTest {
         }
         override fun listPhotos(device: SonyMobileSession.Device): List<SonyMobileSession.Asset> {
             if (closed) throw IOException("Session closed")
+            listCalls++
             return listed
         }
         override fun preview(asset: SonyMobileSession.Asset, large: Boolean): ByteArray {
@@ -917,5 +919,47 @@ class CameraImportAuditTest {
     @Test fun p3_28_cameraImportViewModelAssetsFieldIsVolatile() {
         val field = CameraImportViewModel::class.java.getDeclaredField("assets")
         assertTrue(java.lang.reflect.Modifier.isVolatile(field.modifiers))
+    }
+
+    @Test
+    fun resumeWithReuseListedAssetsSkipsSecondFullCardScan() = withTempRoot { root ->
+        val media = TestMedia(File(root, "media").apply { mkdirs() })
+        val store = CameraImportStore(File(root, "jobs"), File(root, "partial"), media) { null }
+        val device = mobileDevice()
+        val first = FakeImportSession(device) { _, _, output, _ -> output.write(rawBytes); sha256(rawBytes) }
+        val originalAssets = (1..2).map { first.asset(it) }
+        val job = store.create(
+            "BLE:sony",
+            originalAssets.map { it.photo() },
+            CameraImportDestination(),
+            incremental = CameraIncrementalPlan(CameraImportFormat.RAW, sessionOwner = "old"),
+            hardwareIdentity = CameraHardwareIdentity.read(device),
+            listingOwner = "old",
+        )
+        store.partial(job.id).writeBytes(rawBytes)
+        val interrupted = store.publish(job, 0, store.partial(job.id), sha256(rawBytes), CameraTransferPermit())
+
+        val reconnected = FakeImportSession(device) { _, _, output, _ -> output.write(rawBytes); sha256(rawBytes) }
+        reconnected.listed = originalAssets.mapIndexed { index, old ->
+            reconnected.asset(50 - index, old.name, old.size, old.created)
+        }
+        val alreadyStreamed = reconnected.listed.associateBy { it.key() }
+        val result = runBlocking {
+            executeCameraSessionQueue(
+                store = store,
+                opened = reconnected,
+                info = device,
+                initialJob = interrupted,
+                listedAssets = alreadyStreamed,
+                incrementalOwner = "new",
+                allowed = CameraTransferPermit(),
+                resuming = true,
+                reuseListedAssetsOnResume = true,
+            )
+        }
+        assertNull(result.failure)
+        assertEquals(0, reconnected.listCalls)
+        assertEquals(CameraJobStatus.COMPLETE, result.job.status)
+        assertEquals(listOf("DSC00002.ARW"), reconnected.downloadedNames)
     }
 }

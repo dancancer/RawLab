@@ -503,6 +503,23 @@ private fun CameraTask(state: CameraImportState, needsOriginalJpeg: Boolean) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (job.savedCount > 0) Text(stringResource(R.string.camera_saved_to_album),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.connected && state.listingInProgress) {
+                val listingFraction = if (state.listingTotalCount > 0) {
+                    (state.listingScannedCount.toFloat() / state.listingTotalCount.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Column(
+                    Modifier.fillMaxWidth().testTag("camera-listing-progress"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LinearProgressIndicator(progress = { listingFraction }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        "${stringResource(R.string.camera_network)} ${state.listingScannedCount} / ${state.listingTotalCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("camera-incremental-scanning"),
+                    )
+                }
+            }
             LinearProgressIndicator(progress = { ((job.savedBytes + state.currentBytes).toFloat() / job.totalBytes.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
             Text("${bytes((job.savedBytes + state.currentBytes).coerceAtMost(job.totalBytes))} / ${bytes(job.totalBytes)}", style = MaterialTheme.typography.bodySmall)
             if (state.transferring) Text(stringResource(R.string.camera_foreground), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)

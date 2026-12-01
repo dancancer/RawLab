@@ -432,7 +432,8 @@ struct IOSCameraImportPreferences: Codable {
         backend.importAssets(selectedAssets, jpeg: jpeg, run: run)
     }
     func resumeImport(_ job: CameraTransferJob) {
-        guard let run, mode == .importing, phase == .browsing, !scanning, !isListingCard else { return }
+        guard let run, mode == .importing, phase == .browsing, !scanning else { return }
+        cardListingProgress = nil
         phase = .receiving; notice = nil; photoLibraryPermissionDenied = false
         lastSavedToPhotoLibraryCount = 0; lastManualImportOriginals = []
         receivingSavedToPhotoLibraryCount = 0; receivingOriginals = []
@@ -445,11 +446,11 @@ struct IOSCameraImportPreferences: Codable {
         skippedAssets = manifest.skippedAssets(for: device, connectionKey: endpoint.connectionKey)
     }
     func skipFailedIncrementalItems(_ job: CameraTransferJob) {
-        guard !busy, !job.failedItems.isEmpty else { return }
+        guard !busy, !isListingCard, !job.failedItems.isEmpty else { return }
         applyIncrementalManifestAction(jobID: job.id) { done in backend.skipFailedIncrementalItems(job.id, result: done) }
     }
     func dismissIncrementalJob(_ job: CameraTransferJob) {
-        guard !busy else { return }
+        guard !busy, !isListingCard else { return }
         applyIncrementalManifestAction(jobID: job.id) { done in backend.dismissIncrementalJob(job.id, result: done) }
     }
     private func applyIncrementalManifestAction(jobID: UUID,

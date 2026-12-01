@@ -467,7 +467,8 @@ struct IOSCameraHistory: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(job.camera.model).font(.headline)
                             Text("\(job.savedCount) / \(job.items.count)").font(.caption).monospacedDigit()
-                            Button(L10n.text("继续未完成")) { resume(job) }.disabled(model.busy)
+                            Button(L10n.text("继续未完成")) { resume(job) }
+                                .disabled(model.busy || (model.connected && model.isListingCard))
                         }
                     }
                 }

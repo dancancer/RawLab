@@ -589,7 +589,8 @@ struct CameraSkipAndLimitTests {
             ("testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter", testLegacyResumedTetherDoesNotUse8SecondRetryForEarlierRunShutter),
             ("testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary", testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary),
             ("testSSHAccessAuthFlowAndLiveViewOverTunnel", testSSHAccessAuthFlowAndLiveViewOverTunnel),
-            ("testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline", testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline)
+            ("testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline", testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline),
+            ("testLegacyReconnectResumeAndTetherBurstAndFallbackSafety", testLegacyReconnectResumeAndTetherBurstAndFallbackSafety)
         ]
         #if os(macOS)
         suite.append(("testP222HardExitSubprocessDurabilityAndOrphanCleanup", testP222HardExitSubprocessDurabilityAndOrphanCleanup))
@@ -3821,5 +3822,252 @@ struct CameraSkipAndLimitTests {
             tetherController.stop { continuation.resume() }
         }
         await drainBackend(tetherBackendCounted)
+    }
+
+    @MainActor static func testLegacyReconnectResumeAndTetherBurstAndFallbackSafety() async throws {
+        // 1) Legacy reconnect resume: while streaming card listing, requiresNewImport stays false,
+        //    dismissIncrementalJob is gated, completed listing is reused on resume without re-scanning all handles,
+        //    and direct resumeImport while listing is in progress completes instead of silently no-oping.
+        do {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-resume-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let rawTarget = validRAWBytes(91)
+            let rawOther = validRAWBytes(92)
+            let targetDigest = sha256Hex(rawTarget)
+            let entries: [FakeSonyCameraEntry] = (1...60).map { (index: Int) -> FakeSonyCameraEntry in
+                let millis: UInt64 = 1_730_100_000_000 + UInt64(index) * 1_000
+                let createdText = String(format: "20261130T16%02d%02d", (index / 60) % 60, index % 60)
+                return FakeSonyCameraEntry(
+                    content: UInt32(index),
+                    name: String(format: "DSC%05d.ARW", index),
+                    createdMillis: millis,
+                    bytes: index == 1 ? rawTarget : rawOther,
+                    legacyCreated: createdText
+                )
+            }
+            let legacyDevice = CameraDeviceIdentity(
+                manufacturer: "Sony Corporation",
+                model: "ILCE-6700",
+                firmware: "2.00",
+                serial: "FAKE-SERIAL-01",
+                operations: [0x1001, 0x1002, 0x9201, 0x9202, 0x9209, 0x9212, 0x1004, 0x1007, 0x1008, 0x1009]
+            )
+            let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:ZVE10-RESUME", label: "ZV-E10")
+            let oldOwner = UUID()
+            let itemSnapshot = CameraAssetSnapshot(
+                content: 1,
+                file: 0,
+                storage: 0x10001,
+                format: 0xb101,
+                name: "DSC00001.ARW",
+                size: UInt64(rawTarget.count),
+                created: "20261130T160001",
+                modified: ""
+            )
+            let seededManifest = CameraOriginalManifest(
+                jobs: [
+                    CameraTransferJob(
+                        id: UUID(),
+                        camera: legacyDevice,
+                        connectionKey: endpoint.connectionKey,
+                        createdAt: Date(),
+                        items: [
+                            CameraTransferItem(
+                                id: UUID(),
+                                asset: itemSnapshot,
+                                phase: .interrupted,
+                                sourceDigest: targetDigest,
+                                failure: "Disconnected",
+                                failureKind: .transient
+                            )
+                        ],
+                        incremental: CameraIncrementalPlan(
+                            format: .raw,
+                            jpeg: CameraJPEGOptions(),
+                            boundary: nil,
+                            owner: oldOwner,
+                            boundaries: [:]
+                        ),
+                        listingOwner: oldOwner
+                    )
+                ]
+            )
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try JSONEncoder().encode(seededManifest).write(to: root.appendingPathComponent("manifest.json"), options: .atomic)
+
+            let store = try CameraOriginalStore(directory: root)
+            let channel = FakeSonyCameraChannel(mode: .legacy, entries: entries)
+            let backend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+                try SonyCameraSession(client: CameraPTPClient(command: channel, event: nil), purpose: purpose)
+            }
+            let controller = IOSCameraController(backend: backend)
+            try await waitUntil { controller.unfinishedJobs.count == 1 }
+            let pendingJob = controller.unfinishedJobs[0]
+            try check(!pendingJob.requiresNewImport(connected: false, listingComplete: false, assets: []),
+                      "Disconnected resumable job with sourceDigest does not require new import")
+
+            controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
+            try await waitUntil { controller.phase == .browsing }
+            // Simulate partial newest-first listing before handle 1 (oldest) has arrived.
+            let partialAssets = Array(controller.assets.filter { $0.snapshot.name != "DSC00001.ARW" })
+            try check(!pendingJob.requiresNewImport(connected: true, listingComplete: false, assets: partialAssets),
+                      "While legacy card listing is still in progress, incomplete assets must not misclassify job as requiresNewImport")
+            if controller.isListingCard {
+                controller.dismissIncrementalJob(pendingJob)
+                try check(store.snapshot.jobs[0].dismissed != true,
+                          "dismissIncrementalJob is gated while card listing is in progress")
+            }
+
+            try await waitUntil(timeout: 20) { !controller.isListingCard && controller.assets.count == 60 }
+            try check(!pendingJob.requiresNewImport(connected: true, listingComplete: true, assets: controller.assets),
+                      "Completed legacy card listing binds pending job without requiring new import")
+
+            let beforeResume1008 = channel.objectInfoCalls
+            controller.resumeImport(pendingJob)
+            try await waitUntil(timeout: 20) { controller.phase == .browsing && store.snapshot.jobs[0].complete }
+            let resumeDelta1008 = channel.objectInfoCalls - beforeResume1008
+            try check(store.snapshot.originals.map(\.name) == ["DSC00001.ARW"] && resumeDelta1008 == 2,
+                      "Resuming after streamed legacy listing reuses knownAssets without re-scanning 60 handles (delta 0x1008=\(resumeDelta1008))")
+            await withCheckedContinuation { continuation in
+                controller.stop { continuation.resume() }
+            }
+            await drainBackend(backend)
+
+            // Direct resumeImport called while isListingCard == true must also complete (never silently drop).
+            let root2 = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-resume-early-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root2) }
+            try FileManager.default.createDirectory(at: root2, withIntermediateDirectories: true)
+            try JSONEncoder().encode(seededManifest).write(to: root2.appendingPathComponent("manifest.json"), options: .atomic)
+            let store2 = try CameraOriginalStore(directory: root2)
+            let channel2 = FakeSonyCameraChannel(mode: .legacy, entries: entries)
+            let backend2 = CameraWorkspaceBackend(storage: store2, clientID: UUID()) { _, purpose, _ in
+                try SonyCameraSession(client: CameraPTPClient(command: channel2, event: nil), purpose: purpose)
+            }
+            let controller2 = IOSCameraController(backend: backend2)
+            try await waitUntil { controller2.unfinishedJobs.count == 1 }
+            let earlyJob = controller2.unfinishedJobs[0]
+            controller2.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
+            try await waitUntil { controller2.phase == .browsing }
+            controller2.resumeImport(earlyJob)
+            try await waitUntil(timeout: 20) { controller2.phase == .browsing && store2.snapshot.jobs[0].complete }
+            try check(store2.snapshot.originals.map(\.name) == ["DSC00001.ARW"],
+                      "Direct resumeImport during in-progress legacy listing completes instead of silently no-oping")
+            await withCheckedContinuation { continuation in
+                controller2.stop { continuation.resume() }
+            }
+            await drainBackend(backend2)
+        }
+
+        // 2) Legacy tether burst > 64 files (66 shots) and full-scan fallback after initialBaselineOnly:
+        //    - All 66 burst shots are transferred across 2 polls (64 + 2) without dropping handles 65..66.
+        //    - Full-scan fallback (after photoLimitExceeded + cleared legacyInspectedHandles) never imports the 200 historical baseline files.
+        do {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-burst-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = try CameraOriginalStore(directory: root)
+            let baselineBytes = validRAWBytes(93)
+            let stateLock = NSLock()
+            var sharedEntries: [FakeSonyCameraEntry] = (1...200).map { (index: Int) -> FakeSonyCameraEntry in
+                let millis: UInt64 = 1_730_200_000_000 + UInt64(index) * 1_000
+                return FakeSonyCameraEntry(
+                    content: UInt32(index),
+                    name: String(format: "DSC%05d.ARW", index),
+                    createdMillis: millis,
+                    bytes: baselineBytes
+                )
+            }
+            var sharedHint: Int64 = 0
+            var overrideHandleCount: Int? = nil
+            var channels: [FakeSonyCameraChannel] = []
+            var observedRun: IOSCameraRun?
+            let backend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { run, purpose, _ in
+                let snap = stateLock.withLock { () -> ([FakeSonyCameraEntry], Int64, Int?) in
+                    observedRun = run
+                    return (sharedEntries, sharedHint, overrideHandleCount)
+                }
+                let ch = FakeSonyCameraChannel(mode: .legacy, supportsTethering: true, entries: snap.0)
+                ch.legacyHandleCountOverride = snap.2
+                ch.tetherExtraProps = [(0xd215, 4, false, 1, snap.1)]
+                stateLock.withLock { channels.append(ch) }
+                return try SonyCameraSession(client: CameraPTPClient(command: ch, event: nil), purpose: purpose)
+            }
+            let controller = IOSCameraController(backend: backend)
+            controller.connect(
+                endpoint: IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:ZVE10-BURST", label: "ZV-E10"),
+                mode: .tethering,
+                cardConfirmed: true,
+                resume: false
+            )
+            try await waitUntil(timeout: 20) { controller.phase == .ready }
+            try check(store.snapshot.originals.isEmpty, "Initial tether baseline does not import historical files")
+
+            // Shoot 66 new files in one burst (> CameraTetherRecord.maximumFilesPerTransfer = 64).
+            let burstEntries: [FakeSonyCameraEntry] = (201...266).map { (index: Int) -> FakeSonyCameraEntry in
+                let millis: UInt64 = 1_730_201_000_000 + UInt64(index) * 1_000
+                let seed = UInt8(10 + (index % 200))
+                return FakeSonyCameraEntry(
+                    content: UInt32(index),
+                    name: String(format: "DSC%05d.ARW", index),
+                    createdMillis: millis,
+                    bytes: validRAWBytes(seed)
+                )
+            }
+            let activeRemote1 = stateLock.withLock { () -> FakeSonyCameraChannel? in
+                sharedEntries.append(contentsOf: burstEntries)
+                sharedHint = 0x8001
+                return channels.last
+            }
+            activeRemote1?.setExtraProperty(0xd215, value: 0x8001, enabled: 1)
+            try await waitUntil(timeout: 30) {
+                controller.phase == .ready && controller.recentTetherOriginals.count == 66
+            }
+            let savedBurstNames = Set(store.snapshot.originals.map(\.name))
+            let expectedBurstNames = Set((201...266).map { String(format: "DSC%05d.ARW", $0) })
+            try check(savedBurstNames == expectedBurstNames,
+                      "All 66 burst shots (> 64 per-job cap) are saved without dropping overflow handles or importing baseline files")
+
+            // Trigger photoLimitExceeded mid-session, force legacyInspectedHandles = nil (full-scan fallback),
+            // and add 1 new shot (267): must import ONLY DSC00267.ARW and 0 of the 200 historical files!
+            let activeRemote2 = stateLock.withLock { () -> FakeSonyCameraChannel? in
+                overrideHandleCount = 12_000
+                sharedHint = 0x8002
+                return channels.last
+            }
+            activeRemote2?.setExtraProperty(0xd215, value: 0x8002, enabled: 1)
+            try await waitUntil(timeout: 15) { controller.listingLimitExceeded }
+
+            if let currentRun = stateLock.withLock({ observedRun }) {
+                backend.queue.sync {
+                    currentRun.legacyInspectedHandles = nil
+                }
+            }
+            let activeRemote3 = stateLock.withLock { () -> FakeSonyCameraChannel? in
+                overrideHandleCount = nil
+                sharedEntries.append(
+                    FakeSonyCameraEntry(
+                        content: 267,
+                        name: "DSC00267.ARW",
+                        createdMillis: 1_730_202_000_000,
+                        bytes: validRAWBytes(99)
+                    )
+                )
+                sharedHint = 0x8003
+                return channels.last
+            }
+            activeRemote3?.setExtraProperty(0xd215, value: 0x8003, enabled: 1)
+            try await waitUntil(timeout: 20) {
+                !controller.listingLimitExceeded &&
+                    controller.phase == .ready &&
+                    controller.recentTetherOriginals.count == 67
+            }
+            let finalSavedNames = Set(store.snapshot.originals.map(\.name))
+            let expectedFinalNames = expectedBurstNames.union(["DSC00267.ARW"])
+            try check(finalSavedNames == expectedFinalNames,
+                      "Full-scan fallback after initialBaselineOnly imports only DSC00267.ARW and 0 historical baseline files (count=\(finalSavedNames.count))")
+            await withCheckedContinuation { continuation in
+                controller.stop { continuation.resume() }
+            }
+            await drainBackend(backend)
+        }
     }
 }

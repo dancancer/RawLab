@@ -148,6 +148,7 @@ internal suspend fun executeCameraSessionQueue(
     incrementalOwner: String,
     allowed: CameraTransferPermit,
     resuming: Boolean = false,
+    reuseListedAssetsOnResume: Boolean = false,
     keepJpegOriginals: Boolean = false,
     onListed: suspend (Map<String, SonyMobileSession.Asset>, Boolean) -> Unit = { _, _ -> },
     onProgress: (String, Long) -> Unit = { _, _ -> },
@@ -174,7 +175,7 @@ internal suspend fun executeCameraSessionQueue(
             store.save(latest)
             onJob(latest)
         }
-        val fresh = if (resuming) {
+        val fresh = if (resuming && !reuseListedAssetsOnResume) {
             val listing = listCameraPhotosBounded(opened, info)
             limitExceeded = listing.limitExceeded
             val current = listing.assets.associateBy { it.key() }

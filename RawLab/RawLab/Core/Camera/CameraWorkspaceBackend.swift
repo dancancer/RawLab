@@ -139,6 +139,8 @@ final class IOSCameraRun {
     // 下列调度状态只在 CameraWorkspaceBackend.queue 上访问。
     var knownAssets: [CameraRemoteAsset] = []
     var listingGeneration = 0
+    var completedLegacyListingSessionID: UUID?
+    var legacyBaselineHandles: Set<UInt32>?
     var legacyInspectedHandles: Set<UInt32>?
     var legacyRequiredHandles: Set<UInt32>?
     var nextCardCheck: Date = .distantPast
@@ -565,6 +567,7 @@ final class CameraWorkspaceBackend {
                 run.knownAssets = assets
                 if resumeTether {
                     try finishTetherResume(run: run, store: store, session: session, assets: assets)
+                    commitInitialLegacyCard(card, run: run, resumed: true)
                 } else {
                     try store.beginTether(
                         device: session.device,
@@ -572,11 +575,13 @@ final class CameraWorkspaceBackend {
                         baseline: assets,
                         hasUninspectedHandles: card.hasUninspectedHandles
                     )
+                    commitInitialLegacyCard(card, run: run, resumed: false)
                 }
                 session = try remoteSession(run)
             } catch CameraProtocolError.photoLimitExceeded {
                 run.listingLimitExceeded = true
                 run.knownAssets = []
+                run.legacyBaselineHandles = nil
                 run.legacyInspectedHandles = nil
                 run.legacyRequiredHandles = nil
                 run.needsTetherResume = resumeTether
@@ -622,15 +627,32 @@ final class CameraWorkspaceBackend {
         }
     }
 
+    private struct CardListing {
+        enum LegacyState {
+            case none
+            case initialBaseline(allHandles: Set<UInt32>, anchorPhotoHandles: Set<UInt32>, fallbackAnchorHandle: UInt32?)
+            case observed(allHandles: Set<UInt32>, photoHandles: Set<UInt32>)
+        }
+        let assets: [CameraRemoteAsset]
+        let hasUninspectedHandles: Bool
+        let legacy: LegacyState
+    }
+
     private func startImportListing(_ run: IOSCameraRun, session: SonyCameraSession) throws {
         run.listingGeneration += 1
+        run.completedLegacyListingSessionID = nil
         let generation = run.listingGeneration
         if session.family == .legacy {
             let handles = try session.legacyHandles()
             let reversed = Array(handles.reversed())
             run.knownAssets = []
-            run.emit(.listingProgress(reversed.isEmpty ? nil : (scanned: 0, total: reversed.count)))
             run.emit(.assets([]))
+            if reversed.isEmpty {
+                run.completedLegacyListingSessionID = session.id
+                run.emit(.listingProgress(nil))
+            } else {
+                run.emit(.listingProgress((scanned: 0, total: reversed.count)))
+            }
             run.emit(.phase(.browsing))
             if !reversed.isEmpty {
                 scheduleLegacyListingBatch(run, sessionID: session.id, generation: generation, handles: reversed, offset: 0)
@@ -639,8 +661,8 @@ final class CameraWorkspaceBackend {
         }
         let assets = try session.listAssets()
         run.knownAssets = assets
-        run.emit(.listingProgress(nil))
         run.emit(.assets(assets))
+        run.emit(.listingProgress(nil))
         run.emit(.phase(.browsing))
     }
 
@@ -665,8 +687,11 @@ final class CameraWorkspaceBackend {
                     }
                 }
                 let done = end >= handles.count
-                run.emit(.listingProgress(done ? nil : (scanned: end, total: handles.count)))
+                if done {
+                    run.completedLegacyListingSessionID = sessionID
+                }
                 run.emit(.assets(run.knownAssets))
+                run.emit(.listingProgress(done ? nil : (scanned: end, total: handles.count)))
                 if !done {
                     self.scheduleLegacyListingBatch(run, sessionID: sessionID, generation: generation,
                                                     handles: handles, offset: end, delay: 0.002)
@@ -690,45 +715,92 @@ final class CameraWorkspaceBackend {
         return snap.jobs.contains { ids.contains($0.id) && !$0.complete }
     }
 
-    private func readCard(_ run: IOSCameraRun, initialBaselineOnly: Bool = false) throws -> (assets: [CameraRemoteAsset], hasUninspectedHandles: Bool) {
+    private func readCard(_ run: IOSCameraRun, initialBaselineOnly: Bool = false) throws -> CardListing {
         var session = try run.currentSession()
         if session.family != .legacy {
-            return (try session.listAssets(), false)
+            return CardListing(assets: try session.listAssets(), hasUninspectedHandles: false, legacy: .none)
         }
         if !session.contentsEntered {
             run.pauseLive(); run.emit(.phase(.receiving)); run.finishSession()
             session = try open(run, purpose: .importing)
         }
+        let handles = try session.legacyHandles()
+        let handleSet = Set(handles)
+        if !initialBaselineOnly && !run.needsTetherResume,
+           let required = run.legacyRequiredHandles,
+           !handleSet.isSuperset(of: required) {
+            throw CameraProtocolError.tetherRecoveryRequired
+        }
         if let inspected = run.legacyInspectedHandles,
            !run.needsTetherResume,
            !run.needsTetherBaseline,
            !hasPendingTetherJobs() {
-            let handles = try session.legacyHandles()
-            let handleSet = Set(handles)
-            if let required = run.legacyRequiredHandles, !handleSet.isSuperset(of: required) {
-                throw CameraProtocolError.tetherRecoveryRequired
-            }
             let addedHandles = handles.filter { !inspected.contains($0) }
             let addedAssets = addedHandles.isEmpty ? [] : try session.inspectLegacyHandles(addedHandles[...])
-            run.legacyInspectedHandles = handleSet
-            run.legacyRequiredHandles = handleSet
-            return (addedAssets, handles.count > addedAssets.count)
+            return CardListing(
+                assets: addedAssets,
+                hasUninspectedHandles: handles.count > addedAssets.count,
+                legacy: .observed(
+                    allHandles: handleSet,
+                    photoHandles: Set(addedAssets.map(\.snapshot.content))
+                )
+            )
         }
         if initialBaselineOnly && !run.needsTetherResume {
-            let handles = try session.legacyHandles()
             let slice = handles.suffix(Self.legacyBaselineAnchorLimit)
             let anchorAssets = slice.isEmpty ? [] : try session.inspectLegacyHandles(slice)
-            let handleSet = Set(handles)
-            run.legacyInspectedHandles = handleSet
-            run.legacyRequiredHandles = handleSet
-            return (anchorAssets, handles.count > slice.count)
+            return CardListing(
+                assets: anchorAssets,
+                hasUninspectedHandles: handles.count > slice.count,
+                legacy: .initialBaseline(
+                    allHandles: handleSet,
+                    anchorPhotoHandles: Set(anchorAssets.map(\.snapshot.content)),
+                    fallbackAnchorHandle: handles.last
+                )
+            )
         }
-        let handles = try session.legacyHandles()
         let assets = try session.inspectLegacyHandles(handles[...])
-        let handleSet = Set(handles)
-        run.legacyInspectedHandles = handleSet
-        run.legacyRequiredHandles = handleSet
-        return (assets, false)
+        return CardListing(
+            assets: assets,
+            hasUninspectedHandles: false,
+            legacy: .observed(
+                allHandles: handleSet,
+                photoHandles: Set(assets.map(\.snapshot.content))
+            )
+        )
+    }
+
+    private func commitInitialLegacyCard(_ card: CardListing, run: IOSCameraRun, resumed: Bool) {
+        switch card.legacy {
+        case .none:
+            break
+        case .initialBaseline(let allHandles, let anchorPhotoHandles, let fallback):
+            run.legacyBaselineHandles = allHandles
+            run.legacyInspectedHandles = allHandles
+            run.legacyRequiredHandles = !anchorPhotoHandles.isEmpty
+                ? anchorPhotoHandles
+                : (fallback.map { [$0] } ?? [])
+        case .observed(let allHandles, let photoHandles):
+            run.legacyBaselineHandles = allHandles
+            run.legacyInspectedHandles = allHandles
+            if resumed || run.legacyRequiredHandles == nil {
+                run.legacyRequiredHandles = photoHandles
+            }
+        }
+    }
+
+    private func commitObservedLegacyCard(_ card: CardListing,
+                                          registeredAssets: [CameraRemoteAsset],
+                                          overflowAssets: [CameraRemoteAsset],
+                                          run: IOSCameraRun) {
+        guard case .observed(let allHandles, _) = card.legacy else { return }
+        let overflowHandles = Set(overflowAssets.map(\.snapshot.content))
+        run.legacyInspectedHandles = allHandles.subtracting(overflowHandles)
+        if !registeredAssets.isEmpty {
+            var required = run.legacyRequiredHandles ?? []
+            required.formUnion(registeredAssets.map(\.snapshot.content))
+            run.legacyRequiredHandles = required
+        }
     }
     private func remoteSession(_ run: IOSCameraRun) throws -> SonyCameraSession {
         let session = try run.currentSession()
@@ -831,8 +903,10 @@ final class CameraWorkspaceBackend {
                     run.emit(.listingLimitCleared)
                 }
                 var receivedCount = 0
+                var hasOverflow = false
                 if run.needsTetherResume {
                     try finishTetherResume(run: run, store: store, session: sessionNow, assets: assets)
+                    commitInitialLegacyCard(card, run: run, resumed: true)
                     run.needsTetherResume = false
                     run.knownAssets = assets
                 } else if run.needsTetherBaseline {
@@ -842,24 +916,41 @@ final class CameraWorkspaceBackend {
                         baseline: assets,
                         hasUninspectedHandles: card.hasUninspectedHandles
                     )
+                    commitInitialLegacyCard(card, run: run, resumed: false)
                     run.needsTetherBaseline = false
                     run.knownAssets = assets
                 } else {
                     receivedCount += try receivePendingTether(run, assets: assets)
                     run.knownAssets = assets
                     let baseline = store.snapshot.tether?.baseline ?? []
-                    let newAssets = assets.filter { !baseline.contains($0.snapshot.key) }
+                    let baselineHandles = sessionNow.family == .legacy ? (run.legacyBaselineHandles ?? []) : []
+                    let newAssets = assets.filter {
+                        !baseline.contains($0.snapshot.key) && !baselineHandles.contains($0.snapshot.content)
+                    }
                     if !newAssets.isEmpty {
-                        var batch: [CameraAssetSnapshot] = [], bytes: UInt64 = 0
+                        var batch: [CameraAssetSnapshot] = [], batchAssets: [CameraRemoteAsset] = [], bytes: UInt64 = 0
                         for asset in newAssets {
                             guard asset.snapshot.transferable else { throw CameraProtocolError.unsupported("A new camera original exceeds the transfer budget") }
                             if batch.count == CameraTetherRecord.maximumFilesPerTransfer ||
-                                bytes + asset.snapshot.size > CameraTetherRecord.maximumBytesPerTransfer { break }
-                            batch.append(asset.snapshot); bytes += asset.snapshot.size
+                                bytes + asset.snapshot.size > CameraTetherRecord.maximumBytesPerTransfer {
+                                hasOverflow = true
+                                break
+                            }
+                            batch.append(asset.snapshot)
+                            batchAssets.append(asset)
+                            bytes += asset.snapshot.size
                         }
                         let job = try store.registerTetherAssets(batch, listingOwner: sessionNow.id)
+                        commitObservedLegacyCard(
+                            card,
+                            registeredAssets: batchAssets,
+                            overflowAssets: Array(newAssets.dropFirst(batchAssets.count)),
+                            run: run
+                        )
                         publishManifest(run)
                         receivedCount += try receive(job, assets: assets, run: run)
+                    } else {
+                        commitObservedLegacyCard(card, registeredAssets: [], overflowAssets: [], run: run)
                     }
                     try store.finishConfirmedShutter(owner: run.id)
                 }
@@ -877,12 +968,15 @@ final class CameraWorkspaceBackend {
                 // Only retry every 8s for this run's own shutter request; an orphaned
                 // timestamp from an earlier resumed run never times out on this run.
                 let stillWaiting = store.snapshot.tether.map { $0.shutterOwner == run.id && $0.shutterRequestedAt != nil } ?? false
-                run.nextCardCheck = Date().addingTimeInterval(wasLegacy ? (stillWaiting ? 8 : 120) : 1.5)
+                run.nextCardCheck = Date().addingTimeInterval(wasLegacy ? (hasOverflow ? 1.5 : (stillWaiting ? 8 : 120)) : 1.5)
             } catch CameraProtocolError.photoLimitExceeded {
                 run.listingLimitExceeded = true
                 run.knownAssets = []
-                run.legacyInspectedHandles = nil
-                run.legacyRequiredHandles = nil
+                if run.needsTetherBaseline || run.needsTetherResume {
+                    run.legacyBaselineHandles = nil
+                    run.legacyInspectedHandles = nil
+                    run.legacyRequiredHandles = nil
+                }
                 run.receiving = false
                 if wasLegacy { try startRemoteDisplay(run, session: remoteSession(run)) }
                 else {
@@ -1119,6 +1213,8 @@ final class CameraWorkspaceBackend {
         perform(run) {
             guard run.mode == .importing, !run.receiving else { return }
             run.receiving = true; defer { run.receiving = false }
+            run.listingGeneration += 1
+            run.emit(.listingProgress(nil))
             let store = try self.store()
             try store.recover()
             self.publishManifest(run)
@@ -1130,8 +1226,17 @@ final class CameraWorkspaceBackend {
                 run.emit(.phase(.browsing))
                 return
             }
-            let assets = try run.currentSession().listAssets()
-            run.knownAssets = assets; run.emit(.assets(assets))
+            let session = try run.currentSession()
+            let assets: [CameraRemoteAsset]
+            if session.family == .legacy, run.completedLegacyListingSessionID == session.id {
+                run.completedLegacyListingSessionID = nil
+                assets = run.knownAssets
+            } else {
+                run.completedLegacyListingSessionID = nil
+                assets = try session.listAssets()
+                run.knownAssets = assets
+                run.emit(.assets(assets))
+            }
             try self.receive(job, assets: assets, run: run)
             run.emit(.phase(.browsing))
         }
