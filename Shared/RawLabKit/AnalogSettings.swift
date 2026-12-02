@@ -132,8 +132,15 @@ public enum AnalogFilmFormat: String, CaseIterable, Identifiable, Codable, Hasha
     case f8mm = "8mm"
     case f16mm = "16mm"
     case f35mm = "35mm"
+    case f135 = "135"
     case f120 = "120"
+    case f645 = "645"
     case f65mm = "65mm"
+    case f6x7 = "6x7"
+    case f4x5 = "4x5"
+
+    /// Primary five formats shown in segmented controls; extended v21 formats remain decodable and preserved.
+    public static let uiCases: [AnalogFilmFormat] = [.f8mm, .f16mm, .f35mm, .f120, .f65mm]
 
     public var id: String { rawValue }
     public var label: String { rawValue }
@@ -192,7 +199,8 @@ public struct AnalogHalationSettings: Codable, Equatable, Hashable, Sendable {
 
 public struct AnalogGrainSettings: Codable, Equatable, Hashable, Sendable {
     public static let amountRange: ClosedRange<Double> = 0.0...2.5
-    public static let isoRange: ClosedRange<Double> = 25.0...6400.0
+    public static let isoRange: ClosedRange<Double> = 0.0...6400.0
+    public static let manualIsoSliderRange: ClosedRange<Double> = 25.0...6400.0
     public static let chromaRange: ClosedRange<Double> = 0.0...1.0
     public static let exposureCouplingRange: ClosedRange<Double> = 0.0...2.0
 

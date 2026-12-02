@@ -183,6 +183,7 @@ public enum EditorAdjustmentRules {
             return HSLAxis.allCases.contains { settings.hslSettings.value($0, channel: channel) != 0 }
         case .group(let group):
             if group == .hdrRendition { return false }
+            if group == .looks && (!settings.opticalDiffusionSettings.isDefault || !settings.filmEmulsionSettings.isDefault) { return true }
             if group == .color && (!settings.calibrationSettings.isDefault || !settings.pointColorSettings.isDefault
                 || !settings.selectiveColorSettings.isDefault || !settings.bwMixerSettings.isDefault) { return true }
             if group == .effects && !settings.filmOpticsSettings.isDefault { return true }
@@ -242,6 +243,10 @@ public enum EditorAdjustmentRules {
                 }
             }
             settings.lutID = nil; settings.masterRecipeID = nil; settings.strength = 1; filmID = context.neutralFilmID
+            if case .group(.looks) = scope {
+                settings.opticalDiffusionSettings = .init()
+                settings.filmEmulsionSettings = .init()
+            }
         } else {
             settings = resetting(scope.resetScope, settings: settings, context: context)
             if case .all = scope { filmID = context.neutralFilmID }
@@ -277,6 +282,8 @@ public enum EditorAdjustmentRules {
                 guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw EditorResetBlockedReason.invalidSnapshot("masterRecipeID") }
                 result.settings = try result.settings.detachingRecipeForReset(context: context)
                 result.settings.lutID = nil; result.filmID = neutralFilm; result.masterRecipeID = nil
+                result.settings.opticalDiffusionSettings = .init()
+                result.settings.filmEmulsionSettings = .init()
             case .all:
                 result.settings = resetting(.all, settings: result.settings, context: context)
                 result.filmID = neutralFilm; result.masterRecipeID = nil

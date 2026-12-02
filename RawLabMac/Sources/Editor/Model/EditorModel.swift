@@ -570,6 +570,7 @@ extension EditorModel {
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        AnalogBridge.trimMemory()
         queue.async { [weak self] in
             if let self {
                 self.originalCache = nil

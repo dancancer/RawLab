@@ -2067,6 +2067,10 @@ bool renderPhotoMetalImpl(
         ImageData work(static_cast<int>(processingWidth), static_cast<int>(processingHeight));
         auto mapAnalogGpuError = [&](sony2fuji::RenderStatus st, const char* stageName) -> bool {
             if (st == sony2fuji::RenderStatus::Ok) return true;
+            if (st == sony2fuji::RenderStatus::Cancelled) {
+                return failWith(sony2fuji::GpuFailureKind::Cancelled,
+                    sony2fuji::GpuBackendFault::None, "Cancelled");
+            }
             if (st == sony2fuji::RenderStatus::LicenseRequired) {
                 return failWith(sony2fuji::GpuFailureKind::LicenseRequired,
                     sony2fuji::GpuBackendFault::None, "RawLab Analog license required");
@@ -2101,45 +2105,52 @@ bool renderPhotoMetalImpl(
             }
             const uint32_t analogPurpose = (renderParams.intent == sony2fuji::RenderIntent::Preview)
                 ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
-            id<MTLBuffer> analogLinear = makeBuffer(context.device, workBytes);
-            if (!analogLinear) {
-                return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
-                    sony2fuji::GpuBackendFault::DeviceError,
-                    "Failed to allocate Metal RawLab Analog linear buffer");
-            }
-            std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
-            if (renderParams.analog.diffusionEnabled) {
-                const auto st = sony2fuji::runAnalogDiffusionMetal(
-                    (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
-                    work.width, work.height, diagSrcW, diagSrcH,
-                    renderParams.analog, renderParams.exifFocal35mm, /*displayInput=*/false, analogPurpose);
-                if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
-                if (defringeActive || !renderParams.analog.filmEnabled) {
-                    std::memcpy(work.pixels.data(), analogLinear.contents, workBytes);
-                }
-            }
-            if (defringeActive) {
-                if (!runBands(work, work, false, kStageDefringe)) return false;
-                if (renderParams.analog.filmEnabled) {
-                    std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
-                }
-            }
-            if (renderParams.analog.filmEnabled) {
-                id<MTLBuffer> analogDisplay = makeBuffer(context.device, workBytes);
-                if (!analogDisplay) {
+            {
+                // Keep full-frame Metal staging buffers scoped tightly so they are released
+                // before allocating `result` and subsequent band staging buffers.
+                id<MTLBuffer> analogLinear = makeBuffer(context.device, workBytes);
+                if (!analogLinear) {
                     return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
                         sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to allocate Metal RawLab Analog display buffer");
+                        "Failed to allocate Metal RawLab Analog linear buffer");
                 }
-                const auto st = sony2fuji::runAnalogFilmMetal(
-                    (__bridge void*)context.device, (__bridge void*)context.queue,
-                    (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
-                    work.width, work.height, diagSrcW, diagSrcH,
-                    renderParams.analog, /*displayInput=*/false, analogPurpose, /*seed=*/0u);
-                if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
-                std::memcpy(work.pixels.data(), analogDisplay.contents, workBytes);
-            } else {
-                if (!runBands(work, work, false, kStageBaseLook)) return false;
+                std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
+                if (renderParams.analog.diffusionEnabled) {
+                    const auto st = sony2fuji::runAnalogDiffusionMetal(
+                        (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
+                        work.width, work.height, diagSrcW, diagSrcH,
+                        renderParams.analog, renderParams.exifFocal35mm, /*displayInput=*/false, analogPurpose);
+                    if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
+                    if (defringeActive || !renderParams.analog.filmEnabled) {
+                        std::memcpy(work.pixels.data(), analogLinear.contents, workBytes);
+                    }
+                }
+                if (defringeActive) {
+                    if (!runBands(work, work, false, kStageDefringe)) return false;
+                    if (renderParams.analog.filmEnabled) {
+                        std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
+                    }
+                }
+                if (renderParams.analog.filmEnabled) {
+                    id<MTLBuffer> analogDisplay = makeBuffer(context.device, workBytes);
+                    if (!analogDisplay) {
+                        return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to allocate Metal RawLab Analog display buffer");
+                    }
+                    const auto st = sony2fuji::runAnalogFilmMetal(
+                        (__bridge void*)context.device, (__bridge void*)context.queue,
+                        (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
+                        work.width, work.height, diagSrcW, diagSrcH,
+                        renderParams.analog, /*displayInput=*/false, analogPurpose, /*seed=*/0u);
+                    if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
+                    std::memcpy(work.pixels.data(), analogDisplay.contents, workBytes);
+                    analogDisplay = nil;
+                } else {
+                    analogLinear = nil;
+                    if (!runBands(work, work, false, kStageBaseLook)) return false;
+                }
+                analogLinear = nil;
             }
             if (!dehazeActive && renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive) {
                 result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
@@ -2338,6 +2349,12 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
         const size_t budget = std::min<size_t>(16u * 1024 * 1024, context.device.maxBufferLength);
         const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
         caps.dimensionsSupported = rowBytes > 0 && rowBytes <= budget;
+#if TARGET_OS_IPHONE
+        const size_t analogCap = 192u * 1024 * 1024;
+#else
+        const size_t analogCap = 512u * 1024 * 1024;
+#endif
+        caps.analogMaxBufferBytes = std::min<size_t>(analogCap, context.device.maxBufferLength);
         return caps;
     }
 }

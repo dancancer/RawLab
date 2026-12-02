@@ -1024,11 +1024,25 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
                 edits["lens_correction"]["defringe_green_hue"] = recipe.defringe.greenHue;
         }
         if (emittedSchema >= 21) {
-            if (recipe.analog.diffusionPresent && !recipe.analog.diffusionJson.empty()) {
-                edits["optical_diffusion"] = Json::parse(recipe.analog.diffusionJson);
+            auto parseAnalogObject = [](const std::string& raw, const char* fieldName) -> Json {
+                if (raw.empty()) {
+                    throw std::invalid_argument(std::string(fieldName) + " JSON payload cannot be empty");
+                }
+                try {
+                    Json parsed = Json::parse(raw);
+                    if (!parsed.is_object()) {
+                        throw std::invalid_argument(std::string(fieldName) + " must be a JSON object");
+                    }
+                    return parsed;
+                } catch (const Json::parse_error& e) {
+                    throw std::invalid_argument(std::string("Invalid ") + fieldName + " JSON: " + e.what());
+                }
+            };
+            if (recipe.analog.diffusionPresent) {
+                edits["optical_diffusion"] = parseAnalogObject(recipe.analog.diffusionJson, "edits.optical_diffusion");
             }
-            if (recipe.analog.filmPresent && !recipe.analog.filmJson.empty()) {
-                edits["film_emulsion"] = Json::parse(recipe.analog.filmJson);
+            if (recipe.analog.filmPresent) {
+                edits["film_emulsion"] = parseAnalogObject(recipe.analog.filmJson, "edits.film_emulsion");
             }
         }
     }

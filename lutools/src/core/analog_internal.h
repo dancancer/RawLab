@@ -22,8 +22,10 @@ struct AnalogOptions {
     bool active() const noexcept { return diffusionEnabled || filmEnabled; }
     bool isDefault() const noexcept { return !diffusionPresent && !filmPresent; }
     bool valid() const noexcept {
-        if (diffusionEnabled && diffusionJson.empty()) return false;
-        if (filmEnabled && filmJson.empty()) return false;
+        if (diffusionEnabled && !diffusionPresent) return false;
+        if (filmEnabled && !filmPresent) return false;
+        if (diffusionPresent && diffusionJson.empty()) return false;
+        if (filmPresent && filmJson.empty()) return false;
         return true;
     }
 };

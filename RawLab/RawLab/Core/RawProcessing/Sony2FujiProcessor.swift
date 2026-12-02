@@ -235,6 +235,7 @@ struct Sony2FujiProcessor {
 
     func clearHDRSessionCache() {
         previewSession.clearHDRCacheIfActive()
+        AnalogBridge.trimMemory()
     }
 
     private func hdrPreviewSource(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, edge: Int,

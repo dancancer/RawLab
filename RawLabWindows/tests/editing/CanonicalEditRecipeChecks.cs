@@ -318,5 +318,29 @@ internal static class CanonicalEditRecipeChecks
               v21Json["edits"]!["film_emulsion"]!["stock"]!.GetValue<string>() == "Portra 160" &&
               v21Json["edits"]!["film_emulsion"]!["format"]!.GetValue<string>() == "120",
             "RawLab Analog lossless pass-through preserves optical_diffusion & film_emulsion and emits schema_version 21");
+
+        // Semantic JSON equality: indented / reordered JSON must compare equal in AdjustmentSnapshot.SameAs.
+        using var prettyDoc = System.Text.Json.JsonDocument.Parse("""
+        {
+          "intensity": 0.85,
+          "preset": "Quarter",
+          "family": "Black Pro-Mist",
+          "enabled": true
+        }
+        """);
+        var prettySnapshot = analogSnapshot with { OpticalDiffusion = prettyDoc.RootElement.Clone() };
+        Check(analogSnapshot.SameAs(prettySnapshot), "AdjustmentSnapshot.SameAs ignores whitespace and key order for Analog JSON");
+
+        // Explicit JSON null decodes to null; non-object Analog JSON fails eagerly in FromSnapshot.
+        using var nullDoc = System.Text.Json.JsonDocument.Parse("null");
+        var nullRestored = Adjustments.FromSnapshot(analogSnapshot with { OpticalDiffusion = nullDoc.RootElement.Clone() });
+        Check(nullRestored.OpticalDiffusionJson == null, "Explicit JSON null opticalDiffusion decodes cleanly to null");
+
+        using var badAnalogDoc = System.Text.Json.JsonDocument.Parse("\"not-an-object\"");
+        var badSnapshot = analogSnapshot with { OpticalDiffusion = badAnalogDoc.RootElement.Clone() };
+        var rejectedBadAnalog = false;
+        try { _ = Adjustments.FromSnapshot(badSnapshot); }
+        catch (System.IO.InvalidDataException) { rejectedBadAnalog = true; }
+        Check(rejectedBadAnalog, "Adjustments.FromSnapshot eagerly rejects non-object Analog JSON");
     }
 }

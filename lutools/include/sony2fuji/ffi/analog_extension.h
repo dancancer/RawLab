@@ -47,6 +47,8 @@ typedef enum rawlab_analog_status {
 // In Hook 1 (Diffusion) and Hook 2 input: scene-linear Rec.709/sRGB [0, +inf).
 // In Hook 2 output (Film Emulsion): display-referred sRGB/Rec.709 [0, 1].
 typedef struct rawlab_analog_linear_view_v1 {
+    uint32_t struct_size;       // must equal sizeof(rawlab_analog_linear_view_v1)
+    uint32_t reserved0;
     float* rgb;
     int32_t width;
     int32_t height;
@@ -148,6 +150,9 @@ typedef struct rawlab_analog_v1 {
     );
 
     // Native GPU callbacks (Wave 1: Metal; Wave 2: GLES & D3D11).
+    // Synchronization contract: run_diffusion_metal and run_film_metal MUST complete
+    // GPU execution (e.g. waitUntilCompleted) before returning RAWLAB_ANALOG_OK so
+    // the host may immediately read linear_in_buffer / output_buffer on the CPU.
     int32_t (*run_diffusion_metal)(
         void* context,
         const rawlab_analog_metal_view_v1* view,

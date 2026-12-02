@@ -295,5 +295,24 @@ class CanonicalEditRecipeTest {
         val edits = recipeRoot.getJSONObject("edits")
         assertEquals("Black Pro-Mist", edits.getJSONObject("optical_diffusion").getString("family"))
         assertEquals("Portra 160", edits.getJSONObject("film_emulsion").getString("stock"))
+
+        // Explicit JSON null for opticalDiffusion / filmEmulsion must decode cleanly to null without throwing.
+        val basePayload = JSONObject(com.rawlab.android.settings.StructuredSettingsCodec.encode(EditSettings(), "photo_edit").removePrefix("v3:"))
+        basePayload.getJSONObject("settings").put("opticalDiffusion", JSONObject.NULL)
+        basePayload.getJSONObject("settings").put("filmEmulsion", JSONObject.NULL)
+        val decodedNull = com.rawlab.android.settings.StructuredSettingsCodec.decode("v3:" + basePayload.toString(), "photo_edit")
+        assertEquals(null, decodedNull.opticalDiffusionJson)
+        assertEquals(null, decodedNull.filmEmulsionJson)
+
+        // Non-object non-null analog field must be rejected with IllegalArgumentException.
+        val badPayload = JSONObject(basePayload.toString())
+        badPayload.getJSONObject("settings").put("opticalDiffusion", "not-an-object")
+        var rejected = false
+        try {
+            com.rawlab.android.settings.StructuredSettingsCodec.decode("v3:" + badPayload.toString(), "photo_edit")
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
     }
 }

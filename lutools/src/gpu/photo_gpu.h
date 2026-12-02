@@ -18,7 +18,8 @@ enum class GpuFailureKind : int32_t {
     Unsupported = 1,
     OutOfMemory = 2,
     ProcessingError = 3,
-    LicenseRequired = 4
+    LicenseRequired = 4,
+    Cancelled = 5
 };
 
 enum class GpuBackendFault : int32_t {
@@ -56,6 +57,7 @@ struct PhotoGpuCapabilities {
     bool supportsDcp = false;
     bool supportsFilmOptics = false;
     bool dimensionsSupported = false;
+    size_t analogMaxBufferBytes = 0;
 };
 
 PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height) noexcept;

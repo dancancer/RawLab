@@ -77,6 +77,7 @@ void Pipeline::copyConfigurationFrom(const Pipeline& source) {
     sharpenV2_ = source.sharpenV2_;
     defringe_ = source.defringe_;
     filmOptics_ = source.filmOptics_;
+    analog_ = source.analog_;
     toneCurve_ = source.toneCurve_;
     channelCurves_ = source.channelCurves_;
     curveApplyToLuminosity_ = source.curveApplyToLuminosity_;
@@ -1789,7 +1790,11 @@ RenderStatus Pipeline::processPreviewRoi(
     local.filmOptics = filmOptics_;
     local.analog = (hasCommittedEditState_ || !analog_.isDefault() || local.analog.isDefault())
         ? analog_ : local.analog;
-    local.exifFocal35mm = rawFocal35mm_;
+    local.exifFocal35mm = (local.inputType == RenderInputType::Raw)
+        ? rawFocal35mm_
+        : ((hasDisplayLensMetadata_ && displayLensMetadata_.focalLength > 0.0f)
+            ? displayLensMetadata_.focalLength * (displayLensMetadata_.cropFactor > 0.1f ? displayLensMetadata_.cropFactor : 1.0f)
+            : 0.0f);
     local.atmosphere = atmosphere_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometry_.active();
@@ -2019,11 +2024,9 @@ RenderStatus Pipeline::processImpl(
     admissionFacts.gpuBackendCompiled = kGpuBackendCompiled;
 #if defined(SONY2FUJI_ENABLE_METAL)
     admissionFacts.analogGpuSupported = analogSupportsMetalGpu();
-#elif defined(SONY2FUJI_ENABLE_GLES)
-    admissionFacts.analogGpuSupported = analogSupportsGlesGpu();
-#elif defined(SONY2FUJI_ENABLE_D3D11)
-    admissionFacts.analogGpuSupported = analogSupportsD3d11Gpu();
 #else
+    // Wave 1 only wires native GPU Analog hooks on Metal; GLES/D3D11 stay false until Wave 2
+    // wires their shader hooks so GPU admission never silently drops Analog or bypasses licensing.
     admissionFacts.analogGpuSupported = false;
 #endif
     admissionFacts.displayInput = displayInput;
@@ -2425,7 +2428,11 @@ RenderStatus Pipeline::processImpl(
     local.effects = photoEffects_;
     local.filmOptics = effectiveFilmOptics;
     local.analog = effectiveAnalog;
-    local.exifFocal35mm = rawFocal35mm_;
+    local.exifFocal35mm = (local.inputType == RenderInputType::Raw)
+        ? rawFocal35mm_
+        : ((hasDisplayLensMetadata_ && displayLensMetadata_.focalLength > 0.0f)
+            ? displayLensMetadata_.focalLength * (displayLensMetadata_.cropFactor > 0.1f ? displayLensMetadata_.cropFactor : 1.0f)
+            : 0.0f);
     local.atmosphere = atmosphere_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview);
@@ -2518,6 +2525,7 @@ RenderStatus Pipeline::processImpl(
         gpuErrorDetail_ = outcome.message;
         if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
         if (outcome.failure == GpuFailureKind::LicenseRequired) return RenderStatus::LicenseRequired;
+        if (outcome.failure == GpuFailureKind::Cancelled) return RenderStatus::Cancelled;
         if (gpuConfig_.mode == GpuMode::Force) {
             if (outcome.failure == GpuFailureKind::Unsupported) {
                 unsupportedReason_ = UnsupportedReason::ForceGpu;
@@ -2634,6 +2642,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     WaveletDenoiseOptions wavelet = waveletDenoise_;
     PhotoEffectsOptions effects = photoEffects_;
     FilmOpticsOptions filmOptics = filmOptics_;
+    AnalogOptions analog = analog_;
     AtmosphereOptions atmosphere = atmosphere_;
     GeometryOptions geometry = geometry_;
     bool masterCurveGpuSupported = toneCurve_.gpuSupported();
@@ -2691,7 +2700,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
                 !parsed.atmosphere.valid() || !parsed.colorGrading.valid() || !parsed.parametricCurve.valid() ||
                 !parsed.calibration.valid() || !parsed.pointColor.valid() || !parsed.selectiveColor.valid() ||
                 !parsed.bw.valid() || !parsed.sharpenV2.valid() || !parsed.defringe.valid() ||
-                !parsed.filmOptics.valid() ||
+                !parsed.filmOptics.valid() || !parsed.analog.valid() ||
                 parsed.outputSharpening < OutputSharpening::Off || parsed.outputSharpening > OutputSharpening::High ||
                 !validToneCurve(parsed.toneCurve, freeCurveEndpoints) ||
                 !std::all_of(parsed.channelCurves.begin(), parsed.channelCurves.end(),
@@ -2715,6 +2724,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             wavelet = parsedWavelet;
             effects = parsed.effects;
             filmOptics = parsed.filmOptics;
+            analog = parsed.analog;
             atmosphere = parsed.atmosphere;
             geometry = parsedGeometry;
             masterCurveGpuSupported = masterCurve.gpuSupported();
@@ -2766,7 +2776,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     const uint32_t gpuCheckH = checkH > 0 ? checkH : 1u;
 
     const float clampedStrength = clampFloat(lookStrength, 0.0f, 2.0f);
-    const bool useLook = !lookPath.empty() && clampedStrength > 0.0f;
+    const bool useLook = !analog.filmEnabled && !lookPath.empty() && clampedStrength > 0.0f;
     bool useDcp = false;
     if (useLook) {
         if (LUTParser::detectFormat(lookPath) == "rlook") {
@@ -2795,10 +2805,22 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (filmOptics.active() && !caps.supportsFilmOptics) {
         return RenderStatus::Ok;
     }
+    if (analog.active()) {
+        if (!analogSupportsMetalGpu()) {
+            return RenderStatus::Ok;
+        }
+        const uint64_t analogBytes = static_cast<uint64_t>(gpuCheckW) * static_cast<uint64_t>(gpuCheckH) * sizeof(RGB);
+        if (caps.analogMaxBufferBytes == 0 || analogBytes > static_cast<uint64_t>(caps.analogMaxBufferBytes)) {
+            return RenderStatus::Ok;
+        }
+    }
     if (useDcp && !caps.supportsDcp) {
         return RenderStatus::Ok;
     }
 #elif defined(SONY2FUJI_ENABLE_GLES)
+    if (analog.active()) {
+        return RenderStatus::Ok;
+    }
     if (gpuCheckW > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
         gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
         static_cast<uint64_t>(gpuCheckW) * gpuCheckH > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
@@ -2808,6 +2830,9 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
 #elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (analog.active()) {
+        return RenderStatus::Ok;
+    }
     if (gpuCheckW > 65535u || gpuCheckH > 65535u || D3D11PhotoRenderer::disabledByEnvironment()) {
         return RenderStatus::Ok;
     }

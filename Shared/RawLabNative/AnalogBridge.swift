@@ -4,7 +4,8 @@ import RawLabKit
 import Security
 
 public enum AnalogBridge {
-    private static let lock = NSLock()
+    private static let catalogLock = NSLock()
+    private static let licenseLock = NSLock()
     private static var cachedCatalog: AnalogCatalog?
     private static var restoredOnce = false
 
@@ -27,12 +28,12 @@ public enum AnalogBridge {
     }
 
     public static func catalog() -> AnalogCatalog? {
-        lock.lock()
+        catalogLock.lock()
         if let existing = cachedCatalog {
-            lock.unlock()
+            catalogLock.unlock()
             return existing
         }
-        lock.unlock()
+        catalogLock.unlock()
 
         var raw: UnsafeMutablePointer<CChar>? = nil
         guard sony2fuji_analog_copy_catalog_json(&raw) == 0, let raw else {
@@ -43,15 +44,53 @@ public enum AnalogBridge {
         guard let decoded = try? JSONDecoder().decode(AnalogCatalog.self, from: data) else {
             return nil
         }
-        lock.lock()
+        catalogLock.lock()
         cachedCatalog = decoded
-        lock.unlock()
+        catalogLock.unlock()
         return decoded
     }
 
     public static func licenseStatus() -> AnalogLicenseStatus {
         guard isAvailable else { return .unavailable }
-        restorePersistedLicenseIfNeeded()
+        licenseLock.lock()
+        defer { licenseLock.unlock() }
+        restorePersistedLicenseLocked()
+        return queryNativeLicenseStatusLocked()
+    }
+
+    @discardableResult
+    public static func activateLicense(_ token: String, persist: Bool = true) -> (ok: Bool, status: AnalogLicenseStatus) {
+        guard isAvailable else { return (false, .unavailable) }
+        licenseLock.lock()
+        defer { licenseLock.unlock() }
+        restoredOnce = true
+        return activateLicenseLocked(token, persist: persist)
+    }
+
+    public static func clearLicense() {
+        licenseLock.lock()
+        defer { licenseLock.unlock() }
+        restoredOnce = true
+        clearPersistedToken()
+        if isAvailable {
+            _ = sony2fuji_analog_clear_license()
+        }
+    }
+
+    public static func restorePersistedLicenseIfNeeded() {
+        licenseLock.lock()
+        defer { licenseLock.unlock() }
+        restorePersistedLicenseLocked()
+    }
+
+    private static func restorePersistedLicenseLocked() {
+        guard !restoredOnce else { return }
+        restoredOnce = true
+        guard isAvailable, let token = loadPersistedToken(), !token.isEmpty else { return }
+        _ = activateLicenseLocked(token, persist: false)
+    }
+
+    private static func queryNativeLicenseStatusLocked() -> AnalogLicenseStatus {
         var raw: UnsafeMutablePointer<CChar>? = nil
         guard sony2fuji_analog_copy_license_status_json(&raw) == 0, let raw else {
             return .unlicensed
@@ -61,9 +100,7 @@ public enum AnalogBridge {
         return (try? JSONDecoder().decode(AnalogLicenseStatus.self, from: data)) ?? .unlicensed
     }
 
-    @discardableResult
-    public static func activateLicense(_ token: String, persist: Bool = true) -> (ok: Bool, status: AnalogLicenseStatus) {
-        guard isAvailable else { return (false, .unavailable) }
+    private static func activateLicenseLocked(_ token: String, persist: Bool) -> (ok: Bool, status: AnalogLicenseStatus) {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         var raw: UnsafeMutablePointer<CChar>? = nil
         let rc = trimmed.withCString { cStr in
@@ -74,33 +111,13 @@ public enum AnalogBridge {
         if let raw, let decoded = try? JSONDecoder().decode(AnalogLicenseStatus.self, from: Data(String(cString: raw).utf8)) {
             status = decoded
         } else {
-            status = licenseStatus()
+            status = queryNativeLicenseStatusLocked()
         }
         let ok = (rc == 0 && status.licensed)
         if ok && persist {
             savePersistedToken(trimmed)
         }
         return (ok, status)
-    }
-
-    public static func clearLicense() {
-        clearPersistedToken()
-        if isAvailable {
-            _ = sony2fuji_analog_clear_license()
-        }
-    }
-
-    public static func restorePersistedLicenseIfNeeded() {
-        lock.lock()
-        if restoredOnce {
-            lock.unlock()
-            return
-        }
-        restoredOnce = true
-        lock.unlock()
-
-        guard isAvailable, let token = loadPersistedToken(), !token.isEmpty else { return }
-        _ = activateLicense(token, persist: false)
     }
 
     public static func trimMemory() {
@@ -150,9 +167,15 @@ public enum AnalogBridge {
         let status = SecItemAdd(attrs as CFDictionary, nil)
         if status == errSecSuccess {
             UserDefaults.standard.removeObject(forKey: fallbackDefaultsKey)
-        } else {
+        } else if allowsDefaultsFallback(for: status) {
             UserDefaults.standard.set(token, forKey: fallbackDefaultsKey)
         }
+    }
+
+    private static func allowsDefaultsFallback(for status: OSStatus) -> Bool {
+        // Only fall back to UserDefaults when the host lacks Keychain entitlements
+        // (e.g. ad-hoc/unsigned CLI or test binaries), not on arbitrary Keychain I/O errors.
+        status == errSecMissingEntitlement || status == errSecNoSuchKeychain
     }
 
     private static func loadPersistedToken() -> String? {

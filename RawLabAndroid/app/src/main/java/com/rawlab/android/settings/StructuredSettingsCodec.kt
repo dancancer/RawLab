@@ -164,9 +164,16 @@ internal object StructuredSettingsCodec {
                 geometry.number("perspectiveVertical", -1.0..1.0)),
             processing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality")),
             hdr = hdr, sdrSnapshot = sdrSnapshot,
-            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
-            opticalDiffusionJson = if (s.has("opticalDiffusion")) s.getJSONObject("opticalDiffusion").toString() else null,
-            filmEmulsionJson = if (s.has("filmEmulsion")) s.getJSONObject("filmEmulsion").toString() else null)
+            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion") && !s.isNull("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
+            opticalDiffusionJson = optionalAnalogObjectJson(s, "opticalDiffusion"),
+            filmEmulsionJson = optionalAnalogObjectJson(s, "filmEmulsion"))
+    }
+
+    private fun optionalAnalogObjectJson(s: JSONObject, key: String): String? {
+        if (!s.has(key) || s.isNull(key)) return null
+        val value = s.get(key)
+        require(value is JSONObject) { "$key must be a JSON object" }
+        return value.toString()
     }
 
     private fun hdrJSON(value: HDRSettings): JSONObject = JSONObject()

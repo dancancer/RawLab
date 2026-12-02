@@ -147,6 +147,9 @@ struct MacAnalogDarkroomControls: View {
                             let hasFree = catalog?.presets(forFamily: fam).contains(where: { $0.tier == .free }) == true
                             Text(hasFree ? "\(fam) · \(L10n.text("含免费"))" : fam).tag(fam)
                         }
+                        if !families.contains(diffusion.family) {
+                            Text(diffusion.family).tag(diffusion.family)
+                        }
                     }
                     .labelsHidden()
                     .controlSize(.small)
@@ -154,7 +157,7 @@ struct MacAnalogDarkroomControls: View {
                 }
 
                 // Filter Grade / Preset
-                if !presets.isEmpty {
+                if !presets.isEmpty || !diffusion.preset.isEmpty {
                     HStack(spacing: 6) {
                         Text(L10n.text("档位"))
                             .font(.system(size: 11))
@@ -171,6 +174,9 @@ struct MacAnalogDarkroomControls: View {
                             ForEach(presets) { item in
                                 Text(item.tier == .free ? "\(item.preset) [\(L10n.text("免费"))]" : "\(item.preset) [Pro]")
                                     .tag(item.preset)
+                            }
+                            if !presets.contains(where: { $0.preset == diffusion.preset }) {
+                                Text(diffusion.preset).tag(diffusion.preset)
                             }
                         }
                         .labelsHidden()
@@ -413,6 +419,17 @@ struct MacAnalogDarkroomControls: View {
                                 }
                             }
                         }
+                        let knownSystems = Set(groupedSystems.map(\.id))
+                        let extraStocks = stocks.filter { !knownSystems.contains($0.system) }
+                        if !extraStocks.isEmpty {
+                            ForEach(extraStocks) { st in
+                                let badge = st.tier == .free ? L10n.text("免费") : "Pro"
+                                Text("\(st.name) (ISO \(Int(st.nativeIso))) [\(badge)]").tag(st.name)
+                            }
+                        }
+                        if !stocks.contains(where: { $0.name == film.stock }) {
+                            Text(film.stock).tag(film.stock)
+                        }
                     }
                     .labelsHidden()
                     .controlSize(.small)
@@ -420,6 +437,9 @@ struct MacAnalogDarkroomControls: View {
                 }
 
                 // Film Format (coupled to Selwyn grain pitch & amplitude + halation radius)
+                let formatChoices = AnalogFilmFormat.uiCases.contains(film.format)
+                    ? AnalogFilmFormat.uiCases
+                    : AnalogFilmFormat.uiCases + [film.format]
                 HStack(spacing: 6) {
                     Text(L10n.text("画幅"))
                         .font(.system(size: 11))
@@ -433,7 +453,7 @@ struct MacAnalogDarkroomControls: View {
                             model.settings.filmEmulsionSettings = next
                         }
                     )) {
-                        ForEach(AnalogFilmFormat.allCases) { fmt in
+                        ForEach(formatChoices) { fmt in
                             Text(fmt.label).tag(fmt)
                         }
                     }
@@ -460,6 +480,9 @@ struct MacAnalogDarkroomControls: View {
                         Text(L10n.text("自动匹配原厂印片")).tag("auto")
                         ForEach(prints, id: \.self) { pr in
                             Text(printDisplayName(pr)).tag(pr)
+                        }
+                        if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
+                            Text(printDisplayName(film.printProfile)).tag(film.printProfile)
                         }
                         Text(L10n.text("直出负片（无印片）")).tag("none")
                     }
@@ -550,7 +573,9 @@ struct MacAnalogDarkroomControls: View {
                         compact: true
                     )
                     if let st = selectedStockItem {
-                        let isoLabel = film.grain.isoOverride.map { "ISO \(Int($0))（手动）" } ?? "ISO \(Int(st.nativeIso))（原生）"
+                        let manualIso = film.grain.isoOverride.flatMap { $0 > 0 ? $0 : nil }
+                        let isoLabel = manualIso.map { L10n.format("ISO %d（手动）", Int($0)) }
+                            ?? L10n.format("ISO %d（原生）", Int(st.nativeIso))
                         let kind = st.monochrome ? L10n.text("单色银盐") : (st.reversal ? L10n.text("E-6 反转") : L10n.text("负片欠曝增强"))
                         Text("\(film.format.label) · \(isoLabel) · \(kind)")
                             .font(.system(size: 10))
@@ -636,8 +661,9 @@ struct MacAnalogDarkroomControls: View {
                         }
 
                         if film.grain.enabled {
+                            let manualIso = film.grain.isoOverride.flatMap { $0 > 0 ? $0 : nil }
                             Toggle(L10n.text("手动迫冲/降冲 ISO"), isOn: Binding(
-                                get: { film.grain.isoOverride != nil },
+                                get: { manualIso != nil },
                                 set: { manual in
                                     var next = film
                                     next.grain.isoOverride = manual ? (selectedStockItem?.nativeIso ?? 400.0) : nil
@@ -646,18 +672,19 @@ struct MacAnalogDarkroomControls: View {
                             ))
                             .controlSize(.mini)
 
-                            if let isoVal = film.grain.isoOverride {
+                            if let isoVal = manualIso {
                                 ParameterRow(
                                     title: L10n.text("模拟 ISO"),
                                     value: Binding(
                                         get: { isoVal },
                                         set: { val in
                                             var next = film
-                                            next.grain.isoOverride = min(6400.0, max(25.0, val))
+                                            next.grain.isoOverride = min(AnalogGrainSettings.manualIsoSliderRange.upperBound,
+                                                                         max(AnalogGrainSettings.manualIsoSliderRange.lowerBound, val))
                                             model.settings.filmEmulsionSettings = next
                                         }
                                     ),
-                                    range: 25...6400,
+                                    range: AnalogGrainSettings.manualIsoSliderRange,
                                     defaultValue: selectedStockItem?.nativeIso ?? 400.0,
                                     unit: "",
                                     identifier: "analog.film.grain.iso",

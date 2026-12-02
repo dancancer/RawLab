@@ -114,10 +114,60 @@ public sealed record AdjustmentSnapshot(
         (BwMixer ?? new()) == (other.BwMixer ?? new()) &&
         (SharpenV2 ?? new()) == (other.SharpenV2 ?? new()) &&
         (FilmOptics ?? new()) == (other.FilmOptics ?? new()) &&
-        OpticalDiffusion?.GetRawText() == other.OpticalDiffusion?.GetRawText() &&
-        FilmEmulsion?.GetRawText() == other.FilmEmulsion?.GetRawText() &&
+        JsonElementsEqual(OpticalDiffusion, other.OpticalDiffusion) &&
+        JsonElementsEqual(FilmEmulsion, other.FilmEmulsion) &&
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
         AIDenoiseStrength == other.AIDenoiseStrength;
+
+    private static bool JsonElementsEqual(JsonElement? left, JsonElement? right)
+    {
+        var lNull = !left.HasValue || left.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        var rNull = !right.HasValue || right.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+        if (lNull || rNull) return lNull == rNull;
+        return JsonElementDeepEquals(left!.Value, right!.Value);
+    }
+
+    private static bool JsonElementDeepEquals(JsonElement a, JsonElement b)
+    {
+        if (a.ValueKind != b.ValueKind) return false;
+        switch (a.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var count = 0;
+                foreach (var prop in a.EnumerateObject())
+                {
+                    count++;
+                    if (!b.TryGetProperty(prop.Name, out var otherVal) || !JsonElementDeepEquals(prop.Value, otherVal))
+                        return false;
+                }
+                var bCount = 0;
+                foreach (var _ in b.EnumerateObject()) bCount++;
+                return count == bCount;
+            case JsonValueKind.Array:
+                if (a.GetArrayLength() != b.GetArrayLength()) return false;
+                using (var ea = a.EnumerateArray())
+                using (var eb = b.EnumerateArray())
+                {
+                    while (ea.MoveNext() && eb.MoveNext())
+                    {
+                        if (!JsonElementDeepEquals(ea.Current, eb.Current)) return false;
+                    }
+                }
+                return true;
+            case JsonValueKind.String:
+                return string.Equals(a.GetString(), b.GetString(), StringComparison.Ordinal);
+            case JsonValueKind.Number:
+                if (a.TryGetDecimal(out var da) && b.TryGetDecimal(out var db)) return da == db;
+                return a.GetDouble().Equals(b.GetDouble());
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+            case JsonValueKind.Null:
+            case JsonValueKind.Undefined:
+                return true;
+            default:
+                return string.Equals(a.GetRawText(), b.GetRawText(), StringComparison.Ordinal);
+        }
+    }
     internal AdjustmentSnapshot Normalized() => SettingsVersion < CurrentSettingsVersion ? Restore().Capture() : this;
     internal AdjustmentSnapshot WithAsShotCalibration((double Temperature, double Tint)? calibration)
     {

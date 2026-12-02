@@ -350,6 +350,14 @@ public sealed class Adjustments
             throw new System.IO.InvalidDataException("Invalid Analog JSON object");
         return doc.RootElement.Clone();
     }
+    private static string? NormalizeOptionalJsonObject(JsonElement? element)
+    {
+        if (!element.HasValue || element.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+        if (element.Value.ValueKind != JsonValueKind.Object)
+            throw new System.IO.InvalidDataException("Invalid Analog JSON object");
+        return JsonSerializer.Serialize(element.Value);
+    }
     public static Adjustments FromSnapshot(AdjustmentSnapshot snapshot)
     {
         if (!Enum.IsDefined(snapshot.X3fMode)) throw new System.IO.InvalidDataException("Invalid X3F rendering mode");
@@ -440,8 +448,8 @@ public sealed class Adjustments
             BwMixer = bwMixer,
             SharpenV2 = sharpenV2,
             FilmOptics = filmOptics,
-            OpticalDiffusionJson = snapshot.OpticalDiffusion?.GetRawText(),
-            FilmEmulsionJson = snapshot.FilmEmulsion?.GetRawText(),
+            OpticalDiffusionJson = NormalizeOptionalJsonObject(snapshot.OpticalDiffusion),
+            FilmEmulsionJson = NormalizeOptionalJsonObject(snapshot.FilmEmulsion),
             Hsl = snapshot.Hsl ?? new HslSettings(),
             MasterRecipeID = snapshot.MasterRecipeID,
             MasterRecipeSettingsVersion = snapshot.MasterRecipeSettingsVersion,

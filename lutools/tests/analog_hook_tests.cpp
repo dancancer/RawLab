@@ -4,12 +4,14 @@
 #include "core/gpu_admission.h"
 #include "core/pipeline.h"
 #include "core/photo_pipeline_stages.h"
+#include "gpu/photo_gpu.h"
 
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -20,10 +22,18 @@ struct MockState {
     std::string lastDiffJson;
     std::string lastFilmJson;
     float lastFocal = -1.0f;
+    int32_t lastDiffW = 0;
+    int32_t lastDiffH = 0;
+    int32_t lastDiffFullW = 0;
+    int32_t lastDiffFullH = 0;
+    int32_t lastFilmFullW = 0;
+    int32_t lastFilmFullH = 0;
     uint32_t lastDiffPurpose = 999u;
     uint32_t lastFilmPurpose = 999u;
     bool requireLicenseOnExport = false;
     bool licensed = false;
+    int32_t forceMetalStatus = RAWLAB_ANALOG_OK;
+    int metalCallCount = 0;
     int trimCount = 0;
 };
 
@@ -65,10 +75,16 @@ void mockTrimMemory(void* ctx) {
 
 int32_t mockDiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
                          const rawlab_analog_diffusion_exec_v1* exec) {
+    assert(image && image->struct_size == sizeof(rawlab_analog_linear_view_v1));
+    assert(exec && exec->struct_size == sizeof(rawlab_analog_diffusion_exec_v1));
     auto* st = static_cast<MockState*>(ctx);
     st->callOrder.push_back("diffusion");
     st->lastDiffJson = exec->params_json ? exec->params_json : "";
     st->lastFocal = exec->exif_focal_35mm;
+    st->lastDiffW = image->width;
+    st->lastDiffH = image->height;
+    st->lastDiffFullW = image->full_width;
+    st->lastDiffFullH = image->full_height;
     st->lastDiffPurpose = exec->purpose;
     if (st->requireLicenseOnExport && !st->licensed && exec->purpose == RAWLAB_ANALOG_PURPOSE_EXPORT) {
         return RAWLAB_ANALOG_LICENSE_REQUIRED;
@@ -84,9 +100,14 @@ int32_t mockDiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
 int32_t mockFilmCpu(void* ctx, const rawlab_analog_linear_view_v1* inView,
                     const rawlab_analog_linear_view_v1* outView,
                     const rawlab_analog_film_exec_v1* exec) {
+    assert(inView && inView->struct_size == sizeof(rawlab_analog_linear_view_v1));
+    assert(outView && outView->struct_size == sizeof(rawlab_analog_linear_view_v1));
+    assert(exec && exec->struct_size == sizeof(rawlab_analog_film_exec_v1));
     auto* st = static_cast<MockState*>(ctx);
     st->callOrder.push_back("film");
     st->lastFilmJson = exec->params_json ? exec->params_json : "";
+    st->lastFilmFullW = inView->full_width;
+    st->lastFilmFullH = inView->full_height;
     st->lastFilmPurpose = exec->purpose;
     if (st->requireLicenseOnExport && !st->licensed && exec->purpose == RAWLAB_ANALOG_PURPOSE_EXPORT) {
         return RAWLAB_ANALOG_LICENSE_REQUIRED;
@@ -99,6 +120,33 @@ int32_t mockFilmCpu(void* ctx, const rawlab_analog_linear_view_v1* inView,
     }
     return RAWLAB_ANALOG_OK;
 }
+
+int32_t mockDiffusionMetal(void* ctx, const rawlab_analog_metal_view_v1* view,
+                           const rawlab_analog_diffusion_exec_v1* exec) {
+    assert(view && view->struct_size == sizeof(rawlab_analog_metal_view_v1));
+    assert(exec && exec->struct_size == sizeof(rawlab_analog_diffusion_exec_v1));
+    auto* st = static_cast<MockState*>(ctx);
+    ++st->metalCallCount;
+    st->lastDiffFullW = view->full_width;
+    st->lastDiffFullH = view->full_height;
+    return st->forceMetalStatus;
+}
+
+int32_t mockFilmMetal(void* ctx, const rawlab_analog_metal_view_v1* view,
+                      const rawlab_analog_film_exec_v1* exec) {
+    assert(view && view->struct_size == sizeof(rawlab_analog_metal_view_v1));
+    assert(exec && exec->struct_size == sizeof(rawlab_analog_film_exec_v1));
+    auto* st = static_cast<MockState*>(ctx);
+    ++st->metalCallCount;
+    st->lastFilmFullW = view->full_width;
+    st->lastFilmFullH = view->full_height;
+    return st->forceMetalStatus;
+}
+
+int32_t dummyGlesDiffusion(void*, const rawlab_analog_gles_view_v1*, const rawlab_analog_diffusion_exec_v1*) { return RAWLAB_ANALOG_OK; }
+int32_t dummyGlesFilm(void*, const rawlab_analog_gles_view_v1*, const rawlab_analog_film_exec_v1*) { return RAWLAB_ANALOG_OK; }
+int32_t dummyD3dDiffusion(void*, const rawlab_analog_d3d11_view_v1*, const rawlab_analog_diffusion_exec_v1*) { return RAWLAB_ANALOG_OK; }
+int32_t dummyD3dFilm(void*, const rawlab_analog_d3d11_view_v1*, const rawlab_analog_film_exec_v1*) { return RAWLAB_ANALOG_OK; }
 
 void testRecipeRoundTrip() {
     const std::string doc = R"json({
@@ -134,14 +182,36 @@ void testRecipeRoundTrip() {
 }
 
 void testHooksOrderLicenseAndHostApi() {
-    // Trigger any compile-time static init before unregistering so the test is deterministic
-    // in both standalone open-source builds and RawLab-Analog-linked builds.
-    (void)sony2fuji_analog_available(nullptr);
+    // Unregister BEFORE any sony2fuji_analog_available() call: static init must NOT overwrite it.
     sony2fuji_unregister_analog_extension();
 
     uint32_t caps = 999u;
     assert(sony2fuji_analog_available(&caps) == 0);
     assert(caps == RAWLAB_ANALOG_CAP_NONE);
+
+    // Registration rejects missing GLES / D3D11 callbacks when those caps are declared.
+    {
+        rawlab_analog_v1 badGles{};
+        badGles.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        badGles.struct_size = sizeof(badGles);
+        badGles.capabilities = RAWLAB_ANALOG_CAP_GLES;
+        assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badGles.run_diffusion_gles = dummyGlesDiffusion;
+        assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badGles.run_film_gles = dummyGlesFilm;
+        assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_OK);
+
+        rawlab_analog_v1 badD3d{};
+        badD3d.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+        badD3d.struct_size = sizeof(badD3d);
+        badD3d.capabilities = RAWLAB_ANALOG_CAP_D3D11;
+        assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badD3d.run_diffusion_d3d11 = dummyD3dDiffusion;
+        assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_INVALID_ARGUMENT);
+        badD3d.run_film_d3d11 = dummyD3dFilm;
+        assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_OK);
+        sony2fuji_unregister_analog_extension();
+    }
 
     sony2fuji::ImageData img(4, 4);
     for (auto& px : img.pixels) px = sony2fuji::RGB(0.2f, 0.2f, 0.2f);
@@ -200,11 +270,19 @@ void testHooksOrderLicenseAndHostApi() {
     sony2fuji_analog_trim_memory();
     assert(mock.trimCount == 1);
 
-    // Preview intent succeeds even when unlicensed (Freemium preview), and runs Diffusion -> Film in order.
+    // Preview scale parity: CPU pass with preview image (4x4) + full canvas analysisWidth (6000x4000)
+    // must forward full_width=6000, full_height=4000 to match Metal diagSrcW/diagSrcH.
+    sony2fuji::CpuStagePass previewScalePass = pass;
+    previewScalePass.analysisWidth = 6000;
+    previewScalePass.analysisHeight = 4000;
+    mock.callOrder.clear();
     sony2fuji::ImageData imgPrev = img;
-    assert(sony2fuji::runCpuStageChain(imgPrev, params, pass) == sony2fuji::RenderStatus::Ok);
+    assert(sony2fuji::runCpuStageChain(imgPrev, params, previewScalePass) == sony2fuji::RenderStatus::Ok);
     assert(mock.callOrder.size() == 2u);
     assert(mock.callOrder[0] == "diffusion" && mock.callOrder[1] == "film");
+    assert(mock.lastDiffW == 4 && mock.lastDiffH == 4);
+    assert(mock.lastDiffFullW == 6000 && mock.lastDiffFullH == 4000);
+    assert(mock.lastFilmFullW == 6000 && mock.lastFilmFullH == 4000);
     assert(mock.lastDiffPurpose == RAWLAB_ANALOG_PURPOSE_PREVIEW);
     assert(mock.lastFilmPurpose == RAWLAB_ANALOG_PURPOSE_PREVIEW);
     assert(std::abs(mock.lastFocal - 85.0f) < 1e-4f);
@@ -261,12 +339,208 @@ void testGpuAdmissionWithAnalog() {
     assert(gpuAdm.fallbackReason == sony2fuji::GpuFallbackReason::None);
 }
 
+void testRecipeValidationAndSerializationErrors() {
+    // Missing required "enabled" must be rejected.
+    sony2fuji::EditRecipe parsed;
+    std::string error;
+    const std::string missingEnabled = R"json({
+      "schema_version": 21,
+      "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+      "input": { "path": "in.dng", "type": "raw" },
+      "edits": {
+        "exposure": { "mode": "scene", "ev": 0.0, "brightness": 1.0 },
+        "white_balance": { "mode": "camera" },
+        "look": { "path": null, "strength": 1.0 },
+        "optical_diffusion": { "family": "Black Pro-Mist", "preset": "Quarter" }
+      },
+      "output": { "path": "out.jpg", "format": "jpeg", "jpeg_quality": 95 }
+    })json";
+    assert(!sony2fuji::parseEditRecipe(missingEnabled, parsed, error));
+
+    // Malformed / empty analogJson in serializeEditRecipe must throw std::invalid_argument, never parse_error.
+    sony2fuji::EditRecipe bad{};
+    bad.schemaVersion = 21u;
+    bad.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+    bad.inputPath = "in.dng";
+    bad.outputPath = "out.jpg";
+    bad.analog.diffusionPresent = true;
+    bad.analog.diffusionEnabled = false;
+    bad.analog.diffusionJson.clear();
+    bool threwInvalid = false;
+    try { (void)sony2fuji::serializeEditRecipe(bad); }
+    catch (const std::invalid_argument&) { threwInvalid = true; }
+    assert(threwInvalid);
+
+    bad.analog.diffusionJson = "{not-valid-json";
+    threwInvalid = false;
+    try { (void)sony2fuji::serializeEditRecipe(bad); }
+    catch (const std::invalid_argument&) { threwInvalid = true; }
+    assert(threwInvalid);
+}
+
+void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
+    MockState mock{};
+    rawlab_analog_v1 cpuProvider{};
+    cpuProvider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    cpuProvider.struct_size = sizeof(cpuProvider);
+    cpuProvider.capabilities = RAWLAB_ANALOG_CAP_CPU;
+    cpuProvider.context = &mock;
+    cpuProvider.run_diffusion_cpu = mockDiffusionCpu;
+    cpuProvider.run_film_cpu = mockFilmCpu;
+    assert(sony2fuji_register_analog_extension(&cpuProvider) == RAWLAB_ANALOG_OK);
+
+    // 1. Raster renderWithOptions commits edit state (including analog_), must NOT leak stale RAW focal length,
+    //    and migrateProcessing() (which clones worker via copyConfigurationFrom) must preserve analog_!
+    sony2fuji::Pipeline src;
+    src.setGpuConfig(sony2fuji::GpuMode::Off);
+    const std::string analogState = R"json({
+      "schema_version": 21,
+      "processing": { "family": "rawlab", "version": 1, "quality": "standard" },
+      "input": { "type": "raster" },
+      "edits": {
+        "exposure": { "mode": "sensor", "ev": 0.0, "brightness": 1.0 },
+        "white_balance": { "mode": "none" },
+        "optical_diffusion": { "enabled": true, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 0.8 }
+      }
+    })json";
+
+    std::vector<uint8_t> rgb(8u * 8u * 3u, 128u);
+    sony2fuji::Pipeline::RenderExecutionOptions execOpts{};
+    execOpts.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+    execOpts.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+    execOpts.inputPixels = rgb.data();
+    execOpts.inputWidth = 8;
+    execOpts.inputHeight = 8;
+    execOpts.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+    execOpts.intent = sony2fuji::RenderIntent::Preview;
+    execOpts.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+    execOpts.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+
+    sony2fuji::OwnedPixelBuffer outBuf{};
+    mock.callOrder.clear();
+    assert(src.renderWithOptions(execOpts, analogState.c_str(), &outBuf) == sony2fuji::RenderStatus::Ok);
+    assert(mock.callOrder.size() == 1u && mock.callOrder[0] == "diffusion");
+    assert(mock.lastFocal == 0.0f);
+
+    // Display lens metadata focal length should flow cleanly into raster diffusion.
+    sony2fuji::LensMetadata meta{};
+    meta.focalLength = 35.0f;
+    meta.cropFactor = 1.5f;
+    src.setDisplayLensMetadata(meta, 1);
+    mock.callOrder.clear();
+    assert(src.renderWithOptions(execOpts, analogState.c_str(), &outBuf) == sony2fuji::RenderStatus::Ok);
+    assert(std::abs(mock.lastFocal - 52.5f) < 1e-3f);
+
+    // Processing migration clones `worker.copyConfigurationFrom(*this)` with hasCommittedEditState_ == true.
+    // If copyConfigurationFrom drops analog_, the worker never runs diffusion!
+    sony2fuji::RenderParams migParams{};
+    migParams.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+    migParams.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+    migParams.inputPixels = rgb.data();
+    migParams.inputWidth = 8;
+    migParams.inputHeight = 8;
+    migParams.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+    migParams.intent = sony2fuji::RenderIntent::Preview;
+    migParams.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+    migParams.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+    sony2fuji::ProcessingMigrationResult migResult{};
+    mock.callOrder.clear();
+    const auto migStatus = src.migrateProcessing(migParams, migResult);
+    assert(migStatus == sony2fuji::RenderStatus::Ok);
+    assert(!mock.callOrder.empty() && mock.callOrder[0] == "diffusion");
+
+    // 2. supportsFastFullResGpu checks analog validity, GPU capability, and Metal buffer budget.
+    sony2fuji::Pipeline gpuPipe;
+    gpuPipe.setGpuConfig(sony2fuji::GpuMode::Auto);
+    sony2fuji::Pipeline::FastFullResGpuQuery q{};
+    q.inputType = sony2fuji::RenderInputType::Raw;
+    q.inputWidth = 640;
+    q.inputHeight = 480;
+    bool supported = true;
+
+    const std::string badAnalogState = R"json({
+      "schema_version": 21,
+      "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+      "input": { "type": "raw" },
+      "edits": {
+        "exposure": { "mode": "scene", "ev": 0.0, "brightness": 1.0 },
+        "white_balance": { "mode": "camera" },
+        "optical_diffusion": { "family": "Black Pro-Mist" }
+      }
+    })json";
+    assert(gpuPipe.supportsFastFullResGpu(q, badAnalogState.c_str(), supported) == sony2fuji::RenderStatus::InvalidArgument);
+
+    const std::string validRawAnalog = R"json({
+      "schema_version": 21,
+      "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+      "input": { "type": "raw" },
+      "edits": {
+        "exposure": { "mode": "scene", "ev": 0.0, "brightness": 1.0 },
+        "white_balance": { "mode": "camera" },
+        "look": { "path": "/nonexistent/cpu-only.cube", "strength": 1.0 },
+        "film_emulsion": { "enabled": true, "stock": "Portra 160", "format": "35mm" }
+      }
+    })json";
+    // CPU-only provider (no CAP_METAL): supportsFastFullResGpu must return false.
+    supported = true;
+    assert(gpuPipe.supportsFastFullResGpu(q, validRawAnalog.c_str(), supported) == sony2fuji::RenderStatus::Ok);
+    assert(!supported);
+
+#if defined(SONY2FUJI_ENABLE_METAL)
+    // Metal-capable provider: within budget returns true (and film_emulsion suppresses look check!),
+    // while exceeding Metal analog buffer budget returns false.
+    rawlab_analog_v1 metalProvider = cpuProvider;
+    metalProvider.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_METAL;
+    metalProvider.run_diffusion_metal = mockDiffusionMetal;
+    metalProvider.run_film_metal = mockFilmMetal;
+    assert(sony2fuji_register_analog_extension(&metalProvider) == RAWLAB_ANALOG_OK);
+
+    const auto caps = sony2fuji::queryMetalPhotoCapabilities(640, 480);
+    if (caps.compiled && caps.ready && caps.dimensionsSupported) {
+        supported = false;
+        assert(gpuPipe.supportsFastFullResGpu(q, validRawAnalog.c_str(), supported) == sony2fuji::RenderStatus::Ok);
+        assert(supported);
+
+        // Oversized dimensions exceeding analogMaxBufferBytes must report false.
+        sony2fuji::Pipeline::FastFullResGpuQuery huge = q;
+        huge.inputWidth = 10000;
+        huge.inputHeight = 10000; // 100MP * 12 bytes = 1.2 GB > 512 MiB cap
+        supported = true;
+        assert(gpuPipe.supportsFastFullResGpu(huge, validRawAnalog.c_str(), supported) == sony2fuji::RenderStatus::Ok);
+        assert(!supported);
+
+        // Metal LicenseRequired & Cancelled outcome propagation.
+        sony2fuji::ImageData smallImg(16, 16);
+        for (auto& px : smallImg.pixels) px = sony2fuji::RGB(0.2f, 0.2f, 0.2f);
+        sony2fuji::RenderParams mp{};
+        mp.intent = sony2fuji::RenderIntent::Final;
+        mp.analog.diffusionPresent = true;
+        mp.analog.diffusionEnabled = true;
+        mp.analog.diffusionJson = R"({"enabled":true,"family":"Black Pro-Mist","preset":"Quarter"})";
+        sony2fuji::ImageData metalOut;
+
+        mock.forceMetalStatus = RAWLAB_ANALOG_LICENSE_REQUIRED;
+        auto licOutcome = sony2fuji::renderPhotoMetalWithOutcome(
+            smallImg, sony2fuji::ColorSpace::sRGB, mp, 16, 16, metalOut);
+        assert(licOutcome.failure == sony2fuji::GpuFailureKind::LicenseRequired);
+
+        mock.forceMetalStatus = RAWLAB_ANALOG_CANCELLED;
+        auto cancelOutcome = sony2fuji::renderPhotoMetalWithOutcome(
+            smallImg, sony2fuji::ColorSpace::sRGB, mp, 16, 16, metalOut);
+        assert(cancelOutcome.failure == sony2fuji::GpuFailureKind::Cancelled);
+    }
+#endif
+    sony2fuji_unregister_analog_extension();
+}
+
 } // namespace
 
 int main() {
-    testRecipeRoundTrip();
     testHooksOrderLicenseAndHostApi();
+    testRecipeRoundTrip();
+    testRecipeValidationAndSerializationErrors();
     testGpuAdmissionWithAnalog();
+    testPipelineCopyConfigSupportsFastGpuAndRasterFocal();
     std::printf("analog_hook_tests: PASS\n");
     return 0;
 }

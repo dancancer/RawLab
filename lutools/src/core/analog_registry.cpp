@@ -11,8 +11,9 @@ extern "C" void rawlab_analog_static_init(void);
 namespace {
 
 struct AnalogRegistry {
-    std::mutex mutex;
+    std::recursive_mutex mutex;
     bool registered = false;
+    bool staticInitResolved = false;
     rawlab_analog_v1 provider{};
 };
 
@@ -21,18 +22,20 @@ AnalogRegistry& registry() {
     return *instance;
 }
 
-void ensureStaticInitialized() {
+void ensureStaticInitializedLocked(AnalogRegistry& r) {
+    if (r.staticInitResolved) return;
+    r.staticInitResolved = true;
 #if defined(RAWLAB_HAS_ANALOG_STATIC)
-    static std::once_flag once;
-    std::call_once(once, []() { rawlab_analog_static_init(); });
+    rawlab_analog_static_init();
 #endif
 }
 
 bool copyActiveProvider(rawlab_analog_v1& out) {
-    ensureStaticInitialized();
-    std::lock_guard<std::mutex> lock(registry().mutex);
-    if (!registry().registered) return false;
-    out = registry().provider;
+    auto& r = registry();
+    std::lock_guard<std::recursive_mutex> lock(r.mutex);
+    ensureStaticInitializedLocked(r);
+    if (!r.registered) return false;
+    out = r.provider;
     return true;
 }
 
@@ -73,16 +76,28 @@ extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* p
         (!provider->run_diffusion_metal || !provider->run_film_metal)) {
         return RAWLAB_ANALOG_INVALID_ARGUMENT;
     }
-    std::lock_guard<std::mutex> lock(registry().mutex);
-    registry().provider = *provider;
-    registry().registered = true;
+    if ((provider->capabilities & RAWLAB_ANALOG_CAP_GLES) != 0u &&
+        (!provider->run_diffusion_gles || !provider->run_film_gles)) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    if ((provider->capabilities & RAWLAB_ANALOG_CAP_D3D11) != 0u &&
+        (!provider->run_diffusion_d3d11 || !provider->run_film_d3d11)) {
+        return RAWLAB_ANALOG_INVALID_ARGUMENT;
+    }
+    auto& r = registry();
+    std::lock_guard<std::recursive_mutex> lock(r.mutex);
+    r.staticInitResolved = true;
+    r.provider = *provider;
+    r.registered = true;
     return RAWLAB_ANALOG_OK;
 }
 
 extern "C" void sony2fuji_unregister_analog_extension(void) {
-    std::lock_guard<std::mutex> lock(registry().mutex);
-    registry().provider = {};
-    registry().registered = false;
+    auto& r = registry();
+    std::lock_guard<std::recursive_mutex> lock(r.mutex);
+    r.staticInitResolved = true;
+    r.provider = {};
+    r.registered = false;
 }
 
 extern "C" int32_t sony2fuji_analog_available(uint32_t* out_capabilities) {
@@ -195,6 +210,7 @@ RenderStatus runAnalogDiffusionCpu(
     if (!copyActiveProvider(p) || !p.run_diffusion_cpu) return RenderStatus::Unsupported;
 
     rawlab_analog_linear_view_v1 view{};
+    view.struct_size = sizeof(view);
     view.rgb = &image.pixels[0].r;
     view.width = image.width;
     view.height = image.height;
@@ -236,6 +252,7 @@ RenderStatus runAnalogFilmCpu(
 
     ImageData output(image.width, image.height);
     rawlab_analog_linear_view_v1 inView{};
+    inView.struct_size = sizeof(inView);
     inView.rgb = &image.pixels[0].r;
     inView.width = image.width;
     inView.height = image.height;

@@ -1062,17 +1062,110 @@ CanonicalEditState parseSdrState(
         }
         if (allowAnalog && edits.contains("optical_diffusion")) {
             const auto& diff = edits.at("optical_diffusion");
-            if (!diff.is_object()) throw std::invalid_argument("edits.optical_diffusion must be an object");
+            fields(diff, "edits.optical_diffusion", {
+                "enabled", "family", "preset", "intensity", "focal_mm",
+                "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery"
+            });
+            const auto& enabledNode = required(diff, "enabled", "edits.optical_diffusion");
+            if (!enabledNode.is_boolean()) {
+                throw std::invalid_argument("edits.optical_diffusion.enabled must be a boolean");
+            }
+            if (diff.contains("family")) (void)text(diff.at("family"), "edits.optical_diffusion.family");
+            if (diff.contains("preset")) (void)text(diff.at("preset"), "edits.optical_diffusion.preset");
+            (void)number(diff, "intensity", 1.0f, 0.0, 3.0, "edits.optical_diffusion");
+            if (diff.contains("focal_mm") && !diff.at("focal_mm").is_null()) {
+                (void)number(diff, "focal_mm", 50.0f, 12.0, 300.0, "edits.optical_diffusion");
+            }
+            if (diff.contains("edge_mode")) {
+                const auto mode = text(diff.at("edge_mode"), "edits.optical_diffusion.edge_mode");
+                if (mode != "mirrored" && mode != "repeated" && mode != "vignette") {
+                    throw std::invalid_argument("edits.optical_diffusion.edge_mode is invalid");
+                }
+            }
+            (void)number(diff, "edge_gain", 1.0f, 0.0, 3.0, "edits.optical_diffusion");
+            (void)number(diff, "highlight_boost_ev", 0.0f, 0.0, 4.0, "edits.optical_diffusion");
+            if (diff.contains("highlight_recovery")) {
+                const auto& hr = diff.at("highlight_recovery");
+                fields(hr, "edits.optical_diffusion.highlight_recovery", {
+                    "enabled", "radius", "saturation", "clip_start"
+                });
+                (void)boolean(hr, "enabled", "edits.optical_diffusion.highlight_recovery");
+                (void)number(hr, "radius", 8.0f, 1.0, 32.0, "edits.optical_diffusion.highlight_recovery");
+                (void)number(hr, "saturation", 2.0f, 0.0, 3.0, "edits.optical_diffusion.highlight_recovery");
+                (void)number(hr, "clip_start", 0.95f, 0.5, 8.0, "edits.optical_diffusion.highlight_recovery");
+            }
             parsed.analog.diffusionPresent = true;
-            parsed.analog.diffusionEnabled = boolean(diff, "enabled", "edits.optical_diffusion") != 0;
+            parsed.analog.diffusionEnabled = enabledNode.get<bool>();
             parsed.analog.diffusionJson = diff.dump();
             if (!parsed.analog.valid()) throw std::invalid_argument("edits.optical_diffusion is invalid");
         }
         if (allowAnalog && edits.contains("film_emulsion")) {
             const auto& film = edits.at("film_emulsion");
-            if (!film.is_object()) throw std::invalid_argument("edits.film_emulsion must be an object");
+            fields(film, "edits.film_emulsion", {
+                "enabled", "stock", "print_profile", "format", "strength",
+                "exposure_ev", "halation", "grain", "lab", "acutance"
+            });
+            const auto& enabledNode = required(film, "enabled", "edits.film_emulsion");
+            if (!enabledNode.is_boolean()) {
+                throw std::invalid_argument("edits.film_emulsion.enabled must be a boolean");
+            }
+            if (film.contains("stock")) (void)text(film.at("stock"), "edits.film_emulsion.stock");
+            if (film.contains("print_profile")) (void)text(film.at("print_profile"), "edits.film_emulsion.print_profile");
+            if (film.contains("format")) {
+                const auto fmt = text(film.at("format"), "edits.film_emulsion.format");
+                if (fmt != "8mm" && fmt != "16mm" && fmt != "35mm" && fmt != "135" &&
+                    fmt != "120" && fmt != "645" && fmt != "65mm" && fmt != "6x7" && fmt != "4x5") {
+                    throw std::invalid_argument("edits.film_emulsion.format is invalid");
+                }
+            }
+            (void)number(film, "strength", 1.0f, 0.0, 1.0, "edits.film_emulsion");
+            (void)number(film, "exposure_ev", 0.0f, -4.0, 4.0, "edits.film_emulsion");
+            if (film.contains("halation")) {
+                const auto& hal = film.at("halation");
+                fields(hal, "edits.film_emulsion.halation", {
+                    "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio"
+                });
+                (void)boolean(hal, "enabled", "edits.film_emulsion.halation");
+                (void)number(hal, "amount", 0.65f, 0.0, 2.5, "edits.film_emulsion.halation");
+                (void)number(hal, "threshold_ev", 1.6f, -1.0, 5.0, "edits.film_emulsion.halation");
+                (void)number(hal, "radius_scale", 1.0f, 0.25, 4.0, "edits.film_emulsion.halation");
+                (void)number(hal, "amber_ratio", 0.26f, 0.0, 1.0, "edits.film_emulsion.halation");
+            }
+            if (film.contains("grain")) {
+                const auto& grain = film.at("grain");
+                fields(grain, "edits.film_emulsion.grain", {
+                    "enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed"
+                });
+                (void)boolean(grain, "enabled", "edits.film_emulsion.grain");
+                (void)number(grain, "amount", 1.0f, 0.0, 2.5, "edits.film_emulsion.grain");
+                if (grain.contains("iso") && !grain.at("iso").is_null()) {
+                    (void)number(grain, "iso", 0.0f, 0.0, 6400.0, "edits.film_emulsion.grain");
+                }
+                if (grain.contains("chroma_coupling") && !grain.at("chroma_coupling").is_null()) {
+                    (void)number(grain, "chroma_coupling", 0.0f, 0.0, 1.0, "edits.film_emulsion.grain");
+                }
+                (void)number(grain, "exposure_coupling", 1.0f, 0.0, 2.0, "edits.film_emulsion.grain");
+                if (grain.contains("seed") && !grain.at("seed").is_null()) {
+                    (void)integer(grain.at("seed"), 0u, std::numeric_limits<uint32_t>::max(), "edits.film_emulsion.grain.seed");
+                }
+            }
+            if (film.contains("lab")) {
+                const auto& lab = film.at("lab");
+                fields(lab, "edits.film_emulsion.lab", {"vibrance", "density", "separation"});
+                (void)number(lab, "vibrance", 0.0f, -1.0, 1.0, "edits.film_emulsion.lab");
+                (void)number(lab, "density", 0.0f, -1.0, 1.0, "edits.film_emulsion.lab");
+                (void)number(lab, "separation", 0.0f, -1.0, 1.0, "edits.film_emulsion.lab");
+            }
+            if (film.contains("acutance")) {
+                const auto& acu = film.at("acutance");
+                fields(acu, "edits.film_emulsion.acutance", {"enabled", "amount", "radius", "ringing"});
+                (void)boolean(acu, "enabled", "edits.film_emulsion.acutance");
+                (void)number(acu, "amount", 0.35f, 0.0, 1.5, "edits.film_emulsion.acutance");
+                (void)number(acu, "radius", 1.2f, 0.4, 6.0, "edits.film_emulsion.acutance");
+                (void)number(acu, "ringing", 0.25f, 0.0, 1.0, "edits.film_emulsion.acutance");
+            }
             parsed.analog.filmPresent = true;
-            parsed.analog.filmEnabled = boolean(film, "enabled", "edits.film_emulsion") != 0;
+            parsed.analog.filmEnabled = enabledNode.get<bool>();
             parsed.analog.filmJson = film.dump();
             if (!parsed.analog.valid()) throw std::invalid_argument("edits.film_emulsion is invalid");
         }

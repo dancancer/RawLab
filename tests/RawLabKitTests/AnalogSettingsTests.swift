@@ -72,16 +72,42 @@ final class AnalogSettingsTests: XCTestCase {
         let grainObj = try XCTUnwrap(filmObj["grain"] as? [String: Any])
         XCTAssertEqual(grainObj["iso"] as? Double, 800.0)
 
-        // EditorAdjustmentRules recognizes Analog modifications for Reset All and clears them.
+        // EditorAdjustmentRules recognizes Analog modifications for Reset All and .group(.looks).
         let snap = PhotoEditState(settings: settings, filmID: nil)
         let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
         XCTAssertTrue(EditorAdjustmentRules.isModified(.all, snapshot: snap, context: ctx))
+        XCTAssertTrue(EditorAdjustmentRules.isModified(.group(.looks), snapshot: snap, context: ctx))
+        if case let .candidate(looksReset, _) = EditorAdjustmentRules.prepareReset(.group(.looks), snapshot: snap, context: ctx) {
+            XCTAssertTrue(looksReset.settings.isAnalogDefault)
+            XCTAssertNil(looksReset.settings.opticalDiffusion)
+            XCTAssertNil(looksReset.settings.filmEmulsion)
+        } else {
+            XCTFail("Expected Reset Looks group to clear Analog settings")
+        }
         if case let .candidate(resetSnap, _) = EditorAdjustmentRules.prepareReset(.all, snapshot: snap, context: ctx) {
             XCTAssertTrue(resetSnap.settings.isAnalogDefault)
             XCTAssertNil(resetSnap.settings.opticalDiffusion)
             XCTAssertNil(resetSnap.settings.filmEmulsion)
         } else {
             XCTFail("Expected Reset All to clear Analog settings")
+        }
+    }
+
+    func testAllV21FormatsAndZeroIsoDecodeCleanly() throws {
+        let allFormats = ["8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5"]
+        for rawFmt in allFormats {
+            let json = """
+            {
+              "enabled": true,
+              "stock": "Portra 160",
+              "format": "\(rawFmt)",
+              "grain": { "enabled": true, "amount": 1.0, "iso": 0.0, "exposure_coupling": 1.0 }
+            }
+            """
+            let decoded = try JSONDecoder().decode(FilmEmulsionSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(decoded.format.rawValue, rawFmt)
+            XCTAssertEqual(decoded.grain.isoOverride, 0.0)
+            XCTAssertTrue(decoded.isValid)
         }
     }
 

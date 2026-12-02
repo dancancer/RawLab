@@ -114,15 +114,21 @@ struct IOSAnalogDarkroomPanel: View {
                         ForEach(families, id: \.self) { fam in
                             Text(fam).tag(fam)
                         }
+                        if !families.contains(diffusion.family) {
+                            Text(diffusion.family).tag(diffusion.family)
+                        }
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("analog.diffusion.family")
 
-                    if !presets.isEmpty {
+                    if !presets.isEmpty || !diffusion.preset.isEmpty {
                         Picker(L10n.text("档位"), selection: $diffusion.preset) {
                             ForEach(presets) { item in
                                 Text(item.tier == .free ? "\(item.preset) (\(L10n.text("免费")))" : "\(item.preset) (Pro)")
                                     .tag(item.preset)
+                            }
+                            if !presets.contains(where: { $0.preset == diffusion.preset }) {
+                                Text(diffusion.preset).tag(diffusion.preset)
                             }
                         }
                         .pickerStyle(.menu)
@@ -237,13 +243,27 @@ struct IOSAnalogDarkroomPanel: View {
                                 }
                             }
                         }
+                        let knownSystems = Set(groupedSystems.map(\.id))
+                        let extraStocks = stocks.filter { !knownSystems.contains($0.system) }
+                        if !extraStocks.isEmpty {
+                            ForEach(extraStocks) { st in
+                                let badge = st.tier == .free ? L10n.text("免费") : "Pro"
+                                Text("\(st.name) (ISO \(Int(st.nativeIso))) [\(badge)]").tag(st.name)
+                            }
+                        }
+                        if !stocks.contains(where: { $0.name == film.stock }) {
+                            Text(film.stock).tag(film.stock)
+                        }
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("analog.film.stock")
                 }
 
+                let formatChoices = AnalogFilmFormat.uiCases.contains(film.format)
+                    ? AnalogFilmFormat.uiCases
+                    : AnalogFilmFormat.uiCases + [film.format]
                 Picker(L10n.text("画幅"), selection: $film.format) {
-                    ForEach(AnalogFilmFormat.allCases) { fmt in
+                    ForEach(formatChoices) { fmt in
                         Text(fmt.label).tag(fmt)
                     }
                 }
@@ -256,6 +276,9 @@ struct IOSAnalogDarkroomPanel: View {
                     Picker(L10n.text("印片纸"), selection: $film.printProfile) {
                         Text(L10n.text("自动匹配")).tag("auto")
                         ForEach(prints, id: \.self) { pr in Text(pr).tag(pr) }
+                        if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
+                            Text(film.printProfile).tag(film.printProfile)
+                        }
                         Text(L10n.text("无印片")).tag("none")
                     }
                     .pickerStyle(.menu)

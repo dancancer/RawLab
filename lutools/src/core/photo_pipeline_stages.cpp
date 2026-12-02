@@ -526,11 +526,13 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW
         : RAWLAB_ANALOG_PURPOSE_EXPORT;
     // Scheme A physical order: RAW Exposure/WB + BasicToneV3 -> Hook 1 Optical Diffusion -> Defringe -> Hook 2 Film Emulsion.
+    const int analogFullW = tile ? pass.roiMap.fullWidth : (pass.analysisWidth > 0 ? pass.analysisWidth : image.width);
+    const int analogFullH = tile ? pass.roiMap.fullHeight : (pass.analysisHeight > 0 ? pass.analysisHeight : image.height);
     if (params.analog.diffusionEnabled) {
         const RenderStatus diffStatus = runAnalogDiffusionCpu(
             image, params.analog,
-            tile ? pass.roiMap.fullWidth : image.width,
-            tile ? pass.roiMap.fullHeight : image.height,
+            analogFullW,
+            analogFullH,
             guide ? SubRectMap{} : pass.roiMap,
             params.exifFocal35mm, pass.displayInput, analogPurpose);
         if (diffStatus != RenderStatus::Ok) return diffStatus;
@@ -544,8 +546,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     if (params.analog.filmEnabled) {
         status = runAnalogFilmCpu(
             image, params.analog,
-            tile ? pass.roiMap.fullWidth : image.width,
-            tile ? pass.roiMap.fullHeight : image.height,
+            analogFullW,
+            analogFullH,
             guide ? SubRectMap{} : pass.roiMap,
             pass.displayInput, analogPurpose, /*seed=*/0u);
     } else {
