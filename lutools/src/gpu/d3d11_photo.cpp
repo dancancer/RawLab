@@ -206,7 +206,7 @@ struct D3D11PhotoRenderer::Impl {
         }
     }
     void setLut(const std::shared_ptr<LUT3D>& lut) {
-        if (!lut || cachedLut == lut) return;
+        if (!lut || (cachedLut == lut && film.bytes > 0)) return;
         const auto n = lut->getSize();
         std::vector<RGB> values;
         values.reserve(static_cast<size_t>(n)*n*n);
@@ -231,7 +231,7 @@ struct D3D11PhotoRenderer::Impl {
             }
             return;
         }
-        if (cachedDcp != dcp) {
+        if (cachedDcp != dcp || dcpData.bytes == 0) {
             std::vector<float> data;
             DcpGpuUniforms uniforms{};
             if (!packDcpLookGpuData(*dcp, uniforms, data)) {
@@ -798,6 +798,8 @@ struct D3D11PhotoRenderer::Impl {
         basicField = {};
         cachedBasicField.reset();
         dcpData = {};
+        cachedDcp.reset();
+        currentDcpUniforms = {};
         dcpInvalid = {};
         spAux1 = {};
         spAux2 = {};

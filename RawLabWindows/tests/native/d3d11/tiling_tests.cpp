@@ -2,11 +2,17 @@
 #include "core/photo_atmosphere.h"
 #include "core/photo_film_optics.h"
 #include "core/photo_rendering.h"
+#include "sony2fuji/dcp_look.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <vector>
 
 using namespace sony2fuji;
 namespace {
@@ -185,6 +191,98 @@ void residentFilmOpticsAndAtmosphere() {
     require(renderer.sourceUploadCount() == 2,
         "T1-B: render after cache release must re-upload source cleanly");
 }
+void dcpAfterWorkspaceRelease() {
+    // Build a minimal valid RLOOKDCP v2 look (identity matrices, non-zero tone curve) so
+    // an unbound/zeroed dcpData SRV after releaseWorkspace() immediately collapses output to black.
+    std::vector<unsigned char> blob;
+    blob.reserve(56 + 19 * 8 + 4097 * 8);
+    const char magic[8] = {'R','L','O','O','K','D','C','P'};
+    blob.insert(blob.end(), magic, magic + 8);
+    auto appendU32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) blob.push_back(static_cast<unsigned char>((v >> (i * 8)) & 0xFFu));
+    };
+    auto appendF64 = [&](double v) {
+        uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        for (int i = 0; i < 8; ++i) blob.push_back(static_cast<unsigned char>((bits >> (i * 8)) & 0xFFu));
+    };
+    appendU32(2u);    // version = 2
+    appendU32(0u);    // flags = 0
+    for (int i = 0; i < 4; ++i) appendU32(0u); // optional look table (empty)
+    appendU32(4097u); // toneCount
+    appendU32(0u);    // metadataSize
+    for (int i = 0; i < 4; ++i) appendU32(0u); // optional calibration table (empty)
+    const double identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    for (double v : identity) appendF64(v); // input matrix
+    for (double v : identity) appendF64(v); // output matrix
+    appendF64(1.0);                         // exposure
+    for (int i = 0; i < 4097; ++i) {
+        appendF64(std::pow(static_cast<double>(i) / 4096.0, 0.75));
+    }
+
+    const auto tmpPath = std::filesystem::temp_directory_path() / "rawlab_d3d11_release_ws_test.rlook";
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove(p, ec); }
+    } cleanup{tmpPath};
+    {
+        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+        require(out.good(), "B2-followup: failed to create temporary .rlook fixture");
+        out.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
+        require(out.good(), "B2-followup: failed to write temporary .rlook fixture");
+    }
+
+    const auto dcp = DcpLook::loadCached(tmpPath.u8string());
+    require(dcp != nullptr, "B2-followup: DcpLook::loadCached failed on synthetic v2 .rlook");
+
+    ImageData input(64, 48);
+    for (int y = 0; y < 48; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            input.at(x, y) = {
+                0.08f + 0.50f * float(x) / 63.0f,
+                0.10f + 0.45f * float(y) / 47.0f,
+                0.12f + 0.35f * float((x + y) % 31) / 30.0f
+            };
+        }
+    }
+
+    RenderParams params{};
+    params.intent = RenderIntent::Preview;
+    params.dcp = dcp;
+    params.lutStrength = 1.0f;
+
+    D3D11PhotoRenderer renderer;
+    ImageData firstOut, secondOut;
+    require(renderer.render(input, ColorSpace::sRGB, params, 64, 48, 91, firstOut),
+        "B2-followup: initial DCP render failed");
+    float cpuDiff = 0.0f;
+    float maxLuma = 0.0f;
+    for (size_t i = 0; i < input.pixels.size(); ++i) {
+        const RGB exp = dcp->apply(input.pixels[i]);
+        const RGB& act = firstOut.pixels[i];
+        maxLuma = std::max(maxLuma, act.g);
+        cpuDiff = std::max({cpuDiff, std::abs(act.r - exp.r), std::abs(act.g - exp.g), std::abs(act.b - exp.b)});
+    }
+    require(maxLuma > 0.3f && cpuDiff <= 2e-3f,
+        "B2-followup: initial DCP render differs from CPU DcpLook::apply");
+
+    // Simulate post-export / input-switch workspace release, then re-render with the SAME DcpLook instance.
+    renderer.releaseWorkspace();
+    require(renderer.render(input, ColorSpace::sRGB, params, 64, 48, 91, secondOut),
+        "B2-followup: DCP render after releaseWorkspace failed");
+
+    float postReleaseDiff = 0.0f;
+    for (size_t i = 0; i < firstOut.pixels.size(); ++i) {
+        const RGB& a = firstOut.pixels[i];
+        const RGB& b = secondOut.pixels[i];
+        require(std::isfinite(b.r) && std::isfinite(b.g) && std::isfinite(b.b),
+            "B2-followup: non-finite DCP pixel after releaseWorkspace");
+        postReleaseDiff = std::max({postReleaseDiff, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+    }
+    std::cout << "dcp after releaseWorkspace cpuDiff=" << cpuDiff << " postReleaseDiff=" << postReleaseDiff << '\n';
+    require(postReleaseDiff <= 1e-4f,
+        "B2-followup: cachedDcp stayed stale after releaseWorkspace (unbound dcpData SRV)");
+}
 void cacheTransitions() {
     ImageData input(65, 49), output;
     for (int y = 0; y < 49; ++y) for (int x = 0; x < 65; ++x)
@@ -231,6 +329,7 @@ int main() {
         nativeFilters(false);
         nativeFilters(true);
         residentFilmOpticsAndAtmosphere();
+        dcpAfterWorkspaceRelease();
         cacheTransitions();
         std::cout << "PASS: D3D11 bounded tiling (WARP software adapter)\n";
         return 0;
