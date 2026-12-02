@@ -1186,6 +1186,8 @@ struct GlContextState {
     std::array<GLuint, 8> boundTex3D{};
     GLuint boundArraySsbo = 0;
     GLuint boundArrayUbo = 0;
+    GLuint boundCopyRead = 0;
+    GLuint boundCopyWrite = 0;
     std::array<GLuint, 8> boundSsbo{};
     std::array<GLuint, 4> boundUbo{};
     GLint unpackAlignment = 4;
@@ -1292,12 +1294,17 @@ inline const spv_vm::Module& compileGlslToSpv(const std::string& source, std::st
 
 inline GLuint boundBufferFor(GLenum target) {
     auto& c = ctxState();
-    return target == GL_UNIFORM_BUFFER ? c.boundArrayUbo : c.boundArraySsbo;
+    if (target == GL_UNIFORM_BUFFER) return c.boundArrayUbo;
+    if (target == GL_COPY_READ_BUFFER) return c.boundCopyRead;
+    if (target == GL_COPY_WRITE_BUFFER) return c.boundCopyWrite;
+    return c.boundArraySsbo;
 }
 
 inline void setBoundBufferFor(GLenum target, GLuint buf) {
     auto& c = ctxState();
     if (target == GL_UNIFORM_BUFFER) c.boundArrayUbo = buf;
+    else if (target == GL_COPY_READ_BUFFER) c.boundCopyRead = buf;
+    else if (target == GL_COPY_WRITE_BUFFER) c.boundCopyWrite = buf;
     else c.boundArraySsbo = buf;
 }
 
@@ -1700,6 +1707,25 @@ void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void
         std::memcpy(b.bytes.data() + offset, data, static_cast<size_t>(size));
     } else if (offset < 0 || size_t(offset) + size_t(size) > b.bytes.size()) {
         s.lastError = GL_INVALID_VALUE;
+    }
+}
+void glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
+    auto& s = detail::state();
+    if (readOffset < 0 || writeOffset < 0 || size < 0) {
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    const GLuint srcId = detail::boundBufferFor(readTarget);
+    const GLuint dstId = detail::boundBufferFor(writeTarget);
+    auto& src = s.buffers[srcId];
+    auto& dst = s.buffers[dstId];
+    if (size_t(readOffset) + size_t(size) > src.bytes.size() ||
+        size_t(writeOffset) + size_t(size) > dst.bytes.size()) {
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    if (size > 0) {
+        std::memmove(dst.bytes.data() + writeOffset, src.bytes.data() + readOffset, static_cast<size_t>(size));
     }
 }
 void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield) {

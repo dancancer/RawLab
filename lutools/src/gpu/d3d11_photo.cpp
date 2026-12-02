@@ -78,66 +78,6 @@ struct Buffer {
     size_t bytes = 0;
     size_t stride = 0;
 };
-
-const char* kD3DFilterRgbPrefix = R"hlsl(
-#define V3 float3
-struct RgbPixel { float r; float g; float b; };
-cbuffer Parameters : register(b0) {
-    uint width, height, step, level;
-    uint channels, radius, stage, count;
-    float sigma, strength, epsilon;
-    uint direction;
-    uint sourceRow, outputRow, baseIndex, firmThreshold;
-    float4 vignette, grain;
-};
-StructuredBuffer<RgbPixel> sourceA : register(t0);
-StructuredBuffer<float> sourceB : register(t1);
-RWStructuredBuffer<RgbPixel> outputA : register(u0);
-RWStructuredBuffer<float> outputB : register(u1);
-float readA(uint i) {
-    RgbPixel p = sourceA[i / 3u];
-    uint c = i % 3u;
-    return c == 0u ? p.r : (c == 1u ? p.g : p.b);
-}
-float readB(uint i) { return sourceB[i]; }
-void writeA(uint i, float value) {
-    uint p = i / 3u;
-    uint c = i % 3u;
-    if (c == 0u) outputA[p].r = value;
-    else if (c == 1u) outputA[p].g = value;
-    else outputA[p].b = value;
-}
-void writeB(uint i, float value) { outputB[i] = value; }
-)hlsl";
-
-const char* kD3DFilterProxyPrefix = R"hlsl(
-#define V3 float3
-struct RgbPixel { float r; float g; float b; };
-cbuffer Parameters : register(b0) {
-    uint width, height, step, level;
-    uint channels, radius, stage, count;
-    float sigma, strength, epsilon;
-    uint direction;
-    uint sourceRow, outputRow, baseIndex, firmThreshold;
-    float4 vignette, grain;
-};
-StructuredBuffer<RgbPixel> sourceRgb : register(t0);
-StructuredBuffer<float> sourceA : register(t1);
-StructuredBuffer<float> sourceB : register(t2);
-RWStructuredBuffer<float> outputA : register(u0);
-RWStructuredBuffer<float> outputB : register(u1);
-float readA(uint i) {
-    if (stage == 13u) {
-        RgbPixel p = sourceRgb[i / 3u];
-        uint c = i % 3u;
-        return c == 0u ? p.r : (c == 1u ? p.g : p.b);
-    }
-    return sourceA[i];
-}
-float readB(uint i) { return sourceB[i]; }
-void writeA(uint i, float value) { outputA[i] = value; }
-void writeB(uint i, float value) { outputB[i] = value; }
-)hlsl";
 }
 struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11Device> device;
@@ -577,13 +517,13 @@ struct D3D11PhotoRenderer::Impl {
             "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
         if (!filterRgbShader) {
             const auto rgbBytecode = compileD3D11Shader(
-                "RawLab photo rgb filters", std::string(kD3DFilterRgbPrefix) + tail, "main", "cs_5_0",
+                "RawLab photo rgb filters", std::string(d3d11FilterRgbShaderPrefix()) + tail, "main", "cs_5_0",
                 D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
             checked(device->CreateComputeShader(rgbBytecode.data(), rgbBytecode.size(), nullptr, &filterRgbShader));
         }
         if (!filterProxyShader) {
             const auto proxyBytecode = compileD3D11Shader(
-                "RawLab photo proxy filters", std::string(kD3DFilterProxyPrefix) + tail, "main", "cs_5_0",
+                "RawLab photo proxy filters", std::string(d3d11FilterProxyShaderPrefix()) + tail, "main", "cs_5_0",
                 D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
             checked(device->CreateComputeShader(proxyBytecode.data(), proxyBytecode.size(), nullptr, &filterProxyShader));
         }
@@ -850,6 +790,26 @@ struct D3D11PhotoRenderer::Impl {
         sourceHeight = 0;
         source = {};
     }
+    void releaseWorkspace() noexcept {
+        tileSource = {};
+        processing[0] = {};
+        processing[1] = {};
+        resized = {};
+        basicField = {};
+        cachedBasicField.reset();
+        dcpData = {};
+        dcpInvalid = {};
+        spAux1 = {};
+        spAux2 = {};
+        spField = {};
+        filterProxyA = {};
+        filterProxyTmp = {};
+        filterProxyCore = {};
+        filterProxyTail = {};
+        filterGlowCombined = {};
+        staging.Reset();
+        stagingBytes = 0;
+    }
 };
 D3D11PhotoRenderer::D3D11PhotoRenderer() = default;
 D3D11PhotoRenderer::~D3D11PhotoRenderer() = default;
@@ -884,6 +844,12 @@ bool D3D11PhotoRenderer::isReadyForQuery() const noexcept {
 void D3D11PhotoRenderer::releaseSourceCache() noexcept {
     if (impl_) {
         impl_->releaseSourceCache();
+    }
+}
+
+void D3D11PhotoRenderer::releaseWorkspace() noexcept {
+    if (impl_) {
+        impl_->releaseWorkspace();
     }
 }
 

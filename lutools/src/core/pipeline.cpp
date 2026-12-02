@@ -271,6 +271,22 @@ bool Pipeline::metalLastRenderResident() const noexcept {
 #endif
 }
 
+size_t Pipeline::metalSourceCacheBytes() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return (runtime_ && runtime_->metalRenderer) ? runtime_->metalRenderer->sourceCacheBytes() : 0;
+#else
+    return 0;
+#endif
+}
+
+size_t Pipeline::metalWorkspaceBytes() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return (runtime_ && runtime_->metalRenderer) ? runtime_->metalRenderer->workspaceBytes() : 0;
+#else
+    return 0;
+#endif
+}
+
 RenderStatus Pipeline::setProcessingVersion(ProcessingVersion version) {
     if (!validProcessingVersion(version)) return RenderStatus::InvalidArgument;
     if (processingVersion_ != version) dehazeAnalysis_ = {};
@@ -2266,6 +2282,19 @@ RenderStatus Pipeline::processImpl(
             }
         }
     } else {
+        if (!rawCache_.pixels.empty() || !viewportRawCache_.pixels.empty() || !rawKey_.empty()) {
+            rawCache_ = {};
+            rawProcessor_.reset();
+            rawKey_.clear();
+            processorKey_.clear();
+            rawCacheWbValid_ = false;
+            rawCacheAnchoredPreview_ = false;
+            clearViewportRawCache();
+            if (runtime_) {
+                runtime_->releaseGpuSourceCaches();
+                runtime_->releaseGpuWorkspaces();
+            }
+        }
         status = loadBufferImage(local, image, &colorSpace, &isLinear);
     }
     if (status != RenderStatus::Ok) return status;
@@ -2480,7 +2509,6 @@ RenderStatus Pipeline::processImpl(
     local.effects = photoEffects_;
     local.filmOptics = effectiveFilmOptics;
     local.atmosphere = atmosphere_;
-    local.dehazeCache = &dehazeAnalysis_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview);
     local.hsl = hsl_;
@@ -2509,7 +2537,7 @@ RenderStatus Pipeline::processImpl(
     int basicFieldSourceHeight = 0;
     if (basicToneActive && (gpuPipeline || (local.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
         const auto& fieldSource = gpuSourceIsViewportRaw ? viewportRawCache_ :
-            ((local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview &&
+            (((gpuSourceIsFullRaw || (local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview)) &&
               !rawCache_.pixels.empty()) ? rawCache_ : image);
         basicFieldSourceWidth = fieldSource.width;
         basicFieldSourceHeight = fieldSource.height;
@@ -2552,8 +2580,9 @@ RenderStatus Pipeline::processImpl(
     // 后端直接读取 RAW 或视口 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
     const ImageData& activeGpuSource = gpuSourceIsViewportRaw ? viewportRawCache_
         : (gpuSourceIsFullRaw ? rawCache_ : image);
-    const uint64_t activeGpuRevision = gpuSourceIsViewportRaw ? viewportRawRevision_
-        : (gpuSourceIsFullRaw && runtime_ ? runtime_->rawRevision : 0);
+    const uint64_t activeGpuRevision = !previewToBuffer ? 0
+        : (gpuSourceIsViewportRaw ? viewportRawRevision_
+            : (gpuSourceIsFullRaw && runtime_ ? runtime_->rawRevision : 0));
     // 运行一个编译进来的 GPU 后端并统一处理结果：成功即出图；显存不足直接失败；Force 不伪装成功；
     // Auto 恢复 CPU 工作图后返回 nullopt，继续走 CPU 链。
     auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, auto&& render)
@@ -2575,7 +2604,13 @@ RenderStatus Pipeline::processImpl(
         }
         gpuFallbackReason_ = fallbackReasonFromFault(outcome.fault);
         gpuErrorDetail_ = outcome.message;
-        if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
+        if (outcome.failure == GpuFailureKind::OutOfMemory) {
+            if (runtime_) {
+                runtime_->releaseGpuSourceCaches();
+                runtime_->releaseGpuWorkspaces();
+            }
+            return RenderStatus::OutOfMemory;
+        }
         if (gpuConfig_.mode == GpuMode::Force) {
             if (outcome.failure == GpuFailureKind::Unsupported) {
                 unsupportedReason_ = UnsupportedReason::ForceGpu;
@@ -2590,7 +2625,10 @@ RenderStatus Pipeline::processImpl(
                 rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer) {
                 image = std::move(rawCache_);
                 clearViewportRawCache();
-                if (runtime_) runtime_->releaseGpuSourceCaches();
+                if (runtime_) {
+                    runtime_->releaseGpuSourceCaches();
+                    runtime_->releaseGpuWorkspaces();
+                }
             } else {
                 image = rawCache_;
             }

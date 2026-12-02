@@ -1009,6 +1009,93 @@ int main() {
         checkPass(diff5 <= 2 && gpuPipe.viewportResizeBuilds() == 2 && gpuPipe.metalSourceUploads() == 2,
             "T1-A viewport size change invalidates and rebuilds viewport & Metal source caches (maxDiff=" +
                 std::to_string(diff5) + ")");
+
+        // B1 回归：interactivePreview=true + viewportPreview=true + BasicV3 (highlights/shadows!=0) 且
+        // previewLongEdge 恰好等于 half-size RAW 长边（64px for 128x96），走 gpuSourceIsFullRaw 分支不得报 ProcessingError。
+        {
+            sony2fuji::Pipeline b1Cpu, b1Auto, b1Force;
+            b1Cpu.setGpuConfig(sony2fuji::GpuMode::Off);
+            b1Auto.setGpuConfig(sony2fuji::GpuMode::Auto);
+            b1Force.setGpuConfig(sony2fuji::GpuMode::Force);
+            for (auto* p : {&b1Cpu, &b1Auto, &b1Force}) {
+                p->setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+                p->setInteractivePreview(true);
+                p->setViewportPreview(true);
+            }
+            sony2fuji::RenderParams b1p;
+            b1p.inputType = sony2fuji::RenderInputType::Raw;
+            b1p.inputPath = rawFixture;
+            b1p.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            b1p.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+            b1p.intent = sony2fuji::RenderIntent::Preview;
+            b1p.sizeMode = sony2fuji::RenderSizeMode::Native;
+            b1p.previewLongEdge = 64;
+            b1p.highlights = -0.35f;
+            b1p.shadows = 0.25f;
+
+            sony2fuji::OwnedPixelBuffer b1CpuOut, b1AutoOut, b1ForceOut;
+            const auto stCpu = b1Cpu.process(b1p, &b1CpuOut);
+            const auto stAuto = b1Auto.process(b1p, &b1AutoOut);
+            const auto stForce = b1Force.process(b1p, &b1ForceOut);
+            checkPass(stCpu == sony2fuji::RenderStatus::Ok &&
+                      stAuto == sony2fuji::RenderStatus::Ok &&
+                      stForce == sony2fuji::RenderStatus::Ok,
+                "B1 BasicV3 interactive half-size viewport without extra downsample succeeds in Off/Auto/Force");
+            checkPass(b1Auto.lastBackend() == sony2fuji::RenderBackend::Metal &&
+                      b1Force.lastBackend() == sony2fuji::RenderBackend::Metal,
+                "B1 BasicV3 interactive half-size viewport executes on Metal GPU");
+            const int b1DiffAuto = maxByteDiff(b1AutoOut, b1CpuOut);
+            const int b1DiffForce = maxByteDiff(b1ForceOut, b1CpuOut);
+            checkPass(b1DiffAuto <= 2 && b1DiffForce <= 2,
+                "B1 BasicV3 interactive half-size viewport GPU parity <= 2 DN (auto=" +
+                    std::to_string(b1DiffAuto) + ", force=" + std::to_string(b1DiffForce) + ")");
+        }
+
+        // B2 回归：Final 导出与 Raw->Buffer 切图必须回收 Metal 源缓冲与工作区，避免百 MB 级常驻泄漏。
+        {
+            checkPass(gpuPipe.metalSourceCacheBytes() > 0 && gpuPipe.metalWorkspaceBytes() > 0,
+                "B2 preview render populates Metal source cache and workspace before export");
+            sony2fuji::RenderParams finalRp = rp;
+            finalRp.intent = sony2fuji::RenderIntent::Final;
+            finalRp.previewLongEdge = 0;
+            finalRp.sizeMode = sony2fuji::RenderSizeMode::Native;
+            sony2fuji::OwnedPixelBuffer finalGpuOut, finalCpuOut;
+            checkPass(gpuPipe.process(finalRp, &finalGpuOut) == sony2fuji::RenderStatus::Ok &&
+                      cpuPipe.process(finalRp, &finalCpuOut) == sony2fuji::RenderStatus::Ok,
+                "B2 Final export render succeeds on Metal GPU and CPU");
+            checkPass(maxByteDiff(finalGpuOut, finalCpuOut) <= 2,
+                "B2 Final export render matches CPU within 2 DN");
+            checkPass(gpuPipe.metalSourceCacheBytes() == 0 && gpuPipe.metalWorkspaceBytes() == 0,
+                "B2 Final export reclaims Metal source cache and workspace buffers");
+
+            // 切回 Preview 再次驻留，然后切换为 Buffer 输入：前一张 RAW 缓存与 Metal 源/工作区须同步回收。
+            sony2fuji::OwnedPixelBuffer prevAgainOut;
+            checkPass(gpuPipe.process(rp, &prevAgainOut) == sony2fuji::RenderStatus::Ok &&
+                      gpuPipe.metalSourceCacheBytes() > 0 && gpuPipe.metalWorkspaceBytes() > 0,
+                "B2 subsequent RAW preview repopulates Metal source cache and workspace");
+            const uint64_t decodesBeforeSwitch = gpuPipe.rawDecodeCount();
+            std::vector<unsigned char> switchPixels(16u * 16u * 3u, 128u);
+            sony2fuji::RenderParams bufRp;
+            bufRp.inputType = sony2fuji::RenderInputType::Buffer;
+            bufRp.inputPixels = switchPixels.data();
+            bufRp.inputWidth = 16;
+            bufRp.inputHeight = 16;
+            bufRp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            bufRp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            bufRp.inputIsLinear = false;
+            bufRp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            bufRp.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+            bufRp.sizeMode = sony2fuji::RenderSizeMode::Native;
+            bufRp.intent = sony2fuji::RenderIntent::Preview;
+            sony2fuji::OwnedPixelBuffer bufOut;
+            checkPass(gpuPipe.process(bufRp, &bufOut) == sony2fuji::RenderStatus::Ok,
+                "B2 switching RAW session to Buffer input succeeds");
+            // 再次切回原 RAW 必须重新解码（证明切到 Buffer 时已释放旧 RAW 缓存）。
+            sony2fuji::OwnedPixelBuffer rawAfterSwitchOut;
+            checkPass(gpuPipe.process(rp, &rawAfterSwitchOut) == sony2fuji::RenderStatus::Ok &&
+                      gpuPipe.rawDecodeCount() == decodesBeforeSwitch + 1,
+                "B2 switching RAW session to Buffer releases prior RAW cache before next RAW load");
+        }
     }
 #endif
     {

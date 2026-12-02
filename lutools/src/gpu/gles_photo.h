@@ -23,6 +23,7 @@ public:
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
     void releaseSourceCache() noexcept;
+    void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
     uint64_t readbackCount() const noexcept;
     bool lastRenderResident() const noexcept;

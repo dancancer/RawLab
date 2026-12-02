@@ -1417,6 +1417,19 @@ struct MetalPhotoSession {
         foTmpBuf = nil;
         foCoreBuf = nil;
     }
+
+    size_t sourceCacheBytes() const noexcept {
+        return sourceBuffer != nil ? static_cast<size_t>(sourceBuffer.length) : 0u;
+    }
+
+    size_t workspaceBytes() const noexcept {
+        auto len = [](id<MTLBuffer> b) noexcept -> size_t {
+            return b != nil ? static_cast<size_t>(b.length) : 0u;
+        };
+        return len(workA) + len(workB) + len(aux1) + len(aux2) + len(resizeOut) +
+            len(basicFieldBuf) + len(dehazeFieldBuf) + len(clarityFieldBuf) +
+            len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf);
+    }
 };
 
 bool renderPhotoMetalImpl(
@@ -2708,6 +2721,7 @@ bool renderPhotoMetalImpl(
             if (renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive) {
                 result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
                 if (!runBands(work, result, false, kStageDehaze | kStageTone | kStageNoise | kStagePostClarity)) return false;
+                sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
                 return true;
             }
@@ -2827,6 +2841,14 @@ uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept {
 
 bool MetalPhotoRenderer::lastRenderResident() const noexcept {
     return impl_ && impl_->lastResident;
+}
+
+size_t MetalPhotoRenderer::sourceCacheBytes() const noexcept {
+    return impl_ ? impl_->sourceCacheBytes() : 0u;
+}
+
+size_t MetalPhotoRenderer::workspaceBytes() const noexcept {
+    return impl_ ? impl_->workspaceBytes() : 0u;
 }
 
 GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
@@ -2976,6 +2998,8 @@ void MetalPhotoRenderer::releaseWorkspace() noexcept {}
 uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept { return 0; }
 uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept { return 0; }
 bool MetalPhotoRenderer::lastRenderResident() const noexcept { return false; }
+size_t MetalPhotoRenderer::sourceCacheBytes() const noexcept { return 0; }
+size_t MetalPhotoRenderer::workspaceBytes() const noexcept { return 0; }
 GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
     const ImageData&,
     ColorSpace,

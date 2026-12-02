@@ -189,11 +189,9 @@ struct GlesPhotoRenderer::Impl {
                 Binding binding(display, surface, context);
                 if (binding.bound) {
                     glDeleteBuffers(7, buffers);
-                    if (filterProgram) {
-                        glDeleteBuffers(6, filterBuffers);
-                        if (filterUbo) glDeleteBuffers(1, &filterUbo);
-                        glDeleteProgram(filterProgram);
-                    }
+                    if (filterBuffers[0]) glDeleteBuffers(6, filterBuffers);
+                    if (filterUbo) glDeleteBuffers(1, &filterUbo);
+                    if (filterProgram) glDeleteProgram(filterProgram);
                     if (curveUbo) glDeleteBuffers(1, &curveUbo);
                     if (dcpUbo) glDeleteBuffers(1, &dcpUbo);
                     if (colorScienceUbo) glDeleteBuffers(1, &colorScienceUbo);
@@ -619,26 +617,31 @@ struct GlesPhotoRenderer::Impl {
         GLuint glowBuf = filterBuffers[4];
         uint32_t bloomOffsetFloats = 0u;
         if (hasHal && hasBloom) {
+            const auto bloomGeomPre = computeFilmOpticsProxyGeometry(
+                static_cast<int>(w), static_cast<int>(h), options.bloomRadius, true, 1024);
+            const size_t expectedBloomFloats =
+                static_cast<size_t>(bloomGeomPre.proxyWidth) * static_cast<size_t>(bloomGeomPre.proxyHeight) * 3u;
             buildProxy(false, filmOpticsThresholdNorm(options.halationThreshold), options.halationRadius,
                        halW, halH, halFloats);
-            std::vector<float> halHost(halFloats);
-            {
-                ScopedSsboReadMap map(filterBuffers[4], halFloats * sizeof(float));
-                std::memcpy(halHost.data(), map.ptr, halFloats * sizeof(float));
-                map.finish();
-            }
+            allocateFilter(5, (halFloats + expectedBloomFloats) * sizeof(float));
+            glBindBuffer(GL_COPY_READ_BUFFER, filterBuffers[4]);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, filterBuffers[5]);
+            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0,
+                                static_cast<GLsizeiptr>(halFloats * sizeof(float)));
+            glBindBuffer(GL_COPY_READ_BUFFER, 0);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            checkGL();
             buildProxy(true, filmOpticsThresholdNorm(options.bloomThreshold), options.bloomRadius,
                        bloomW, bloomH, bloomFloats);
-            std::vector<float> packed(halFloats + bloomFloats);
-            std::memcpy(packed.data(), halHost.data(), halFloats * sizeof(float));
-            {
-                ScopedSsboReadMap map(filterBuffers[4], bloomFloats * sizeof(float));
-                std::memcpy(packed.data() + halFloats, map.ptr, bloomFloats * sizeof(float));
-                map.finish();
-            }
-            allocateFilter(5, packed.size() * sizeof(float));
-            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
-                            static_cast<GLsizeiptr>(packed.size() * sizeof(float)), packed.data());
+            glBindBuffer(GL_COPY_READ_BUFFER, filterBuffers[4]);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, filterBuffers[5]);
+            glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0,
+                                static_cast<GLintptr>(halFloats * sizeof(float)),
+                                static_cast<GLsizeiptr>(bloomFloats * sizeof(float)));
+            glBindBuffer(GL_COPY_READ_BUFFER, 0);
+            glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
             checkGL();
             glowBuf = filterBuffers[5];
             bloomOffsetFloats = static_cast<uint32_t>(halFloats);
@@ -679,6 +682,35 @@ struct GlesPhotoRenderer::Impl {
                 capacities[1] = 0;
                 while (glGetError() != GL_NO_ERROR) {}
             }
+        }
+    }
+    void releaseWorkspace() {
+        if (context == EGL_NO_CONTEXT) return;
+        bool anyLive = false;
+        for (int idx : {0, 2, 3, 4, 5, 6}) {
+            if (buffers[idx] && capacities[idx] > 0) { anyLive = true; break; }
+        }
+        for (int idx = 1; !anyLive && idx < 6; ++idx) {
+            if (filterBuffers[idx] && filterCapacities[idx] > 0) { anyLive = true; break; }
+        }
+        if (!anyLive) return;
+        Binding binding(display, surface, context);
+        if (binding.bound) {
+            for (int idx : {0, 2, 3, 4, 5, 6}) {
+                if (buffers[idx] && capacities[idx] > 0) {
+                    glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffers[idx]);
+                    glBufferData(GL_SHADER_STORAGE_BUFFER, 0, nullptr, GL_DYNAMIC_COPY);
+                    capacities[idx] = 0;
+                }
+            }
+            for (int idx = 1; idx < 6; ++idx) {
+                if (filterBuffers[idx] && filterCapacities[idx] > 0) {
+                    glBindBuffer(GL_SHADER_STORAGE_BUFFER, filterBuffers[idx]);
+                    glBufferData(GL_SHADER_STORAGE_BUFFER, 0, nullptr, GL_DYNAMIC_COPY);
+                    filterCapacities[idx] = 0;
+                }
+            }
+            while (glGetError() != GL_NO_ERROR) {}
         }
     }
     void clearStickyErrors() {
@@ -890,6 +922,15 @@ void GlesPhotoRenderer::releaseSourceCache() noexcept {
         } catch (...) {
             impl_->cachedMode = Impl::CacheMode::None;
             impl_->cachedRevision = 0;
+        }
+    }
+}
+
+void GlesPhotoRenderer::releaseWorkspace() noexcept {
+    if (impl_) {
+        try {
+            impl_->releaseWorkspace();
+        } catch (...) {
         }
     }
 }

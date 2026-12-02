@@ -89,6 +89,8 @@ public:
     uint64_t sourceUploadCount() const noexcept;
     uint64_t commandBufferCount() const noexcept;
     bool lastRenderResident() const noexcept;
+    size_t sourceCacheBytes() const noexcept;
+    size_t workspaceBytes() const noexcept;
 
 private:
     struct Impl;

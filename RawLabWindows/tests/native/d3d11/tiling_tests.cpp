@@ -1,4 +1,6 @@
 #include "gpu/d3d11_photo.h"
+#include "core/photo_atmosphere.h"
+#include "core/photo_film_optics.h"
 #include "core/photo_rendering.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
@@ -109,6 +111,80 @@ void nativeFilters(bool resize) {
     require(renderer.sourceUploadCount() == 2,
         "T1-B: releaseSourceCache must invalidate cached source buffer");
 }
+void residentFilmOpticsAndAtmosphere() {
+    ImageData input(96, 64), expected(96, 64);
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 96; ++x) {
+            float r = 0.04f + 0.55f * float(x) / 95.0f;
+            float g = 0.05f + 0.45f * float(y) / 63.0f;
+            float b = 0.08f + 0.35f * float((x + y) % 29) / 28.0f;
+            if (x >= 18 && x < 30 && y >= 14 && y < 26) { r = 1.8f; g = 1.5f; b = 1.2f; }
+            input.at(x, y) = {r, g, b};
+            expected.at(x, y) = tone(input.at(x, y));
+        }
+    }
+    RenderParams params{};
+    params.intent = RenderIntent::Preview;
+    params.processingVersion = ProcessingVersion::BasicV3;
+    params.atmosphere.dehaze = 0.35f;
+    params.atmosphere.clarity = 0.40f;
+    params.filmOptics.halationAmount = 55.0f;
+    params.filmOptics.halationThreshold = 60.0f;
+    params.filmOptics.halationRadius = 38.0f;
+    params.filmOptics.halationHue = -15.0f;
+    params.filmOptics.bloomAmount = 45.0f;
+    params.filmOptics.bloomThreshold = 58.0f;
+    params.filmOptics.bloomRadius = 42.0f;
+
+    DehazeAnalysis dehazeCache;
+    params.dehazeCache = &dehazeCache;
+
+    // CPU reference: neutral -> dehaze -> clarity -> filmOptics (halation + bloom).
+    applyDehaze(expected, params.atmosphere.dehaze, nullptr, 96, 64, params.processingVersion);
+    applyClarity(expected, params.atmosphere.clarity, 96, 64, params.processingVersion);
+    applyFilmOptics(expected, params.filmOptics);
+
+    D3D11PhotoRenderer renderer;
+    ImageData output;
+    const int filterInitsBefore = d3d11_test::filterInitializations;
+    require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output),
+        "T1-B: resident FilmOptics (halation+bloom) + Dehaze + Clarity failed");
+    require(renderer.lastRenderResident(),
+        "T1-B: FilmOptics + Atmosphere chain must execute GPU-resident");
+    require(d3d11_test::filterInitializations == filterInitsBefore,
+        "T1-B: resident FilmOptics must not spin up secondary FilterDevice");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 1,
+        "T1-B: resident FilmOptics + Atmosphere must do 1 source upload and 1 final readback");
+    require(dehazeCache.builds == 1,
+        "T1-B: resident Dehaze must populate Pipeline dehazeCache via withMappedRead");
+
+    float maximum = 0.0f;
+    for (size_t i = 0; i < expected.pixels.size(); ++i) {
+        const auto& a = output.pixels[i];
+        const auto& b = expected.pixels[i];
+        require(std::isfinite(a.r) && std::isfinite(a.g) && std::isfinite(a.b), "nonfinite film optics pixel");
+        maximum = std::max({maximum, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+    }
+    std::cout << "resident FilmOptics(hal+bloom)+Dehaze+Clarity maxDiff=" << maximum << '\n';
+    require(maximum <= 2e-3f, "T1-B: resident FilmOptics + Atmosphere differs from CPU");
+
+    // Second render tweaking dehaze only must reuse source cache AND dehazeCache.
+    params.atmosphere.dehaze = 0.55f;
+    ImageData output2;
+    require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output2),
+        "T1-B: second resident FilmOptics + Atmosphere render failed");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 2 && dehazeCache.builds == 1,
+        "T1-B: repeated FilmOptics + Atmosphere render must reuse cached source and dehaze analysis");
+
+    // Releasing workspace + source cache must cleanly allow fresh re-allocation on next render.
+    renderer.releaseWorkspace();
+    renderer.releaseSourceCache();
+    ImageData output3;
+    require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output3),
+        "T1-B: render after releaseWorkspace + releaseSourceCache failed");
+    require(renderer.sourceUploadCount() == 2,
+        "T1-B: render after cache release must re-upload source cleanly");
+}
 void cacheTransitions() {
     ImageData input(65, 49), output;
     for (int y = 0; y < 49; ++y) for (int x = 0; x < 65; ++x)
@@ -154,6 +230,7 @@ int main() {
         check(input, 113, 1, true);
         nativeFilters(false);
         nativeFilters(true);
+        residentFilmOpticsAndAtmosphere();
         cacheTransitions();
         std::cout << "PASS: D3D11 bounded tiling (WARP software adapter)\n";
         return 0;

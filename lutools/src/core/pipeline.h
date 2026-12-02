@@ -240,6 +240,8 @@ public:
     uint64_t metalSourceUploads() const noexcept;
     uint64_t metalCommandBuffers() const noexcept;
     bool metalLastRenderResident() const noexcept;
+    size_t metalSourceCacheBytes() const noexcept;
+    size_t metalWorkspaceBytes() const noexcept;
 
     // Raw & processing controls
     void setRawExposureMode(RawExposureMode mode) noexcept { rawExposureMode_ = mode; }

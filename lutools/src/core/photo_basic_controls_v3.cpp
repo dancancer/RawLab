@@ -74,7 +74,10 @@ template <typename LumFn>
 BasicToneV3Field buildBasicToneV3FieldImpl(const ImageData& image, LumFn&& pixelLuminance,
     int sourceWidth, int sourceHeight) {
     BasicToneV3Field field;
-    if (image.width <= 0 || image.height <= 0) return field;
+    if (image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        return field;
+    }
     if (sourceWidth <= 0 || sourceHeight <= 0) {
         sourceWidth = image.width;
         sourceHeight = image.height;

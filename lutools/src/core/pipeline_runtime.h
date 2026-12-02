@@ -45,6 +45,18 @@ struct PipelineRuntimeState {
         if (d3dRenderer) d3dRenderer->releaseSourceCache();
 #endif
     }
+
+    void releaseGpuWorkspaces() noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+        if (metalRenderer) metalRenderer->releaseWorkspace();
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+        if (glesRenderer) glesRenderer->releaseWorkspace();
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+        if (d3dRenderer) d3dRenderer->releaseWorkspace();
+#endif
+    }
 };
 
 } // namespace sony2fuji
