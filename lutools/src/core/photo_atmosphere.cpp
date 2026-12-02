@@ -430,8 +430,13 @@ void applyTexture(ImageData& image, float amount, int sourceWidth, int sourceHei
                 continue;
             }
             const RGB p = linearFast(enc);
-            if (dstLinear) dstLinear[x] = p;
             const float lum = std::max(0.0f, luminance(p));
+            if (!finite(p) || !std::isfinite(lum)) {
+                dstRoot[x] = 0.0f;
+                if (dstLinear) dstLinear[x] = RGB(0.0f, 0.0f, 0.0f);
+                continue;
+            }
+            if (dstLinear) dstLinear[x] = p;
             dstRoot[x] = std::sqrt(lum);
         }
     };
@@ -536,14 +541,16 @@ void applyTexture(ImageData& image, float amount, int sourceWidth, int sourceHei
                 const float delta = amount > 0.0f
                     ? 0.85f * amount * weight * (detail / (1.0f + (detail * detail) / 0.015f))
                     : 0.75f * amount * weight * detail;
-                if (std::abs(delta) < 1e-8f) continue;
+                if (!std::isfinite(delta) || std::abs(delta) < 1e-8f) continue;
 
                 const RGB p = cachedLinear ? cachedLinear[x] : linearFast(encodedPixel);
+                if (!finite(p)) continue;
                 const float luma = std::max(0.0f, luminance(p));
-                if (luma <= 0.0f) continue;
+                if (!std::isfinite(luma) || luma <= 0.0f) continue;
 
                 const float adjusted = std::max(0.0f, root + delta);
                 const float gain = adjusted * adjusted / luma - 1.0f;
+                if (!std::isfinite(gain)) continue;
                 const bool bounded = inGamut(encodedPixel);
                 if (bounded) {
                     float effGain = gain;

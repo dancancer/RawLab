@@ -109,15 +109,15 @@ void computeSharpenEdgeMask(
         const int yBegin = plan.starts[static_cast<size_t>(firstPart)];
         const int yEnd = plan.starts[static_cast<size_t>(lastPart)];
 
+        std::vector<float> lumaRing(3u * rowStride);
         std::vector<float> maxHRing(3u * rowStride);
         std::vector<float> maskHorizRing(static_cast<size_t>(maskTaps) * rowStride);
         std::vector<float> tmpSobel(rowStride);
         std::vector<float> tmpDilated(rowStride);
         std::vector<float> rowEdgeField(rowStride);
 
-        auto lumaRow = [&](int rowIdx) noexcept -> const float* {
-            const int sy = std::clamp(rowIdx, 0, height - 1);
-            return luma.data() + static_cast<size_t>(sy) * rowStride;
+        auto lumaSlot = [&](int rowIdx) noexcept -> float* {
+            return lumaRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, 3)) * rowStride;
         };
         auto maxHSlot = [&](int rowIdx) noexcept -> float* {
             return maxHRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, 3)) * rowStride;
@@ -127,17 +127,36 @@ void computeSharpenEdgeMask(
         };
 
         const int firstMaskRow = std::max(0, yBegin - maskBlurRadius);
-        int maxHUpTo = std::max(0, firstMaskRow - 1) - 1;
+        const int firstSobelRow = std::max(0, firstMaskRow - 1);
+        int lumaLoadedUpTo = std::max(0, firstSobelRow - 1) - 1;
+        int maxHUpTo = firstSobelRow - 1;
         int maskHUpTo = firstMaskRow - 1;
 
+        auto ensureLumaLoaded = [&](int targetRow) noexcept {
+            const int clampedTarget = std::min(targetRow, height - 1);
+            while (lumaLoadedUpTo < clampedTarget) {
+                ++lumaLoadedUpTo;
+                const int sy = lumaLoadedUpTo;
+                const float* src = luma.data() + static_cast<size_t>(sy) * rowStride;
+                float* dst = lumaSlot(sy);
+                for (int x = 0; x < width; ++x) {
+                    const float v = src[x];
+                    dst[x] = std::isfinite(v) ? v : 0.0f;
+                }
+            }
+        };
         auto ensureMaxH = [&](int targetRow) noexcept {
             const int clampedTarget = std::min(targetRow, height - 1);
             while (maxHUpTo < clampedTarget) {
                 ++maxHUpTo;
+                const int r = maxHUpTo;
+                ensureLumaLoaded(r + 1);
                 simd::sobelMagnitudeRow(
-                    lumaRow(maxHUpTo - 1), lumaRow(maxHUpTo), lumaRow(maxHUpTo + 1),
+                    lumaSlot(std::max(0, r - 1)),
+                    lumaSlot(r),
+                    lumaSlot(std::min(height - 1, r + 1)),
                     tmpSobel.data(), width);
-                simd::max3RowHorizontal(tmpSobel.data(), maxHSlot(maxHUpTo), width);
+                simd::max3RowHorizontal(tmpSobel.data(), maxHSlot(r), width);
             }
         };
         auto ensureMaskHoriz = [&](int targetRow) noexcept {

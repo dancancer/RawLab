@@ -454,6 +454,23 @@ void testSimdMicroKernels() {
               lut.decode(-0.1f) == refDecodeSrgb(-0.1f) &&
               lut.encode(-0.1f) == refEncodeSrgb(-0.1f),
               "SrgbTransferLut matches exact extended transfer outside [0, 1]");
+    {
+        // Pass through volatile so the compiler cannot constant-fold away runtime LUT indexing on NaN/Inf.
+        const volatile float posNan = std::numeric_limits<float>::quiet_NaN();
+        const volatile float negNan = -std::numeric_limits<float>::quiet_NaN();
+        const volatile float posInf = std::numeric_limits<float>::infinity();
+        const volatile float negInf = -std::numeric_limits<float>::infinity();
+        const volatile float hugeFinite = 1e20f;
+        checkPass(std::isnan(lut.decode(posNan)) && std::isnan(lut.decode(negNan)) &&
+                  std::isnan(lut.encode(posNan)) && std::isnan(lut.encode(negNan)),
+                  "SrgbTransferLut propagates NaN safely without UB or out-of-bounds table access");
+        checkPass(std::isinf(lut.decode(posInf)) && lut.decode(posInf) > 0.0f &&
+                  std::isinf(lut.decode(negInf)) && lut.decode(negInf) < 0.0f &&
+                  std::isinf(lut.encode(posInf)) && lut.encode(posInf) > 0.0f &&
+                  std::isinf(lut.encode(negInf)) && lut.encode(negInf) < 0.0f &&
+                  std::isinf(lut.decode(hugeFinite)),
+                  "SrgbTransferLut preserves signed Inf and extended huge-finite transfer behavior");
+    }
 
     for (int width : {1, 2, 3, 4, 5, 7, 15, 16, 17, 31, 33, 131}) {
         std::vector<float> r0(width), r1(width), r2(width), dst(width), dst2(width);
@@ -787,6 +804,112 @@ void testMultiThreadDeterminism() {
     });
 }
 
+void testOverWhiteAndNonFiniteSafety() {
+    // 1. Finite over-white pixels whose sRGB decode overflows pow(x, 2.4) to +Inf must not crash
+    // (x86_64 SSE2 SrgbTransferLut OOB) or poison the 25x25 Gaussian neighborhood in applyTexture.
+    for (const auto& [w, h] : std::vector<std::pair<int, int>>{{64, 64}, {300, 260}}) {
+        const auto plan = sony2fuji::simd::RowPartitionPlan::build(w, h, 12);
+        const int boundaryY = plan.numPartitions > 1 ? plan.starts[1] : h / 3;
+        const std::vector<std::pair<int, int>> hotspots = {
+            {w / 2, h / 2},
+            {w / 4, boundaryY},
+            {0, 0},
+            {w - 1, h - 1},
+        };
+        for (float amt : {0.75f, -0.65f}) {
+            ImageData img = makeRichTestImage(w, h, false);
+            ImageData refZeroed = img;
+            img.at(hotspots[0].first, hotspots[0].second) = RGB(1e20f, 0.5f, 0.5f);
+            img.at(hotspots[1].first, hotspots[1].second) = RGB(1e20f, 1e20f, 1e20f);
+            img.at(hotspots[2].first, hotspots[2].second) = RGB(0.5f, 1e20f, 0.5f);
+            img.at(hotspots[3].first, hotspots[3].second) = RGB(1e20f, -1e20f, 0.5f);
+            for (const auto& [hx, hy] : hotspots) {
+                refZeroed.at(hx, hy) = RGB(0.0f, 0.0f, 0.0f);
+            }
+
+            const ImageData before = img;
+            sony2fuji::applyTexture(img, amt, 6000, 4000);
+            sony2fuji::applyTexture(refZeroed, amt, 6000, 4000);
+
+            bool allFinite = true;
+            bool neighborsMatch = true;
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    const RGB& got = img.at(x, y);
+                    if (!isFiniteRgb(got)) {
+                        allFinite = false;
+                        break;
+                    }
+                    bool isHotspot = false;
+                    for (const auto& [hx, hy] : hotspots) {
+                        if (hx == x && hy == y) { isHotspot = true; break; }
+                    }
+                    if (!isHotspot) {
+                        const RGB& exp = refZeroed.at(x, y);
+                        if (got.r != exp.r || got.g != exp.g || got.b != exp.b) {
+                            neighborsMatch = false;
+                        }
+                    }
+                }
+            }
+            bool hotspotsPreserved = true;
+            for (const auto& [hx, hy] : hotspots) {
+                const RGB& got = img.at(hx, hy);
+                const RGB& exp = before.at(hx, hy);
+                if (got.r != exp.r || got.g != exp.g || got.b != exp.b) {
+                    hotspotsPreserved = false;
+                }
+            }
+            checkPass(allFinite && hotspotsPreserved && neighborsMatch,
+                      "applyTexture handles finite over-white decode overflow safely without neighborhood poisoning " +
+                      std::to_string(w) + "x" + std::to_string(h) + " amt=" + std::to_string(amt));
+        }
+    }
+
+    // 2. computeSharpenEdgeMask sanitizes non-finite luma entries to 0.0f consistently across ISAs.
+    {
+        const int w = 65, h = 65;
+        std::vector<float> cleanLuma(size_t(w) * h, 0.0f);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                cleanLuma[size_t(y) * w + x] = (x > w / 2) ? 0.8f : 0.2f;
+            }
+        }
+        std::vector<float> dirtyLuma = cleanLuma;
+        const std::array<size_t, 4> badIdx = {
+            0u,
+            size_t(h / 2) * w + size_t(w / 2),
+            size_t(h / 2) * w + size_t(w / 2 + 1),
+            size_t(h - 1) * w + size_t(w - 1),
+        };
+        const float badVals[4] = {
+            std::numeric_limits<float>::quiet_NaN(),
+            -std::numeric_limits<float>::quiet_NaN(),
+            std::numeric_limits<float>::infinity(),
+            -std::numeric_limits<float>::infinity(),
+        };
+        for (size_t i = 0; i < badIdx.size(); ++i) {
+            cleanLuma[badIdx[i]] = 0.0f;
+            dirtyLuma[badIdx[i]] = badVals[i];
+        }
+        std::vector<float> cleanMask, dirtyMask;
+        sony2fuji::computeSharpenEdgeMask(cleanLuma, w, h, 2.0f, 65.0f, cleanMask);
+        sony2fuji::computeSharpenEdgeMask(dirtyLuma, w, h, 2.0f, 65.0f, dirtyMask);
+        bool allFiniteInRange = dirtyMask.size() == cleanMask.size();
+        bool exactMatch = dirtyMask.size() == cleanMask.size();
+        for (size_t i = 0; i < dirtyMask.size(); ++i) {
+            if (!std::isfinite(dirtyMask[i]) || dirtyMask[i] < 0.0f || dirtyMask[i] > 1.0f) {
+                allFiniteInRange = false;
+            }
+            if (dirtyMask[i] != cleanMask[i]) {
+                exactMatch = false;
+            }
+        }
+        checkPass(allFiniteInRange && exactMatch,
+                  "computeSharpenEdgeMask sanitizes non-finite luma entries to 0.0f deterministically");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -794,5 +917,6 @@ int main() {
     testOracleParityAcrossSizes();
     testPreLookFusionParity();
     testMultiThreadDeterminism();
+    testOverWhiteAndNonFiniteSafety();
     return rawlab::test::exitCode();
 }

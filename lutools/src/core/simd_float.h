@@ -259,6 +259,7 @@ inline void convolveRowVertical(
 }
 
 // 1D horizontal sliding min & max over [x - radius, x + radius] with clamped borders.
+// Precondition: src contains finite floats (NEON vmin/vmax and SSE2 min/max differ on NaN order).
 inline void minMaxRowHorizontal(
     const float* src,
     float* dstMin,
@@ -377,6 +378,7 @@ inline void minMaxRowHorizontal(
 }
 
 // 1D vertical min & max reduction across row pointers.
+// Precondition: minRows and maxRows contain finite floats.
 inline void minMaxRowVertical(
     const float* const* minRows,
     const float* const* maxRows,
@@ -457,6 +459,7 @@ inline void minMaxRowVertical(
 }
 
 // 3-tap horizontal maximum with clamped borders (src != dst).
+// Precondition: src contains finite floats (NEON vmaxq_f32 and SSE2 _mm_max_ps differ on NaN order).
 inline void max3RowHorizontal(const float* src, float* dst, int width) noexcept {
     if (width <= 0) return;
     if (width == 1) {
@@ -517,6 +520,7 @@ inline void max3RowHorizontal(const float* src, float* dst, int width) noexcept 
 }
 
 // 3-tap vertical maximum across row0, row1, row2.
+// Precondition: input rows contain finite floats.
 inline void max3RowVertical(
     const float* row0,
     const float* row1,
@@ -842,10 +846,10 @@ struct SrgbTransferLut {
     }
 
     inline float decode(float x) const noexcept {
-        if (x <= kDecodeKnee) return x / 12.92f;
+        if (!(x > kDecodeKnee)) return x / 12.92f;
         if (x >= 1.0f) return x == 1.0f ? 1.0f : std::pow((x + 0.055f) / 1.055f, 2.4f);
         const float scaled = std::clamp((x - kDecodeKnee) * kDecodeScale, 0.0f, static_cast<float>(kSize));
-        const int idx = std::min(kSize - 1, static_cast<int>(scaled));
+        const int idx = std::clamp(static_cast<int>(scaled), 0, kSize - 1);
         const float t = scaled - static_cast<float>(idx);
         const float lo = decodeTable[static_cast<size_t>(idx)];
         const float hi = decodeTable[static_cast<size_t>(idx + 1)];
@@ -853,11 +857,11 @@ struct SrgbTransferLut {
     }
 
     inline float encode(float x) const noexcept {
-        if (x <= kEncodeKnee) return 12.92f * x;
+        if (!(x > kEncodeKnee)) return 12.92f * x;
         if (x >= 1.0f) return x == 1.0f ? 1.0f : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
         const float s = std::sqrt(x);
         const float scaled = std::clamp((s - kEncodeSqrtMin) * kEncodeSqrtScale, 0.0f, static_cast<float>(kSize));
-        const int idx = std::min(kSize - 1, static_cast<int>(scaled));
+        const int idx = std::clamp(static_cast<int>(scaled), 0, kSize - 1);
         const float t = scaled - static_cast<float>(idx);
         const float lo = encodeSqrtTable[static_cast<size_t>(idx)];
         const float hi = encodeSqrtTable[static_cast<size_t>(idx + 1)];
