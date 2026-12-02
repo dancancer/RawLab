@@ -12,6 +12,9 @@
 #include <limits>
 #include <string>
 #include <vector>
+#if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+#include <opencv2/core.hpp>
+#endif
 
 namespace {
 using rawlab::test::check;
@@ -418,6 +421,92 @@ void testMetalParityGoldens() {
     }
 }
 
+void testParallelDeterminismAndFailurePrecedence() {
+    // 512x256 = 131,072 像素，超过 parallelRowRanges 的 65,536 并行门槛，覆盖多线程路径。
+    constexpr uint32_t kW = 512, kH = 256;
+    std::vector<float> hdrValues(size_t(kW) * kH * 3);
+    std::vector<float> sdrValues(size_t(kW) * kH * 3);
+    uint32_t seed = 0x13579bdfu;
+    auto nextUnit = [&]() -> float {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return float(seed & 0xffffu) / 65535.0f;
+    };
+    for (size_t i = 0; i < size_t(kW) * kH; ++i) {
+        hdrValues[i * 3 + 0] = nextUnit() * 6.0f - 0.05f;
+        hdrValues[i * 3 + 1] = nextUnit() * 5.0f;
+        hdrValues[i * 3 + 2] = nextUnit() * 4.0f;
+        sdrValues[i * 3 + 0] = nextUnit() * 1.1f - 0.05f;
+        sdrValues[i * 3 + 1] = nextUnit();
+        sdrValues[i * 3 + 2] = nextUnit();
+    }
+    const auto hdrBuf = plane(hdrValues, kW, kH);
+    const auto sdrBuf = plane(sdrValues, kW, kH);
+
+#if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+    struct RestoreThreads { int count = cv::getNumThreads(); ~RestoreThreads() { cv::setNumThreads(count); } } restore;
+    cv::setNumThreads(1);
+#endif
+    const auto statsSerial = analyze(hdrBuf);
+    check(statsSerial.status == SONY2FUJI_STATUS_OK && total(statsSerial) == kW * kH,
+          "parallel-sized HDR luminance stats succeed at 1 thread");
+    const uint32_t modes[] = {
+        SONY2FUJI_HDR_DISPLAY_P3,
+        SONY2FUJI_HDR_DISPLAY_P3 | SONY2FUJI_HDR_DISPLAY_SDR | SONY2FUJI_HDR_DISPLAY_CLAMP_SDR,
+        SONY2FUJI_HDR_DISPLAY_FALSE_COLOR,
+        SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB | SONY2FUJI_HDR_DISPLAY_SDR | SONY2FUJI_HDR_DISPLAY_CLAMP_SDR,
+    };
+    std::vector<std::vector<uint8_t>> serialOutputs;
+    for (uint32_t flags : modes) {
+        const size_t bpp = (flags & SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB) ? 4 : 8;
+        std::vector<uint8_t> out(size_t(kW) * kH * bpp, 0xaa);
+        const auto st = sony2fuji_hdr_display_into(&hdrBuf, &sdrBuf, 2.5f, statsSerial.peak, flags,
+            out.data(), out.size(), size_t(kW) * bpp);
+        check(st == SONY2FUJI_STATUS_OK, "parallel-sized HDR display succeeds at 1 thread");
+        serialOutputs.push_back(std::move(out));
+    }
+#if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+    cv::setNumThreads(4);
+    const auto statsParallel = analyze(hdrBuf);
+    uint32_t peakSerialBits = 0, peakParallelBits = 0;
+    std::memcpy(&peakSerialBits, &statsSerial.peak, sizeof(peakSerialBits));
+    std::memcpy(&peakParallelBits, &statsParallel.peak, sizeof(peakParallelBits));
+    check(statsParallel.status == SONY2FUJI_STATUS_OK &&
+          statsParallel.bins == statsSerial.bins &&
+          statsParallel.above == statsSerial.above &&
+          peakParallelBits == peakSerialBits,
+          "HDR luminance statistics are bit-identical at 1 and 4 threads");
+    for (size_t idx = 0; idx < std::size(modes); ++idx) {
+        const uint32_t flags = modes[idx];
+        const size_t bpp = (flags & SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB) ? 4 : 8;
+        std::vector<uint8_t> out(size_t(kW) * kH * bpp, 0x55);
+        const auto st = sony2fuji_hdr_display_into(&hdrBuf, &sdrBuf, 2.5f, statsSerial.peak, flags,
+            out.data(), out.size(), size_t(kW) * bpp);
+        check(st == SONY2FUJI_STATUS_OK && out == serialOutputs[idx],
+              "HDR display output bytes are bit-identical at 1 and 4 threads for mode " + std::to_string(idx));
+    }
+#endif
+
+    // 混合错误在并行行分块下仍保持首行优先的确定性返回码。
+    auto mixedA = hdrValues;
+    mixedA[(size_t(12) * kW + 7) * 3] = 70000.0f;   // Unrepresentable 在前
+    mixedA[(size_t(200) * kW + 9) * 3] = kNaN;       // NonFinite 在后
+    const auto mixedABuf = plane(mixedA, kW, kH);
+    std::vector<uint8_t> scratch(size_t(kW) * kH * 8);
+    check(sony2fuji_hdr_display_into(&mixedABuf, &sdrBuf, 4.0f, 4.0f, 0,
+          scratch.data(), scratch.size(), size_t(kW) * 8) == SONY2FUJI_STATUS_PROCESSING_ERROR,
+          "parallel mapDisplay preserves earlier-row Unrepresentable precedence over later-row NonFinite");
+
+    auto mixedB = hdrValues;
+    mixedB[(size_t(12) * kW + 7) * 3] = kNaN;        // NonFinite 在前
+    mixedB[(size_t(200) * kW + 9) * 3] = 70000.0f;   // Unrepresentable 在后
+    const auto mixedBBuf = plane(mixedB, kW, kH);
+    check(sony2fuji_hdr_display_into(&mixedBBuf, &sdrBuf, 4.0f, 4.0f, 0,
+          scratch.data(), scratch.size(), size_t(kW) * 8) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+          "parallel mapDisplay preserves earlier-row NonFinite precedence over later-row Unrepresentable");
+}
+
 } // namespace
 
 int main() {
@@ -431,6 +520,7 @@ int main() {
         testFlagCombinations();
         testShoulderCurve();
         testMetalParityGoldens();
+        testParallelDeterminismAndFailurePrecedence();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         return 1;

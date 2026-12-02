@@ -2503,6 +2503,7 @@ RenderStatus Pipeline::processImpl(
     local.outputSharpening = outputSharpening_;
     local.basicV3 = basicV3;
     local.basicTone = basicV3 ? basicTone : BasicToneV3{};
+    local.dehazeCache = &dehazeAnalysis_;
 
     int basicFieldSourceWidth = 0;
     int basicFieldSourceHeight = 0;
