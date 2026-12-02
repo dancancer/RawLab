@@ -70,7 +70,8 @@ int main() {
     D3D11_SHADER_BUFFER_DESC spatialDesc{};
     if (FAILED(spatialBuffer->GetDesc(&spatialDesc)) || spatialDesc.Size != sizeof(sony2fuji::SpatialGpuParams)) return 1;
 
-    std::cout << "PASS: cs_5_0 color & spatial shaders compile; reflected constants match the 4624-byte and 224-byte host layouts\n";
+    std::cout << "PASS: cs_5_0 color & spatial shaders compile; reflected constants match the 4624-byte and "
+              << sizeof(sony2fuji::SpatialGpuParams) << "-byte host layouts\n";
     std::cout << "Shader compilation/reflection does not establish hardware GPU execution\n";
     return 0;
 }

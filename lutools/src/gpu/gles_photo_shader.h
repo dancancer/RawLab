@@ -197,7 +197,8 @@ vec2 sampleBasicToneField(uvec2 coord, uvec2 coordSize) {
     uint fw = max(1u, basicFieldSize.x);
     uint fh = max(1u, basicFieldSize.y);
     vec2 maxIdx = vec2(float(fw - 1u), float(fh - 1u));
-    vec2 f = clamp((vec2(coord) + 0.5) * vec2(float(fw), float(fh)) / vec2(coordSize) - 0.5, vec2(0.0), maxIdx);
+    vec2 uv = basicTone.zw + ((vec2(coord) + 0.5) / vec2(coordSize)) * colorGradingMix.zw;
+    vec2 f = clamp(uv * vec2(float(fw), float(fh)) - 0.5, vec2(0.0), maxIdx);
     uvec2 low = uvec2(floor(f));
     uvec2 high = min(low + 1u, uvec2(fw - 1u, fh - 1u));
     vec2 t = f - vec2(low);
@@ -225,15 +226,18 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     }
     if (evalPhase != 3) {
         vec3 linear = inputColor;
+        bool isDisplay = curveFlags.z != 0u;
         if (dcpOffsets.w != 0u) {
             pixel = dcpApplyLookPixel(
                 linear,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, strength, isDisplay);
         } else {
-            pixel = vec3(neutral(linear.r), neutral(linear.g), neutral(linear.b));
+            pixel = isDisplay
+                ? vec3(dcpSrgbGamma(linear.r), dcpSrgbGamma(linear.g), dcpSrgbGamma(linear.b))
+                : vec3(neutral(linear.r), neutral(linear.g), neutral(linear.b));
             if (useLut) {
                 vec3 lookInput = pixel;
                 if (!inputIsSRGB) {
@@ -334,6 +338,7 @@ layout(std140, binding = 0) uniform SpatialParams {
     uvec4 spFlags;    // basicV3, fieldWidth, fieldHeight, fieldOffset
     uvec4 spBandDims; // srcRows, auxRows, dstWidth, dstHeight
     vec4 spWeights[7];
+    vec4 spRoiRect;
 };
 
 vec3 spLoadSrc(int x, int y) {
@@ -381,6 +386,7 @@ float spReadWeight(uint idx) {
 #define SP_GREEN_CENTER defringeCfg.w
 #define SP_AIRLIGHT spAirlight
 #define SP_FLAGS spFlags
+#define SP_ROI_RECT spRoiRect
 )glsl") + photoSpatialShaderBody() + R"glsl(
 #undef SP_FN
 #undef SP_V3
@@ -405,6 +411,7 @@ float spReadWeight(uint idx) {
 #undef SP_GREEN_CENTER
 #undef SP_AIRLIGHT
 #undef SP_FLAGS
+#undef SP_ROI_RECT
 
 void main() {
     uint i = gl_GlobalInvocationID.x;

@@ -24,14 +24,14 @@ cbuffer Params : register(b0) {
     float4 colorGrading[3];
     float4 curveRanges[128], curveTangents[128];
     uint4 curveCounts; // master, R, G, B
-    uint4 curveFlags;  // applyToLuminosity, parametricActive, 0, 0
+    uint4 curveFlags;  // applyToLuminosity, parametricActive, displayInput, 0
     float4 parametricAmps;
     float4 parametricSplits;
     float4 colorGradingGlobal;
-    float4 colorGradingMix;
+    float4 colorGradingMix; // blending, balance, roiScaleX, roiScaleY
     uint4 band; // source row, destination row, output rows, evalPhase
     uint4 basicV3; // basicV3, basicToneActive, fieldWidth, fieldHeight
-    float4 basicTone; // highlights, shadows, reserved, reserved
+    float4 basicTone; // highlights, shadows, roiOffsetX, roiOffsetY
 };
 cbuffer DcpParamsBuffer : register(b1) {
     float4 dcpInput[3];
@@ -165,7 +165,8 @@ float3 applyHsl(float3 pixel) {
 float2 sampleBasicToneField(uint2 coord, uint2 coordSize) {
     uint fw = max(1u, basicV3.z);
     uint fh = max(1u, basicV3.w);
-    float2 f = clamp((float2(coord) + 0.5) * float2(fw, fh) / float2(coordSize) - 0.5, float2(0.0, 0.0), float2(fw - 1u, fh - 1u));
+    float2 uv = basicTone.zw + ((float2(coord) + 0.5) / float2(coordSize)) * colorGradingMix.zw;
+    float2 f = clamp(uv * float2(fw, fh) - 0.5, float2(0.0, 0.0), float2(fw - 1u, fh - 1u));
     uint2 low = (uint2)floor(f);
     uint2 high = min(low + 1u, uint2(fw - 1u, fh - 1u));
     float2 t = f - float2(low);
@@ -189,15 +190,18 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
     }
     if (evalPhase != 3u) {
         float3 scene = inputColor;
+        bool isDisplay = curveFlags.z != 0u;
         if (control.z == 2u) {
             pixel = dcpApplyLookPixel(
                 scene,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w, isDisplay);
         } else {
-            pixel=float3(neutral(scene.r),neutral(scene.g),neutral(scene.b));
+            pixel = isDisplay
+                ? float3(dcpSrgbGamma(scene.r), dcpSrgbGamma(scene.g), dcpSrgbGamma(scene.b))
+                : float3(neutral(scene.r), neutral(scene.g), neutral(scene.b));
             if(control.z == 1u) {
                 float3 lutInput=pixel;
                 if(logTransfer.w==0) {
@@ -291,6 +295,7 @@ cbuffer SpatialParamsBuffer : register(b0) {
     uint4 spFlags;
     uint4 spBandDims;    // srcRows, auxRows, dstWidth, dstHeight
     float4 spWeights[7];
+    float4 spRoiRect;
 };
 StructuredBuffer<float3> spSrc : register(t0);
 StructuredBuffer<float3> spAux : register(t1);
@@ -340,6 +345,7 @@ float spReadWeight(uint idx) {
 #define SP_GREEN_CENTER spDefringeCfg.w
 #define SP_AIRLIGHT spAirlight
 #define SP_FLAGS spFlags
+#define SP_ROI_RECT spRoiRect
 )hlsl") + photoSpatialShaderBody() + R"hlsl(
 #undef SP_FN
 #undef SP_V3
@@ -364,6 +370,7 @@ float spReadWeight(uint idx) {
 #undef SP_GREEN_CENTER
 #undef SP_AIRLIGHT
 #undef SP_FLAGS
+#undef SP_ROI_RECT
 
 [numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID) {

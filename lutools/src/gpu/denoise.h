@@ -2,6 +2,7 @@
 
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/photo_geometry.h"
 #include "gpu/photo_gpu.h"
 #include "sony2fuji/processing_version.h"
 #include <algorithm>
@@ -37,8 +38,10 @@ bool gpuWaveletFilter(const float* input, int width, int height,
                       const WaveletFilterSettings& settings, float* output);
 bool gpuGuidedFilter(const float* guide, const float* input, int width, int height,
                      int radius, float epsilon, float* output);
-bool gpuPhotoEffects(ImageData& image, const PhotoEffectsOptions& settings);
+bool gpuPhotoEffects(ImageData& image, const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {});
 bool gpuDetailFilter(ImageData& image, float noiseReduction, float sharpening);
-bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options);
+bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
+                   const FilmOpticsField* precomputedField = nullptr,
+                   const SubRectMap& roiMap = {});
 
 } // namespace sony2fuji

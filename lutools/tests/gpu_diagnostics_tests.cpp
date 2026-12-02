@@ -106,11 +106,34 @@ int main() {
     const auto bufferReq = makeBufferRequest(pixels, 16, 16, SONY2FUJI_INPUT_BUFFER);
     const auto displayReq = makeBufferRequest(pixels, 16, 16, SONY2FUJI_INPUT_DISPLAY_BUFFER);
 
-    // 1. Display buffer falls back to CPU with DISPLAY_INPUT.
+    // 1. Display buffer (JPEG/PNG/HEIC/TIFF) runs on GPU when a native backend is available.
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+    {
+        setGpuMode(session, SONY2FUJI_GPU_AUTO);
+        sony2fuji_buffer out{};
+        assert(sony2fuji_process(session, &displayReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        if (rawlabtest::nativeGpuAvailable()) {
+            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
+            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+            setGpuMode(session, SONY2FUJI_GPU_FORCE);
+            assert(sony2fuji_process(session, &displayReq, &out) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&out);
+            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
+            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+        } else {
+            assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
+            const auto reason = sony2fuji_session_get_gpu_fallback_reason(session);
+            assert(reason == SONY2FUJI_GPU_FALLBACK_GPU_DISABLED ||
+                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER);
+        }
+    }
+#else
     expectFallback(session, displayReq,
-                   SONY2FUJI_GPU_FALLBACK_DISPLAY_INPUT,
-                   SONY2FUJI_GPU_FALLBACK_DISPLAY_INPUT,
-                   "display_input");
+                   SONY2FUJI_GPU_FALLBACK_GPU_DISABLED,
+                   SONY2FUJI_GPU_FALLBACK_GPU_DISABLED,
+                   "display_input_no_backend");
+#endif
 
     // 2. BasicV3 tone controls run on GPU when a native backend is available.
     resetAllSessionControls(session);

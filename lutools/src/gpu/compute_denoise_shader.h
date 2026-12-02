@@ -44,16 +44,25 @@ float grainNoise(float x, float y, uint seed) {
     return (top * (1.0 - fy) + bottom * fy) / sqrt(variance);
 }
 float effectsLuminance(V3 pixel) { return clamp(dot(pixel, V3(.2126, .7152, .0722)), 0.0, 1.0); }
-V3 photoEffects(V3 pixel, uint x, uint y) {
+V3 photoEffects(V3 pixel, uint lx, uint ly) {
+    uint effW = roiFullSize.x > 0u ? roiFullSize.x : width;
+    uint effH = roiFullSize.y > 0u ? roiFullSize.y : height;
+    uint x = lx, y = ly;
+    if (roiFullSize.x > 0u && roiFullSize.y > 0u) {
+        float u = roiRect.x + ((float(lx) + 0.5) / float(width)) * roiRect.z;
+        float v = roiRect.y + ((float(ly) + 0.5) / float(height)) * roiRect.w;
+        x = uint(clamp(int(floor(u * float(effW))), 0, int(effW) - 1));
+        y = uint(clamp(int(floor(v * float(effH))), 0, int(effH) - 1));
+    }
     if (vignette.x != 0.0) {
-        float circle = max(0.0, vignette.z / 100.0), shortSide = float(min(width, height));
-        float axisX = (float(width) * (1.0 - circle) + shortSide * circle) * .5;
-        float axisY = (float(height) * (1.0 - circle) + shortSide * circle) * .5;
+        float circle = max(0.0, vignette.z / 100.0), shortSide = float(min(effW, effH));
+        float axisX = (float(effW) * (1.0 - circle) + shortSide * circle) * .5;
+        float axisY = (float(effH) * (1.0 - circle) + shortSide * circle) * .5;
         float power = 2.0 + max(0.0, -vignette.z / 100.0) * 6.0;
         float radius = .35 + vignette.y * .01, feather = vignette.w / 100.0;
         float inner = radius * (1.0 - feather * .8), outer = radius + feather * .4;
-        float nx = abs((float(x) + .5 - float(width) * .5) / axisX);
-        float ny = abs((float(y) + .5 - float(height) * .5) / axisY);
+        float nx = abs((float(x) + .5 - float(effW) * .5) / axisX);
+        float ny = abs((float(y) + .5 - float(effH) * .5) / axisY);
         float distance = power == 2.0 ? sqrt(nx * nx + ny * ny) : pow(pow(nx, power) + pow(ny, power), 1.0 / power);
         float mask = effectSmooth((distance - inner) / max(outer - inner, 2.0 / shortSide));
         if (vignette.x < 0.0) mask *= 1.0 - grain.x / 100.0 * effectSmooth((effectsLuminance(pixel) - .5) * 2.0);
@@ -294,16 +303,18 @@ inline constexpr const char* kFilterShaderBodyPart2 = R"shader(    } else if (st
     } else if (stage == 16u) {
         y += int(outputRow);
         V3 pixel = imagePixel(x, y);
+        float u = roiRect.x + ((float(x) + 0.5) / float(width)) * roiRect.z;
+        float v = roiRect.y + ((float(y) + 0.5) / float(height)) * roiRect.w;
         float halGlow = 0.0;
         if (vignette.y > 0.5 && step > 0u && level > 0u) {
-            float hx = (float(x) + 0.5) * (float(step) / float(width)) - 0.5;
-            float hy = (float(y) + 0.5) * (float(level) / float(height)) - 0.5;
+            float hx = u * float(step) - 0.5;
+            float hy = v * float(level) - 0.5;
             halGlow = foFetchProxyB1(0u, step, level, hx, hy);
         }
         V3 bloomGlow = V3(0.0, 0.0, 0.0);
         if (vignette.z > 0.5 && direction > 0u && firmThreshold > 0u) {
-            float bx = (float(x) + 0.5) * (float(direction) / float(width)) - 0.5;
-            float by = (float(y) + 0.5) * (float(firmThreshold) / float(height)) - 0.5;
+            float bx = u * float(direction) - 0.5;
+            float by = v * float(firmThreshold) - 0.5;
             bloomGlow = foFetchProxyB3(channels, direction, firmThreshold, bx, by);
         }
         V3 blended = foApplyOpticsBlend(pixel, halGlow, bloomGlow, strength, epsilon, vignette.x);

@@ -462,6 +462,8 @@ private:
         bool displayInput,
         bool normalX3f,
         bool waveletActive,
+        bool c5Wavelet,
+        bool gpuPipeline,
         int chromaMode,
         bool basicV3,
         float exposure,

@@ -21,8 +21,10 @@ struct FilterParams {
     uint32_t direction = 0;
     uint32_t sourceRow = 0, outputRow = 0, baseIndex = 0, firmThreshold = 0;
     float vignette[4]{}, grain[4]{};
+    float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    uint32_t roiFullSize[4]{};
 };
-static_assert(sizeof(FilterParams) == 96 && offsetof(FilterParams, firmThreshold) == 60,
+static_assert(sizeof(FilterParams) == 128 && offsetof(FilterParams, firmThreshold) == 60,
               "Native compute parameter layout");
 
 struct FilterBuffer {
@@ -54,8 +56,11 @@ bool computeWaveletFilter(FilterDevice& device, const float* input, int width, i
                           const WaveletFilterSettings& settings, float* output);
 bool computeGuidedFilter(FilterDevice& device, const float* guide, const float* input,
                          int width, int height, int radius, float epsilon, float* output);
-bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings);
+bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings,
+                         const SubRectMap& roiMap = {});
 bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseReduction, float sharpening);
-bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options);
+bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
+                       const FilmOpticsField* precomputedField = nullptr,
+                       const SubRectMap& roiMap = {});
 
 } // namespace sony2fuji

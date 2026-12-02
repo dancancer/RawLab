@@ -98,8 +98,13 @@ struct PhotoParams {
     uint32_t fullWorkHeight;
     float basicHighlights;
     float basicShadows;
+    uint32_t displayInput;
+    float roiOffsetX;
+    float roiOffsetY;
+    float roiScaleX;
+    float roiScaleY;
 };
-static_assert(sizeof(PhotoParams) == 3544, "Photo Metal parameter layout");
+static_assert(sizeof(PhotoParams) == 3564, "Photo Metal parameter layout");
 static_assert(offsetof(PhotoParams, hslHue) == 192, "HSL Metal options offset");
 static_assert(offsetof(PhotoParams, colorGrading) == 316, "Grading Metal options offset");
 static_assert(offsetof(PhotoParams, customCurveCount) == 388, "Curve Metal options offset");
@@ -111,8 +116,10 @@ struct PhotoEffectsParams {
     uint32_t width, height;
     sony2fuji::PhotoEffectsOptions effects;
     uint32_t rowOffset, rows;
+    uint32_t fullWidth, fullHeight;
+    float roiOffsetX, roiOffsetY, roiScaleX, roiScaleY;
 };
-static_assert(sizeof(PhotoEffectsParams) == 56, "Photo effects Metal parameter layout");
+static_assert(sizeof(PhotoEffectsParams) == 80, "Photo effects Metal parameter layout");
 static_assert(offsetof(PhotoEffectsParams, effects) == 8, "Photo effects Metal options offset");
 
 struct MetalContext {
@@ -225,6 +232,11 @@ struct Params {
     uint fullWorkHeight;
     float basicHighlights;
     float basicShadows;
+    uint displayInput;
+    float roiOffsetX;
+    float roiOffsetY;
+    float roiScaleX;
+    float roiScaleY;
 };
 
 inline float customToneCurve(float x, constant Params& p) {
@@ -446,8 +458,10 @@ kernel void matrixExposure(
         uint py = gid / params.srcWidth + params.srcRowOffset;
         uint fw = params.basicFieldWidth;
         uint fh = params.basicFieldHeight;
-        float fx = clamp((float(px) + 0.5f) * float(fw) / float(params.srcWidth) - 0.5f, 0.0f, float(fw - 1u));
-        float fy = clamp((float(py) + 0.5f) * float(fh) / float(params.fullWorkHeight) - 0.5f, 0.0f, float(fh - 1u));
+        float u = params.roiOffsetX + ((float(px) + 0.5f) / float(params.srcWidth)) * params.roiScaleX;
+        float v = params.roiOffsetY + ((float(py) + 0.5f) / float(params.fullWorkHeight)) * params.roiScaleY;
+        float fx = clamp(u * float(fw) - 0.5f, 0.0f, float(fw - 1u));
+        float fy = clamp(v * float(fh) - 0.5f, 0.0f, float(fh - 1u));
         uint x0 = uint(floor(fx));
         uint y0 = uint(floor(fy));
         uint x1 = min(x0 + 1u, fw - 1u);
@@ -479,7 +493,9 @@ kernel void baseAndLUT(
         return;
     }
     float3 value = float3(source[gid]);
-    float3 base = float3(neutralDisplay(value.r), neutralDisplay(value.g), neutralDisplay(value.b));
+    float3 base = params.displayInput != 0u
+        ? float3(srgbGamma(value.r), srgbGamma(value.g), srgbGamma(value.b))
+        : float3(neutralDisplay(value.r), neutralDisplay(value.g), neutralDisplay(value.b));
     if (params.useLut == 0u) {
         destination[gid] = packed_float3(base);
         return;
@@ -704,6 +720,7 @@ struct SpatialParams {
     uint4 flags;
     uint4 bandDims;
     float4 weights[7];
+    float4 roiRect;
 };
 
 inline float3 spLoadBand(device const packed_float3* buf, int x, int y, uint w, uint rowOff, uint rowCount) {
@@ -743,6 +760,7 @@ inline float spReadWeight(constant SpatialParams& p, uint idx) {
 #define SP_GREEN_CENTER sp.defringeGreenCenter
 #define SP_AIRLIGHT sp.airlight
 #define SP_FLAGS sp.flags
+#define SP_ROI_RECT sp.roiRect
 )metal") + sony2fuji::photoSpatialShaderBody() + R"metal(
 #undef SP_FN
 #undef SP_V3
@@ -767,6 +785,7 @@ inline float spReadWeight(constant SpatialParams& p, uint idx) {
 #undef SP_GREEN_CENTER
 #undef SP_AIRLIGHT
 #undef SP_FLAGS
+#undef SP_ROI_RECT
 
 #define DEFINE_SPATIAL_KERNEL(KERNEL_NAME, HELPER_FN) \
 kernel void KERNEL_NAME( \
@@ -1182,6 +1201,13 @@ PhotoParams makeParams(
         params.colorGradingBlending = grading.blending;
         params.colorGradingBalance = grading.balance;
     }
+    params.displayInput = renderParams.displayInput ? 1u : 0u;
+    float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, roiRect);
+    params.roiOffsetX = roiRect[0];
+    params.roiOffsetY = roiRect[1];
+    params.roiScaleX = roiRect[2];
+    params.roiScaleY = roiRect[3];
     params.noiseReduction = renderParams.noiseReduction;
     params.sharpening = renderParams.sharpening;
     if (cachedLUT) {
@@ -1493,8 +1519,10 @@ bool renderPhotoMetalImpl(
             "Processing pixel count exceeds Metal 32-bit limit");
     }
 
+    const auto [texDiagW, texDiagH] = sony2fuji::resolveTextureSourceSize(
+        static_cast<int>(processingWidth), static_cast<int>(processingHeight), renderParams.roiMap);
     const float texSigma = textureActive
-        ? sony2fuji::textureBlurSigma(static_cast<int>(processingWidth), static_cast<int>(processingHeight))
+        ? sony2fuji::textureBlurSigma(texDiagW, texDiagH)
         : 1.0f;
     const uint32_t texRadius = textureActive
         ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * texSigma)), 2, 12))
@@ -1688,6 +1716,50 @@ bool renderPhotoMetalImpl(
         outComp.halProxyHeight = halH;
         outComp.bloomProxyWidth = bloomW;
         outComp.bloomProxyHeight = bloomH;
+        outComp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
+        outComp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
+        outComp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
+        return true;
+    };
+    auto uploadPrecomputedFilmOpticsGlow = [&](const sony2fuji::FilmOpticsField& field,
+                                               const sony2fuji::FilmOpticsOptions& opt,
+                                               __strong id<MTLBuffer>& outGlow,
+                                               sony2fuji::FilmOpticsGpuParams& outComp) -> bool {
+        outGlow = nil;
+        outComp = {};
+        if (!opt.active() || field.empty()) return true;
+        const bool hasHal = opt.halationAmount > 0.0f && field.halWidth > 0 && field.halHeight > 0 && !field.halGlow.empty();
+        const bool hasBloom = opt.bloomAmount > 0.0f && field.bloomWidth > 0 && field.bloomHeight > 0 && !field.bloomGlow.empty();
+        if (!hasHal && !hasBloom) {
+            outGlow = context.filmOpticsDummyBuffer;
+            return true;
+        }
+        const size_t halFloats = hasHal ? field.halGlow.size() : 0u;
+        const size_t bloomFloats = hasBloom ? field.bloomGlow.size() : 0u;
+        const size_t totalBytes = (halFloats + bloomFloats) * sizeof(float);
+        if (totalBytes > budget) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Precomputed Metal film optics glow buffer exceeds limit");
+        }
+        outGlow = makeBuffer(context.device, totalBytes);
+        if (!outGlow) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to allocate Metal precomputed film optics glow buffer");
+        }
+        if (hasHal) {
+            std::memcpy(outGlow.contents, field.halGlow.data(), halFloats * sizeof(float));
+        }
+        if (hasBloom) {
+            std::memcpy(static_cast<float*>(outGlow.contents) + halFloats,
+                field.bloomGlow.data(), bloomFloats * sizeof(float));
+        }
+        outComp.bloomOffsetFloats = static_cast<uint32_t>(halFloats);
+        outComp.halProxyWidth = hasHal ? static_cast<uint32_t>(field.halWidth) : 0u;
+        outComp.halProxyHeight = hasHal ? static_cast<uint32_t>(field.halHeight) : 0u;
+        outComp.bloomProxyWidth = hasBloom ? static_cast<uint32_t>(field.bloomWidth) : 0u;
+        outComp.bloomProxyHeight = hasBloom ? static_cast<uint32_t>(field.bloomHeight) : 0u;
         outComp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
         outComp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
         outComp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
@@ -1904,6 +1976,7 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[0] = bandRows;
                     sp.bandDims[1] = bandRows;
                     sp.strength = renderParams.atmosphere.dehaze;
+                    sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
                     if (!encodeSpatialKernel(command, context.dehazePipeline, context.device, sp,
                                              current, next, current, dehazeFieldBuffer)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -1937,6 +2010,7 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[0] = bandRows;
                     sp.bandDims[1] = bandRows;
                     sp.strength = renderParams.atmosphere.clarity;
+                    sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
                     if (!encodeSpatialKernel(command, context.clarityPipeline, context.device, sp,
                                              current, next, current, clarityFieldBuffer)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -1966,6 +2040,7 @@ bool renderPhotoMetalImpl(
                     comp.height = workHeight;
                     comp.rowOffset = work.first;
                     comp.rows = bandRows;
+                    sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
                     id<MTLBuffer> foConstants = makeFilmOpticsParamsBuf(comp);
                     if (!foConstants || !encodeKernel(command, context.filmOpticsCompositePipeline, foConstants,
                         current, next, nil, size_t(workWidth) * bandRows, nullptr, nil, filmOpticsGlow)) {
@@ -2017,7 +2092,16 @@ bool renderPhotoMetalImpl(
                         }
                     }
                     if (renderParams.effects.active()) {
-                        const PhotoEffectsParams values{workWidth, workHeight, renderParams.effects, work.first, bandRows};
+                        float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+                        sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, roiRect);
+                        const uint32_t effFullW = renderParams.roiMap.active()
+                            ? static_cast<uint32_t>(renderParams.roiMap.fullWidth) : 0u;
+                        const uint32_t effFullH = renderParams.roiMap.active()
+                            ? static_cast<uint32_t>(renderParams.roiMap.fullHeight) : 0u;
+                        const PhotoEffectsParams values{
+                            workWidth, workHeight, renderParams.effects, work.first, bandRows,
+                            effFullW, effFullH, roiRect[0], roiRect[1], roiRect[2], roiRect[3]
+                        };
                         id<MTLBuffer> effectConstants = [context.device newBufferWithBytes:&values
                             length:sizeof(values) options:MTLResourceStorageModeShared];
                         if (!effectConstants || !encodeKernel(command, context.effectsPipeline, effectConstants,
@@ -2061,15 +2145,53 @@ bool renderPhotoMetalImpl(
     const int diagSrcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : static_cast<int>(processingWidth);
     const int diagSrcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : static_cast<int>(processingHeight);
     const bool filmOpticsActive = renderParams.filmOptics.active();
+    const bool hasPreDehaze = dehazeActive && renderParams.precomputedDehaze && !renderParams.precomputedDehaze->slope.empty();
+    const bool hasPreClarity = clarityActive && renderParams.precomputedClarity && !renderParams.precomputedClarity->empty();
+    const bool hasPreFilmOptics = filmOpticsActive && renderParams.precomputedFilmOptics && !renderParams.precomputedFilmOptics->empty();
+    const bool needDehazeAnalysis = dehazeActive && !hasPreDehaze;
+    const bool needClarityAnalysis = clarityActive && !hasPreClarity;
+    const bool needFilmOpticsBuild = filmOpticsActive && !hasPreFilmOptics;
+
+    if (hasPreDehaze) {
+        std::vector<float> dehazeData;
+        sony2fuji::packDehazeAnalysisBuffer(*renderParams.precomputedDehaze, dehazeData, dehazeParamsTemplate);
+        dehazeFieldBuffer = makeFloatBuffer(context.device, dehazeData, budget);
+        if (!dehazeFieldBuffer) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to upload Metal precomputed dehaze field buffer");
+        }
+    }
+    if (hasPreClarity) {
+        std::vector<float> clarityData;
+        sony2fuji::packClarityFieldBuffer(*renderParams.precomputedClarity, clarityData, clarityParamsTemplate);
+        clarityFieldBuffer = makeFloatBuffer(context.device, clarityData, budget);
+        if (!clarityFieldBuffer) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to upload Metal precomputed clarity field buffer");
+        }
+    }
+    id<MTLBuffer> preFilmOpticsGlow = nil;
+    sony2fuji::FilmOpticsGpuParams preFilmOpticsComp{};
+    if (hasPreFilmOptics) {
+        if (!uploadPrecomputedFilmOpticsGlow(*renderParams.precomputedFilmOptics, renderParams.filmOptics,
+                preFilmOpticsGlow, preFilmOpticsComp)) {
+            return false;
+        }
+    }
+
     ImageData result;
-    if (!dehazeActive && renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive) {
+    if (!needDehazeAnalysis && renderParams.chromaDenoise == 0 && !needClarityAnalysis && !needFilmOpticsBuild) {
         result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
-        if (!runBands(input, result, earlyResize, kStagePreLook | kStageTone | kStageNoise | kStagePostClarity)) {
+        if (!runBands(input, result, earlyResize,
+                kStagePreLook | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
+                0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) {
             return false;
         }
     } else {
         ImageData work(static_cast<int>(processingWidth), static_cast<int>(processingHeight));
-        if (dehazeActive) {
+        if (needDehazeAnalysis) {
             if (!runBands(input, work, earlyResize, kStagePreLook)) return false;
             sony2fuji::DehazeAnalysis localDehaze;
             const auto& dehazeState = sony2fuji::resolveDehazeAnalysis(
@@ -2082,17 +2204,19 @@ bool renderPhotoMetalImpl(
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to upload Metal dehaze field buffer");
             }
-            if (renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive) {
+            if (renderParams.chromaDenoise == 0 && !needClarityAnalysis && !needFilmOpticsBuild) {
                 result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
-                if (!runBands(work, result, false, kStageDehaze | kStageTone | kStageNoise | kStagePostClarity)) return false;
+                if (!runBands(work, result, false,
+                        kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
+                        0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
                 output = std::move(result);
                 return true;
             }
             if (!runBands(work, work, false, kStageDehaze | kStageTone)) return false;
         } else {
-            const uint32_t earlyStages = (renderParams.chromaDenoise == 0 && !clarityActive)
-                ? (kStagePreLook | kStageTone | kStageNoise | kStageTexture)
-                : (kStagePreLook | kStageTone);
+            const uint32_t earlyStages = (renderParams.chromaDenoise == 0 && !needClarityAnalysis)
+                ? (kStagePreLook | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageTexture)
+                : (kStagePreLook | kStageDehaze | kStageTone);
             if (!runBands(input, work, earlyResize, earlyStages)) return false;
         }
 
@@ -2117,7 +2241,7 @@ bool renderPhotoMetalImpl(
             }
         }
 
-        if (clarityActive) {
+        if (needClarityAnalysis) {
             if (renderParams.noiseReduction > 0.0f) {
                 if (!runBands(work, work, false, kStageNoise)) return false;
             }
@@ -2130,21 +2254,23 @@ bool renderPhotoMetalImpl(
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to upload Metal clarity field buffer");
             }
-            if (!filmOpticsActive) {
+            if (!needFilmOpticsBuild) {
                 result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
-                if (!runBands(work, result, false, kStageClarity | kStagePostClarity)) return false;
+                if (!runBands(work, result, false, kStageClarity | kStagePostClarity,
+                        0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
                 output = std::move(result);
                 return true;
             }
             if (!runBands(work, work, false, kStageClarity | kStageTexture)) return false;
-        } else if (!filmOpticsActive) {
+        } else if (!needFilmOpticsBuild) {
             result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
-            if (!runBands(work, result, false, kStageNoise | kStagePostClarity)) return false;
+            if (!runBands(work, result, false, kStageNoise | kStageClarity | kStagePostClarity,
+                    0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
             output = std::move(result);
             return true;
-        } else if (dehazeActive || renderParams.chromaDenoise != 0) {
-            if (renderParams.noiseReduction > 0.0f || textureActive) {
-                if (!runBands(work, work, false, kStageNoise | kStageTexture)) return false;
+        } else if (needDehazeAnalysis || renderParams.chromaDenoise != 0) {
+            if (renderParams.noiseReduction > 0.0f || clarityActive || textureActive) {
+                if (!runBands(work, work, false, kStageNoise | kStageClarity | kStageTexture)) return false;
             }
         }
 

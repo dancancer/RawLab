@@ -40,19 +40,26 @@ void forceGeometryIsUnsupported() {
 void displayInputRules() {
     auto f = facts(GpuMode::Auto, true);
     f.displayInput = true;
-    RAWLAB_CHECK(cpuFallback(admit(f), GpuFallbackReason::DisplayInput) && !admit(f).sessionGpuPipeline,
-        "Auto + display input -> CPU with fallback DisplayInput");
+    auto a = admit(f);
+    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None &&
+            a.sessionGpuPipeline && a.gpuPipeline,
+        "Auto + display buffer with GPU backend -> admitted on GPU pipeline");
 
     f.gpuMode = GpuMode::Force;
-    auto a = admit(f);
-    RAWLAB_CHECK(rejectedForce(a, GpuFallbackReason::DisplayInput) && a.rejectedAtInput &&
-            a.x3fError == X3fAdmissionError::None,
-        "Force + display buffer -> Unsupported(ForceGpu, DisplayInput) before the backend reset, no X3F text");
+    a = admit(f);
+    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None &&
+            a.sessionGpuPipeline && a.gpuPipeline,
+        "Force + display buffer with GPU backend -> admitted on GPU pipeline");
 
     f.cpuAnalysis = true;
     a = admit(f);
     RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None && !a.gpuPipeline,
         "CPU analysis render ignores Force for display input and reports no fallback");
+
+    f = facts(GpuMode::Force, false);
+    f.displayInput = true;
+    RAWLAB_CHECK(rejectedForce(admit(f), GpuFallbackReason::GpuDisabled),
+        "Force + display buffer without compiled GPU backend -> Unsupported(ForceGpu, GpuDisabled)");
 
     f = facts(GpuMode::Off, true);
     f.displayInput = true;
@@ -61,6 +68,13 @@ void displayInputRules() {
     RAWLAB_CHECK(a.unsupported && a.rejectedAtInput && a.unsupportedReason == UnsupportedReason::None &&
             a.fallbackReason == GpuFallbackReason::None,
         "display input with unsupported lens correction is Unsupported even with GPU Off, without a GPU reason");
+
+    f = facts(GpuMode::Auto, true);
+    f.displayInput = true;
+    f.normalX3f = true;
+    a = admit(f);
+    RAWLAB_CHECK(cpuFallback(a, GpuFallbackReason::DisplayInput) && !a.sessionGpuPipeline,
+        "Auto + normal X3F -> CPU with fallback DisplayInput");
 }
 
 void normalX3fErrors() {
@@ -126,11 +140,16 @@ void lutContractRules() {
 void firstReasonWins() {
     auto f = facts(GpuMode::Auto, true);
     f.displayInput = true;
+    f.normalX3f = true;
     f.masterCurveGpuSupported = false;
     GpuLookTraits look;
     look.lutRequiresCpu = true;
     RAWLAB_CHECK(cpuFallback(admit(f, look), GpuFallbackReason::DisplayInput),
-        "Auto: display input reason is kept over later curve and LUT-contract reasons");
+        "Auto: normal X3F display input reason is kept over later curve and LUT-contract reasons");
+
+    f.normalX3f = false;
+    RAWLAB_CHECK(cpuFallback(admit(f, look), GpuFallbackReason::Curves),
+        "Auto: display buffer unsupported curves reason is kept over the later LUT-contract reason");
 
     f.displayInput = false;
     RAWLAB_CHECK(cpuFallback(admit(f, look), GpuFallbackReason::Curves),
@@ -142,13 +161,23 @@ void firstReasonWins() {
 
     auto roi = facts(GpuMode::Force, true);
     roi.roiActive = true;
-    RAWLAB_CHECK(rejectedForce(admit(roi), GpuFallbackReason::UnsupportedCapability),
-        "Force + viewport ROI -> Unsupported(UnsupportedCapability)");
+    auto a = admit(roi);
+    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None &&
+            a.sessionGpuPipeline && a.gpuPipeline,
+        "Force + viewport ROI with GPU backend -> admitted on GPU pipeline");
+    roi.features.geometry = true;
+    RAWLAB_CHECK(rejectedForce(admit(roi), GpuFallbackReason::Geometry),
+        "Force + viewport ROI + geometry -> Unsupported(ForceGpu, Geometry)");
+    roi.features.geometry = false;
     roi.gpuMode = GpuMode::Auto;
-    const auto a = admit(roi);
-    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None && a.sessionGpuPipeline &&
-            !a.gpuPipeline,
-        "Auto + viewport ROI keeps the session GPU pipeline but renders this ROI on CPU without a reason");
+    a = admit(roi);
+    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None &&
+            a.sessionGpuPipeline && a.gpuPipeline,
+        "Auto + viewport ROI with GPU backend -> runs ROI tile on GPU pipeline");
+    roi.gpuBackendCompiled = false;
+    roi.gpuMode = GpuMode::Force;
+    RAWLAB_CHECK(rejectedForce(admit(roi), GpuFallbackReason::GpuDisabled),
+        "Force + viewport ROI without compiled GPU backend -> Unsupported(ForceGpu, GpuDisabled)");
 }
 
 void backendRules() {

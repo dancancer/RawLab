@@ -192,13 +192,16 @@ bool gpuGuidedFilter(const float* guide, const float* input, int width, int heig
     return compute([&](FilterDevice& device) { return computeGuidedFilter(device, guide, input, width, height, radius, epsilon, output); });
 #endif
 }
-bool gpuPhotoEffects(ImageData& image, const PhotoEffectsOptions& settings) {
-    return compute([&](FilterDevice& device) { return computePhotoEffects(device, image, settings); });
+bool gpuPhotoEffects(ImageData& image, const PhotoEffectsOptions& settings, const SubRectMap& roiMap) {
+    return compute([&](FilterDevice& device) { return computePhotoEffects(device, image, settings, roiMap); });
 }
 bool gpuDetailFilter(ImageData& image, float noiseReduction, float sharpening) {
     return compute([&](FilterDevice& device) { return computeDetailFilter(device, image, noiseReduction, sharpening); });
 }
-bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options) {
-    return compute([&](FilterDevice& device) { return computeFilmOptics(device, image, options); });
+bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
+                   const FilmOpticsField* precomputedField, const SubRectMap& roiMap) {
+    return compute([&](FilterDevice& device) {
+        return computeFilmOptics(device, image, options, precomputedField, roiMap);
+    });
 }
 }

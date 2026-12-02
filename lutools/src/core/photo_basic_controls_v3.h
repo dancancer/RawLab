@@ -32,6 +32,11 @@ BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     int sourceWidth = 0, int sourceHeight = 0);
+using BasicTonePixelTransform = RGB (*)(const RGB& pixel, const void* ctx);
+BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    BasicTonePixelTransform postTransform, const void* postTransformCtx,
+    int sourceWidth = 0, int sourceHeight = 0);
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
     const BasicToneV3Field& field, const SubRectMap& roiMap = {});
 void applyBasicToneV3(ImageData& image, const BasicToneV3& options,
