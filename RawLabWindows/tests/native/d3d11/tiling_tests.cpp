@@ -79,8 +79,15 @@ void nativeFilters(bool resize) {
     D3D11PhotoRenderer renderer;
     ImageData output;
     const int width = resize ? 33 : 65, height = resize ? 25 : 49;
-    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 0, output),
+    const int filterInitsBefore = d3d11_test::filterInitializations;
+    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output),
         "C6: source-resolution shared filter chain failed");
+    require(renderer.lastRenderResident(),
+        "T1-B: native filter chain within budget must execute GPU-resident");
+    require(d3d11_test::filterInitializations == filterInitsBefore,
+        "T1-B: resident native filter chain must not create a secondary FilterDevice");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 1,
+        "T1-B: resident native filter chain must perform 1 upload and 1 final readback");
     float maximum = 0;
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
         const auto a = output.at(x, y), b = sample(expected, x, y, width, height, false, true);
@@ -89,6 +96,18 @@ void nativeFilters(bool resize) {
     }
     std::cout << "native shared filters maxDiff=" << maximum << '\n';
     require(maximum <= 2e-4f, "C6: shared noise/sharpen/effects chain differs from CPU");
+    // Second slider render with same revision must reuse cached source (0 extra uploads, +1 readback).
+    ImageData output2;
+    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output2),
+        "T1-B: second resident native filter render failed");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 2,
+        "T1-B: repeated native filter render with same revision must reuse cached source");
+    renderer.releaseSourceCache();
+    ImageData output3;
+    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output3),
+        "T1-B: render after releaseSourceCache failed");
+    require(renderer.sourceUploadCount() == 2,
+        "T1-B: releaseSourceCache must invalidate cached source buffer");
 }
 void cacheTransitions() {
     ImageData input(65, 49), output;

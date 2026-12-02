@@ -115,6 +115,7 @@ struct RenderParams {
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
     AtmosphereOptions atmosphere{};
+    DehazeAnalysis* dehazeCache = nullptr;
     int chromaDenoise = 0;
     bool preserveSourceResolution = false;
     HslOptions hsl{};

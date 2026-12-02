@@ -68,6 +68,33 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
 //   - `dcp_look_shader.h`            (DCP look curve / neutral-preserving calibration compatibility)
 //   - `photo_film_optics_shader.h`   (Halation, Bloom, asymmetric negative grain curves)
 
+class MetalPhotoRenderer {
+public:
+    MetalPhotoRenderer();
+    ~MetalPhotoRenderer();
+    MetalPhotoRenderer(const MetalPhotoRenderer&) = delete;
+    MetalPhotoRenderer& operator=(const MetalPhotoRenderer&) = delete;
+
+    GpuRenderOutcome renderWithOutcome(
+        const ImageData& input,
+        ColorSpace inputSpace,
+        const RenderParams& params,
+        uint32_t targetWidth,
+        uint32_t targetHeight,
+        uint64_t sourceRevision,
+        ImageData& output
+    );
+    void releaseSourceCache() noexcept;
+    void releaseWorkspace() noexcept;
+    uint64_t sourceUploadCount() const noexcept;
+    uint64_t commandBufferCount() const noexcept;
+    bool lastRenderResident() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 GpuRenderOutcome renderPhotoMetalWithOutcome(
     const ImageData& input,
     ColorSpace inputSpace,

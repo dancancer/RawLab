@@ -22,6 +22,10 @@ public:
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
+    void releaseSourceCache() noexcept;
+    uint64_t sourceUploadCount() const noexcept;
+    uint64_t readbackCount() const noexcept;
+    bool lastRenderResident() const noexcept;
 
 private:
     bool renderImpl(const ImageData& input, ColorSpace inputSpace,

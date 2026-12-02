@@ -230,11 +230,44 @@ void Pipeline::setHdrProgress(void (*callback)(void*, uint32_t, uint32_t), void*
 
 void Pipeline::setGpuConfig(GpuMode mode) {
     gpuConfig_.mode = mode;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (gpuConfig_.mode == GpuMode::Off && runtime_) runtime_->metalRenderer.reset();
+#endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
     if (gpuConfig_.mode == GpuMode::Off && runtime_) runtime_->d3dRenderer.reset();
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
     if (gpuConfig_.mode == GpuMode::Off && runtime_) runtime_->glesRenderer.reset();
+#endif
+}
+
+void Pipeline::clearViewportRawCache() noexcept {
+    viewportRawCache_ = {};
+    viewportRawSourceRev_ = 0;
+    viewportRawRevision_ = 0;
+}
+
+uint64_t Pipeline::metalSourceUploads() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return (runtime_ && runtime_->metalRenderer) ? runtime_->metalRenderer->sourceUploadCount() : 0;
+#else
+    return 0;
+#endif
+}
+
+uint64_t Pipeline::metalCommandBuffers() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return (runtime_ && runtime_->metalRenderer) ? runtime_->metalRenderer->commandBufferCount() : 0;
+#else
+    return 0;
+#endif
+}
+
+bool Pipeline::metalLastRenderResident() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return runtime_ && runtime_->metalRenderer && runtime_->metalRenderer->lastRenderResident();
+#else
+    return false;
 #endif
 }
 
@@ -1780,6 +1813,7 @@ RenderStatus Pipeline::processPreviewRoi(
     local.effects = photoEffects_;
     local.filmOptics = filmOptics_;
     local.atmosphere = atmosphere_;
+    local.dehazeCache = &dehazeAnalysis_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometry_.active();
     local.hsl = hsl_;
@@ -2222,8 +2256,13 @@ RenderStatus Pipeline::processImpl(
                 // C5 失败不会破坏工作图；Legacy 的 GPU 重试仍需要原始 RAW。
                 const bool reloadableWavelet = waveletActive &&
                     !usesC5Denoise(waveletDenoise_.processingVersion);
-                if (large && !previewToBuffer && !reloadableWavelet && !preHsl) image = std::move(rawCache_);
-                else image = rawCache_;
+                if (large && !previewToBuffer && !reloadableWavelet && !preHsl) {
+                    image = std::move(rawCache_);
+                    clearViewportRawCache();
+                    if (runtime_) runtime_->releaseGpuSourceCaches();
+                } else {
+                    image = rawCache_;
+                }
             }
         }
     } else {
@@ -2261,12 +2300,20 @@ RenderStatus Pipeline::processImpl(
 
     ImageData viewportNoiseSource;
     const ImageData* waveletNoiseSource = nullptr;
+    bool gpuSourceIsViewportRaw = false;
+    bool gpuSourceIsFullRaw = false;
     if (viewportPreview) {
         uint32_t width = targetWidth, height = targetHeight;
         // Atmosphere 只近似缩小预览；原生及放大请求保留原请求的尺寸和精确输出。
         if (neighborhoodActive && width >= nativeWidth && height >= nativeHeight) {
             viewportPreview = false;
-            if (local.inputType == RenderInputType::Raw) image = rawCache_;
+            if (local.inputType == RenderInputType::Raw) {
+                if (gpuPipeline && !waveletActive) {
+                    gpuSourceIsFullRaw = true;
+                } else {
+                    image = rawCache_;
+                }
+            }
         } else {
             const auto& source = local.inputType == RenderInputType::Raw ? rawCache_ : image;
             std::pair<int, int> sourceSize;
@@ -2283,22 +2330,52 @@ RenderStatus Pipeline::processImpl(
             local.sizeMode = RenderSizeMode::Exact;
             local.targetWidth = width;
             local.targetHeight = height;
-            // RAW 缓存保持不变，直接读取源像素，避免先拷贝完整大图。
+            // RAW 缓存保持不变，直接读取源像素，避免先拷贝完整大图；
+            // 同 rawRevision 与同尺寸的视口降采样结果跨滑杆复用，消除每帧整幅 resizeBilinear 与 GPU 上传。
             if (sourceSize.first != source.width || sourceSize.second != source.height) {
-                auto reduced = resizeBilinear(source, static_cast<uint32_t>(sourceSize.first),
-                    static_cast<uint32_t>(sourceSize.second));
-                if (c5Wavelet) {
-                    if (local.inputType == RenderInputType::Raw) waveletNoiseSource = &rawCache_;
-                    else {
+                if (local.inputType == RenderInputType::Raw) {
+                    const uint64_t curRawRev = runtime_ ? runtime_->rawRevision : 0;
+                    if (curRawRev == 0 || viewportRawSourceRev_ != curRawRev ||
+                        viewportRawCache_.width != sourceSize.first || viewportRawCache_.height != sourceSize.second ||
+                        viewportRawCache_.pixels.empty()) {
+                        viewportRawCache_ = resizeBilinear(rawCache_,
+                            static_cast<uint32_t>(sourceSize.first), static_cast<uint32_t>(sourceSize.second));
+                        ++viewportResizeBuilds_;
+                        viewportRawSourceRev_ = curRawRev;
+                        viewportRawRevision_ = runtime_ ? ++runtime_->gpuRevision : 0;
+                    }
+                    if (c5Wavelet) waveletNoiseSource = &rawCache_;
+                    if (gpuPipeline && !waveletActive) {
+                        image.width = viewportRawCache_.width;
+                        image.height = viewportRawCache_.height;
+                        image.pixels.clear();
+                        gpuSourceIsViewportRaw = true;
+                    } else {
+                        image = viewportRawCache_;
+                    }
+                } else {
+                    auto reduced = resizeBilinear(source, static_cast<uint32_t>(sourceSize.first),
+                        static_cast<uint32_t>(sourceSize.second));
+                    if (c5Wavelet) {
                         viewportNoiseSource = std::move(image);
                         waveletNoiseSource = &viewportNoiseSource;
                     }
+                    image = std::move(reduced);
                 }
-                image = std::move(reduced);
             } else if (local.inputType == RenderInputType::Raw) {
-                image = source;
+                if (gpuPipeline && !waveletActive) {
+                    image.width = rawCache_.width;
+                    image.height = rawCache_.height;
+                    image.pixels.clear();
+                    gpuSourceIsFullRaw = true;
+                } else {
+                    image = source;
+                }
             }
         }
+    } else {
+        if (!previewToBuffer) clearViewportRawCache();
+        gpuSourceIsFullRaw = local.inputType == RenderInputType::Raw && !waveletActive && gpuPipeline;
     }
 
     // Absolute RAW WB already ran in camera space. Legacy RGB controls compensate
@@ -2391,6 +2468,8 @@ RenderStatus Pipeline::processImpl(
         if (!viewportPreview && !previewToBuffer && !preHsl &&
             rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget) {
             rawCache_ = {};
+            clearViewportRawCache();
+            if (runtime_) runtime_->releaseGpuSourceCaches();
         }
         colorSpace = ColorSpace::sRGB;
     }
@@ -2401,6 +2480,7 @@ RenderStatus Pipeline::processImpl(
     local.effects = photoEffects_;
     local.filmOptics = effectiveFilmOptics;
     local.atmosphere = atmosphere_;
+    local.dehazeCache = &dehazeAnalysis_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview);
     local.hsl = hsl_;
@@ -2427,8 +2507,9 @@ RenderStatus Pipeline::processImpl(
     int basicFieldSourceWidth = 0;
     int basicFieldSourceHeight = 0;
     if (basicToneActive && (gpuPipeline || (local.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
-        const auto& fieldSource = (local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview &&
-            !rawCache_.pixels.empty()) ? rawCache_ : image;
+        const auto& fieldSource = gpuSourceIsViewportRaw ? viewportRawCache_ :
+            ((local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview &&
+              !rawCache_.pixels.empty()) ? rawCache_ : image);
         basicFieldSourceWidth = fieldSource.width;
         basicFieldSourceHeight = fieldSource.height;
         const auto fieldToSrgb = local.hasCustomToSrgb
@@ -2467,21 +2548,24 @@ RenderStatus Pipeline::processImpl(
     }
 
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
-    // 后端直接读取 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
-    const bool rawGpuSource = local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview;
+    // 后端直接读取 RAW 或视口 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
+    const ImageData& activeGpuSource = gpuSourceIsViewportRaw ? viewportRawCache_
+        : (gpuSourceIsFullRaw ? rawCache_ : image);
+    const uint64_t activeGpuRevision = gpuSourceIsViewportRaw ? viewportRawRevision_
+        : (gpuSourceIsFullRaw && runtime_ ? runtime_->rawRevision : 0);
     // 运行一个编译进来的 GPU 后端并统一处理结果：成功即出图；显存不足直接失败；Force 不伪装成功；
     // Auto 恢复 CPU 工作图后返回 nullopt，继续走 CPU 链。
     auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, auto&& render)
         -> std::optional<RenderStatus> {
         checkProcessingCancellation();
-        uint32_t width = static_cast<uint32_t>(image.width);
-        uint32_t height = static_cast<uint32_t>(image.height);
+        uint32_t width = static_cast<uint32_t>(activeGpuSource.width);
+        uint32_t height = static_cast<uint32_t>(activeGpuSource.height);
         if (!geometryActive) {
-            status = computeTargetSize(local, static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), &width, &height);
+            status = computeTargetSize(local, width, height, &width, &height);
             if (status != RenderStatus::Ok) return status;
         }
         ImageData rendered;
-        const GpuRenderOutcome outcome = render(rawGpuSource ? rawCache_ : image, width, height, rendered);
+        const GpuRenderOutcome outcome = render(activeGpuSource, width, height, rendered);
         if (outcome.succeeded()) {
             lastBackend_ = backend;
             gpuFallbackReason_ = GpuFallbackReason::None;
@@ -2498,22 +2582,28 @@ RenderStatus Pipeline::processImpl(
             }
             return RenderStatus::ProcessingError;
         }
-        if (rawGpuSource) {
+        if (gpuSourceIsViewportRaw) {
+            image = viewportRawCache_;
+        } else if (gpuSourceIsFullRaw) {
             if (moveLargeRawCache &&
-                rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer)
+                rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer) {
                 image = std::move(rawCache_);
-            else
+                clearViewportRawCache();
+                if (runtime_) runtime_->releaseGpuSourceCaches();
+            } else {
                 image = rawCache_;
+            }
         }
         return std::nullopt;
     };
 #endif
 #if defined(SONY2FUJI_ENABLE_METAL)
     if (gpuPipeline) {
-        // Metal 不持有会话纹理，导出回退时可把超预算的 RAW 缓存直接移交 CPU，省一次整幅拷贝。
         const auto finished = runGpuBackend(RenderBackend::Metal, true,
             [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
-                return renderPhotoMetalWithOutcome(source, colorSpace, local, width, height, rendered);
+                if (!runtime_->metalRenderer) runtime_->metalRenderer = std::make_unique<MetalPhotoRenderer>();
+                return runtime_->metalRenderer->renderWithOutcome(source, colorSpace, local, width, height,
+                    activeGpuRevision, rendered);
             });
         if (finished) return *finished;
     }
@@ -2524,7 +2614,7 @@ RenderStatus Pipeline::processImpl(
             [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
                 return runtime_->glesRenderer->renderWithOutcome(source, colorSpace, local, width, height,
-                    rawGpuSource ? runtime_->rawRevision : 0, rendered);
+                    activeGpuRevision, rendered);
             });
         if (finished) return *finished;
     }
@@ -2535,7 +2625,7 @@ RenderStatus Pipeline::processImpl(
             [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
                 return runtime_->d3dRenderer->renderWithOutcome(source, colorSpace, local, width, height,
-                    rawGpuSource ? runtime_->rawRevision : 0, rendered);
+                    activeGpuRevision, rendered);
             });
         if (finished) return *finished;
     }

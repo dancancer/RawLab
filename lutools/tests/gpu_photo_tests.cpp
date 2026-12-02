@@ -3,6 +3,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lut_parser.h"
 #include "gpu/photo_gpu.h"
+#include "core/pipeline.h"
 #include "core/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
@@ -872,6 +873,144 @@ int main() {
     }
     std::filesystem::remove(hslLutPath);
     sony2fuji_session_destroy(forced);
+
+#if defined(SONY2FUJI_ENABLE_METAL)
+    {
+        // T1-A: Metal 全驻留 + 单 CommandBuffer + 视口源缓存与 GPU 源缓冲跨滑杆复用。
+        const std::string rawFixture =
+            (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+        sony2fuji::Pipeline gpuPipe;
+        sony2fuji::Pipeline cpuPipe;
+        gpuPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        gpuPipe.setViewportPreview(true);
+        cpuPipe.setViewportPreview(true);
+        gpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+        cpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+
+        sony2fuji::PhotoEffectsOptions fx{};
+        fx.vignetteAmount = -25.0f;
+        fx.grainAmount = 18.0f;
+        sony2fuji::FilmOpticsOptions fo{};
+        fo.halationAmount = 35.0f;
+        fo.halationRadius = 40.0f;
+        fo.bloomAmount = 25.0f;
+        fo.bloomRadius = 35.0f;
+        sony2fuji::AtmosphereOptions atm{};
+        atm.texture = 0.35f;
+        sony2fuji::SharpenV2Options sv2{};
+        sv2.luminanceV2 = true;
+        sv2.radius = 1.4f;
+        sv2.masking = 0.25f;
+
+        for (auto* p : {&gpuPipe, &cpuPipe}) {
+            p->setPhotoEffects(fx);
+            p->setFilmOptics(fo);
+            p->setAtmosphere(atm);
+            p->setSharpenV2(sv2);
+        }
+
+        sony2fuji::RenderParams rp{};
+        rp.inputType = sony2fuji::RenderInputType::Raw;
+        rp.inputPath = rawFixture;
+        rp.wbMode = sony2fuji::RenderWhiteBalanceMode::Camera;
+        rp.exposureEV = 0.3f;
+        rp.contrast = 1.1f;
+        rp.sharpening = 0.6f;
+        rp.intent = sony2fuji::RenderIntent::Preview;
+        rp.sizeMode = sony2fuji::RenderSizeMode::LimitLongEdge;
+        rp.previewLongEdge = 24;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+
+        auto maxByteDiff = [](const sony2fuji::OwnedPixelBuffer& a, const sony2fuji::OwnedPixelBuffer& b) -> int {
+            if (a.width != b.width || a.height != b.height || a.sizeBytes != b.sizeBytes || !a.data || !b.data) return 999;
+            const auto* pa = static_cast<const uint8_t*>(a.data);
+            const auto* pb = static_cast<const uint8_t*>(b.data);
+            int m = 0;
+            for (size_t i = 0; i < a.sizeBytes; ++i) {
+                m = std::max(m, std::abs(int(pa[i]) - int(pb[i])));
+            }
+            return m;
+        };
+
+        sony2fuji::OwnedPixelBuffer gpuOut1, cpuOut1;
+        checkPass(gpuPipe.process(rp, &gpuOut1) == sony2fuji::RenderStatus::Ok,
+            "T1-A Metal resident full-stack (FilmOptics+Texture+SharpenV2+Effects) first render succeeds");
+        checkPass(cpuPipe.process(rp, &cpuOut1) == sony2fuji::RenderStatus::Ok,
+            "T1-A CPU reference first render succeeds");
+        const int diff1 = maxByteDiff(gpuOut1, cpuOut1);
+        checkPass(diff1 <= 2,
+            "T1-A Metal resident full-stack matches CPU reference (maxDiff=" + std::to_string(diff1) + ")");
+        checkPass(gpuPipe.metalLastRenderResident(),
+            "T1-A Metal full-stack render executes on GPU-resident path");
+        checkPass(gpuPipe.viewportResizeBuilds() == 1,
+            "T1-A first viewport render builds 1 viewport downsample");
+        checkPass(gpuPipe.metalSourceUploads() == 1,
+            "T1-A first viewport render performs 1 Metal source upload");
+        checkPass(gpuPipe.metalCommandBuffers() == 1,
+            "T1-A full-stack incl. Halation+Bloom+Texture+SharpenV2+Effects commits exactly 1 MTLCommandBuffer");
+
+        // 模拟滑杆拖动：改曝光、对比度、光晕与暗角，不重算视口降采样、不重传 GPU 源缓冲，仅 +1 CommandBuffer。
+        rp.exposureEV = 0.7f;
+        rp.contrast = 1.2f;
+        fo.halationAmount = 55.0f;
+        fo.bloomAmount = 40.0f;
+        fx.vignetteAmount = -40.0f;
+        for (auto* p : {&gpuPipe, &cpuPipe}) {
+            p->setFilmOptics(fo);
+            p->setPhotoEffects(fx);
+        }
+        sony2fuji::OwnedPixelBuffer gpuOut2, cpuOut2;
+        checkPass(gpuPipe.process(rp, &gpuOut2) == sony2fuji::RenderStatus::Ok,
+            "T1-A Metal resident second slider render succeeds");
+        checkPass(cpuPipe.process(rp, &cpuOut2) == sony2fuji::RenderStatus::Ok,
+            "T1-A CPU reference second slider render succeeds");
+        const int diff2 = maxByteDiff(gpuOut2, cpuOut2);
+        checkPass(diff2 <= 2,
+            "T1-A Metal resident cached-source render matches CPU reference (maxDiff=" + std::to_string(diff2) + ")");
+        checkPass(gpuPipe.viewportResizeBuilds() == 1,
+            "T1-A slider edit reuses cached viewport downsample (0 extra resizeBilinear)");
+        checkPass(gpuPipe.metalSourceUploads() == 1,
+            "T1-A slider edit reuses cached Metal source buffer (0 extra GPU uploads)");
+        checkPass(gpuPipe.metalCommandBuffers() == 2,
+            "T1-A slider edit commits exactly 1 additional MTLCommandBuffer");
+
+        // 叠加 Dehaze + Clarity：保持零额外源上传，零拷贝 Unified Memory 分析且缓存 DehazeAnalysis。
+        atm.dehaze = 0.45f;
+        atm.clarity = 0.35f;
+        for (auto* p : {&gpuPipe, &cpuPipe}) p->setAtmosphere(atm);
+        sony2fuji::OwnedPixelBuffer gpuOut3, cpuOut3;
+        checkPass(gpuPipe.process(rp, &gpuOut3) == sony2fuji::RenderStatus::Ok,
+            "T1-A Metal resident Dehaze+Clarity+FilmOptics render succeeds");
+        checkPass(cpuPipe.process(rp, &cpuOut3) == sony2fuji::RenderStatus::Ok,
+            "T1-A CPU reference Dehaze+Clarity+FilmOptics render succeeds");
+        const int diff3 = maxByteDiff(gpuOut3, cpuOut3);
+        checkPass(diff3 <= 2,
+            "T1-A Metal resident Dehaze+Clarity+FilmOptics matches CPU reference (maxDiff=" + std::to_string(diff3) + ")");
+        checkPass(gpuPipe.metalLastRenderResident() && gpuPipe.metalSourceUploads() == 1,
+            "T1-A Dehaze+Clarity stays GPU-resident with 0 extra source uploads");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 1,
+            "T1-A Dehaze builds 1 DehazeAnalysis directly over shared Metal buffer");
+
+        atm.dehaze = 0.70f;
+        for (auto* p : {&gpuPipe, &cpuPipe}) p->setAtmosphere(atm);
+        sony2fuji::OwnedPixelBuffer gpuOut4;
+        checkPass(gpuPipe.process(rp, &gpuOut4) == sony2fuji::RenderStatus::Ok && gpuPipe.dehazeAnalysisBuilds() == 1,
+            "T1-A Dehaze slider tweak reuses DehazeAnalysis cache on resident Metal path");
+
+        // 视口尺寸变化必须干净失效并重建视口缓存与 GPU 源缓冲。
+        rp.previewLongEdge = 16;
+        sony2fuji::OwnedPixelBuffer gpuOut5, cpuOut5;
+        checkPass(gpuPipe.process(rp, &gpuOut5) == sony2fuji::RenderStatus::Ok &&
+                  cpuPipe.process(rp, &cpuOut5) == sony2fuji::RenderStatus::Ok,
+            "T1-A viewport size change renders cleanly on GPU and CPU");
+        const int diff5 = maxByteDiff(gpuOut5, cpuOut5);
+        checkPass(diff5 <= 2 && gpuPipe.viewportResizeBuilds() == 2 && gpuPipe.metalSourceUploads() == 2,
+            "T1-A viewport size change invalidates and rebuilds viewport & Metal source caches (maxDiff=" +
+                std::to_string(diff5) + ")");
+    }
+#endif
 
     sony2fuji_session_destroy(session);
     std::error_code error;
