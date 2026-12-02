@@ -1,29 +1,38 @@
 #include "photo_defringe.h"
 #include "parallel_pixels.h"
+#include "processing_cancellation.h"
+#include "simd_float.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace sony2fuji {
 namespace {
 
-inline float smoothstep01(float x) {
+inline float smoothstep01(float x) noexcept {
     x = std::clamp(x, 0.0f, 1.0f);
     return x * x * (3.0f - 2.0f * x);
 }
 
-inline float srgbEncode01(float x) {
-    x = std::clamp(x, 0.0f, 1.0f);
-    return x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
-}
-
-inline float luminanceLinear(const RGB& p) {
+inline float luminanceLinear(const RGB& p) noexcept {
     return 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
 }
 
-inline float hueDistanceDeg(float a, float b) {
+inline float hueDistanceDeg(float a, float b) noexcept {
     const float d = std::abs(a - b);
     return std::min(d, 360.0f - d);
+}
+
+inline void extractPerceptualLumaRow(const RGB* src, float* dst, int width) noexcept {
+    for (int x = 0; x < width; ++x) {
+        const RGB& p = src[x];
+        if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b)) {
+            dst[x] = 0.0f;
+            continue;
+        }
+        dst[x] = std::sqrt(std::clamp(luminanceLinear(p), 0.0f, 4.0f));
+    }
 }
 
 } // namespace
@@ -56,64 +65,112 @@ void applyDefringe(ImageData& image, const DefringeOptions& options) {
     const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
     if (image.pixels.size() != count) return;
 
-    std::vector<float> pLuma(count, 0.0f);
-    parallelPixelRanges(count, [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            const auto& p = image.pixels[i];
-            if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b)) continue;
-            pLuma[i] = std::sqrt(std::clamp(luminanceLinear(p), 0.0f, 4.0f));
-        }
-    });
-
     // Separable 7x7 local min/max perceptual luminance detects high-contrast edges cleanly.
-    constexpr int kRadius = 3;
-    std::vector<float> minH(count, 0.0f), maxH(count, 0.0f);
-    parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                float lo = pLuma[row + static_cast<size_t>(x)];
-                float hi = lo;
-                for (int k = -kRadius; k <= kRadius; ++k) {
-                    const float v = pLuma[row + static_cast<size_t>(std::clamp(x + k, 0, w - 1))];
-                    lo = std::min(lo, v);
-                    hi = std::max(hi, v);
-                }
-                minH[row + static_cast<size_t>(x)] = lo;
-                maxH[row + static_cast<size_t>(x)] = hi;
-            }
-        }
-    });
+    static constexpr int kRadius = 3;
+    static constexpr int kTaps = 2 * kRadius + 1;
+    static constexpr int kBoundaryRowsPerCut = 2 * kRadius;
+    static constexpr float kHueHalfWidth = 45.0f;
 
     const DefringeWeights weights = defringeWeights(options);
     const float purpleNorm = weights.purpleNorm;
     const float greenNorm = weights.greenNorm;
     const float purpleCenter = weights.purpleCenter;
     const float greenCenter = weights.greenCenter;
-    constexpr float kHueHalfWidth = 45.0f;
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
 
-    parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            const size_t row = static_cast<size_t>(y) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                const size_t idx = row + static_cast<size_t>(x);
-                auto& p = image.pixels[idx];
-                if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b)) continue;
+    const simd::RowPartitionPlan plan = simd::RowPartitionPlan::build(w, h, kRadius);
+    const size_t rowStride = static_cast<size_t>(w);
 
-                float pMin = minH[idx], pMax = maxH[idx];
-                for (int ky = -kRadius; ky <= kRadius; ++ky) {
-                    const size_t sy = static_cast<size_t>(std::clamp(y + ky, 0, h - 1)) * static_cast<size_t>(w) +
-                                      static_cast<size_t>(x);
-                    pMin = std::min(pMin, minH[sy]);
-                    pMax = std::max(pMax, maxH[sy]);
+    std::vector<float> boundaryPLuma;
+    if (plan.numPartitions > 1) {
+        const int numCuts = plan.numPartitions - 1;
+        boundaryPLuma.resize(static_cast<size_t>(numCuts) *
+                             static_cast<size_t>(kBoundaryRowsPerCut) * rowStride);
+        parallelRowRanges(numCuts, w * kBoundaryRowsPerCut, [&](int firstCut, int lastCut) {
+            for (int b = firstCut; b < lastCut; ++b) {
+                const int cutRow = plan.starts[static_cast<size_t>(b + 1)];
+                float* cutBase = boundaryPLuma.data() +
+                    static_cast<size_t>(b) * static_cast<size_t>(kBoundaryRowsPerCut) * rowStride;
+                for (int dy = -kRadius; dy < kRadius; ++dy) {
+                    const int sy = cutRow + dy;
+                    const RGB* srcRow = image.pixels.data() + static_cast<size_t>(sy) * rowStride;
+                    extractPerceptualLumaRow(srcRow, cutBase + static_cast<size_t>(dy + kRadius) * rowStride, w);
                 }
-                const float contrast = pMax - pMin;
+            }
+        });
+    }
+
+    parallelRowRanges(plan.numPartitions, plan.colsPerPartition(w, h), [&](int firstPart, int lastPart) {
+        static constexpr int kLocalTaps = 7;
+        const int yBegin = plan.starts[static_cast<size_t>(firstPart)];
+        const int yEnd = plan.starts[static_cast<size_t>(lastPart)];
+
+        std::vector<float> minHRing(static_cast<size_t>(kTaps) * rowStride);
+        std::vector<float> maxHRing(static_cast<size_t>(kTaps) * rowStride);
+        std::vector<float> rowMin(rowStride);
+        std::vector<float> rowMax(rowStride);
+        std::vector<float> tmpPLuma(rowStride);
+
+        auto minHSlot = [&](int rowIdx) noexcept -> float* {
+            return minHRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, kTaps)) * rowStride;
+        };
+        auto maxHSlot = [&](int rowIdx) noexcept -> float* {
+            return maxHRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, kTaps)) * rowStride;
+        };
+        auto boundaryRow = [&](int boundaryIdx, int slot) noexcept -> const float* {
+            return boundaryPLuma.data() +
+                (static_cast<size_t>(boundaryIdx) * static_cast<size_t>(kBoundaryRowsPerCut) +
+                 static_cast<size_t>(slot)) * rowStride;
+        };
+
+        auto computeMinMaxH = [&](int rowIdx) noexcept {
+            if (rowIdx >= h) {
+                std::memcpy(minHSlot(rowIdx), minHSlot(h - 1), rowStride * sizeof(float));
+                std::memcpy(maxHSlot(rowIdx), maxHSlot(h - 1), rowStride * sizeof(float));
+                return;
+            }
+            const int sy = std::clamp(rowIdx, 0, h - 1);
+            const float* pLumaPtr = nullptr;
+            if (firstPart > 0 && sy < yBegin + kRadius) {
+                pLumaPtr = boundaryRow(firstPart - 1, sy - (yBegin - kRadius));
+            } else if (lastPart < plan.numPartitions && sy >= yEnd - kRadius) {
+                pLumaPtr = boundaryRow(lastPart - 1, sy - (yEnd - kRadius));
+            } else {
+                const RGB* srcRow = image.pixels.data() + static_cast<size_t>(sy) * rowStride;
+                extractPerceptualLumaRow(srcRow, tmpPLuma.data(), w);
+                pLumaPtr = tmpPLuma.data();
+            }
+            simd::minMaxRowHorizontal(pLumaPtr, minHSlot(rowIdx), maxHSlot(rowIdx), w, kRadius);
+        };
+
+        for (int m = yBegin - kRadius; m < yBegin + kRadius; ++m) {
+            computeMinMaxH(m);
+        }
+
+        const float* minPtrs[kLocalTaps];
+        const float* maxPtrs[kLocalTaps];
+        for (int y = yBegin; y < yEnd; ++y) {
+            checkProcessingCancellation();
+            computeMinMaxH(y + kRadius);
+
+            for (int k = -kRadius; k <= kRadius; ++k) {
+                minPtrs[k + kRadius] = minHSlot(y + k);
+                maxPtrs[k + kRadius] = maxHSlot(y + k);
+            }
+            simd::minMaxRowVertical(minPtrs, maxPtrs, rowMin.data(), rowMax.data(), w, kLocalTaps);
+
+            RGB* dstRow = image.pixels.data() + static_cast<size_t>(y) * rowStride;
+            for (int x = 0; x < w; ++x) {
+                const float contrast = rowMax[static_cast<size_t>(x)] - rowMin[static_cast<size_t>(x)];
                 const float edgeWeight = smoothstep01((contrast - 0.08f) / 0.18f);
                 if (edgeWeight <= 0.0f) continue;
 
-                const float sr = srgbEncode01(p.r);
-                const float sg = srgbEncode01(p.g);
-                const float sb = srgbEncode01(p.b);
+                RGB& p = dstRow[x];
+                if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b)) continue;
+
+                const float sr = srgbLut.encode(std::clamp(p.r, 0.0f, 1.0f));
+                const float sg = srgbLut.encode(std::clamp(p.g, 0.0f, 1.0f));
+                const float sb = srgbLut.encode(std::clamp(p.b, 0.0f, 1.0f));
                 const float hi = std::max({sr, sg, sb});
                 const float lo = std::min({sr, sg, sb});
                 const float delta = hi - lo;

@@ -68,21 +68,19 @@ id<MTLBuffer> allocate(Context& context, size_t bytes, const void* source = null
 }
 
 template<class Parameters>
-bool encode(Context& context, id<MTLCommandBuffer> command, Kernel kernel, const Parameters& params,
+bool encode(Context& context, id<MTLComputeCommandEncoder> encoder, Kernel kernel, const Parameters& params,
             size_t count, std::initializer_list<Buffer> buffers) {
-    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
     const auto pipeline = context.pipelines[kernel];
     if (!encoder || !pipeline) return false;
     [encoder setComputePipelineState:pipeline];
     [encoder setBytes:&params length:sizeof(params) atIndex:0];
     NSUInteger index = 1;
     for (const auto& buffer : buffers) {
-        if (!buffer.value) { [encoder endEncoding]; return false; }
+        if (!buffer.value) return false;
         [encoder setBuffer:buffer.value offset:buffer.offset atIndex:index++];
     }
     [encoder dispatchThreads:MTLSizeMake(count, 1, 1)
         threadsPerThreadgroup:MTLSizeMake(std::min<NSUInteger>(256, pipeline.maxTotalThreadsPerThreadgroup), 1, 1)];
-    [encoder endEncoding];
     return true;
 }
 
@@ -140,12 +138,16 @@ bool wavelet(const float* input, int width, int height, const sony2fuji::Wavelet
     auto bands = allocate(ctx, bytes * (1 + 3 * settings.depth));
     if (!source || !low || !high || !energy || !bands) return false;
     id<MTLCommandBuffer> command = [ctx.queue commandBuffer];
-    if (!command) return false;
+    id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+    if (!encoder) return false;
     WaveletParams p{uint32_t(width), uint32_t(height), 0, uint32_t(settings.depth), 0, 0, 0, 0, 0};
     for (int level = 1; level <= settings.depth; ++level) {
         p.level = level; p.step = 1u << (level - 1);
-        if (!encode(ctx, command, SwtRows, p, count, {{level == 1 ? source : bands}, {low}, {high}}) ||
-            !encode(ctx, command, SwtColumns, p, count, {{low}, {high}, {bands}})) return false;
+        if (!encode(ctx, encoder, SwtRows, p, count, {{level == 1 ? source : bands}, {low}, {high}}) ||
+            !encode(ctx, encoder, SwtColumns, p, count, {{low}, {high}, {bands}})) {
+            [encoder endEncoding];
+            return false;
+        }
     }
     for (int scale = 0; scale < settings.depth; ++scale) {
         p.level = settings.depth - scale;
@@ -155,15 +157,22 @@ bool wavelet(const float* input, int width, int height, const sony2fuji::Wavelet
         for (int direction = 0; direction < 3; ++direction) {
             p.sigma = settings.sigma[scale * 3 + direction];
             const Buffer band{bands, bytes * (1 + scale * 3 + direction)};
-            if (!encode(ctx, command, EnergyRows, p, count, {band, {energy}}) ||
-                !encode(ctx, command, Threshold, p, count, {band, {energy}})) return false;
+            if (!encode(ctx, encoder, EnergyRows, p, count, {band, {energy}}) ||
+                !encode(ctx, encoder, Threshold, p, count, {band, {energy}})) {
+                [encoder endEncoding];
+                return false;
+            }
         }
     }
     for (int level = settings.depth; level > 0; --level) {
         p.level = level; p.step = 1u << (level - 1);
-        if (!encode(ctx, command, IswtColumns, p, count, {{bands}, {low}, {high}}) ||
-            !encode(ctx, command, IswtRows, p, count, {{low}, {high}, {bands}})) return false;
+        if (!encode(ctx, encoder, IswtColumns, p, count, {{bands}, {low}, {high}}) ||
+            !encode(ctx, encoder, IswtRows, p, count, {{low}, {high}, {bands}})) {
+            [encoder endEncoding];
+            return false;
+        }
     }
+    [encoder endEncoding];
     return finish(command, bands, count, output);
 }
 
@@ -183,16 +192,24 @@ bool guided(const float* guide, const float* input, int width, int height, int r
     auto a = allocate(ctx, bytes * 17), b = allocate(ctx, bytes * 17), result = allocate(ctx, bytes * 2);
     if (!guidance || !source || !a || !b || !result) return false;
     id<MTLCommandBuffer> command = [ctx.queue commandBuffer];
-    if (!command) return false;
+    id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+    if (!encoder) return false;
     GuidedParams p{uint32_t(width), uint32_t(height), 17, uint32_t(radius), epsilon};
-    if (!encode(ctx, command, Products, p, count, {{guidance}, {source}, {a}}) ||
-        !encode(ctx, command, MeanRows, p, count * 17, {{a}, {b}}) ||
-        !encode(ctx, command, MeanColumns, p, count * 17, {{b}, {a}}) ||
-        !encode(ctx, command, Coefficients, p, count, {{a}, {b}})) return false;
+    if (!encode(ctx, encoder, Products, p, count, {{guidance}, {source}, {a}}) ||
+        !encode(ctx, encoder, MeanRows, p, count * 17, {{a}, {b}}) ||
+        !encode(ctx, encoder, MeanColumns, p, count * 17, {{b}, {a}}) ||
+        !encode(ctx, encoder, Coefficients, p, count, {{a}, {b}})) {
+        [encoder endEncoding];
+        return false;
+    }
     p.channels = 8;
-    if (!encode(ctx, command, MeanRows, p, count * 8, {{b}, {a}}) ||
-        !encode(ctx, command, MeanColumns, p, count * 8, {{a}, {b}}) ||
-        !encode(ctx, command, Reconstruct, p, count, {{guidance}, {b}, {result}})) return false;
+    if (!encode(ctx, encoder, MeanRows, p, count * 8, {{b}, {a}}) ||
+        !encode(ctx, encoder, MeanColumns, p, count * 8, {{a}, {b}}) ||
+        !encode(ctx, encoder, Reconstruct, p, count, {{guidance}, {b}, {result}})) {
+        [encoder endEncoding];
+        return false;
+    }
+    [encoder endEncoding];
     return finish(command, result, count * 2, output);
 }
 } // namespace

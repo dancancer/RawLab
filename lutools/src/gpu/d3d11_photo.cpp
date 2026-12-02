@@ -7,10 +7,13 @@
 #include "core/photo_sharpen_v2.h"
 #include "core/chroma_denoise.h"
 #include "core/processing_cancellation.h"
+#include "gpu/compute_denoise.h"
+#include "gpu/compute_denoise_shader.h"
 #include "gpu/denoise.h"
 #include "gpu/d3d11_recovery.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/photo_bands.h"
+#include "gpu/photo_film_optics_shader.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
@@ -79,20 +82,26 @@ struct Buffer {
 struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11ComputeShader> shader, spatialShader;
-    ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, staging;
-    Buffer source, processing[2], resized, film, basicField;
+    ComPtr<ID3D11ComputeShader> shader, spatialShader, filterRgbShader, filterProxyShader;
+    ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, filterConstants, staging;
+    Buffer source, tileSource, processing[2], resized, film, basicField;
     Buffer dcpData, dcpInvalid, spAux1, spAux2, spField;
+    Buffer filterDummy, filterProxyA, filterProxyTmp, filterProxyCore, filterProxyTail, filterGlowCombined;
     uint64_t revision = 0;
     int sourceWidth = 0, sourceHeight = 0;
     size_t stagingBytes = 0;
+    size_t residentBudget = kPhotoTileBytes;
+    uint64_t sourceUploads = 0, readbacks = 0;
+    bool lastResident = false;
     std::shared_ptr<LUT3D> cachedLut;
     std::shared_ptr<const DcpLook> cachedDcp;
+    std::weak_ptr<const BasicToneV3Field> cachedBasicField;
     DcpGpuUniforms currentDcpUniforms{};
 
     void initialize() {
 #if defined(RAWLAB_D3D11_TESTING)
         d3d11_test::createDevice(device, context, false);
+        residentBudget = kPhotoTileBytes;
 #else
         ComPtr<IDXGIFactory1> factory;
         checked(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())));
@@ -112,7 +121,16 @@ struct D3D11PhotoRenderer::Impl {
         for (const auto& adapter : adapters) {
             // Hardware adapters only. WARP is never reported as GPU acceleration.
             if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
-                levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) break;
+                levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
+                DXGI_ADAPTER_DESC1 chosenDesc{};
+                if (SUCCEEDED(adapter->GetDesc1(&chosenDesc))) {
+                    const size_t vram = chosenDesc.DedicatedVideoMemory > 0
+                        ? static_cast<size_t>(chosenDesc.DedicatedVideoMemory)
+                        : static_cast<size_t>(chosenDesc.SharedSystemMemory);
+                    residentBudget = std::clamp<size_t>(vram / 16u, kPhotoTileBytes, size_t(128) * 1024 * 1024);
+                }
+                break;
+            }
         }
         if (!device) throw GpuUnavailableError("No Direct3D 11 hardware adapter");
 #endif
@@ -166,6 +184,10 @@ struct D3D11PhotoRenderer::Impl {
     }
     void setBasicToneField(const RenderParams& params) {
         if (params.basicV3 && params.basicTone.active() && params.basicToneField && !params.basicToneField->empty()) {
+            const auto existing = cachedBasicField.lock();
+            if (existing == params.basicToneField && basicField.bytes >= params.basicToneField->slope.size() * sizeof(float) * 2u) {
+                return;
+            }
             const auto& f = *params.basicToneField;
             const size_t n = f.slope.size();
             std::vector<float> packed(n * 2);
@@ -173,8 +195,10 @@ struct D3D11PhotoRenderer::Impl {
                 packed[i * 2] = f.slope[i];
                 packed[i * 2 + 1] = f.intercept[i];
             }
+            cachedBasicField.reset();
             allocateTyped(basicField, n, sizeof(float) * 2, false);
             writeBytes(basicField, packed.data(), packed.size() * sizeof(float));
+            cachedBasicField = params.basicToneField;
         } else if (basicField.bytes == 0) {
             const float dummy[2]{0.0f, 0.0f};
             allocateTyped(basicField, 1, sizeof(float) * 2, false);
@@ -182,7 +206,7 @@ struct D3D11PhotoRenderer::Impl {
         }
     }
     void setLut(const std::shared_ptr<LUT3D>& lut) {
-        if (!lut || cachedLut == lut) return;
+        if (!lut || (cachedLut == lut && film.bytes > 0)) return;
         const auto n = lut->getSize();
         std::vector<RGB> values;
         values.reserve(static_cast<size_t>(n)*n*n);
@@ -207,7 +231,7 @@ struct D3D11PhotoRenderer::Impl {
             }
             return;
         }
-        if (cachedDcp != dcp) {
+        if (cachedDcp != dcp || dcpData.bytes == 0) {
             std::vector<float> data;
             DcpGpuUniforms uniforms{};
             if (!packDcpLookGpuData(*dcp, uniforms, data)) {
@@ -278,22 +302,33 @@ struct D3D11PhotoRenderer::Impl {
         context->CSSetShaderResources(0, 4, emptyViews); context->CSSetUnorderedAccessViews(0, 2, emptyUavs, nullptr);
         checked(d3d11DeviceStatus(*device.Get()));
     }
+    template<class Fn>
+    void withMappedRead(Buffer& buffer, size_t bytes, Fn&& fn) {
+        checkProcessingCancellation();
+        if (stagingBytes < bytes) {
+            staging.Reset(); stagingBytes = 0;
+            D3D11_BUFFER_DESC desc{}; desc.ByteWidth = static_cast<UINT>(bytes);
+            desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            checked(device->CreateBuffer(&desc, nullptr, &staging)); stagingBytes = bytes;
+        }
+        D3D11_BOX box{}; box.right = static_cast<UINT>(bytes); box.bottom = box.back = 1;
+        context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, buffer.data.Get(), 0, &box);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        checked(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+        struct Unmapper {
+            ID3D11DeviceContext* ctx;
+            ID3D11Buffer* buf;
+            ~Unmapper() { ctx->Unmap(buf, 0); }
+        } unmap{context.Get(), staging.Get()};
+        fn(mapped.pData);
+    }
     void read(Buffer& buffer, RGB* output, size_t count) {
         // 读回同样是阶段边界：取消时不启动这次 CPU 拷贝，output 保持未发布。
-        checkProcessingCancellation();
         const auto bytes = count * sizeof(RGB);
-        if (stagingBytes < bytes) {
-            staging.Reset(); stagingBytes=0;
-            D3D11_BUFFER_DESC desc{};desc.ByteWidth=static_cast<UINT>(bytes);
-            desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-            checked(device->CreateBuffer(&desc,nullptr,&staging));stagingBytes=bytes;
-        }
-        D3D11_BOX box{};box.right=static_cast<UINT>(bytes);box.bottom=box.back=1;
-        context->CopySubresourceRegion(staging.Get(),0,0,0,0,buffer.data.Get(),0,&box);
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        checked(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped));
-        std::memcpy(output,mapped.pData,bytes);
-        context->Unmap(staging.Get(),0);
+        withMappedRead(buffer, bytes, [&](const void* ptr) {
+            std::memcpy(output, ptr, bytes);
+        });
+        ++readbacks;
         checked(d3d11DeviceStatus(*device.Get()));
     }
     void read(Buffer& buffer, ImageData& output) {
@@ -310,14 +345,14 @@ struct D3D11PhotoRenderer::Impl {
             outputCapacity = std::max(outputCapacity, size_t(band.rows) * width);
             row += band.rows;
         }
-        allocate(source, sourceCapacity, false);
+        allocate(tileSource, sourceCapacity, false);
         allocate(processing[0], outputCapacity, true);
         for (uint32_t row = 0; row < height;) {
             checkProcessingCancellation();
             const auto band = plan.at(row);
             const auto count = size_t(band.last - band.first + 1) * input.width;
-            write(source, input.pixels.data() + size_t(band.first) * input.width, count);
-            dispatch(source, processing[0], params, stage, input.width, input.height, width, height,
+            write(tileSource, input.pixels.data() + size_t(band.first) * input.width, count);
+            dispatch(tileSource, processing[0], params, stage, input.width, input.height, width, height,
                 band.first, row, band.rows, evalPhase);
             read(processing[0], output.pixels.data() + size_t(row) * width, size_t(band.rows) * width);
             row += band.rows;
@@ -366,18 +401,18 @@ struct D3D11PhotoRenderer::Impl {
             outputCap = std::max(outputCap, size_t(band.rows) * w);
             row += band.rows;
         }
-        allocate(source, sourceCap, false);
+        allocate(tileSource, sourceCap, false);
         allocate(processing[0], outputCap, true);
         for (uint32_t row = 0; row < h;) {
             const auto band = plan.at(row, halo);
             const uint32_t bandRows = band.last - band.first + 1u;
-            write(source, input.pixels.data() + size_t(band.first) * w, size_t(bandRows) * w);
+            write(tileSource, input.pixels.data() + size_t(band.first) * w, size_t(bandRows) * w);
             auto sp = spTemplate;
             sp.width = w; sp.height = h;
             sp.rowOffset = row; sp.rows = band.rows;
             sp.srcRowOffset = band.first; sp.auxRowOffset = band.first;
             sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
-            dispatchSpatial(sp, source, processing[0], spAux1);
+            dispatchSpatial(sp, tileSource, processing[0], spAux1);
             read(processing[0], output.pixels.data() + size_t(row) * w, size_t(band.rows) * w);
             row += band.rows;
         }
@@ -398,24 +433,24 @@ struct D3D11PhotoRenderer::Impl {
             outputCap = std::max(outputCap, size_t(band.rows) * w);
             row += band.rows;
         }
-        allocate(source, sourceCap, false);
+        allocate(tileSource, sourceCap, false);
         allocate(spAux1, sourceCap, true);
         allocate(processing[0], outputCap, true);
         for (uint32_t row = 0; row < h;) {
             const auto band = plan.at(row, spBase.radius);
             const uint32_t bandRows = band.last - band.first + 1u;
-            write(source, input.pixels.data() + size_t(band.first) * w, size_t(bandRows) * w);
+            write(tileSource, input.pixels.data() + size_t(band.first) * w, size_t(bandRows) * w);
             auto spH = spBase;
             spH.width = w; spH.height = h;
             spH.rowOffset = band.first; spH.rows = bandRows;
             spH.srcRowOffset = band.first; spH.auxRowOffset = band.first;
             spH.bandDims[0] = bandRows; spH.bandDims[1] = bandRows;
             spH.stage = static_cast<uint32_t>(SpatialKernel::TextureBlurH);
-            dispatchSpatial(spH, source, spAux1, source);
+            dispatchSpatial(spH, tileSource, spAux1, tileSource);
             auto spV = spH;
             spV.rowOffset = row; spV.rows = band.rows;
             spV.stage = static_cast<uint32_t>(SpatialKernel::TextureApplyV);
-            dispatchSpatial(spV, source, processing[0], spAux1);
+            dispatchSpatial(spV, tileSource, processing[0], spAux1);
             read(processing[0], output.pixels.data() + size_t(row) * w, size_t(band.rows) * w);
             row += band.rows;
         }
@@ -442,21 +477,21 @@ struct D3D11PhotoRenderer::Impl {
             outputCap = std::max(outputCap, size_t(band.rows) * w);
             row += band.rows;
         }
-        allocate(source, sourceCap, false);
+        allocate(tileSource, sourceCap, false);
         allocate(spAux1, sourceCap, true);
         allocate(spAux2, sourceCap, true);
         allocate(processing[0], outputCap, true);
         for (uint32_t row = 0; row < h;) {
             const auto band = plan.at(row, halo);
             const uint32_t bandRows = band.last - band.first + 1u;
-            write(source, input.pixels.data() + size_t(band.first) * w, size_t(bandRows) * w);
+            write(tileSource, input.pixels.data() + size_t(band.first) * w, size_t(bandRows) * w);
             auto sp = spSharp;
             sp.width = w; sp.height = h;
             sp.rowOffset = band.first; sp.rows = bandRows;
             sp.srcRowOffset = band.first; sp.auxRowOffset = band.first;
             sp.bandDims[0] = bandRows; sp.bandDims[1] = bandRows;
             sp.stage = static_cast<uint32_t>(SpatialKernel::SharpenPrepH);
-            dispatchSpatial(sp, source, spAux1, source);
+            dispatchSpatial(sp, tileSource, spAux1, tileSource);
             sp.stage = static_cast<uint32_t>(SpatialKernel::SharpenPrepV);
             dispatchSpatial(sp, spAux1, spAux2, spAux1);
             Buffer* auxPtr = &spAux2;
@@ -471,10 +506,345 @@ struct D3D11PhotoRenderer::Impl {
             }
             spApply.rowOffset = row; spApply.rows = band.rows;
             spApply.stage = static_cast<uint32_t>(SpatialKernel::SharpenApply);
-            dispatchSpatial(spApply, source, processing[0], *auxPtr);
+            dispatchSpatial(spApply, tileSource, processing[0], *auxPtr);
             read(processing[0], output.pixels.data() + size_t(row) * w, size_t(band.rows) * w);
             row += band.rows;
         }
+    }
+    void ensureFilterShaders() {
+        if (filterRgbShader && filterProxyShader) return;
+        const std::string tail = std::string(kFilmOpticsSharedShaderBody) + filterShaderBody() +
+            "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
+        if (!filterRgbShader) {
+            const auto rgbBytecode = compileD3D11Shader(
+                "RawLab photo rgb filters", std::string(d3d11FilterRgbShaderPrefix()) + tail, "main", "cs_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreateComputeShader(rgbBytecode.data(), rgbBytecode.size(), nullptr, &filterRgbShader));
+        }
+        if (!filterProxyShader) {
+            const auto proxyBytecode = compileD3D11Shader(
+                "RawLab photo proxy filters", std::string(d3d11FilterProxyShaderPrefix()) + tail, "main", "cs_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreateComputeShader(proxyBytecode.data(), proxyBytecode.size(), nullptr, &filterProxyShader));
+        }
+        if (!filterConstants) {
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = sizeof(FilterParams);
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            checked(device->CreateBuffer(&desc, nullptr, &filterConstants));
+        }
+        if (filterDummy.bytes == 0) {
+            const float dummy = 0.0f;
+            allocateTyped(filterDummy, 1, sizeof(float), false);
+            writeBytes(filterDummy, &dummy, sizeof(dummy));
+        }
+    }
+    void dispatchFilterRgb(FilterParams fp, Buffer& srcRgb, Buffer* srcFloatB, Buffer& dstRgb) {
+        ensureFilterShaders();
+        context->CSSetShader(filterRgbShader.Get(), nullptr, 0);
+        auto cb = filterConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* views[2] = {srcRgb.srv.Get(), (srcFloatB ? *srcFloatB : filterDummy).srv.Get()};
+        ID3D11UnorderedAccessView* uavs[2] = {dstRgb.uav.Get(), nullptr};
+        context->CSSetShaderResources(0, 2, views);
+        context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        constexpr uint32_t kDispatchLimit = 65535u * 128u;
+        for (uint32_t offset = 0; offset < fp.count;) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kDispatchLimit, fp.count - offset);
+            fp.baseIndex = offset;
+            context->UpdateSubresource(filterConstants.Get(), 0, nullptr, &fp, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+            offset += chunk;
+        }
+        ID3D11ShaderResourceView* emptyViews[2]{};
+        ID3D11UnorderedAccessView* emptyUavs[2]{};
+        context->CSSetShaderResources(0, 2, emptyViews);
+        context->CSSetUnorderedAccessViews(0, 2, emptyUavs, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void dispatchFilterProxy(FilterParams fp, Buffer& srcRgb, Buffer* srcA, Buffer* srcB, Buffer& dstA) {
+        ensureFilterShaders();
+        context->CSSetShader(filterProxyShader.Get(), nullptr, 0);
+        auto cb = filterConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* views[3] = {
+            srcRgb.srv.Get(),
+            (srcA ? *srcA : filterDummy).srv.Get(),
+            (srcB ? *srcB : filterDummy).srv.Get()
+        };
+        ID3D11UnorderedAccessView* uavs[2] = {dstA.uav.Get(), nullptr};
+        context->CSSetShaderResources(0, 3, views);
+        context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        constexpr uint32_t kDispatchLimit = 65535u * 128u;
+        for (uint32_t offset = 0; offset < fp.count;) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kDispatchLimit, fp.count - offset);
+            fp.baseIndex = offset;
+            context->UpdateSubresource(filterConstants.Get(), 0, nullptr, &fp, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+            offset += chunk;
+        }
+        ID3D11ShaderResourceView* emptyViews[3]{};
+        ID3D11UnorderedAccessView* emptyUavs[2]{};
+        context->CSSetShaderResources(0, 3, emptyViews);
+        context->CSSetUnorderedAccessViews(0, 2, emptyUavs, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void runSpatialResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
+                            SpatialGpuParams sp, const std::vector<float>* fieldData) {
+        uploadSpField(fieldData);
+        if (spAux1.bytes == 0) allocate(spAux1, 1, true);
+        sp.width = w; sp.height = h;
+        sp.rowOffset = 0u; sp.rows = h;
+        sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
+        sp.bandDims[0] = h; sp.bandDims[1] = h;
+        dispatchSpatial(sp, srcBuf, dstBuf, spAux1);
+    }
+    void runTextureResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float sigma, float strength) {
+        uploadSpField(nullptr);
+        const size_t count = static_cast<size_t>(w) * h;
+        allocate(spAux1, count, true);
+        SpatialGpuParams sp{};
+        sp.width = w; sp.height = h;
+        sp.rowOffset = 0u; sp.rows = h;
+        sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
+        sp.bandDims[0] = h; sp.bandDims[1] = h;
+        sp.strength = strength;
+        fillSpatialGaussianWeights(sigma, 12, sp);
+        sp.stage = static_cast<uint32_t>(SpatialKernel::TextureBlurH);
+        dispatchSpatial(sp, srcBuf, spAux1, srcBuf);
+        sp.stage = static_cast<uint32_t>(SpatialKernel::TextureApplyV);
+        dispatchSpatial(sp, srcBuf, dstBuf, spAux1);
+    }
+    void runSharpenV2Resident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
+                              float amount, const SharpenV2Options& opts) {
+        uploadSpField(nullptr);
+        const size_t count = static_cast<size_t>(w) * h;
+        allocate(spAux1, count, true);
+        allocate(spAux2, count, true);
+        const float radius = std::clamp(opts.radius, 0.5f, 3.0f);
+        SpatialGpuParams sp{};
+        sp.width = w; sp.height = h;
+        sp.rowOffset = 0u; sp.rows = h;
+        sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
+        sp.bandDims[0] = h; sp.bandDims[1] = h;
+        fillSpatialSharpenV2Params(amount, opts, sp);
+        fillSpatialGaussianWeights(radius, 9, sp);
+        const uint32_t rMask = opts.masking > 0.0f
+            ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
+            : 0u;
+        sp.stage = static_cast<uint32_t>(SpatialKernel::SharpenPrepH);
+        dispatchSpatial(sp, srcBuf, spAux1, srcBuf);
+        sp.stage = static_cast<uint32_t>(SpatialKernel::SharpenPrepV);
+        dispatchSpatial(sp, spAux1, spAux2, spAux1);
+        Buffer* auxPtr = &spAux2;
+        auto spApply = sp;
+        if (rMask > 0u) {
+            auto spMask = sp;
+            fillSpatialGaussianWeights(0.5f * radius, 5, spMask);
+            spMask.stage = static_cast<uint32_t>(SpatialKernel::SharpenMaskH);
+            dispatchSpatial(spMask, spAux2, spAux1, spAux2);
+            auxPtr = &spAux1;
+            spApply = spMask;
+        }
+        spApply.stage = static_cast<uint32_t>(SpatialKernel::SharpenApply);
+        dispatchSpatial(spApply, srcBuf, dstBuf, *auxPtr);
+    }
+    void runDetailResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, uint32_t direction, float amount) {
+        allocate(dstBuf, static_cast<size_t>(w) * h, true);
+        FilterParams fp{};
+        fp.width = w; fp.height = h;
+        fp.stage = static_cast<uint32_t>(FilterStage::Detail);
+        fp.direction = direction;
+        fp.strength = direction == 0u ? std::clamp(amount, 0.f, 1.f) : std::clamp(amount, 0.f, 2.f);
+        fp.sourceRow = 0u; fp.outputRow = 0u;
+        fp.count = w * h;
+        dispatchFilterRgb(fp, srcBuf, nullptr, dstBuf);
+    }
+    void runPhotoEffectsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
+                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {}) {
+        allocate(dstBuf, static_cast<size_t>(w) * h, true);
+        FilterParams fp{};
+        fp.width = w; fp.height = h;
+        fp.stage = static_cast<uint32_t>(FilterStage::PhotoEffects);
+        fp.direction = static_cast<uint32_t>(settings.grainToneCurve);
+        fp.firmThreshold = static_cast<uint32_t>(settings.grainFormatPreset);
+        fp.vignette[0] = settings.vignetteAmount; fp.vignette[1] = settings.vignetteMidpoint;
+        fp.vignette[2] = settings.vignetteRoundness; fp.vignette[3] = settings.vignetteFeather;
+        fp.grain[0] = settings.vignetteHighlights; fp.grain[1] = settings.grainAmount;
+        fp.grain[2] = settings.grainSize; fp.grain[3] = settings.grainRoughness;
+        fillRoiNormalizedRect(roiMap, fp.roiRect);
+        if (roiMap.active()) {
+            fp.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
+            fp.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
+        }
+        fp.sourceRow = 0u; fp.outputRow = 0u;
+        fp.count = w * h;
+        dispatchFilterRgb(fp, srcBuf, nullptr, dstBuf);
+    }
+    bool runFilmOpticsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
+                               const FilmOpticsOptions& options,
+                               const FilmOpticsField* precomputedField = nullptr,
+                               const SubRectMap& roiMap = {}) {
+        const bool usePrecomputed = precomputedField && !precomputedField->empty();
+        const bool hasHal = options.halationAmount > 0.0f &&
+            (!usePrecomputed || (precomputedField->halWidth > 0 && precomputedField->halHeight > 0 &&
+                                 !precomputedField->halGlow.empty()));
+        const bool hasBloom = options.bloomAmount > 0.0f &&
+            (!usePrecomputed || (precomputedField->bloomWidth > 0 && precomputedField->bloomHeight > 0 &&
+                                 !precomputedField->bloomGlow.empty()));
+        if (!hasHal && !hasBloom) return false;
+
+        auto buildProxy = [&](bool isBloom, float thresh, float radiusParam,
+                              uint32_t& outW, uint32_t& outH, size_t& outFloats) {
+            const auto geom = computeFilmOpticsProxyGeometry(
+                static_cast<int>(w), static_cast<int>(h), radiusParam, isBloom, 1024);
+            outW = static_cast<uint32_t>(geom.proxyWidth);
+            outH = static_cast<uint32_t>(geom.proxyHeight);
+            const uint32_t ch = isBloom ? 3u : 1u;
+            const size_t totalPixels = static_cast<size_t>(outW) * outH;
+            outFloats = totalPixels * ch;
+            allocateTyped(filterProxyA, outFloats, sizeof(float), true);
+            allocateTyped(filterProxyTmp, outFloats, sizeof(float), true);
+            allocateTyped(filterProxyCore, outFloats, sizeof(float), true);
+            allocateTyped(filterProxyTail, outFloats, sizeof(float), true);
+
+            FilterParams ds{};
+            ds.width = w; ds.height = h;
+            ds.step = outW; ds.level = outH;
+            ds.channels = isBloom ? 1u : 0u;
+            ds.radius = h;
+            ds.sourceRow = 0u; ds.outputRow = 0u;
+            ds.count = static_cast<uint32_t>(totalPixels);
+            ds.epsilon = thresh;
+            ds.stage = static_cast<uint32_t>(FilterStage::FilmOpticsDownsample);
+            dispatchFilterProxy(ds, srcBuf, nullptr, nullptr, filterProxyA);
+
+            FilterParams blur{};
+            blur.width = outW; blur.height = outH;
+            blur.channels = ch;
+            blur.count = static_cast<uint32_t>(totalPixels);
+            blur.radius = static_cast<uint32_t>(geom.coreRadiusPx);
+            blur.sigma = geom.coreSigma;
+            blur.stage = static_cast<uint32_t>(FilterStage::FilmOpticsBlurH);
+            dispatchFilterProxy(blur, srcBuf, &filterProxyA, nullptr, filterProxyTmp);
+            blur.stage = static_cast<uint32_t>(FilterStage::FilmOpticsBlurV);
+            dispatchFilterProxy(blur, srcBuf, &filterProxyTmp, nullptr, filterProxyCore);
+
+            blur.radius = static_cast<uint32_t>(geom.tailRadiusPx);
+            blur.sigma = geom.tailSigma;
+            blur.direction = 1u;
+            blur.strength = 0.40f;
+            blur.epsilon = 0.60f;
+            blur.stage = static_cast<uint32_t>(FilterStage::FilmOpticsBlurH);
+            dispatchFilterProxy(blur, srcBuf, &filterProxyCore, nullptr, filterProxyTmp);
+            blur.stage = static_cast<uint32_t>(FilterStage::FilmOpticsBlurV);
+            dispatchFilterProxy(blur, srcBuf, &filterProxyTmp, &filterProxyCore, filterProxyTail);
+        };
+
+        uint32_t halW = 0, halH = 0, bloomW = 0, bloomH = 0;
+        size_t halFloats = 0, bloomFloats = 0;
+        Buffer* glowBuf = &filterProxyTail;
+        uint32_t bloomOffsetFloats = 0u;
+        if (usePrecomputed) {
+            std::vector<float> packedGlow;
+            const size_t hCount = hasHal ? precomputedField->halGlow.size() : 0u;
+            const size_t bCount = hasBloom ? precomputedField->bloomGlow.size() : 0u;
+            packedGlow.reserve(hCount + bCount);
+            if (hasHal) {
+                halW = static_cast<uint32_t>(precomputedField->halWidth);
+                halH = static_cast<uint32_t>(precomputedField->halHeight);
+                packedGlow.insert(packedGlow.end(), precomputedField->halGlow.begin(), precomputedField->halGlow.end());
+            }
+            bloomOffsetFloats = static_cast<uint32_t>(packedGlow.size());
+            if (hasBloom) {
+                bloomW = static_cast<uint32_t>(precomputedField->bloomWidth);
+                bloomH = static_cast<uint32_t>(precomputedField->bloomHeight);
+                packedGlow.insert(packedGlow.end(), precomputedField->bloomGlow.begin(), precomputedField->bloomGlow.end());
+            }
+            if (packedGlow.empty()) return false;
+            allocateTyped(filterGlowCombined, packedGlow.size(), sizeof(float), false);
+            writeBytes(filterGlowCombined, packedGlow.data(), packedGlow.size() * sizeof(float));
+            glowBuf = &filterGlowCombined;
+        } else if (hasHal && hasBloom) {
+            const auto bloomGeomPre = computeFilmOpticsProxyGeometry(
+                static_cast<int>(w), static_cast<int>(h), options.bloomRadius, true, 1024);
+            const size_t expectedBloomFloats =
+                static_cast<size_t>(bloomGeomPre.proxyWidth) * static_cast<size_t>(bloomGeomPre.proxyHeight) * 3u;
+            buildProxy(false, filmOpticsThresholdNorm(options.halationThreshold), options.halationRadius,
+                       halW, halH, halFloats);
+            allocateTyped(filterGlowCombined, halFloats + expectedBloomFloats, sizeof(float), false);
+            D3D11_BOX halBox{};
+            halBox.right = static_cast<UINT>(halFloats * sizeof(float));
+            halBox.bottom = halBox.back = 1;
+            context->CopySubresourceRegion(
+                filterGlowCombined.data.Get(), 0, 0, 0, 0, filterProxyTail.data.Get(), 0, &halBox);
+            buildProxy(true, filmOpticsThresholdNorm(options.bloomThreshold), options.bloomRadius,
+                       bloomW, bloomH, bloomFloats);
+            D3D11_BOX bloomBox{};
+            bloomBox.right = static_cast<UINT>(bloomFloats * sizeof(float));
+            bloomBox.bottom = bloomBox.back = 1;
+            context->CopySubresourceRegion(
+                filterGlowCombined.data.Get(), 0, static_cast<UINT>(halFloats * sizeof(float)), 0, 0,
+                filterProxyTail.data.Get(), 0, &bloomBox);
+            checked(d3d11DeviceStatus(*device.Get()));
+            glowBuf = &filterGlowCombined;
+            bloomOffsetFloats = static_cast<uint32_t>(halFloats);
+        } else if (hasHal) {
+            buildProxy(false, filmOpticsThresholdNorm(options.halationThreshold), options.halationRadius,
+                       halW, halH, halFloats);
+        } else {
+            buildProxy(true, filmOpticsThresholdNorm(options.bloomThreshold), options.bloomRadius,
+                       bloomW, bloomH, bloomFloats);
+        }
+
+        allocate(dstBuf, static_cast<size_t>(w) * h, true);
+        FilterParams comp{};
+        comp.width = w; comp.height = h;
+        comp.step = halW; comp.level = halH;
+        comp.channels = bloomOffsetFloats;
+        comp.direction = bloomW; comp.firmThreshold = bloomH;
+        comp.strength = filmOpticsAmountNorm(options.halationAmount);
+        comp.epsilon = filmOpticsHueNorm(options.halationHue);
+        comp.vignette[0] = filmOpticsAmountNorm(options.bloomAmount);
+        comp.vignette[1] = hasHal ? 1.0f : 0.0f;
+        comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
+        fillRoiNormalizedRect(roiMap, comp.roiRect);
+        comp.sourceRow = 0u; comp.outputRow = 0u;
+        comp.count = w * h;
+        comp.stage = static_cast<uint32_t>(FilterStage::FilmOpticsComposite);
+        dispatchFilterRgb(comp, srcBuf, glowBuf, dstBuf);
+        return true;
+    }
+    void releaseSourceCache() noexcept {
+        revision = 0;
+        sourceWidth = 0;
+        sourceHeight = 0;
+        source = {};
+    }
+    void releaseWorkspace() noexcept {
+        tileSource = {};
+        processing[0] = {};
+        processing[1] = {};
+        resized = {};
+        basicField = {};
+        cachedBasicField.reset();
+        dcpData = {};
+        cachedDcp.reset();
+        currentDcpUniforms = {};
+        dcpInvalid = {};
+        spAux1 = {};
+        spAux2 = {};
+        spField = {};
+        filterProxyA = {};
+        filterProxyTmp = {};
+        filterProxyCore = {};
+        filterProxyTail = {};
+        filterGlowCombined = {};
+        staging.Reset();
+        stagingBytes = 0;
     }
 };
 D3D11PhotoRenderer::D3D11PhotoRenderer() = default;
@@ -505,6 +875,30 @@ bool D3D11PhotoRenderer::isReadyForQuery() const noexcept {
         return false;
     }
     return impl_ != nullptr || (!initUnavailable_ && retry_.ready(d3d11RetryNow()));
+}
+
+void D3D11PhotoRenderer::releaseSourceCache() noexcept {
+    if (impl_) {
+        impl_->releaseSourceCache();
+    }
+}
+
+void D3D11PhotoRenderer::releaseWorkspace() noexcept {
+    if (impl_) {
+        impl_->releaseWorkspace();
+    }
+}
+
+uint64_t D3D11PhotoRenderer::sourceUploadCount() const noexcept {
+    return impl_ ? impl_->sourceUploads : 0u;
+}
+
+uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
+    return impl_ ? impl_->readbacks : 0u;
+}
+
+bool D3D11PhotoRenderer::lastRenderResident() const noexcept {
+    return impl_ ? impl_->lastResident : false;
 }
 bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
@@ -655,16 +1049,224 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         } else {
             c.setDcp(nullptr);
         }
-        if (nativeFilters || input.pixels.size() > kPhotoTileBytes / sizeof(RGB) ||
-            uint64_t(width) * height > kPhotoTileBytes / sizeof(RGB)) {
+        c.lastResident = false;
+        const size_t srcBytes = input.pixels.size() * sizeof(RGB);
+        const uint64_t dstPixels64 = uint64_t(width) * height;
+        const bool fitsResident = srcBytes <= c.residentBudget &&
+            dstPixels64 <= c.residentBudget / sizeof(RGB);
+        if (nativeFilters && fitsResident) {
+            if (input.width > 65535 || input.height > 65535) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "Source dimensions exceed Direct3D 11 65535 filter limit"};
+                OutputDebugStringA(outcome.message.c_str());
+                return false;
+            }
+            const uint32_t pw = static_cast<uint32_t>(input.width);
+            const uint32_t ph = static_cast<uint32_t>(input.height);
+            const uint32_t stageMode = params.intent == RenderIntent::Preview ? 0u : 4u;
+            const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(pw);
+            const int diagSrcH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(ph);
+            if (revision == 0 || revision != c.revision || input.width != c.sourceWidth || input.height != c.sourceHeight) {
+                c.revision = 0;
+                c.allocate(c.source, input.pixels.size(), false);
+                c.write(c.source, input.pixels.data(), input.pixels.size());
+                ++c.sourceUploads;
+                c.revision = revision;
+                c.sourceWidth = input.width;
+                c.sourceHeight = input.height;
+            }
+            Buffer* cur = &c.source;
+            auto nextSlot = [&]() -> Buffer& {
+                return cur == &c.processing[0] ? c.processing[1] : c.processing[0];
+            };
+            auto applyDehazeResident = [&]() {
+                DehazeAnalysis dehazeScratch;
+                std::vector<float> dehazeData;
+                SpatialGpuParams spDehaze{};
+                spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
+                spDehaze.strength = params.atmosphere.dehaze;
+                if (params.precomputedDehaze && !params.precomputedDehaze->slope.empty()) {
+                    packDehazeAnalysisBuffer(*params.precomputedDehaze, dehazeData, spDehaze);
+                } else {
+                    c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
+                        const auto& dehazeState = resolveDehazeAnalysis(
+                            static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
+                            params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
+                        packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                    });
+                    checked(d3d11DeviceStatus(*c.device.Get()));
+                }
+                fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
+                Buffer& dst = nextSlot();
+                c.runSpatialResident(*cur, dst, pw, ph, spDehaze, &dehazeData);
+                cur = &dst;
+            };
+            if (defringeActive) {
+                Buffer& preDst = nextSlot();
+                c.dispatch(*cur, preDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 1u);
+                cur = &preDst;
+                SpatialGpuParams spDefringe{};
+                spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                fillSpatialDefringeParams(params.defringe, spDefringe);
+                Buffer& defDst = nextSlot();
+                c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
+                cur = &defDst;
+                Buffer& lookDst = nextSlot();
+                c.dispatch(*cur, lookDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 2u);
+                cur = &lookDst;
+                if (useDcp && c.hasDcpInvalid()) {
+                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                    OutputDebugStringA(outcome.message.c_str());
+                    return false;
+                }
+                if (dehazeActive) {
+                    applyDehazeResident();
+                }
+                Buffer& toneDst = nextSlot();
+                c.dispatch(*cur, toneDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 3u);
+                cur = &toneDst;
+            } else if (dehazeActive) {
+                Buffer& preDst = nextSlot();
+                c.dispatch(*cur, preDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 4u);
+                cur = &preDst;
+                if (useDcp && c.hasDcpInvalid()) {
+                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                    OutputDebugStringA(outcome.message.c_str());
+                    return false;
+                }
+                applyDehazeResident();
+                Buffer& toneDst = nextSlot();
+                c.dispatch(*cur, toneDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 3u);
+                cur = &toneDst;
+            } else {
+                Buffer& dst = nextSlot();
+                c.dispatch(*cur, dst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 0u);
+                cur = &dst;
+                if (useDcp && c.hasDcpInvalid()) {
+                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                    OutputDebugStringA(outcome.message.c_str());
+                    return false;
+                }
+            }
+            auto failFilter = [&](const char* fallbackMessage, ErrorCode err = ErrorCode::ProcessingError) {
+                const auto filterOutcome = lastGpuFilterOutcome();
+                if (err == ErrorCode::OutOfMemory || filterOutcome.failure == GpuFailureKind::OutOfMemory) {
+                    outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::FilterError,
+                        filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
+                } else if (err == ErrorCode::Unsupported || filterOutcome.failure == GpuFailureKind::Unsupported) {
+                    outcome = {GpuFailureKind::Unsupported,
+                        filterOutcome.fault != GpuBackendFault::None ? filterOutcome.fault : GpuBackendFault::FilterError,
+                        filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
+                } else {
+                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError,
+                        filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
+                }
+                OutputDebugStringA(outcome.message.c_str());
+                return false;
+            };
+            if (params.chromaDenoise != 0) {
+                ImageData chromaBuf(static_cast<int>(pw), static_cast<int>(ph));
+                c.read(*cur, chromaBuf);
+                lastGpuFilterOutcome() = {};
+                const auto chromaErr = applyChromaDenoiseWorking(chromaBuf, params.chromaDenoise, nullptr, GpuMode::Force);
+                if (chromaErr != ErrorCode::Success) {
+                    return failFilter("D3D11 chroma denoise failed", chromaErr);
+                }
+                Buffer& dst = nextSlot();
+                c.allocate(dst, chromaBuf.pixels.size(), true);
+                c.write(dst, chromaBuf.pixels.data(), chromaBuf.pixels.size());
+                cur = &dst;
+            }
+            bool usedFilterShader = false;
+            if (params.noiseReduction > 0) {
+                Buffer& dst = nextSlot();
+                c.runDetailResident(*cur, dst, pw, ph, 0u, params.noiseReduction);
+                cur = &dst;
+                usedFilterShader = true;
+            }
+            if (clarityActive) {
+                std::vector<float> clarityData;
+                SpatialGpuParams spClarity{};
+                spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+                spClarity.strength = params.atmosphere.clarity;
+                if (params.precomputedClarity && !params.precomputedClarity->empty()) {
+                    packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
+                } else {
+                    c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
+                        const auto clarityState = buildClarityField(
+                            static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
+                            diagSrcW, diagSrcH, params.processingVersion);
+                        packClarityFieldBuffer(clarityState, clarityData, spClarity);
+                    });
+                    checked(d3d11DeviceStatus(*c.device.Get()));
+                }
+                fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
+                Buffer& dst = nextSlot();
+                c.runSpatialResident(*cur, dst, pw, ph, spClarity, &clarityData);
+                cur = &dst;
+            }
+            if (textureActive) {
+                const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+                    static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
+                const float texSigma = textureBlurSigma(texDiagW, texDiagH);
+                Buffer& dst = nextSlot();
+                c.runTextureResident(*cur, dst, pw, ph, texSigma, params.atmosphere.texture);
+                cur = &dst;
+            }
+            if (params.filmOptics.active()) {
+                Buffer& dst = nextSlot();
+                if (c.runFilmOpticsResident(*cur, dst, pw, ph, params.filmOptics,
+                                            params.precomputedFilmOptics.get(), params.roiMap)) {
+                    cur = &dst;
+                    usedFilterShader = true;
+                }
+            }
+            if (sharpenV2Active) {
+                Buffer& dst = nextSlot();
+                c.runSharpenV2Resident(*cur, dst, pw, ph, params.sharpening, params.sharpenV2);
+                cur = &dst;
+            } else if (params.sharpening > 0) {
+                Buffer& dst = nextSlot();
+                c.runDetailResident(*cur, dst, pw, ph, 1u, params.sharpening);
+                cur = &dst;
+                usedFilterShader = true;
+            }
+            if (params.effects.active()) {
+                Buffer& dst = nextSlot();
+                c.runPhotoEffectsResident(*cur, dst, pw, ph, params.effects, params.roiMap);
+                cur = &dst;
+                usedFilterShader = true;
+            }
+            if (pw != width || ph != height) {
+                c.dispatch(*cur, c.resized, p, 1u, pw, ph, width, height);
+                cur = &c.resized;
+            }
+            ImageData result(static_cast<int>(width), static_cast<int>(height));
+            c.read(*cur, result);
+            if (usedFilterShader) {
+                for (const auto& px : result.pixels) {
+                    if (!std::isfinite(px.r) || !std::isfinite(px.g) || !std::isfinite(px.b)) {
+                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError,
+                            "GPU filter produced non-finite output"};
+                        OutputDebugStringA(outcome.message.c_str());
+                        return false;
+                    }
+                }
+            }
+            output = std::move(result);
+            c.lastResident = true;
+            retry_.succeeded();
+            initUnavailable_ = false;
+            lastInitError_.clear();
+            return true;
+        }
+        if (nativeFilters || !fitsResident) {
             if (nativeFilters && (input.width > 65535 || input.height > 65535)) {
                 outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                     "Source dimensions exceed Direct3D 11 65535 filter limit"};
                 OutputDebugStringA(outcome.message.c_str());
                 return false;
             }
-            // 分带上传会覆盖 source，不能继续沿用上一张整图的 revision。
-            c.revision = 0;
             const uint32_t pw = nativeFilters ? input.width : width, ph = nativeFilters ? input.height : height;
             const uint32_t stageMode = params.intent == RenderIntent::Preview ? 0u : 4u;
             const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(pw);
@@ -815,24 +1417,24 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
             lastInitError_.clear();
             return true;
         }
-        const uint64_t effectiveRev = useDcp ? 0ull : revision;
-        if (effectiveRev==0 || effectiveRev!=c.revision || input.width!=c.sourceWidth || input.height!=c.sourceHeight) {
-            c.revision=0;c.allocate(c.source,input.pixels.size(),false);
+        if (revision == 0 || revision != c.revision || input.width != c.sourceWidth || input.height != c.sourceHeight) {
+            c.revision = 0; c.allocate(c.source, input.pixels.size(), false);
             c.write(c.source, input.pixels.data(), input.pixels.size());
-            c.revision=effectiveRev;c.sourceWidth=input.width;c.sourceHeight=input.height;
+            ++c.sourceUploads;
+            c.revision = revision; c.sourceWidth = input.width; c.sourceHeight = input.height;
         }
-        const bool early=params.intent==RenderIntent::Preview;
-        const uint32_t pw=early ? width : input.width,ph=early ? height : input.height;
-        c.dispatch(c.source,c.processing[0],p,0,input.width,input.height,pw,ph);
+        const bool early = params.intent == RenderIntent::Preview;
+        const uint32_t pw = early ? width : input.width, ph = early ? height : input.height;
+        c.dispatch(c.source, c.processing[0], p, 0, input.width, input.height, pw, ph);
         if (useDcp && c.hasDcpInvalid()) {
             outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
             OutputDebugStringA(outcome.message.c_str());
             return false;
         }
-        auto* final=&c.processing[0];
-        if (pw!=width || ph!=height) { c.dispatch(*final,c.resized,p,1,pw,ph,width,height);final=&c.resized; }
-        ImageData result(static_cast<int>(width),static_cast<int>(height));c.read(*final,result);
-        output=std::move(result);retry_.succeeded();initUnavailable_ = false;lastInitError_.clear();return true;
+        auto* final = &c.processing[0];
+        if (pw != width || ph != height) { c.dispatch(*final, c.resized, p, 1, pw, ph, width, height); final = &c.resized; }
+        ImageData result(static_cast<int>(width), static_cast<int>(height)); c.read(*final, result);
+        output = std::move(result); c.lastResident = true; retry_.succeeded(); initUnavailable_ = false; lastInitError_.clear(); return true;
     } catch (const ProcessingCancelled&) {
         // 取消交还调用方，不丢弃健康设备，也不进入重建退避。
         throw;

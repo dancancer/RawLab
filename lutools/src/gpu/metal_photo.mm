@@ -31,6 +31,7 @@
 
 #if defined(__APPLE__)
 
+#include <TargetConditionals.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -959,14 +960,6 @@ id<MTLBuffer> makeBuffer(id<MTLDevice> device, size_t length) {
     return [device newBufferWithLength:length options:MTLResourceStorageModeShared];
 }
 
-id<MTLBuffer> makeParamsBuffer(id<MTLDevice> device, const PhotoParams& params) {
-    id<MTLBuffer> buffer = makeBuffer(device, sizeof(params));
-    if (buffer) {
-        std::memcpy(buffer.contents, &params, sizeof(params));
-    }
-    return buffer;
-}
-
 bool getCachedDcp(MetalContext& context, const std::shared_ptr<const DcpLook>& look, CachedDcp& result) {
     std::lock_guard<std::mutex> lock(gDcpCacheMutex);
     if (gDcpCache.owner == look && gDcpCache.params && gDcpCache.data) { result = gDcpCache; return true; }
@@ -1225,10 +1218,53 @@ PhotoParams makeParams(
     return params;
 }
 
-id<MTLComputeCommandEncoder> beginKernel(
-    id<MTLCommandBuffer> commandBuffer,
+size_t metalBandBudget(id<MTLDevice> device) {
+    const size_t maxLen = static_cast<size_t>(device.maxBufferLength);
+#if TARGET_OS_IPHONE
+    size_t target = 48u * 1024u * 1024u;
+#else
+    size_t target = 256u * 1024u * 1024u;
+#endif
+    const uint64_t rec = static_cast<uint64_t>(device.recommendedMaxWorkingSetSize);
+    if (rec > 0) {
+        const size_t recShare = static_cast<size_t>(std::min<uint64_t>(rec / 16u, target));
+        target = std::max<size_t>(16u * 1024u * 1024u, recShare);
+    }
+    return std::min<size_t>(target, maxLen);
+}
+
+id<MTLBuffer> acquireMetalBuffer(id<MTLDevice> device, __strong id<MTLBuffer>& slot, size_t bytes, size_t budget) {
+    if (bytes == 0 || bytes > budget) {
+        return nil;
+    }
+    if (slot != nil) {
+        const size_t cap = static_cast<size_t>(slot.length);
+        if (cap >= bytes && cap <= budget && (cap <= 32u * 1024u * 1024u || cap <= bytes * 2u)) {
+            return slot;
+        }
+        slot = nil;
+    }
+    slot = makeBuffer(device, bytes);
+    return slot;
+}
+
+id<MTLBuffer> acquireFloatBuffer(id<MTLDevice> device, __strong id<MTLBuffer>* slot,
+                                 const std::vector<float>& data, size_t maxBytes) {
+    const size_t bytes = std::max<size_t>(sizeof(float), data.size() * sizeof(float));
+    if (bytes > maxBytes) return nil;
+    id<MTLBuffer> buf = slot ? acquireMetalBuffer(device, *slot, bytes, maxBytes) : makeBuffer(device, bytes);
+    if (buf && !data.empty()) {
+        std::memcpy(buf.contents, data.data(), data.size() * sizeof(float));
+    } else if (buf) {
+        std::memset(buf.contents, 0, bytes);
+    }
+    return buf;
+}
+
+bool dispatchPhotoKernel(
+    id<MTLComputeCommandEncoder> encoder,
     id<MTLComputePipelineState> pipeline,
-    id<MTLBuffer> params,
+    const PhotoParams& params,
     id<MTLBuffer> source,
     id<MTLBuffer> destination,
     id<MTLTexture> lut,
@@ -1236,14 +1272,19 @@ id<MTLComputeCommandEncoder> beginKernel(
     const CachedDcp* dcp = nullptr,
     id<MTLBuffer> invalid = nil,
     id<MTLBuffer> extraBuffer = nil,
-    id<MTLBuffer> extraBuffer2 = nil
+    const void* extraBytes = nullptr,
+    size_t extraBytesLen = 0
 ) {
-    id<MTLComputeCommandEncoder> encoder = [commandBuffer computeCommandEncoder];
-    if (!encoder || !pipeline || !params || !source || !destination || count == 0) {
-        return nil;
+    static_assert(sizeof(PhotoParams) <= 4096, "PhotoParams must fit in Metal setBytes limit");
+    if (!encoder || !pipeline || !source || !destination || count == 0) {
+        return false;
+    }
+    const NSUInteger maxThreads = pipeline.maxTotalThreadsPerThreadgroup;
+    if (maxThreads == 0) {
+        return false;
     }
     [encoder setComputePipelineState:pipeline];
-    [encoder setBuffer:params offset:0 atIndex:0];
+    [encoder setBytes:&params length:sizeof(params) atIndex:0];
     [encoder setBuffer:source offset:0 atIndex:1];
     [encoder setBuffer:destination offset:0 atIndex:2];
     [encoder setTexture:lut atIndex:0];
@@ -1253,95 +1294,169 @@ id<MTLComputeCommandEncoder> beginKernel(
         [encoder setBuffer:invalid offset:0 atIndex:5];
     } else if (extraBuffer != nil) {
         [encoder setBuffer:extraBuffer offset:0 atIndex:3];
-        if (extraBuffer2 != nil) {
-            [encoder setBuffer:extraBuffer2 offset:0 atIndex:4];
+        if (extraBytes != nullptr && extraBytesLen > 0) {
+            [encoder setBytes:extraBytes length:extraBytesLen atIndex:4];
         }
-    }
-    const NSUInteger maxThreads = pipeline.maxTotalThreadsPerThreadgroup;
-    if (maxThreads == 0) {
-        [encoder endEncoding];
-        return nil;
+    } else if (extraBytes != nullptr && extraBytesLen > 0) {
+        [encoder setBytes:extraBytes length:extraBytesLen atIndex:3];
     }
     const NSUInteger threadgroup = std::min<NSUInteger>(256, maxThreads);
     [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
         threadsPerThreadgroup:MTLSizeMake(threadgroup, 1, 1)];
-    return encoder;
-}
-
-bool finishKernel(id<MTLComputeCommandEncoder> encoder) {
-    if (!encoder) {
-        return false;
-    }
-    [encoder endEncoding];
     return true;
 }
 
-bool encodeKernel(
-    id<MTLCommandBuffer> commandBuffer,
+bool dispatchSpatialKernel(
+    id<MTLComputeCommandEncoder> encoder,
     id<MTLComputePipelineState> pipeline,
-    id<MTLBuffer> params,
-    id<MTLBuffer> source,
-    id<MTLBuffer> destination,
-    id<MTLTexture> lut,
-    size_t count,
-    const CachedDcp* dcp = nullptr,
-    id<MTLBuffer> invalid = nil,
-    id<MTLBuffer> extraBuffer = nil,
-    id<MTLBuffer> extraBuffer2 = nil
-) {
-    return finishKernel(beginKernel(
-        commandBuffer, pipeline, params, source, destination, lut, count, dcp, invalid, extraBuffer, extraBuffer2
-    ));
-}
-
-bool encodeSpatialKernel(
-    id<MTLCommandBuffer> commandBuffer,
-    id<MTLComputePipelineState> pipeline,
-    id<MTLDevice> device,
     const sony2fuji::SpatialGpuParams& sp,
     id<MTLBuffer> source,
     id<MTLBuffer> destination,
     id<MTLBuffer> auxBuffer,
     id<MTLBuffer> fieldBuffer
 ) {
+    static_assert(sizeof(sony2fuji::SpatialGpuParams) <= 4096, "SpatialGpuParams must fit in Metal setBytes limit");
     const size_t count = size_t(sp.width) * size_t(sp.rows);
-    if (!pipeline || !source || !destination || !auxBuffer || !fieldBuffer || count == 0) {
+    if (!encoder || !pipeline || !source || !destination || !auxBuffer || !fieldBuffer || count == 0) {
         return false;
     }
-    id<MTLBuffer> spBuf = makeBuffer(device, sizeof(sp));
-    if (!spBuf) return false;
-    std::memcpy(spBuf.contents, &sp, sizeof(sp));
-    id<MTLComputeCommandEncoder> encoder = [commandBuffer computeCommandEncoder];
-    if (!encoder) return false;
+    const NSUInteger maxThreads = pipeline.maxTotalThreadsPerThreadgroup;
+    if (maxThreads == 0) {
+        return false;
+    }
     [encoder setComputePipelineState:pipeline];
-    [encoder setBuffer:spBuf offset:0 atIndex:0];
+    [encoder setBytes:&sp length:sizeof(sp) atIndex:0];
     [encoder setBuffer:source offset:0 atIndex:1];
     [encoder setBuffer:destination offset:0 atIndex:2];
     [encoder setBuffer:auxBuffer offset:0 atIndex:3];
     [encoder setBuffer:fieldBuffer offset:0 atIndex:4];
+    const NSUInteger threadgroup = std::min<NSUInteger>(256, maxThreads);
+    [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(threadgroup, 1, 1)];
+    return true;
+}
+
+bool dispatchEffectsKernel(
+    id<MTLComputeCommandEncoder> encoder,
+    id<MTLComputePipelineState> pipeline,
+    const PhotoEffectsParams& values,
+    id<MTLBuffer> source,
+    id<MTLBuffer> destination,
+    size_t count
+) {
+    static_assert(sizeof(PhotoEffectsParams) <= 4096, "PhotoEffectsParams must fit in Metal setBytes limit");
+    if (!encoder || !pipeline || !source || !destination || count == 0) {
+        return false;
+    }
     const NSUInteger maxThreads = pipeline.maxTotalThreadsPerThreadgroup;
     if (maxThreads == 0) {
-        [encoder endEncoding];
         return false;
+    }
+    [encoder setComputePipelineState:pipeline];
+    [encoder setBytes:&values length:sizeof(values) atIndex:0];
+    [encoder setBuffer:source offset:0 atIndex:1];
+    [encoder setBuffer:destination offset:0 atIndex:2];
+    const NSUInteger threadgroup = std::min<NSUInteger>(256, maxThreads);
+    [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(threadgroup, 1, 1)];
+    return true;
+}
+
+bool dispatchFilmOpticsKernel(
+    id<MTLComputeCommandEncoder> encoder,
+    id<MTLComputePipelineState> pipeline,
+    const sony2fuji::FilmOpticsGpuParams& fp,
+    id<MTLBuffer> source,
+    size_t sourceOffset,
+    id<MTLBuffer> destination,
+    size_t destinationOffset,
+    id<MTLBuffer> auxBuffer,
+    size_t auxOffset,
+    size_t count
+) {
+    static_assert(sizeof(sony2fuji::FilmOpticsGpuParams) <= 4096, "FilmOpticsGpuParams must fit in Metal setBytes limit");
+    if (!encoder || !pipeline || !source || !destination || count == 0) {
+        return false;
+    }
+    const NSUInteger maxThreads = pipeline.maxTotalThreadsPerThreadgroup;
+    if (maxThreads == 0) {
+        return false;
+    }
+    [encoder setComputePipelineState:pipeline];
+    [encoder setBytes:&fp length:sizeof(fp) atIndex:0];
+    [encoder setBuffer:source offset:sourceOffset atIndex:1];
+    [encoder setBuffer:destination offset:destinationOffset atIndex:2];
+    if (auxBuffer != nil) {
+        [encoder setBuffer:auxBuffer offset:auxOffset atIndex:3];
     }
     const NSUInteger threadgroup = std::min<NSUInteger>(256, maxThreads);
     [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
         threadsPerThreadgroup:MTLSizeMake(threadgroup, 1, 1)];
-    [encoder endEncoding];
     return true;
 }
 
-id<MTLBuffer> makeFloatBuffer(id<MTLDevice> device, const std::vector<float>& data, size_t maxBytes) {
-    const size_t bytes = std::max<size_t>(sizeof(float), data.size() * sizeof(float));
-    if (bytes > maxBytes) return nil;
-    id<MTLBuffer> buf = makeBuffer(device, bytes);
-    if (buf && !data.empty()) {
-        std::memcpy(buf.contents, data.data(), data.size() * sizeof(float));
-    } else if (buf) {
-        std::memset(buf.contents, 0, bytes);
+struct MetalPhotoSession {
+    id<MTLBuffer> sourceBuffer = nil;
+    uint64_t sourceRevision = 0;
+    uint32_t sourceWidth = 0;
+    uint32_t sourceHeight = 0;
+
+    id<MTLBuffer> workA = nil;
+    id<MTLBuffer> workB = nil;
+    id<MTLBuffer> aux1 = nil;
+    id<MTLBuffer> aux2 = nil;
+    id<MTLBuffer> resizeOut = nil;
+    id<MTLBuffer> basicFieldBuf = nil;
+    std::weak_ptr<const sony2fuji::BasicToneV3Field> basicFieldOwner;
+    id<MTLBuffer> dehazeFieldBuf = nil;
+    id<MTLBuffer> clarityFieldBuf = nil;
+    id<MTLBuffer> dummyFieldBuf = nil;
+    id<MTLBuffer> dcpInvalidBuf = nil;
+    id<MTLBuffer> foGlowBuf = nil;
+    id<MTLBuffer> foExcessBuf = nil;
+    id<MTLBuffer> foTmpBuf = nil;
+    id<MTLBuffer> foCoreBuf = nil;
+
+    uint64_t sourceUploads = 0;
+    uint64_t commandBuffers = 0;
+    bool lastResident = false;
+
+    void releaseSourceCache() noexcept {
+        sourceBuffer = nil;
+        sourceRevision = 0;
+        sourceWidth = 0;
+        sourceHeight = 0;
     }
-    return buf;
-}
+
+    void releaseWorkspace() noexcept {
+        workA = nil;
+        workB = nil;
+        aux1 = nil;
+        aux2 = nil;
+        resizeOut = nil;
+        basicFieldBuf = nil;
+        basicFieldOwner.reset();
+        dehazeFieldBuf = nil;
+        clarityFieldBuf = nil;
+        foGlowBuf = nil;
+        foExcessBuf = nil;
+        foTmpBuf = nil;
+        foCoreBuf = nil;
+    }
+
+    size_t sourceCacheBytes() const noexcept {
+        return sourceBuffer != nil ? static_cast<size_t>(sourceBuffer.length) : 0u;
+    }
+
+    size_t workspaceBytes() const noexcept {
+        auto len = [](id<MTLBuffer> b) noexcept -> size_t {
+            return b != nil ? static_cast<size_t>(b.length) : 0u;
+        };
+        return len(workA) + len(workB) + len(aux1) + len(aux2) + len(resizeOut) +
+            len(basicFieldBuf) + len(dehazeFieldBuf) + len(clarityFieldBuf) +
+            len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf);
+    }
+};
 
 bool renderPhotoMetalImpl(
     const ImageData& input,
@@ -1350,9 +1465,12 @@ bool renderPhotoMetalImpl(
     uint32_t targetWidth,
     uint32_t targetHeight,
     ImageData& output,
-    sony2fuji::GpuRenderOutcome& outcome
+    sony2fuji::GpuRenderOutcome& outcome,
+    MetalPhotoSession* session = nullptr,
+    uint64_t sourceRevision = 0
 ) {
     outcome = {};
+    if (session) session->lastResident = false;
     auto failWith = [&](sony2fuji::GpuFailureKind failure, sony2fuji::GpuBackendFault fault, const char* message) {
         outcome = {failure, fault, message};
         return false;
@@ -1387,7 +1505,7 @@ bool renderPhotoMetalImpl(
     if (renderParams.effects.active() && !context.effectsPipeline) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
-            "Metal photo effects require macOS 15 or iOS 18");
+            "Metal photo effects pipeline unavailable");
     }
     const bool filmOpticsReady = context.filmOpticsDownsamplePipeline && context.filmOpticsBlurHPipeline &&
         context.filmOpticsBlurVPipeline && context.filmOpticsCompositePipeline && context.filmOpticsDummyBuffer;
@@ -1413,8 +1531,9 @@ bool renderPhotoMetalImpl(
     if (useDcp && !context.baseDcpPipeline) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
-            "Metal DCP look requires macOS 15 or iOS 18");
+            "Metal DCP look pipeline unavailable");
     }
+    const size_t budget = metalBandBudget(context.device);
     CachedDcp cachedDcp;
     id<MTLBuffer> invalid = nil;
     if (useDcp) {
@@ -1423,7 +1542,8 @@ bool renderPhotoMetalImpl(
                 sony2fuji::GpuBackendFault::DeviceError,
                 "Failed to upload DCP look buffers to Metal");
         }
-        invalid = makeBuffer(context.device, sizeof(uint32_t));
+        invalid = session ? acquireMetalBuffer(context.device, session->dcpInvalidBuf, sizeof(uint32_t), budget)
+                          : makeBuffer(context.device, sizeof(uint32_t));
         if (!invalid) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                 sony2fuji::GpuBackendFault::DeviceError,
@@ -1466,49 +1586,58 @@ bool renderPhotoMetalImpl(
     id<MTLBuffer> basicFieldBuffer = nil;
     if (renderParams.basicV3 && renderParams.basicTone.active()) {
         const size_t fieldCount = renderParams.basicToneField->slope.size();
-        basicFieldBuffer = makeBuffer(context.device, fieldCount * 2 * sizeof(float));
-        if (!basicFieldBuffer) {
-            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                sony2fuji::GpuBackendFault::DeviceError,
-                "Failed to allocate Metal BasicToneV3 field buffer");
-        }
-        auto* dstField = static_cast<float*>(basicFieldBuffer.contents);
-        for (size_t i = 0; i < fieldCount; ++i) {
-            dstField[i * 2] = renderParams.basicToneField->slope[i];
-            dstField[i * 2 + 1] = renderParams.basicToneField->intercept[i];
+        const size_t fieldBytes = fieldCount * 2 * sizeof(float);
+        if (session && session->basicFieldBuf != nil &&
+            session->basicFieldBuf.length >= fieldBytes &&
+            session->basicFieldOwner.lock() == renderParams.basicToneField) {
+            basicFieldBuffer = session->basicFieldBuf;
+        } else {
+            basicFieldBuffer = session
+                ? acquireMetalBuffer(context.device, session->basicFieldBuf, fieldBytes, budget)
+                : makeBuffer(context.device, fieldBytes);
+            if (!basicFieldBuffer) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to allocate Metal BasicToneV3 field buffer");
+            }
+            auto* dstField = static_cast<float*>(basicFieldBuffer.contents);
+            for (size_t i = 0; i < fieldCount; ++i) {
+                dstField[i * 2] = renderParams.basicToneField->slope[i];
+                dstField[i * 2 + 1] = renderParams.basicToneField->intercept[i];
+            }
+            if (session) session->basicFieldOwner = renderParams.basicToneField;
         }
     } else {
-        basicFieldBuffer = makeBuffer(context.device, 2 * sizeof(float));
+        basicFieldBuffer = session
+            ? acquireMetalBuffer(context.device, session->basicFieldBuf, 2 * sizeof(float), budget)
+            : makeBuffer(context.device, 2 * sizeof(float));
         if (!basicFieldBuffer) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                 sony2fuji::GpuBackendFault::DeviceError,
                 "Failed to allocate Metal BasicToneV3 dummy field buffer");
         }
+        if (session) session->basicFieldOwner.reset();
         std::memset(basicFieldBuffer.contents, 0, 2 * sizeof(float));
     }
 
+    static_assert(sizeof(sony2fuji::ColorScienceGpuParams) <= 4096,
+                  "ColorScienceGpuParams must fit in Metal setBytes limit");
     const sony2fuji::ColorScienceGpuParams csValues = sony2fuji::colorScienceGpuParameters(renderParams);
-    id<MTLBuffer> colorScienceBuffer = makeBuffer(context.device, sizeof(csValues));
-    if (!colorScienceBuffer) {
-        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-            sony2fuji::GpuBackendFault::DeviceError,
-            "Failed to allocate Metal ColorScience buffer");
-    }
-    std::memcpy(colorScienceBuffer.contents, &csValues, sizeof(csValues));
 
     const bool defringeActive = renderParams.defringe.active();
     const bool dehazeActive = renderParams.atmosphere.dehaze != 0.0f;
     const bool clarityActive = renderParams.atmosphere.clarity != 0.0f;
     const bool textureActive = renderParams.atmosphere.texture != 0.0f;
     const bool sharpenV2Active = renderParams.sharpening > 0.0f && renderParams.sharpenV2.luminanceV2;
+    const bool filmOpticsActive = renderParams.filmOptics.active();
 
     const uint32_t inputWidth = static_cast<uint32_t>(input.width);
     const uint32_t inputHeight = static_cast<uint32_t>(input.height);
     const bool earlyResize = renderParams.intent == sony2fuji::RenderIntent::Preview &&
         renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
         !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
-        !renderParams.atmosphere.active() && !defringeActive &&
-        !renderParams.preserveSourceResolution &&
+        !renderParams.atmosphere.active() && !defringeActive && !filmOpticsActive &&
+        !renderParams.preserveSourceResolution && !renderParams.roiMap.active() &&
         (targetWidth != inputWidth || targetHeight != inputHeight);
     const uint32_t processingWidth = earlyResize ? targetWidth : inputWidth;
     const uint32_t processingHeight = earlyResize ? targetHeight : inputHeight;
@@ -1535,14 +1664,636 @@ bool renderPhotoMetalImpl(
         ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * sharpSigma)), 1, 5))
         : 0u;
 
-    // 每个 GPU 缓冲区最多 16 MiB。主图只保留一份待提交结果；失败时调用方的
-    // 原始 RAW 和输出均不改变，Auto 可从同一参数、同一源像素重新走 CPU。
-    const size_t budget = std::min<size_t>(16u * 1024 * 1024, context.device.maxBufferLength);
-    auto makeFilmOpticsParamsBuf = [&](const sony2fuji::FilmOpticsGpuParams& fp) -> id<MTLBuffer> {
-        id<MTLBuffer> b = makeBuffer(context.device, sizeof(fp));
-        if (b) std::memcpy(b.contents, &fp, sizeof(fp));
-        return b;
+    id<MTLBuffer> dummyFieldBuffer = acquireFloatBuffer(
+        context.device, session ? &session->dummyFieldBuf : nullptr, std::vector<float>{0.0f}, budget);
+    if (!dummyFieldBuffer) {
+        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+            sony2fuji::GpuBackendFault::DeviceError,
+            "Failed to allocate Metal spatial dummy buffer");
+    }
+    id<MTLBuffer> dehazeFieldBuffer = dummyFieldBuffer;
+    sony2fuji::SpatialGpuParams dehazeParamsTemplate{};
+    id<MTLBuffer> clarityFieldBuffer = dummyFieldBuffer;
+    sony2fuji::SpatialGpuParams clarityParamsTemplate{};
+
+    const int diagSrcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : static_cast<int>(processingWidth);
+    const int diagSrcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : static_cast<int>(processingHeight);
+    const bool hasPreDehaze = dehazeActive && renderParams.precomputedDehaze && !renderParams.precomputedDehaze->slope.empty();
+    const bool hasPreClarity = clarityActive && renderParams.precomputedClarity && !renderParams.precomputedClarity->empty();
+    const bool hasPreFilmOptics = filmOpticsActive && renderParams.precomputedFilmOptics && !renderParams.precomputedFilmOptics->empty();
+    const bool needDehazeAnalysis = dehazeActive && !hasPreDehaze;
+    const bool needClarityAnalysis = clarityActive && !hasPreClarity;
+    const bool needFilmOpticsBuild = filmOpticsActive && !hasPreFilmOptics;
+
+    auto uploadPrecomputedFilmOpticsGlow = [&](const sony2fuji::FilmOpticsField& field,
+                                               const sony2fuji::FilmOpticsOptions& opt,
+                                               __strong id<MTLBuffer>& outGlow,
+                                               sony2fuji::FilmOpticsGpuParams& outComp) -> bool {
+        outGlow = nil;
+        outComp = {};
+        if (!opt.active() || field.empty()) return true;
+        const bool hasHal = opt.halationAmount > 0.0f && field.halWidth > 0 && field.halHeight > 0 && !field.halGlow.empty();
+        const bool hasBloom = opt.bloomAmount > 0.0f && field.bloomWidth > 0 && field.bloomHeight > 0 && !field.bloomGlow.empty();
+        if (!hasHal && !hasBloom) {
+            outGlow = context.filmOpticsDummyBuffer;
+            return true;
+        }
+        const size_t halFloats = hasHal ? field.halGlow.size() : 0u;
+        const size_t bloomFloats = hasBloom ? field.bloomGlow.size() : 0u;
+        const size_t totalBytes = (halFloats + bloomFloats) * sizeof(float);
+        if (totalBytes > budget) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Precomputed Metal film optics glow buffer exceeds limit");
+        }
+        outGlow = session ? acquireMetalBuffer(context.device, session->foGlowBuf, totalBytes, budget)
+                          : makeBuffer(context.device, totalBytes);
+        if (!outGlow) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to allocate Metal precomputed film optics glow buffer");
+        }
+        if (hasHal) {
+            std::memcpy(outGlow.contents, field.halGlow.data(), halFloats * sizeof(float));
+        }
+        if (hasBloom) {
+            std::memcpy(static_cast<float*>(outGlow.contents) + halFloats,
+                field.bloomGlow.data(), bloomFloats * sizeof(float));
+        }
+        outComp.bloomOffsetFloats = static_cast<uint32_t>(halFloats);
+        outComp.halProxyWidth = hasHal ? static_cast<uint32_t>(field.halWidth) : 0u;
+        outComp.halProxyHeight = hasHal ? static_cast<uint32_t>(field.halHeight) : 0u;
+        outComp.bloomProxyWidth = hasBloom ? static_cast<uint32_t>(field.bloomWidth) : 0u;
+        outComp.bloomProxyHeight = hasBloom ? static_cast<uint32_t>(field.bloomHeight) : 0u;
+        outComp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
+        outComp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
+        outComp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
+        return true;
     };
+
+    if (hasPreDehaze) {
+        std::vector<float> dehazeData;
+        sony2fuji::packDehazeAnalysisBuffer(*renderParams.precomputedDehaze, dehazeData, dehazeParamsTemplate);
+        dehazeFieldBuffer = acquireFloatBuffer(
+            context.device, session ? &session->dehazeFieldBuf : nullptr, dehazeData, budget);
+        if (!dehazeFieldBuffer) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to upload Metal precomputed dehaze field buffer");
+        }
+    }
+    if (hasPreClarity) {
+        std::vector<float> clarityData;
+        sony2fuji::packClarityFieldBuffer(*renderParams.precomputedClarity, clarityData, clarityParamsTemplate);
+        clarityFieldBuffer = acquireFloatBuffer(
+            context.device, session ? &session->clarityFieldBuf : nullptr, clarityData, budget);
+        if (!clarityFieldBuffer) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to upload Metal precomputed clarity field buffer");
+        }
+    }
+    id<MTLBuffer> preFilmOpticsGlow = nil;
+    sony2fuji::FilmOpticsGpuParams preFilmOpticsComp{};
+    if (hasPreFilmOptics) {
+        if (!uploadPrecomputedFilmOpticsGlow(*renderParams.precomputedFilmOptics, renderParams.filmOptics,
+                preFilmOpticsGlow, preFilmOpticsComp)) {
+            return false;
+        }
+    }
+
+    const size_t inputBytes = inputCount * sizeof(RGB);
+    const size_t workBytes = processingCount * sizeof(RGB);
+    const size_t dstBytes = targetCount * sizeof(RGB);
+    const bool fullResident = inputBytes <= budget && workBytes <= budget && dstBytes <= budget;
+
+    if (fullResident) {
+        sony2fuji::checkProcessingCancellation();
+        id<MTLBuffer> srcBuf = nil;
+        if (session && sourceRevision != 0 && session->sourceBuffer != nil &&
+            session->sourceRevision == sourceRevision &&
+            session->sourceWidth == inputWidth && session->sourceHeight == inputHeight &&
+            session->sourceBuffer.length >= inputBytes) {
+            srcBuf = session->sourceBuffer;
+        } else {
+            if (session) {
+                session->sourceRevision = 0;
+                srcBuf = acquireMetalBuffer(context.device, session->sourceBuffer, inputBytes, budget);
+            } else {
+                srcBuf = makeBuffer(context.device, inputBytes);
+            }
+            if (!srcBuf) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to allocate Metal resident source buffer");
+            }
+            std::memcpy(srcBuf.contents, input.pixels.data(), inputBytes);
+            if (session) {
+                ++session->sourceUploads;
+                if (sourceRevision != 0) {
+                    session->sourceRevision = sourceRevision;
+                    session->sourceWidth = inputWidth;
+                    session->sourceHeight = inputHeight;
+                }
+            }
+        }
+
+        const bool needAux1 = textureActive || sharpenV2Active;
+        const bool needAux2 = sharpenV2Active;
+        id<MTLBuffer> workA = session ? acquireMetalBuffer(context.device, session->workA, workBytes, budget)
+                                      : makeBuffer(context.device, workBytes);
+        id<MTLBuffer> workB = session ? acquireMetalBuffer(context.device, session->workB, workBytes, budget)
+                                      : makeBuffer(context.device, workBytes);
+        id<MTLBuffer> aux1 = needAux1
+            ? (session ? acquireMetalBuffer(context.device, session->aux1, workBytes, budget)
+                       : makeBuffer(context.device, workBytes))
+            : nil;
+        id<MTLBuffer> aux2 = needAux2
+            ? (session ? acquireMetalBuffer(context.device, session->aux2, workBytes, budget)
+                       : makeBuffer(context.device, workBytes))
+            : nil;
+        if (!workA || !workB || (needAux1 && !aux1) || (needAux2 && !aux2)) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to allocate Metal resident working buffers");
+        }
+
+        id<MTLCommandBuffer> activeCmd = nil;
+        id<MTLComputeCommandEncoder> activeEnc = nil;
+        auto abortEncoder = [&]() {
+            if (activeEnc) {
+                [activeEnc endEncoding];
+                activeEnc = nil;
+            }
+            activeCmd = nil;
+        };
+        struct EncoderGuard {
+            decltype(abortEncoder)& fn;
+            ~EncoderGuard() { fn(); }
+        } encoderGuard{abortEncoder};
+
+        auto ensureEncoder = [&]() -> bool {
+            if (activeEnc) return true;
+            sony2fuji::checkProcessingCancellation();
+            activeCmd = [context.queue commandBuffer];
+            if (!activeCmd) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to create Metal command buffer");
+            }
+            activeEnc = [activeCmd computeCommandEncoder];
+            if (!activeEnc) {
+                activeCmd = nil;
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to create Metal compute encoder");
+            }
+            return true;
+        };
+        auto flushCommand = [&](bool checkDcp) -> bool {
+            if (!activeCmd) return true;
+            if (activeEnc) {
+                [activeEnc endEncoding];
+                activeEnc = nil;
+            }
+            id<MTLCommandBuffer> cmd = activeCmd;
+            activeCmd = nil;
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (session) ++session->commandBuffers;
+            if (cmd.status != MTLCommandBufferStatusCompleted ||
+                (checkDcp && useDcp && *static_cast<const uint32_t*>(invalid.contents) != 0)) {
+                const char* detail = cmd.error ? cmd.error.localizedDescription.UTF8String : nullptr;
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    detail && *detail ? detail : "Metal command buffer execution failed");
+            }
+            return true;
+        };
+
+        if (!ensureEncoder()) return false;
+        id<MTLBuffer> current = srcBuf;
+        id<MTLBuffer> next = workA;
+        if (earlyResize) {
+            auto rParams = makeParams(inputWidth, inputHeight, processingWidth, processingHeight,
+                toSRGB, toFGamut, renderParams, nullptr, lutStrength, false);
+            rParams.srcRowOffset = 0; rParams.dstRowOffset = 0;
+            rParams.srcRows = inputHeight; rParams.dstRows = processingHeight;
+            if (!dispatchPhotoKernel(activeEnc, context.resizePipeline, rParams, current, workA, nil, processingCount)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal resize pass");
+            }
+            current = workA;
+            next = workB;
+        }
+
+        auto workParams = makeParams(processingWidth, processingHeight, targetWidth, targetHeight,
+            toSRGB, toFGamut, renderParams, useLUT ? &cachedLUT : nullptr, lutStrength, true);
+        workParams.srcRowOffset = 0;
+        workParams.fullWorkHeight = processingHeight;
+
+        auto makeBaseSp = [&]() {
+            sony2fuji::SpatialGpuParams sp{};
+            sp.width = processingWidth;
+            sp.height = processingHeight;
+            sp.rowOffset = 0;
+            sp.rows = processingHeight;
+            sp.srcRowOffset = 0;
+            sp.auxRowOffset = 0;
+            sp.bandDims[0] = processingHeight;
+            sp.bandDims[1] = processingHeight;
+            return sp;
+        };
+
+        auto runPhotoStage = [&](id<MTLComputePipelineState> pipeline, id<MTLTexture> texture,
+                                 const CachedDcp* stagesDcp = nullptr, id<MTLBuffer> extraBuffer = nil,
+                                 const void* extraBytes = nullptr, size_t extraBytesLen = 0) -> bool {
+            if (!dispatchPhotoKernel(activeEnc, pipeline, workParams, current, next, texture,
+                processingCount, stagesDcp, stagesDcp ? invalid : nil, extraBuffer, extraBytes, extraBytesLen)) {
+                return false;
+            }
+            // Keep cached srcBuf strictly read-only after first stage writes to workA.
+            if (current == srcBuf) {
+                current = workA;
+                next = workB;
+            } else {
+                std::swap(current, next);
+            }
+            return true;
+        };
+
+        if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, &csValues, sizeof(csValues))) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to encode Metal matrix/exposure pass");
+        }
+        if (defringeActive) {
+            auto sp = makeBaseSp();
+            sony2fuji::fillSpatialDefringeParams(renderParams.defringe, sp);
+            if (!dispatchSpatialKernel(activeEnc, context.defringePipeline, sp, current, next, current, dummyFieldBuffer)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal defringe pass");
+            }
+            std::swap(current, next);
+        }
+        if (useDcp) *static_cast<uint32_t*>(invalid.contents) = 0;
+        if (!runPhotoStage(useDcp ? context.baseDcpPipeline : context.baseLutPipeline,
+                           useLUT ? cachedLUT.texture : nil, useDcp ? &cachedDcp : nullptr)) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to encode Metal look pass");
+        }
+
+        bool dcpChecked = false;
+        if (dehazeActive) {
+            if (!hasPreDehaze) {
+                if (!flushCommand(true)) return false;
+                dcpChecked = true;
+                sony2fuji::checkProcessingCancellation();
+                sony2fuji::DehazeAnalysis localDehaze;
+                const auto& dehazeState = sony2fuji::resolveDehazeAnalysis(
+                    static_cast<const RGB*>(current.contents),
+                    static_cast<int>(processingWidth), static_cast<int>(processingHeight),
+                    renderParams.dehazeCache, diagSrcW, diagSrcH, renderParams.processingVersion, localDehaze);
+                std::vector<float> dehazeData;
+                sony2fuji::packDehazeAnalysisBuffer(dehazeState, dehazeData, dehazeParamsTemplate);
+                dehazeFieldBuffer = acquireFloatBuffer(
+                    context.device, session ? &session->dehazeFieldBuf : nullptr, dehazeData, budget);
+                if (!dehazeFieldBuffer) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to upload Metal dehaze field buffer");
+                }
+                if (!ensureEncoder()) return false;
+            }
+            auto sp = dehazeParamsTemplate;
+            sp.width = processingWidth;
+            sp.height = processingHeight;
+            sp.rowOffset = 0;
+            sp.rows = processingHeight;
+            sp.srcRowOffset = 0;
+            sp.auxRowOffset = 0;
+            sp.bandDims[0] = processingHeight;
+            sp.bandDims[1] = processingHeight;
+            sp.strength = renderParams.atmosphere.dehaze;
+            sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
+            if (!dispatchSpatialKernel(activeEnc, context.dehazePipeline, sp, current, next, current, dehazeFieldBuffer)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal dehaze pass");
+            }
+            std::swap(current, next);
+        }
+
+        if (!runPhotoStage(context.tonePipeline, nil, nullptr, nil, &csValues, sizeof(csValues))) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to encode Metal tone pass");
+        }
+
+        if (renderParams.chromaDenoise != 0) {
+            if (!flushCommand(!dcpChecked)) return false;
+            dcpChecked = true;
+            sony2fuji::checkProcessingCancellation();
+            ImageData chromaWork(static_cast<int>(processingWidth), static_cast<int>(processingHeight));
+            std::memcpy(chromaWork.pixels.data(), current.contents, workBytes);
+            sony2fuji::lastGpuFilterOutcome() = {};
+            const auto chromaErr = sony2fuji::applyChromaDenoiseWorking(chromaWork, renderParams.chromaDenoise, nullptr, sony2fuji::GpuMode::Force);
+            if (chromaErr != sony2fuji::ErrorCode::Success) {
+                const auto filterOutcome = sony2fuji::lastGpuFilterOutcome();
+                if (chromaErr == sony2fuji::ErrorCode::OutOfMemory || filterOutcome.failure == sony2fuji::GpuFailureKind::OutOfMemory) {
+                    outcome = {sony2fuji::GpuFailureKind::OutOfMemory, sony2fuji::GpuBackendFault::FilterError,
+                        filterOutcome.message.empty() ? "Out of memory during Metal chroma denoise" : filterOutcome.message};
+                } else if (chromaErr == sony2fuji::ErrorCode::Unsupported || filterOutcome.failure == sony2fuji::GpuFailureKind::Unsupported) {
+                    outcome = {sony2fuji::GpuFailureKind::Unsupported,
+                        filterOutcome.fault != sony2fuji::GpuBackendFault::None ? filterOutcome.fault : sony2fuji::GpuBackendFault::FilterError,
+                        filterOutcome.message.empty() ? "Metal chroma denoise unavailable" : filterOutcome.message};
+                } else {
+                    outcome = {sony2fuji::GpuFailureKind::ProcessingError, sony2fuji::GpuBackendFault::FilterError,
+                        filterOutcome.message.empty() ? "Metal chroma denoise failed" : filterOutcome.message};
+                }
+                return false;
+            }
+            std::memcpy(current.contents, chromaWork.pixels.data(), workBytes);
+            if (!ensureEncoder()) return false;
+        }
+
+        if (renderParams.noiseReduction > 0.0f) {
+            if (!runPhotoStage(context.noisePipeline, nil)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal noise reduction pass");
+            }
+        }
+
+        if (clarityActive) {
+            if (!hasPreClarity) {
+                if (!flushCommand(!dcpChecked)) return false;
+                dcpChecked = true;
+                sony2fuji::checkProcessingCancellation();
+                const auto clarityState = sony2fuji::buildClarityField(
+                    static_cast<const RGB*>(current.contents),
+                    static_cast<int>(processingWidth), static_cast<int>(processingHeight),
+                    diagSrcW, diagSrcH, renderParams.processingVersion);
+                std::vector<float> clarityData;
+                sony2fuji::packClarityFieldBuffer(clarityState, clarityData, clarityParamsTemplate);
+                clarityFieldBuffer = acquireFloatBuffer(
+                    context.device, session ? &session->clarityFieldBuf : nullptr, clarityData, budget);
+                if (!clarityFieldBuffer) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to upload Metal clarity field buffer");
+                }
+                if (!ensureEncoder()) return false;
+            }
+            auto sp = clarityParamsTemplate;
+            sp.width = processingWidth;
+            sp.height = processingHeight;
+            sp.rowOffset = 0;
+            sp.rows = processingHeight;
+            sp.srcRowOffset = 0;
+            sp.auxRowOffset = 0;
+            sp.bandDims[0] = processingHeight;
+            sp.bandDims[1] = processingHeight;
+            sp.strength = renderParams.atmosphere.clarity;
+            sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
+            if (!dispatchSpatialKernel(activeEnc, context.clarityPipeline, sp, current, next, current, clarityFieldBuffer)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal clarity pass");
+            }
+            std::swap(current, next);
+        }
+
+        if (textureActive) {
+            auto sp = makeBaseSp();
+            sp.strength = renderParams.atmosphere.texture;
+            sony2fuji::fillSpatialGaussianWeights(texSigma, 12, sp);
+            if (!dispatchSpatialKernel(activeEnc, context.textureBlurHPipeline, sp, current, aux1, current, dummyFieldBuffer) ||
+                !dispatchSpatialKernel(activeEnc, context.textureApplyVPipeline, sp, current, next, aux1, dummyFieldBuffer)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal texture pass");
+            }
+            std::swap(current, next);
+        }
+
+        if (filmOpticsActive) {
+            if (hasPreFilmOptics) {
+                if (preFilmOpticsGlow != nil &&
+                    (preFilmOpticsComp.halProxyWidth > 0u || preFilmOpticsComp.bloomProxyWidth > 0u)) {
+                    auto comp = preFilmOpticsComp;
+                    comp.width = processingWidth;
+                    comp.height = processingHeight;
+                    comp.rowOffset = 0u;
+                    comp.rows = processingHeight;
+                    sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
+                    if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsCompositePipeline, comp,
+                        current, 0, next, 0, preFilmOpticsGlow, 0, processingCount)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal precomputed film optics composite pass");
+                    }
+                    std::swap(current, next);
+                }
+            } else {
+                const auto& opt = renderParams.filmOptics;
+                const bool hasHal = opt.halationAmount > 0.0f;
+                const bool hasBloom = opt.bloomAmount > 0.0f;
+                const auto halGeom = hasHal
+                    ? sony2fuji::computeFilmOpticsProxyGeometry(static_cast<int>(processingWidth), static_cast<int>(processingHeight), opt.halationRadius, false, 1024)
+                    : sony2fuji::FilmOpticsProxyGeometry{};
+                const auto bloomGeom = hasBloom
+                    ? sony2fuji::computeFilmOpticsProxyGeometry(static_cast<int>(processingWidth), static_cast<int>(processingHeight), opt.bloomRadius, true, 1024)
+                    : sony2fuji::FilmOpticsProxyGeometry{};
+                const size_t halPx = hasHal ? size_t(halGeom.proxyWidth) * size_t(halGeom.proxyHeight) : 0u;
+                const size_t bloomPx = hasBloom ? size_t(bloomGeom.proxyWidth) * size_t(bloomGeom.proxyHeight) : 0u;
+                const size_t halBytes = halPx * sizeof(float);
+                const size_t bloomBytes = bloomPx * 3u * sizeof(float);
+                // 256-byte offset alignment keeps setBuffer:offset: valid across both Apple Silicon and Intel/AMD Metal GPUs.
+                const size_t bloomOffsetBytes = (hasHal && hasBloom) ? ((halBytes + 255u) & ~size_t(255u)) : 0u;
+                const size_t glowBytes = hasBloom ? (bloomOffsetBytes + bloomBytes) : halBytes;
+                const size_t scratchBytes = std::max(halBytes, bloomBytes);
+                if (glowBytes > budget || scratchBytes > budget) {
+                    return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                        sony2fuji::GpuBackendFault::UnsupportedCapability,
+                        "Film optics proxy buffer exceeds Metal buffer limit");
+                }
+                id<MTLBuffer> glowBuf = session ? acquireMetalBuffer(context.device, session->foGlowBuf, glowBytes, budget)
+                                                : makeBuffer(context.device, glowBytes);
+                id<MTLBuffer> excessBuf = session ? acquireMetalBuffer(context.device, session->foExcessBuf, scratchBytes, budget)
+                                                  : makeBuffer(context.device, scratchBytes);
+                id<MTLBuffer> tmpBuf = session ? acquireMetalBuffer(context.device, session->foTmpBuf, scratchBytes, budget)
+                                               : makeBuffer(context.device, scratchBytes);
+                id<MTLBuffer> coreBuf = session ? acquireMetalBuffer(context.device, session->foCoreBuf, scratchBytes, budget)
+                                                : makeBuffer(context.device, scratchBytes);
+                if (!glowBuf || !excessBuf || !tmpBuf || !coreBuf) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to allocate Metal film optics proxy buffers");
+                }
+                auto encodeResidentProxy = [&](bool isBloom, float thresh, const sony2fuji::FilmOpticsProxyGeometry& geom,
+                                               size_t dstGlowOffset) -> bool {
+                    const uint32_t outW = static_cast<uint32_t>(geom.proxyWidth);
+                    const uint32_t outH = static_cast<uint32_t>(geom.proxyHeight);
+                    const uint32_t ch = isBloom ? 3u : 1u;
+                    const size_t totalPx = size_t(outW) * size_t(outH);
+                    sony2fuji::FilmOpticsGpuParams dp{};
+                    dp.width = processingWidth; dp.height = processingHeight;
+                    dp.proxyWidth = outW; dp.proxyHeight = outH;
+                    dp.rows = outH;
+                    dp.channelCount = ch;
+                    dp.srcRowOffset = 0u;
+                    dp.dstProxyRowOffset = 0u;
+                    dp.halationThresholdNorm = thresh;
+                    dp.bloomThresholdNorm = thresh;
+                    if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsDownsamplePipeline, dp,
+                        current, 0, excessBuf, 0, nil, 0, totalPx)) {
+                        return false;
+                    }
+                    sony2fuji::FilmOpticsGpuParams p1{};
+                    p1.proxyWidth = outW; p1.proxyHeight = outH;
+                    p1.blurRadiusPx = static_cast<uint32_t>(geom.coreRadiusPx);
+                    p1.channelCount = ch; p1.passFlags = 0u;
+                    p1.proxySigma = geom.coreSigma; p1.coreWeight = 0.40f; p1.tailWeight = 0.60f;
+                    sony2fuji::FilmOpticsGpuParams p2{};
+                    p2.proxyWidth = outW; p2.proxyHeight = outH;
+                    p2.blurRadiusPx = static_cast<uint32_t>(geom.tailRadiusPx);
+                    p2.channelCount = ch; p2.passFlags = 1u;
+                    p2.proxySigma = geom.tailSigma; p2.coreWeight = 0.40f; p2.tailWeight = 0.60f;
+                    return dispatchFilmOpticsKernel(activeEnc, context.filmOpticsBlurHPipeline, p1,
+                               excessBuf, 0, tmpBuf, 0, nil, 0, totalPx) &&
+                           dispatchFilmOpticsKernel(activeEnc, context.filmOpticsBlurVPipeline, p1,
+                               tmpBuf, 0, coreBuf, 0, context.filmOpticsDummyBuffer, 0, totalPx) &&
+                           dispatchFilmOpticsKernel(activeEnc, context.filmOpticsBlurHPipeline, p2,
+                               coreBuf, 0, tmpBuf, 0, nil, 0, totalPx) &&
+                           dispatchFilmOpticsKernel(activeEnc, context.filmOpticsBlurVPipeline, p2,
+                               tmpBuf, 0, glowBuf, dstGlowOffset, coreBuf, 0, totalPx);
+                };
+                if ((hasHal && !encodeResidentProxy(false, sony2fuji::filmOpticsThresholdNorm(opt.halationThreshold), halGeom, 0u)) ||
+                    (hasBloom && !encodeResidentProxy(true, sony2fuji::filmOpticsThresholdNorm(opt.bloomThreshold), bloomGeom, bloomOffsetBytes))) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal resident film optics proxy passes");
+                }
+                sony2fuji::FilmOpticsGpuParams comp{};
+                comp.width = processingWidth;
+                comp.height = processingHeight;
+                comp.rowOffset = 0u;
+                comp.rows = processingHeight;
+                comp.halProxyWidth = static_cast<uint32_t>(halGeom.proxyWidth);
+                comp.halProxyHeight = static_cast<uint32_t>(halGeom.proxyHeight);
+                comp.bloomProxyWidth = static_cast<uint32_t>(bloomGeom.proxyWidth);
+                comp.bloomProxyHeight = static_cast<uint32_t>(bloomGeom.proxyHeight);
+                comp.bloomOffsetFloats = static_cast<uint32_t>(bloomOffsetBytes / sizeof(float));
+                comp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
+                comp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
+                comp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
+                sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
+                if (!dispatchFilmOpticsKernel(activeEnc, context.filmOpticsCompositePipeline, comp,
+                    current, 0, next, 0, glowBuf, 0, processingCount)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal film optics composite pass");
+                }
+                std::swap(current, next);
+            }
+        }
+
+        if (sharpenV2Active) {
+            auto spSharp = makeBaseSp();
+            sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp);
+            sony2fuji::fillSpatialGaussianWeights(sharpSigma, 9, spSharp);
+            if (!dispatchSpatialKernel(activeEnc, context.sharpenPrepHPipeline, spSharp, current, aux1, current, dummyFieldBuffer) ||
+                !dispatchSpatialKernel(activeEnc, context.sharpenPrepVPipeline, spSharp, aux1, aux2, aux1, dummyFieldBuffer)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal sharpen v2 prep pass");
+            }
+            id<MTLBuffer> sharpenAux = aux2;
+            auto spApply = spSharp;
+            if (sharpMaskRadius > 0u) {
+                auto spMask = spSharp;
+                sony2fuji::fillSpatialGaussianWeights(0.5f * sharpSigma, 5, spMask);
+                if (!dispatchSpatialKernel(activeEnc, context.sharpenMaskHPipeline, spMask, aux2, aux1, aux2, dummyFieldBuffer)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal sharpen v2 mask pass");
+                }
+                sharpenAux = aux1;
+                spApply = spMask;
+            }
+            if (!dispatchSpatialKernel(activeEnc, context.sharpenApplyPipeline, spApply, current, next, sharpenAux, dummyFieldBuffer)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal sharpen v2 apply pass");
+            }
+            std::swap(current, next);
+        } else if (renderParams.sharpening > 0.0f) {
+            if (!runPhotoStage(context.sharpenPipeline, nil)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal sharpen pass");
+            }
+        }
+
+        if (renderParams.effects.active()) {
+            float effRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+            sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, effRoiRect);
+            const uint32_t effFullW = renderParams.roiMap.active()
+                ? static_cast<uint32_t>(renderParams.roiMap.fullWidth) : 0u;
+            const uint32_t effFullH = renderParams.roiMap.active()
+                ? static_cast<uint32_t>(renderParams.roiMap.fullHeight) : 0u;
+            const PhotoEffectsParams values{
+                processingWidth, processingHeight, renderParams.effects, 0u, processingHeight,
+                effFullW, effFullH, effRoiRect[0], effRoiRect[1], effRoiRect[2], effRoiRect[3]
+            };
+            if (!dispatchEffectsKernel(activeEnc, context.effectsPipeline, values, current, next, processingCount)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal photo effects pass");
+            }
+            std::swap(current, next);
+        }
+
+        id<MTLBuffer> finalBuf = current;
+        if (processingWidth != targetWidth || processingHeight != targetHeight) {
+            if (dstBytes <= workBytes) {
+                finalBuf = next;
+            } else {
+                finalBuf = session
+                    ? acquireMetalBuffer(context.device, session->resizeOut, dstBytes, budget)
+                    : makeBuffer(context.device, dstBytes);
+                if (!finalBuf) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to allocate Metal output resize buffer");
+                }
+            }
+            auto resize = makeParams(processingWidth, processingHeight, targetWidth, targetHeight,
+                toSRGB, toFGamut, renderParams, nullptr, lutStrength, false);
+            resize.srcRowOffset = 0u; resize.dstRowOffset = 0u;
+            resize.srcRows = processingHeight; resize.dstRows = targetHeight;
+            if (!dispatchPhotoKernel(activeEnc, context.resizePipeline, resize, current, finalBuf, nil, targetCount)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal output resize pass");
+            }
+        }
+
+        if (!flushCommand(!dcpChecked)) return false;
+        sony2fuji::checkProcessingCancellation();
+        ImageData result(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
+        std::memcpy(result.pixels.data(), finalBuf.contents, dstBytes);
+        output = std::move(result);
+        if (session) session->lastResident = true;
+        return true;
+    }
+
+    // 超出单缓冲区预算（如高像素全图或低内存/受限测试设备）时，回退至有界分带路径。
+    // 仍复用单 encoder 与 setBytes:，并在同尺寸时跳过冗余的 identity resize pass。
     auto buildMetalFilmOpticsGlow = [&](const ImageData& displaySrgb,
                                         const sony2fuji::FilmOpticsOptions& opt,
                                         __strong id<MTLBuffer>& outGlow,
@@ -1630,16 +2381,19 @@ bool renderPhotoMetalImpl(
                 dp.dstProxyRowOffset = pyStart;
                 dp.halationThresholdNorm = thresh;
                 dp.bloomThresholdNorm = thresh;
-                id<MTLBuffer> dpBuf = makeFilmOpticsParamsBuf(dp);
                 id<MTLCommandBuffer> cmd = [context.queue commandBuffer];
-                if (!dpBuf || !cmd || !encodeKernel(cmd, context.filmOpticsDownsamplePipeline, dpBuf,
-                    bandSrc, excess, nil, static_cast<size_t>(outW) * batchRows)) {
+                id<MTLComputeCommandEncoder> enc = cmd ? [cmd computeCommandEncoder] : nil;
+                if (!enc || !dispatchFilmOpticsKernel(enc, context.filmOpticsDownsamplePipeline, dp,
+                    bandSrc, 0, excess, 0, nil, 0, static_cast<size_t>(outW) * batchRows)) {
+                    if (enc) [enc endEncoding];
                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                         sony2fuji::GpuBackendFault::DeviceError,
                         "Failed to encode Metal film optics downsample pass");
                 }
+                [enc endEncoding];
                 [cmd commit];
                 [cmd waitUntilCompleted];
+                if (session) ++session->commandBuffers;
                 if (cmd.status != MTLCommandBufferStatusCompleted) {
                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                         sony2fuji::GpuBackendFault::DeviceError,
@@ -1647,31 +2401,32 @@ bool renderPhotoMetalImpl(
                 }
                 pyStart = pyEnd;
             }
-            auto makeBlurParams = [&](float sigma, int rad, uint32_t flags) {
-                sony2fuji::FilmOpticsGpuParams bp{};
-                bp.proxyWidth = outW; bp.proxyHeight = outH;
-                bp.blurRadiusPx = static_cast<uint32_t>(rad);
-                bp.channelCount = ch;
-                bp.passFlags = flags;
-                bp.proxySigma = sigma;
-                bp.coreWeight = 0.40f;
-                bp.tailWeight = 0.60f;
-                return makeFilmOpticsParamsBuf(bp);
-            };
-            id<MTLBuffer> p1 = makeBlurParams(geom.coreSigma, geom.coreRadiusPx, 0u);
-            id<MTLBuffer> p2 = makeBlurParams(geom.tailSigma, geom.tailRadiusPx, 1u);
+            sony2fuji::FilmOpticsGpuParams p1{};
+            p1.proxyWidth = outW; p1.proxyHeight = outH;
+            p1.blurRadiusPx = static_cast<uint32_t>(geom.coreRadiusPx);
+            p1.channelCount = ch; p1.passFlags = 0u;
+            p1.proxySigma = geom.coreSigma; p1.coreWeight = 0.40f; p1.tailWeight = 0.60f;
+            sony2fuji::FilmOpticsGpuParams p2{};
+            p2.proxyWidth = outW; p2.proxyHeight = outH;
+            p2.blurRadiusPx = static_cast<uint32_t>(geom.tailRadiusPx);
+            p2.channelCount = ch; p2.passFlags = 1u;
+            p2.proxySigma = geom.tailSigma; p2.coreWeight = 0.40f; p2.tailWeight = 0.60f;
             id<MTLCommandBuffer> cmd = [context.queue commandBuffer];
-            if (!p1 || !p2 || !cmd ||
-                !encodeKernel(cmd, context.filmOpticsBlurHPipeline, p1, excess, tmp, nil, totalPx) ||
-                !encodeKernel(cmd, context.filmOpticsBlurVPipeline, p1, tmp, core, nil, totalPx, nullptr, nil, context.filmOpticsDummyBuffer) ||
-                !encodeKernel(cmd, context.filmOpticsBlurHPipeline, p2, core, tmp, nil, totalPx) ||
-                !encodeKernel(cmd, context.filmOpticsBlurVPipeline, p2, tmp, tail, nil, totalPx, nullptr, nil, core)) {
+            id<MTLComputeCommandEncoder> enc = cmd ? [cmd computeCommandEncoder] : nil;
+            if (!enc ||
+                !dispatchFilmOpticsKernel(enc, context.filmOpticsBlurHPipeline, p1, excess, 0, tmp, 0, nil, 0, totalPx) ||
+                !dispatchFilmOpticsKernel(enc, context.filmOpticsBlurVPipeline, p1, tmp, 0, core, 0, context.filmOpticsDummyBuffer, 0, totalPx) ||
+                !dispatchFilmOpticsKernel(enc, context.filmOpticsBlurHPipeline, p2, core, 0, tmp, 0, nil, 0, totalPx) ||
+                !dispatchFilmOpticsKernel(enc, context.filmOpticsBlurVPipeline, p2, tmp, 0, tail, 0, core, 0, totalPx)) {
+                if (enc) [enc endEncoding];
                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to encode Metal film optics blur passes");
             }
+            [enc endEncoding];
             [cmd commit];
             [cmd waitUntilCompleted];
+            if (session) ++session->commandBuffers;
             if (cmd.status != MTLCommandBufferStatusCompleted) {
                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                     sony2fuji::GpuBackendFault::DeviceError,
@@ -1721,60 +2476,6 @@ bool renderPhotoMetalImpl(
         outComp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
         return true;
     };
-    auto uploadPrecomputedFilmOpticsGlow = [&](const sony2fuji::FilmOpticsField& field,
-                                               const sony2fuji::FilmOpticsOptions& opt,
-                                               __strong id<MTLBuffer>& outGlow,
-                                               sony2fuji::FilmOpticsGpuParams& outComp) -> bool {
-        outGlow = nil;
-        outComp = {};
-        if (!opt.active() || field.empty()) return true;
-        const bool hasHal = opt.halationAmount > 0.0f && field.halWidth > 0 && field.halHeight > 0 && !field.halGlow.empty();
-        const bool hasBloom = opt.bloomAmount > 0.0f && field.bloomWidth > 0 && field.bloomHeight > 0 && !field.bloomGlow.empty();
-        if (!hasHal && !hasBloom) {
-            outGlow = context.filmOpticsDummyBuffer;
-            return true;
-        }
-        const size_t halFloats = hasHal ? field.halGlow.size() : 0u;
-        const size_t bloomFloats = hasBloom ? field.bloomGlow.size() : 0u;
-        const size_t totalBytes = (halFloats + bloomFloats) * sizeof(float);
-        if (totalBytes > budget) {
-            return failWith(sony2fuji::GpuFailureKind::Unsupported,
-                sony2fuji::GpuBackendFault::UnsupportedCapability,
-                "Precomputed Metal film optics glow buffer exceeds limit");
-        }
-        outGlow = makeBuffer(context.device, totalBytes);
-        if (!outGlow) {
-            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                sony2fuji::GpuBackendFault::DeviceError,
-                "Failed to allocate Metal precomputed film optics glow buffer");
-        }
-        if (hasHal) {
-            std::memcpy(outGlow.contents, field.halGlow.data(), halFloats * sizeof(float));
-        }
-        if (hasBloom) {
-            std::memcpy(static_cast<float*>(outGlow.contents) + halFloats,
-                field.bloomGlow.data(), bloomFloats * sizeof(float));
-        }
-        outComp.bloomOffsetFloats = static_cast<uint32_t>(halFloats);
-        outComp.halProxyWidth = hasHal ? static_cast<uint32_t>(field.halWidth) : 0u;
-        outComp.halProxyHeight = hasHal ? static_cast<uint32_t>(field.halHeight) : 0u;
-        outComp.bloomProxyWidth = hasBloom ? static_cast<uint32_t>(field.bloomWidth) : 0u;
-        outComp.bloomProxyHeight = hasBloom ? static_cast<uint32_t>(field.bloomHeight) : 0u;
-        outComp.halationAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.halationAmount);
-        outComp.halationHueNorm = sony2fuji::filmOpticsHueNorm(opt.halationHue);
-        outComp.bloomAmountNorm = sony2fuji::filmOpticsAmountNorm(opt.bloomAmount);
-        return true;
-    };
-    id<MTLBuffer> dummyFieldBuffer = makeFloatBuffer(context.device, std::vector<float>{0.0f}, budget);
-    if (!dummyFieldBuffer) {
-        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-            sony2fuji::GpuBackendFault::DeviceError,
-            "Failed to allocate Metal spatial dummy buffer");
-    }
-    id<MTLBuffer> dehazeFieldBuffer = dummyFieldBuffer;
-    sony2fuji::SpatialGpuParams dehazeParamsTemplate{};
-    id<MTLBuffer> clarityFieldBuffer = dummyFieldBuffer;
-    sony2fuji::SpatialGpuParams clarityParamsTemplate{};
 
     enum MetalStageMask : uint32_t {
         kStagePreLook = 1u << 0,
@@ -1796,6 +2497,7 @@ bool renderPhotoMetalImpl(
         const uint32_t dstHeight = resultHeight ? resultHeight : destination.height;
         const uint32_t workWidth = resizeFirst ? dstWidth : srcWidth;
         const uint32_t workHeight = resizeFirst ? dstHeight : srcHeight;
+        const bool needsOutputResize = workWidth != dstWidth || workHeight != dstHeight;
         uint32_t halo = 0;
         if ((stages & kStagePreLook) && defringeActive) halo += 3u;
         if ((stages & kStageNoise) && renderParams.noiseReduction > 0.0f) halo += 1u;
@@ -1840,8 +2542,8 @@ bool renderPhotoMetalImpl(
         id<MTLBuffer> b = resizeFirst ? makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes)) : uploaded;
         id<MTLBuffer> aux1 = needAux1 ? makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes)) : nil;
         id<MTLBuffer> aux2 = needAux2 ? makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes)) : nil;
-        id<MTLBuffer> final = makeBuffer(context.device, std::min(budget, size_t(dstHeight) * dstRowBytes));
-        if (!uploaded || !a || !b || !final || (needAux1 && !aux1) || (needAux2 && !aux2)) {
+        id<MTLBuffer> final = needsOutputResize ? makeBuffer(context.device, std::min(budget, size_t(dstHeight) * dstRowBytes)) : nil;
+        if (!uploaded || !a || !b || (needsOutputResize && !final) || (needAux1 && !aux1) || (needAux2 && !aux2)) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                 sony2fuji::GpuBackendFault::DeviceError,
                 "Failed to allocate Metal working buffers");
@@ -1861,9 +2563,9 @@ bool renderPhotoMetalImpl(
                     upload = resizeFirst ? range(work.first, work.second - work.first, srcHeight, workHeight, 0) : work;
                 }
                 const size_t uploadBytes = size_t(upload.second - upload.first) * srcRowBytes;
-                const size_t workBytes = size_t(work.second - work.first) * workRowBytes;
+                const size_t workBytesLocal = size_t(work.second - work.first) * workRowBytes;
                 const size_t destinationBytes = size_t(rows) * dstRowBytes;
-                if (uploadBytes > budget || workBytes > budget) {
+                if (uploadBytes > budget || workBytesLocal > budget) {
                     return failWith(sony2fuji::GpuFailureKind::Unsupported,
                         sony2fuji::GpuBackendFault::UnsupportedCapability,
                         "Image band exceeds Metal buffer limit");
@@ -1889,21 +2591,32 @@ bool renderPhotoMetalImpl(
                         original + size_t(previousEnd - upload.first) * srcWidth);
                 }
                 id<MTLCommandBuffer> command = [context.queue commandBuffer];
-                if (!command) {
+                id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+                if (!encoder) {
                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                         sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to create Metal command buffer");
+                        "Failed to create Metal command encoder");
                 }
+                auto closeEncoder = [&]() {
+                    if (encoder) {
+                        [encoder endEncoding];
+                        encoder = nil;
+                    }
+                };
+                struct BandEncoderGuard {
+                    decltype(closeEncoder)& fn;
+                    ~BandEncoderGuard() { fn(); }
+                } bandEncoderGuard{closeEncoder};
+
                 if (useDcp) *static_cast<uint32_t*>(invalid.contents) = 0;
                 id<MTLBuffer> current = uploaded, next = a;
                 if (resizeFirst) {
-                    auto params = makeParams(srcWidth, srcHeight, workWidth, workHeight,
+                    auto rParams = makeParams(srcWidth, srcHeight, workWidth, workHeight,
                         toSRGB, toFGamut, renderParams, nullptr, lutStrength, false);
-                    params.srcRowOffset = upload.first; params.dstRowOffset = work.first;
-                    params.srcRows = upload.second - upload.first; params.dstRows = work.second - work.first;
-                    auto constants = makeParamsBuffer(context.device, params);
-                    if (!constants || !encodeKernel(command, context.resizePipeline, constants, current, a, nil,
-                        size_t(workWidth) * params.dstRows)) {
+                    rParams.srcRowOffset = upload.first; rParams.dstRowOffset = work.first;
+                    rParams.srcRows = upload.second - upload.first; rParams.dstRows = work.second - work.first;
+                    if (!dispatchPhotoKernel(encoder, context.resizePipeline, rParams, current, a, nil,
+                        size_t(workWidth) * rParams.dstRows)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal resize pass");
@@ -1915,17 +2628,11 @@ bool renderPhotoMetalImpl(
                     toSRGB, toFGamut, renderParams, useLUT ? &cachedLUT : nullptr, lutStrength, true);
                 params.srcRowOffset = work.first;
                 params.fullWorkHeight = workHeight;
-                auto constants = makeParamsBuffer(context.device, params);
-                if (!constants) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to allocate Metal parameter buffer");
-                }
                 auto run = [&](id<MTLComputePipelineState> pipeline, id<MTLTexture> texture,
                                const CachedDcp* stagesDcp = nullptr, id<MTLBuffer> extraBuffer = nil,
-                               id<MTLBuffer> extraBuffer2 = nil) {
-                    if (!encodeKernel(command, pipeline, constants, current, next, texture,
-                        size_t(workWidth) * bandRows, stagesDcp, stagesDcp ? invalid : nil, extraBuffer, extraBuffer2)) return false;
+                               const void* extraBytes = nullptr, size_t extraBytesLen = 0) {
+                    if (!dispatchPhotoKernel(encoder, pipeline, params, current, next, texture,
+                        size_t(workWidth) * bandRows, stagesDcp, stagesDcp ? invalid : nil, extraBuffer, extraBytes, extraBytesLen)) return false;
                     std::swap(current, next);
                     return true;
                 };
@@ -1942,7 +2649,7 @@ bool renderPhotoMetalImpl(
                     return sp;
                 };
                 if (stages & kStagePreLook) {
-                    if (!run(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, colorScienceBuffer)) {
+                    if (!run(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, &csValues, sizeof(csValues))) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal matrix/exposure pass");
@@ -1950,8 +2657,8 @@ bool renderPhotoMetalImpl(
                     if (defringeActive) {
                         auto sp = makeBaseSp();
                         sony2fuji::fillSpatialDefringeParams(renderParams.defringe, sp);
-                        if (!encodeSpatialKernel(command, context.defringePipeline, context.device, sp,
-                                                 current, next, current, dummyFieldBuffer)) {
+                        if (!dispatchSpatialKernel(encoder, context.defringePipeline, sp,
+                                                   current, next, current, dummyFieldBuffer)) {
                             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                 sony2fuji::GpuBackendFault::DeviceError,
                                 "Failed to encode Metal defringe pass");
@@ -1977,8 +2684,8 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[1] = bandRows;
                     sp.strength = renderParams.atmosphere.dehaze;
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
-                    if (!encodeSpatialKernel(command, context.dehazePipeline, context.device, sp,
-                                             current, next, current, dehazeFieldBuffer)) {
+                    if (!dispatchSpatialKernel(encoder, context.dehazePipeline, sp,
+                                               current, next, current, dehazeFieldBuffer)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal dehaze pass");
@@ -1986,7 +2693,7 @@ bool renderPhotoMetalImpl(
                     std::swap(current, next);
                 }
                 if (stages & kStageTone) {
-                    if (!run(context.tonePipeline, nil, nullptr, colorScienceBuffer)) {
+                    if (!run(context.tonePipeline, nil, nullptr, nil, &csValues, sizeof(csValues))) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal tone pass");
@@ -2011,8 +2718,8 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[1] = bandRows;
                     sp.strength = renderParams.atmosphere.clarity;
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, sp.roiRect);
-                    if (!encodeSpatialKernel(command, context.clarityPipeline, context.device, sp,
-                                             current, next, current, clarityFieldBuffer)) {
+                    if (!dispatchSpatialKernel(encoder, context.clarityPipeline, sp,
+                                               current, next, current, clarityFieldBuffer)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal clarity pass");
@@ -2023,10 +2730,10 @@ bool renderPhotoMetalImpl(
                     auto sp = makeBaseSp();
                     sp.strength = renderParams.atmosphere.texture;
                     sony2fuji::fillSpatialGaussianWeights(texSigma, 12, sp);
-                    if (!encodeSpatialKernel(command, context.textureBlurHPipeline, context.device, sp,
-                                             current, aux1, current, dummyFieldBuffer) ||
-                        !encodeSpatialKernel(command, context.textureApplyVPipeline, context.device, sp,
-                                             current, next, aux1, dummyFieldBuffer)) {
+                    if (!dispatchSpatialKernel(encoder, context.textureBlurHPipeline, sp,
+                                               current, aux1, current, dummyFieldBuffer) ||
+                        !dispatchSpatialKernel(encoder, context.textureApplyVPipeline, sp,
+                                               current, next, aux1, dummyFieldBuffer)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal texture pass");
@@ -2041,9 +2748,8 @@ bool renderPhotoMetalImpl(
                     comp.rowOffset = work.first;
                     comp.rows = bandRows;
                     sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, comp.roiRect);
-                    id<MTLBuffer> foConstants = makeFilmOpticsParamsBuf(comp);
-                    if (!foConstants || !encodeKernel(command, context.filmOpticsCompositePipeline, foConstants,
-                        current, next, nil, size_t(workWidth) * bandRows, nullptr, nil, filmOpticsGlow)) {
+                    if (!dispatchFilmOpticsKernel(encoder, context.filmOpticsCompositePipeline, comp,
+                        current, 0, next, 0, filmOpticsGlow, 0, size_t(workWidth) * bandRows)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal film optics composite pass");
@@ -2055,10 +2761,10 @@ bool renderPhotoMetalImpl(
                         auto spSharp = makeBaseSp();
                         sony2fuji::fillSpatialSharpenV2Params(renderParams.sharpening, renderParams.sharpenV2, spSharp);
                         sony2fuji::fillSpatialGaussianWeights(sharpSigma, 9, spSharp);
-                        if (!encodeSpatialKernel(command, context.sharpenPrepHPipeline, context.device, spSharp,
-                                                 current, aux1, current, dummyFieldBuffer) ||
-                            !encodeSpatialKernel(command, context.sharpenPrepVPipeline, context.device, spSharp,
-                                                 aux1, aux2, aux1, dummyFieldBuffer)) {
+                        if (!dispatchSpatialKernel(encoder, context.sharpenPrepHPipeline, spSharp,
+                                                   current, aux1, current, dummyFieldBuffer) ||
+                            !dispatchSpatialKernel(encoder, context.sharpenPrepVPipeline, spSharp,
+                                                   aux1, aux2, aux1, dummyFieldBuffer)) {
                             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                 sony2fuji::GpuBackendFault::DeviceError,
                                 "Failed to encode Metal sharpen v2 prep pass");
@@ -2068,8 +2774,8 @@ bool renderPhotoMetalImpl(
                         if (sharpMaskRadius > 0u) {
                             auto spMask = spSharp;
                             sony2fuji::fillSpatialGaussianWeights(0.5f * sharpSigma, 5, spMask);
-                            if (!encodeSpatialKernel(command, context.sharpenMaskHPipeline, context.device, spMask,
-                                                     aux2, aux1, aux2, dummyFieldBuffer)) {
+                            if (!dispatchSpatialKernel(encoder, context.sharpenMaskHPipeline, spMask,
+                                                       aux2, aux1, aux2, dummyFieldBuffer)) {
                                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                     sony2fuji::GpuBackendFault::DeviceError,
                                     "Failed to encode Metal sharpen v2 mask pass");
@@ -2077,8 +2783,8 @@ bool renderPhotoMetalImpl(
                             sharpenAux = aux1;
                             spApply = spMask;
                         }
-                        if (!encodeSpatialKernel(command, context.sharpenApplyPipeline, context.device, spApply,
-                                                 current, next, sharpenAux, dummyFieldBuffer)) {
+                        if (!dispatchSpatialKernel(encoder, context.sharpenApplyPipeline, spApply,
+                                                   current, next, sharpenAux, dummyFieldBuffer)) {
                             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                 sony2fuji::GpuBackendFault::DeviceError,
                                 "Failed to encode Metal sharpen v2 apply pass");
@@ -2102,10 +2808,8 @@ bool renderPhotoMetalImpl(
                             workWidth, workHeight, renderParams.effects, work.first, bandRows,
                             effFullW, effFullH, roiRect[0], roiRect[1], roiRect[2], roiRect[3]
                         };
-                        id<MTLBuffer> effectConstants = [context.device newBufferWithBytes:&values
-                            length:sizeof(values) options:MTLResourceStorageModeShared];
-                        if (!effectConstants || !encodeKernel(command, context.effectsPipeline, effectConstants,
-                            current, next, nil, size_t(workWidth) * bandRows)) {
+                        if (!dispatchEffectsKernel(encoder, context.effectsPipeline, values,
+                            current, next, size_t(workWidth) * bandRows)) {
                             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                 sony2fuji::GpuBackendFault::DeviceError,
                                 "Failed to encode Metal photo effects pass");
@@ -2113,19 +2817,22 @@ bool renderPhotoMetalImpl(
                         std::swap(current, next);
                     }
                 }
-                auto resize = makeParams(workWidth, workHeight, dstWidth, dstHeight,
-                    toSRGB, toFGamut, renderParams, nullptr, lutStrength, false);
-                resize.srcRowOffset = work.first; resize.dstRowOffset = row;
-                resize.srcRows = bandRows; resize.dstRows = rows;
-                auto resizeConstants = makeParamsBuffer(context.device, resize);
-                if (!resizeConstants || !encodeKernel(command, context.resizePipeline, resizeConstants,
-                    current, final, nil, size_t(dstWidth) * rows)) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to encode Metal output resize pass");
+                if (needsOutputResize) {
+                    auto resize = makeParams(workWidth, workHeight, dstWidth, dstHeight,
+                        toSRGB, toFGamut, renderParams, nullptr, lutStrength, false);
+                    resize.srcRowOffset = work.first; resize.dstRowOffset = row;
+                    resize.srcRows = bandRows; resize.dstRows = rows;
+                    if (!dispatchPhotoKernel(encoder, context.resizePipeline, resize,
+                        current, final, nil, size_t(dstWidth) * rows)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal output resize pass");
+                    }
                 }
+                closeEncoder();
                 [command commit];
                 [command waitUntilCompleted];
+                if (session) ++session->commandBuffers;
                 if (command.status != MTLCommandBufferStatusCompleted ||
                     (useDcp && *static_cast<const uint32_t*>(invalid.contents) != 0)) {
                     const char* detail = command.error ? command.error.localizedDescription.UTF8String : nullptr;
@@ -2133,7 +2840,12 @@ bool renderPhotoMetalImpl(
                         sony2fuji::GpuBackendFault::DeviceError,
                         detail && *detail ? detail : "Metal command buffer execution failed");
                 }
-                std::memcpy(destination.pixels.data() + size_t(row) * dstWidth, final.contents, destinationBytes);
+                if (needsOutputResize) {
+                    std::memcpy(destination.pixels.data() + size_t(row) * dstWidth, final.contents, destinationBytes);
+                } else {
+                    const RGB* bandOut = static_cast<const RGB*>(current.contents) + size_t(row - work.first) * dstWidth;
+                    std::memcpy(destination.pixels.data() + size_t(row) * dstWidth, bandOut, destinationBytes);
+                }
                 row += rows;
             }
         }
@@ -2141,45 +2853,6 @@ bool renderPhotoMetalImpl(
         destination.pixels.resize(size_t(dstWidth) * dstHeight);
         return true;
     };
-
-    const int diagSrcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : static_cast<int>(processingWidth);
-    const int diagSrcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : static_cast<int>(processingHeight);
-    const bool filmOpticsActive = renderParams.filmOptics.active();
-    const bool hasPreDehaze = dehazeActive && renderParams.precomputedDehaze && !renderParams.precomputedDehaze->slope.empty();
-    const bool hasPreClarity = clarityActive && renderParams.precomputedClarity && !renderParams.precomputedClarity->empty();
-    const bool hasPreFilmOptics = filmOpticsActive && renderParams.precomputedFilmOptics && !renderParams.precomputedFilmOptics->empty();
-    const bool needDehazeAnalysis = dehazeActive && !hasPreDehaze;
-    const bool needClarityAnalysis = clarityActive && !hasPreClarity;
-    const bool needFilmOpticsBuild = filmOpticsActive && !hasPreFilmOptics;
-
-    if (hasPreDehaze) {
-        std::vector<float> dehazeData;
-        sony2fuji::packDehazeAnalysisBuffer(*renderParams.precomputedDehaze, dehazeData, dehazeParamsTemplate);
-        dehazeFieldBuffer = makeFloatBuffer(context.device, dehazeData, budget);
-        if (!dehazeFieldBuffer) {
-            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                sony2fuji::GpuBackendFault::DeviceError,
-                "Failed to upload Metal precomputed dehaze field buffer");
-        }
-    }
-    if (hasPreClarity) {
-        std::vector<float> clarityData;
-        sony2fuji::packClarityFieldBuffer(*renderParams.precomputedClarity, clarityData, clarityParamsTemplate);
-        clarityFieldBuffer = makeFloatBuffer(context.device, clarityData, budget);
-        if (!clarityFieldBuffer) {
-            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                sony2fuji::GpuBackendFault::DeviceError,
-                "Failed to upload Metal precomputed clarity field buffer");
-        }
-    }
-    id<MTLBuffer> preFilmOpticsGlow = nil;
-    sony2fuji::FilmOpticsGpuParams preFilmOpticsComp{};
-    if (hasPreFilmOptics) {
-        if (!uploadPrecomputedFilmOpticsGlow(*renderParams.precomputedFilmOptics, renderParams.filmOptics,
-                preFilmOpticsGlow, preFilmOpticsComp)) {
-            return false;
-        }
-    }
 
     ImageData result;
     if (!needDehazeAnalysis && renderParams.chromaDenoise == 0 && !needClarityAnalysis && !needFilmOpticsBuild) {
@@ -2198,7 +2871,8 @@ bool renderPhotoMetalImpl(
                 work, renderParams.dehazeCache, diagSrcW, diagSrcH, renderParams.processingVersion, localDehaze);
             std::vector<float> dehazeData;
             sony2fuji::packDehazeAnalysisBuffer(dehazeState, dehazeData, dehazeParamsTemplate);
-            dehazeFieldBuffer = makeFloatBuffer(context.device, dehazeData, budget);
+            dehazeFieldBuffer = acquireFloatBuffer(
+                context.device, session ? &session->dehazeFieldBuf : nullptr, dehazeData, budget);
             if (!dehazeFieldBuffer) {
                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                     sony2fuji::GpuBackendFault::DeviceError,
@@ -2209,6 +2883,7 @@ bool renderPhotoMetalImpl(
                 if (!runBands(work, result, false,
                         kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
                         0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
+                sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
                 return true;
             }
@@ -2248,7 +2923,8 @@ bool renderPhotoMetalImpl(
             const auto clarityState = sony2fuji::buildClarityField(work, diagSrcW, diagSrcH, renderParams.processingVersion);
             std::vector<float> clarityData;
             sony2fuji::packClarityFieldBuffer(clarityState, clarityData, clarityParamsTemplate);
-            clarityFieldBuffer = makeFloatBuffer(context.device, clarityData, budget);
+            clarityFieldBuffer = acquireFloatBuffer(
+                context.device, session ? &session->clarityFieldBuf : nullptr, clarityData, budget);
             if (!clarityFieldBuffer) {
                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                     sony2fuji::GpuBackendFault::DeviceError,
@@ -2258,6 +2934,7 @@ bool renderPhotoMetalImpl(
                 result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
                 if (!runBands(work, result, false, kStageClarity | kStagePostClarity,
                         0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
+                sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
                 return true;
             }
@@ -2266,6 +2943,7 @@ bool renderPhotoMetalImpl(
             result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
             if (!runBands(work, result, false, kStageNoise | kStageClarity | kStagePostClarity,
                     0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
+            sony2fuji::checkProcessingCancellation();
             output = std::move(result);
             return true;
         } else if (needDehazeAnalysis || renderParams.chromaDenoise != 0) {
@@ -2284,6 +2962,7 @@ bool renderPhotoMetalImpl(
             return false;
         }
     }
+    sony2fuji::checkProcessingCancellation();
     output = std::move(result);
     return true;
 }
@@ -2291,6 +2970,88 @@ bool renderPhotoMetalImpl(
 } // namespace
 
 namespace sony2fuji {
+
+struct MetalPhotoRenderer::Impl : MetalPhotoSession {};
+
+MetalPhotoRenderer::MetalPhotoRenderer() = default;
+
+MetalPhotoRenderer::~MetalPhotoRenderer() {
+    @autoreleasepool {
+        impl_.reset();
+    }
+}
+
+void MetalPhotoRenderer::releaseSourceCache() noexcept {
+    if (!impl_) return;
+    @autoreleasepool {
+        impl_->releaseSourceCache();
+    }
+}
+
+void MetalPhotoRenderer::releaseWorkspace() noexcept {
+    if (!impl_) return;
+    @autoreleasepool {
+        impl_->releaseWorkspace();
+    }
+}
+
+uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept {
+    return impl_ ? impl_->sourceUploads : 0;
+}
+
+uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept {
+    return impl_ ? impl_->commandBuffers : 0;
+}
+
+bool MetalPhotoRenderer::lastRenderResident() const noexcept {
+    return impl_ && impl_->lastResident;
+}
+
+size_t MetalPhotoRenderer::sourceCacheBytes() const noexcept {
+    return impl_ ? impl_->sourceCacheBytes() : 0u;
+}
+
+size_t MetalPhotoRenderer::workspaceBytes() const noexcept {
+    return impl_ ? impl_->workspaceBytes() : 0u;
+}
+
+GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
+    const ImageData& input,
+    ColorSpace inputSpace,
+    const RenderParams& params,
+    uint32_t targetWidth,
+    uint32_t targetHeight,
+    uint64_t sourceRevision,
+    ImageData& output
+) {
+    GpuRenderOutcome outcome;
+    @try {
+        @autoreleasepool {
+            try {
+                if (!impl_) impl_ = std::make_unique<Impl>();
+                if (renderPhotoMetalImpl(input, inputSpace, params, targetWidth, targetHeight,
+                                         output, outcome, impl_.get(), sourceRevision)) {
+                    outcome = {};
+                } else if (outcome.succeeded()) {
+                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Metal photo render failed"};
+                }
+            } catch (const ProcessingCancelled&) {
+                throw;
+            } catch (const std::bad_alloc& error) {
+                outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError, error.what()};
+            } catch (const std::exception& error) {
+                outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
+            } catch (...) {
+                outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Metal photo render failed"};
+            }
+        }
+    } @catch (NSException* exception) {
+        const char* reason = exception.reason ? exception.reason.UTF8String : nullptr;
+        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError,
+            reason && *reason ? reason : "Metal Objective-C exception"};
+    }
+    return outcome;
+}
 
 GpuRenderOutcome renderPhotoMetalWithOutcome(
     const ImageData& input,
@@ -2380,7 +3141,7 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
             caps.dimensionsSupported = false;
             return caps;
         }
-        const size_t budget = std::min<size_t>(16u * 1024 * 1024, context.device.maxBufferLength);
+        const size_t budget = metalBandBudget(context.device);
         const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
         caps.dimensionsSupported = rowBytes > 0 && rowBytes <= budget;
         return caps;
@@ -2392,6 +3153,28 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
 #else
 
 namespace sony2fuji {
+
+struct MetalPhotoRenderer::Impl {};
+MetalPhotoRenderer::MetalPhotoRenderer() = default;
+MetalPhotoRenderer::~MetalPhotoRenderer() = default;
+void MetalPhotoRenderer::releaseSourceCache() noexcept {}
+void MetalPhotoRenderer::releaseWorkspace() noexcept {}
+uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept { return 0; }
+uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept { return 0; }
+bool MetalPhotoRenderer::lastRenderResident() const noexcept { return false; }
+size_t MetalPhotoRenderer::sourceCacheBytes() const noexcept { return 0; }
+size_t MetalPhotoRenderer::workspaceBytes() const noexcept { return 0; }
+GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
+    const ImageData&,
+    ColorSpace,
+    const RenderParams&,
+    uint32_t,
+    uint32_t,
+    uint64_t,
+    ImageData&
+) {
+    return {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Metal backend is not enabled in this build"};
+}
 
 GpuRenderOutcome renderPhotoMetalWithOutcome(
     const ImageData&,

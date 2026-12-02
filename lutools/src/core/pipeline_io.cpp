@@ -1,4 +1,5 @@
 #include "core/pipeline.h"
+#include "core/pipeline_runtime.h"
 
 #include "sony2fuji/sony2fuji.h"
 #include "core/parallel_pixels.h"
@@ -289,15 +290,20 @@ RenderStatus Pipeline::finishOutput(
     MigrationFrame* migrationFrame,
     ImageData* outImage
 ) {
-    // 预览保留唯一 RAW 缓存供连续调整复用；导出前由 Swift 释放预览 session。
+    // 预览保留唯一 RAW 缓存供连续调整复用；导出/非预览路径同步释放视口与 GPU 驻留缓存和大工作区。
     if (params.intent != RenderIntent::Preview || params.outputTarget != RenderOutputTarget::Buffer) {
         roiGuideCache_ = {};
+        clearViewportRawCache();
         if (rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget) {
             rawCache_ = {};
             rawProcessor_.reset();
             processorKey_.clear();
             rawCacheWbValid_ = false;
             rawCacheAnchoredPreview_ = false;
+        }
+        if (runtime_) {
+            runtime_->releaseGpuSourceCaches();
+            runtime_->releaseGpuWorkspaces();
         }
     }
     const auto status = finishGeometry(params, image, nativeWidth, nativeHeight);

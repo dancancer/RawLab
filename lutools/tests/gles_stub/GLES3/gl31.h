@@ -49,6 +49,8 @@ typedef float GLfloat;
 #define GL_DYNAMIC_DRAW 0x88E8
 #define GL_DYNAMIC_COPY 0x88EA
 #define GL_UNIFORM_BUFFER 0x8A11
+#define GL_COPY_READ_BUFFER 0x8F36
+#define GL_COPY_WRITE_BUFFER 0x8F37
 #define GL_COMPILE_STATUS 0x8B81
 #define GL_LINK_STATUS 0x8B82
 #define GL_MAP_READ_BIT 0x0001
@@ -105,6 +107,7 @@ void glBindBuffer(GLenum target, GLuint buffer);
 void glBindBufferBase(GLenum target, GLuint index, GLuint buffer);
 void glBufferData(GLenum target, GLsizeiptr size, const void* data, GLenum usage);
 void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void* data);
+void glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size);
 void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access);
 GLboolean glUnmapBuffer(GLenum target);
 void glDeleteBuffers(GLsizei n, const GLuint* buffers);

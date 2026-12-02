@@ -19,6 +19,7 @@
 #include "core/photo_rendering.h"
 #include "core/photo_selective_color.h"
 #include "core/processing_cancellation.h"
+#include "core/simd_float.h"
 #include "gpu/photo_tone_curve_shader.h"
 #include "gpu/photo_tone_shader.h"
 #include "sony2fuji/sony2fuji.h"
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -149,34 +151,74 @@ void applyContrastSaturation(RGB& pixel, float contrast, float saturation) {
     pixel.b = l + (pixel.b - l) * saturation;
 }
 
-// 保存两行原像素，避免已写回的行进入下一行的 3x3 邻域。
+// 按分区并行的 3x3 盒滤波，预存分区边界两行原像素避免写回竞争，滚动复用水平 3-tap 和实现逐位一致。
 template <typename Apply>
 void applyBlurredDetail(ImageData& image, Apply apply) {
+    static_assert(sizeof(RGB) == 3 * sizeof(float), "RGB must be 3 tightly packed floats");
     const int width = image.width, height = image.height;
     if (width <= 0 || height <= 0) return;
-    std::vector<RGB> previous(width), current(width);
-    std::copy_n(image.pixels.data(), width, previous.data());
-    const auto sumRow = [](const RGB* row, int a, int b, int c) {
-        return RGB(row[a].r + row[b].r + row[c].r,
-            row[a].g + row[b].g + row[c].g, row[a].b + row[b].b + row[c].b);
-    };
-    for (int y = 0; y < height; ++y) {
-        checkProcessingCancellation();
-        auto* destination = image.pixels.data() + size_t(y) * width;
-        std::copy_n(destination, width, current.data());
-        const auto* next = y + 1 < height ? destination + width : current.data();
-        for (int x = 0; x < width; ++x) {
-            const int a = std::max(0, x - 1), c = std::min(width - 1, x + 1);
-            auto sum = sumRow(previous.data(), a, x, c);
-            const auto middle = sumRow(current.data(), a, x, c);
-            const auto bottom = sumRow(next, a, x, c);
-            sum.r += middle.r + bottom.r;
-            sum.g += middle.g + bottom.g;
-            sum.b += middle.b + bottom.b;
-            destination[x] = apply(current[x], RGB(sum.r / 9.0f, sum.g / 9.0f, sum.b / 9.0f));
+    const size_t rowStride = static_cast<size_t>(width);
+    if (image.pixels.size() != static_cast<size_t>(height) * rowStride) return;
+
+    const simd::RowPartitionPlan plan = simd::RowPartitionPlan::build(width, height, 1);
+    std::vector<RGB> boundaryRows;
+    if (plan.numPartitions > 1) {
+        boundaryRows.resize(static_cast<size_t>(plan.numPartitions - 1) * 2u * rowStride);
+        for (int b = 0; b < plan.numPartitions - 1; ++b) {
+            const int cutRow = plan.starts[static_cast<size_t>(b + 1)];
+            RGB* dstCut = boundaryRows.data() + static_cast<size_t>(b) * 2u * rowStride;
+            std::memcpy(dstCut, image.pixels.data() + static_cast<size_t>(cutRow - 1) * rowStride,
+                        2u * rowStride * sizeof(RGB));
         }
-        previous.swap(current);
     }
+
+    parallelRowRanges(plan.numPartitions, plan.colsPerPartition(width, height), [&](int firstPart, int lastPart) {
+        const int yBegin = plan.starts[static_cast<size_t>(firstPart)];
+        const int yEnd = plan.starts[static_cast<size_t>(lastPart)];
+
+        std::vector<RGB> prevSum(rowStride), curSum(rowStride), nextSum(rowStride);
+
+        auto boundaryRow = [&](int boundaryIdx, int slot) noexcept -> const RGB* {
+            return boundaryRows.data() +
+                (static_cast<size_t>(boundaryIdx) * 2u + static_cast<size_t>(slot)) * rowStride;
+        };
+        auto getSourceRow = [&](int rowIdx) noexcept -> const RGB* {
+            const int sy = std::clamp(rowIdx, 0, height - 1);
+            if (firstPart > 0 && sy < yBegin + 1) {
+                return boundaryRow(firstPart - 1, sy - (yBegin - 1));
+            }
+            if (lastPart < plan.numPartitions && sy >= yEnd - 1) {
+                return boundaryRow(lastPart - 1, sy - (yEnd - 1));
+            }
+            return image.pixels.data() + static_cast<size_t>(sy) * rowStride;
+        };
+
+        simd::sum3RowPackedRgb(&getSourceRow(yBegin - 1)[0].r, &prevSum[0].r, width);
+        simd::sum3RowPackedRgb(&getSourceRow(yBegin)[0].r, &curSum[0].r, width);
+
+        for (int y = yBegin; y < yEnd; ++y) {
+            checkProcessingCancellation();
+            const RGB* nextSumPtr = curSum.data();
+            if (y + 1 < height) {
+                simd::sum3RowPackedRgb(&getSourceRow(y + 1)[0].r, &nextSum[0].r, width);
+                nextSumPtr = nextSum.data();
+            }
+
+            RGB* destination = image.pixels.data() + static_cast<size_t>(y) * rowStride;
+            for (int x = 0; x < width; ++x) {
+                const RGB& top = prevSum[static_cast<size_t>(x)];
+                const RGB& middle = curSum[static_cast<size_t>(x)];
+                const RGB& bottom = nextSumPtr[static_cast<size_t>(x)];
+                const float sumR = top.r + (middle.r + bottom.r);
+                const float sumG = top.g + (middle.g + bottom.g);
+                const float sumB = top.b + (middle.b + bottom.b);
+                destination[x] = apply(destination[x], RGB(sumR / 9.0f, sumG / 9.0f, sumB / 9.0f));
+            }
+
+            prevSum.swap(curSum);
+            curSum.swap(nextSum);
+        }
+    });
 }
 
 void applyNoiseReduction(ImageData& image, float amount) {
@@ -275,21 +317,70 @@ ImageData resizeBilinear(
     if (source.width <= 0 || source.height <= 0 || output.width <= 0 || output.height <= 0) {
         return output;
     }
+    const size_t srcWidth = static_cast<size_t>(source.width);
+    const size_t srcHeight = static_cast<size_t>(source.height);
+    if (source.pixels.size() < srcWidth * srcHeight) {
+        return output;
+    }
 
+    const int maxSrcX = source.width - 1;
+    const int maxSrcY = source.height - 1;
+    const double maxSrcXd = static_cast<double>(maxSrcX);
+    const double maxSrcYd = static_cast<double>(maxSrcY);
     const double scaleX = (targetWidth == 1)
         ? 0.0
-        : static_cast<double>(source.width - 1) / static_cast<double>(targetWidth - 1);
+        : maxSrcXd / static_cast<double>(targetWidth - 1);
     const double scaleY = (targetHeight == 1)
         ? 0.0
-        : static_cast<double>(source.height - 1) / static_cast<double>(targetHeight - 1);
+        : maxSrcYd / static_cast<double>(targetHeight - 1);
 
+    struct BilinearXTap {
+        int x0;
+        int x1;
+        float tx;
+    };
+    const bool useXTaps = (targetHeight >= 4u && targetWidth <= 65536u);
+    std::vector<BilinearXTap> xTaps;
+    if (useXTaps) {
+        xTaps.resize(targetWidth);
+        for (uint32_t x = 0; x < targetWidth; ++x) {
+            const double clampedX = std::clamp(static_cast<double>(x) * scaleX, 0.0, maxSrcXd);
+            const int x0 = std::clamp(static_cast<int>(std::floor(clampedX)), 0, maxSrcX);
+            const int x1 = x0 < maxSrcX ? x0 + 1 : maxSrcX;
+            xTaps[x] = {x0, x1, static_cast<float>(clampedX - static_cast<double>(x0))};
+        }
+    }
+
+    const RGB* const srcPixels = source.pixels.data();
     parallelRowRanges(static_cast<int>(targetHeight), static_cast<int>(targetWidth),
         [&](int firstRow, int lastRow) {
             for (int y = firstRow; y < lastRow; ++y) {
-                const double srcY = static_cast<double>(y) * scaleY;
-                for (uint32_t x = 0; x < targetWidth; ++x) {
-                    const double srcX = static_cast<double>(x) * scaleX;
-                    output.pixels[static_cast<size_t>(y) * targetWidth + x] = sampleBilinear(source, srcX, srcY);
+                const double clampedY = std::clamp(static_cast<double>(y) * scaleY, 0.0, maxSrcYd);
+                const int y0 = std::clamp(static_cast<int>(std::floor(clampedY)), 0, maxSrcY);
+                const int y1 = y0 < maxSrcY ? y0 + 1 : maxSrcY;
+                const float ty = static_cast<float>(clampedY - static_cast<double>(y0));
+                const RGB* const row0 = srcPixels + static_cast<size_t>(y0) * srcWidth;
+                const RGB* const row1 = srcPixels + static_cast<size_t>(y1) * srcWidth;
+                RGB* const dstRow = output.pixels.data() + static_cast<size_t>(y) * targetWidth;
+
+                if (useXTaps) {
+                    const BilinearXTap* const taps = xTaps.data();
+                    for (uint32_t x = 0; x < targetWidth; ++x) {
+                        const BilinearXTap& tap = taps[x];
+                        const RGB cx0 = lerpRGB(row0[tap.x0], row0[tap.x1], tap.tx);
+                        const RGB cx1 = lerpRGB(row1[tap.x0], row1[tap.x1], tap.tx);
+                        dstRow[x] = lerpRGB(cx0, cx1, ty);
+                    }
+                } else {
+                    for (uint32_t x = 0; x < targetWidth; ++x) {
+                        const double clampedX = std::clamp(static_cast<double>(x) * scaleX, 0.0, maxSrcXd);
+                        const int x0 = std::clamp(static_cast<int>(std::floor(clampedX)), 0, maxSrcX);
+                        const int x1 = x0 < maxSrcX ? x0 + 1 : maxSrcX;
+                        const float tx = static_cast<float>(clampedX - static_cast<double>(x0));
+                        const RGB cx0 = lerpRGB(row0[x0], row0[x1], tx);
+                        const RGB cx1 = lerpRGB(row1[x0], row1[x1], tx);
+                        dstRow[x] = lerpRGB(cx0, cx1, ty);
+                    }
                 }
             }
         });
@@ -500,24 +591,55 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         basicField = &ownField;
     }
 
-    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(image.pixels[i], pass.toSrgb) : image.pixels[i];
-            p.r *= pass.exposureWB.r;
-            p.g *= pass.exposureWB.g;
-            p.b *= pass.exposureWB.b;
-            image.pixels[i] = p;
+    const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
+    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook);
+    const bool deferBasicTone = buildField && fieldAfterCalibration;
+    const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
+        ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
+                                    guide ? SubRectMap{} : pass.roiMap)
+        : BasicToneV3Prepared{};
+
+    if (prepBasicTone.active &&
+        image.pixels.size() == static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        const int width = image.width;
+        parallelRowRanges(image.height, width, [&](int firstRow, int lastRow) {
+            for (int py = firstRow; py < lastRow; ++py) {
+                const auto rowState = prepBasicTone.prepareRow(py);
+                RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
+                for (int px = 0; px < width; ++px) {
+                    RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[px], pass.toSrgb) : row[px];
+                    p.r *= pass.exposureWB.r;
+                    p.g *= pass.exposureWB.g;
+                    p.b *= pass.exposureWB.b;
+                    if (prepCal.active) {
+                        p = applyCameraCalibrationPixel(p, prepCal);
+                    }
+                    row[px] = prepBasicTone.applyPixel(p, px, rowState);
+                }
+            }
+        });
+    } else {
+        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(image.pixels[i], pass.toSrgb) : image.pixels[i];
+                p.r *= pass.exposureWB.r;
+                p.g *= pass.exposureWB.g;
+                p.b *= pass.exposureWB.b;
+                if (prepCal.active) {
+                    p = applyCameraCalibrationPixel(p, prepCal);
+                }
+                image.pixels[i] = p;
+            }
+        });
+        if (deferBasicTone) {
+            ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
+            basicField = &ownField;
         }
-    });
-    applyCameraCalibration(image, params.calibration);
-    if (buildField && fieldAfterCalibration) {
-        ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
-        basicField = &ownField;
-    }
-    if (basicToneActive) {
-        if (!guide || guideNeedsLook) {
+        if (applyBasicToneInChain && basicField && !basicField->empty()) {
             applyBasicToneV3WithField(image, pass.basicTone, *basicField, guide ? SubRectMap{} : pass.roiMap);
         }
+    }
+    if (basicToneActive) {
         params.highlights = params.shadows = 0.0f;
     }
     if (guide && !guideNeedsLook) return RenderStatus::Ok;
@@ -587,43 +709,84 @@ void applyOutputSharpening(ImageData& image, OutputSharpening level) {
     }
     const int width = image.width;
     const int height = image.height;
-    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+    const size_t rowStride = static_cast<size_t>(width);
+    const size_t pixelCount = rowStride * static_cast<size_t>(height);
     if (image.pixels.size() != pixelCount) {
         return;
     }
 
-    std::vector<float> luma(pixelCount);
-    parallelPixelRanges(pixelCount, [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            const auto& p = image.pixels[i];
-            luma[i] = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
+    auto extractLumaRow = [&](const RGB* srcRow, float* dstRow) noexcept {
+        for (int x = 0; x < width; ++x) {
+            const RGB& p = srcRow[x];
+            dstRow[x] = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
         }
-    });
-
-    auto rowHoriz = [&](int row, int x) noexcept -> float {
-        const int x0 = std::max(0, x - 1);
-        const int x2 = std::min(width - 1, x + 1);
-        const float* rowPtr = luma.data() + static_cast<size_t>(row) * static_cast<size_t>(width);
-        return (rowPtr[x0] + 2.0f * rowPtr[x] + rowPtr[x2]) * 0.25f;
     };
 
-    parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
+    const simd::RowPartitionPlan plan = simd::RowPartitionPlan::build(width, height, 1);
+    std::vector<float> boundaryLuma;
+    if (plan.numPartitions > 1) {
+        boundaryLuma.resize(static_cast<size_t>(plan.numPartitions - 1) * 2u * rowStride);
+        for (int b = 0; b < plan.numPartitions - 1; ++b) {
+            const int cutRow = plan.starts[static_cast<size_t>(b + 1)];
+            float* dstCut = boundaryLuma.data() + static_cast<size_t>(b) * 2u * rowStride;
+            extractLumaRow(image.pixels.data() + static_cast<size_t>(cutRow - 1) * rowStride, dstCut);
+            extractLumaRow(image.pixels.data() + static_cast<size_t>(cutRow) * rowStride, dstCut + rowStride);
+        }
+    }
+
+    parallelRowRanges(plan.numPartitions, plan.colsPerPartition(width, height), [&](int firstPart, int lastPart) {
+        const int yBegin = plan.starts[static_cast<size_t>(firstPart)];
+        const int yEnd = plan.starts[static_cast<size_t>(lastPart)];
+
+        std::vector<float> prevH(rowStride), curH(rowStride), nextH(rowStride);
+        std::vector<float> curLuma(rowStride), nextLuma(rowStride), tmpLuma(rowStride), rowBlur(rowStride);
+
+        auto boundaryRow = [&](int boundaryIdx, int slot) noexcept -> const float* {
+            return boundaryLuma.data() +
+                (static_cast<size_t>(boundaryIdx) * 2u + static_cast<size_t>(slot)) * rowStride;
+        };
+        auto loadLumaRow = [&](int rowIdx, float* dstRow) noexcept {
+            const int sy = std::clamp(rowIdx, 0, height - 1);
+            if (firstPart > 0 && sy < yBegin + 1) {
+                std::memcpy(dstRow, boundaryRow(firstPart - 1, sy - (yBegin - 1)), rowStride * sizeof(float));
+                return;
+            }
+            if (lastPart < plan.numPartitions && sy >= yEnd - 1) {
+                std::memcpy(dstRow, boundaryRow(lastPart - 1, sy - (yEnd - 1)), rowStride * sizeof(float));
+                return;
+            }
+            extractLumaRow(image.pixels.data() + static_cast<size_t>(sy) * rowStride, dstRow);
+        };
+
+        loadLumaRow(yBegin - 1, tmpLuma.data());
+        simd::blur121RowHorizontal(tmpLuma.data(), prevH.data(), width);
+        loadLumaRow(yBegin, curLuma.data());
+        simd::blur121RowHorizontal(curLuma.data(), curH.data(), width);
+
+        for (int y = yBegin; y < yEnd; ++y) {
             checkProcessingCancellation();
-            const int y0 = std::max(0, y - 1);
-            const int y2 = std::min(height - 1, y + 1);
-            const size_t rowOffset = static_cast<size_t>(y) * static_cast<size_t>(width);
+            const float* nextHPtr = curH.data();
+            if (y + 1 < height) {
+                loadLumaRow(y + 1, nextLuma.data());
+                simd::blur121RowHorizontal(nextLuma.data(), nextH.data(), width);
+                nextHPtr = nextH.data();
+            }
+            simd::blur121RowVertical(prevH.data(), curH.data(), nextHPtr, rowBlur.data(), width);
+
+            RGB* dstRow = image.pixels.data() + static_cast<size_t>(y) * rowStride;
             for (int x = 0; x < width; ++x) {
-                const size_t idx = rowOffset + static_cast<size_t>(x);
-                const float blur = (rowHoriz(y0, x) + 2.0f * rowHoriz(y, x) + rowHoriz(y2, x)) * 0.25f;
-                const float detail = luma[idx] - blur;
+                const float detail = curLuma[static_cast<size_t>(x)] - rowBlur[static_cast<size_t>(x)];
                 const float weight = clamp01((std::abs(detail) - 0.008f) / 0.032f);
                 const float delta = clampFloat(detail * weight * strength, -0.15f, 0.15f);
-                auto& pixel = image.pixels[idx];
+                RGB& pixel = dstRow[x];
                 pixel.r = clamp01(pixel.r + delta);
                 pixel.g = clamp01(pixel.g + delta);
                 pixel.b = clamp01(pixel.b + delta);
             }
+
+            prevH.swap(curH);
+            curH.swap(nextH);
+            curLuma.swap(nextLuma);
         }
     });
 }
