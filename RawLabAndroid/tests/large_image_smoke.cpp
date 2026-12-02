@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
     request.intent = SONY2FUJI_INTENT_FINAL; request.size_mode = SONY2FUJI_SIZE_NATIVE;
     request.output_target = SONY2FUJI_TARGET_BUFFER; request.output_format = SONY2FUJI_OUTPUT_RGBA8;
     request.jpeg_quality = 95;
-    // display 不设置 HSL，确保 JPEG 实际使用的单独 LUT GPU 路径被覆盖。
+    // display 走完整 GLES DisplayBuffer 路径，同时支持原生 SRGB/F-Log LUT。
     if (source != "display" && !std::getenv("RAWLAB_TEST_NO_HSL")) {
         sony2fuji_hsl_config hsl{SONY2FUJI_HSL_CONFIG_VERSION, sizeof(hsl), {}, {}, {}};
         hsl.hue[4] = 12; hsl.saturation[0] = -20; hsl.lightness[5] = 10;
@@ -131,8 +131,8 @@ int main(int argc, char** argv) {
     }
     sony2fuji::LUT3D lut;
     require(lut.loadFromFile(argv[2]) == sony2fuji::ErrorCode::Success, "read LUT contract");
-    const bool cpuLook = source != "display" && lut.inputTransfer() == sony2fuji::LUTTransfer::SRGB;
-    const auto gpuBackend = source == "display" || cpuLook ? SONY2FUJI_BACKEND_CPU : SONY2FUJI_BACKEND_GLES;
+    const bool cpuLook = lut.requiresCPU();
+    const auto gpuBackend = cpuLook ? SONY2FUJI_BACKEND_CPU : SONY2FUJI_BACKEND_GLES;
     {
         auto preview = request;
         preview.intent = SONY2FUJI_INTENT_PREVIEW; preview.preview_long_edge = 1600;
@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
     }
     require(dispatches > 1, "GPU used multiple bands");
 
-    if (source != "display") {
+    {
         session.mode(SONY2FUJI_GPU_FORCE);
         dispatches = 0; injectFailure = true; failureReached = false;
         sony2fuji_buffer output{};

@@ -54,7 +54,7 @@ float neutral(float x) {
     return scene<=0.0031308 ? scene*12.92 : 1.055*pow(scene,1/2.4)-0.055;
 }
 float dcpSrgbGamma(float x) {
-    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
 }
 #define DCP_FN
 #define DCP_V3 float3

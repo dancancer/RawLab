@@ -64,7 +64,6 @@ public partial class MainWindow : Window
     private LibraryEntry? contextEntry;
     private RenderedImage? result;
     private int renderedGpuMode;
-    private int? rasterPreviousGpuMode;
     private Func<string>? localizedStatus;
     private readonly HashSet<LibraryEntry> visibleThumbnails=[];
     private readonly DispatcherTimer thumbnailRefresh=new(){Interval=TimeSpan.FromMilliseconds(80)};

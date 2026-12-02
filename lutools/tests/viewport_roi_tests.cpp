@@ -301,6 +301,25 @@ void testSdrGpuPolicyAndValidation() {
     out.reset();
     require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_OK,
         "GPU Auto with active ROI must succeed cleanly");
+    if (rawlabtest::nativeGpuAvailable()) {
+        // Geometry was enabled above (straighten_degrees = 4.0f): trailing CPU applyGeometryROI
+        // must report SONY2FUJI_BACKEND_CPU, matching Pipeline::finishOutput contract.
+        require(sony2fuji_session_get_last_backend(session.get()) == SONY2FUJI_BACKEND_CPU,
+            "GPU Auto with active ROI + geometry must report CPU backend");
+
+        sony2fuji_geometry_config identityGeom{};
+        identityGeom.version = SONY2FUJI_GEOMETRY_CONFIG_VERSION;
+        identityGeom.struct_size = sizeof(identityGeom);
+        identityGeom.crop_width = 1.0f;
+        identityGeom.crop_height = 1.0f;
+        require(sony2fuji_session_set_geometry(session.get(), &identityGeom) == SONY2FUJI_STATUS_OK,
+            "clear geometry failed");
+        out.reset();
+        require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_OK,
+            "GPU Auto with active ROI (no geometry) must succeed");
+        require(sony2fuji_session_get_last_backend(session.get()) == rawlabtest::nativeBackend,
+            "GPU Auto with active ROI (no geometry) must report native GPU backend");
+    }
 }
 
 void testSdrRawUpgradeFromInteractivePreview() {

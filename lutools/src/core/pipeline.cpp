@@ -1973,7 +1973,7 @@ RenderStatus Pipeline::processPreviewRoi(
     image = applyGeometryROI(image, srcRect, canvasW, canvasH, geometry_, plan);
     if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     checkProcessingCancellation();
-    lastBackend_ = renderedBackend;
+    lastBackend_ = geometry_.active() ? RenderBackend::Cpu : renderedBackend;
     status = writeOutputBuffer(local, image, outBuffer);
     if (status == RenderStatus::Ok) {
         geometryWidth_ = nativeWidth;

@@ -534,13 +534,6 @@ public partial class MainWindow
                     }
                 }
                 if(raster)settings=RenderEngine.PrepareInputSettings(file!,settings);
-                if(raster)
-                {
-                    rasterPreviousGpuMode ??= GpuMode.SelectedIndex;
-                    GpuMode.SelectedIndex=1;
-                }
-                else if(rasterPreviousGpuMode is {} previousMode)
-                {rasterPreviousGpuMode=null;GpuMode.SelectedIndex=previousMode;}
             }
             var spec=ParameterSpec.All[(int)selectedParameter];
             var hdrRenditionSpec=selectedHdrRenditionParameter is {} renditionParameter ? HDRRenditionSpec.For(renditionParameter) : null;
@@ -870,7 +863,7 @@ public partial class MainWindow
         ClippingButton.IsEnabled=InfoButton.IsEnabled=file!=null && !exporting && ShowsPhotoWorkspace;
         ZoomButton.IsEnabled=file!=null && !exporting && ShowsPhotoWorkspace && !transform.Active;
         CompareButton.IsEnabled=CompareModeButton.IsEnabled=file!=null && !exporting && !transform.Active && ShowsPhotoWorkspace;
-        AdjustmentPanel.IsEnabled=!exporting;GpuMode.IsEnabled=!exporting && (file==null || !LibraryEntry.IsRaster(file));
+        AdjustmentPanel.IsEnabled=!exporting;GpuMode.IsEnabled=!exporting;
         var busy=(scheduler.Busy && scheduler.Revision!=quietViewportRevision) || previewResize.IsEnabled || aiJob.State.IsRunning || processingMigrationBusy;
         BusyIndicator.Visibility=busy ? Visibility.Visible : Visibility.Collapsed;
         BusyAnimation.Visibility=SystemParameters.ClientAreaAnimation ? Visibility.Visible : Visibility.Collapsed;
@@ -941,7 +934,7 @@ public partial class MainWindow
         // 没有显影结果：正在打开时说明在显影；空闲或失败时只留平台与色彩空间，不沿用过时的进度
         if (result == null) { BackendLabel.Text=file != null && !renderFailed ? Loc.Text("相机预览 · 正在显影") : "Windows · sRGB"; BackendLabel.ToolTip=BackendLabel.Text; return; }
         BackendLabel.Text=result.HDR != null ? Loc.Text("HDR 显示不可用，当前显示 SDR。") :
-            $"{(result.Backend==3 ? "Direct3D 11 · GPU" : renderedGpuMode==0 || (file!=null && LibraryEntry.IsRaster(file)) ? "CPU" : Loc.Text("CPU · GPU 已回退"))} · sRGB";
+            $"{(result.Backend==3 ? "Direct3D 11 · GPU" : renderedGpuMode==0 ? "CPU" : Loc.Text("CPU · GPU 已回退"))} · sRGB";
         BackendLabel.ToolTip=FormatFallbackToolTip(result, renderedGpuMode) ?? BackendLabel.Text;
         var raster=file!=null && LibraryEntry.IsRaster(file);
         BaselineLabel.Text=result.HDR != null ? Loc.Text("SDR 兼容预览") : raster ? Loc.Text("显示图像") : Loc.Format("基础偏移 {0:+0.00;-0.00;0.00} EV", result.Baseline);
