@@ -22,6 +22,7 @@ public:
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
+    int maxTextureDimension() const noexcept;
 
 private:
     bool renderImpl(const ImageData& input, ColorSpace inputSpace,

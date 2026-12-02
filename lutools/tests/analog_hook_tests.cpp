@@ -533,6 +533,108 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     sony2fuji_unregister_analog_extension();
 }
 
+void testGlesAndD3d11AnalogRegistryWrappers() {
+    struct GpuMock {
+        int glesDiffCalls = 0;
+        int glesFilmCalls = 0;
+        int d3dDiffCalls = 0;
+        int d3dFilmCalls = 0;
+        int lastFullW = 0;
+        int lastFullH = 0;
+        uint32_t lastPurpose = 0;
+        int32_t forcedStatus = RAWLAB_ANALOG_OK;
+    } gm{};
+
+    auto glesDiff = [](void* ctx, const rawlab_analog_gles_view_v1* v, const rawlab_analog_diffusion_exec_v1* e) -> int32_t {
+        auto* m = static_cast<GpuMock*>(ctx);
+        assert(v && v->struct_size == sizeof(rawlab_analog_gles_view_v1));
+        assert(e && e->struct_size == sizeof(rawlab_analog_diffusion_exec_v1));
+        assert(v->linear_in_tex == 11u && v->output_tex == 11u);
+        m->glesDiffCalls++;
+        m->lastFullW = v->full_width;
+        m->lastFullH = v->full_height;
+        m->lastPurpose = e->purpose;
+        return m->forcedStatus;
+    };
+    auto glesFilm = [](void* ctx, const rawlab_analog_gles_view_v1* v, const rawlab_analog_film_exec_v1* e) -> int32_t {
+        auto* m = static_cast<GpuMock*>(ctx);
+        assert(v && v->struct_size == sizeof(rawlab_analog_gles_view_v1));
+        assert(e && e->struct_size == sizeof(rawlab_analog_film_exec_v1));
+        assert(v->linear_in_tex == 11u && v->output_tex == 22u);
+        m->glesFilmCalls++;
+        m->lastFullW = v->full_width;
+        m->lastFullH = v->full_height;
+        m->lastPurpose = e->purpose;
+        return m->forcedStatus;
+    };
+    auto d3dDiff = [](void* ctx, const rawlab_analog_d3d11_view_v1* v, const rawlab_analog_diffusion_exec_v1* e) -> int32_t {
+        auto* m = static_cast<GpuMock*>(ctx);
+        assert(v && v->struct_size == sizeof(rawlab_analog_d3d11_view_v1));
+        assert(e && e->struct_size == sizeof(rawlab_analog_diffusion_exec_v1));
+        assert(v->d3d_device && v->d3d_context && v->linear_in_srv && v->linear_in_uav);
+        m->d3dDiffCalls++;
+        m->lastFullW = v->full_width;
+        m->lastFullH = v->full_height;
+        m->lastPurpose = e->purpose;
+        return m->forcedStatus;
+    };
+    auto d3dFilm = [](void* ctx, const rawlab_analog_d3d11_view_v1* v, const rawlab_analog_film_exec_v1* e) -> int32_t {
+        auto* m = static_cast<GpuMock*>(ctx);
+        assert(v && v->struct_size == sizeof(rawlab_analog_d3d11_view_v1));
+        assert(e && e->struct_size == sizeof(rawlab_analog_film_exec_v1));
+        assert(v->d3d_device && v->d3d_context && v->linear_in_srv && v->output_uav);
+        m->d3dFilmCalls++;
+        m->lastFullW = v->full_width;
+        m->lastFullH = v->full_height;
+        m->lastPurpose = e->purpose;
+        return m->forcedStatus;
+    };
+
+    rawlab_analog_v1 p{};
+    p.abi_version = RAWLAB_ANALOG_ABI_VERSION;
+    p.struct_size = sizeof(rawlab_analog_v1);
+    p.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_GLES | RAWLAB_ANALOG_CAP_D3D11;
+    p.context = &gm;
+    p.run_diffusion_cpu = mockDiffusionCpu;
+    p.run_film_cpu = mockFilmCpu;
+    p.run_diffusion_gles = glesDiff;
+    p.run_film_gles = glesFilm;
+    p.run_diffusion_d3d11 = d3dDiff;
+    p.run_film_d3d11 = d3dFilm;
+    assert(sony2fuji_register_analog_extension(&p) == RAWLAB_ANALOG_OK);
+    assert(sony2fuji::analogSupportsGlesGpu());
+    assert(sony2fuji::analogSupportsD3d11Gpu());
+
+    sony2fuji::AnalogOptions opt{};
+    opt.diffusionPresent = true;
+    opt.diffusionEnabled = true;
+    opt.diffusionJson = R"({"enabled":true,"family":"Black Pro-Mist","preset":"Quarter"})";
+    opt.filmPresent = true;
+    opt.filmEnabled = true;
+    opt.filmJson = R"({"enabled":true,"stock":"Portra 160"})";
+
+    int dummy = 0;
+    assert(sony2fuji::runAnalogDiffusionGles(0u, 16, 16, 6000, 4000, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+        == sony2fuji::RenderStatus::InvalidArgument);
+    assert(sony2fuji::runAnalogDiffusionGles(11u, 16, 16, 6000, 4000, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+        == sony2fuji::RenderStatus::Ok);
+    assert(gm.glesDiffCalls == 1 && gm.lastFullW == 6000 && gm.lastFullH == 4000);
+    assert(sony2fuji::runAnalogFilmGles(11u, 22u, 16, 16, 6000, 4000, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 42u)
+        == sony2fuji::RenderStatus::Ok);
+    assert(gm.glesFilmCalls == 1 && gm.lastPurpose == RAWLAB_ANALOG_PURPOSE_EXPORT);
+
+    assert(sony2fuji::runAnalogDiffusionD3d11(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
+        == sony2fuji::RenderStatus::Ok);
+    assert(gm.d3dDiffCalls == 1 && gm.lastFullW == 6000 && gm.lastFullH == 4000);
+
+    gm.forcedStatus = RAWLAB_ANALOG_LICENSE_REQUIRED;
+    assert(sony2fuji::runAnalogFilmD3d11(&dummy, &dummy, &dummy, &dummy, 16, 16, 6000, 4000, opt, false, RAWLAB_ANALOG_PURPOSE_EXPORT, 0u)
+        == sony2fuji::RenderStatus::LicenseRequired);
+    assert(gm.d3dFilmCalls == 1);
+
+    sony2fuji_unregister_analog_extension();
+}
+
 } // namespace
 
 int main() {
@@ -541,6 +643,7 @@ int main() {
     testRecipeValidationAndSerializationErrors();
     testGpuAdmissionWithAnalog();
     testPipelineCopyConfigSupportsFastGpuAndRasterFocal();
+    testGlesAndD3d11AnalogRegistryWrappers();
     std::printf("analog_hook_tests: PASS\n");
     return 0;
 }

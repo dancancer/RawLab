@@ -1,6 +1,7 @@
 #include "gpu/d3d11_photo.h"
 #include "gpu/d3d11_photo_shader.h"
 #include "gpu/photo_color_science_shader.h"
+#include "core/analog_internal.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_defringe.h"
 #include "core/photo_lut.h"
@@ -89,6 +90,12 @@ struct D3D11PhotoRenderer::Impl {
     std::shared_ptr<LUT3D> cachedLut;
     std::shared_ptr<const DcpLook> cachedDcp;
     DcpGpuUniforms currentDcpUniforms{};
+
+    ~Impl() {
+        if (device) {
+            sony2fuji_analog_trim_memory();
+        }
+    }
 
     void initialize() {
 #if defined(RAWLAB_D3D11_TESTING)
@@ -510,12 +517,14 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     outcome = {};
-    if (params.lut && params.lut->requiresCPU()) {
+    const bool analogActive = params.analog.active();
+    const bool suppressBaseLook = params.analog.filmEnabled;
+    if (!suppressBaseLook && params.lut && params.lut->requiresCPU()) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, "LUT requires CPU evaluation"};
         return false;
     }
-    const bool useDcp = params.dcp && params.lutStrength > 0.0f;
-    const bool useLut = params.lut && params.lutStrength > 0.0f;
+    const bool useDcp = !suppressBaseLook && params.dcp && params.lutStrength > 0.0f;
+    const bool useLut = !suppressBaseLook && params.lut && params.lutStrength > 0.0f;
     if (useDcp && useLut) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "Cannot combine DCP look and 3D LUT in Direct3D 11 pass"};
@@ -526,15 +535,36 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
     const bool clarityActive = params.atmosphere.clarity != 0.0f;
     const bool textureActive = params.atmosphere.texture != 0.0f;
     const bool sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
-    const bool nativeFilters = defringeActive || params.atmosphere.active() || sharpenV2Active ||
+    const bool otherNativeFilters = defringeActive || params.atmosphere.active() || sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution;
+    const bool nativeFilters = otherNativeFilters || analogActive;
+    const bool earlyResizeAnalog = analogActive && !otherNativeFilters &&
+        params.intent == RenderIntent::Preview &&
+        (width != static_cast<uint32_t>(input.width) || height != static_cast<uint32_t>(input.height));
     if (input.width <= 0 || input.height <= 0 || width == 0 || height == 0 || width > 65535 || height > 65535 ||
         (nativeFilters && (input.width > 65535 || input.height > 65535)) ||
         input.pixels.size() != static_cast<size_t>(input.width) * input.height || !params.validForGpu()) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "Image dimensions or parameters exceed Direct3D 11 limits"};
         return false;
+    }
+    if (analogActive) {
+        if (!analogSupportsD3d11Gpu()) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "RawLab Analog Direct3D 11 backend is unavailable"};
+            return false;
+        }
+        const uint32_t analogW = earlyResizeAnalog ? width : static_cast<uint32_t>(input.width);
+        const uint32_t analogH = earlyResizeAnalog ? height : static_cast<uint32_t>(input.height);
+        constexpr uint64_t kAnalogD3d11MaxRgbBytes = 512ull * 1024ull * 1024ull;
+        constexpr uint32_t kAnalogD3d11MaxTexDim = 16384u;
+        const uint64_t analogBytes = static_cast<uint64_t>(analogW) * static_cast<uint64_t>(analogH) * sizeof(RGB);
+        if (analogW > kAnalogD3d11MaxTexDim || analogH > kAnalogD3d11MaxTexDim || analogBytes > kAnalogD3d11MaxRgbBytes) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Image exceeds Direct3D 11 RawLab Analog buffer budget"};
+            return false;
+        }
     }
     // Diagnostic switch also exercises Auto fallback and Force failure in regression tests.
     if (GetEnvironmentVariableW(L"RAWLAB_DISABLE_D3D11", nullptr, 0) > 0) {
@@ -657,12 +687,112 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
             }
             // 分带上传会覆盖 source，不能继续沿用上一张整图的 revision。
             c.revision = 0;
-            const uint32_t pw = nativeFilters ? input.width : width, ph = nativeFilters ? input.height : height;
+            const uint32_t pw = (nativeFilters && !earlyResizeAnalog) ? static_cast<uint32_t>(input.width) : width;
+            const uint32_t ph = (nativeFilters && !earlyResizeAnalog) ? static_cast<uint32_t>(input.height) : height;
             const uint32_t stageMode = params.intent == RenderIntent::Preview ? 0u : 4u;
-            const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(pw);
-            const int diagSrcH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(ph);
+            const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : input.width;
+            const int diagSrcH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : input.height;
             ImageData native(static_cast<int>(pw), static_cast<int>(ph));
-            if (nativeFilters && defringeActive) {
+            if (nativeFilters && analogActive) {
+                auto mapAnalogGpuError = [&](RenderStatus st, const char* stageName) -> bool {
+                    if (st == RenderStatus::Ok) return true;
+                    if (st == RenderStatus::Cancelled) {
+                        outcome = {GpuFailureKind::Cancelled, GpuBackendFault::None, "Cancelled"};
+                        return false;
+                    }
+                    if (st == RenderStatus::LicenseRequired) {
+                        outcome = {GpuFailureKind::LicenseRequired, GpuBackendFault::None, "RawLab Analog license required"};
+                        return false;
+                    }
+                    if (st == RenderStatus::OutOfMemory) {
+                        outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError, stageName};
+                        return false;
+                    }
+                    if (st == RenderStatus::Unsupported) {
+                        outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, stageName};
+                        return false;
+                    }
+                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError, stageName};
+                    return false;
+                };
+                // Scheme A physical order on Direct3D 11:
+                //   Matrix/Exposure/WB/Calibration/BasicToneV3 -> Hook 1 Diffusion -> Defringe -> Hook 2 Film (or BaseLook).
+                c.bands(input, pw, ph, p, earlyResizeAnalog ? 0u : stageMode, native, 1u);
+                const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
+                    ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
+                const size_t pixelCount = static_cast<size_t>(pw) * static_cast<size_t>(ph);
+                {
+                    Buffer analogLinear;
+                    c.allocate(analogLinear, pixelCount, true);
+                    c.write(analogLinear, native.pixels.data(), pixelCount);
+                    if (params.analog.diffusionEnabled) {
+                        checkProcessingCancellation();
+                        const auto st = runAnalogDiffusionD3d11(
+                            c.device.Get(), c.context.Get(),
+                            analogLinear.srv.Get(), analogLinear.uav.Get(),
+                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                            params.analog, params.exifFocal35mm, /*displayInput=*/false, analogPurpose);
+                        if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
+                        if (defringeActive || !params.analog.filmEnabled) {
+                            c.read(analogLinear, native);
+                        }
+                    }
+                    if (defringeActive) {
+                        SpatialGpuParams spDefringe{};
+                        spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                        fillSpatialDefringeParams(params.defringe, spDefringe);
+                        ImageData defringed(static_cast<int>(pw), static_cast<int>(ph));
+                        c.spatialBands(native, defringed, spDefringe, 3u, nullptr);
+                        native = std::move(defringed);
+                        if (params.analog.filmEnabled) {
+                            c.write(analogLinear, native.pixels.data(), pixelCount);
+                        }
+                    }
+                    if (params.analog.filmEnabled) {
+                        Buffer analogDisplay;
+                        c.allocate(analogDisplay, pixelCount, true);
+                        checkProcessingCancellation();
+                        const auto st = runAnalogFilmD3d11(
+                            c.device.Get(), c.context.Get(),
+                            analogLinear.srv.Get(), analogDisplay.uav.Get(),
+                            static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH,
+                            params.analog, /*displayInput=*/false, analogPurpose, /*seed=*/0u);
+                        if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog film emulation failed")) {
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
+                        c.read(analogDisplay, native);
+                        analogDisplay = {};
+                    } else {
+                        analogLinear = {};
+                        ImageData baseOut(static_cast<int>(pw), static_cast<int>(ph));
+                        c.bands(native, pw, ph, p, stageMode, baseOut, 2u);
+                        if (useDcp && c.hasDcpInvalid()) {
+                            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
+                        native = std::move(baseOut);
+                    }
+                }
+                if (dehazeActive) {
+                    const auto dehazeState = buildDehazeAnalysis(native, diagSrcW, diagSrcH, params.processingVersion);
+                    std::vector<float> dehazeData;
+                    SpatialGpuParams spDehaze{};
+                    spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
+                    spDehaze.strength = params.atmosphere.dehaze;
+                    packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                    ImageData dehazed(static_cast<int>(pw), static_cast<int>(ph));
+                    c.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
+                    native = std::move(dehazed);
+                }
+                ImageData toned(static_cast<int>(pw), static_cast<int>(ph));
+                c.bands(native, pw, ph, p, stageMode, toned, 3u);
+                native = std::move(toned);
+            } else if (nativeFilters && defringeActive) {
                 c.bands(input, pw, ph, p, stageMode, native, 1u);
                 SpatialGpuParams spDefringe{};
                 spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);

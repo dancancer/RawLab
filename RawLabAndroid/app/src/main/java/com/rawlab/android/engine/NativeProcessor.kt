@@ -53,20 +53,26 @@ class NativeProcessingException @JvmOverloads constructor(
     message: String,
     val unsupportedReason: Int = UNSUPPORTED_NONE,
 ) : IOException(
-    if (status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU && AppStrings.isInitialized()) {
-        AppStrings.text(R.string.force_gpu_unsupported)
-    } else {
-        message
+    when {
+        status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU && AppStrings.isInitialized() ->
+            AppStrings.text(R.string.force_gpu_unsupported)
+        status == LICENSE_REQUIRED && AppStrings.isInitialized() ->
+            AppStrings.text(R.string.analog_export_license_required)
+        else -> message
     },
 ) {
     val isForceGpuUnsupported: Boolean
         get() = status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU
+
+    val isAnalogLicenseRequired: Boolean
+        get() = status == LICENSE_REQUIRED
 
     companion object {
         const val UNSUPPORTED = 2
         const val IO_ERROR = 3
         const val OUTPUT_IO_ERROR = 6
         const val CANCELLED = 7
+        const val LICENSE_REQUIRED = 9
         const val UNSUPPORTED_NONE = 0
         const val UNSUPPORTED_FORCE_GPU = 1
     }
@@ -130,6 +136,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         nativeSetGpuMode(handle, mode)
     }
 
+    private fun awaitAnalogReadyIfNeeded() {
+        if (AnalogBridge.isAvailable()) AnalogBridge.awaitReady()
+    }
+
     @Synchronized
     internal fun supportsFastFullResGpu(
         input: File,
@@ -141,6 +151,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
     ): Boolean {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         if (settings.isHDREditing || inputKind != PhotoInputKind.RAW) return false
         val effective = settings.effectiveFor(inputKind)
         val json = effective.toSdrSessionStateJson(
@@ -164,6 +175,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L, reusableBitmap: Bitmap? = null): NativeFrame {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, edge)
         configureDisplayLens(effective.lens)
@@ -203,6 +215,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L,
     ): NativeRoiFrame {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 2048)
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 0)
@@ -246,6 +259,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long): ProcessingMigrationOutcome {
         require(settings.processing.version in 1..2 && !settings.isHDREditing && settings.recipeID == null)
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 0)
         configureDisplayLens(effective.lens)
@@ -284,6 +298,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L,
     ): WbProbeSample {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         if (!x.isFinite() || !y.isFinite() || x !in 0f..1f || y !in 0f..1f) {
             return WbProbeSample(WbProbeAvailability.OUTSIDE, 6500f, 0f, 0, 0)
         }
@@ -309,6 +324,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         inputKind: PhotoInputKind, revision: HslTargetRevision, x: Float, y: Float,
         cancellationGeneration: Long = -1L): HslTargetSample {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         if (!x.isFinite() || !y.isFinite()) return HslTargetSample.unavailable(revision, HslTargetAvailability.NONFINITE)
         if (x !in 0f..1f || y !in 0f..1f) return HslTargetSample.unavailable(revision, HslTargetAvailability.OUTSIDE)
         val effective = settings.effectiveFor(inputKind)
@@ -349,6 +365,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         cancellationGeneration: Long = -1L,
         outputSharpening: OutputSharpening = OutputSharpening.OFF): Int {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         require(format != ExportFormat.HDR_JPEG) { "HDR JPEG requires HDR editing" }
         require(input.canonicalPath != output.canonicalPath)
         require(ExportSize.isValid(longEdge)) { "Invalid output long edge" }
@@ -393,6 +410,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     fun autoExposure(input: File, settings: EditSettings,
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW): Float {
         check(handle != 0L) { "Processor is closed" }
+        awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 1280)
         configureDisplayLens(effective.lens)

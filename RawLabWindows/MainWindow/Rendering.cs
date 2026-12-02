@@ -36,6 +36,7 @@ public partial class MainWindow
             ResetAITask();CancelProcessingMigration();CancelCanvasProbeInputs();RestoreEdits(path); hdrSource = openedHDR;
             CancelViewingInput();view.SourceChanged();neutralResult=null;
             inspection.ResetForNewSource();sourceNativeSize=null;inspectionOverlayCache.Clear();
+            AnalogBridge.TrimMemory();
             lastExportedPath=null;ExportRevealButton.Visibility=Visibility.Collapsed;
             previewResize.Stop();previewLongEdge=requestedPreviewLongEdge=2000;previewDeferred=false;
             file=path;sourceChanged=true;openingPreview=placeholder;renderFailed=false;interacting=false;exactReady=false;result=null;photoInfo=null;++photoInfoRevision;syncing=true;

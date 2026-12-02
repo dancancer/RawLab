@@ -342,5 +342,52 @@ internal static class CanonicalEditRecipeChecks
         try { _ = Adjustments.FromSnapshot(badSnapshot); }
         catch (System.IO.InvalidDataException) { rejectedBadAnalog = true; }
         Check(rejectedBadAnalog, "Adjustments.FromSnapshot eagerly rejects non-object Analog JSON");
+
+        // Typed AnalogSettings round-trip: preserves all 9 valid v21 formats, iso=0.0, and unknown keys.
+        using var extFilmDoc = System.Text.Json.JsonDocument.Parse("""
+            {"enabled":true,"stock":"500T","format":"6x7","strength":0.8,"grain":{"enabled":true,"iso":0.0},"future_field":"keep"}
+            """);
+        var parsedFilm = FilmEmulsionSettings.FromJson(extFilmDoc.RootElement);
+        Check(parsedFilm.Format == "6x7" && parsedFilm.EffectiveGrain.Iso == 0.0,
+            "FilmEmulsionSettings accepts extended v21 format 6x7 and iso=0.0");
+        var roundTrippedFilm = parsedFilm.ToJsonElement(extFilmDoc.RootElement);
+        Check(roundTrippedFilm.GetProperty("format").GetString() == "6x7" &&
+              roundTrippedFilm.GetProperty("future_field").GetString() == "keep",
+            "FilmEmulsionSettings.ToJsonElement preserves unknown fields and extended formats");
+
+        // EditorAdjustmentRules Looks group modification + reset symmetry with Analog.
+        var editId = new OriginalIdentity("sample.ARW", 1234, 5678, 5678);
+        var analogEdit = new SavedEdit(editId, analogSnapshot, null);
+        var looksScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
+        Check(EditorAdjustmentRules.IsModified(looksScope, analogEdit),
+            "Looks group reports modified when OpticalDiffusion/FilmEmulsion are active");
+        var resetCand = EditorAdjustmentRules.PrepareReset(looksScope, analogEdit);
+        Check(resetCand.Status == EditorResetStatus.Ready &&
+              resetCand.Candidate != null &&
+              resetCand.Candidate.Settings.OpticalDiffusion == null &&
+              resetCand.Candidate.Settings.FilmEmulsion == null &&
+              !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate),
+            "Resetting Looks group clears OpticalDiffusion and FilmEmulsion cleanly");
+
+        // Toggling default Analog settings on then off normalizes back to null while preserving unknown keys.
+        var enabledDiffEl = (OpticalDiffusionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
+        Check(enabledDiffEl.HasValue, "Enabled OpticalDiffusion serializes to non-null JSON");
+        var toggledOffDiff = OpticalDiffusionSettings.FromJson(enabledDiffEl) with { Enabled = false };
+        Check(toggledOffDiff.IsDefault(enabledDiffEl) && toggledOffDiff.ToNormalizedJsonElement(enabledDiffEl) == null,
+            "Toggling default OpticalDiffusion off normalizes back to null");
+
+        var enabledFilmEl = (FilmEmulsionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
+        Check(enabledFilmEl.HasValue, "Enabled FilmEmulsion serializes to non-null JSON");
+        var toggledOffFilm = FilmEmulsionSettings.FromJson(enabledFilmEl) with { Enabled = false };
+        Check(toggledOffFilm.IsDefault(enabledFilmEl) && toggledOffFilm.ToNormalizedJsonElement(enabledFilmEl) == null,
+            "Toggling default FilmEmulsion off normalizes back to null");
+
+        using var futureFilmDoc = System.Text.Json.JsonDocument.Parse("""{"enabled":false,"grain":{"enabled":false,"future_grain":42}}""");
+        var futureFilm = FilmEmulsionSettings.FromJson(futureFilmDoc.RootElement);
+        var preservedFutureFilm = futureFilm.ToNormalizedJsonElement(futureFilmDoc.RootElement);
+        Check(!futureFilm.IsDefault(futureFilmDoc.RootElement) &&
+              preservedFutureFilm.HasValue &&
+              preservedFutureFilm.Value.GetProperty("grain").GetProperty("future_grain").GetInt32() == 42,
+            "Disabled FilmEmulsion with unknown future keys is preserved instead of collapsed to null");
     }
 }

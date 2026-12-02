@@ -149,7 +149,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onSystemPhotoReady: (SystemPhotoOpenRequest, (Boolean) -> Unit) -> Unit = { _, finish -> finish(false) },
     sharpenMaskOverlay: android.graphics.Bitmap? = null,
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
-    onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> }) {
+    onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    onOpenAnalogLicenseDialog: () -> Unit = {},
+    onDismissAnalogLicenseDialog: () -> Unit = {},
+    onAnalogLicenseChanged: () -> Unit = {}) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
         listOf(it.comparisonEnabled, it.preferredMode.ordinal, it.margins, it.infoMode, it.purePreview)
     }, restore = { PhotoViewOptions(it[0] as Boolean, ComparisonMode.entries[it[1] as Int], it[2] as Boolean, it[3] as Int, it[4] as Boolean) })) { mutableStateOf(PhotoViewOptions()) }
@@ -325,6 +328,13 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             }
         },
     )
+    if (state.showAnalogLicenseDialog && com.rawlab.android.engine.AnalogBridge.isAvailable()) {
+        com.rawlab.android.editor.panels.AnalogLicenseDialog(
+            licenseVersion = state.analogLicenseVersion,
+            onDismiss = onDismissAnalogLicenseDialog,
+            onLicenseChanged = onAnalogLicenseChanged,
+        )
+    }
     preparedReset?.let { prepared ->
         EditorResetConfirmation(prepared, onDismiss = { preparedReset = null; finishAll() }) {
             preparedReset = null
@@ -546,7 +556,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             },
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
-            onSharpenMaskSettingsChange = onSharpenMaskSettingsChange)
+            onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
+            onOpenAnalogLicenseDialog = onOpenAnalogLicenseDialog)
     })
     val resetPresentation = if (state.photo != null && !view.purePreview) EditorWorkspaceResetPresentation.make(
         state = state, toolOpen = toolOpen, quickPresetsVisible = quickPresetsVisible,
