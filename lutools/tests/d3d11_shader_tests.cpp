@@ -1,9 +1,15 @@
 #include "gpu/d3d11_photo_shader.h"
+#include "gpu/d3d11_photo.h"
+#include "gpu/compute_denoise.h"
+#include "gpu/compute_denoise_shader.h"
+#include "gpu/photo_film_optics_shader.h"
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
 #include <wrl/client.h>
 #include <cstring>
 #include <iostream>
+#include <string>
+#include <utility>
 
 int main() {
     using Microsoft::WRL::ComPtr;
@@ -70,7 +76,28 @@ int main() {
     D3D11_SHADER_BUFFER_DESC spatialDesc{};
     if (FAILED(spatialBuffer->GetDesc(&spatialDesc)) || spatialDesc.Size != sizeof(sony2fuji::SpatialGpuParams)) return 1;
 
-    std::cout << "PASS: cs_5_0 color & spatial shaders compile; reflected constants match the 4624-byte and 224-byte host layouts\n";
+    const std::string filterTail = std::string(sony2fuji::kFilmOpticsSharedShaderBody) + filterShaderBody() +
+        "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
+    for (const auto& entry : {
+             std::pair<const char*, std::string>{"RawLab photo rgb filters", std::string(sony2fuji::d3d11FilterRgbShaderPrefix()) + filterTail},
+             std::pair<const char*, std::string>{"RawLab photo proxy filters", std::string(sony2fuji::d3d11FilterProxyShaderPrefix()) + filterTail}}) {
+        ComPtr<ID3DBlob> filterCode, filterErrors;
+        const auto filterStatus = D3DCompile(entry.second.data(), entry.second.size(),
+            entry.first, nullptr, nullptr, "main", "cs_5_0",
+            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &filterCode, &filterErrors);
+        if (FAILED(filterStatus)) {
+            if (filterErrors) std::cerr << entry.first << ": " << static_cast<const char*>(filterErrors->GetBufferPointer());
+            return 1;
+        }
+        ComPtr<ID3D11ShaderReflection> filterReflection;
+        if (FAILED(D3DReflect(filterCode->GetBufferPointer(), filterCode->GetBufferSize(), IID_PPV_ARGS(&filterReflection)))) return 1;
+        auto* filterBuffer = filterReflection->GetConstantBufferByName("Parameters");
+        D3D11_SHADER_BUFFER_DESC filterDesc{};
+        if (FAILED(filterBuffer->GetDesc(&filterDesc)) || filterDesc.Size != sizeof(sony2fuji::FilterParams)) return 1;
+    }
+
+    std::cout << "PASS: cs_5_0 color, spatial & resident filter shaders compile; reflected constants match host layouts ("
+              << description.Size << "B, " << spatialDesc.Size << "B, " << sizeof(sony2fuji::FilterParams) << "B)\n";
     std::cout << "Shader compilation/reflection does not establish hardware GPU execution\n";
     return 0;
 }

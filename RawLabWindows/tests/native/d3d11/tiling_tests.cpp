@@ -1,10 +1,18 @@
 #include "gpu/d3d11_photo.h"
+#include "core/photo_atmosphere.h"
+#include "core/photo_film_optics.h"
 #include "core/photo_rendering.h"
+#include "sony2fuji/dcp_look.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <vector>
 
 using namespace sony2fuji;
 namespace {
@@ -79,8 +87,15 @@ void nativeFilters(bool resize) {
     D3D11PhotoRenderer renderer;
     ImageData output;
     const int width = resize ? 33 : 65, height = resize ? 25 : 49;
-    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 0, output),
+    const int filterInitsBefore = d3d11_test::filterInitializations;
+    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output),
         "C6: source-resolution shared filter chain failed");
+    require(renderer.lastRenderResident(),
+        "T1-B: native filter chain within budget must execute GPU-resident");
+    require(d3d11_test::filterInitializations == filterInitsBefore,
+        "T1-B: resident native filter chain must not create a secondary FilterDevice");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 1,
+        "T1-B: resident native filter chain must perform 1 upload and 1 final readback");
     float maximum = 0;
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
         const auto a = output.at(x, y), b = sample(expected, x, y, width, height, false, true);
@@ -89,6 +104,184 @@ void nativeFilters(bool resize) {
     }
     std::cout << "native shared filters maxDiff=" << maximum << '\n';
     require(maximum <= 2e-4f, "C6: shared noise/sharpen/effects chain differs from CPU");
+    // Second slider render with same revision must reuse cached source (0 extra uploads, +1 readback).
+    ImageData output2;
+    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output2),
+        "T1-B: second resident native filter render failed");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 2,
+        "T1-B: repeated native filter render with same revision must reuse cached source");
+    renderer.releaseSourceCache();
+    ImageData output3;
+    require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output3),
+        "T1-B: render after releaseSourceCache failed");
+    require(renderer.sourceUploadCount() == 2,
+        "T1-B: releaseSourceCache must invalidate cached source buffer");
+}
+void residentFilmOpticsAndAtmosphere() {
+    ImageData input(96, 64), expected(96, 64);
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 96; ++x) {
+            float r = 0.04f + 0.55f * float(x) / 95.0f;
+            float g = 0.05f + 0.45f * float(y) / 63.0f;
+            float b = 0.08f + 0.35f * float((x + y) % 29) / 28.0f;
+            if (x >= 18 && x < 30 && y >= 14 && y < 26) { r = 1.8f; g = 1.5f; b = 1.2f; }
+            input.at(x, y) = {r, g, b};
+            expected.at(x, y) = tone(input.at(x, y));
+        }
+    }
+    RenderParams params{};
+    params.intent = RenderIntent::Preview;
+    params.processingVersion = ProcessingVersion::BasicV3;
+    params.atmosphere.dehaze = 0.35f;
+    params.atmosphere.clarity = 0.40f;
+    params.filmOptics.halationAmount = 55.0f;
+    params.filmOptics.halationThreshold = 60.0f;
+    params.filmOptics.halationRadius = 38.0f;
+    params.filmOptics.halationHue = -15.0f;
+    params.filmOptics.bloomAmount = 45.0f;
+    params.filmOptics.bloomThreshold = 58.0f;
+    params.filmOptics.bloomRadius = 42.0f;
+
+    DehazeAnalysis dehazeCache;
+    params.dehazeCache = &dehazeCache;
+
+    // CPU reference: neutral -> dehaze -> clarity -> filmOptics (halation + bloom).
+    applyDehaze(expected, params.atmosphere.dehaze, nullptr, 96, 64, params.processingVersion);
+    applyClarity(expected, params.atmosphere.clarity, 96, 64, params.processingVersion);
+    applyFilmOptics(expected, params.filmOptics);
+
+    D3D11PhotoRenderer renderer;
+    ImageData output;
+    const int filterInitsBefore = d3d11_test::filterInitializations;
+    require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output),
+        "T1-B: resident FilmOptics (halation+bloom) + Dehaze + Clarity failed");
+    require(renderer.lastRenderResident(),
+        "T1-B: FilmOptics + Atmosphere chain must execute GPU-resident");
+    require(d3d11_test::filterInitializations == filterInitsBefore,
+        "T1-B: resident FilmOptics must not spin up secondary FilterDevice");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 1,
+        "T1-B: resident FilmOptics + Atmosphere must do 1 source upload and 1 final readback");
+    require(dehazeCache.builds == 1,
+        "T1-B: resident Dehaze must populate Pipeline dehazeCache via withMappedRead");
+
+    float maximum = 0.0f;
+    for (size_t i = 0; i < expected.pixels.size(); ++i) {
+        const auto& a = output.pixels[i];
+        const auto& b = expected.pixels[i];
+        require(std::isfinite(a.r) && std::isfinite(a.g) && std::isfinite(a.b), "nonfinite film optics pixel");
+        maximum = std::max({maximum, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+    }
+    std::cout << "resident FilmOptics(hal+bloom)+Dehaze+Clarity maxDiff=" << maximum << '\n';
+    require(maximum <= 2e-3f, "T1-B: resident FilmOptics + Atmosphere differs from CPU");
+
+    // Second render tweaking dehaze only must reuse source cache AND dehazeCache.
+    params.atmosphere.dehaze = 0.55f;
+    ImageData output2;
+    require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output2),
+        "T1-B: second resident FilmOptics + Atmosphere render failed");
+    require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 2 && dehazeCache.builds == 1,
+        "T1-B: repeated FilmOptics + Atmosphere render must reuse cached source and dehaze analysis");
+
+    // Releasing workspace + source cache must cleanly allow fresh re-allocation on next render.
+    renderer.releaseWorkspace();
+    renderer.releaseSourceCache();
+    ImageData output3;
+    require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output3),
+        "T1-B: render after releaseWorkspace + releaseSourceCache failed");
+    require(renderer.sourceUploadCount() == 2,
+        "T1-B: render after cache release must re-upload source cleanly");
+}
+void dcpAfterWorkspaceRelease() {
+    // Build a minimal valid RLOOKDCP v2 look (identity matrices, non-zero tone curve) so
+    // an unbound/zeroed dcpData SRV after releaseWorkspace() immediately collapses output to black.
+    std::vector<unsigned char> blob;
+    blob.reserve(56 + 19 * 8 + 4097 * 8);
+    const char magic[8] = {'R','L','O','O','K','D','C','P'};
+    blob.insert(blob.end(), magic, magic + 8);
+    auto appendU32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) blob.push_back(static_cast<unsigned char>((v >> (i * 8)) & 0xFFu));
+    };
+    auto appendF64 = [&](double v) {
+        uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        for (int i = 0; i < 8; ++i) blob.push_back(static_cast<unsigned char>((bits >> (i * 8)) & 0xFFu));
+    };
+    appendU32(2u);    // version = 2
+    appendU32(0u);    // flags = 0
+    for (int i = 0; i < 4; ++i) appendU32(0u); // optional look table (empty)
+    appendU32(4097u); // toneCount
+    appendU32(0u);    // metadataSize
+    for (int i = 0; i < 4; ++i) appendU32(0u); // optional calibration table (empty)
+    const double identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    for (double v : identity) appendF64(v); // input matrix
+    for (double v : identity) appendF64(v); // output matrix
+    appendF64(1.0);                         // exposure
+    for (int i = 0; i < 4097; ++i) {
+        appendF64(std::pow(static_cast<double>(i) / 4096.0, 0.75));
+    }
+
+    const auto tmpPath = std::filesystem::temp_directory_path() / "rawlab_d3d11_release_ws_test.rlook";
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove(p, ec); }
+    } cleanup{tmpPath};
+    {
+        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+        require(out.good(), "B2-followup: failed to create temporary .rlook fixture");
+        out.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
+        require(out.good(), "B2-followup: failed to write temporary .rlook fixture");
+    }
+
+    const auto dcp = DcpLook::loadCached(tmpPath.u8string());
+    require(dcp != nullptr, "B2-followup: DcpLook::loadCached failed on synthetic v2 .rlook");
+
+    ImageData input(64, 48);
+    for (int y = 0; y < 48; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            input.at(x, y) = {
+                0.08f + 0.50f * float(x) / 63.0f,
+                0.10f + 0.45f * float(y) / 47.0f,
+                0.12f + 0.35f * float((x + y) % 31) / 30.0f
+            };
+        }
+    }
+
+    RenderParams params{};
+    params.intent = RenderIntent::Preview;
+    params.dcp = dcp;
+    params.lutStrength = 1.0f;
+
+    D3D11PhotoRenderer renderer;
+    ImageData firstOut, secondOut;
+    require(renderer.render(input, ColorSpace::sRGB, params, 64, 48, 91, firstOut),
+        "B2-followup: initial DCP render failed");
+    float cpuDiff = 0.0f;
+    float maxLuma = 0.0f;
+    for (size_t i = 0; i < input.pixels.size(); ++i) {
+        const RGB exp = dcp->apply(input.pixels[i]);
+        const RGB& act = firstOut.pixels[i];
+        maxLuma = std::max(maxLuma, act.g);
+        cpuDiff = std::max({cpuDiff, std::abs(act.r - exp.r), std::abs(act.g - exp.g), std::abs(act.b - exp.b)});
+    }
+    require(maxLuma > 0.3f && cpuDiff <= 2e-3f,
+        "B2-followup: initial DCP render differs from CPU DcpLook::apply");
+
+    // Simulate post-export / input-switch workspace release, then re-render with the SAME DcpLook instance.
+    renderer.releaseWorkspace();
+    require(renderer.render(input, ColorSpace::sRGB, params, 64, 48, 91, secondOut),
+        "B2-followup: DCP render after releaseWorkspace failed");
+
+    float postReleaseDiff = 0.0f;
+    for (size_t i = 0; i < firstOut.pixels.size(); ++i) {
+        const RGB& a = firstOut.pixels[i];
+        const RGB& b = secondOut.pixels[i];
+        require(std::isfinite(b.r) && std::isfinite(b.g) && std::isfinite(b.b),
+            "B2-followup: non-finite DCP pixel after releaseWorkspace");
+        postReleaseDiff = std::max({postReleaseDiff, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+    }
+    std::cout << "dcp after releaseWorkspace cpuDiff=" << cpuDiff << " postReleaseDiff=" << postReleaseDiff << '\n';
+    require(postReleaseDiff <= 1e-4f,
+        "B2-followup: cachedDcp stayed stale after releaseWorkspace (unbound dcpData SRV)");
 }
 void cacheTransitions() {
     ImageData input(65, 49), output;
@@ -135,6 +328,8 @@ int main() {
         check(input, 113, 1, true);
         nativeFilters(false);
         nativeFilters(true);
+        residentFilmOpticsAndAtmosphere();
+        dcpAfterWorkspaceRelease();
         cacheTransitions();
         std::cout << "PASS: D3D11 bounded tiling (WARP software adapter)\n";
         return 0;

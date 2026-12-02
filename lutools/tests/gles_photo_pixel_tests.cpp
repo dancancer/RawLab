@@ -1346,6 +1346,118 @@ void testCombinedV014AllFeaturesGlesParity() {
               "GLES SPIR-V VM combined all-v0.14.0 features parity maxDiff=" + std::to_string(diff));
 }
 
+void testT1bGlesUnifiedContextAndResidency() {
+    rawlabtest::glesVmStats().resetCounters();
+    rawlabtest::glesVmConfig() = {};
+    sony2fuji::GlesPhotoRenderer renderer;
+    const int w = 24, h = 18;
+    const auto input = makeColorfulTestImage(w, h);
+
+    sony2fuji::RenderParams params{};
+    params.intent = sony2fuji::RenderIntent::Preview;
+    params.inputType = sony2fuji::RenderInputType::Buffer;
+    params.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+    params.brightness = 1.0f;
+    params.contrast = 1.1f;
+    params.saturation = 1.08f;
+    params.exposureEV = 0.25f;
+    params.atmosphere.texture = 0.30f;
+    params.filmOptics.halationAmount = 40.0f;
+    params.filmOptics.halationThreshold = 60.0f;
+    params.filmOptics.halationRadius = 35.0f;
+    params.filmOptics.bloomAmount = 30.0f;
+    params.filmOptics.bloomThreshold = 60.0f;
+    params.filmOptics.bloomRadius = 35.0f;
+    params.sharpening = 0.50f;
+    params.sharpenV2.luminanceV2 = true;
+    params.sharpenV2.radius = 1.1f;
+    params.sharpenV2.masking = 35.0f;
+    params.effects.vignetteAmount = -25.0f;
+    params.effects.grainAmount = 20.0f;
+
+    auto cpuReference = [&](const sony2fuji::RenderParams& p) {
+        sony2fuji::ImageData ref = input;
+        const float expScale = std::exp2(p.exposureEV) * p.brightness;
+        for (auto& px : ref.pixels) {
+            px = {
+                sony2fuji::neutralDisplay(px.r * expScale),
+                sony2fuji::neutralDisplay(px.g * expScale),
+                sony2fuji::neutralDisplay(px.b * expScale)};
+        }
+        if (p.atmosphere.dehaze != 0.0f) sony2fuji::applyDehaze(ref, p.atmosphere.dehaze);
+        for (auto& px : ref.pixels) {
+            px = {(px.r - 0.5f) * p.contrast + 0.5f, (px.g - 0.5f) * p.contrast + 0.5f, (px.b - 0.5f) * p.contrast + 0.5f};
+            const float lum = px.r * 0.2126f + px.g * 0.7152f + px.b * 0.0722f;
+            px = {lum + (px.r - lum) * p.saturation, lum + (px.g - lum) * p.saturation, lum + (px.b - lum) * p.saturation};
+        }
+        if (p.atmosphere.clarity != 0.0f) sony2fuji::applyClarity(ref, p.atmosphere.clarity);
+        if (p.atmosphere.texture != 0.0f) sony2fuji::applyTexture(ref, p.atmosphere.texture);
+        if (p.filmOptics.active()) sony2fuji::applyFilmOptics(ref, p.filmOptics);
+        if (p.sharpening > 0.0f && p.sharpenV2.luminanceV2) sony2fuji::applySharpenV2(ref, p.sharpening, p.sharpenV2);
+        if (p.effects.active()) sony2fuji::applyPhotoEffects(ref, p.effects);
+        return ref;
+    };
+
+    sony2fuji::ImageData out1;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 101, out1),
+              "T1-B GLES resident full-stack first render succeeds");
+    checkPass(renderer.lastRenderResident(),
+              "T1-B GLES full-stack executes on GPU-resident path");
+    checkPass(rawlabtest::glesVmStats().createContextCalls == 1,
+              "T1-B GLES full-stack uses single unified EGLContext without secondary FilterDevice (contexts=" +
+              std::to_string(rawlabtest::glesVmStats().createContextCalls) + ")");
+    checkPass(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 1,
+              "T1-B GLES first full-stack render does 1 source upload and 1 final readback (uploads=" +
+              std::to_string(renderer.sourceUploadCount()) + ", readbacks=" +
+              std::to_string(renderer.readbackCount()) + ")");
+    const float diff1 = maxPixelDiff(out1, cpuReference(params));
+    checkPass(diff1 <= (2.0f / 255.0f),
+              "T1-B GLES resident full-stack first render matches CPU reference (maxDiff=" + std::to_string(diff1) + ")");
+
+    // Slider drag with same revision: 0 extra source uploads, +1 final readback, still 1 EGLContext.
+    params.exposureEV = 0.65f;
+    params.filmOptics.halationAmount = 60.0f;
+    params.effects.vignetteAmount = -40.0f;
+    sony2fuji::ImageData out2;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 101, out2),
+              "T1-B GLES resident slider drag succeeds");
+    checkPass(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 2 &&
+              rawlabtest::glesVmStats().createContextCalls == 1,
+              "T1-B GLES slider drag reuses cached source with 0 extra uploads, +1 readback, 1 EGLContext");
+    const float diff2 = maxPixelDiff(out2, cpuReference(params));
+    checkPass(diff2 <= (2.0f / 255.0f),
+              "T1-B GLES resident slider drag matches CPU reference (maxDiff=" + std::to_string(diff2) + ")");
+
+    // Dehaze + Clarity with DehazeAnalysis cache reuse.
+    sony2fuji::DehazeAnalysis dehazeCache{};
+    params.dehazeCache = &dehazeCache;
+    params.atmosphere.dehaze = 0.35f;
+    params.atmosphere.clarity = 0.30f;
+    sony2fuji::ImageData out3;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 101, out3),
+              "T1-B GLES resident Dehaze+Clarity succeeds");
+    checkPass(dehazeCache.builds == 1 && renderer.sourceUploadCount() == 1,
+              "T1-B GLES Dehaze builds 1 cached analysis and keeps 0 extra source uploads");
+    const float diff3 = maxPixelDiff(out3, cpuReference(params));
+    checkPass(diff3 <= (2.0f / 255.0f),
+              "T1-B GLES resident Dehaze+Clarity matches CPU reference (maxDiff=" + std::to_string(diff3) + ")");
+
+    params.atmosphere.dehaze = 0.65f;
+    sony2fuji::ImageData out4;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 101, out4),
+              "T1-B GLES Dehaze slider tweak succeeds");
+    checkPass(dehazeCache.builds == 1 && renderer.sourceUploadCount() == 1,
+              "T1-B GLES Dehaze slider tweak reuses DehazeAnalysis cache");
+
+    // releaseSourceCache() cleanly invalidates cached source SSBO so next render re-uploads.
+    renderer.releaseSourceCache();
+    sony2fuji::ImageData out5;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 101, out5),
+              "T1-B GLES render after releaseSourceCache succeeds");
+    checkPass(renderer.sourceUploadCount() == 2 && maxPixelDiff(out5, out4) <= 1e-5f,
+              "T1-B GLES releaseSourceCache forces clean re-upload with identical pixels");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1364,6 +1476,7 @@ int main(int argc, char** argv) {
     testChromaDenoiseUsesWorkingBands();
     testFilmOpticsAndNegativeGrainParity();
     testCombinedV014AllFeaturesGlesParity();
+    testT1bGlesUnifiedContextAndResidency();
     testBasicV3AndToneFieldParity();
     testColorScienceGlesParity();
     testSpatialAndDcpLookParity();

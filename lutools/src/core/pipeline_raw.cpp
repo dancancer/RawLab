@@ -128,6 +128,8 @@ RenderStatus Pipeline::loadRawImage(
     if (rawKey_ != key || rawCache_.pixels.empty()) {
         // 失效的整图缓存必须在下一次解码之前释放，WB/照片切换不能叠加两张 RAW。
         rawCache_ = {};
+        clearViewportRawCache();
+        if (runtime_) runtime_->releaseGpuSourceCaches();
         rawKey_.clear();
         rawCacheWbBaseKey_.clear();
         rawCacheWbValid_ = false;
@@ -239,9 +241,7 @@ RenderStatus Pipeline::loadRawImage(
         ++rawDecodeCount_;
         rawDisplayReferred_ = processor.isDisplayReferred();
         rawLensReport_ = processor.getLensCorrectionReport();
-#if defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
-        if (runtime_) ++runtime_->rawRevision;
-#endif
+        if (runtime_) runtime_->rawRevision = ++runtime_->gpuRevision;
         rawKey_ = key;
         rawNoiseReductionSupported_ = processor.supportsNoiseReduction();
         baselineEv_ = anchoredPreview ? previewCameraEv_ : processor.getBaselineExposureEV();
