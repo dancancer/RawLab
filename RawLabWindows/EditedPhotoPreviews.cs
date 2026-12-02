@@ -94,10 +94,13 @@ internal sealed class EditedPhotoPreviews : IAsyncDisposable
         Store = store;
         resolvedPaths = appPaths ?? AppPaths.Default;
         cache = new(cacheDirectory ?? resolvedPaths.EditedPhotoPreviewCacheDirectory);
-        this.engineFactory = engineFactory ?? static (aiBackend, aiDevice, aiModelDirectory, paths) =>
-            new RenderEnginePreviewSession(aiBackend, aiDevice, aiModelDirectory, paths);
+        this.engineFactory = engineFactory ?? CreateDefaultEngine;
         this.isUnderMemoryPressure = isUnderMemoryPressure ?? IsSystemMemoryUnderPressure;
     }
+
+    private static IPreviewRenderSession CreateDefaultEngine(
+        int aiBackend, string aiDevice, string? aiModelDirectory, AppPaths paths) =>
+        new RenderEnginePreviewSession(aiBackend, aiDevice, aiModelDirectory, paths);
 
     internal event Action<string>? Ready;
     internal event Action<bool>? AIPreparationChanged;
