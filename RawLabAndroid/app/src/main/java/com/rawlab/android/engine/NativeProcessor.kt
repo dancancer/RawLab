@@ -53,20 +53,26 @@ class NativeProcessingException @JvmOverloads constructor(
     message: String,
     val unsupportedReason: Int = UNSUPPORTED_NONE,
 ) : IOException(
-    if (status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU && AppStrings.isInitialized()) {
-        AppStrings.text(R.string.force_gpu_unsupported)
-    } else {
-        message
+    when {
+        status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU && AppStrings.isInitialized() ->
+            AppStrings.text(R.string.force_gpu_unsupported)
+        status == LICENSE_REQUIRED && AppStrings.isInitialized() ->
+            AppStrings.text(R.string.analog_export_license_required)
+        else -> message
     },
 ) {
     val isForceGpuUnsupported: Boolean
         get() = status == UNSUPPORTED && unsupportedReason == UNSUPPORTED_FORCE_GPU
+
+    val isAnalogLicenseRequired: Boolean
+        get() = status == LICENSE_REQUIRED
 
     companion object {
         const val UNSUPPORTED = 2
         const val IO_ERROR = 3
         const val OUTPUT_IO_ERROR = 6
         const val CANCELLED = 7
+        const val LICENSE_REQUIRED = 9
         const val UNSUPPORTED_NONE = 0
         const val UNSUPPORTED_FORCE_GPU = 1
     }

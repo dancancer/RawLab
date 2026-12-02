@@ -342,5 +342,31 @@ internal static class CanonicalEditRecipeChecks
         try { _ = Adjustments.FromSnapshot(badSnapshot); }
         catch (System.IO.InvalidDataException) { rejectedBadAnalog = true; }
         Check(rejectedBadAnalog, "Adjustments.FromSnapshot eagerly rejects non-object Analog JSON");
+
+        // Typed AnalogSettings round-trip: preserves all 9 valid v21 formats, iso=0.0, and unknown keys.
+        using var extFilmDoc = System.Text.Json.JsonDocument.Parse("""
+            {"enabled":true,"stock":"500T","format":"6x7","strength":0.8,"grain":{"enabled":true,"iso":0.0},"future_field":"keep"}
+            """);
+        var parsedFilm = FilmEmulsionSettings.FromJson(extFilmDoc.RootElement);
+        Check(parsedFilm.Format == "6x7" && parsedFilm.EffectiveGrain.Iso == 0.0,
+            "FilmEmulsionSettings accepts extended v21 format 6x7 and iso=0.0");
+        var roundTrippedFilm = parsedFilm.ToJsonElement(extFilmDoc.RootElement);
+        Check(roundTrippedFilm.GetProperty("format").GetString() == "6x7" &&
+              roundTrippedFilm.GetProperty("future_field").GetString() == "keep",
+            "FilmEmulsionSettings.ToJsonElement preserves unknown fields and extended formats");
+
+        // EditorAdjustmentRules Looks group modification + reset symmetry with Analog.
+        var editId = new OriginalIdentity("sample.ARW", 1234, 5678, 5678);
+        var analogEdit = new SavedEdit(editId, analogSnapshot, null);
+        var looksScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
+        Check(EditorAdjustmentRules.IsModified(looksScope, analogEdit),
+            "Looks group reports modified when OpticalDiffusion/FilmEmulsion are active");
+        var resetCand = EditorAdjustmentRules.PrepareReset(looksScope, analogEdit);
+        Check(resetCand.Status == EditorResetStatus.Ready &&
+              resetCand.Candidate != null &&
+              resetCand.Candidate.Settings.OpticalDiffusion == null &&
+              resetCand.Candidate.Settings.FilmEmulsion == null &&
+              !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate),
+            "Resetting Looks group clears OpticalDiffusion and FilmEmulsion cleanly");
     }
 }

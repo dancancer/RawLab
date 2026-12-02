@@ -184,6 +184,7 @@ internal class EditorDocumentSession(
     fun incrementSourceRevision(): Long {
         val next = sourceRevision + 1L
         sourceRevision = next
+        com.rawlab.android.engine.AnalogBridge.trimMemory()
         onSourceRevisionSynced(next)
         actions.onSourceRevisionChanged()
         emit(EditorSessionEvent.SourceChanged(next))
@@ -215,6 +216,12 @@ internal class EditorDocumentSession(
             error is OutOfMemoryError -> strings.text(R.string.memory_error)
             error is com.rawlab.android.engine.NativeProcessingException && error.isForceGpuUnsupported ->
                 strings.text(R.string.force_gpu_unsupported)
+            error is com.rawlab.android.engine.NativeProcessingException && error.isAnalogLicenseRequired -> {
+                if (com.rawlab.android.engine.AnalogBridge.isAvailable()) {
+                    mutable.value = mutable.value.copy(showAnalogLicenseDialog = true)
+                }
+                strings.text(R.string.analog_export_license_required)
+            }
             else -> strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName)
         }
     }

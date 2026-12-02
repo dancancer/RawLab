@@ -158,6 +158,9 @@ public static class EditorAdjustmentRules
                 detached = true;
             }
             if (detached || scope.Kind != EditorResetKind.Tool) candidate.Values[(int)Parameter.Strength] = 1;
+            if (scope.Kind != EditorResetKind.Tool) {
+                candidate = candidate with { OpticalDiffusion = null, FilmEmulsion = null };
+            }
             look = null;
         }
         else candidate = ResetGroup(scope.Group, candidate, defaults.Settings);
@@ -306,7 +309,7 @@ public static class EditorAdjustmentRules
             if (scope.Tool == EditorAdjustmentTool.MasterRecipe) return value.Settings.MasterRecipeID == null;
             return value.Settings.SameAs(ResetTool(scope.Tool, value.Settings.Copy(), defaults.Settings));
         }
-        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1;
+        if (scope.Group == EditorAdjustmentGroup.Looks) return value.Look == null && value.Settings.MasterRecipeID == null && value.Settings.Values[0] == 1 && value.Settings.OpticalDiffusion == null && value.Settings.FilmEmulsion == null;
         // 配方 tint 是相对偏移，默认 0；不能与相机绝对 tint 比较。
         var groupDefaults = defaults.Settings.Copy();
         if (scope.Group == EditorAdjustmentGroup.Color && value.Settings.MasterRecipeID != null) groupDefaults.Values[(int)Parameter.Tint] = 0;

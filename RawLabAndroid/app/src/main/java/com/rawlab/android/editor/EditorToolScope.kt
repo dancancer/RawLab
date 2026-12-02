@@ -85,7 +85,9 @@ private fun projectLook(value: EditSettings, original: EditSettings, current: Ed
         clarity = changed(original.clarity, value.clarity, current.clarity),
         dehaze = changed(original.dehaze, value.dehaze, current.dehaze),
         colorGrading = changed(original.colorGrading, value.colorGrading, current.colorGrading),
-        curve = changed(original.curve, value.curve, current.curve))
+        curve = changed(original.curve, value.curve, current.curve),
+        opticalDiffusionJson = changed(original.opticalDiffusionJson, value.opticalDiffusionJson, current.opticalDiffusionJson),
+        filmEmulsionJson = changed(original.filmEmulsionJson, value.filmEmulsionJson, current.filmEmulsionJson))
     if (current.isHDREditing && value.isHDREditing && original.isHDREditing && value.hdr != original.hdr) {
         val before = original.hdr!!; val after = value.hdr!!; val committed = current.hdr!!
         result = result.copy(hdr = committed.withLook(after.lookSettings)

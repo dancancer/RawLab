@@ -94,7 +94,11 @@ typedef struct rawlab_analog_metal_view_v1 {
     int32_t reserved;
 } rawlab_analog_metal_view_v1;
 
-// Native GLES / D3D11 opaque view descriptors reserved for Wave 2.
+// Native GLES 3.1 / Direct3D 11 opaque view descriptors.
+// GLES 3.1: linear_in_tex and output_tex are GL_TEXTURE_2D textures allocated
+// with GL_RGBA32F immutable storage (width x height) in the host's currently
+// bound EGL/GLES 3.1 context. run_diffusion_gles updates linear_in_tex in-place;
+// run_film_gles reads linear_in_tex and writes display-referred sRGB to output_tex.
 typedef struct rawlab_analog_gles_view_v1 {
     uint32_t struct_size;
     uint32_t linear_in_tex;
@@ -106,6 +110,13 @@ typedef struct rawlab_analog_gles_view_v1 {
     int32_t reserved;
 } rawlab_analog_gles_view_v1;
 
+// Direct3D 11: d3d_device (ID3D11Device*) and d3d_context (ID3D11DeviceContext*)
+// are unowned. linear_in_srv (ID3D11ShaderResourceView*), linear_in_uav
+// (ID3D11UnorderedAccessView*), and output_uav (ID3D11UnorderedAccessView*)
+// bind tightly packed StructuredBuffer<float3> buffers of width * height RGB pixels
+// (stride 12 bytes). run_diffusion_d3d11 reads linear_in_srv and writes back
+// in-place through linear_in_uav; run_film_d3d11 reads linear_in_srv and writes
+// display-referred sRGB to output_uav.
 typedef struct rawlab_analog_d3d11_view_v1 {
     uint32_t struct_size;
     void* d3d_device;
@@ -149,10 +160,16 @@ typedef struct rawlab_analog_v1 {
         const rawlab_analog_film_exec_v1* exec
     );
 
-    // Native GPU callbacks (Wave 1: Metal; Wave 2: GLES & D3D11).
-    // Synchronization contract: run_diffusion_metal and run_film_metal MUST complete
-    // GPU execution (e.g. waitUntilCompleted) before returning RAWLAB_ANALOG_OK so
-    // the host may immediately read linear_in_buffer / output_buffer on the CPU.
+    // Native GPU callbacks (Metal, OpenGL ES 3.1, Direct3D 11).
+    // Synchronization & state contracts:
+    // - Metal: run_diffusion_metal / run_film_metal MUST complete GPU execution
+    //   (e.g. waitUntilCompleted) before returning RAWLAB_ANALOG_OK so the host
+    //   may immediately read linear_in_buffer / output_buffer on the CPU.
+    // - GLES 3.1: run_diffusion_gles / run_film_gles run on the host's currently
+    //   bound GLES 3.1 context and MUST emit glMemoryBarrier for image/texture/SSBO
+    //   visibility before returning RAWLAB_ANALOG_OK.
+    // - D3D11: run_diffusion_d3d11 / run_film_d3d11 MUST unbind all compute SRVs,
+    //   UAVs, CBVs, and samplers from d3d_context before returning RAWLAB_ANALOG_OK.
     int32_t (*run_diffusion_metal)(
         void* context,
         const rawlab_analog_metal_view_v1* view,

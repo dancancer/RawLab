@@ -366,4 +366,169 @@ RenderStatus runAnalogFilmMetal(
     return mapAnalogStatus(p.run_film_metal(p.context, &view, &exec));
 }
 
+RenderStatus runAnalogDiffusionGles(
+    uint32_t linearTex,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    float exifFocal35mm,
+    bool displayInput,
+    uint32_t purpose
+) {
+    if (!options.diffusionEnabled) return RenderStatus::Ok;
+    if (options.diffusionJson.empty() || linearTex == 0u || width <= 0 || height <= 0) {
+        return RenderStatus::InvalidArgument;
+    }
+    rawlab_analog_v1 p{};
+    if (!copyActiveProvider(p) || !p.run_diffusion_gles) return RenderStatus::Unsupported;
+
+    rawlab_analog_gles_view_v1 view{};
+    view.struct_size = sizeof(view);
+    view.linear_in_tex = linearTex;
+    view.output_tex = linearTex;
+    view.width = width;
+    view.height = height;
+    view.full_width = fullWidth > 0 ? fullWidth : width;
+    view.full_height = fullHeight > 0 ? fullHeight : height;
+
+    rawlab_analog_diffusion_exec_v1 exec{};
+    exec.struct_size = sizeof(exec);
+    exec.purpose = purpose;
+    exec.params_json = options.diffusionJson.c_str();
+    exec.exif_focal_35mm = exifFocal35mm;
+    exec.is_display_input = displayInput ? 1 : 0;
+
+    return mapAnalogStatus(p.run_diffusion_gles(p.context, &view, &exec));
+}
+
+RenderStatus runAnalogFilmGles(
+    uint32_t linearInTex,
+    uint32_t displayOutTex,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    bool displayInput,
+    uint32_t purpose,
+    uint32_t seed
+) {
+    if (!options.filmEnabled) return RenderStatus::Ok;
+    if (options.filmJson.empty() || linearInTex == 0u || displayOutTex == 0u || width <= 0 || height <= 0) {
+        return RenderStatus::InvalidArgument;
+    }
+    rawlab_analog_v1 p{};
+    if (!copyActiveProvider(p) || !p.run_film_gles) return RenderStatus::Unsupported;
+
+    rawlab_analog_gles_view_v1 view{};
+    view.struct_size = sizeof(view);
+    view.linear_in_tex = linearInTex;
+    view.output_tex = displayOutTex;
+    view.width = width;
+    view.height = height;
+    view.full_width = fullWidth > 0 ? fullWidth : width;
+    view.full_height = fullHeight > 0 ? fullHeight : height;
+
+    rawlab_analog_film_exec_v1 exec{};
+    exec.struct_size = sizeof(exec);
+    exec.purpose = purpose;
+    exec.params_json = options.filmJson.c_str();
+    exec.strength_override = -1.0f;
+    exec.is_display_input = displayInput ? 1 : 0;
+    exec.seed = seed;
+
+    return mapAnalogStatus(p.run_film_gles(p.context, &view, &exec));
+}
+
+RenderStatus runAnalogDiffusionD3d11(
+    void* d3dDevice,
+    void* d3dContext,
+    void* linearInSrv,
+    void* linearInUav,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    float exifFocal35mm,
+    bool displayInput,
+    uint32_t purpose
+) {
+    if (!options.diffusionEnabled) return RenderStatus::Ok;
+    if (options.diffusionJson.empty() || !d3dDevice || !d3dContext || !linearInSrv || !linearInUav ||
+        width <= 0 || height <= 0) {
+        return RenderStatus::InvalidArgument;
+    }
+    rawlab_analog_v1 p{};
+    if (!copyActiveProvider(p) || !p.run_diffusion_d3d11) return RenderStatus::Unsupported;
+
+    rawlab_analog_d3d11_view_v1 view{};
+    view.struct_size = sizeof(view);
+    view.d3d_device = d3dDevice;
+    view.d3d_context = d3dContext;
+    view.linear_in_srv = linearInSrv;
+    view.linear_in_uav = linearInUav;
+    view.output_uav = linearInUav;
+    view.width = width;
+    view.height = height;
+    view.full_width = fullWidth > 0 ? fullWidth : width;
+    view.full_height = fullHeight > 0 ? fullHeight : height;
+
+    rawlab_analog_diffusion_exec_v1 exec{};
+    exec.struct_size = sizeof(exec);
+    exec.purpose = purpose;
+    exec.params_json = options.diffusionJson.c_str();
+    exec.exif_focal_35mm = exifFocal35mm;
+    exec.is_display_input = displayInput ? 1 : 0;
+
+    return mapAnalogStatus(p.run_diffusion_d3d11(p.context, &view, &exec));
+}
+
+RenderStatus runAnalogFilmD3d11(
+    void* d3dDevice,
+    void* d3dContext,
+    void* linearInSrv,
+    void* displayOutUav,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    bool displayInput,
+    uint32_t purpose,
+    uint32_t seed
+) {
+    if (!options.filmEnabled) return RenderStatus::Ok;
+    if (options.filmJson.empty() || !d3dDevice || !d3dContext || !linearInSrv || !displayOutUav ||
+        width <= 0 || height <= 0) {
+        return RenderStatus::InvalidArgument;
+    }
+    rawlab_analog_v1 p{};
+    if (!copyActiveProvider(p) || !p.run_film_d3d11) return RenderStatus::Unsupported;
+
+    rawlab_analog_d3d11_view_v1 view{};
+    view.struct_size = sizeof(view);
+    view.d3d_device = d3dDevice;
+    view.d3d_context = d3dContext;
+    view.linear_in_srv = linearInSrv;
+    view.linear_in_uav = nullptr;
+    view.output_uav = displayOutUav;
+    view.width = width;
+    view.height = height;
+    view.full_width = fullWidth > 0 ? fullWidth : width;
+    view.full_height = fullHeight > 0 ? fullHeight : height;
+
+    rawlab_analog_film_exec_v1 exec{};
+    exec.struct_size = sizeof(exec);
+    exec.purpose = purpose;
+    exec.params_json = options.filmJson.c_str();
+    exec.strength_override = -1.0f;
+    exec.is_display_input = displayInput ? 1 : 0;
+    exec.seed = seed;
+
+    return mapAnalogStatus(p.run_film_d3d11(p.context, &view, &exec));
+}
+
 } // namespace sony2fuji

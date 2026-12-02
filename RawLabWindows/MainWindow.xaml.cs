@@ -109,6 +109,7 @@ public partial class MainWindow : Window
         this.aiDiagnostics = aiDiagnostics ?? new(appPaths.AiDiagnosticsDirectory);
         this.diagnosticSession = new(appPaths.DiagnosticsDirectory);
         this.diagnosticSession.ResumeOnLaunch();
+        AnalogBridge.RestorePersistedLicenseIfNeeded(appPaths.AnalogLicensePath);
         workspaceWidthsPath = appPaths.WorkspaceWidthsPath;
         recentLooksPath = appPaths.RecentLooksPath;
         photoPreviewCacheDirectory = appPaths.EditedPhotoPreviewCacheDirectory;
@@ -136,7 +137,7 @@ public partial class MainWindow : Window
         void RefreshLanguage()
         {
             RecipeStrip.Children.Clear(); recipeButtons.Clear();
-            RefreshLookCategories();BuildTools(); BuildFilms(); BuildMasterRecipes(); BuildResetMenu(); HslEditor.RefreshLanguage();GradingEditor.RefreshLanguage();PointColorEditor.RefreshLanguage();SelectiveColorEditor.RefreshLanguage();BwMixerEditor.RefreshLanguage();CalibrationEditor.RefreshLanguage();CurveEditor.RefreshLanguage();GeometryEditor.RefreshLanguage();PhotoEffectsEditor.RefreshLanguage();
+            RefreshLookCategories();BuildTools(); BuildFilms(); BuildMasterRecipes(); BuildResetMenu(); HslEditor.RefreshLanguage();GradingEditor.RefreshLanguage();PointColorEditor.RefreshLanguage();SelectiveColorEditor.RefreshLanguage();BwMixerEditor.RefreshLanguage();CalibrationEditor.RefreshLanguage();CurveEditor.RefreshLanguage();GeometryEditor.RefreshLanguage();PhotoEffectsEditor.RefreshLanguage();AnalogDarkroomEditor.RefreshLanguage();
             RefreshControls(); RefreshPhotoInfo(); RefreshExportSizeMenu(); RefreshCopyLabels();
             RefreshRenderLabels();
             RefreshSaveNotice();
@@ -202,6 +203,13 @@ public partial class MainWindow : Window
             if(!ready || syncing || exporting || transform.Active || settings.IsHDREditing)return;
             settings.FilmOptics=value;interacting=dragging;RefreshControls();MarkEdited();Schedule();
         };
+        AnalogDarkroomEditor.Changed+=(diffJson,filmJson,dragging)=>{
+            if(!ready || syncing || exporting || transform.Active || settings.IsHDREditing)return;
+            settings.OpticalDiffusionJson=diffJson;
+            settings.FilmEmulsionJson=filmJson;
+            interacting=dragging;RefreshControls();MarkEdited();Schedule();
+        };
+        AnalogDarkroomEditor.LicenseDialogRequested+=ShowAnalogLicenseDialog;
         WhiteBalanceEditor.Changed+=(parameter,value,dragging)=>{
             if(!ready || syncing || exporting || transform.Active)return;
             if (file != null && PhotoInput.IsRaster(file) && !settings.IsHDREditing) settings.SetRasterWhiteBalance(parameter,value);

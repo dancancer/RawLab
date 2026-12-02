@@ -88,6 +88,8 @@ data class EditorState(
     val lookImportReport: String? = null,
     val importingHDRCameraProfile: Boolean = false,
     val importingHDRLook: Boolean = false,
+    val showAnalogLicenseDialog: Boolean = false,
+    val analogLicenseVersion: Int = 0,
     val hdrCameraDraft: HDRCameraPanelDraft? = null,
     val pendingLookImports: List<PendingLookImport> = emptyList(),
     val lookImportPreparing: Boolean = false,

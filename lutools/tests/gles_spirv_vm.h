@@ -1558,6 +1558,7 @@ void glGetIntegerv(GLenum pname, GLint* data) {
         case GL_MINOR_VERSION: *data = 1; break;
         case GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS: *data = 128; break;
         case GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS: *data = 8; break;
+        case GL_MAX_TEXTURE_SIZE: *data = 8192; break;
         case GL_MAX_3D_TEXTURE_SIZE: *data = cfg.maxTexture3DSize; break;
         default: *data = 0; break;
     }
@@ -1648,6 +1649,16 @@ void glTexImage3D(GLenum, GLint, GLint internalformat, GLsizei width, GLsizei he
         }
     }
 }
+void glTexStorage2D(GLenum, GLsizei, GLenum, GLsizei width, GLsizei height) {
+    auto& s = detail::state();
+    auto& c = detail::ctxState();
+    auto& tex = s.textures[c.boundTex3D[c.activeTexUnit]];
+    tex.width = width;
+    tex.height = height;
+    tex.depth = 1;
+    tex.data.assign(size_t(width) * size_t(height) * 4, 0.0f);
+}
+void glBindImageTexture(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum) {}
 void glActiveTexture(GLenum texture) {
     auto& c = detail::ctxState();
     const GLuint unit = texture >= GL_TEXTURE0 ? (texture - GL_TEXTURE0) : 0;

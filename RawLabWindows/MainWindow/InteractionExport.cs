@@ -225,8 +225,24 @@ public partial class MainWindow
             lastExportedPath=destination;ExportRevealButton.Visibility=Visibility.Visible;
             SetStatus(() => Loc.Format("已导出（{0}）：{1}", (lastBackend==3 ? "Direct3D 11" : "CPU"), destination));
         }
+        catch(Native.AnalogLicenseRequiredException ex)
+        {
+            SetStatus(() => ex.Message, true);
+            ShowAnalogLicenseDialog();
+        }
         catch(Exception ex){if(!HandleAIFailure(ex))Report(ex);}
         finally {staging?.Dispose();TempCleanup.TryDeleteExportStagingFile(temp); foregroundBusy=false;RefreshControls();if(closing)FinishClose();else ResumePreview();}
+    }
+    private void ShowAnalogLicenseDialog()
+    {
+        if (!AnalogBridge.IsAvailable) return;
+        var dialog = new AnalogLicenseDialog(this);
+        dialog.ShowDialog();
+        if (dialog.LicenseChanged)
+        {
+            AnalogDarkroomEditor.Refresh(settings.OpticalDiffusionJson, settings.FilmEmulsionJson, settings.Lens.FocalLength, settings.Lens.CropFactor);
+            RefreshControls();
+        }
     }
     private static bool IsBuiltInLook(string path) => StringComparer.OrdinalIgnoreCase.Equals(
         Path.GetFullPath(Path.GetDirectoryName(path) ?? ""), Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "LUTs")));

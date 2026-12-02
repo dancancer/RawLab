@@ -5979,14 +5979,6 @@
       "ja": "同期する調整",
       "zh-Hans": "同步调整范围"
     },
-    "含免费": {
-      "de": "Gratis enthalten",
-      "en": "Free Included",
-      "es": "Incluye gratis",
-      "fr": "Gratuit inclus",
-      "ja": "無料含む",
-      "zh-Hans": "含免费"
-    },
     "在 Finder 中打开": {
       "de": "Im Finder öffnen",
       "en": "Open in Finder",
@@ -6234,22 +6226,6 @@
       "fr": "L’intensité est à 0. Les autres réglages sont conservés.",
       "ja": "強度は0です。他の設定値は保持されます。",
       "zh-Hans": "强度为 0，其他参数会保留。"
-    },
-    "恢复采样半径": {
-      "de": "Wiederherstellungsradius",
-      "en": "Recovery Radius",
-      "es": "Radio de recuperación",
-      "fr": "Rayon de récupération",
-      "ja": "復元サンプル半径",
-      "zh-Hans": "恢复采样半径"
-    },
-    "恢复饱和度": {
-      "de": "Wiederherstellungssättigung",
-      "en": "Recovery Saturation",
-      "es": "Saturación de recuperación",
-      "fr": "Saturation de récupération",
-      "ja": "復元彩度",
-      "zh-Hans": "恢复饱和度"
     },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
@@ -6771,14 +6747,6 @@
       "ja": "ホイール：{0}、Shift：{1}、範囲：{2}〜{3} {4}",
       "zh-Hans": "滚轮：{0}；Shift：{1}；范围：{2} 至 {3} {4}"
     },
-    "滤镜系列": {
-      "de": "Filterserie",
-      "en": "Filter Family",
-      "es": "Serie de filtros",
-      "fr": "Gamme de filtres",
-      "ja": "フィルター系統",
-      "zh-Hans": "滤镜系列"
-    },
     "照片或白平衡已变化，请重新准备 AI 降噪。": {
       "de": "Foto oder Weißabgleich haben sich geändert. Bereite die KI-Entrauschung erneut vor.",
       "en": "The photo or white balance changed. Prepare AI denoising again.",
@@ -6834,22 +6802,6 @@
       "fr": "Négatif direct (sans tirage)",
       "ja": "ネガ直出し（プリントなし）",
       "zh-Hans": "直出负片（无印片）"
-    },
-    "等效焦距：{0}mm（手动覆盖）": {
-      "de": "35-mm-Brennweite: {0}mm (Manuell)",
-      "en": "35mm Equiv. Focal: {0}mm (Manual)",
-      "es": "Focal eq. 35 mm: {0}mm (Manual)",
-      "fr": "Focale éq. 35 mm : {0}mm (Manuel)",
-      "ja": "35mm換算焦点距離：{0}mm（手動上書き）",
-      "zh-Hans": "等效焦距：{0}mm（手动覆盖）"
-    },
-    "等效焦距：自动读取 EXIF（默认 50mm）": {
-      "de": "35-mm-Brennweite: Auto-EXIF (50 mm Standard)",
-      "en": "35mm Equiv. Focal: Auto EXIF (50mm default)",
-      "es": "Focal eq. 35 mm: EXIF auto (50 mm predeterminado)",
-      "fr": "Focale éq. 35 mm : EXIF auto (50 mm par défaut)",
-      "ja": "35mm換算焦点距離：自動 EXIF 読取（既定 50mm）",
-      "zh-Hans": "等效焦距：自动读取 EXIF（默认 50mm）"
     },
     "精确调整": {
       "de": "Präzise Anpassung",
@@ -7083,14 +7035,6 @@
       "ja": "名前を変更…",
       "zh-Hans": "重命名…"
     },
-    "重置光学暗房": {
-      "de": "Analoge Dunkelkammer zurücksetzen",
-      "en": "Reset Analog Darkroom",
-      "es": "Restablecer cuarto oscuro analógico",
-      "fr": "Réinitialiser la chambre noire",
-      "ja": "アナログ暗室をリセット",
-      "zh-Hans": "重置光学暗房"
-    },
     "降噪已停用，参数会保留。": {
       "de": "Rauschreduzierung ist deaktiviert. Die Einstellungen bleiben erhalten.",
       "en": "Noise reduction is off. Settings are retained.",
@@ -7106,14 +7050,6 @@
       "fr": "Hautes lumières {0}",
       "ja": "ハイライト {0}",
       "zh-Hans": "高光 {0}"
-    },
-    "高光色相恢复（削波灯源着色）": {
-      "de": "Spitzlicht-Farbwiederherstellung (Lichter)",
-      "en": "Highlight Hue Recovery (Clipped Lights)",
-      "es": "Recuperación de tono en altas luces (focos)",
-      "fr": "Récupération de teinte (sources écrêtées)",
-      "ja": "ハイライト色相復元（クリップ光源着色）",
-      "zh-Hans": "高光色相恢复（削波灯源着色）"
     },
     "黑位 {0}": {
       "de": "Schwarzwert {0}",

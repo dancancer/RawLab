@@ -343,6 +343,9 @@ private fun RawLabApp(
             },
             onUndoAdjustment = { history(true) }, onRedoAdjustment = { history(false) },
             onAutoExposure = model::autoExposure,
+            onOpenAnalogLicenseDialog = model::openAnalogLicenseDialog,
+            onDismissAnalogLicenseDialog = model::dismissAnalogLicenseDialog,
+            onAnalogLicenseChanged = model::notifyAnalogLicenseChanged,
             onFilmSelected = { usage.record(UsageEvent.FilmSelected(it)) },
             onExport = {
                 exportSizeKey = ExportSizeChoice.ORIGINAL.key

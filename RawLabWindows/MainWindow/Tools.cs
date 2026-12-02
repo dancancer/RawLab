@@ -658,6 +658,8 @@ public partial class MainWindow
                 DenoiseEditor.IsEnabled=file!=null && !exporting;
                 PhotoEffectsSurface.Visibility=toolMode==EditorToolMode.PhotoEffects ? Visibility.Visible : Visibility.Collapsed;
                 PhotoEffectsEditor.IsEnabled=file!=null && !exporting;
+                AnalogDarkroomEditor.Visibility=AnalogBridge.IsAvailable && !hdrEditing ? Visibility.Visible : Visibility.Collapsed;
+                AnalogDarkroomEditor.IsEnabled=file!=null && !exporting && !transform.Active;
                 DenoiseCategory.Tag=toolMode==EditorToolMode.Denoise ? "selected" : null;
                 FilmCategory.Tag=toolMode==EditorToolMode.Film ? "selected" : null;
                 FilmCategory.IsEnabled=!hdrEditing && !exporting;
@@ -781,6 +783,8 @@ public partial class MainWindow
             }
             if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode==EditorToolMode.PhotoEffects))
                 PhotoEffectsEditor.Refresh(settings.EditingEffects,selectedEffect,settings.FilmOptics,hdrEditing);
+            if (AnalogBridge.IsAvailable && !hdrEditing && InspectorModificationCache.ShouldRefreshSubEditor(toolMode==EditorToolMode.Film))
+                AnalogDarkroomEditor.Refresh(settings.OpticalDiffusionJson,settings.FilmEmulsionJson,settings.Lens.FocalLength,settings.Lens.CropFactor);
             UpdateCategoryRings();
             if (!dragFastPath)
             {

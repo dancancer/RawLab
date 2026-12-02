@@ -30,6 +30,7 @@ internal sealed class AppPaths
     internal string FoldersPath => Path.Combine(Root, "folders.json");
     internal string RecentLooksPath => Path.Combine(Root, "recent-looks.json");
     internal string WorkspaceWidthsPath => Path.Combine(Root, "workspace-widths.json");
+    internal string AnalogLicensePath => Path.Combine(Root, "analog-license.dat");
     internal string UsageSettingsPath => Path.Combine(Root,
 #if RAWLAB_RUM_LOCAL
         "usage-local.json");

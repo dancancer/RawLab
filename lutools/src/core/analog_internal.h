@@ -86,4 +86,59 @@ RenderStatus runAnalogFilmMetal(
     uint32_t seed
 );
 
+RenderStatus runAnalogDiffusionGles(
+    uint32_t linearTex,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    float exifFocal35mm,
+    bool displayInput,
+    uint32_t purpose
+);
+
+RenderStatus runAnalogFilmGles(
+    uint32_t linearInTex,
+    uint32_t displayOutTex,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    bool displayInput,
+    uint32_t purpose,
+    uint32_t seed
+);
+
+RenderStatus runAnalogDiffusionD3d11(
+    void* d3dDevice,
+    void* d3dContext,
+    void* linearInSrv,
+    void* linearInUav,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    float exifFocal35mm,
+    bool displayInput,
+    uint32_t purpose
+);
+
+RenderStatus runAnalogFilmD3d11(
+    void* d3dDevice,
+    void* d3dContext,
+    void* linearInSrv,
+    void* displayOutUav,
+    int width,
+    int height,
+    int fullWidth,
+    int fullHeight,
+    const AnalogOptions& options,
+    bool displayInput,
+    uint32_t purpose,
+    uint32_t seed
+);
+
 } // namespace sony2fuji

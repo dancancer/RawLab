@@ -2024,9 +2024,11 @@ RenderStatus Pipeline::processImpl(
     admissionFacts.gpuBackendCompiled = kGpuBackendCompiled;
 #if defined(SONY2FUJI_ENABLE_METAL)
     admissionFacts.analogGpuSupported = analogSupportsMetalGpu();
+#elif defined(SONY2FUJI_ENABLE_GLES)
+    admissionFacts.analogGpuSupported = analogSupportsGlesGpu();
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    admissionFacts.analogGpuSupported = analogSupportsD3d11Gpu();
 #else
-    // Wave 1 only wires native GPU Analog hooks on Metal; GLES/D3D11 stay false until Wave 2
-    // wires their shader hooks so GPU admission never silently drops Analog or bypasses licensing.
     admissionFacts.analogGpuSupported = false;
 #endif
     admissionFacts.displayInput = displayInput;
@@ -2819,7 +2821,20 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     }
 #elif defined(SONY2FUJI_ENABLE_GLES)
     if (analog.active()) {
-        return RenderStatus::Ok;
+        if (!analogSupportsGlesGpu()) {
+            return RenderStatus::Ok;
+        }
+        constexpr uint64_t kAnalogGlesMaxRgbBytes = 192ull * 1024ull * 1024ull;
+        const uint64_t analogBytes = static_cast<uint64_t>(gpuCheckW) * static_cast<uint64_t>(gpuCheckH) * sizeof(RGB);
+        if (analogBytes > kAnalogGlesMaxRgbBytes) {
+            return RenderStatus::Ok;
+        }
+        if (runtime_ && runtime_->glesRenderer) {
+            const int maxTex = runtime_->glesRenderer->maxTextureDimension();
+            if (maxTex > 0 && (gpuCheckW > static_cast<uint32_t>(maxTex) || gpuCheckH > static_cast<uint32_t>(maxTex))) {
+                return RenderStatus::Ok;
+            }
+        }
     }
     if (gpuCheckW > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
         gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
@@ -2831,7 +2846,16 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     }
 #elif defined(SONY2FUJI_ENABLE_D3D11)
     if (analog.active()) {
-        return RenderStatus::Ok;
+        if (!analogSupportsD3d11Gpu()) {
+            return RenderStatus::Ok;
+        }
+        constexpr uint64_t kAnalogD3d11MaxRgbBytes = 512ull * 1024ull * 1024ull;
+        constexpr uint32_t kAnalogD3d11MaxTexDim = 16384u;
+        const uint64_t analogBytes = static_cast<uint64_t>(gpuCheckW) * static_cast<uint64_t>(gpuCheckH) * sizeof(RGB);
+        if (gpuCheckW > kAnalogD3d11MaxTexDim || gpuCheckH > kAnalogD3d11MaxTexDim ||
+            analogBytes > kAnalogD3d11MaxRgbBytes) {
+            return RenderStatus::Ok;
+        }
     }
     if (gpuCheckW > 65535u || gpuCheckH > 65535u || D3D11PhotoRenderer::disabledByEnvironment()) {
         return RenderStatus::Ok;
