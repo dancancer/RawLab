@@ -67,8 +67,8 @@ final class RenderEngine {
 
     let currentAIModelDirectory: URL?
 
-    init() throws {
-        currentAIModelDirectory = Self.resolvedAIModelDirectory
+    init(aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory) throws {
+        currentAIModelDirectory = aiModelDirectory
     }
 
     func prepareAI(_ url: URL, settings: Adjustments, progress: AIPreparation) throws {}

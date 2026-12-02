@@ -1,15 +1,75 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
 
-internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirectory = null, AppPaths? appPaths = null) : IAsyncDisposable
+internal sealed class EditedPhotoPreviews : IAsyncDisposable
 {
-    private readonly AppPaths resolvedPaths = appPaths ?? AppPaths.Default;
-    internal EditStore Store { get; } = store;
-    private readonly EditedPhotoPreviewCache cache = new(cacheDirectory ?? (appPaths ?? AppPaths.Default).EditedPhotoPreviewCacheDirectory);
-    private readonly SemaphoreSlim queue = new(1,1);
+    internal interface IPreviewRenderSession : IDisposable
+    {
+        void SetCancellation(CancellationToken token);
+        void PrepareAI(string path, Adjustments settings, AIPreparation progress);
+        BitmapSource RenderThumbnail(string path, Adjustments settings, string? look, int edge,
+            bool interactive, bool statistics, bool clipping, bool viewportPreview);
+    }
+
+    private sealed class RenderEnginePreviewSession(int aiBackend, string aiDevice, string? aiModelDirectory, AppPaths appPaths) : IPreviewRenderSession
+    {
+        private readonly RenderEngine engine = new(gpuMode: 1, aiBackend: aiBackend, aiDeviceID: aiDevice, aiModelDirectory: aiModelDirectory, appPaths: appPaths);
+        public void SetCancellation(CancellationToken token) => engine.SetCancellation(token);
+        public void PrepareAI(string path, Adjustments settings, AIPreparation progress) => engine.PrepareAI(path, settings, progress);
+        public BitmapSource RenderThumbnail(string path, Adjustments settings, string? look, int edge,
+            bool interactive, bool statistics, bool clipping, bool viewportPreview)
+        {
+            var rendered = engine.Render(path, settings, look, edge,
+                interactive: interactive, statistics: statistics, clipping: clipping, viewportPreview: viewportPreview)
+                ?? throw new InvalidOperationException(Loc.Text("预览未更新"));
+            return rendered.Image;
+        }
+        public void Dispose() => engine.Dispose();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatusEx
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhys;
+        public ulong AvailPhys;
+        public ulong TotalPageFile;
+        public ulong AvailPageFile;
+        public ulong TotalVirtual;
+        public ulong AvailVirtual;
+        public ulong AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+    private static bool IsSystemMemoryUnderPressure()
+    {
+        var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        if (GlobalMemoryStatusEx(ref status))
+        {
+            var minFreePhys = Math.Min(1024UL * 1024 * 1024, status.TotalPhys / 4);
+            return status.MemoryLoad >= 85
+                || status.AvailPhys < minFreePhys
+                || status.AvailPageFile < 1024UL * 1024 * 1024;
+        }
+        var gcInfo = GC.GetGCMemoryInfo();
+        return gcInfo.HighMemoryLoadThresholdBytes > 0
+            && gcInfo.MemoryLoadBytes >= gcInfo.HighMemoryLoadThresholdBytes;
+    }
+
+    private readonly AppPaths resolvedPaths;
+    internal EditStore Store { get; }
+    private readonly EditedPhotoPreviewCache cache;
+    private readonly Func<int, string, string?, AppPaths, IPreviewRenderSession> engineFactory;
+    private readonly Func<bool> isUnderMemoryPressure;
+    private readonly SemaphoreSlim queue = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly object gate = new();
     private readonly HashSet<Task> tasks = [];
@@ -17,30 +77,142 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
     private AIDenoiseJob? preparing;
     private bool activeAIWork;
     private PhotoPreviewResourceWatch? resourceWatch;
-    private RenderEngine? cachedEngine;
+    private IPreviewRenderSession? cachedEngine;
     private (int aiBackend, string aiDevice, string? aiModelDirectory)? cachedEngineKey;
+    private bool engineInUse;
+    private bool releaseEngineAfterUse;
+    private int pendingRenders;
+    private int engineBuildCount;
+
+    internal EditedPhotoPreviews(
+        EditStore store,
+        string? cacheDirectory = null,
+        AppPaths? appPaths = null,
+        Func<int, string, string?, AppPaths, IPreviewRenderSession>? engineFactory = null,
+        Func<bool>? isUnderMemoryPressure = null)
+    {
+        Store = store;
+        resolvedPaths = appPaths ?? AppPaths.Default;
+        cache = new(cacheDirectory ?? resolvedPaths.EditedPhotoPreviewCacheDirectory);
+        this.engineFactory = engineFactory ?? static (aiBackend, aiDevice, aiModelDirectory, paths) =>
+            new RenderEnginePreviewSession(aiBackend, aiDevice, aiModelDirectory, paths);
+        this.isUnderMemoryPressure = isUnderMemoryPressure ?? IsSystemMemoryUnderPressure;
+    }
+
     internal event Action<string>? Ready;
     internal event Action<bool>? AIPreparationChanged;
     internal Action<string,string,X3fMode,AppPaths> ValidateAIInputHook { get; set; } = (path,device,x3fMode,paths) =>
         RenderEngine.ValidateAIInput(path,device,x3fMode,paths);
     internal bool Paused { get { lock(gate)return resume!=null; } }
     internal bool IsPreparingAI { get { lock(gate)return preparing!=null || activeAIWork; } }
+    internal int EngineBuildCount { get { lock (gate) return engineBuildCount; } }
+    internal bool HasCachedEngine { get { lock (gate) return cachedEngine != null; } }
     internal void RefreshAll()=>Ready?.Invoke("");
+
+    private IPreviewRenderSession? DetachCachedEngineLocked()
+    {
+        var detached = cachedEngine;
+        cachedEngine = null;
+        cachedEngineKey = null;
+        releaseEngineAfterUse = false;
+        return detached;
+    }
+
+    internal void ReclaimEngineNow()
+    {
+        IPreviewRenderSession? toDispose = null;
+        lock (gate)
+        {
+            if (engineInUse)
+            {
+                releaseEngineAfterUse = true;
+            }
+            else
+            {
+                toDispose = DetachCachedEngineLocked();
+            }
+        }
+        toDispose?.Dispose();
+    }
 
     internal void SetPaused(bool paused)
     {
-        TaskCompletionSource<bool>? previous=null;AIDenoiseJob? cancel=null;
-        lock(gate) {
-            if(paused) {resume ??=new(TaskCreationOptions.RunContinuationsAsynchronously);cancel=preparing;}
-            else {previous=resume;resume=null;}
+        TaskCompletionSource<bool>? previous = null;
+        AIDenoiseJob? cancel = null;
+        IPreviewRenderSession? toDispose = null;
+        lock (gate)
+        {
+            if (paused)
+            {
+                resume ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                cancel = preparing;
+                if (engineInUse)
+                {
+                    releaseEngineAfterUse = true;
+                }
+                else
+                {
+                    toDispose = DetachCachedEngineLocked();
+                }
+            }
+            else
+            {
+                previous = resume;
+                resume = null;
+            }
         }
         cancel?.Cancel();
-        if(previous!=null) {previous.TrySetResult(true);Ready?.Invoke("");}
+        toDispose?.Dispose();
+        if (previous != null)
+        {
+            previous.TrySetResult(true);
+            Ready?.Invoke("");
+        }
     }
     private async Task WaitForEditor(CancellationToken cancellation)
     {
         Task? wait;lock(gate)wait=resume?.Task;
         if(wait!=null)await wait.WaitAsync(cancellation).ConfigureAwait(false);
+    }
+
+    private IPreviewRenderSession AcquireEngine((int aiBackend, string aiDevice, string? aiModelDirectory) engineKey)
+    {
+        IPreviewRenderSession? stale = null;
+        lock (gate)
+        {
+            if (cachedEngine != null && cachedEngineKey == engineKey && !releaseEngineAfterUse && resume == null)
+            {
+                engineInUse = true;
+                return cachedEngine;
+            }
+            stale = DetachCachedEngineLocked();
+        }
+        stale?.Dispose();
+        var created = engineFactory(engineKey.aiBackend, engineKey.aiDevice, engineKey.aiModelDirectory, resolvedPaths);
+        lock (gate)
+        {
+            cachedEngine = created;
+            cachedEngineKey = engineKey;
+            engineBuildCount++;
+            engineInUse = true;
+            releaseEngineAfterUse = resume != null || lifetime.IsCancellationRequested;
+            return created;
+        }
+    }
+
+    private void ReleaseEngineAfterUse(bool forceDiscard)
+    {
+        var pressure = !forceDiscard && isUnderMemoryPressure();
+        IPreviewRenderSession? toDispose = null;
+        lock (gate)
+        {
+            engineInUse = false;
+            if (forceDiscard || pressure || releaseEngineAfterUse || resume != null || lifetime.IsCancellationRequested || pendingRenders <= 1)
+            {
+                toDispose = DetachCachedEngineLocked();
+            }
+        }
+        toDispose?.Dispose();
     }
 
     internal Task<PhotoEditState> ReadStateAsync(string path,CancellationToken cancellation) =>
@@ -53,15 +225,18 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
             resourceWatch ??=new PhotoPreviewResourceWatch(()=>Ready?.Invoke(""));
             resourceWatch.Watch(EditedPhotoPreviewKey.ResourcePaths(edit.Settings,look,resolvedPaths.HdrLooksDirectory,resolvedPaths.HdrCameraProfilesDirectory,RenderEngine.ResolveAIModelDirectory(resolvedPaths)));
         }
+        lock (gate) pendingRenders++;
         var task=RenderAsync(record,look,aiBackend,aiDevice,cancellation);
         Track(task);return task;
     }
     private async Task<BitmapSource> RenderAsync(PhotoEditState record,string? look,int aiBackend,string aiDevice,CancellationToken cancellation)
     {
-        using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellation,lifetime.Token);
-        var token=linked.Token;
-        await queue.WaitAsync(token).ConfigureAwait(false);
+        var acquiredQueue = false;
         try {
+            using var linked=CancellationTokenSource.CreateLinkedTokenSource(cancellation,lifetime.Token);
+            var token=linked.Token;
+            await queue.WaitAsync(token).ConfigureAwait(false);
+            acquiredQueue = true;
             await WaitForEditor(token).ConfigureAwait(false);
             return await Task.Run(async()=> {
                 token.ThrowIfCancellationRequested();
@@ -80,20 +255,17 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
                 if(edit.Look!=null && look==null || edit.Settings.MasterRecipeID!=null && look==null)
                     throw new FileNotFoundException(Loc.Text("外观不可用。"));
                 var engineKey=(aiBackend,aiDevice,aiModelDirectory);
-                if(cachedEngine==null || cachedEngineKey!=engineKey) {
-                    cachedEngine?.Dispose();
-                    cachedEngine=new RenderEngine(gpuMode:1,aiBackend:aiBackend,aiDeviceID:aiDevice,appPaths:resolvedPaths);
-                    cachedEngineKey=engineKey;
-                }
-                var engine=cachedEngine;
+                var engine=AcquireEngine(engineKey);
                 var settings=edit.Settings.Restore();
                 settings.RepairLegacyNormalX3f(record.Identity.Path);
+                settings=RenderEngine.PrepareInputSettings(record.Identity.Path,settings);
                 var usesAI=settings.ActiveAIDenoise;
                 if(usesAI) {
                     lock(gate) activeAIWork=true;
                     AIPreparationChanged?.Invoke(true);
                 }
                 BitmapSource frame;
+                var discardEngine = false;
                 try {
                     engine.SetCancellation(token);
                     if(usesAI) {
@@ -122,16 +294,17 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
                     var thread=Thread.CurrentThread;var priority=thread.Priority;
                     try {
                         thread.Priority=ThreadPriority.BelowNormal;
-                        frame=engine.RenderPreview(record.Identity.Path,settings,look,EditedPhotoPreviewKey.Edge,
-                            interactive:false,compare:false,clipping:false).Result.Image;
+                        frame=engine.RenderThumbnail(
+                            record.Identity.Path, settings, look, EditedPhotoPreviewKey.Edge,
+                            interactive: false, statistics: false, clipping: false, viewportPreview: true);
                     } finally {thread.Priority=priority;}
                 } catch(Exception error) when(error is not OperationCanceledException) {
-                    cachedEngine?.Dispose();
-                    cachedEngine=null;
-                    cachedEngineKey=null;
+                    discardEngine = true;
                     throw;
                 } finally {
-                    cachedEngine?.SetCancellation(CancellationToken.None);
+                    try { engine.SetCancellation(CancellationToken.None); }
+                    catch { discardEngine = true; }
+                    ReleaseEngineAfterUse(discardEngine);
                     if(usesAI) {
                         var stillActive=false;
                         lock(gate) { activeAIWork=false; stillActive=preparing!=null; }
@@ -146,7 +319,18 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
                 token.ThrowIfCancellationRequested();RequireCurrent(record,look,key,aiBackend,aiDevice);
                 return image;
             },token).ConfigureAwait(false);
-        } finally {queue.Release();}
+        } finally {
+            IPreviewRenderSession? toDispose = null;
+            lock (gate) {
+                pendingRenders = Math.Max(0, pendingRenders - 1);
+                if (!engineInUse && cachedEngine != null &&
+                    (pendingRenders == 0 || releaseEngineAfterUse || resume != null || lifetime.IsCancellationRequested)) {
+                    toDispose = DetachCachedEngineLocked();
+                }
+            }
+            toDispose?.Dispose();
+            if (acquiredQueue) queue.Release();
+        }
     }
 
     internal Task AcceptAsync(PhotoEditState record,BitmapSource image,string? look,string expectedResources,int aiBackend,string aiDevice)
@@ -197,11 +381,17 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
     public async ValueTask DisposeAsync()
     {
         resourceWatch?.Dispose();
-        lifetime.Cancel();Task[] pending;lock(gate)pending=tasks.ToArray();
-        try {await Task.WhenAll(pending).ConfigureAwait(false);}catch { }
-        cachedEngine?.Dispose();
-        cachedEngine=null;
-        cachedEngineKey=null;
-        queue.Dispose();lifetime.Dispose();
+        lifetime.Cancel();
+        TaskCompletionSource<bool>? previous;
+        lock (gate) { previous = resume; resume = null; }
+        previous?.TrySetResult(true);
+        Task[] pending;
+        lock (gate) pending = tasks.ToArray();
+        try { await Task.WhenAll(pending).ConfigureAwait(false); } catch { }
+        IPreviewRenderSession? toDispose;
+        lock (gate) toDispose = DetachCachedEngineLocked();
+        toDispose?.Dispose();
+        queue.Dispose();
+        lifetime.Dispose();
     }
 }
