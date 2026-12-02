@@ -82,10 +82,10 @@ internal object AdjustmentTransferValues {
         values[AdjustmentField.LOOK] = AdjustmentValue.Object(mapOf("kind" to AdjustmentValue.Text(kind),
             "id" to (id?.let(AdjustmentValue::Text) ?: AdjustmentValue.Null)))
         values[AdjustmentField.OPTICAL_DIFFUSION] = s.opticalDiffusionJson?.let {
-            AdjustmentPayload.decodeJsonObject(OpticalDiffusionSettings.fromJson(it).toJson())
+            OpticalDiffusionSettings.fromJson(it).toNormalizedJson()?.let(AdjustmentPayload::decodeJsonObject)
         } ?: AdjustmentValue.Null
         values[AdjustmentField.FILM_EMULSION] = s.filmEmulsionJson?.let {
-            AdjustmentPayload.decodeJsonObject(FilmEmulsionSettings.fromJson(it).toJson())
+            FilmEmulsionSettings.fromJson(it).toNormalizedJson()?.let(AdjustmentPayload::decodeJsonObject)
         } ?: AdjustmentValue.Null
         values[AdjustmentField.EXPOSURE_MODE] = AdjustmentValue.Text(if (!context.isRaw) "sensor" else listOf("scene", "preview", "sensor")[s.exposureMode])
         if (!context.isRaw) {
@@ -206,13 +206,13 @@ internal object AdjustmentTransferValues {
         payload[AdjustmentField.OPTICAL_DIFFUSION]?.let { value ->
             result = result.copy(
                 opticalDiffusionJson = if (value == AdjustmentValue.Null) null
-                else OpticalDiffusionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toJson(),
+                else OpticalDiffusionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toNormalizedJson(),
             )
         }
         payload[AdjustmentField.FILM_EMULSION]?.let { value ->
             result = result.copy(
                 filmEmulsionJson = if (value == AdjustmentValue.Null) null
-                else FilmEmulsionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toJson(),
+                else FilmEmulsionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toNormalizedJson(),
             )
         }
         if (payload[AdjustmentField.BW_ENABLED] != null || payload[AdjustmentField.BW_MIXER] != null) {

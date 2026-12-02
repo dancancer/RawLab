@@ -17,6 +17,7 @@ import zlib
 ERROR_CODES = {
     "invalid_argument", "invalid_recipe", "io_error", "processing_error",
     "unsupported", "out_of_memory", "output_io_error",
+    "cancelled", "ai_not_ready", "license_required",
 }
 COMMANDS = {
     "capabilities", "validate_recipe", "info", "preview", "export",
@@ -98,7 +99,7 @@ class AgentCommands(unittest.TestCase):
             self.assertTrue(value["error"]["message"])
             if value["error"]["status"] is not None:
                 self.assertEqual(type(value["error"]["status"]), int)
-                self.assertIn(value["error"]["status"], range(1, 7))
+                self.assertIn(value["error"]["status"], range(1, 10))
         return value
 
     def test_capabilities_and_flag_order(self):
@@ -106,7 +107,7 @@ class AgentCommands(unittest.TestCase):
         declared = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         proraw = "proraw" in declared["input_types"]
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "save_preset", "sync_photo_edit",
@@ -779,6 +780,81 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(st2["aiDenoiseStrength"], 80.0)
             self.assertEqual(st2["lutID"], "builtin:astia")
             self.assertEqual(st2["FutureUnknown"], {"v": 15})
+
+    def test_v21_analog_print_transfer_and_save_preset_round_trip(self):
+        dng_src = pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng"
+        diff_obj = {
+            "enabled": True,
+            "family": "Black Pro-Mist",
+            "preset": "Quarter",
+            "intensity": 1.25,
+            "focal_mm": 50.0,
+            "edge_mode": "repeated",
+            "edge_gain": 1.15,
+            "highlight_boost_ev": 0.5,
+            "highlight_recovery": {"enabled": True, "radius": 10.0, "saturation": 1.75, "clip_start": 1.0},
+        }
+        film_obj = {
+            "enabled": True,
+            "stock": "Portra 400",
+            "print_profile": "Kodak 2383",
+            "format": "35mm",
+            "strength": 0.85,
+            "exposure_ev": 0.25,
+            "halation": {"enabled": True, "amount": 0.75, "threshold_ev": 1.4, "radius_scale": 1.2, "amber_ratio": 0.3},
+            "grain": {"enabled": False, "amount": 0.8, "iso": 400.0, "chroma_coupling": 0.5, "exposure_coupling": 1.1, "seed": 42},
+            "lab": {"vibrance": 0.15, "density": -0.1, "separation": 0.2},
+            "acutance": {"enabled": True, "amount": 0.25, "radius": 1.5, "ringing": 0.25},
+        }
+        v21_recipe = self.root / "v21_analog.json"
+        v21_recipe.write_text(json.dumps({
+            "schema_version": 21,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": str(dng_src), "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+                "optical_diffusion": diff_obj,
+                "film_emulsion": film_obj,
+            },
+            "output": {"path": "unused.png", "format": "png"},
+        }), encoding="utf-8")
+
+        pt = self.envelope(self.run_cli("--recipe", v21_recipe, "--print-transfer", "--json"), "print_transfer")["result"]
+        vals = pt["values"]
+        self.assertEqual(vals["looks.optical_diffusion"], diff_obj)
+        self.assertEqual(vals["looks.film_emulsion"], film_obj)
+
+        data_dir = self.root / "gui-v21"
+        preset_req = self.root / "v21_preset_req.json"
+        preset_req.write_text(json.dumps({
+            "data_dir": str(data_dir),
+            "name": "CLI V21 Analog",
+            "is_raw": pt["source"]["is_raw"],
+            "processing_version": pt["source"]["processing_version"],
+            "values": vals,
+        }), encoding="utf-8")
+        preset_env = self.envelope(self.run_cli("--save-preset", "--request", preset_req, "--json"), "save_preset")
+        self.assertEqual(preset_env["result"]["action"], "created")
+        saved_vals = json.loads((data_dir / "Presets" / "presets.json").read_text(encoding="utf-8"))["presets"][0]["payload"]["values"]
+        self.assertEqual(saved_vals["looks.optical_diffusion"], diff_obj)
+        self.assertEqual(saved_vals["looks.film_emulsion"], film_obj)
+
+        # A v21 recipe omitting Analog blocks emits explicit null transfer values.
+        v21_empty = self.root / "v21_empty.json"
+        v21_empty.write_text(json.dumps({
+            "schema_version": 21,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": str(dng_src), "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+            },
+            "output": {"path": "unused.png", "format": "png"},
+        }), encoding="utf-8")
+        pt_empty = self.envelope(self.run_cli("--recipe", v21_empty, "--print-transfer", "--json"), "print_transfer")["result"]
+        self.assertIsNone(pt_empty["values"]["looks.optical_diffusion"])
+        self.assertIsNone(pt_empty["values"]["looks.film_emulsion"])
 
 
 if __name__ == "__main__":

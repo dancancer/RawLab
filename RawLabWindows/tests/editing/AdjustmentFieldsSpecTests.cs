@@ -328,6 +328,45 @@ public sealed class AdjustmentFieldsSpecTests
         }));
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public void AnalogTransferOmittedGrainAndDisabledNormalization()
+    {
+        Assert.False(new AnalogGrainSettings().Enabled);
+        Assert.False(FilmEmulsionSettings.Default.EffectiveGrain.Enabled);
+
+        var identity = new OriginalIdentity("analog-norm.ARW", 1, 2, 3);
+        var ctx = new AdjustmentTransferContext("analog-norm.ARW", IsRaw: true);
+        var source = new AdjustmentSource("omitted-grain.ARW", IsRaw: true, ProcessingVersion: 3);
+
+        var omittedGrainPayload = new AdjustmentPayload(source, new Dictionary<AdjustmentField, JsonElement> {
+            [AdjustmentField.FilmEmulsion] = AdjustmentPayload.Value(new {
+                enabled = true,
+                stock = "Portra 400",
+                format = "35mm",
+                strength = 0.85
+            })
+        });
+        var applied = AdjustmentTransfer.Prepare(omittedGrainPayload, new SavedEdit(identity, new Adjustments().Capture(), null), ctx);
+        var appliedFilm = FilmEmulsionSettings.FromJson(applied.Settings.FilmEmulsion);
+        Assert.True(appliedFilm.Enabled);
+        Assert.Equal("Portra 400", appliedFilm.Stock);
+        Assert.False(appliedFilm.EffectiveGrain.Enabled);
+
+        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
+        var disabledPayload = new AdjustmentPayload(source, new Dictionary<AdjustmentField, JsonElement> {
+            [AdjustmentField.OpticalDiffusion] = AdjustmentPayload.Value(new { enabled = false }),
+            [AdjustmentField.FilmEmulsion] = AdjustmentPayload.Value(new { enabled = false })
+        });
+        var normalized = AdjustmentTransfer.Prepare(disabledPayload, applied, ctx);
+        Assert.Null(normalized.Settings.OpticalDiffusion);
+        Assert.Null(normalized.Settings.FilmEmulsion);
+
+        var err = Assert.Throws<AdjustmentTransferException>(() =>
+            AdjustmentTransfer.Capture(AdjustmentScope.Modified, normalized, ctx));
+        Assert.Equal(AdjustmentFailure.EmptyScope, err.Failure);
+    }
+
     private static void AssertModelSpecMatchesJson(string fid, AdjustmentFieldModelSpec actual, JsonElement json)
     {
         Assert.Equal(json.GetProperty("supported").GetBoolean(), actual.Supported);

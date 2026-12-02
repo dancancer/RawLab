@@ -64,10 +64,12 @@ internal static class AdjustmentTransferValues
         else { kind="managed";id=edit.Look; }
         Put(F.Look,new {kind,id});
         result[F.OpticalDiffusion] = s.OpticalDiffusion is { } od
-            ? OpticalDiffusionSettings.FromJson(od).ToJsonElement()
+            && OpticalDiffusionSettings.FromJson(od).ToNormalizedJsonElement() is { } normOd
+            ? normOd
             : Value<object?>(null);
         result[F.FilmEmulsion] = s.FilmEmulsion is { } fe
-            ? FilmEmulsionSettings.FromJson(fe).ToJsonElement()
+            && FilmEmulsionSettings.FromJson(fe).ToNormalizedJsonElement() is { } normFe
+            ? normFe
             : Value<object?>(null);
         Put(F.ExposureMode,context.IsRaw ? new[]{"scene","preview","sensor"}[s.ExposureMode] : "sensor");
         if (!context.IsRaw) {
@@ -209,10 +211,10 @@ internal static class AdjustmentTransferValues
             s = s with { SelectiveColor = scVal.IsDefault ? null : scVal };
         }
         if (p[F.OpticalDiffusion] is {} odElem) {
-            s = s with { OpticalDiffusion = Null(odElem) ? null : OpticalDiffusionSettings.FromJson(odElem).ToJsonElement() };
+            s = s with { OpticalDiffusion = Null(odElem) ? null : OpticalDiffusionSettings.FromJson(odElem).ToNormalizedJsonElement() };
         }
         if (p[F.FilmEmulsion] is {} feElem) {
-            s = s with { FilmEmulsion = Null(feElem) ? null : FilmEmulsionSettings.FromJson(feElem).ToJsonElement() };
+            s = s with { FilmEmulsion = Null(feElem) ? null : FilmEmulsionSettings.FromJson(feElem).ToNormalizedJsonElement() };
         }
         if (p[F.BwEnabled] != null || p[F.BwMixer] != null) {
             var bw = s.BwMixer ?? new();

@@ -124,6 +124,10 @@
             "radius",
             "saturation"
           ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
           "radius": {
             "min": 1.0,
             "max": 32.0,
@@ -214,6 +218,10 @@
             "radius_scale",
             "threshold_ev"
           ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
           "amount": {
             "min": 0.0,
             "max": 2.5,
@@ -245,6 +253,10 @@
             "iso",
             "seed"
           ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
           "amount": {
             "min": 0.0,
             "max": 2.5,
@@ -290,6 +302,10 @@
             "radius",
             "ringing"
           ],
+          "enabled": {
+            "value_type": "boolean",
+            "default": false
+          },
           "amount": {
             "min": 0.0,
             "max": 1.5,

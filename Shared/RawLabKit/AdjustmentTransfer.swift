@@ -1204,8 +1204,8 @@ public enum AdjustmentTransfer {
             else { look = ["kind": .string("managed"), "id": .string(filmID)] }
         }
         result[Field.look.rawValue] = .object(look)
-        result[Field.opticalDiffusion.rawValue] = s.opticalDiffusion.map(\.transferValue) ?? .null
-        result[Field.filmEmulsion.rawValue] = s.filmEmulsion.map(\.transferValue) ?? .null
+        result[Field.opticalDiffusion.rawValue] = s.opticalDiffusion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
+        result[Field.filmEmulsion.rawValue] = s.filmEmulsion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
         result[Field.exposureMode.rawValue] = .string(!isRaw ? "sensor" : s.exposureMode == .scene ? "scene" : s.exposureMode == .preview ? "preview" : "sensor")
         let camera = !isRaw || (context.usesAsShotWhiteBalanceFromSettings ? s.usesAsShotWhiteBalance : s.whiteBalanceMode == .camera), hasRecipe = s.masterRecipeID != nil
         let rasterRelative = !isRaw && !hasRecipe && (s.temperature != 6500 || s.tint != 0)

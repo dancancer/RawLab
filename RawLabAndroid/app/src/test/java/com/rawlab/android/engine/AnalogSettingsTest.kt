@@ -1,5 +1,6 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.adjustments.AdjustmentFailure
 import com.rawlab.android.adjustments.AdjustmentField
 import com.rawlab.android.adjustments.AdjustmentPayload
 import com.rawlab.android.adjustments.AdjustmentScope
@@ -209,5 +210,49 @@ class AnalogSettingsTest {
         org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
             AdjustmentPayload(badSource, mapOf(AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true), "grain" to AdjustmentValue.Object(mapOf("seed" to AdjustmentValue.Number(-1.0)))))))
         }
+    }
+
+    @Test
+    fun analogTransferOmittedGrainAndDisabledNormalization() {
+        assertFalse(AnalogGrainSettings().enabled)
+        assertFalse(FilmEmulsionSettings().grain.enabled)
+
+        val ctx = AdjustmentTransferContext("analog-norm.ARW", isRaw = true)
+        val source = AdjustmentSource("omitted-grain.ARW", isRaw = true, processingVersion = 3)
+        val omittedGrainPayload = AdjustmentPayload(
+            source,
+            mapOf(
+                AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(
+                    mapOf(
+                        "enabled" to AdjustmentValue.Boolean(true),
+                        "stock" to AdjustmentValue.Text("Portra 400"),
+                        "format" to AdjustmentValue.Text("35mm"),
+                        "strength" to AdjustmentValue.Number(0.85),
+                    ),
+                ),
+            ),
+        )
+        val applied = AdjustmentTransfer.prepare(omittedGrainPayload, EditSettings(), ctx)
+        val appliedFilm = FilmEmulsionSettings.fromJson(applied.filmEmulsionJson)
+        assertTrue(appliedFilm.enabled)
+        assertEquals("Portra 400", appliedFilm.stock)
+        assertFalse(appliedFilm.grain.enabled)
+
+        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
+        val disabledPayload = AdjustmentPayload(
+            source,
+            mapOf(
+                AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(false))),
+                AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(false))),
+            ),
+        )
+        val normalized = AdjustmentTransfer.prepare(disabledPayload, applied, ctx)
+        assertNull(normalized.opticalDiffusionJson)
+        assertNull(normalized.filmEmulsionJson)
+
+        val empty = org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.capture(AdjustmentScope.Modified, normalized, ctx)
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, empty.reason)
     }
 }

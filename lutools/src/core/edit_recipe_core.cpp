@@ -1160,8 +1160,8 @@ CanonicalEditState parseSdrState(
                 const auto& acu = film.at("acutance");
                 fields(acu, "edits.film_emulsion.acutance", {"enabled", "amount", "radius", "ringing"});
                 (void)boolean(acu, "enabled", "edits.film_emulsion.acutance");
-                (void)number(acu, "amount", 0.35f, 0.0, 1.5, "edits.film_emulsion.acutance");
-                (void)number(acu, "radius", 1.2f, 0.4, 6.0, "edits.film_emulsion.acutance");
+                (void)number(acu, "amount", 0.25f, 0.0, 1.5, "edits.film_emulsion.acutance");
+                (void)number(acu, "radius", 1.5f, 0.4, 6.0, "edits.film_emulsion.acutance");
                 (void)number(acu, "ringing", 0.25f, 0.0, 1.0, "edits.film_emulsion.acutance");
             }
             parsed.analog.filmPresent = true;

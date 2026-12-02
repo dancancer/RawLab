@@ -132,4 +132,48 @@ final class AnalogSettingsTests: XCTestCase {
             XCTAssertEqual(error as? CanonicalEditRecipeError, .invalidFilmEmulsion)
         }
     }
+
+    func testGrainDefaultFalseOmittedGrainTransferAndDisabledNormalization() throws {
+        // Engine contract: AnalogGrainSettings.enabled defaults to false across all clients.
+        XCTAssertFalse(AnalogGrainSettings().enabled)
+        XCTAssertFalse(FilmEmulsionSettings().grain.enabled)
+
+        // Omitting `grain` in a film_emulsion payload must decode & transfer with grain.enabled == false.
+        let omittedGrainJSON = """
+        { "enabled": true, "stock": "Portra 400", "format": "35mm", "strength": 0.85 }
+        """
+        let decodedFilm = try JSONDecoder().decode(FilmEmulsionSettings.self, from: Data(omittedGrainJSON.utf8))
+        XCTAssertTrue(decodedFilm.enabled)
+        XCTAssertFalse(decodedFilm.grain.enabled)
+
+        let source = AdjustmentTransferSource(identifier: "omitted-grain.ARW", isRaw: true, processingVersion: 3, recipe: nil)
+        let transferPayload = try AdjustmentTransferPayload(source: source, values: [
+            AdjustmentTransferField.filmEmulsion.rawValue: .object([
+                "enabled": .boolean(true),
+                "stock": .string("Portra 400"),
+                "format": .string("35mm"),
+                "strength": .number(0.85)
+            ])
+        ])
+        let ctx = AdjustmentTransferContext(identifier: "target.ARW", isRaw: true)
+        let applied = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: Adjustments()), context: ctx)
+        XCTAssertEqual(applied.settings.filmEmulsion?.stock, "Portra 400")
+        XCTAssertEqual(applied.settings.filmEmulsion?.grain.enabled, false)
+
+        // Applying disabled default objects (including Android/Windows-serialized iso: 0.0) must normalize to nil
+        // and leave Modified capture empty rather than flagging default Analog fields as modified.
+        let disabledPayload = try AdjustmentTransferPayload(source: source, values: [
+            AdjustmentTransferField.opticalDiffusion.rawValue: .object(["enabled": .boolean(false)]),
+            AdjustmentTransferField.filmEmulsion.rawValue: .object([
+                "enabled": .boolean(false),
+                "grain": .object(["enabled": .boolean(false), "iso": .number(0.0)])
+            ])
+        ])
+        let normalized = try MacAdjustmentTransfer.prepare(payload: disabledPayload, target: applied, context: ctx)
+        XCTAssertNil(normalized.settings.opticalDiffusion)
+        XCTAssertNil(normalized.settings.filmEmulsion)
+        XCTAssertThrowsError(try MacAdjustmentTransfer.capture(scope: .modified, snapshot: normalized, context: ctx)) { error in
+            XCTAssertEqual(error as? AdjustmentTransferError, .emptyScope)
+        }
+    }
 }
