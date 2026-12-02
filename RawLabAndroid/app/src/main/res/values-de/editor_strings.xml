@@ -43,6 +43,7 @@
     <string name="analog_edge_vignette">"Vignettierung"</string>
     <string name="analog_export_license_required">"Das aktuelle Analog-Dunkelkammer-Rezept erfordert zum Exportieren eine RawLab-Analog-Pro-Offline-Lizenz."</string>
     <string name="analog_film_advanced">"Erweiterte Filmparameter"</string>
+    <string name="analog_film_emulsion">"Filmentwicklung"</string>
     <string name="analog_film_exposure">"Belichtungsdichte-Kompensation"</string>
     <string name="analog_film_format">"Filmformat"</string>
     <string name="analog_film_stock">"Filmemulsion"</string>
@@ -83,6 +84,7 @@
     <string name="analog_license_status_active_detail">"Lizenziert für: %1$s · Hauptversion: %2$s"</string>
     <string name="analog_license_status_free_detail">"Derzeit sind nur die kostenlosen 2+2-Rezepte exportierbar; alle 52+20-Rezepte bieten Live-Vorschau."</string>
     <string name="analog_manual_focal_toggle">"35-mm-Brennweite überschreiben"</string>
+    <string name="analog_optical_diffusion">"Optische Diffusion"</string>
     <string name="analog_print_auto">"Automatische Zuordnung"</string>
     <string name="analog_print_none">"Kein Abzugspapier (Direktnegativ)"</string>
     <string name="analog_print_profile">"Abzugspapier / Print"</string>

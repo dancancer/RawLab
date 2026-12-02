@@ -43,6 +43,7 @@
     <string name="analog_edge_vignette">"Viñeta"</string>
     <string name="analog_export_license_required">"La receta actual del Cuarto Oscuro Analógico requiere una licencia sin conexión de RawLab Analog Pro para exportar."</string>
     <string name="analog_film_advanced">"Parámetros avanzados de película"</string>
+    <string name="analog_film_emulsion">"Emulsión de película"</string>
     <string name="analog_film_exposure">"Compensación de densidad"</string>
     <string name="analog_film_format">"Formato de película"</string>
     <string name="analog_film_stock">"Película"</string>
@@ -83,6 +84,7 @@
     <string name="analog_license_status_active_detail">"Licencia de: %1$s · Versión principal: %2$s"</string>
     <string name="analog_license_status_free_detail">"Actualmente solo se pueden exportar las 2+2 fórmulas gratuitas; las 52+20 admiten vista previa en vivo."</string>
     <string name="analog_manual_focal_toggle">"Anular focal equivalente 35 mm"</string>
+    <string name="analog_optical_diffusion">"Difusión óptica"</string>
     <string name="analog_print_auto">"Coincidencia automática"</string>
     <string name="analog_print_none">"Sin papel de copia (Negativo directo)"</string>
     <string name="analog_print_profile">"Papel de copia / Print"</string>

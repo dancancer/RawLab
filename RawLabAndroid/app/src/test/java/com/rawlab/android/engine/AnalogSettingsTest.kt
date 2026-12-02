@@ -1,5 +1,15 @@
 package com.rawlab.android.engine
 
+import com.rawlab.android.adjustments.AdjustmentFailure
+import com.rawlab.android.adjustments.AdjustmentField
+import com.rawlab.android.adjustments.AdjustmentPayload
+import com.rawlab.android.adjustments.AdjustmentScope
+import com.rawlab.android.adjustments.AdjustmentSource
+import com.rawlab.android.adjustments.AdjustmentSummary
+import com.rawlab.android.adjustments.AdjustmentTransfer
+import com.rawlab.android.adjustments.AdjustmentTransferContext
+import com.rawlab.android.adjustments.AdjustmentTransferException
+import com.rawlab.android.adjustments.AdjustmentValue
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorAdjustmentGroup
 import com.rawlab.android.editor.EditorAdjustmentRules
@@ -132,5 +142,117 @@ class AnalogSettingsTest {
             "Calling AnalogBridge before initializeAsync(context) must not permanently lock initializedOnce=true",
             AnalogBridge.isInitializedForTest(),
         )
+    }
+
+    @Test
+    fun analogCopyPastePresetRoundTripSummaryAndValidation() {
+        val diff = OpticalDiffusionSettings(
+            enabled = true,
+            family = "Black Pro-Mist",
+            preset = "Quarter",
+            intensity = 1.25,
+            focalMm = 50.0,
+            edgeMode = "repeated",
+            edgeGain = 1.15,
+            highlightBoostEv = 0.5,
+            highlightRecovery = AnalogHighlightRecoverySettings(enabled = true, radius = 10.0, saturation = 1.75, clipStart = 1.0),
+        )
+        val film = FilmEmulsionSettings(
+            enabled = true,
+            stock = "Portra 400",
+            printProfile = "Kodak 2383",
+            format = "35mm",
+            strength = 0.85,
+            exposureEv = 0.25,
+            halation = AnalogHalationSettings(enabled = true, amount = 0.75, thresholdEv = 1.4, radiusScale = 1.2, amberRatio = 0.3),
+            grain = AnalogGrainSettings(enabled = true, amount = 0.8, iso = 400.0, chromaCoupling = 0.5, exposureCoupling = 1.1, seed = 42L),
+            lab = AnalogLabSettings(vibrance = 0.15, density = -0.1, separation = 0.2),
+            acutance = AnalogAcutanceSettings(enabled = true, amount = 0.4, radius = 1.5, ringing = 0.2),
+        )
+        val src = EditSettings(opticalDiffusionJson = diff.toJson(), filmEmulsionJson = film.toJson())
+        val ctx = AdjustmentTransferContext("analog-src.ARW", isRaw = true)
+
+        val payload = AdjustmentTransfer.capture(AdjustmentScope.Modified, src, ctx)
+        assertEquals(setOf(AdjustmentField.OPTICAL_DIFFUSION, AdjustmentField.FILM_EMULSION), payload.fields)
+
+        val decoded = AdjustmentPayload.decode(payload.encode())
+        assertEquals(payload, decoded)
+
+        val applied = AdjustmentTransfer.prepare(decoded, EditSettings(), ctx)
+        assertEquals(diff, OpticalDiffusionSettings.fromJson(applied.opticalDiffusionJson))
+        assertEquals(film, FilmEmulsionSettings.fromJson(applied.filmEmulsionJson))
+
+        val summary = AdjustmentSummary(decoded, java.util.Locale.SIMPLIFIED_CHINESE)
+        assertEquals("Black Pro-Mist · Quarter · 125%", summary.valueText(AdjustmentField.OPTICAL_DIFFUSION))
+        assertEquals("Portra 400 · 35mm · 85%", summary.valueText(AdjustmentField.FILM_EMULSION))
+
+        val clearPayload = AdjustmentPayload(
+            AdjustmentSource("clear.ARW", isRaw = true, processingVersion = 3),
+            mapOf(
+                AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Null,
+                AdjustmentField.FILM_EMULSION to AdjustmentValue.Null,
+            ),
+        )
+        val cleared = AdjustmentTransfer.prepare(clearPayload, applied, ctx)
+        assertNull(cleared.opticalDiffusionJson)
+        assertNull(cleared.filmEmulsionJson)
+
+        val badSource = AdjustmentSource("bad.ARW", isRaw = true, processingVersion = 3)
+        org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(badSource, mapOf(AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true), "intensity" to AdjustmentValue.Number(5.0)))))
+        }
+        org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(badSource, mapOf(AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true), "bogus" to AdjustmentValue.Number(1.0)))))
+        }
+        org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(badSource, mapOf(AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true), "format" to AdjustmentValue.Text("999mm")))))
+        }
+        org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentPayload(badSource, mapOf(AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(true), "grain" to AdjustmentValue.Object(mapOf("seed" to AdjustmentValue.Number(-1.0)))))))
+        }
+    }
+
+    @Test
+    fun analogTransferOmittedGrainAndDisabledNormalization() {
+        assertFalse(AnalogGrainSettings().enabled)
+        assertFalse(FilmEmulsionSettings().grain.enabled)
+
+        val ctx = AdjustmentTransferContext("analog-norm.ARW", isRaw = true)
+        val source = AdjustmentSource("omitted-grain.ARW", isRaw = true, processingVersion = 3)
+        val omittedGrainPayload = AdjustmentPayload(
+            source,
+            mapOf(
+                AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(
+                    mapOf(
+                        "enabled" to AdjustmentValue.Boolean(true),
+                        "stock" to AdjustmentValue.Text("Portra 400"),
+                        "format" to AdjustmentValue.Text("35mm"),
+                        "strength" to AdjustmentValue.Number(0.85),
+                    ),
+                ),
+            ),
+        )
+        val applied = AdjustmentTransfer.prepare(omittedGrainPayload, EditSettings(), ctx)
+        val appliedFilm = FilmEmulsionSettings.fromJson(applied.filmEmulsionJson)
+        assertTrue(appliedFilm.enabled)
+        assertEquals("Portra 400", appliedFilm.stock)
+        assertFalse(appliedFilm.grain.enabled)
+
+        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
+        val disabledPayload = AdjustmentPayload(
+            source,
+            mapOf(
+                AdjustmentField.OPTICAL_DIFFUSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(false))),
+                AdjustmentField.FILM_EMULSION to AdjustmentValue.Object(mapOf("enabled" to AdjustmentValue.Boolean(false))),
+            ),
+        )
+        val normalized = AdjustmentTransfer.prepare(disabledPayload, applied, ctx)
+        assertNull(normalized.opticalDiffusionJson)
+        assertNull(normalized.filmEmulsionJson)
+
+        val empty = org.junit.Assert.assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.capture(AdjustmentScope.Modified, normalized, ctx)
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, empty.reason)
     }
 }

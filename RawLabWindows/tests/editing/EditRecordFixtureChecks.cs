@@ -843,10 +843,16 @@ internal static class EditRecordFixtureChecks
         var bwMixer = new BwMixerSettings();
         var sharpenV2 = new SharpenV2Settings();
         var filmOptics = new FilmOpticsSettings();
+        JsonElement? opticalDiffusion = null;
+        JsonElement? filmEmulsion = null;
 
         if (hasSdr)
         {
             if (sdrValues.TryGetProperty("looks.strength", out var ls)) values[(int)Parameter.Strength] = ls.GetDouble();
+            if (sdrValues.TryGetProperty("looks.optical_diffusion", out var od) && od.ValueKind == JsonValueKind.Object)
+                opticalDiffusion = od.Clone();
+            if (sdrValues.TryGetProperty("looks.film_emulsion", out var fe) && fe.ValueKind == JsonValueKind.Object)
+                filmEmulsion = fe.Clone();
             if (sdrValues.TryGetProperty("light.exposure", out var le)) values[(int)Parameter.Exposure] = le.GetDouble();
             if (sdrValues.TryGetProperty("light.exposure_mode", out var em))
             {
@@ -1025,6 +1031,8 @@ internal static class EditRecordFixtureChecks
             BwMixer = bwMixer.IsDefault ? null : bwMixer,
             SharpenV2 = sharpenV2.IsDefault ? null : sharpenV2,
             FilmOptics = filmOptics.IsDefault ? null : filmOptics,
+            OpticalDiffusion = opticalDiffusion,
+            FilmEmulsion = filmEmulsion,
             ProRAWDecodeVersion = proRawDecodeVersion
         };
         _ = snapshot.Restore();
@@ -1260,6 +1268,10 @@ internal static class EditRecordFixtureChecks
             if (sdrValues.TryGetProperty("effects.bloom.amount", out var ba)) Expect(Approx(fo.BloomAmount, ba.GetDouble()), "bloom.amount");
             if (sdrValues.TryGetProperty("effects.bloom.threshold", out var bt)) Expect(Approx(fo.BloomThreshold, bt.GetDouble()), "bloom.threshold");
             if (sdrValues.TryGetProperty("effects.bloom.radius", out var br)) Expect(Approx(fo.BloomRadius, br.GetDouble()), "bloom.radius");
+            if (sdrValues.TryGetProperty("looks.optical_diffusion", out var expOd) && expOd.ValueKind == JsonValueKind.Object)
+                Expect(s.OpticalDiffusion is { } gotOd && OpticalDiffusionSettings.FromJson(gotOd).Equals(OpticalDiffusionSettings.FromJson(expOd)), "looks.optical_diffusion");
+            if (sdrValues.TryGetProperty("looks.film_emulsion", out var expFe) && expFe.ValueKind == JsonValueKind.Object)
+                Expect(s.FilmEmulsion is { } gotFe && FilmEmulsionSettings.FromJson(gotFe).Equals(FilmEmulsionSettings.FromJson(expFe)), "looks.film_emulsion");
 
             if (sdrValues.TryGetProperty("detail.sharpening", out var dsh)) Expect(Approx(s.Values[(int)Parameter.Sharpening], dsh.GetDouble()), "sharpening");
             if (sdrValues.TryGetProperty("detail.denoise.chroma_mode", out var cm)) Expect(s.DisplayChromaDenoise == cm.GetInt32(), "chroma_mode");

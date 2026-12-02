@@ -248,7 +248,7 @@ data class FilmEmulsionSettings(
                 val chroma = if (go.has("chroma_coupling") && !go.isNull("chroma_coupling")) {
                     go.optDouble("chroma_coupling", Double.NaN).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
                 } else null
-                val seed = if (go.has("seed") && !go.isNull("seed")) go.optLong("seed", -1L).takeIf { it >= 0L } else null
+                val seed = if (go.has("seed") && !go.isNull("seed")) go.optLong("seed", -1L).takeIf { it in 0L..0xFFFFFFFFL } else null
                 AnalogGrainSettings(
                     enabled = go.optBoolean("enabled", false),
                     amount = go.optDouble("amount", 1.0).let { if (it.isFinite()) it.coerceIn(0.0, 2.5) else 1.0 },

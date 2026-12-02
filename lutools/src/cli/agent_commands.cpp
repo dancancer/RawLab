@@ -611,6 +611,14 @@ Json recipeToTransferPayload(const EditRecipe& recipe) {
         values["geometry.lens.defringe_green_amount"] = recipe.defringe.greenAmount;
         values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
+    if (recipe.schemaVersion >= 21) {
+        values["looks.optical_diffusion"] = (recipe.analog.diffusionPresent && !recipe.analog.diffusionJson.empty())
+            ? Json::parse(recipe.analog.diffusionJson)
+            : Json(nullptr);
+        values["looks.film_emulsion"] = (recipe.analog.filmPresent && !recipe.analog.filmJson.empty())
+            ? Json::parse(recipe.analog.filmJson)
+            : Json(nullptr);
+    }
     const int procVer = static_cast<int>(recipe.processingVersion);
     return {
         {"payload_version", 1},
@@ -670,7 +678,7 @@ int runAgentCommands(int argc, char* argv[]) {
         if (savePreset || syncPhotoEdit) {
             if (status.is_number_integer()) {
                 const int codeVal = status.get<int>();
-                if (codeVal >= 1 && codeVal <= 8) return codeVal;
+                if (codeVal >= 1 && codeVal <= 9) return codeVal;
             }
             if (code == "invalid_argument") return 2;
             if (code == "io_error") return 3;
@@ -679,6 +687,7 @@ int runAgentCommands(int argc, char* argv[]) {
             if (code == "output_io_error") return 6;
             if (code == "cancelled") return 7;
             if (code == "ai_not_ready") return 8;
+            if (code == "license_required") return 9;
         }
         return 1;
     };
@@ -773,6 +782,7 @@ int runAgentCommands(int argc, char* argv[]) {
             versions.push_back(18);
             if (hdrAvailable()) versions.push_back(19);
             versions.push_back(20);
+            versions.push_back(21);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
                 {"input_types", inputs},

@@ -20,7 +20,7 @@ from .errors import AdapterError
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
 OPTIONAL_COMMANDS = {"analyze", "print_transfer", "save_preset", "sync_photo_edit"}
 COMMANDS = REQUIRED_COMMANDS | OPTIONAL_COMMANDS
-RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}
 MAX_JSON_BYTES = 4 * 1024 * 1024
 IO_ERROR_STATUS = 3
 logger = logging.getLogger(__name__)
@@ -216,9 +216,9 @@ class CliAdapter:
                     or not isinstance(error.get("code"), str)
                     or error.get("code") not in {"invalid_argument", "unsupported", "io_error", "processing_error",
                                                   "out_of_memory", "output_io_error", "invalid_recipe",
-                                                  "cancelled", "ai_not_ready"}
+                                                  "cancelled", "ai_not_ready", "license_required"}
                     or not isinstance(error.get("message"), str)
-                    or (error.get("status") is not None and (type(error["status"]) is not int or not 1 <= error["status"] <= 8))):
+                    or (error.get("status") is not None and (type(error["status"]) is not int or not 1 <= error["status"] <= 9))):
                 raise AdapterError("CLI returned an invalid error envelope", "processing_error")
             return Envelope(command, False, error=Error(error["code"], error["message"], error.get("status")))
         except TimeoutError as e:

@@ -57,6 +57,12 @@ public struct AdjustmentTransferSummary {
             let denoise = camera.fbddLevel == 0 ? text("关闭") : "FBDD \(camera.fbddLevel)"
             return [whiteBalance, exposure, denoise].joined(separator: " · ")
         case .strength: return number((value.number ?? 0) * 100) + "%"
+        case .opticalDiffusion:
+            guard value != .null, let diff = value.opticalDiffusionSettings, diff.enabled else { return text("停用") }
+            return diff.family + " · " + diff.preset + " · " + percent(diff.intensity, signed: false)
+        case .filmEmulsion:
+            guard value != .null, let film = value.filmEmulsionSettings, film.enabled else { return text("停用") }
+            return film.stock + " · " + film.format.rawValue + " · " + percent(film.strength, signed: false)
         case .exposure, .hdrSDRExposure: return number(value.number ?? 0, minimumFractionDigits: 2, signed: true) + " EV"
         case .hdrPeakLimit:
             return value.number == 0 ? text("不限") : number(value.number ?? 0, signed: true) + " EV"

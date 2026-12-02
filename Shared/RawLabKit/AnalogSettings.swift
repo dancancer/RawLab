@@ -204,7 +204,7 @@ public struct AnalogGrainSettings: Codable, Equatable, Hashable, Sendable {
     public static let chromaRange: ClosedRange<Double> = 0.0...1.0
     public static let exposureCouplingRange: ClosedRange<Double> = 0.0...2.0
 
-    public var enabled: Bool = true
+    public var enabled: Bool = false
     public var amount: Double = 1.0
     public var isoOverride: Double? = nil
     public var chromaCoupling: Double? = nil
@@ -212,7 +212,7 @@ public struct AnalogGrainSettings: Codable, Equatable, Hashable, Sendable {
     public var seed: UInt32? = nil
 
     public init(
-        enabled: Bool = true,
+        enabled: Bool = false,
         amount: Double = 1.0,
         isoOverride: Double? = nil,
         chromaCoupling: Double? = nil,
@@ -227,7 +227,13 @@ public struct AnalogGrainSettings: Codable, Equatable, Hashable, Sendable {
         self.seed = seed
     }
 
-    public var isDefault: Bool { self == Self() }
+    public var isDefault: Bool {
+        !enabled && amount == 1.0
+            && (isoOverride == nil || isoOverride == 0.0)
+            && chromaCoupling == nil
+            && exposureCoupling == 1.0
+            && seed == nil
+    }
     public var isValid: Bool {
         amount.isFinite && Self.amountRange.contains(amount)
             && (isoOverride.map { $0.isFinite && Self.isoRange.contains($0) } ?? true)
@@ -246,7 +252,7 @@ public struct AnalogGrainSettings: Codable, Equatable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let candidate = Self(
-            enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true,
+            enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false,
             amount: try c.decodeIfPresent(Double.self, forKey: .amount) ?? 1.0,
             isoOverride: try c.decodeIfPresent(Double.self, forKey: .isoOverride),
             chromaCoupling: try c.decodeIfPresent(Double.self, forKey: .chromaCoupling),
@@ -376,7 +382,11 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
         self.acutance = acutance
     }
 
-    public var isDefault: Bool { self == Self() }
+    public var isDefault: Bool {
+        !enabled && stock == "Portra 160" && printProfile == "auto" && format == .f35mm
+            && strength == 1.0 && exposureEV == 0.0
+            && halation.isDefault && grain.isDefault && lab.isDefault && acutance.isDefault
+    }
     public var isActive: Bool { enabled }
     public var usesProAdvanced: Bool { lab.isActive || acutance.isActive }
     public var isValid: Bool {

@@ -113,7 +113,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 capabilities = direct("--capabilities")
                 capabilities["recipe_versions"] = [
                     version for version in capabilities["recipe_versions"]
-                    if version in range(1, 21)
+                    if version in range(1, 22)
                 ]
                 capabilities["commands"] = [
                     command for command in capabilities["commands"]
@@ -983,3 +983,69 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(st2["AIDenoiseBlend"], 68.0)
                     self.assertEqual(st2["lutID"], "builtin:classic_chrome")
                     self.assertEqual(st2["FutureV15Field"], {"nested": [1, 2, 3]})
+
+    async def test_v21_analog_mcp_validate_transfer_and_save_preset(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v21-") as directory:
+            root = Path(directory).resolve()
+            data_dir = root / "app-data"
+            source = root / "sample.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            diff_obj = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.1}
+            film_obj = {
+                "enabled": True,
+                "stock": "Portra 400",
+                "format": "35mm",
+                "strength": 0.85,
+                "grain": {"enabled": False, "amount": 1.0, "exposure_coupling": 1.0},
+            }
+            recipe = root / "recipe_v21.json"
+            recipe.write_text(json.dumps({
+                "schema_version": 21,
+                "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+                "input": {"path": source.name, "type": "raw"},
+                "edits": {
+                    "exposure": {"mode": "preview", "ev": 0.0, "brightness": 1.0},
+                    "white_balance": {"mode": "camera"},
+                    "optical_diffusion": diff_obj,
+                    "film_emulsion": film_obj,
+                },
+                "output": {"path": "unused.png", "format": "png"},
+            }), encoding="utf-8")
+
+            transfer = subprocess.run(
+                [CLI, "--recipe", str(recipe), "--print-transfer", "--json"],
+                capture_output=True, encoding="utf-8", check=False, timeout=120,
+            )
+            self.assertEqual(transfer.returncode, 0, f"stdout={transfer.stdout} stderr={transfer.stderr}")
+            transfer_payload = json.loads(transfer.stdout)["result"]
+            transfer_values = transfer_payload["values"]
+            self.assertEqual(transfer_values["looks.optical_diffusion"], diff_obj)
+            self.assertEqual(transfer_values["looks.film_emulsion"], film_obj)
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+                "--enable-gui-sync", "--data-dir", str(data_dir),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                caps = await client.call_tool("capabilities", {})
+                self.assertFalse(caps.is_error, str(caps))
+                self.assertIn(21, caps.structured_content["result"]["recipe_versions"])
+
+                validated = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(validated.is_error, str(validated))
+                self.assertEqual(validated.structured_content["result"]["schema_version"], 21)
+
+                saved = await client.call_tool("save_preset", {
+                    "name": "V21 Analog RoundTrip",
+                    "values": transfer_values,
+                    "is_raw": transfer_payload["source"]["is_raw"],
+                    "processing_version": transfer_payload["source"]["processing_version"],
+                })
+                self.assertFalse(saved.is_error, str(saved))
+                presets_doc = json.loads((data_dir / "Presets" / "presets.json").read_text(encoding="utf-8"))
+                saved_vals = presets_doc["presets"][0]["payload"]["values"]
+                self.assertEqual(saved_vals["looks.optical_diffusion"], diff_obj)
+                self.assertEqual(saved_vals["looks.film_emulsion"], film_obj)

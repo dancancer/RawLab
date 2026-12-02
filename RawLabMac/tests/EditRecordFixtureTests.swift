@@ -407,6 +407,16 @@ struct Harness {
         if let v = num(sdrValues["effects.bloom.threshold"]) { fo.bloomThreshold = v }
         if let v = num(sdrValues["effects.bloom.radius"]) { fo.bloomRadius = v }
         settings.filmOpticsSettings = fo
+        if let odObj = sdrValues["looks.optical_diffusion"] as? [String: Any],
+           let odData = try? JSONSerialization.data(withJSONObject: odObj),
+           let od = try? JSONDecoder().decode(OpticalDiffusionSettings.self, from: odData) {
+            settings.opticalDiffusionSettings = od
+        }
+        if let feObj = sdrValues["looks.film_emulsion"] as? [String: Any],
+           let feData = try? JSONSerialization.data(withJSONObject: feObj),
+           let fe = try? JSONDecoder().decode(FilmEmulsionSettings.self, from: feData) {
+            settings.filmEmulsionSettings = fe
+        }
         if let v = num(sdrValues["detail.sharpening"]) { settings.sharpening = v }
         if let v = num(sdrValues["detail.denoise.raw_level"]) { settings.rawNoiseReduction = v }
         if let v = num(sdrValues["detail.denoise.chroma_mode"]) { settings.chromaNoiseReduction = Int(v.rounded()) }
@@ -670,6 +680,16 @@ struct Harness {
         if let v = num(sdrValues["effects.bloom.amount"]) { verify(approx(s.filmOpticsSettings.bloomAmount, v), "bloom.amount") }
         if let v = num(sdrValues["effects.bloom.threshold"]) { verify(approx(s.filmOpticsSettings.bloomThreshold, v), "bloom.threshold") }
         if let v = num(sdrValues["effects.bloom.radius"]) { verify(approx(s.filmOpticsSettings.bloomRadius, v), "bloom.radius") }
+        if let odObj = sdrValues["looks.optical_diffusion"] as? [String: Any],
+           let odData = try? JSONSerialization.data(withJSONObject: odObj),
+           let expOd = try? JSONDecoder().decode(OpticalDiffusionSettings.self, from: odData) {
+            verify(s.opticalDiffusion == expOd, "looks.optical_diffusion")
+        }
+        if let feObj = sdrValues["looks.film_emulsion"] as? [String: Any],
+           let feData = try? JSONSerialization.data(withJSONObject: feObj),
+           let expFe = try? JSONDecoder().decode(FilmEmulsionSettings.self, from: feData) {
+            verify(s.filmEmulsion == expFe, "looks.film_emulsion")
+        }
         if let v = num(sdrValues["detail.sharpening"]) { verify(approx(s.sharpening, v), "detail.sharpening") }
         if let v = num(sdrValues["detail.denoise.raw_level"]) { verify(approx(s.rawNoiseReduction, v), "detail.denoise.raw_level") }
         if let v = num(sdrValues["detail.denoise.chroma_mode"]) { verify(approx(Double(s.chromaNoiseReduction), v), "detail.denoise.chroma_mode") }

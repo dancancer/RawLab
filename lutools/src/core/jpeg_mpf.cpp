@@ -149,17 +149,22 @@ bool parseIndex(const std::vector<uint8_t>& tiff, uint64_t tiffBase, uint64_t fi
             !reader.integer(entry + 8, 4, offset)) return false;
         if ((attributes & kDataFormatMask) != 0) return false;
         const auto type = static_cast<uint32_t>(attributes & kTypeMask);
-        const uint64_t start = index == 0 ? 0 : tiffBase + offset;
-        if (length < 4 || start > fileSize || length > fileSize - start) return false;
+        if (length < 4) return false;
         if (index == 0) {
-            if ((type != kBaselinePrimary && type != kUndefinedType) || offset != 0 ||
-                length < tiffBase + tiff.size()) return false;
-        } else if (!isSupportedAuxiliaryType(type)) {
-            return false;
+            // 外部工具改写 APP1（如微信脱敏裁减 EXIF 或新增 XMP）通常不更新 APP2(MPF) 的主图长度；
+            // 主图实际边界在扫描至真实 EOI 后确定，避免过期的 Image 0 长度造成虚假越界或重叠。
+            if ((type != kBaselinePrimary && type != kUndefinedType) || offset != 0) return false;
+            result.ranges.push_back({0, 0, type});
+            continue;
         }
+        if (!isSupportedAuxiliaryType(type)) return false;
+        if (offset > fileSize - tiffBase) return false;
+        const uint64_t start = tiffBase + offset;
+        if (length > fileSize - start) return false;
 
         const uint64_t end = start + length;
-        for (const auto& range : result.ranges) {
+        for (size_t prev = 1; prev < result.ranges.size(); ++prev) {
+            const auto& range = result.ranges[prev];
             if (start < range.end && range.start < end) return false;
         }
         result.ranges.push_back({start, end, type});
@@ -272,7 +277,6 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
                 std::vector<uint8_t> tiff(payloadSize);
                 if (!reader.read(tiff.data(), tiff.size()) || !parseIndex(tiff, tiffBase, fileSize, index))
                     return -1;
-                reader.setLimit(index.ranges.front().end);
                 continue;
             }
             if (!sawScan) {
@@ -291,8 +295,11 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
 
     if (index.ranges.empty()) return 0;
     if (primaryGainMap) return -1;
-    if (!sawScan || reader.position() > index.ranges.front().end) return -1;
+    if (!sawScan) return -1;
+    const uint64_t primaryEnd = reader.position();
+    index.ranges.front().end = primaryEnd;
     for (size_t image = 1; image < index.ranges.size(); ++image) {
+        if (index.ranges[image].start < primaryEnd) return -1;
         if (!validAuxiliaryJpeg(reader, index.ranges[image])) return -1;
     }
     return static_cast<int>(index.ranges.size());

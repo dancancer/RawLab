@@ -43,6 +43,7 @@
     <string name="analog_edge_vignette">"Vignettage"</string>
     <string name="analog_export_license_required">"La recette actuelle de la chambre noire analogique nécessite une licence hors ligne RawLab Analog Pro pour l’exportation."</string>
     <string name="analog_film_advanced">"Réglages avancés du film"</string>
+    <string name="analog_film_emulsion">"Émulsion film"</string>
     <string name="analog_film_exposure">"Correction de densité"</string>
     <string name="analog_film_format">"Format de film"</string>
     <string name="analog_film_stock">"Émulsion"</string>
@@ -83,6 +84,7 @@
     <string name="analog_license_status_active_detail">"Titulaire : %1$s · Version majeure : %2$s"</string>
     <string name="analog_license_status_free_detail">"Seules les 2+2 recettes gratuites sont exportables ; toutes les 52+20 prennent en charge l’aperçu en direct."</string>
     <string name="analog_manual_focal_toggle">"Forcer la focale éq. 35 mm"</string>
+    <string name="analog_optical_diffusion">"Diffusion optique"</string>
     <string name="analog_print_auto">"Correspondance automatique"</string>
     <string name="analog_print_none">"Sans papier de tirage (Négatif direct)"</string>
     <string name="analog_print_profile">"Papier de tirage"</string>

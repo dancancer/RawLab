@@ -242,6 +242,7 @@ mkdir -p "$APP/Contents/Resources/BundledLooks/HDR"
 cp "$ROOT"/Shared/BundledLooks/HDR/* "$APP/Contents/Resources/BundledLooks/HDR/"
 cp "$ROOT/Shared/BundledLooks/catalog.json" "$APP/Contents/Resources/bundled-looks.json"
 cp "$ROOT/Shared/ai-models/catalog.json" "$APP/Contents/Resources/ai-model-catalog.json"
+rm -rf "$APP/Contents/Resources/AnalogAssets"
 if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
     mkdir -p "$APP/Contents/Resources/AnalogAssets"
     cp "$RAWLAB_ANALOG_DIR/assets/diffusion_catalog.roptics" "$APP/Contents/Resources/AnalogAssets/"
@@ -316,7 +317,9 @@ embed_dependency() {
 }
 embed_dependency "$APP/Contents/MacOS/RawLabMac"
 bash "$ROOT/RawLabMac/sign-bundle.sh" "$APP"
-RAWLAB_RUM_EXPECTED="$([ -n "$RUM_LIB" ] && echo 1 || echo 0)" RAWLAB_ARCH="$ARCH" \
+RAWLAB_RUM_EXPECTED="$([ -n "$RUM_LIB" ] && echo 1 || echo 0)" \
+    RAWLAB_ANALOG_EXPECTED="$([ -n "${RAWLAB_ANALOG_DIR:-}" ] && echo 1 || echo 0)" \
+    RAWLAB_ARCH="$ARCH" \
     MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" bash "$ROOT/RawLabMac/tests/bundle.sh" "$APP"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     # 正式发布包不得内置模型文件，且必须保留按需下载目录清单。

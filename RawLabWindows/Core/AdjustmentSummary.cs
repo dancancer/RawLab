@@ -36,6 +36,8 @@ internal sealed class AdjustmentSummary
                 ? name + " · " + Percent(look.Strength, false) : text("中性"),
             F.HdrCameraDevelopment => HDRCameraValue(value) is { } camera ? CameraText(camera) : "",
             F.Strength => NumberText(number * 100) + "%",
+            F.OpticalDiffusion => OpticalDiffusionText(value),
+            F.FilmEmulsion => FilmEmulsionText(value),
             F.Exposure => NumberText(number, 2, true) + " EV",
             F.ExposureMode => text(Text(value) switch { "scene" => "场景", "preview" => "预览", _ => "传感器基准" }),
             F.Contrast or F.Saturation => Percent(number - 1, true),
@@ -95,6 +97,28 @@ internal sealed class AdjustmentSummary
         var exposure = text(camera.SensorExposure ? "传感器基准" : "场景");
         var denoise = camera.FbddLevel == 0 ? text("关闭") : $"FBDD {camera.FbddLevel}";
         return string.Join(" · ",whiteBalance,exposure,denoise);
+    }
+
+    private string OpticalDiffusionText(JsonElement value)
+    {
+        if (Null(value) || value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty("enabled", out var en) || Boolean(en) != true)
+            return text("停用");
+        var family = value.TryGetProperty("family", out var f) ? (Text(f) ?? "Black Pro-Mist") : "Black Pro-Mist";
+        var preset = value.TryGetProperty("preset", out var p) ? (Text(p) ?? "Quarter") : "Quarter";
+        var intensity = value.TryGetProperty("intensity", out var i) ? (Number(i) ?? 1.0) : 1.0;
+        return family + " · " + preset + " · " + Percent(intensity, false);
+    }
+
+    private string FilmEmulsionText(JsonElement value)
+    {
+        if (Null(value) || value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty("enabled", out var en) || Boolean(en) != true)
+            return text("停用");
+        var stock = value.TryGetProperty("stock", out var s) ? (Text(s) ?? "Portra 160") : "Portra 160";
+        var fmt = value.TryGetProperty("format", out var f) ? (Text(f) ?? "35mm") : "35mm";
+        var strength = value.TryGetProperty("strength", out var st) ? (Number(st) ?? 1.0) : 1.0;
+        return stock + " · " + fmt + " · " + Percent(strength, false);
     }
 
     private string LookText(JsonElement value, Func<string, string, string?>? lookName)
@@ -166,6 +190,7 @@ internal sealed class AdjustmentSummary
             foreach (var field in moved) fields.Remove(field);
             fields.InsertRange(fields.IndexOf(anchor) + 1, moved);
         }
+        MoveAfter(F.Strength, F.OpticalDiffusion, F.FilmEmulsion);
         MoveAfter(F.SCurve, F.Curve, F.CurveApplyToLuminosity, F.CurveParametric, F.BlackPoint, F.WhitePoint, F.Vibrance,
             F.GradingShadows, F.GradingMidtones, F.GradingHighlights, F.GradingGlobal, F.GradingBlending, F.GradingBalance,
             F.CalibrationShadowTint, F.CalibrationRedHue, F.CalibrationRedSaturation,
