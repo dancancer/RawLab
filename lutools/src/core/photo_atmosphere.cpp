@@ -1,6 +1,7 @@
 #include "photo_atmosphere.h"
 #include "photo_geometry.h"
 #include "parallel_pixels.h"
+#include "simd_float.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -352,8 +353,9 @@ void applyTexture(ImageData& image, float amount, int sourceWidth, int sourceHei
     const int diagH = sourceHeight > 0 ? sourceHeight : h;
     const float sigma = textureBlurSigma(diagW, diagH);
     const int radius = std::clamp(static_cast<int>(std::ceil(3.0f * sigma)), 2, 12);
+    const int tapCount = 2 * radius + 1;
 
-    std::vector<float> weights(static_cast<size_t>(2 * radius + 1));
+    std::vector<float> weights(static_cast<size_t>(tapCount));
     float weightSum = 0.0f;
     const float invTwoSigmaSq = 0.5f / (sigma * sigma);
     for (int k = -radius; k <= radius; ++k) {
@@ -363,69 +365,156 @@ void applyTexture(ImageData& image, float amount, int sourceWidth, int sourceHei
     }
     for (float& wt : weights) wt /= weightSum;
 
-    std::vector<float> rootPlane(count, 0.0f);
-    std::vector<float> lumaPlane(count, 0.0f);
-    std::vector<uint8_t> validFlag(count, 0);
-    parallelPixelRanges(count, [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            const auto& enc = image.pixels[i];
-            if (!finite(enc)) continue;
-            validFlag[i] = 1;
-            const auto p = linear(enc);
-            const float lum = std::max(0.0f, luminance(p));
-            lumaPlane[i] = lum;
-            rootPlane[i] = std::sqrt(lum);
-        }
-    });
-
-    std::vector<float> horiz(count, 0.0f);
-    parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            const size_t rowBase = static_cast<size_t>(y) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                float sum = 0.0f;
-                for (int k = -radius; k <= radius; ++k) {
-                    const int sx = std::clamp(x + k, 0, w - 1);
-                    sum += rootPlane[rowBase + static_cast<size_t>(sx)] * weights[static_cast<size_t>(k + radius)];
-                }
-                horiz[rowBase + static_cast<size_t>(x)] = sum;
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
+    auto linearFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.decode(p.r), srgbLut.decode(p.g), srgbLut.decode(p.b));
+    };
+    auto encodedFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.encode(std::clamp(p.r, 0.0f, 1.0f)),
+                   srgbLut.encode(std::clamp(p.g, 0.0f, 1.0f)),
+                   srgbLut.encode(std::clamp(p.b, 0.0f, 1.0f)));
+    };
+    auto encodedExtendedFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.encode(p.r), srgbLut.encode(p.g), srgbLut.encode(p.b));
+    };
+    auto extractRootRow = [&](const RGB* srcRow, float* dstRoot, RGB* dstLinear) noexcept {
+        for (int x = 0; x < w; ++x) {
+            const RGB& enc = srcRow[x];
+            if (!finite(enc)) {
+                dstRoot[x] = 0.0f;
+                if (dstLinear) dstLinear[x] = RGB(0.0f, 0.0f, 0.0f);
+                continue;
             }
+            const RGB p = linearFast(enc);
+            if (dstLinear) dstLinear[x] = p;
+            const float lum = std::max(0.0f, luminance(p));
+            dstRoot[x] = std::sqrt(lum);
         }
-    });
+    };
 
-    parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            const size_t rowBase = static_cast<size_t>(y) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                const size_t idx = rowBase + static_cast<size_t>(x);
-                if (!validFlag[idx]) continue;
-                const float luma = lumaPlane[idx];
-                if (luma <= 0.0f) continue;
+    const simd::RowPartitionPlan plan = simd::RowPartitionPlan::build(w, h, radius);
+    const size_t rowStride = static_cast<size_t>(w);
+    const int boundaryRowsPerCut = 2 * radius;
 
-                float blur = 0.0f;
-                for (int k = -radius; k <= radius; ++k) {
-                    const int sy = std::clamp(y + k, 0, h - 1);
-                    blur += horiz[static_cast<size_t>(sy) * static_cast<size_t>(w) + static_cast<size_t>(x)] *
-                            weights[static_cast<size_t>(k + radius)];
+    std::vector<float> boundaryRoot;
+    if (plan.numPartitions > 1) {
+        const int numCuts = plan.numPartitions - 1;
+        boundaryRoot.resize(static_cast<size_t>(numCuts) *
+                            static_cast<size_t>(boundaryRowsPerCut) * rowStride);
+        parallelRowRanges(numCuts, w * boundaryRowsPerCut, [&](int firstCut, int lastCut) {
+            for (int b = firstCut; b < lastCut; ++b) {
+                const int cutRow = plan.starts[static_cast<size_t>(b + 1)];
+                float* cutBase = boundaryRoot.data() +
+                    static_cast<size_t>(b) * static_cast<size_t>(boundaryRowsPerCut) * rowStride;
+                for (int dy = -radius; dy < radius; ++dy) {
+                    const int sy = cutRow + dy;
+                    const RGB* srcRow = image.pixels.data() + static_cast<size_t>(sy) * rowStride;
+                    extractRootRow(srcRow, cutBase + static_cast<size_t>(dy + radius) * rowStride, nullptr);
                 }
+            }
+        });
+    }
 
-                const float root = rootPlane[idx];
-                const float detail = root - blur;
+    parallelRowRanges(plan.numPartitions, plan.colsPerPartition(w, h), [&](int firstPart, int lastPart) {
+        static constexpr int kMaxTextureTaps = 25;
+        const int yBegin = plan.starts[static_cast<size_t>(firstPart)];
+        const int yEnd = plan.starts[static_cast<size_t>(lastPart)];
+        const int linearRingSize = radius + 1;
+
+        std::vector<float> rootRing(static_cast<size_t>(tapCount) * rowStride);
+        std::vector<float> horizRing(static_cast<size_t>(tapCount) * rowStride);
+        std::vector<RGB> linearRing(static_cast<size_t>(linearRingSize) * rowStride);
+        std::vector<int> linearRowTag(static_cast<size_t>(linearRingSize), -1);
+        std::vector<float> rowBlur(rowStride);
+
+        auto rootSlot = [&](int rowIdx) noexcept -> float* {
+            return rootRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, tapCount)) * rowStride;
+        };
+        auto horizSlot = [&](int rowIdx) noexcept -> float* {
+            return horizRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, tapCount)) * rowStride;
+        };
+        auto boundaryRow = [&](int boundaryIdx, int slot) noexcept -> const float* {
+            return boundaryRoot.data() +
+                (static_cast<size_t>(boundaryIdx) * static_cast<size_t>(boundaryRowsPerCut) +
+                 static_cast<size_t>(slot)) * rowStride;
+        };
+        auto loadAndConvolveHoriz = [&](int rowIdx) noexcept {
+            const int sy = std::clamp(rowIdx, 0, h - 1);
+            float* dstRoot = rootSlot(rowIdx);
+            if (firstPart > 0 && sy < yBegin + radius) {
+                std::memcpy(dstRoot, boundaryRow(firstPart - 1, sy - (yBegin - radius)),
+                            rowStride * sizeof(float));
+            } else if (lastPart < plan.numPartitions && sy >= yEnd - radius) {
+                std::memcpy(dstRoot, boundaryRow(lastPart - 1, sy - (yEnd - radius)),
+                            rowStride * sizeof(float));
+            } else if (rowIdx >= h) {
+                std::memcpy(dstRoot, rootSlot(h - 1), rowStride * sizeof(float));
+            } else {
+                const RGB* srcRow = image.pixels.data() + static_cast<size_t>(sy) * rowStride;
+                RGB* dstLin = nullptr;
+                if (rowIdx >= yBegin && rowIdx < yEnd) {
+                    const int linSlot = simd::ringSlot(rowIdx, linearRingSize);
+                    dstLin = linearRing.data() + static_cast<size_t>(linSlot) * rowStride;
+                    linearRowTag[static_cast<size_t>(linSlot)] = rowIdx;
+                }
+                extractRootRow(srcRow, dstRoot, dstLin);
+            }
+            simd::convolveRowHorizontal(dstRoot, horizSlot(rowIdx), w, weights.data(), radius);
+        };
+
+        for (int m = yBegin - radius; m < yBegin + radius; ++m) {
+            loadAndConvolveHoriz(m);
+        }
+
+        const float* horizPtrs[kMaxTextureTaps];
+        for (int y = yBegin; y < yEnd; ++y) {
+            checkProcessingCancellation();
+            loadAndConvolveHoriz(y + radius);
+            for (int k = -radius; k <= radius; ++k) {
+                horizPtrs[k + radius] = horizSlot(y + k);
+            }
+            simd::convolveRowVertical(horizPtrs, rowBlur.data(), w, weights.data(), tapCount);
+
+            const float* centerRoot = rootSlot(y);
+            const int linSlot = simd::ringSlot(y, linearRingSize);
+            const RGB* cachedLinear = (linearRowTag[static_cast<size_t>(linSlot)] == y)
+                ? (linearRing.data() + static_cast<size_t>(linSlot) * rowStride)
+                : nullptr;
+            RGB* dstRow = image.pixels.data() + static_cast<size_t>(y) * rowStride;
+            for (int x = 0; x < w; ++x) {
+                RGB& encodedPixel = dstRow[x];
+                if (!finite(encodedPixel)) continue;
+                const float root = centerRoot[x];
+                if (root <= 0.0f) continue;
+
+                const float detail = root - rowBlur[static_cast<size_t>(x)];
                 const float weight = smooth(root / 0.08f) * (1.0f - 0.45f * smooth((root - 0.85f) / 0.15f));
                 const float delta = amount > 0.0f
                     ? 0.85f * amount * weight * (detail / (1.0f + (detail * detail) / 0.015f))
                     : 0.75f * amount * weight * detail;
                 if (std::abs(delta) < 1e-8f) continue;
 
+                const RGB p = cachedLinear ? cachedLinear[x] : linearFast(encodedPixel);
+                const float luma = std::max(0.0f, luminance(p));
+                if (luma <= 0.0f) continue;
+
                 const float adjusted = std::max(0.0f, root + delta);
                 const float gain = adjusted * adjusted / luma - 1.0f;
-                auto& encodedPixel = image.pixels[idx];
                 const bool bounded = inGamut(encodedPixel);
-                const auto p = linear(encodedPixel);
                 if (bounded) {
-                    encodedPixel = encoded(boundedMove(p, RGB(p.r * gain, p.g * gain, p.b * gain)));
+                    float effGain = gain;
+                    if (effGain > 0.0f) {
+                        const float maxC = std::max({p.r, p.g, p.b});
+                        if (maxC > 0.0f) {
+                            const float maxGain = (1.0f - maxC) / maxC;
+                            if (effGain > maxGain) effGain = maxGain;
+                        }
+                    }
+                    const float factor = 1.0f + effGain;
+                    encodedPixel = encodedFast(RGB(p.r * factor, p.g * factor, p.b * factor));
                 } else if (gain < 0.0f) {
-                    encodedPixel = encodedExtended(RGB(p.r * (1.0f + gain), p.g * (1.0f + gain), p.b * (1.0f + gain)));
+                    const float factor = 1.0f + gain;
+                    encodedPixel = encodedExtendedFast(RGB(p.r * factor, p.g * factor, p.b * factor));
                 }
             }
         }
