@@ -1,9 +1,13 @@
 package com.rawlab.android.engine
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
@@ -39,6 +43,7 @@ object AnalogBridge {
     private const val KEY_TOKEN_IV = "offline_token_iv"
     private const val KEY_TOKEN_PLAIN = "offline_token_plain"
     private const val KEYSTORE_ALIAS = "rawlab_analog_offline_license_v1"
+    private const val PACK_STAMP_NAME = ".pack-stamp"
     private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v3.rfilm")
 
     private val lock = Any()
@@ -48,22 +53,47 @@ object AnalogBridge {
     }
 
     @Volatile private var appContext: Context? = null
-    private var initializedOnce = false
+    @Volatile private var initializedOnce = false
     private var cachedCatalog: AnalogCatalog? = null
+
+    private val mutableCatalogFlow = MutableStateFlow<AnalogCatalog?>(null)
+    val catalogFlow: StateFlow<AnalogCatalog?> = mutableCatalogFlow.asStateFlow()
+
+    private val mutableLicenseFlow = MutableStateFlow(AnalogLicenseStatus.UNLICENSED)
+    val licenseFlow: StateFlow<AnalogLicenseStatus> = mutableLicenseFlow.asStateFlow()
 
     fun initializeAsync(context: Context) {
         appContext = context.applicationContext
         startupExecutor.execute { ensureInitializedLocked() }
     }
 
+    /**
+     * Waits for asynchronous asset extraction and persisted offline license restoration
+     * to finish before native rendering or export executes on a background worker thread.
+     * Fast-paths to a single volatile read once initialization has completed.
+     */
+    fun awaitReady() {
+        if (initializedOnce) return
+        if (appContext == null) return
+        ensureInitializedLocked()
+    }
+
+    internal fun isInitializedForTest(): Boolean = initializedOnce
+
     private fun ensureInitializedLocked() {
+        if (initializedOnce) return
         synchronized(lock) {
             if (initializedOnce) return
-            initializedOnce = true
             val ctx = appContext ?: return
-            if (!NativeAnalogBridge.isLibraryLoaded()) return
+            if (!NativeAnalogBridge.isLibraryLoaded()) {
+                initializedOnce = true
+                return
+            }
             val available = try { NativeAnalogBridge.nativeAvailable() } catch (_: UnsatisfiedLinkError) { false }
-            if (!available) return
+            if (!available) {
+                initializedOnce = true
+                return
+            }
 
             extractBundledAssets(ctx)?.let { dir ->
                 try { NativeAnalogBridge.nativeSetAssetsDir(dir.absolutePath) } catch (_: UnsatisfiedLinkError) {}
@@ -72,7 +102,23 @@ object AnalogBridge {
             if (!token.isNullOrBlank()) {
                 try { NativeAnalogBridge.nativeActivateLicense(token) } catch (_: UnsatisfiedLinkError) {}
             }
+            loadCatalogLocked()?.let { mutableCatalogFlow.value = it }
+            mutableLicenseFlow.value = queryLicenseStatusNative()
+            initializedOnce = true
         }
+    }
+
+    private fun loadCatalogLocked(): AnalogCatalog? = synchronized(catalogLock) {
+        cachedCatalog?.let { return it }
+        val json = try { NativeAnalogBridge.nativeCopyCatalogJson() } catch (_: UnsatisfiedLinkError) { null }
+            ?: return null
+        parseCatalog(json)?.also { cachedCatalog = it }
+    }
+
+    private fun queryLicenseStatusNative(): AnalogLicenseStatus {
+        val json = try { NativeAnalogBridge.nativeCopyLicenseStatusJson() } catch (_: UnsatisfiedLinkError) { null }
+            ?: return AnalogLicenseStatus.UNLICENSED
+        return parseLicenseStatus(json)
     }
 
     fun isAvailable(): Boolean {
@@ -87,21 +133,14 @@ object AnalogBridge {
     fun catalog(): AnalogCatalog? {
         if (!isAvailable()) return null
         ensureInitializedLocked()
-        synchronized(catalogLock) {
-            cachedCatalog?.let { return it }
-            val json = try { NativeAnalogBridge.nativeCopyCatalogJson() } catch (_: UnsatisfiedLinkError) { null }
-                ?: return null
-            return parseCatalog(json)?.also { cachedCatalog = it }
-        }
+        return loadCatalogLocked()?.also { mutableCatalogFlow.value = it }
     }
 
     fun licenseStatus(): AnalogLicenseStatus {
         if (!isAvailable()) return AnalogLicenseStatus.UNLICENSED
         ensureInitializedLocked()
         synchronized(lock) {
-            val json = try { NativeAnalogBridge.nativeCopyLicenseStatusJson() } catch (_: UnsatisfiedLinkError) { null }
-                ?: return AnalogLicenseStatus.UNLICENSED
-            return parseLicenseStatus(json)
+            return queryLicenseStatusNative().also { mutableLicenseFlow.value = it }
         }
     }
 
@@ -119,6 +158,7 @@ object AnalogBridge {
             val status = statusJson?.let(::parseLicenseStatus) ?: AnalogLicenseStatus.UNLICENSED.copy(reason = "invalid_token")
             if (status.licensed) {
                 appContext?.let { writePersistedToken(it, token) }
+                mutableLicenseFlow.value = status
                 return true to status
             }
             return false to status
@@ -126,11 +166,13 @@ object AnalogBridge {
     }
 
     fun clearLicense() {
+        ensureInitializedLocked()
         synchronized(lock) {
             appContext?.let(::clearPersistedToken)
             if (isAvailable()) {
                 try { NativeAnalogBridge.nativeClearLicense() } catch (_: UnsatisfiedLinkError) {}
             }
+            mutableLicenseFlow.value = AnalogLicenseStatus.UNLICENSED
         }
     }
 
@@ -158,21 +200,53 @@ object AnalogBridge {
         return false
     }
 
+    private fun assetUncompressedLength(context: Context, name: String): Long = try {
+        context.assets.openFd("AnalogAssets/$name").use { it.length }
+    } catch (_: Exception) {
+        -1L
+    }
+
+    private fun buildApkAssetStamp(context: Context, sizes: Map<String, Long>): String {
+        val pkgPart = try {
+            @Suppress("DEPRECATION")
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "$versionCode:${info.lastUpdateTime}"
+        } catch (_: Exception) {
+            "unknown"
+        }
+        val sizePart = ASSET_FILES.joinToString(",") { name -> "$name=${sizes[name] ?: -1L}" }
+        return "$pkgPart|$sizePart"
+    }
+
     private fun extractBundledAssets(context: Context): File? {
         return try {
             val bundled = context.assets.list("AnalogAssets")?.toSet() ?: return null
             if (!ASSET_FILES.all { it in bundled }) return null
             val targetDir = File(context.filesDir, "AnalogAssets").apply { mkdirs() }
+            val assetSizes = ASSET_FILES.associateWith { name -> assetUncompressedLength(context, name) }
+            val expectedStamp = buildApkAssetStamp(context, assetSizes)
+            val stampFile = File(targetDir, PACK_STAMP_NAME)
+            val stampMatches = try {
+                stampFile.isFile && stampFile.readText(Charsets.UTF_8).trim() == expectedStamp
+            } catch (_: Exception) {
+                false
+            }
+            val allFilesValid = stampMatches && ASSET_FILES.all { name ->
+                val dst = File(targetDir, name)
+                val expectedSize = assetSizes[name] ?: -1L
+                dst.isFile && dst.length() > 0L && (expectedSize <= 0L || dst.length() == expectedSize)
+            }
+            if (allFilesValid) {
+                return targetDir
+            }
             for (name in ASSET_FILES) {
                 val dst = File(targetDir, name)
-                val assetSize = try {
-                    context.assets.openFd("AnalogAssets/$name").use { it.length }
-                } catch (_: Exception) {
-                    -1L
-                }
-                if (dst.isFile && dst.length() > 0L && (assetSize <= 0L || dst.length() == assetSize)) {
-                    continue
-                }
                 val tmp = File(targetDir, ".$name.tmp")
                 context.assets.open("AnalogAssets/$name").use { input ->
                     tmp.outputStream().use { output -> input.copyTo(output) }
@@ -181,6 +255,12 @@ object AnalogBridge {
                     tmp.copyTo(dst, overwrite = true)
                     tmp.delete()
                 }
+            }
+            val stampTmp = File(targetDir, ".$PACK_STAMP_NAME.tmp")
+            stampTmp.writeText(expectedStamp, Charsets.UTF_8)
+            if (!stampTmp.renameTo(stampFile)) {
+                stampTmp.copyTo(stampFile, overwrite = true)
+                stampTmp.delete()
             }
             targetDir
         } catch (_: Exception) {

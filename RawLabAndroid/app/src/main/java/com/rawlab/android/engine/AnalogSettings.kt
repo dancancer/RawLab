@@ -21,6 +21,24 @@ data class OpticalDiffusionSettings(
     val highlightBoostEv: Double = 0.0,
     val highlightRecovery: AnalogHighlightRecoverySettings = AnalogHighlightRecoverySettings(),
 ) {
+    fun isDefault(existingJson: String? = null): Boolean {
+        if (enabled || family != DEFAULT.family || preset != DEFAULT.preset ||
+            !sameDouble(intensity, DEFAULT.intensity) || focalMm != null ||
+            edgeMode != DEFAULT.edgeMode || !sameDouble(edgeGain, DEFAULT.edgeGain) ||
+            !sameDouble(highlightBoostEv, DEFAULT.highlightBoostEv) ||
+            highlightRecovery.enabled ||
+            !sameDouble(highlightRecovery.radius, DEFAULT.highlightRecovery.radius) ||
+            !sameDouble(highlightRecovery.saturation, DEFAULT.highlightRecovery.saturation) ||
+            !sameDouble(highlightRecovery.clipStart, DEFAULT.highlightRecovery.clipStart)
+        ) {
+            return false
+        }
+        return !hasUnknownDiffusionKeys(existingJson)
+    }
+
+    fun toNormalizedJson(existingJson: String? = null): String? =
+        if (isDefault(existingJson)) null else toJson(existingJson)
+
     fun toJson(existingJson: String? = null): String {
         val obj = parseObjectOrEmpty(existingJson)
         obj.put("enabled", enabled)
@@ -127,6 +145,37 @@ data class FilmEmulsionSettings(
     val usesProAdvanced: Boolean
         get() = abs(lab.vibrance) > 1e-4 || abs(lab.density) > 1e-4 ||
             abs(lab.separation) > 1e-4 || (acutance.enabled && acutance.amount > 1e-4)
+
+    fun isDefault(existingJson: String? = null): Boolean {
+        if (enabled || stock != DEFAULT.stock || printProfile != DEFAULT.printProfile ||
+            format != DEFAULT.format || !sameDouble(strength, DEFAULT.strength) ||
+            !sameDouble(exposureEv, DEFAULT.exposureEv) ||
+            halation.enabled ||
+            !sameDouble(halation.amount, DEFAULT.halation.amount) ||
+            !sameDouble(halation.thresholdEv, DEFAULT.halation.thresholdEv) ||
+            !sameDouble(halation.radiusScale, DEFAULT.halation.radiusScale) ||
+            !sameDouble(halation.amberRatio, DEFAULT.halation.amberRatio) ||
+            grain.enabled ||
+            !sameDouble(grain.amount, DEFAULT.grain.amount) ||
+            !sameDouble(grain.iso, DEFAULT.grain.iso) ||
+            grain.chromaCoupling != null ||
+            !sameDouble(grain.exposureCoupling, DEFAULT.grain.exposureCoupling) ||
+            grain.seed != null ||
+            !sameDouble(lab.vibrance, DEFAULT.lab.vibrance) ||
+            !sameDouble(lab.density, DEFAULT.lab.density) ||
+            !sameDouble(lab.separation, DEFAULT.lab.separation) ||
+            acutance.enabled ||
+            !sameDouble(acutance.amount, DEFAULT.acutance.amount) ||
+            !sameDouble(acutance.radius, DEFAULT.acutance.radius) ||
+            !sameDouble(acutance.ringing, DEFAULT.acutance.ringing)
+        ) {
+            return false
+        }
+        return !hasUnknownFilmKeys(existingJson)
+    }
+
+    fun toNormalizedJson(existingJson: String? = null): String? =
+        if (isDefault(existingJson)) null else toJson(existingJson)
 
     fun toJson(existingJson: String? = null): String {
         val obj = parseObjectOrEmpty(existingJson)
@@ -243,6 +292,50 @@ data class FilmEmulsionSettings(
             )
         }
     }
+}
+
+private fun sameDouble(a: Double, b: Double): Boolean = abs(a - b) <= 1e-9
+
+private val KNOWN_DIFFUSION_ROOT_KEYS = setOf(
+    "enabled", "family", "preset", "intensity", "focal_mm",
+    "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery",
+)
+private val KNOWN_DIFFUSION_HR_KEYS = setOf("enabled", "radius", "saturation", "clip_start")
+
+private val KNOWN_FILM_ROOT_KEYS = setOf(
+    "enabled", "stock", "print_profile", "format", "strength", "exposure_ev",
+    "halation", "grain", "lab", "acutance",
+)
+private val KNOWN_FILM_HALATION_KEYS = setOf("enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio")
+private val KNOWN_FILM_GRAIN_KEYS = setOf("enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed")
+private val KNOWN_FILM_LAB_KEYS = setOf("vibrance", "density", "separation")
+private val KNOWN_FILM_ACUTANCE_KEYS = setOf("enabled", "amount", "radius", "ringing")
+
+private fun JSONObject.hasKeyOutside(allowed: Set<String>): Boolean {
+    val iter = keys()
+    while (iter.hasNext()) {
+        if (iter.next() !in allowed) return true
+    }
+    return false
+}
+
+private fun hasUnknownDiffusionKeys(raw: String?): Boolean {
+    if (raw.isNullOrBlank()) return false
+    val obj = try { JSONObject(raw) } catch (_: Exception) { return false }
+    if (obj.hasKeyOutside(KNOWN_DIFFUSION_ROOT_KEYS)) return true
+    val hr = obj.optJSONObject("highlight_recovery")
+    return hr != null && hr.hasKeyOutside(KNOWN_DIFFUSION_HR_KEYS)
+}
+
+private fun hasUnknownFilmKeys(raw: String?): Boolean {
+    if (raw.isNullOrBlank()) return false
+    val obj = try { JSONObject(raw) } catch (_: Exception) { return false }
+    if (obj.hasKeyOutside(KNOWN_FILM_ROOT_KEYS)) return true
+    if (obj.optJSONObject("halation")?.hasKeyOutside(KNOWN_FILM_HALATION_KEYS) == true) return true
+    if (obj.optJSONObject("grain")?.hasKeyOutside(KNOWN_FILM_GRAIN_KEYS) == true) return true
+    if (obj.optJSONObject("lab")?.hasKeyOutside(KNOWN_FILM_LAB_KEYS) == true) return true
+    if (obj.optJSONObject("acutance")?.hasKeyOutside(KNOWN_FILM_ACUTANCE_KEYS) == true) return true
+    return false
 }
 
 private fun parseObjectOrEmpty(raw: String?): JSONObject {

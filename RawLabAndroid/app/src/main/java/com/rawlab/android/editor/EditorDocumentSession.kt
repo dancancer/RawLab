@@ -206,6 +206,25 @@ internal class EditorDocumentSession(
 
     fun gpuMode(): Int = if (mutable.value.gpuEnabled) NativeProcessor.AUTO else NativeProcessor.CPU
 
+    internal var isAnalogAvailable: () -> Boolean = com.rawlab.android.engine.AnalogBridge::isAvailable
+
+    fun shouldOpenAnalogLicenseDialog(
+        error: Throwable,
+        analogAvailable: Boolean = isAnalogAvailable(),
+    ): Boolean = error is com.rawlab.android.engine.NativeProcessingException &&
+        error.isAnalogLicenseRequired &&
+        analogAvailable
+
+    fun withFailure(
+        state: EditorState,
+        error: Throwable,
+        errorMessage: String = failure(error),
+        analogAvailable: Boolean = isAnalogAvailable(),
+    ): EditorState = state.copy(
+        error = errorMessage,
+        showAnalogLicenseDialog = state.showAnalogLicenseDialog || shouldOpenAnalogLicenseDialog(error, analogAvailable),
+    )
+
     fun failure(error: Throwable): String {
         com.rawlab.android.diagnostics.DiagnosticRegistry.peek()?.recordError(
             operation = "editor",
@@ -216,12 +235,8 @@ internal class EditorDocumentSession(
             error is OutOfMemoryError -> strings.text(R.string.memory_error)
             error is com.rawlab.android.engine.NativeProcessingException && error.isForceGpuUnsupported ->
                 strings.text(R.string.force_gpu_unsupported)
-            error is com.rawlab.android.engine.NativeProcessingException && error.isAnalogLicenseRequired -> {
-                if (com.rawlab.android.engine.AnalogBridge.isAvailable()) {
-                    mutable.value = mutable.value.copy(showAnalogLicenseDialog = true)
-                }
+            error is com.rawlab.android.engine.NativeProcessingException && error.isAnalogLicenseRequired ->
                 strings.text(R.string.analog_export_license_required)
-            }
             else -> strings.text(R.string.process_error) + "\n" + (error.message ?: error.javaClass.simpleName)
         }
     }

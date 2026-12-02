@@ -230,8 +230,11 @@ android {
         )
     }
     // SDK 的 webview-sdk.js 只在给 WebView 注入 H5 采集时读取（2.3.2 字节码核实）；本应用没有 WebView，
-    // h5 采集也已关闭，不打包。前半段是 aapt 的默认忽略规则，原样保留
-    androidResources { ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!webview-sdk.js" }
+    // h5 采集也已关闭，不打包。前半段是 aapt 的默认忽略规则，原样保留；roptics/rfilm 保持未压缩以便 openFd 校验长度。
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!webview-sdk.js"
+        noCompress += listOf("roptics", "rfilm")
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 

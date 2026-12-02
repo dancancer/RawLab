@@ -22,9 +22,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +42,9 @@ import com.rawlab.android.editor.controls.NumericControl
 import com.rawlab.android.engine.AnalogBridge
 import com.rawlab.android.engine.FilmEmulsionSettings
 import com.rawlab.android.engine.OpticalDiffusionSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
@@ -51,8 +57,14 @@ internal fun AnalogDarkroomControls(
     onChange: (String?, String?, Boolean) -> Unit,
     onOpenLicenseDialog: () -> Unit,
 ) {
-    val catalog = remember { AnalogBridge.catalog() }
-    val license = remember(licenseVersion) { AnalogBridge.licenseStatus() }
+    val catalog by AnalogBridge.catalogFlow.collectAsState()
+    val license by AnalogBridge.licenseFlow.collectAsState()
+    LaunchedEffect(licenseVersion) {
+        withContext(Dispatchers.IO) {
+            if (AnalogBridge.catalogFlow.value == null) AnalogBridge.catalog()
+            AnalogBridge.licenseStatus()
+        }
+    }
     val diffusion = remember(diffusionJson) { OpticalDiffusionSettings.fromJson(diffusionJson) }
     val film = remember(filmJson) { FilmEmulsionSettings.fromJson(filmJson) }
     val activeStock = remember(catalog, film.stock) { catalog?.findStock(film.stock) }
@@ -64,11 +76,11 @@ internal fun AnalogDarkroomControls(
     var showFilmAdvanced by rememberSaveable { mutableStateOf(false) }
 
     fun emitDiffusion(next: OpticalDiffusionSettings, dragging: Boolean) {
-        onChange(next.toJson(diffusionJson), filmJson, dragging)
+        onChange(next.toNormalizedJson(diffusionJson), filmJson, dragging)
     }
 
     fun emitFilm(next: FilmEmulsionSettings, dragging: Boolean) {
-        onChange(diffusionJson, next.toJson(filmJson), dragging)
+        onChange(diffusionJson, next.toNormalizedJson(filmJson), dragging)
     }
 
     Surface(
@@ -633,10 +645,15 @@ internal fun AnalogLicenseDialog(
     onDismiss: () -> Unit,
     onLicenseChanged: () -> Unit,
 ) {
-    val status = remember(licenseVersion) { AnalogBridge.licenseStatus() }
+    val status by AnalogBridge.licenseFlow.collectAsState()
+    LaunchedEffect(licenseVersion) {
+        withContext(Dispatchers.IO) { AnalogBridge.licenseStatus() }
+    }
+    val coroutineScope = rememberCoroutineScope()
     var tokenInput by rememberSaveable { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val emptyError = stringResource(R.string.analog_license_empty_error)
     val activatedMsg = stringResource(R.string.analog_license_activated_ok)
@@ -668,6 +685,7 @@ internal fun AnalogLicenseDialog(
                 OutlinedTextField(
                     value = tokenInput,
                     onValueChange = { tokenInput = it },
+                    enabled = !busy,
                     label = { Text(stringResource(R.string.analog_license_paste_label)) },
                     minLines = 2,
                     maxLines = 4,
@@ -683,11 +701,20 @@ internal fun AnalogLicenseDialog(
                 if (status.licensed) {
                     Spacer(Modifier.height(2.dp))
                     TextButton(
+                        enabled = !busy,
                         onClick = {
-                            AnalogBridge.clearLicense()
-                            feedback = clearedMsg
-                            feedbackIsError = false
-                            onLicenseChanged()
+                            if (busy) return@TextButton
+                            busy = true
+                            coroutineScope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { AnalogBridge.clearLicense() }
+                                    feedback = clearedMsg
+                                    feedbackIsError = false
+                                    onLicenseChanged()
+                                } finally {
+                                    busy = false
+                                }
+                            }
                         },
                         modifier = Modifier.testTag("analog.license.clear"),
                     ) {
@@ -698,24 +725,33 @@ internal fun AnalogLicenseDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !busy,
                 onClick = {
+                    if (busy) return@TextButton
                     val trimmed = tokenInput.trim()
                     if (trimmed.isEmpty()) {
                         feedback = emptyError
                         feedbackIsError = true
                     } else {
-                        val (ok, result) = AnalogBridge.activateLicense(trimmed)
-                        if (ok && result.licensed) {
-                            tokenInput = ""
-                            feedback = activatedMsg
-                            feedbackIsError = false
-                            onLicenseChanged()
-                        } else {
-                            feedback = context.getString(
-                                R.string.analog_license_failed,
-                                result.reason.ifEmpty { "invalid_token" },
-                            )
-                            feedbackIsError = true
+                        busy = true
+                        coroutineScope.launch {
+                            try {
+                                val (ok, result) = withContext(Dispatchers.IO) { AnalogBridge.activateLicense(trimmed) }
+                                if (ok && result.licensed) {
+                                    tokenInput = ""
+                                    feedback = activatedMsg
+                                    feedbackIsError = false
+                                    onLicenseChanged()
+                                } else {
+                                    feedback = context.getString(
+                                        R.string.analog_license_failed,
+                                        result.reason.ifEmpty { "invalid_token" },
+                                    )
+                                    feedbackIsError = true
+                                }
+                            } finally {
+                                busy = false
+                            }
                         }
                     }
                 },

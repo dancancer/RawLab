@@ -93,4 +93,44 @@ class AnalogSettingsTest {
         val licensed = AnalogLicenseStatus(true, "pro", "dev", 2, 1000L, null, "ok")
         assertFalse(AnalogBridge.requiresProLicenseForExport(freeDiff, proFilm, catalog, licensed))
     }
+
+    @Test
+    fun defaultStateToggleNormalizesToNullAndPreservesUnknownFields() {
+        val diffEnabledJson = OpticalDiffusionSettings(enabled = true).toNormalizedJson(null)
+        assertTrue(diffEnabledJson != null)
+        val diffToggledOff = OpticalDiffusionSettings.fromJson(diffEnabledJson).copy(enabled = false)
+        assertTrue(diffToggledOff.isDefault(diffEnabledJson))
+        assertNull(diffToggledOff.toNormalizedJson(diffEnabledJson))
+
+        val filmEnabledJson = FilmEmulsionSettings(enabled = true).toNormalizedJson(null)
+        assertTrue(filmEnabledJson != null)
+        val filmToggledOff = FilmEmulsionSettings.fromJson(filmEnabledJson).copy(enabled = false)
+        assertTrue(filmToggledOff.isDefault(filmEnabledJson))
+        assertNull(filmToggledOff.toNormalizedJson(filmEnabledJson))
+
+        // Unknown future fields must prevent collapsing to null so cross-version edits stay lossless.
+        val futureDiff = """{"enabled":false,"future_diff_flag":true}"""
+        val parsedFutureDiff = OpticalDiffusionSettings.fromJson(futureDiff)
+        assertFalse(parsedFutureDiff.isDefault(futureDiff))
+        val preservedDiff = parsedFutureDiff.toNormalizedJson(futureDiff)
+        assertTrue(preservedDiff != null && JSONObject(preservedDiff).getBoolean("future_diff_flag"))
+
+        val futureFilm = """{"enabled":false,"grain":{"enabled":false,"future_grain_mode":"fine"}}"""
+        val parsedFutureFilm = FilmEmulsionSettings.fromJson(futureFilm)
+        assertFalse(parsedFutureFilm.isDefault(futureFilm))
+        val preservedFilm = parsedFutureFilm.toNormalizedJson(futureFilm)
+        assertTrue(
+            preservedFilm != null &&
+                JSONObject(preservedFilm).getJSONObject("grain").getString("future_grain_mode") == "fine",
+        )
+    }
+
+    @Test
+    fun analogBridgeDoesNotMarkInitializedBeforeContextProvided() {
+        AnalogBridge.awaitReady()
+        assertFalse(
+            "Calling AnalogBridge before initializeAsync(context) must not permanently lock initializedOnce=true",
+            AnalogBridge.isInitializedForTest(),
+        )
+    }
 }

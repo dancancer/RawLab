@@ -18,7 +18,11 @@ public sealed class AnalogDarkroomPanel : UserControl
     private OpticalDiffusionSettings diffusion = OpticalDiffusionSettings.Default;
     private FilmEmulsionSettings film = FilmEmulsionSettings.Default;
     private double? exifFocal35mm;
+    private AnalogLicenseStatus cachedLicense = AnalogLicenseStatus.Unlicensed;
+    private bool licenseCached;
     private bool syncing;
+    private bool publishing;
+    private bool publishingDrag;
 
     private readonly TextBlock titleLabel = new() { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button licenseBadgeButton = new() { Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 4, 0, 0) };
@@ -406,6 +410,16 @@ public sealed class AnalogDarkroomPanel : UserControl
 
     public void Refresh(string? diffusionJson, string? filmJson, double? focalLengthMm = null, double? cropFactor = null)
     {
+        if (publishing)
+        {
+            if (!publishingDrag)
+            {
+                exifFocal35mm = focalLengthMm is > 0
+                    ? focalLengthMm.Value * (cropFactor is > 0.1 ? cropFactor.Value : 1.0)
+                    : null;
+            }
+            return;
+        }
         rawDiffusion = ParseOptionalElement(diffusionJson);
         rawFilm = ParseOptionalElement(filmJson);
         diffusion = OpticalDiffusionSettings.FromJson(rawDiffusion);
@@ -413,7 +427,7 @@ public sealed class AnalogDarkroomPanel : UserControl
         exifFocal35mm = focalLengthMm is > 0
             ? focalLengthMm.Value * (cropFactor is > 0.1 ? cropFactor.Value : 1.0)
             : null;
-        RefreshUi();
+        RefreshUi(refreshLicense: true, draggingOnly: false);
     }
 
     private static JsonElement? ParseOptionalElement(string? raw)
@@ -430,78 +444,147 @@ public sealed class AnalogDarkroomPanel : UserControl
         }
     }
 
-    public void RefreshLanguage() => RefreshUi();
+    public void RefreshLanguage() => RefreshUi(refreshLicense: true, draggingOnly: false);
 
     private void PublishDiffusion(OpticalDiffusionSettings next, bool dragging)
     {
         diffusion = next;
-        rawDiffusion = next.ToJsonElement(rawDiffusion);
-        RefreshUi();
-        Changed?.Invoke(rawDiffusion?.GetRawText(), rawFilm?.GetRawText(), dragging);
+        rawDiffusion = next.ToNormalizedJsonElement(rawDiffusion);
+        RefreshUi(refreshLicense: false, draggingOnly: dragging);
+        publishing = true;
+        publishingDrag = dragging;
+        try
+        {
+            Changed?.Invoke(rawDiffusion?.GetRawText(), rawFilm?.GetRawText(), dragging);
+        }
+        finally
+        {
+            publishingDrag = false;
+            publishing = false;
+        }
     }
 
     private void PublishFilm(FilmEmulsionSettings next, bool dragging)
     {
         film = next;
-        rawFilm = next.ToJsonElement(rawFilm);
-        RefreshUi();
-        Changed?.Invoke(rawDiffusion?.GetRawText(), rawFilm?.GetRawText(), dragging);
+        rawFilm = next.ToNormalizedJsonElement(rawFilm);
+        RefreshUi(refreshLicense: false, draggingOnly: dragging);
+        publishing = true;
+        publishingDrag = dragging;
+        try
+        {
+            Changed?.Invoke(rawDiffusion?.GetRawText(), rawFilm?.GetRawText(), dragging);
+        }
+        finally
+        {
+            publishingDrag = false;
+            publishing = false;
+        }
     }
 
     private static void PopulateCombo(ComboBox box, IEnumerable<TaggedItem> items, string selectedTag)
     {
-        box.Items.Clear();
-        TaggedItem? selected = null;
-        foreach (var item in items)
-        {
-            box.Items.Add(item);
-            if (string.Equals(item.Tag, selectedTag, StringComparison.Ordinal)) selected = item;
-        }
+        var list = items as IList<TaggedItem> ?? items.ToList();
+        var selected = list.FirstOrDefault(item => string.Equals(item.Tag, selectedTag, StringComparison.Ordinal));
         if (selected == null && !string.IsNullOrEmpty(selectedTag))
         {
             selected = new TaggedItem(selectedTag, selectedTag);
-            box.Items.Add(selected);
+            list = [.. list, selected];
         }
-        box.SelectedItem = selected;
+        var sameItems = box.Items.Count == list.Count;
+        if (sameItems)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (box.Items[i] is not TaggedItem existing ||
+                    !string.Equals(existing.Tag, list[i].Tag, StringComparison.Ordinal) ||
+                    !string.Equals(existing.Label, list[i].Label, StringComparison.Ordinal))
+                {
+                    sameItems = false;
+                    break;
+                }
+            }
+        }
+        if (!sameItems)
+        {
+            box.Items.Clear();
+            foreach (var item in list) box.Items.Add(item);
+        }
+        if (selected != null)
+        {
+            for (var i = 0; i < box.Items.Count; i++)
+            {
+                if (box.Items[i] is TaggedItem existing &&
+                    string.Equals(existing.Tag, selected.Tag, StringComparison.Ordinal))
+                {
+                    if (!ReferenceEquals(box.SelectedItem, existing)) box.SelectedItem = existing;
+                    return;
+                }
+            }
+        }
+        box.SelectedItem = null;
     }
 
-    private void RefreshUi()
+    private void RefreshUi(bool refreshLicense = true, bool draggingOnly = false)
     {
         syncing = true;
         try
         {
             var catalog = AnalogBridge.Catalog();
-            var license = AnalogBridge.LicenseStatus();
+            if (refreshLicense || !licenseCached)
+            {
+                cachedLicense = AnalogBridge.LicenseStatus();
+                licenseCached = true;
+            }
+            var license = cachedLicense;
 
-            titleLabel.Text = Loc.Text("光学暗房");
-            resetAllButton.Content = Loc.Text("重置光学暗房");
+            if (!draggingOnly)
+            {
+                titleLabel.Text = Loc.Text("光学暗房");
+                resetAllButton.Content = Loc.Text("重置光学暗房");
+                licenseBadgeButton.Content = license.Licensed
+                    ? Loc.Text("Analog Pro 已激活")
+                    : Loc.Text("免费体验版 · 激活 Pro");
+            }
             resetAllButton.IsEnabled = rawDiffusion != null || rawFilm != null;
-            licenseBadgeButton.Content = license.Licensed
-                ? Loc.Text("Analog Pro 已激活")
-                : Loc.Text("免费体验版 · 激活 Pro");
 
             // Stage 1: Diffusion
-            diffEnabledCheck.Content = Loc.Text("1. 物理柔光镜");
-            diffEnabledCheck.IsChecked = diffusion.Enabled;
             var activeDiff = catalog?.FindDiffusion(diffusion.Family, diffusion.Preset);
-            diffTierBadge.Text = diffusion.Enabled && activeDiff != null
-                ? (activeDiff.IsFree ? Loc.Text("免费") : "Pro")
-                : "";
-            diffBody.Visibility = diffusion.Enabled ? Visibility.Visible : Visibility.Collapsed;
-
-            diffFamilyLabel.Text = Loc.Text("滤镜系列");
-            var families = catalog?.DiffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"];
-            PopulateCombo(diffFamilyBox, families.Select(fam =>
+            if (!draggingOnly)
             {
-                var hasFree = catalog?.PresetsForFamily(fam).Any(p => p.IsFree) == true;
-                return new TaggedItem(fam, hasFree ? $"{fam} · {Loc.Text("含免费")}" : fam);
-            }), diffusion.Family);
+                diffEnabledCheck.Content = Loc.Text("1. 物理柔光镜");
+                diffEnabledCheck.IsChecked = diffusion.Enabled;
+                diffTierBadge.Text = diffusion.Enabled && activeDiff != null
+                    ? (activeDiff.IsFree ? Loc.Text("免费") : "Pro")
+                    : "";
+                diffBody.Visibility = diffusion.Enabled ? Visibility.Visible : Visibility.Collapsed;
 
-            diffPresetLabel.Text = Loc.Text("档位");
-            var presets = catalog?.PresetsForFamily(diffusion.Family) ?? [];
-            PopulateCombo(diffPresetBox, presets.Select(p =>
-                new TaggedItem(p.Preset, p.IsFree ? $"{p.Preset} [{Loc.Text("免费")}]" : $"{p.Preset} [Pro]")),
-                diffusion.Preset);
+                diffFamilyLabel.Text = Loc.Text("滤镜系列");
+                var families = catalog?.DiffusionFamilies ?? ["Black Pro-Mist", "Glimmer Glass"];
+                PopulateCombo(diffFamilyBox, families.Select(fam =>
+                {
+                    var hasFree = catalog?.PresetsForFamily(fam).Any(p => p.IsFree) == true;
+                    return new TaggedItem(fam, hasFree ? $"{fam} · {Loc.Text("含免费")}" : fam);
+                }), diffusion.Family);
+
+                diffPresetLabel.Text = Loc.Text("档位");
+                var presets = catalog?.PresetsForFamily(diffusion.Family) ?? [];
+                PopulateCombo(diffPresetBox, presets.Select(p =>
+                    new TaggedItem(p.Preset, p.IsFree ? $"{p.Preset} [{Loc.Text("免费")}]" : $"{p.Preset} [Pro]")),
+                    diffusion.Preset);
+
+                diffAdvancedExpander.Header = Loc.Text("高级柔光参数");
+                diffManualFocalCheck.Content = Loc.Text("手动指定等效焦距");
+                diffManualFocalCheck.IsChecked = diffusion.FocalMm != null;
+                diffFocalRow.Visibility = diffusion.FocalMm != null ? Visibility.Visible : Visibility.Collapsed;
+
+                diffEdgeModeLabel.Text = Loc.Text("边缘边界");
+                PopulateCombo(diffEdgeModeBox, [
+                    new TaggedItem("mirrored", Loc.Text("镜像")),
+                    new TaggedItem("repeated", Loc.Text("重复")),
+                    new TaggedItem("vignette", Loc.Text("暗角"))
+                ], diffusion.EdgeMode);
+            }
 
             diffIntensityRow.Refresh(Loc.Text("柔光强度"), new(0, 300), Math.Round(diffusion.Intensity * 100.0, 1), 100, "%", true);
 
@@ -512,78 +595,83 @@ public sealed class AnalogDarkroomPanel : UserControl
             else
                 diffFocalReadout.Text = Loc.Text("等效焦距：自动读取 EXIF（默认 50mm）");
 
-            diffAdvancedExpander.Header = Loc.Text("高级柔光参数");
-            diffManualFocalCheck.Content = Loc.Text("手动指定等效焦距");
-            diffManualFocalCheck.IsChecked = diffusion.FocalMm != null;
-            diffFocalRow.Visibility = diffusion.FocalMm != null ? Visibility.Visible : Visibility.Collapsed;
             diffFocalRow.Refresh(Loc.Text("焦距"), new(12, 300), Math.Round(diffusion.FocalMm ?? 50.0, 1), 50, "mm", diffusion.FocalMm != null);
 
-            diffEdgeModeLabel.Text = Loc.Text("边缘边界");
-            PopulateCombo(diffEdgeModeBox, [
-                new TaggedItem("mirrored", Loc.Text("镜像")),
-                new TaggedItem("repeated", Loc.Text("重复")),
-                new TaggedItem("vignette", Loc.Text("暗角"))
-            ], diffusion.EdgeMode);
-
-            diffBoostRow.Refresh(Loc.Text("高光辉光增强"), new(0, 4), Math.Round(diffusion.HighlightBoostEv, 2), 0, "EV", true);
+            diffBoostRow.Refresh(Loc.Text("高光辉光增强"), new(0, 4, Grid: 0.05, Wheel: 0.1, FineWheel: 0.05, FixedDecimals: 2),
+                Math.Round(diffusion.HighlightBoostEv, 2), 0, "EV", true);
             var rec = diffusion.Recovery;
-            diffRecoveryCheck.Content = Loc.Text("高光色相恢复（削波灯源着色）");
-            diffRecoveryCheck.IsChecked = rec.Enabled;
-            diffRecoveryRadiusRow.Visibility = diffRecoverySatRow.Visibility = rec.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!draggingOnly)
+            {
+                diffRecoveryCheck.Content = Loc.Text("高光色相恢复（削波灯源着色）");
+                diffRecoveryCheck.IsChecked = rec.Enabled;
+                diffRecoveryRadiusRow.Visibility = diffRecoverySatRow.Visibility = rec.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            }
             diffRecoveryRadiusRow.Refresh(Loc.Text("恢复采样半径"), new(1, 32), Math.Round(rec.Radius, 1), 8, "px", rec.Enabled);
             diffRecoverySatRow.Refresh(Loc.Text("恢复饱和度"), new(0, 300), Math.Round(rec.Saturation * 100.0, 1), 200, "%", rec.Enabled);
 
             // Stage 2: Film Emulsion
-            filmEnabledCheck.Content = Loc.Text("2. 胶片显影");
-            filmEnabledCheck.IsChecked = film.Enabled;
             var activeStock = catalog?.FindStock(film.Stock);
-            filmTierBadge.Text = film.Enabled && activeStock != null
-                ? (activeStock.IsFree ? Loc.Text("免费") : "Pro")
-                : "";
-            filmBody.Visibility = film.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!draggingOnly)
+            {
+                filmEnabledCheck.Content = Loc.Text("2. 胶片显影");
+                filmEnabledCheck.IsChecked = film.Enabled;
+                filmTierBadge.Text = film.Enabled && activeStock != null
+                    ? (activeStock.IsFree ? Loc.Text("免费") : "Pro")
+                    : "";
+                filmBody.Visibility = film.Enabled ? Visibility.Visible : Visibility.Collapsed;
 
-            filmStockLabel.Text = Loc.Text("胶片乳剂");
-            var stocks = catalog?.Stocks ?? [];
-            PopulateCombo(filmStockBox, stocks.Select(s =>
-                new TaggedItem(s.Name, s.IsFree ? $"{s.Name} [{Loc.Text("免费")}]" : $"{s.Name} [Pro]")),
-                film.Stock);
+                filmStockLabel.Text = Loc.Text("胶片乳剂");
+                var stocks = catalog?.Stocks ?? [];
+                PopulateCombo(filmStockBox, stocks.Select(s =>
+                    new TaggedItem(s.Name, s.IsFree ? $"{s.Name} [{Loc.Text("免费")}]" : $"{s.Name} [Pro]")),
+                    film.Stock);
 
-            filmFormatLabel.Text = Loc.Text("片幅");
-            var formats = (catalog?.Formats is { Count: > 0 } f ? f : FilmEmulsionSettings.StandardFormats);
-            PopulateCombo(filmFormatBox, formats.Select(fmt => new TaggedItem(fmt, fmt)), film.Format);
+                filmFormatLabel.Text = Loc.Text("片幅");
+                var formats = (catalog?.Formats is { Count: > 0 } f ? f : FilmEmulsionSettings.StandardFormats);
+                PopulateCombo(filmFormatBox, formats.Select(fmt => new TaggedItem(fmt, fmt)), film.Format);
+
+                filmAdvancedExpander.Header = Loc.Text("高级胶片参数");
+                filmPrintLabel.Text = Loc.Text("印片纸 / 扩印");
+                var printItems = new List<TaggedItem>
+                {
+                    new("auto", Loc.Text("自动匹配")),
+                    new("none", Loc.Text("无印片纸（负片直出）"))
+                };
+                if (catalog != null)
+                {
+                    foreach (var p in catalog.Prints) printItems.Add(new TaggedItem(p, p));
+                }
+                PopulateCombo(filmPrintBox, printItems, film.PrintProfile);
+            }
 
             filmStrengthRow.Refresh(Loc.Text("显影强度"), new(0, 100), Math.Round(film.Strength * 100.0, 1), 100, "%", true);
-            filmExposureRow.Refresh(Loc.Text("曝光密度补偿"), new(-4, 4), Math.Round(film.ExposureEv, 2), 0, "EV", true);
-
-            filmAdvancedExpander.Header = Loc.Text("高级胶片参数");
-            filmPrintLabel.Text = Loc.Text("印片纸 / 扩印");
-            var printItems = new List<TaggedItem>
-            {
-                new("auto", Loc.Text("自动匹配")),
-                new("none", Loc.Text("无印片纸（负片直出）"))
-            };
-            if (catalog != null)
-            {
-                foreach (var p in catalog.Prints) printItems.Add(new TaggedItem(p, p));
-            }
-            PopulateCombo(filmPrintBox, printItems, film.PrintProfile);
+            filmExposureRow.Refresh(Loc.Text("曝光密度补偿"), new(-4, 4, Grid: 0.05, Wheel: 0.1, FineWheel: 0.05, FixedDecimals: 2),
+                Math.Round(film.ExposureEv, 2), 0, "EV", true);
 
             var hal = film.EffectiveHalation;
-            halEnabledCheck.Content = Loc.Text("片基红橙光晕（Halation）");
-            halEnabledCheck.IsChecked = hal.Enabled;
-            halAmountRow.Visibility = halThresholdRow.Visibility = halRadiusRow.Visibility =
-                hal.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!draggingOnly)
+            {
+                halEnabledCheck.Content = Loc.Text("片基红橙光晕（Halation）");
+                halEnabledCheck.IsChecked = hal.Enabled;
+                halAmountRow.Visibility = halThresholdRow.Visibility = halRadiusRow.Visibility =
+                    hal.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            }
             halAmountRow.Refresh(Loc.Text("光晕强度"), new(0, 250), Math.Round(hal.Amount * 100.0, 1), 65, "%", hal.Enabled);
-            halThresholdRow.Refresh(Loc.Text("触发阈值"), new(-1, 5), Math.Round(hal.ThresholdEv, 2), 1.6, "EV", hal.Enabled);
+            halThresholdRow.Refresh(Loc.Text("触发阈值"), new(-1, 5, Grid: 0.05, Wheel: 0.1, FineWheel: 0.05, FixedDecimals: 2),
+                Math.Round(hal.ThresholdEv, 2), 1.6, "EV", hal.Enabled);
             halRadiusRow.Refresh(Loc.Text("扩散半径"), new(25, 400), Math.Round(hal.RadiusScale * 100.0, 1), 100, "%", hal.Enabled);
 
             var gr = film.EffectiveGrain;
-            grainEnabledCheck.Content = Loc.Text("三向耦合银盐颗粒");
-            grainEnabledCheck.IsChecked = gr.Enabled;
-            grainAmountRow.Visibility = grainIsoRow.Visibility = grainIsoHint.Visibility = grainExpCouplingRow.Visibility =
-                gr.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!draggingOnly)
+            {
+                grainEnabledCheck.Content = Loc.Text("三向耦合银盐颗粒");
+                grainEnabledCheck.IsChecked = gr.Enabled;
+                grainAmountRow.Visibility = grainIsoRow.Visibility = grainIsoHint.Visibility = grainExpCouplingRow.Visibility =
+                    gr.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            }
             grainAmountRow.Refresh(Loc.Text("颗粒强度"), new(0, 250), Math.Round(gr.Amount * 100.0, 1), 100, "%", gr.Enabled);
-            grainIsoRow.Refresh(Loc.Text("颗粒 ISO 覆盖"), new(0, 6400), Math.Round(gr.Iso, 0), 0, "", gr.Enabled);
+            grainIsoRow.Refresh(Loc.Text("颗粒 ISO 覆盖"), new(0, 6400, Grid: 25, Wheel: 100, FineWheel: 25, FixedDecimals: 0),
+                Math.Round(gr.Iso, 0), 0, "", gr.Enabled);
             var nativeIso = activeStock?.NativeIso ?? 400.0;
             grainIsoHint.Text = gr.Iso >= 25.0
                 ? Loc.Format("当前：ISO {0}（手动）", Math.Round(gr.Iso))
@@ -596,18 +684,25 @@ public sealed class AnalogDarkroomPanel : UserControl
             labSepRow.Refresh(Loc.Text("色彩分离 [Pro]"), new(-100, 100), Math.Round(lab.Separation * 100.0, 1), 0, "%", true);
 
             var ac = film.EffectiveAcutance;
-            acutanceEnabledCheck.Content = Loc.Text("化学边缘锐度（Acutance）[Pro]");
-            acutanceEnabledCheck.IsChecked = ac.Enabled;
-            acutanceAmountRow.Visibility = acutanceRadiusRow.Visibility = acutanceRingingRow.Visibility =
-                ac.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!draggingOnly)
+            {
+                acutanceEnabledCheck.Content = Loc.Text("化学边缘锐度（Acutance）[Pro]");
+                acutanceEnabledCheck.IsChecked = ac.Enabled;
+                acutanceAmountRow.Visibility = acutanceRadiusRow.Visibility = acutanceRingingRow.Visibility =
+                    ac.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            }
             acutanceAmountRow.Refresh(Loc.Text("化学锐度"), new(0, 150), Math.Round(ac.Amount * 100.0, 1), 25, "%", ac.Enabled);
-            acutanceRadiusRow.Refresh(Loc.Text("邻近效应半径"), new(0.4, 6.0), Math.Round(ac.Radius, 1), 1.5, "px", ac.Enabled);
+            acutanceRadiusRow.Refresh(Loc.Text("邻近效应半径"), new(0.4, 6.0, Grid: 0.1, Wheel: 0.2, FineWheel: 0.1, FixedDecimals: 1),
+                Math.Round(ac.Radius, 1), 1.5, "px", ac.Enabled);
             acutanceRingingRow.Refresh(Loc.Text("边缘过冲"), new(0, 100), Math.Round(ac.Ringing * 100.0, 1), 25, "%", ac.Enabled);
 
             var needsPro = AnalogBridge.RequiresProLicenseForExport(diffusion, film, catalog, license);
             proBanner.Visibility = needsPro ? Visibility.Visible : Visibility.Collapsed;
-            proBannerText.Text = Loc.Text("当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。");
-            proBannerActivateBtn.Content = Loc.Text("激活 Pro 授权…");
+            if (!draggingOnly)
+            {
+                proBannerText.Text = Loc.Text("当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。");
+                proBannerActivateBtn.Content = Loc.Text("激活 Pro 授权…");
+            }
         }
         finally
         {

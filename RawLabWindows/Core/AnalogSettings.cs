@@ -21,7 +21,57 @@ public sealed record OpticalDiffusionSettings(
     AnalogHighlightRecoverySettings? HighlightRecovery = null)
 {
     public static readonly OpticalDiffusionSettings Default = new();
+    private static readonly HashSet<string> KnownRootKeys = new(StringComparer.Ordinal)
+    {
+        "enabled", "family", "preset", "intensity", "focal_mm",
+        "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery"
+    };
+    private static readonly HashSet<string> KnownRecoveryKeys = new(StringComparer.Ordinal)
+    {
+        "enabled", "radius", "saturation", "clip_start"
+    };
     public AnalogHighlightRecoverySettings Recovery => HighlightRecovery ?? new();
+
+    public bool IsDefault(JsonElement? existing = null)
+    {
+        var rec = Recovery;
+        var defRec = Default.Recovery;
+        if (Enabled || !string.Equals(Family, Default.Family, StringComparison.Ordinal) ||
+            !string.Equals(Preset, Default.Preset, StringComparison.Ordinal) ||
+            Math.Abs(Intensity - Default.Intensity) > 1e-9 ||
+            FocalMm.HasValue ||
+            !string.Equals(EdgeMode, Default.EdgeMode, StringComparison.Ordinal) ||
+            Math.Abs(EdgeGain - Default.EdgeGain) > 1e-9 ||
+            Math.Abs(HighlightBoostEv - Default.HighlightBoostEv) > 1e-9 ||
+            rec.Enabled ||
+            Math.Abs(rec.Radius - defRec.Radius) > 1e-9 ||
+            Math.Abs(rec.Saturation - defRec.Saturation) > 1e-9 ||
+            Math.Abs(rec.ClipStart - defRec.ClipStart) > 1e-9)
+        {
+            return false;
+        }
+        return !HasUnknownKeys(existing);
+    }
+
+    public JsonElement? ToNormalizedJsonElement(JsonElement? existing = null) =>
+        IsDefault(existing) ? null : ToJsonElement(existing);
+
+    private static bool HasUnknownKeys(JsonElement? existing)
+    {
+        if (existing is not { ValueKind: JsonValueKind.Object } obj) return false;
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (!KnownRootKeys.Contains(prop.Name)) return true;
+        }
+        if (obj.TryGetProperty("highlight_recovery", out var hr) && hr.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in hr.EnumerateObject())
+            {
+                if (!KnownRecoveryKeys.Contains(prop.Name)) return true;
+            }
+        }
+        return false;
+    }
 
     public static OpticalDiffusionSettings FromJson(JsonElement? element)
     {
@@ -141,11 +191,98 @@ public sealed record FilmEmulsionSettings(
     {
         "8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5"
     };
+    private static readonly HashSet<string> KnownRootKeys = new(StringComparer.Ordinal)
+    {
+        "enabled", "stock", "print_profile", "format", "strength", "exposure_ev",
+        "halation", "grain", "lab", "acutance"
+    };
+    private static readonly HashSet<string> KnownHalationKeys = new(StringComparer.Ordinal)
+    {
+        "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio"
+    };
+    private static readonly HashSet<string> KnownGrainKeys = new(StringComparer.Ordinal)
+    {
+        "enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed"
+    };
+    private static readonly HashSet<string> KnownLabKeys = new(StringComparer.Ordinal)
+    {
+        "vibrance", "density", "separation"
+    };
+    private static readonly HashSet<string> KnownAcutanceKeys = new(StringComparer.Ordinal)
+    {
+        "enabled", "amount", "radius", "ringing"
+    };
 
     public AnalogHalationSettings EffectiveHalation => Halation ?? new();
     public AnalogGrainSettings EffectiveGrain => Grain ?? new();
     public AnalogLabSettings EffectiveLab => Lab ?? new();
     public AnalogAcutanceSettings EffectiveAcutance => Acutance ?? new();
+
+    public bool IsDefault(JsonElement? existing = null)
+    {
+        var hal = EffectiveHalation;
+        var defHal = Default.EffectiveHalation;
+        var gr = EffectiveGrain;
+        var defGr = Default.EffectiveGrain;
+        var lb = EffectiveLab;
+        var defLb = Default.EffectiveLab;
+        var ac = EffectiveAcutance;
+        var defAc = Default.EffectiveAcutance;
+
+        if (Enabled ||
+            !string.Equals(Stock, Default.Stock, StringComparison.Ordinal) ||
+            !string.Equals(PrintProfile, Default.PrintProfile, StringComparison.Ordinal) ||
+            !string.Equals(Format, Default.Format, StringComparison.Ordinal) ||
+            Math.Abs(Strength - Default.Strength) > 1e-9 ||
+            Math.Abs(ExposureEv - Default.ExposureEv) > 1e-9 ||
+            hal.Enabled ||
+            Math.Abs(hal.Amount - defHal.Amount) > 1e-9 ||
+            Math.Abs(hal.ThresholdEv - defHal.ThresholdEv) > 1e-9 ||
+            Math.Abs(hal.RadiusScale - defHal.RadiusScale) > 1e-9 ||
+            Math.Abs(hal.AmberRatio - defHal.AmberRatio) > 1e-9 ||
+            gr.Enabled ||
+            Math.Abs(gr.Amount - defGr.Amount) > 1e-9 ||
+            Math.Abs(gr.Iso - defGr.Iso) > 1e-9 ||
+            gr.ChromaCoupling.HasValue ||
+            Math.Abs(gr.ExposureCoupling - defGr.ExposureCoupling) > 1e-9 ||
+            gr.Seed.HasValue ||
+            Math.Abs(lb.Vibrance - defLb.Vibrance) > 1e-9 ||
+            Math.Abs(lb.Density - defLb.Density) > 1e-9 ||
+            Math.Abs(lb.Separation - defLb.Separation) > 1e-9 ||
+            ac.Enabled ||
+            Math.Abs(ac.Amount - defAc.Amount) > 1e-9 ||
+            Math.Abs(ac.Radius - defAc.Radius) > 1e-9 ||
+            Math.Abs(ac.Ringing - defAc.Ringing) > 1e-9)
+        {
+            return false;
+        }
+        return !HasUnknownKeys(existing);
+    }
+
+    public JsonElement? ToNormalizedJsonElement(JsonElement? existing = null) =>
+        IsDefault(existing) ? null : ToJsonElement(existing);
+
+    private static bool HasUnknownKeys(JsonElement? existing)
+    {
+        if (existing is not { ValueKind: JsonValueKind.Object } obj) return false;
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (!KnownRootKeys.Contains(prop.Name)) return true;
+        }
+        static bool SubHasUnknown(JsonElement root, string name, HashSet<string> allowed)
+        {
+            if (!root.TryGetProperty(name, out var child) || child.ValueKind != JsonValueKind.Object) return false;
+            foreach (var prop in child.EnumerateObject())
+            {
+                if (!allowed.Contains(prop.Name)) return true;
+            }
+            return false;
+        }
+        return SubHasUnknown(obj, "halation", KnownHalationKeys) ||
+               SubHasUnknown(obj, "grain", KnownGrainKeys) ||
+               SubHasUnknown(obj, "lab", KnownLabKeys) ||
+               SubHasUnknown(obj, "acutance", KnownAcutanceKeys);
+    }
 
     public bool UsesProAdvanced
     {

@@ -368,5 +368,26 @@ internal static class CanonicalEditRecipeChecks
               resetCand.Candidate.Settings.FilmEmulsion == null &&
               !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate),
             "Resetting Looks group clears OpticalDiffusion and FilmEmulsion cleanly");
+
+        // Toggling default Analog settings on then off normalizes back to null while preserving unknown keys.
+        var enabledDiffEl = (OpticalDiffusionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
+        Check(enabledDiffEl.HasValue, "Enabled OpticalDiffusion serializes to non-null JSON");
+        var toggledOffDiff = OpticalDiffusionSettings.FromJson(enabledDiffEl) with { Enabled = false };
+        Check(toggledOffDiff.IsDefault(enabledDiffEl) && toggledOffDiff.ToNormalizedJsonElement(enabledDiffEl) == null,
+            "Toggling default OpticalDiffusion off normalizes back to null");
+
+        var enabledFilmEl = (FilmEmulsionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
+        Check(enabledFilmEl.HasValue, "Enabled FilmEmulsion serializes to non-null JSON");
+        var toggledOffFilm = FilmEmulsionSettings.FromJson(enabledFilmEl) with { Enabled = false };
+        Check(toggledOffFilm.IsDefault(enabledFilmEl) && toggledOffFilm.ToNormalizedJsonElement(enabledFilmEl) == null,
+            "Toggling default FilmEmulsion off normalizes back to null");
+
+        using var futureFilmDoc = System.Text.Json.JsonDocument.Parse("""{"enabled":false,"grain":{"enabled":false,"future_grain":42}}""");
+        var futureFilm = FilmEmulsionSettings.FromJson(futureFilmDoc.RootElement);
+        var preservedFutureFilm = futureFilm.ToNormalizedJsonElement(futureFilmDoc.RootElement);
+        Check(!futureFilm.IsDefault(futureFilmDoc.RootElement) &&
+              preservedFutureFilm.HasValue &&
+              preservedFutureFilm.Value.GetProperty("grain").GetProperty("future_grain").GetInt32() == 42,
+            "Disabled FilmEmulsion with unknown future keys is preserved instead of collapsed to null");
     }
 }
