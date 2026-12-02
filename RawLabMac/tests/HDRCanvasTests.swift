@@ -458,5 +458,7 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         let drawsAfter = raceMTK.drawCallCount
         try check(callsBeforeRelease == 2 && callsAfter == 2 && drawsBeforeRelease == 0 && drawsAfter == 0,
                   "Stale .sdr completion after .automatic cache hit does not overwrite or redraw (calls=\(callsBeforeRelease)->\(callsAfter), draws=\(drawsBeforeRelease)->\(drawsAfter))")
+        try check(HDRCanvasRenderer.compiledPipelineBuildCount == 1,
+                  "HDRCanvasRenderer caches compiled Metal pipelines across canvas instances on the same device (builds=\(HDRCanvasRenderer.compiledPipelineBuildCount))")
     }
 }

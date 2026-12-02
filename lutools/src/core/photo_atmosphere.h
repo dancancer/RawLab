@@ -36,6 +36,8 @@ struct ClarityField {
 
 DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth = 0, int sourceHeight = 0,
     ProcessingVersion version = ProcessingVersion::Legacy);
+const DehazeAnalysis& resolveDehazeAnalysis(const ImageData& image, DehazeAnalysis* cache,
+    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& local);
 void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysis& state,
     const SubRectMap& roiMap = {});
 ClarityField buildClarityField(const ImageData& image, int sourceWidth = 0, int sourceHeight = 0,

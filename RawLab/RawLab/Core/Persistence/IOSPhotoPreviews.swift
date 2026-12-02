@@ -102,9 +102,17 @@ struct IOSPhotoPreviewPlan {
     @Published private(set) var edited: [String: Bool] = [:]
     @Published private(set) var revision = 0
     @Published var error: String?
-    @Published var isEditorBusy = false
+    @Published var isEditorBusy = false {
+        didSet {
+            worker.setEditorBusy(isEditorBusy)
+            if isEditorBusy, !oldValue {
+                reclaimProcessor()
+            }
+        }
+    }
     let recentStore: RecentPhotoStore?
     private let worker: IOSPhotoPreviewWorker
+    private var memoryWarningObserver: NSObjectProtocol?
 
     init(recentStore: RecentPhotoStore? = nil,
          cacheDirectory: URL? = nil,
@@ -117,6 +125,21 @@ struct IOSPhotoPreviewPlan {
             cacheDirectory: cacheDirectory ??
                 FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RawLab/EditedPhotoPreviews"),
             digestCache: digestCache)
+        let workerRef = worker
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            let generation = workerRef.requestReclaim()
+            Task { await workerRef.releaseProcessor(forGeneration: generation) }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
     }
 
     func reload(editDirectory: URL?) async {
@@ -158,8 +181,31 @@ struct IOSPhotoPreviewPlan {
     func record(for identity: PhotoIdentity, isX3f: Bool, editDirectory: URL) async throws -> PhotoEditRecord {
         try await worker.record(for: identity, isX3f: isX3f, editDirectory: editDirectory)
     }
+    func reclaimProcessor() {
+        let generation = worker.requestReclaim()
+        Task { [worker] in await worker.releaseProcessor(forGeneration: generation) }
+    }
+
+    func reclaimProcessorNow() async {
+        _ = worker.requestReclaim()
+        await worker.releaseProcessor(forGeneration: nil)
+    }
+
+    func processorBuildCount() async -> Int {
+        await worker.processorBuildCount()
+    }
+
+    func hasCachedProcessor() async -> Bool {
+        await worker.hasCachedProcessor()
+    }
+
+    var pendingImageRequestCount: Int {
+        worker.pendingRequestCount()
+    }
+
     func original(_ source: IOSPhotoPreviewSource) async -> UIImage? { await worker.original(source) }
     func image(_ source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?, editDirectory: URL) async throws -> UIImage {
+        worker.beginRequest()
         let data = try await worker.image(source, record: record, look: look, editDirectory: editDirectory, recentStore: recentStore)
         try Task.checkCancellation()
         guard let result = UIImage(data: data) else { throw CocoaError(.fileReadCorruptFile) }
@@ -174,12 +220,88 @@ struct IOSPhotoPreviewPlan {
     }
 }
 
+private final class IOSPreviewWorkerQueueState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = 0
+    private var editorBusy = false
+    private var reclaimGeneration: UInt64 = 0
+    private var handledReclaimGeneration: UInt64 = 0
+
+    var pendingCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pending
+    }
+
+    func beginRequest() {
+        lock.lock()
+        pending += 1
+        lock.unlock()
+    }
+
+    func endRequest() -> Bool {
+        lock.lock()
+        pending = max(0, pending - 1)
+        let hadReclaim = handledReclaimGeneration != reclaimGeneration
+        if hadReclaim {
+            handledReclaimGeneration = reclaimGeneration
+        }
+        let shouldRelease = pending == 0 || editorBusy || hadReclaim
+        lock.unlock()
+        return shouldRelease
+    }
+
+    func setEditorBusy(_ busy: Bool) {
+        lock.lock()
+        editorBusy = busy
+        lock.unlock()
+    }
+
+    func requestReclaim() -> UInt64 {
+        lock.lock()
+        reclaimGeneration &+= 1
+        let generation = reclaimGeneration
+        lock.unlock()
+        return generation
+    }
+
+    func consumeReclaim(upTo generation: UInt64?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let generation else {
+            handledReclaimGeneration = reclaimGeneration
+            return true
+        }
+        if generation != handledReclaimGeneration && Int64(bitPattern: generation &- handledReclaimGeneration) > 0 {
+            handledReclaimGeneration = generation
+            return true
+        }
+        return false
+    }
+}
+
 private actor IOSPhotoPreviewWorker {
     private let cache: EditedPhotoPreviewCache
     private let digestCache: FileDigestCache
+    private let queueState = IOSPreviewWorkerQueueState()
+    private var cachedProcessor: Sony2FujiProcessor?
+    private var processorBuilds = 0
     init(cacheDirectory: URL, digestCache: FileDigestCache = .shared) {
         cache = EditedPhotoPreviewCache(directory: cacheDirectory)
         self.digestCache = digestCache
+    }
+
+    nonisolated func beginRequest() { queueState.beginRequest() }
+    nonisolated func pendingRequestCount() -> Int { queueState.pendingCount }
+    nonisolated func setEditorBusy(_ busy: Bool) { queueState.setEditorBusy(busy) }
+    nonisolated func requestReclaim() -> UInt64 { queueState.requestReclaim() }
+    func processorBuildCount() -> Int { processorBuilds }
+    func hasCachedProcessor() -> Bool { cachedProcessor != nil }
+
+    func releaseProcessor(forGeneration generation: UInt64? = nil) {
+        if queueState.consumeReclaim(upTo: generation) {
+            cachedProcessor = nil
+        }
     }
 
     func recentStates(store: RecentPhotoStore, editDirectory: URL?) throws -> ([RecentPhoto], [String: Bool], String?) {
@@ -241,6 +363,11 @@ private actor IOSPhotoPreviewWorker {
     }
     func image(_ source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?, editDirectory: URL,
                recentStore: RecentPhotoStore?) throws -> Data {
+        defer {
+            if queueState.endRequest() {
+                cachedProcessor = nil
+            }
+        }
         let edits = try EditPersistence(directory: editDirectory)
         var renderedData: Data?
         let outcome = try EditedPhotoPreviewCoordinator.loadOrRenderThumbnail(
@@ -249,27 +376,43 @@ private actor IOSPhotoPreviewWorker {
             isCurrent: { try $0.isCurrent(in: edits, digestCache: digestCache) },
             key: { $0.key },
             render: { plan in
-                let processor = Sony2FujiProcessor()
+                let processor: Sony2FujiProcessor
+                if let existing = self.cachedProcessor {
+                    processor = existing
+                } else {
+                    let created = Sony2FujiProcessor()
+                    self.processorBuilds += 1
+                    self.cachedProcessor = created
+                    processor = created
+                }
                 let settings = plan.settings
-                let image: UIImage = try source.file.withReadAccess { url in
-                    if settings.isHDREditing {
-                        let frame = try processor.processHDR(url: url, settings: settings.hdr!.previewSettings(),
-                            previewLongEdge: IOSPhotoPreviewPlan.edge, processing: settings.processing,
-                            proRAWDecodeVersion: settings.proRAWDecodeVersion,
-                            cancelled: { Task.isCancelled })
-                        return try UIImage(cgImage: HDRPresentation.makeSDRImage(frame))
-                    }
-                    if source.isRaw {
-                        let frame = try processor.processRaw(url: url, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
+                let image: UIImage
+                do {
+                    image = try source.file.withReadAccess { url in
+                        if settings.isHDREditing {
+                            let frame = try processor.processHDR(url: url, settings: settings.hdr!.previewSettings(),
+                                previewLongEdge: IOSPhotoPreviewPlan.edge, processing: settings.processing,
+                                proRAWDecodeVersion: settings.proRAWDecodeVersion,
+                                cancelled: { Task.isCancelled })
+                            return try UIImage(cgImage: HDRPresentation.makeSDRImage(frame))
+                        }
+                        if source.isRaw {
+                            let frame = try processor.processRaw(url: url, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
+                                lutURL: look, viewportPreview: true)
+                            guard let image = processor.makeUIImage(from: frame.buffer, orientation: frame.orientation) else { throw CocoaError(.fileReadCorruptFile) }
+                            return image
+                        }
+                        let input = try processor.loadRasterBuffer(url: url, previewLongEdge: IOSPhotoPreviewPlan.edge)
+                        let output = try processor.processBuffer(buffer: input.buffer, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
                             lutURL: look, viewportPreview: true)
-                        guard let image = processor.makeUIImage(from: frame.buffer, orientation: frame.orientation) else { throw CocoaError(.fileReadCorruptFile) }
+                        guard let image = processor.makeUIImage(from: output, orientation: .up) else { throw CocoaError(.fileReadCorruptFile) }
                         return image
                     }
-                    let input = try processor.loadRasterBuffer(url: url, previewLongEdge: IOSPhotoPreviewPlan.edge)
-                    let output = try processor.processBuffer(buffer: input.buffer, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
-                        lutURL: look, viewportPreview: true)
-                    guard let image = processor.makeUIImage(from: output, orientation: .up) else { throw CocoaError(.fileReadCorruptFile) }
-                    return image
+                } catch {
+                    if !(error is CancellationError) {
+                        self.cachedProcessor = nil
+                    }
+                    throw error
                 }
                 renderedData = try IOSPhotoPreviewPlan.thumbnailData(image)
                 guard let cg = image.cgImage else { throw CocoaError(.fileReadCorruptFile) }

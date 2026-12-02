@@ -57,10 +57,18 @@ struct PreviewStatistics {
         let width = Int(buffer.width), height = Int(buffer.height), count = Double(width * height)
         let histogram = (0..<3).map { channel in (0..<256).map { Double(bins[channel * 256 + $0]) } }
         guard count > 0, histogram.allSatisfy({ $0.reduce(0, +) == count }) else { return nil }
-        let data = Data(bytes: pixels, count: mask.size_bytes)
+        let maskSize = mask.size_bytes
+        let maskStride = Int(mask.stride_bytes)
+        let boxedMask = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
+        boxedMask.initialize(to: mask)
+        mask = sony2fuji_buffer()
+        let data = Data(bytesNoCopy: pixels, count: maskSize, deallocator: .custom { _, _ in
+            sony2fuji_release_buffer(boxedMask)
+            boxedMask.deallocate()
+        })
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: data as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                bytesPerRow: Int(mask.stride_bytes), space: space,
+                bytesPerRow: maskStride, space: space,
                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
                 decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         return PreviewStatistics(histogram: histogram, clipping: image,
@@ -763,7 +771,7 @@ final class RenderEngine {
 
     /// `referenceLongEdge` 仅用于 `edge == nil` 的中性基准帧：FINAL 质量路径加
     /// 「只降不放大」的长边封顶（Q8）；`edge != nil` 的按需预览不受影响。
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off) throws -> RenderedImage? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
                                  format: exportFormat, outputSharpening: outputSharpening)
@@ -855,15 +863,23 @@ final class RenderEngine {
             let native=try hdrNativeGeometrySize(sourceSize,geometry:settings.geometrySettings)
             nativeWidth=UInt32(native.width); nativeHeight=UInt32(native.height)
         }
-        let data = Data(bytes: pointer, count: buffer.size_bytes)
+        let statistics = includeStatistics ? statisticsProvider(&buffer) : nil
+        let bufferSize = buffer.size_bytes
+        let strideBytes = Int(buffer.stride_bytes)
+        let boxedBuffer = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
+        boxedBuffer.initialize(to: buffer)
+        buffer = sony2fuji_buffer()
+        let data = Data(bytesNoCopy: pointer, count: bufferSize, deallocator: .custom { _, _ in
+            sony2fuji_release_buffer(boxedBuffer)
+            boxedBuffer.deallocate()
+        })
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let bitmap = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
         guard let provider = CGDataProvider(data: data as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8,
-                bitsPerPixel: 32, bytesPerRow: Int(buffer.stride_bytes), space: space,
+                bitsPerPixel: 32, bytesPerRow: strideBytes, space: space,
                 bitmapInfo: bitmap, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { throw RenderError.failed(L10n.text("无法显示处理结果")) }
-        let statistics = statisticsProvider(&buffer)
         // Q8：被长边上限降过样的参考帧如实标记为非原生帧；参考缓存的键不含面板
         // 尺寸（见 EditorModel+Rendering），面板变化直接命中封顶基准，不靠此标志兜底。
         let nativeLongEdge = max(Int(nativeWidth), Int(nativeHeight))

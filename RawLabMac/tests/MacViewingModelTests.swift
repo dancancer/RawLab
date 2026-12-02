@@ -62,6 +62,15 @@ import Combine
                   "native statistics failure retains the successfully rendered photo")
         try check(frame.histogram.isEmpty && frame.clipping == nil && frame.shadows == nil && frame.highlights == nil,
                   "failed statistics clear bins, clipping and percentages together")
+        var skippedCalls = 0
+        let skippedEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF, statisticsProvider: { buffer in
+            skippedCalls += 1
+            return PreviewStatistics.analyze(&buffer)
+        })
+        let noStatsFrame = try skippedEngine.render(fixture, settings: Adjustments(), lut: nil, edge: 512, includeStatistics: false)!
+        try check(skippedCalls == 0 && noStatsFrame.histogram.isEmpty && noStatsFrame.clipping == nil &&
+                  noStatsFrame.image.dataProvider!.data! as Data == expectedFrame.image.dataProvider!.data! as Data,
+                  "includeStatistics: false skips statistics while preserving exact zero-copy CGImage pixels")
     }
     static func statisticsRecoveryChecks(_ fixture: URL, output: URL) throws {
         for geometry in [false, true] {

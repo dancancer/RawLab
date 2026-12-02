@@ -25,6 +25,35 @@ struct HDRImage {
 }
 
 struct Sony2FujiProcessor {
+    final class SessionToken {
+        private static let lock = NSLock()
+        private static var _liveCount = 0
+        private static var _createdCount = 0
+        static var liveCount: Int { lock.lock(); defer { lock.unlock() }; return _liveCount }
+        static var createdCount: Int { lock.lock(); defer { lock.unlock() }; return _createdCount }
+        static func reset() { lock.lock(); _createdCount = 0; lock.unlock() }
+        init() {
+            Self.lock.lock()
+            Self._liveCount += 1
+            Self._createdCount += 1
+            Self.lock.unlock()
+        }
+        deinit {
+            Self.lock.lock()
+            Self._liveCount -= 1
+            Self.lock.unlock()
+        }
+    }
+
+    private static let hookLock = NSLock()
+    private static var _onBeforeRender: (@Sendable (URL) -> Void)?
+    static var onBeforeRender: (@Sendable (URL) -> Void)? {
+        get { hookLock.lock(); defer { hookLock.unlock() }; return _onBeforeRender }
+        set { hookLock.lock(); _onBeforeRender = newValue; hookLock.unlock() }
+    }
+
+    private let sessionToken = SessionToken()
+
     struct Frame {
         let buffer: Buffer
         let orientation: UIImage.Orientation
@@ -37,13 +66,20 @@ struct Sony2FujiProcessor {
     func processHDR(url: URL, settings: HDRSettings, previewLongEdge: Int?, exportLongEdge: Int? = nil,
                     processing: ProcessingIdentity = .current, proRAWDecodeVersion: Int? = nil,
                     cancelled: () -> Bool = { false }) throws -> HDRImage {
-        HDRImage(cgImage: try Self.solidCGImage())
+        _ = sessionToken
+        Self.onBeforeRender?(url)
+        return HDRImage(cgImage: try Self.solidCGImage())
     }
     func processRaw(url: URL, settings: RawSettings, previewLongEdge: CGFloat, lutURL: URL?, viewportPreview: Bool) throws -> Frame {
-        Frame(buffer: Buffer(), orientation: .up)
+        _ = sessionToken
+        Self.onBeforeRender?(url)
+        return Frame(buffer: Buffer(), orientation: .up)
     }
     func loadRasterBuffer(url: URL, previewLongEdge: Int) throws -> RasterInput { RasterInput(buffer: Buffer()) }
-    func processBuffer(buffer: Buffer, settings: RawSettings, previewLongEdge: CGFloat, lutURL: URL?, viewportPreview: Bool) throws -> Buffer { Buffer() }
+    func processBuffer(buffer: Buffer, settings: RawSettings, previewLongEdge: CGFloat, lutURL: URL?, viewportPreview: Bool) throws -> Buffer {
+        _ = sessionToken
+        return Buffer()
+    }
     func makeUIImage(from buffer: Buffer, orientation: UIImage.Orientation) -> UIImage? {
         guard let cg = try? Self.solidCGImage() else { return nil }
         return UIImage(cgImage: cg)
@@ -71,6 +107,7 @@ struct Sony2FujiProcessor {
         try await verifyHundredPhotoReloadAndPartialCorruption(in: root)
         try await verifyPreviewHashDeduplicationAndCurrency(in: root)
         try await verifyLegacyNormalX3fPreviewRepair(in: root)
+        try await verifyProcessorReuseAndLifecycleReclamation(in: root)
     }
 
     private static func verifyHundredPhotoReloadAndPartialCorruption(in root: URL) async throws {
@@ -309,5 +346,190 @@ struct Sony2FujiProcessor {
         try check(try plan.isCurrent(in: seedStore), "Repaired IOSPhotoPreviewPlan matches store in isCurrent without mutating disk")
         try check((try Data(contentsOf: editsJSON)) == rawBefore, "iOS preview read-only path must leave edits.json untouched on disk")
         print("PASS: iOS photo preview repairs legacy normal X3F in memory without mutating disk")
+    }
+
+    private static func verifyProcessorReuseAndLifecycleReclamation(in root: URL) async throws {
+        let dir = root.appendingPathComponent("ios-worker-lifecycle", isDirectory: true)
+        let editsDir = dir.appendingPathComponent("edits", isDirectory: true)
+        let recentsDir = dir.appendingPathComponent("recents", isDirectory: true)
+        let cacheDir = dir.appendingPathComponent("cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let editStore = try EditPersistence(directory: editsDir)
+        let recentStore = try RecentPhotoStore(directory: recentsDir, maximumEntries: 64, maximumOriginalBytes: 64 * 1024 * 1024)
+        var settings = RawSettings.default
+        settings.exposure = 0.75
+
+        func makePhoto(_ name: String) throws -> (IOSPhotoPreviewSource, PhotoEditRecord) {
+            let file = dir.appendingPathComponent(name)
+            try Data("raw-\(name)".utf8).write(to: file)
+            let id = try PhotoIdentity.fallback(for: file, resourceIdentifier: "res-\(name)")
+            let state = PhotoEditState(settings: settings)
+            try editStore.save(id, state: state)
+            let source = IOSPhotoPreviewSource(identity: id, file: .externallyManaged(file), displayName: name, isRaw: true)
+            let record = PhotoEditRecord(identity: id, state: state)
+            return (source, record)
+        }
+
+        final class RenderGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var pauseFile: String?
+            private var entered = false
+            private var observedLiveAtSecond: Int?
+            private var secondFile: String?
+            private var releaseSemaphore = DispatchSemaphore(value: 0)
+
+            func arm(fileName: String, observeSecond: String? = nil) {
+                lock.lock()
+                pauseFile = fileName
+                secondFile = observeSecond
+                entered = false
+                observedLiveAtSecond = nil
+                releaseSemaphore = DispatchSemaphore(value: 0)
+                lock.unlock()
+            }
+
+            func onBeforeRender(_ url: URL) {
+                lock.lock()
+                let name = url.lastPathComponent
+                let shouldPause = pauseFile == name
+                if secondFile == name {
+                    observedLiveAtSecond = Sony2FujiProcessor.SessionToken.liveCount
+                }
+                let sem = releaseSemaphore
+                if shouldPause { entered = true }
+                lock.unlock()
+                if shouldPause {
+                    sem.wait()
+                }
+            }
+
+            var hasEntered: Bool {
+                lock.lock(); defer { lock.unlock() }
+                return entered
+            }
+
+            var liveCountAtSecond: Int? {
+                lock.lock(); defer { lock.unlock() }
+                return observedLiveAtSecond
+            }
+
+            func release() {
+                lock.lock()
+                let sem = releaseSemaphore
+                pauseFile = nil
+                lock.unlock()
+                sem.signal()
+            }
+        }
+
+        let gate = RenderGate()
+        Sony2FujiProcessor.onBeforeRender = { gate.onBeforeRender($0) }
+        defer { Sony2FujiProcessor.onBeforeRender = nil }
+        Sony2FujiProcessor.SessionToken.reset()
+
+        let library = await MainActor.run {
+            IOSPhotoPreviewLibrary(recentStore: recentStore, cacheDirectory: cacheDir)
+        }
+
+        // 1. Batch reuse across consecutive concurrent thumbnails + queue-drain idle release.
+        let (s1, r1) = try makePhoto("batch-1.dng")
+        let (s2, r2) = try makePhoto("batch-2.dng")
+        gate.arm(fileName: "batch-1.dng")
+        let t1 = Task { @MainActor in try await library.image(s1, record: r1, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        try check(gate.hasEntered && Sony2FujiProcessor.SessionToken.liveCount == 1,
+                  "iOS Wave 1 first thumbnail entered worker with 1 live processor session")
+        let t2 = Task { @MainActor in try await library.image(s2, record: r2, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where await MainActor.run(body: { library.pendingImageRequestCount }) < 2 {
+            await Task.yield()
+        }
+        gate.release()
+        _ = try await t1.value
+        _ = try await t2.value
+        try check(await library.processorBuildCount() == 1,
+                  "IOSPhotoPreviewWorker reuses a single Sony2FujiProcessor across an active batch")
+        try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
+                  "IOSPhotoPreviewWorker releases cachedProcessor and deallocates its session when the queue drains")
+
+        // Wave 2 after queue drained builds a fresh processor and releases again when drained.
+        let (s3, r3) = try makePhoto("wave2-1.dng")
+        _ = try await library.image(s3, record: r3, look: nil, editDirectory: editsDir)
+        try check(await library.processorBuildCount() == 2,
+                  "New wave after queue-drain release builds a fresh Sony2FujiProcessor")
+        try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
+                  "Wave 2 releases cachedProcessor on queue drain")
+
+        // 2. Immediate processor release when isEditorBusy transitions to true mid-batch.
+        let (s4, r4) = try makePhoto("busy-1.dng")
+        let (s5, r5) = try makePhoto("busy-2.dng")
+        let buildsBeforeBusy = await library.processorBuildCount()
+        gate.arm(fileName: "busy-1.dng", observeSecond: "busy-2.dng")
+        let t4 = Task { @MainActor in try await library.image(s4, record: r4, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let t5 = Task { @MainActor in try await library.image(s5, record: r5, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where await MainActor.run(body: { library.pendingImageRequestCount }) < 2 {
+            await Task.yield()
+        }
+        await MainActor.run { library.isEditorBusy = true }
+        gate.release()
+        _ = try await t4.value
+        _ = try await t5.value
+        await MainActor.run { library.isEditorBusy = false }
+        try check(await library.processorBuildCount() == buildsBeforeBusy + 2,
+                  "Transitioning isEditorBusy to true immediately releases cachedProcessor before the queued sibling runs")
+        try check(gate.liveCountAtSecond == 1,
+                  "First processor session was already deallocated before second sibling allocated its fresh session")
+        try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
+                  "No processor session remains cached after editor-busy batch completes")
+
+        // 3. Memory warning notification releases cachedProcessor mid-batch.
+        let (s6, r6) = try makePhoto("memwarn-1.dng")
+        let (s7, r7) = try makePhoto("memwarn-2.dng")
+        let buildsBeforeWarn = await library.processorBuildCount()
+        gate.arm(fileName: "memwarn-1.dng")
+        let t6 = Task { @MainActor in try await library.image(s6, record: r6, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let t7 = Task { @MainActor in try await library.image(s7, record: r7, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where await MainActor.run(body: { library.pendingImageRequestCount }) < 2 {
+            await Task.yield()
+        }
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        gate.release()
+        _ = try await t6.value
+        _ = try await t7.value
+        try check(await library.processorBuildCount() == buildsBeforeWarn + 2,
+                  "UIApplication.didReceiveMemoryWarningNotification reclaims cachedProcessor mid-batch")
+        try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
+                  "No processor session remains cached after memory-warning batch completes")
+
+        // 4. Explicit reclaimProcessor() reclaims cachedProcessor mid-batch.
+        let (s8, r8) = try makePhoto("reclaim-1.dng")
+        let (s9, r9) = try makePhoto("reclaim-2.dng")
+        let buildsBeforeReclaim = await library.processorBuildCount()
+        gate.arm(fileName: "reclaim-1.dng")
+        let t8 = Task { @MainActor in try await library.image(s8, record: r8, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let t9 = Task { @MainActor in try await library.image(s9, record: r9, look: nil, editDirectory: editsDir) }
+        for _ in 0..<200 where await MainActor.run(body: { library.pendingImageRequestCount }) < 2 {
+            await Task.yield()
+        }
+        await MainActor.run { library.reclaimProcessor() }
+        gate.release()
+        _ = try await t8.value
+        _ = try await t9.value
+        try check(await library.processorBuildCount() == buildsBeforeReclaim + 2,
+                  "Explicit reclaimProcessor() releases cachedProcessor mid-batch so queued sibling rebuilds")
+        try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
+                  "No processor session remains cached after explicit reclaim batch completes")
+        print("PASS: iOS photo preview worker batch reuse, queue-drain release, editor-busy release, and memory-warning reclamation")
     }
 }
