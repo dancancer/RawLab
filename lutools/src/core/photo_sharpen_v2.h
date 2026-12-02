@@ -42,6 +42,9 @@ struct SharpenV2Coefficients {
 
 SharpenV2Coefficients sharpenV2Coefficients(float amount, const SharpenV2Options& options);
 
+// Computes the edge-protection mask from a per-pixel luminance plane.
+// Finite luma samples are expected; non-finite entries are sanitized to 0.0f on read
+// so SIMD min/max reductions remain deterministic across NEON, SSE2, and scalar builds.
 void computeSharpenEdgeMask(
     const std::vector<float>& luma,
     int width,

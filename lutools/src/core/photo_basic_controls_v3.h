@@ -37,6 +37,99 @@ void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
 void applyBasicToneV3(ImageData& image, const BasicToneV3& options,
     int sourceWidth = 0, int sourceHeight = 0);
 
+// Prepared row/pixel evaluator shared between applyBasicToneV3WithField and fused CPU pre-look pass.
+struct BasicToneV3Prepared {
+    bool active = false;
+    float shadows = 0.0f;
+    float highlights = 0.0f;
+    int fieldWidth = 0;
+    int fieldHeight = 0;
+    const float* slope = nullptr;
+    const float* intercept = nullptr;
+    int imageWidth = 0;
+    int imageHeight = 0;
+    bool hasRoi = false;
+    SubRectMap roiMap{};
+
+    static BasicToneV3Prepared make(
+        int width, int height, const BasicToneV3& options,
+        const BasicToneV3Field* field, const SubRectMap& roi = {}
+    ) noexcept {
+        BasicToneV3Prepared p;
+        if (!options.active() || width <= 0 || height <= 0 || !field || field->empty()) return p;
+        p.active = true;
+        p.shadows = std::clamp(options.shadows, -1.0f, 1.0f);
+        p.highlights = std::clamp(options.highlights, -1.0f, 1.0f);
+        p.fieldWidth = field->width;
+        p.fieldHeight = field->height;
+        p.slope = field->slope.data();
+        p.intercept = field->intercept.data();
+        p.imageWidth = width;
+        p.imageHeight = height;
+        p.hasRoi = roi.active();
+        p.roiMap = roi;
+        return p;
+    }
+
+    struct RowState {
+        const float* slope0 = nullptr;
+        const float* slope1 = nullptr;
+        const float* intercept0 = nullptr;
+        const float* intercept1 = nullptr;
+        float ty = 0.0f;
+    };
+
+    RowState prepareRow(int py) const noexcept {
+        const float rawY = hasRoi
+            ? float(roiMap.sourceY0 + (double(py) + 0.5) * roiMap.sourceSpanY / imageHeight) *
+                fieldHeight / roiMap.fullHeight - 0.5f
+            : (float(py) + 0.5f) * fieldHeight / imageHeight - 0.5f;
+        const float cy = std::clamp(rawY, 0.0f, float(fieldHeight - 1));
+        const int y0 = static_cast<int>(cy);
+        const int y1 = std::min(y0 + 1, fieldHeight - 1);
+        RowState rs;
+        const size_t stride = static_cast<size_t>(fieldWidth);
+        rs.slope0 = slope + static_cast<size_t>(y0) * stride;
+        rs.slope1 = slope + static_cast<size_t>(y1) * stride;
+        rs.intercept0 = intercept + static_cast<size_t>(y0) * stride;
+        rs.intercept1 = intercept + static_cast<size_t>(y1) * stride;
+        rs.ty = cy - static_cast<float>(y0);
+        return rs;
+    }
+
+    inline RGB applyPixel(RGB pixel, int px, const RowState& rs) const noexcept {
+        const float light = pixel.g + 0.2126f * (pixel.r - pixel.g) + 0.0722f * (pixel.b - pixel.g);
+        if (!std::isfinite(light) || light <= 0.0f) return pixel;
+        const float logLight = std::log2(std::max(light, 1e-7f) / 0.1845f);
+        const float rawX = hasRoi
+            ? float(roiMap.sourceX0 + (double(px) + 0.5) * roiMap.sourceSpanX / imageWidth) *
+                fieldWidth / roiMap.fullWidth - 0.5f
+            : (float(px) + 0.5f) * fieldWidth / imageWidth - 0.5f;
+        const float cx = std::clamp(rawX, 0.0f, float(fieldWidth - 1));
+        const int x0 = static_cast<int>(cx);
+        const int x1 = std::min(x0 + 1, fieldWidth - 1);
+        const float tx = cx - static_cast<float>(x0);
+        const float oneMinusTx = 1.0f - tx;
+        const float oneMinusTy = 1.0f - rs.ty;
+        const float s = (rs.slope0[x0] * oneMinusTx + rs.slope0[x1] * tx) * oneMinusTy +
+                        (rs.slope1[x0] * oneMinusTx + rs.slope1[x1] * tx) * rs.ty;
+        const float b = (rs.intercept0[x0] * oneMinusTx + rs.intercept0[x1] * tx) * oneMinusTy +
+                        (rs.intercept1[x0] * oneMinusTx + rs.intercept1[x1] * tx) * rs.ty;
+        const float base = s * logLight + b;
+        auto sm = [](float v) noexcept {
+            v = std::clamp(v, 0.0f, 1.0f);
+            return v * v * (3.0f - 2.0f * v);
+        };
+        const float shadowWeight = 1.0f - sm((base + 6.0f) / 7.0f);
+        const float highlightWeight = sm((base + 1.0f) / 6.0f);
+        const float gain = std::exp2(3.5f * shadows * shadowWeight + 3.0f * highlights * highlightWeight);
+        pixel.r *= gain;
+        pixel.g *= gain;
+        pixel.b *= gain;
+        return pixel;
+    }
+};
+
 float basicContrastV3(float value, float amount);
 RGB basicBlackWhiteV3(const RGB& pixel, const ToneControlsOptions& options);
 RGB basicVibranceV3(const RGB& pixel, float amount);

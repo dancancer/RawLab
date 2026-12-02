@@ -83,6 +83,52 @@ int main(int argc, char** argv) {
         passed &= valid;
         sony2fuji_release_buffer(&output);
     }
+    // Scenario 4: full spatial CPU stack (SharpenV2 + masking + Texture + Defringe) must stay
+    // strip-bounded instead of allocating 9+ full-frame scratch float planes.
+    {
+        const char* spatialJson = R"({
+          "schema_version": 20,
+          "processing": { "family": "rawlab", "version": 3, "quality": "standard" },
+          "x3f_mode": "legacy",
+          "edits": {
+            "exposure": { "mode": "preview", "ev": 0.0, "brightness": 1.0 },
+            "white_balance": { "mode": "camera" },
+            "tone": { "contrast": 1.0, "saturation": 1.0, "highlights": 0.0, "shadows": 0.0 },
+            "effects": { "texture": 0.65 },
+            "detail": { "sharpening": 0.85, "luminance_v2": true, "sharpening_radius": 1.5, "sharpening_detail": 30.0, "sharpening_masking": 65.0 },
+            "lens_correction": { "defringe_purple_amount": 12.0, "defringe_green_amount": 10.0 }
+          }
+        })";
+        sony2fuji_render_options_v1 renderOpts{};
+        renderOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        renderOpts.struct_size = sizeof(renderOpts);
+        renderOpts.input_type = SONY2FUJI_INPUT_BUFFER;
+        renderOpts.input_pixels = input.data();
+        renderOpts.input_width = width;
+        renderOpts.input_height = height;
+        renderOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        renderOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        renderOpts.input_is_linear = 1;
+        renderOpts.output_target = SONY2FUJI_TARGET_BUFFER;
+        renderOpts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        renderOpts.size_mode = SONY2FUJI_SIZE_NATIVE;
+        renderOpts.intent = SONY2FUJI_INTENT_FINAL;
+
+        peak = live.load(); measuring = true;
+        const auto result = sony2fuji_session_render(session, &renderOpts, spatialJson, &output, nullptr);
+        measuring = false;
+        const size_t maximum = peak.load();
+        const size_t imageBytes = size_t(width) * height * 3 * sizeof(float);
+        // Baseline full-frame SharpenV2+mask alone exceeded 4.0x imageBytes (~101 MiB);
+        // strip-mined ring buffers stay well under 1.75x imageBytes regardless of CPU core count.
+        const size_t spatialBudget = imageBytes + (imageBytes * 3) / 4;
+        const bool valid = result == SONY2FUJI_STATUS_OK && output.width == width && output.height == height &&
+            output.size_bytes == size_t(width) * height * 4 && maximum <= spatialBudget;
+        std::cout << (valid ? "PASS" : "FAIL") << " CPU workspace scenario=4(spatial)"
+            << " peak=" << maximum << " budget=" << spatialBudget << " status=" << result << '\n';
+        passed &= valid;
+        sony2fuji_release_buffer(&output);
+    }
     sony2fuji_session_destroy(session);
     return passed ? 0 : 1;
 }
