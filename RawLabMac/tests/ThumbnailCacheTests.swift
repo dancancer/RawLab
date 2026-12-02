@@ -65,11 +65,15 @@ final class RenderEngine {
 
     static func validateAIInput(_ url: URL, settings: Adjustments) throws {}
 
-    init() throws {}
+    let currentAIModelDirectory: URL?
+
+    init() throws {
+        currentAIModelDirectory = Self.resolvedAIModelDirectory
+    }
 
     func prepareAI(_ url: URL, settings: Adjustments, progress: AIPreparation) throws {}
 
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int, viewportPreview: Bool = false) throws -> Frame? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int, viewportPreview: Bool = false, includeStatistics: Bool = true) throws -> Frame? {
         Self.lock.lock()
         let shouldFail = Self._failNextRender
         Self._failNextRender = false
