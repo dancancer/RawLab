@@ -13,6 +13,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "core/photo_lut.h"
 #include "core/photo_lut_contract.h"
 #include "core/photo_point_color.h"
@@ -521,12 +522,36 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         params.highlights = params.shadows = 0.0f;
     }
     if (guide && !guideNeedsLook) return RenderStatus::Ok;
+    const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
+        ? RAWLAB_ANALOG_PURPOSE_PREVIEW
+        : RAWLAB_ANALOG_PURPOSE_EXPORT;
+    // Scheme A physical order: RAW Exposure/WB + BasicToneV3 -> Hook 1 Optical Diffusion -> Defringe -> Hook 2 Film Emulsion.
+    if (params.analog.diffusionEnabled) {
+        const RenderStatus diffStatus = runAnalogDiffusionCpu(
+            image, params.analog,
+            tile ? pass.roiMap.fullWidth : image.width,
+            tile ? pass.roiMap.fullHeight : image.height,
+            guide ? SubRectMap{} : pass.roiMap,
+            params.exifFocal35mm, pass.displayInput, analogPurpose);
+        if (diffStatus != RenderStatus::Ok) return diffStatus;
+        checkProcessingCancellation();
+    }
     if (params.defringe.active()) {
         applyDefringe(image, params.defringe);
     }
 
-    const RenderStatus status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
-        pass.displayInput, pass.lookConfig);
+    RenderStatus status = RenderStatus::Ok;
+    if (params.analog.filmEnabled) {
+        status = runAnalogFilmCpu(
+            image, params.analog,
+            tile ? pass.roiMap.fullWidth : image.width,
+            tile ? pass.roiMap.fullHeight : image.height,
+            guide ? SubRectMap{} : pass.roiMap,
+            pass.displayInput, analogPurpose, /*seed=*/0u);
+    } else {
+        status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
+            pass.displayInput, pass.lookConfig);
+    }
     if (status != RenderStatus::Ok) return status;
     checkProcessingCancellation();
     if (dehaze != 0.0f) {

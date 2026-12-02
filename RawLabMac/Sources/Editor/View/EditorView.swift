@@ -360,6 +360,23 @@ struct EditorView: View {
             set: { if !$0 { model.error = nil } }
         )) { Button(L10n.text("关闭"), role: .cancel) { model.error = nil } }
         message: { Text(model.error ?? "") }
+        .alert(L10n.text("需要 RawLab Analog Pro 授权"), isPresented: Binding(
+            get: { model.analogLicensePromptMessage != nil },
+            set: { if !$0 { model.analogLicensePromptMessage = nil } }
+        )) {
+            Button(L10n.text("输入离线授权码…")) {
+                model.analogLicensePromptMessage = nil
+                model.showingAnalogLicenseSheet = true
+            }
+            Button(L10n.text("取消"), role: .cancel) {
+                model.analogLicensePromptMessage = nil
+            }
+        } message: {
+            Text(model.analogLicensePromptMessage ?? "")
+        }
+        .sheet(isPresented: $model.showingAnalogLicenseSheet) {
+            MacAnalogLicenseSheet(model: model)
+        }
         .sheet(isPresented: Binding(
             get: { model.lookImportReport != nil },
             set: { if !$0 { model.lookImportReport = nil } }

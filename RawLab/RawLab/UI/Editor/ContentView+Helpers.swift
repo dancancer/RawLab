@@ -161,6 +161,8 @@ extension ContentView {
                 isSaving = false
                 if error is CancellationError {
                     viewModel.statusMessage = L10n.text("导出已取消")
+                } else if let procErr = error as? Sony2FujiProcessor.ProcessorError, procErr.isAnalogLicenseRequired {
+                    coordinator.analogLicensePromptMessage = procErr.localizedDescription
                 } else {
                     viewModel.reportError(error, operation: .photoExport, stage: "renderPhoto",
                                           context: ["outputFormat": format.rawValue])
@@ -187,6 +189,8 @@ extension ContentView {
                 isSaving = false
                 if error is CancellationError {
                     viewModel.statusMessage = L10n.text("导出已取消")
+                } else if let procErr = error as? Sony2FujiProcessor.ProcessorError, procErr.isAnalogLicenseRequired {
+                    coordinator.analogLicensePromptMessage = procErr.localizedDescription
                 } else {
                     viewModel.reportError(error, operation: .photoExport, stage: "renderDNG")
                 }

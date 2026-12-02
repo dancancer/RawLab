@@ -28,7 +28,8 @@ typedef enum sony2fuji_status {
     SONY2FUJI_STATUS_OUT_OF_MEMORY = 5,
     SONY2FUJI_STATUS_OUTPUT_IO_ERROR = 6,
     SONY2FUJI_STATUS_CANCELLED = 7,
-    SONY2FUJI_STATUS_AI_NOT_READY = 8
+    SONY2FUJI_STATUS_AI_NOT_READY = 8,
+    SONY2FUJI_STATUS_LICENSE_REQUIRED = 9
 } sony2fuji_status;
 
 typedef enum sony2fuji_unsupported_reason {
@@ -2128,6 +2129,16 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_src_rgb,
     float* out_shifted_rgb
 );
+
+// RawLab Analog host discovery, catalog, offline license & cache trim helpers.
+// Safe no-ops / unavailable status in standalone open-source builds without a provider.
+int32_t sony2fuji_analog_available(uint32_t* out_capabilities);
+int32_t sony2fuji_analog_copy_catalog_json(char** out_json);
+int32_t sony2fuji_analog_copy_license_status_json(char** out_json);
+int32_t sony2fuji_analog_activate_license(const char* token, char** out_status_json);
+int32_t sony2fuji_analog_clear_license(void);
+void sony2fuji_analog_trim_memory(void);
+void sony2fuji_analog_free_string(char* ptr);
 
 #ifdef __cplusplus
 } // extern "C"

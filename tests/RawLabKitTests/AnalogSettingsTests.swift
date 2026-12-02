@@ -1,0 +1,109 @@
+import Foundation
+import XCTest
+@testable import RawLabKit
+
+final class AnalogSettingsTests: XCTestCase {
+    func testAdjustmentsRoundTripAndSchemaVersionGating() throws {
+        var settings = Adjustments()
+        XCTAssertTrue(settings.isDefault)
+        XCTAssertTrue(settings.isAnalogDefault)
+        XCTAssertFalse(settings.isAnalogActive)
+
+        // Inactive Analog keeps canonical schema_version unchanged (<= 20).
+        let defaultJSON = try settings.sdrSessionStateJSON(isRaster: false)
+        let defaultObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(defaultJSON.utf8)) as? [String: Any])
+        XCTAssertEqual(defaultObj["schema_version"] as? Int, 17)
+        let defaultEdits = try XCTUnwrap(defaultObj["edits"] as? [String: Any])
+        XCTAssertNil(defaultEdits["optical_diffusion"])
+        XCTAssertNil(defaultEdits["film_emulsion"])
+
+        // Enable both Optical Diffusion and Film Emulsion (Scheme A).
+        var diff = OpticalDiffusionSettings()
+        diff.enabled = true
+        diff.family = "Black Pro-Mist"
+        diff.preset = "Quarter"
+        diff.intensity = 1.25
+        diff.focalMm = 85.0
+        diff.highlightBoostEV = 0.75
+        diff.highlightRecovery.enabled = true
+        settings.opticalDiffusionSettings = diff
+
+        var film = FilmEmulsionSettings()
+        film.enabled = true
+        film.stock = "Portra 400"
+        film.format = .f120
+        film.strength = 0.9
+        film.exposureEV = 0.25
+        film.halation.enabled = true
+        film.halation.amount = 0.8
+        film.grain.enabled = true
+        film.grain.amount = 1.15
+        film.grain.isoOverride = 800
+        film.lab.vibrance = 0.3
+        film.acutance.enabled = true
+        settings.filmEmulsionSettings = film
+
+        XCTAssertFalse(settings.isDefault)
+        XCTAssertTrue(settings.isAnalogActive)
+        XCTAssertTrue(settings.filmEmulsionSettings.usesProAdvanced)
+
+        // Adjustments Codable round-trip preserves every field identically.
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(Adjustments.self, from: encoded)
+        XCTAssertEqual(decoded.opticalDiffusionSettings, diff)
+        XCTAssertEqual(decoded.filmEmulsionSettings, film)
+        XCTAssertEqual(decoded, settings)
+
+        // CanonicalEditRecipe emits schema_version 21 with snake_case optical_diffusion & film_emulsion.
+        let sessionJSON = try decoded.sdrSessionStateJSON(isRaster: false)
+        let sessionObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sessionJSON.utf8)) as? [String: Any])
+        XCTAssertEqual(sessionObj["schema_version"] as? Int, 21)
+        let edits = try XCTUnwrap(sessionObj["edits"] as? [String: Any])
+        let diffObj = try XCTUnwrap(edits["optical_diffusion"] as? [String: Any])
+        XCTAssertEqual(diffObj["family"] as? String, "Black Pro-Mist")
+        XCTAssertEqual(diffObj["preset"] as? String, "Quarter")
+        XCTAssertEqual(diffObj["focal_mm"] as? Double, 85.0)
+        XCTAssertEqual(diffObj["highlight_boost_ev"] as? Double, 0.75)
+
+        let filmObj = try XCTUnwrap(edits["film_emulsion"] as? [String: Any])
+        XCTAssertEqual(filmObj["stock"] as? String, "Portra 400")
+        XCTAssertEqual(filmObj["format"] as? String, "120")
+        XCTAssertEqual(filmObj["print_profile"] as? String, "auto")
+        let grainObj = try XCTUnwrap(filmObj["grain"] as? [String: Any])
+        XCTAssertEqual(grainObj["iso"] as? Double, 800.0)
+
+        // EditorAdjustmentRules recognizes Analog modifications for Reset All and clears them.
+        let snap = PhotoEditState(settings: settings, filmID: nil)
+        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "")
+        XCTAssertTrue(EditorAdjustmentRules.isModified(.all, snapshot: snap, context: ctx))
+        if case let .candidate(resetSnap, _) = EditorAdjustmentRules.prepareReset(.all, snapshot: snap, context: ctx) {
+            XCTAssertTrue(resetSnap.settings.isAnalogDefault)
+            XCTAssertNil(resetSnap.settings.opticalDiffusion)
+            XCTAssertNil(resetSnap.settings.filmEmulsion)
+        } else {
+            XCTFail("Expected Reset All to clear Analog settings")
+        }
+    }
+
+    func testInvalidAnalogSettingsRejected() {
+        var badDiff = OpticalDiffusionSettings()
+        badDiff.enabled = true
+        badDiff.intensity = 99.0
+        XCTAssertFalse(badDiff.isValid)
+
+        var badFilm = FilmEmulsionSettings()
+        badFilm.enabled = true
+        badFilm.strength = -0.5
+        XCTAssertFalse(badFilm.isValid)
+
+        let state1 = CanonicalEditRecipe.State(opticalDiffusion: badDiff)
+        XCTAssertThrowsError(try CanonicalEditRecipe.encode(state1)) { error in
+            XCTAssertEqual(error as? CanonicalEditRecipeError, .invalidOpticalDiffusion)
+        }
+
+        let state2 = CanonicalEditRecipe.State(filmEmulsion: badFilm)
+        XCTAssertThrowsError(try CanonicalEditRecipe.encode(state2)) { error in
+            XCTAssertEqual(error as? CanonicalEditRecipeError, .invalidFilmEmulsion)
+        }
+    }
+}

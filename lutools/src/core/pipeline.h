@@ -260,6 +260,7 @@ public:
     RenderStatus setSharpenV2(const SharpenV2Options& options);
     RenderStatus setDefringe(const DefringeOptions& options);
     RenderStatus setFilmOptics(const FilmOpticsOptions& options);
+    RenderStatus setAnalog(const AnalogOptions& options);
     RenderStatus setToneCurve(const ToneCurveConfig& config);
     RenderStatus setToneCurves(const ToneCurveConfig& master, const std::array<ToneCurveConfig, 3>& channels);
     RenderStatus setToneCurvesV2(
@@ -515,6 +516,7 @@ private:
     SharpenV2Options sharpenV2_{};
     DefringeOptions defringe_{};
     FilmOpticsOptions filmOptics_{};
+    AnalogOptions analog_{};
     ToneCurve toneCurve_{};
     std::array<ToneCurve, 3> channelCurves_{};
     bool curveApplyToLuminosity_ = false;
@@ -543,6 +545,7 @@ private:
     bool rawNoiseReductionSupported_ = false;
     float baselineEv_ = 0.0f;
     float metadataEv_ = 0.0f;
+    float rawFocal35mm_ = 0.0f;
     float asShotTemperature_ = 6500.0f;
     float asShotTint_ = 0.0f;
     bool calibratedWb_ = false;

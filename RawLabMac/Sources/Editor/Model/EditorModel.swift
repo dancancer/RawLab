@@ -78,6 +78,9 @@ final class EditorModel: ObservableObject {
     @Published var resetConfirmation: PreparedReset?
     @Published var resetConfirmationScope: EditorResetScope?
     @Published var resetBlockedMessage: String?
+    @Published var showingAnalogLicenseSheet = false
+    @Published var analogLicensePromptMessage: String?
+    @Published var analogLicenseVersion = 0
     var resetReturnTool: EditorAdjustmentTool?
     var resetReturnGeometryTab: MacGeometryTab?
     var resetSource: URL?

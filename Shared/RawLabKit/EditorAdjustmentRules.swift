@@ -170,7 +170,10 @@ public enum EditorAdjustmentRules {
             case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation: return false
             default: return settings[keyPath: tool.parameter!.spec.keyPath] != tool.parameter!.spec.defaultValue
             }
-        case .all: return EditorAdjustmentGroup.allCases.contains { isModified(scope: .group($0), snapshot: snapshot, context: context) }
+        case .all:
+            return EditorAdjustmentGroup.allCases.contains { isModified(scope: .group($0), snapshot: snapshot, context: context) }
+                || !settings.opticalDiffusionSettings.isDefault
+                || !settings.filmEmulsionSettings.isDefault
         case .allGrading: return !settings.gradingSettings.isDefault
         case .gradingZone(let zone): return !settings.gradingSettings[zone].isDefault
         case .gradingGlobal: return !settings.gradingSettings.global.isDefault

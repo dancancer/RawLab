@@ -81,6 +81,8 @@ internal object StructuredSettingsCodec {
                 .put("halationRadius", halationRadius).put("halationHue", halationHue)
                 .put("bloomAmount", bloomAmount).put("bloomThreshold", bloomThreshold).put("bloomRadius", bloomRadius)
         })
+        s.opticalDiffusionJson?.let { value.put("opticalDiffusion", JSONObject(it)) }
+        s.filmEmulsionJson?.let { value.put("filmEmulsion", JSONObject(it)) }
         return "v3:" + JSONObject().put("format", format).put("version", 3).put("settings", value).toString()
     }
 
@@ -96,7 +98,8 @@ internal object StructuredSettingsCodec {
         require(root.string("format") == format && root.integer("version") == version) { "Unsupported settings format" }
         val s = root.getJSONObject("settings").keysWithOptional(
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
-                "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"),
+                "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+                "opticalDiffusion", "filmEmulsion"),
             "film", "strength", "exposure", "exposureMode", "highlights",
             "shadows", "contrast", "toneCurve", "saturation", "sharpening", "customWb", "temperature", "tint",
             "recipeID", "displayChromaDenoise", "hsl", "tone", "denoise", "effects", "lens", "geometry", "processing")
@@ -161,7 +164,9 @@ internal object StructuredSettingsCodec {
                 geometry.number("perspectiveVertical", -1.0..1.0)),
             processing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality")),
             hdr = hdr, sdrSnapshot = sdrSnapshot,
-            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null)
+            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
+            opticalDiffusionJson = if (s.has("opticalDiffusion")) s.getJSONObject("opticalDiffusion").toString() else null,
+            filmEmulsionJson = if (s.has("filmEmulsion")) s.getJSONObject("filmEmulsion").toString() else null)
     }
 
     private fun hdrJSON(value: HDRSettings): JSONObject = JSONObject()

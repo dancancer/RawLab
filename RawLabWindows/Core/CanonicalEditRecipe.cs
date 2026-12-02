@@ -150,8 +150,12 @@ internal static class CanonicalEditRecipe
             ? (settings.AIDenoiseEnabled ? Math.Clamp(settings.AIDenoiseStrength / 100.0, 0.0, 1.0) : 1.0)
             : null;
 
+        var opticalDiffusionElement = ParseEnabledAnalogJson(settings.OpticalDiffusionJson);
+        var filmEmulsionElement = ParseEnabledAnalogJson(settings.FilmEmulsionJson);
+        var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
+
         var payload = new Payload(
-            SchemaVersion: hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy"),
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
             Input: new InputPayload(null, isRaster ? "raster" : "raw"),
@@ -267,12 +271,24 @@ internal static class CanonicalEditRecipe
                     DefringeGreenAmount: settings.Lens.HasDefringeSettings ? settings.Lens.DefringeGreenAmount : null,
                     DefringeGreenHue: settings.Lens.HasDefringeSettings ? settings.Lens.DefringeGreenHue : null),
                 MasterRecipe: masterRecipe,
-                AiDenoiseBlend: aiDenoiseBlend),
+                AiDenoiseBlend: aiDenoiseBlend,
+                OpticalDiffusion: opticalDiffusionElement,
+                FilmEmulsion: filmEmulsionElement),
             Output: outputSharpening == OutputSharpening.Off
                 ? null
                 : new OutputPayload(null, null, null, outputSharpening.WireValue()));
 
         return JsonSerializer.Serialize(payload, SerializerOptions);
+    }
+
+    private static JsonElement? ParseEnabledAnalogJson(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        using var doc = JsonDocument.Parse(raw);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+        if (!doc.RootElement.TryGetProperty("enabled", out var enabled) || enabled.ValueKind != JsonValueKind.True)
+            return null;
+        return doc.RootElement.Clone();
     }
 
     private static WheelPayload ToWheelPayload(ColorGradingWheel w) =>
@@ -328,7 +344,9 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("denoise")] DenoisePayload? Denoise,
         [property: JsonPropertyName("lens_correction")] LensCorrectionPayload? LensCorrection,
         [property: JsonPropertyName("master_recipe")] MasterRecipePayload? MasterRecipe = null,
-        [property: JsonPropertyName("ai_denoise_blend")] double? AiDenoiseBlend = null);
+        [property: JsonPropertyName("ai_denoise_blend")] double? AiDenoiseBlend = null,
+        [property: JsonPropertyName("optical_diffusion")] JsonElement? OpticalDiffusion = null,
+        [property: JsonPropertyName("film_emulsion")] JsonElement? FilmEmulsion = null);
 
     private sealed record MasterRecipePayload(
         [property: JsonPropertyName("active")] bool Active,

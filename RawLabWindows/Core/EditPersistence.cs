@@ -90,6 +90,12 @@ public sealed record AdjustmentSnapshot(
     public SharpenV2Settings? SharpenV2 { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public FilmOpticsSettings? FilmOptics { get; init; }
+    [JsonPropertyName("opticalDiffusion")]
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? OpticalDiffusion { get; init; }
+    [JsonPropertyName("filmEmulsion")]
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? FilmEmulsion { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int? ProRAWDecodeVersion { get; init; }
     public Adjustments Restore() => Adjustments.FromSnapshot(this);
@@ -108,6 +114,8 @@ public sealed record AdjustmentSnapshot(
         (BwMixer ?? new()) == (other.BwMixer ?? new()) &&
         (SharpenV2 ?? new()) == (other.SharpenV2 ?? new()) &&
         (FilmOptics ?? new()) == (other.FilmOptics ?? new()) &&
+        OpticalDiffusion?.GetRawText() == other.OpticalDiffusion?.GetRawText() &&
+        FilmEmulsion?.GetRawText() == other.FilmEmulsion?.GetRawText() &&
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
         AIDenoiseStrength == other.AIDenoiseStrength;
     internal AdjustmentSnapshot Normalized() => SettingsVersion < CurrentSettingsVersion ? Restore().Capture() : this;

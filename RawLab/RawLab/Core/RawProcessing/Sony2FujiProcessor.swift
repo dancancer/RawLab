@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import RawLabNativeTypes
 import CoreGraphics
 import Foundation
@@ -14,6 +15,7 @@ struct Sony2FujiProcessor {
     init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil) {
         self.gpuMode = gpuMode
         self.lensDatabaseURL = lensDatabaseURL
+        AnalogBridge.restorePersistedLicenseIfNeeded()
     }
 
     private let previewSession = PreviewSession()

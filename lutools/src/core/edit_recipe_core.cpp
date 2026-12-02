@@ -966,13 +966,14 @@ CanonicalEditState parseSdrState(
 
     const bool allowV12 = version >= 17 || sessionMode;
     const bool allowV14 = version >= 20 || sessionMode;
+    const bool allowAnalog = version >= 21 || sessionMode;
     if (!sessionMode || root.contains("edits")) {
         const auto& edits = required(root, "edits", "recipe");
         if (sessionMode) {
             fields(edits, "edits", {
                 "exposure", "white_balance", "look", "geometry", "tone", "color",
                 "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction",
-                "ai_denoise_blend", "master_recipe"
+                "ai_denoise_blend", "master_recipe", "optical_diffusion", "film_emulsion"
             });
         } else if (version == 1) {
             fields(edits, "edits", {"exposure", "white_balance", "look"});
@@ -980,6 +981,8 @@ CanonicalEditState parseSdrState(
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry"});
         } else if (version == 4) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "detail", "hsl", "effects", "denoise", "lens_correction"});
+        } else if (version >= 21) {
+            fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "optical_diffusion", "film_emulsion"});
         } else {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction"});
         }
@@ -1056,6 +1059,22 @@ CanonicalEditState parseSdrState(
 
         if (edits.contains("geometry")) {
             readGeometry(edits.at("geometry"), parsed, version != 2);
+        }
+        if (allowAnalog && edits.contains("optical_diffusion")) {
+            const auto& diff = edits.at("optical_diffusion");
+            if (!diff.is_object()) throw std::invalid_argument("edits.optical_diffusion must be an object");
+            parsed.analog.diffusionPresent = true;
+            parsed.analog.diffusionEnabled = boolean(diff, "enabled", "edits.optical_diffusion") != 0;
+            parsed.analog.diffusionJson = diff.dump();
+            if (!parsed.analog.valid()) throw std::invalid_argument("edits.optical_diffusion is invalid");
+        }
+        if (allowAnalog && edits.contains("film_emulsion")) {
+            const auto& film = edits.at("film_emulsion");
+            if (!film.is_object()) throw std::invalid_argument("edits.film_emulsion must be an object");
+            parsed.analog.filmPresent = true;
+            parsed.analog.filmEnabled = boolean(film, "enabled", "edits.film_emulsion") != 0;
+            parsed.analog.filmJson = film.dump();
+            if (!parsed.analog.valid()) throw std::invalid_argument("edits.film_emulsion is invalid");
         }
 
         if (sessionMode && edits.contains("ai_denoise_blend")) {
@@ -1180,6 +1199,7 @@ RenderParams CanonicalSdrRecipe::toRenderParams() const {
     params.tint = whiteBalanceMode == RenderWhiteBalanceMode::Camera ? 0.0f : tint;
     params.effects = effects;
     params.filmOptics = filmOptics;
+    params.analog = analog;
     params.atmosphere = atmosphere;
     params.chromaDenoise = chromaDenoise;
     params.hsl = hsl;
@@ -1249,6 +1269,7 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.hsl = hsl;
     sdr.effects = effects;
     sdr.filmOptics = filmOptics;
+    sdr.analog = analog;
     sdr.lensDistortion = lensDistortion;
     sdr.lensTca = lensTca;
     sdr.lensVignetting = lensVignetting;
@@ -1413,7 +1434,7 @@ bool parseCanonicalEditState(
             const uint32_t hdrVer = hdrProcessingVersionForSchema(version);
             if (hdrVer != 0) {
                 isHdrFamily = true;
-            } else if (version != 17 && version != 18 && version != 20 && (version < 1 || version > 7)) {
+            } else if (version != 17 && version != 18 && version != 20 && version != 21 && (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }
         } else {

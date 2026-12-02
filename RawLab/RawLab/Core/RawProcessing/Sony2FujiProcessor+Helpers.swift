@@ -84,6 +84,10 @@ extension Sony2FujiProcessor {
             return L10n.text("无效的锐化参数")
         case .invalidFilmOptics:
             return L10n.text("无效的光学效果参数")
+        case .invalidOpticalDiffusion:
+            return L10n.text("无效的物理柔光镜参数")
+        case .invalidFilmEmulsion:
+            return L10n.text("无效的胶片显影参数")
         case .invalidLensCorrection:
             return L10n.text("无效或不可用的镜头校正设置")
         }

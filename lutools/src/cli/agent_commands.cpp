@@ -32,6 +32,7 @@ const char* statusCode(sony2fuji_status status) {
         case SONY2FUJI_STATUS_OUTPUT_IO_ERROR: return "output_io_error";
         case SONY2FUJI_STATUS_CANCELLED: return "cancelled";
         case SONY2FUJI_STATUS_AI_NOT_READY: return "ai_not_ready";
+        case SONY2FUJI_STATUS_LICENSE_REQUIRED: return "license_required";
     }
     return "processing_error";
 }

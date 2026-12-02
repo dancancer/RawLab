@@ -324,6 +324,10 @@ final class EditorCoordinator: ObservableObject {
     @Published var photoInformation: PhotoInformation?
     @Published var showingExportSize = false
     @Published var showingPrivacy = false
+    @Published var showingAnalogDarkroomTab = false
+    @Published var showingAnalogLicenseSheet = false
+    @Published var analogLicensePromptMessage: String?
+    @Published var analogLicenseVersion = 0
     @Published var exportLongEdge: Int?
     @Published var exportOutputSharpening: OutputSharpening = .off
     @Published var singleExportFormat: BatchOutputFormat = .jpeg

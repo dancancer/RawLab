@@ -162,6 +162,23 @@ struct ContentView: View {
         .photosPicker(isPresented: $coordinator.showingPhotoImporter, selection: $coordinator.selectedPhotoItem,
                       matching: .images, preferredItemEncoding: .current, photoLibrary: .shared())
         .sheet(isPresented: $coordinator.showingPrivacy) { UsagePrivacyView() }
+        .sheet(isPresented: $coordinator.showingAnalogLicenseSheet) {
+            IOSAnalogLicenseSheet(licenseVersion: $coordinator.analogLicenseVersion)
+        }
+        .alert(L10n.text("需要 RawLab Analog Pro 授权"), isPresented: Binding(
+            get: { coordinator.analogLicensePromptMessage != nil },
+            set: { if !$0 { coordinator.analogLicensePromptMessage = nil } }
+        )) {
+            Button(L10n.text("输入离线授权码…")) {
+                coordinator.analogLicensePromptMessage = nil
+                coordinator.showingAnalogLicenseSheet = true
+            }
+            Button(L10n.text("取消"), role: .cancel) {
+                coordinator.analogLicensePromptMessage = nil
+            }
+        } message: {
+            Text(coordinator.analogLicensePromptMessage ?? "")
+        }
         .fileImporter(isPresented: $coordinator.showingDocumentImporter,
                       allowedContentTypes: importKind.contentTypes,
                       allowsMultipleSelection: importKind.allowsMultipleSelection) { result in

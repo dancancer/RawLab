@@ -17,6 +17,39 @@ extension ContentView {
         let looks = visible.compactMap { id in choices.first { $0.id == id } }
         let showsNeutral = viewModel.lookBrowser.category == .all && viewModel.lookBrowser.query.isEmpty
         return VStack(spacing: 4) {
+            if AnalogBridge.isAvailable {
+                Picker("", selection: $coordinator.showingAnalogDarkroomTab) {
+                    Text(L10n.text("胶片外观")).tag(false)
+                    Text(L10n.text("光学暗房")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 4)
+                .accessibilityIdentifier("looks.analog.switcher")
+            }
+            if AnalogBridge.isAvailable && coordinator.showingAnalogDarkroomTab {
+                IOSAnalogDarkroomPanel(
+                    diffusion: Binding(
+                        get: { workingSettings.opticalDiffusionSettings },
+                        set: { var next = workingSettings; next.opticalDiffusionSettings = $0; applySettingsChange(next) }
+                    ),
+                    film: Binding(
+                        get: { workingSettings.filmEmulsionSettings },
+                        set: { var next = workingSettings; next.filmEmulsionSettings = $0; applySettingsChange(next) }
+                    ),
+                    hasLegacyLook: workingSettings.lutID != nil,
+                    exifFocal35mm: workingSettings.lensCorrection?.focalLength.map { $0 * (workingSettings.lensCorrection?.cropFactor ?? 1.0) },
+                    licenseVersion: coordinator.analogLicenseVersion,
+                    onEditingChanged: setSliderEditing,
+                    onOpenLicense: { coordinator.showingAnalogLicenseSheet = true },
+                    onReset: {
+                        var next = workingSettings
+                        next.resetAnalog()
+                        applySettingsChange(next)
+                    }
+                )
+            } else {
             HStack(spacing: 4) {
                 Menu {
                     Picker(L10n.text("外观分类"), selection: $viewModel.lookBrowser.category) {
@@ -83,6 +116,7 @@ extension ContentView {
                 identifier: "film.strength", onEditingChanged: setSliderEditing)
                 .environment(\.compactAdjustmentRows, true).padding(.horizontal, 16)
                 .disabled(!workingSettings.hasLook)
+            }
         }
         .sheet(isPresented: $coordinator.showingUnreadableLooks) {
             IOSUnreadableLooksView(model: viewModel)

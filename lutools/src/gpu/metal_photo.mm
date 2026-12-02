@@ -9,6 +9,7 @@
 #include "gpu/metal_effects_shader.h"
 #include "gpu/photo_film_optics_shader.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "gpu/photo_spatial_shader.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_defringe.h"
@@ -33,6 +34,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <TargetConditionals.h>
 
 namespace {
 
@@ -1693,7 +1695,10 @@ bool renderPhotoMetalImpl(
     sony2fuji::SpatialGpuParams clarityParamsTemplate{};
 
     enum MetalStageMask : uint32_t {
-        kStagePreLook = 1u << 0,
+        kStageMatrixBasic = 1u << 0,
+        kStageDefringe = 1u << 8,
+        kStageBaseLook = 1u << 9,
+        kStagePreLook = kStageMatrixBasic | kStageDefringe | kStageBaseLook,
         kStageDehaze = 1u << 1,
         kStageTone = 1u << 2,
         kStageNoise = 1u << 3,
@@ -1713,7 +1718,7 @@ bool renderPhotoMetalImpl(
         const uint32_t workWidth = resizeFirst ? dstWidth : srcWidth;
         const uint32_t workHeight = resizeFirst ? dstHeight : srcHeight;
         uint32_t halo = 0;
-        if ((stages & kStagePreLook) && defringeActive) halo += 3u;
+        if ((stages & kStageDefringe) && defringeActive) halo += 3u;
         if ((stages & kStageNoise) && renderParams.noiseReduction > 0.0f) halo += 1u;
         if ((stages & kStageTexture) && textureActive) halo += texRadius;
         if (stages & kStagePostOptics) {
@@ -1857,23 +1862,25 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[1] = bandRows;
                     return sp;
                 };
-                if (stages & kStagePreLook) {
+                if (stages & kStageMatrixBasic) {
                     if (!run(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, colorScienceBuffer)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
                             "Failed to encode Metal matrix/exposure pass");
                     }
-                    if (defringeActive) {
-                        auto sp = makeBaseSp();
-                        sony2fuji::fillSpatialDefringeParams(renderParams.defringe, sp);
-                        if (!encodeSpatialKernel(command, context.defringePipeline, context.device, sp,
-                                                 current, next, current, dummyFieldBuffer)) {
-                            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                                sony2fuji::GpuBackendFault::DeviceError,
-                                "Failed to encode Metal defringe pass");
-                        }
-                        std::swap(current, next);
+                }
+                if ((stages & kStageDefringe) && defringeActive) {
+                    auto sp = makeBaseSp();
+                    sony2fuji::fillSpatialDefringeParams(renderParams.defringe, sp);
+                    if (!encodeSpatialKernel(command, context.defringePipeline, context.device, sp,
+                                             current, next, current, dummyFieldBuffer)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal defringe pass");
                     }
+                    std::swap(current, next);
+                }
+                if (stages & kStageBaseLook) {
                     if (!run(useDcp ? context.baseDcpPipeline : context.baseLutPipeline,
                              useLUT ? cachedLUT.texture : nil, useDcp ? &cachedDcp : nullptr)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -2049,16 +2056,103 @@ bool renderPhotoMetalImpl(
     const int diagSrcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : static_cast<int>(processingWidth);
     const int diagSrcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : static_cast<int>(processingHeight);
     const bool filmOpticsActive = renderParams.filmOptics.active();
+    const bool analogActive = renderParams.analog.active();
     ImageData result;
-    if (!dehazeActive && renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive) {
+    if (!dehazeActive && renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive && !analogActive) {
         result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
         if (!runBands(input, result, earlyResize, kStagePreLook | kStageTone | kStageNoise | kStagePostClarity)) {
             return false;
         }
     } else {
         ImageData work(static_cast<int>(processingWidth), static_cast<int>(processingHeight));
+        auto mapAnalogGpuError = [&](sony2fuji::RenderStatus st, const char* stageName) -> bool {
+            if (st == sony2fuji::RenderStatus::Ok) return true;
+            if (st == sony2fuji::RenderStatus::LicenseRequired) {
+                return failWith(sony2fuji::GpuFailureKind::LicenseRequired,
+                    sony2fuji::GpuBackendFault::None, "RawLab Analog license required");
+            }
+            if (st == sony2fuji::RenderStatus::OutOfMemory) {
+                return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
+                    sony2fuji::GpuBackendFault::DeviceError, stageName);
+            }
+            if (st == sony2fuji::RenderStatus::Unsupported) {
+                return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                    sony2fuji::GpuBackendFault::UnsupportedCapability, stageName);
+            }
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::FilterError, stageName);
+        };
+
+        if (analogActive) {
+            // Scheme A physical order on Metal GPU:
+            //   Matrix/Exposure/WB/Calibration/BasicToneV3 -> Hook 1 Diffusion -> Defringe -> Hook 2 Film (or BaseLook).
+            if (!runBands(input, work, earlyResize, kStageMatrixBasic)) return false;
+            const size_t workBytes = size_t(work.width) * size_t(work.height) * sizeof(RGB);
+#if TARGET_OS_IPHONE
+            const size_t analogCap = 192u * 1024 * 1024;
+#else
+            const size_t analogCap = 512u * 1024 * 1024;
+#endif
+            const size_t analogBudget = std::min<size_t>(analogCap, context.device.maxBufferLength);
+            if (workBytes > analogBudget) {
+                return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                    sony2fuji::GpuBackendFault::UnsupportedCapability,
+                    "Image exceeds Metal RawLab Analog buffer budget");
+            }
+            const uint32_t analogPurpose = (renderParams.intent == sony2fuji::RenderIntent::Preview)
+                ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
+            id<MTLBuffer> analogLinear = makeBuffer(context.device, workBytes);
+            if (!analogLinear) {
+                return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to allocate Metal RawLab Analog linear buffer");
+            }
+            std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
+            if (renderParams.analog.diffusionEnabled) {
+                const auto st = sony2fuji::runAnalogDiffusionMetal(
+                    (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
+                    work.width, work.height, diagSrcW, diagSrcH,
+                    renderParams.analog, renderParams.exifFocal35mm, /*displayInput=*/false, analogPurpose);
+                if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
+                if (defringeActive || !renderParams.analog.filmEnabled) {
+                    std::memcpy(work.pixels.data(), analogLinear.contents, workBytes);
+                }
+            }
+            if (defringeActive) {
+                if (!runBands(work, work, false, kStageDefringe)) return false;
+                if (renderParams.analog.filmEnabled) {
+                    std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
+                }
+            }
+            if (renderParams.analog.filmEnabled) {
+                id<MTLBuffer> analogDisplay = makeBuffer(context.device, workBytes);
+                if (!analogDisplay) {
+                    return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to allocate Metal RawLab Analog display buffer");
+                }
+                const auto st = sony2fuji::runAnalogFilmMetal(
+                    (__bridge void*)context.device, (__bridge void*)context.queue,
+                    (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
+                    work.width, work.height, diagSrcW, diagSrcH,
+                    renderParams.analog, /*displayInput=*/false, analogPurpose, /*seed=*/0u);
+                if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
+                std::memcpy(work.pixels.data(), analogDisplay.contents, workBytes);
+            } else {
+                if (!runBands(work, work, false, kStageBaseLook)) return false;
+            }
+            if (!dehazeActive && renderParams.chromaDenoise == 0 && !clarityActive && !filmOpticsActive) {
+                result = ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
+                if (!runBands(work, result, false, kStageTone | kStageNoise | kStagePostClarity)) return false;
+                output = std::move(result);
+                return true;
+            }
+        }
+
         if (dehazeActive) {
-            if (!runBands(input, work, earlyResize, kStagePreLook)) return false;
+            if (!analogActive) {
+                if (!runBands(input, work, earlyResize, kStagePreLook)) return false;
+            }
             const auto dehazeState = sony2fuji::buildDehazeAnalysis(work, diagSrcW, diagSrcH, renderParams.processingVersion);
             std::vector<float> dehazeData;
             sony2fuji::packDehazeAnalysisBuffer(dehazeState, dehazeData, dehazeParamsTemplate);
@@ -2076,10 +2170,11 @@ bool renderPhotoMetalImpl(
             }
             if (!runBands(work, work, false, kStageDehaze | kStageTone)) return false;
         } else {
+            const uint32_t preStage = analogActive ? 0u : kStagePreLook;
             const uint32_t earlyStages = (renderParams.chromaDenoise == 0 && !clarityActive)
-                ? (kStagePreLook | kStageTone | kStageNoise | kStageTexture)
-                : (kStagePreLook | kStageTone);
-            if (!runBands(input, work, earlyResize, earlyStages)) return false;
+                ? (preStage | kStageTone | kStageNoise | kStageTexture)
+                : (preStage | kStageTone);
+            if (!runBands(analogActive ? work : input, work, analogActive ? false : earlyResize, earlyStages)) return false;
         }
 
         if (renderParams.chromaDenoise != 0) {

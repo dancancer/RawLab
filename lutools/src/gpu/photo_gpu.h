@@ -17,7 +17,8 @@ enum class GpuFailureKind : int32_t {
     None = 0,
     Unsupported = 1,
     OutOfMemory = 2,
-    ProcessingError = 3
+    ProcessingError = 3,
+    LicenseRequired = 4
 };
 
 enum class GpuBackendFault : int32_t {

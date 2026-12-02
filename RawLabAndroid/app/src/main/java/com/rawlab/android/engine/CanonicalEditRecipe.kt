@@ -288,6 +288,21 @@ private fun EditSettings.encodeSdrCore(
     if (masterRecipeObj != null) {
         edits.put("master_recipe", masterRecipeObj)
     }
+    var activeV21 = false
+    opticalDiffusionJson?.let { raw ->
+        val obj = JSONObject(raw)
+        if (obj.optBoolean("enabled", false)) {
+            edits.put("optical_diffusion", obj)
+            activeV21 = true
+        }
+    }
+    filmEmulsionJson?.let { raw ->
+        val obj = JSONObject(raw)
+        if (obj.optBoolean("enabled", false)) {
+            edits.put("film_emulsion", obj)
+            activeV21 = true
+        }
+    }
 
     val activeV14 = !calibration.isDefault || !pointColor.isDefault || !selectiveColor.isDefault ||
         !bwMixer.isDefault || texture != 0f || !sharpenV2.isDefault || lens.hasDefringe ||
@@ -297,7 +312,7 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (activeV21) 21 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)

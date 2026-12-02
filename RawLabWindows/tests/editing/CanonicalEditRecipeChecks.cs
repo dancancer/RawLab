@@ -304,5 +304,19 @@ internal static class CanonicalEditRecipeChecks
               v14Json["edits"]!["detail"]!["sharpening_radius"]!.GetValue<double>() == 1.5 &&
               v14Json["edits"]!["lens_correction"]!["defringe_purple_amount"]!.GetValue<double>() == 8,
             "v0.14.0 extensions promote canonical recipe to schema_version 20");
+
+        var analogSettings = new Adjustments
+        {
+            OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}""",
+            FilmEmulsionJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
+        };
+        var analogSnapshot = analogSettings.Capture();
+        var analogRestored = Adjustments.FromSnapshot(analogSnapshot);
+        var v21Json = JsonNode.Parse(CanonicalEditRecipe.Encode(analogRestored, isRaster: false))!.AsObject();
+        Check(v21Json["schema_version"]!.GetValue<int>() == 21 &&
+              v21Json["edits"]!["optical_diffusion"]!["family"]!.GetValue<string>() == "Black Pro-Mist" &&
+              v21Json["edits"]!["film_emulsion"]!["stock"]!.GetValue<string>() == "Portra 160" &&
+              v21Json["edits"]!["film_emulsion"]!["format"]!.GetValue<string>() == "120",
+            "RawLab Analog lossless pass-through preserves optical_diffusion & film_emulsion and emits schema_version 21");
     }
 }

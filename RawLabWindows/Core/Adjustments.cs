@@ -196,6 +196,8 @@ public sealed class Adjustments
     }
     public PhotoEffectsSettings Effects { get; set; } = new();
     public ColorGradingSettings ColorGrading { get; set; } = new();
+    public string? OpticalDiffusionJson { get; set; }
+    public string? FilmEmulsionJson { get; set; }
     internal HslSettings EditingHsl
     {
         get => IsHDREditing ? HDR!.ColorSettings.Hsl : Hsl;
@@ -334,8 +336,19 @@ public sealed class Adjustments
         SelectiveColor = SelectiveColor.IsDefault ? null : SelectiveColor,
         BwMixer = BwMixer.IsDefault ? null : BwMixer,
         SharpenV2 = SharpenV2.IsDefault ? null : SharpenV2,
-        FilmOptics = FilmOptics.IsDefault ? null : FilmOptics
+        FilmOptics = FilmOptics.IsDefault ? null : FilmOptics,
+        OpticalDiffusion = ParseOptionalJsonObject(OpticalDiffusionJson),
+        FilmEmulsion = ParseOptionalJsonObject(FilmEmulsionJson)
         };
+    }
+
+    private static JsonElement? ParseOptionalJsonObject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        using var doc = JsonDocument.Parse(raw);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new System.IO.InvalidDataException("Invalid Analog JSON object");
+        return doc.RootElement.Clone();
     }
     public static Adjustments FromSnapshot(AdjustmentSnapshot snapshot)
     {
@@ -427,6 +440,8 @@ public sealed class Adjustments
             BwMixer = bwMixer,
             SharpenV2 = sharpenV2,
             FilmOptics = filmOptics,
+            OpticalDiffusionJson = snapshot.OpticalDiffusion?.GetRawText(),
+            FilmEmulsionJson = snapshot.FilmEmulsion?.GetRawText(),
             Hsl = snapshot.Hsl ?? new HslSettings(),
             MasterRecipeID = snapshot.MasterRecipeID,
             MasterRecipeSettingsVersion = snapshot.MasterRecipeSettingsVersion,

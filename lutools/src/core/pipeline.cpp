@@ -480,6 +480,12 @@ RenderStatus Pipeline::setFilmOptics(const FilmOpticsOptions& options) {
     return RenderStatus::Ok;
 }
 
+RenderStatus Pipeline::setAnalog(const AnalogOptions& options) {
+    if (!options.valid()) return RenderStatus::InvalidArgument;
+    analog_ = options;
+    return RenderStatus::Ok;
+}
+
 RenderStatus Pipeline::setToneCurve(const ToneCurveConfig& config) {
     if (!validToneCurve(config)) return RenderStatus::InvalidArgument;
     try {
@@ -619,6 +625,7 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.hsl = recipe.hsl;
     state.effects = recipe.effects;
     state.filmOptics = recipe.filmOptics;
+    state.analog = recipe.analog;
     state.lensDistortion = recipe.lensDistortion;
     state.lensTca = recipe.lensTca;
     state.lensVignetting = recipe.lensVignetting;
@@ -688,7 +695,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
             !state.atmosphere.valid() || !state.colorGrading.valid() || !state.parametricCurve.valid() ||
             !state.calibration.valid() || !state.pointColor.valid() || !state.selectiveColor.valid() ||
             !state.bw.valid() || !state.sharpenV2.valid() || !state.defringe.valid() ||
-            !state.filmOptics.valid() ||
+            !state.filmOptics.valid() || !state.analog.valid() ||
             state.outputSharpening < OutputSharpening::Off || state.outputSharpening > OutputSharpening::High) {
             return RenderStatus::InvalidArgument;
         }
@@ -749,6 +756,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         sharpenV2_ = state.sharpenV2;
         defringe_ = state.defringe;
         filmOptics_ = state.filmOptics;
+        analog_ = state.analog;
         toneCurve_ = std::move(masterCurve);
         channelCurves_ = std::move(channelCurves);
         curveApplyToLuminosity_ = state.curveApplyToLuminosity;
@@ -1779,6 +1787,9 @@ RenderStatus Pipeline::processPreviewRoi(
     local.relativeWB = wb;
     local.effects = photoEffects_;
     local.filmOptics = filmOptics_;
+    local.analog = (hasCommittedEditState_ || !analog_.isDefault() || local.analog.isDefault())
+        ? analog_ : local.analog;
+    local.exifFocal35mm = rawFocal35mm_;
     local.atmosphere = atmosphere_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometry_.active();
@@ -1961,6 +1972,9 @@ RenderStatus Pipeline::processImpl(
     const FilmOpticsOptions effectiveFilmOptics =
         (hasCommittedEditState_ || !filmOptics_.isDefault() || local.filmOptics.isDefault())
             ? filmOptics_ : local.filmOptics;
+    const AnalogOptions effectiveAnalog =
+        (hasCommittedEditState_ || !analog_.isDefault() || local.analog.isDefault())
+            ? analog_ : local.analog;
     const bool basicV3 = processingVersion_ == ProcessingVersion::BasicV3;
     const BasicToneV3 basicTone{-local.highlights, local.shadows};
     ActiveFeatures features;
@@ -1984,6 +1998,7 @@ RenderStatus Pipeline::processImpl(
         [](const auto& curve) { return curve.active(); });
     features.defringe = defringe_.active();
     features.sharpenV2Luminance = sharpenV2_.luminanceV2 && local.sharpening > 0.0f;
+    features.analog = effectiveAnalog.active();
     const bool waveletActive = features.wavelet;
     const bool effectsActive = features.effects;
     const bool filmOpticsActive = features.filmOptics;
@@ -2002,6 +2017,15 @@ RenderStatus Pipeline::processImpl(
     admissionFacts.gpuMode = gpuConfig_.mode;
     admissionFacts.cpuAnalysis = cpuAnalysis;
     admissionFacts.gpuBackendCompiled = kGpuBackendCompiled;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    admissionFacts.analogGpuSupported = analogSupportsMetalGpu();
+#elif defined(SONY2FUJI_ENABLE_GLES)
+    admissionFacts.analogGpuSupported = analogSupportsGlesGpu();
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    admissionFacts.analogGpuSupported = analogSupportsD3d11Gpu();
+#else
+    admissionFacts.analogGpuSupported = false;
+#endif
     admissionFacts.displayInput = displayInput;
     admissionFacts.normalX3f = normalX3f;
     admissionFacts.rawNoiseReduction = rawNoiseReduction_ != 0;
@@ -2067,7 +2091,7 @@ RenderStatus Pipeline::processImpl(
         }
     }
 
-    const bool useLut = !local.lutPath.empty() && local.lutStrength > 0.0f;
+    const bool useLut = !effectiveAnalog.filmEnabled && !local.lutPath.empty() && local.lutStrength > 0.0f;
     std::shared_ptr<LUT3D> lut;
     std::shared_ptr<const DcpLook> dcp;
     if (useLut) {
@@ -2400,6 +2424,8 @@ RenderStatus Pipeline::processImpl(
     local.relativeWB = wb;
     local.effects = photoEffects_;
     local.filmOptics = effectiveFilmOptics;
+    local.analog = effectiveAnalog;
+    local.exifFocal35mm = rawFocal35mm_;
     local.atmosphere = atmosphere_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview);
@@ -2491,6 +2517,7 @@ RenderStatus Pipeline::processImpl(
         gpuFallbackReason_ = fallbackReasonFromFault(outcome.fault);
         gpuErrorDetail_ = outcome.message;
         if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
+        if (outcome.failure == GpuFailureKind::LicenseRequired) return RenderStatus::LicenseRequired;
         if (gpuConfig_.mode == GpuMode::Force) {
             if (outcome.failure == GpuFailureKind::Unsupported) {
                 unsupportedReason_ = UnsupportedReason::ForceGpu;
