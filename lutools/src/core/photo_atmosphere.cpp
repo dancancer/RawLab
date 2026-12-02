@@ -106,13 +106,13 @@ std::vector<float> mean(const std::vector<float>& in, int width, int height, int
             }
         }
     });
-    constexpr int kColStrip = 32;
+    static constexpr int kColStrip = 32;
     const int numStrips = (width + kColStrip - 1) / kColStrip;
     parallelRowRanges(numStrips, height * kColStrip, [&](int firstStrip, int lastStrip) {
         for (int s = firstStrip; s < lastStrip; ++s) {
             const int x0 = s * kColStrip;
             const int w = std::min(kColStrip, width - x0);
-            double sum[kColStrip]{};
+            double sum[32]{};
             int bottom = -1, top = 0;
             for (int y = 0; y < height; ++y) {
                 const int end = std::min(height - 1, y + radius), start = std::max(0, y - radius);
@@ -148,7 +148,7 @@ void minLine1D(const float* src, float* dst, int count, int radius, std::vector<
     }
 }
 void transposeTiled(const float* src, float* dst, int srcW, int srcH) {
-    constexpr int kTile = 32;
+    static constexpr int kTile = 32;
     const int tileRows = (srcH + kTile - 1) / kTile;
     parallelRowRanges(tileRows, srcW * kTile, [&](int firstTileRow, int lastTileRow) {
         for (int tr = firstTileRow; tr < lastTileRow; ++tr) {
