@@ -43,6 +43,7 @@
     <string name="analog_edge_vignette">"暗角"</string>
     <string name="analog_export_license_required">"当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"</string>
     <string name="analog_film_advanced">"高级胶片参数"</string>
+    <string name="analog_film_emulsion">"胶片显影"</string>
     <string name="analog_film_exposure">"曝光密度补偿"</string>
     <string name="analog_film_format">"片幅"</string>
     <string name="analog_film_stock">"胶片乳剂"</string>
@@ -83,6 +84,7 @@
     <string name="analog_license_status_active_detail">"授权用户：%1$s · 覆盖主版本：%2$s"</string>
     <string name="analog_license_status_free_detail">"当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。"</string>
     <string name="analog_manual_focal_toggle">"手动指定等效焦距"</string>
+    <string name="analog_optical_diffusion">"物理柔光镜"</string>
     <string name="analog_print_auto">"自动匹配"</string>
     <string name="analog_print_none">"无印片纸（负片直出）"</string>
     <string name="analog_print_profile">"印片纸 / 扩印"</string>

@@ -3574,6 +3574,10 @@
       ],
       "source": "版本 {0}"
     },
+    "物理柔光镜": {
+      "formats": [],
+      "source": "物理柔光镜"
+    },
     "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。": {
       "formats": [],
       "source": "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。"
@@ -4023,6 +4027,10 @@
     "胶片外观|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK 外观|*.rlook|DCP 外观|*.dcp": {
       "formats": [],
       "source": "胶片外观|*.cube;*.vlt;*.rlook;*.dcp|CUBE / VLT LUT|*.cube;*.vlt|RawLab RLOOK 外观|*.rlook|DCP 外观|*.dcp"
+    },
+    "胶片显影": {
+      "formats": [],
+      "source": "胶片显影"
     },
     "自动": {
       "formats": [],

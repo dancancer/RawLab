@@ -730,6 +730,212 @@ GradingWheelVal validateGradingWheel(const Json& val, const std::string& fieldNa
     return GradingWheelVal{hueJ.get<double>(), satJ.get<double>(), lum};
 }
 
+void validateOpticalDiffusionObject(const Json& val, const std::string& prefix) {
+    if (!val.is_object()) {
+        throw StoreError(2, "invalid_argument", prefix + " must be an object");
+    }
+    static const std::unordered_set<std::string> kAllowed = {
+        "enabled", "family", "preset", "intensity", "focal_mm",
+        "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery",
+    };
+    for (const auto& kv : val.items()) {
+        if (kAllowed.find(kv.key()) == kAllowed.end()) {
+            throw StoreError(2, "invalid_argument", prefix + " contains unexpected key: " + kv.key());
+        }
+    }
+    if (!val.contains("enabled") || !val.at("enabled").is_boolean()) {
+        throw StoreError(2, "invalid_argument", prefix + ".enabled must be a boolean");
+    }
+    auto checkOptStr = [&](const char* k) {
+        if (!val.contains(k)) return;
+        if (!val.at(k).is_string() || val.at(k).get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", prefix + "." + k + " must be a non-empty string");
+        }
+    };
+    auto checkOptNum = [&](const Json& obj, const std::string& pfx, const char* k, double lo, double hi, bool allowNull = false) {
+        if (!obj.contains(k)) return;
+        const Json& node = obj.at(k);
+        if (allowNull && node.is_null()) return;
+        if (!isFiniteNumberJson(node)) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " must be a finite number");
+        }
+        const double v = node.get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " out of range");
+        }
+    };
+    checkOptStr("family");
+    checkOptStr("preset");
+    checkOptNum(val, prefix, "intensity", 0.0, 3.0);
+    checkOptNum(val, prefix, "focal_mm", 12.0, 300.0, true);
+    if (val.contains("edge_mode")) {
+        if (!val.at("edge_mode").is_string()) {
+            throw StoreError(2, "invalid_argument", prefix + ".edge_mode must be a string");
+        }
+        const std::string mode = val.at("edge_mode").get<std::string>();
+        if (mode != "mirrored" && mode != "repeated" && mode != "vignette") {
+            throw StoreError(2, "invalid_argument", prefix + ".edge_mode is invalid");
+        }
+    }
+    checkOptNum(val, prefix, "edge_gain", 0.0, 3.0);
+    checkOptNum(val, prefix, "highlight_boost_ev", 0.0, 4.0);
+    if (val.contains("highlight_recovery")) {
+        const Json& hr = val.at("highlight_recovery");
+        if (!hr.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery must be an object");
+        }
+        static const std::unordered_set<std::string> kHrKeys = {
+            "enabled", "radius", "saturation", "clip_start",
+        };
+        for (const auto& kv : hr.items()) {
+            if (kHrKeys.find(kv.key()) == kHrKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery unexpected key: " + kv.key());
+            }
+        }
+        if (hr.contains("enabled") && !hr.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery.enabled must be boolean");
+        }
+        const std::string hrPfx = prefix + ".highlight_recovery";
+        checkOptNum(hr, hrPfx, "radius", 1.0, 32.0);
+        checkOptNum(hr, hrPfx, "saturation", 0.0, 3.0);
+        checkOptNum(hr, hrPfx, "clip_start", 0.5, 8.0);
+    }
+}
+
+void validateFilmEmulsionObject(const Json& val, const std::string& prefix) {
+    if (!val.is_object()) {
+        throw StoreError(2, "invalid_argument", prefix + " must be an object");
+    }
+    static const std::unordered_set<std::string> kAllowed = {
+        "enabled", "stock", "print_profile", "format", "strength",
+        "exposure_ev", "halation", "grain", "lab", "acutance",
+    };
+    for (const auto& kv : val.items()) {
+        if (kAllowed.find(kv.key()) == kAllowed.end()) {
+            throw StoreError(2, "invalid_argument", prefix + " contains unexpected key: " + kv.key());
+        }
+    }
+    if (!val.contains("enabled") || !val.at("enabled").is_boolean()) {
+        throw StoreError(2, "invalid_argument", prefix + ".enabled must be a boolean");
+    }
+    auto checkOptStr = [&](const char* k) {
+        if (!val.contains(k)) return;
+        if (!val.at(k).is_string() || val.at(k).get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", prefix + "." + k + " must be a non-empty string");
+        }
+    };
+    auto checkOptNum = [&](const Json& obj, const std::string& pfx, const char* k, double lo, double hi, bool allowNull = false) {
+        if (!obj.contains(k)) return;
+        const Json& node = obj.at(k);
+        if (allowNull && node.is_null()) return;
+        if (!isFiniteNumberJson(node)) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " must be a finite number");
+        }
+        const double v = node.get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " out of range");
+        }
+    };
+    checkOptStr("stock");
+    checkOptStr("print_profile");
+    if (val.contains("format")) {
+        static const std::unordered_set<std::string> kFormats = {
+            "8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5",
+        };
+        if (!val.at("format").is_string() || kFormats.find(val.at("format").get<std::string>()) == kFormats.end()) {
+            throw StoreError(2, "invalid_argument", prefix + ".format is invalid");
+        }
+    }
+    checkOptNum(val, prefix, "strength", 0.0, 1.0);
+    checkOptNum(val, prefix, "exposure_ev", -4.0, 4.0);
+    if (val.contains("halation")) {
+        const Json& hal = val.at("halation");
+        if (!hal.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".halation must be an object");
+        }
+        static const std::unordered_set<std::string> kHalKeys = {
+            "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio",
+        };
+        for (const auto& kv : hal.items()) {
+            if (kHalKeys.find(kv.key()) == kHalKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".halation unexpected key: " + kv.key());
+            }
+        }
+        if (hal.contains("enabled") && !hal.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".halation.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".halation";
+        checkOptNum(hal, pfx, "amount", 0.0, 2.5);
+        checkOptNum(hal, pfx, "threshold_ev", -1.0, 5.0);
+        checkOptNum(hal, pfx, "radius_scale", 0.25, 4.0);
+        checkOptNum(hal, pfx, "amber_ratio", 0.0, 1.0);
+    }
+    if (val.contains("grain")) {
+        const Json& gr = val.at("grain");
+        if (!gr.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".grain must be an object");
+        }
+        static const std::unordered_set<std::string> kGrKeys = {
+            "enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed",
+        };
+        for (const auto& kv : gr.items()) {
+            if (kGrKeys.find(kv.key()) == kGrKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".grain unexpected key: " + kv.key());
+            }
+        }
+        if (gr.contains("enabled") && !gr.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".grain.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".grain";
+        checkOptNum(gr, pfx, "amount", 0.0, 2.5);
+        checkOptNum(gr, pfx, "iso", 0.0, 6400.0, true);
+        checkOptNum(gr, pfx, "chroma_coupling", 0.0, 1.0, true);
+        checkOptNum(gr, pfx, "exposure_coupling", 0.0, 2.0);
+        if (gr.contains("seed") && !gr.at("seed").is_null()) {
+            int64_t seedVal = 0;
+            if (!isStrictIntJson(gr.at("seed"), seedVal) || seedVal < 0 ||
+                seedVal > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+                throw StoreError(2, "invalid_argument", pfx + ".seed must be a uint32 integer");
+            }
+        }
+    }
+    if (val.contains("lab")) {
+        const Json& lab = val.at("lab");
+        if (!lab.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".lab must be an object");
+        }
+        static const std::unordered_set<std::string> kLabKeys = {"vibrance", "density", "separation"};
+        for (const auto& kv : lab.items()) {
+            if (kLabKeys.find(kv.key()) == kLabKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".lab unexpected key: " + kv.key());
+            }
+        }
+        const std::string pfx = prefix + ".lab";
+        checkOptNum(lab, pfx, "vibrance", -1.0, 1.0);
+        checkOptNum(lab, pfx, "density", -1.0, 1.0);
+        checkOptNum(lab, pfx, "separation", -1.0, 1.0);
+    }
+    if (val.contains("acutance")) {
+        const Json& acu = val.at("acutance");
+        if (!acu.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".acutance must be an object");
+        }
+        static const std::unordered_set<std::string> kAcuKeys = {"enabled", "amount", "radius", "ringing"};
+        for (const auto& kv : acu.items()) {
+            if (kAcuKeys.find(kv.key()) == kAcuKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".acutance unexpected key: " + kv.key());
+            }
+        }
+        if (acu.contains("enabled") && !acu.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".acutance.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".acutance";
+        checkOptNum(acu, pfx, "amount", 0.0, 1.5);
+        checkOptNum(acu, pfx, "radius", 0.4, 6.0);
+        checkOptNum(acu, pfx, "ringing", 0.0, 1.0);
+    }
+}
+
 void validateRecipeContext(const Json& rc) {
     if (!rc.is_object() || rc.size() != 3 || !rc.contains("id") || !rc.contains("strength") || !rc.contains("settings_version")) {
         throw StoreError(2, "invalid_argument", "recipe_context must contain id, strength, settings_version");
@@ -884,6 +1090,10 @@ void validateTransferValues(
                     throw StoreError(2, "invalid_argument", "Invalid looks.reference.id");
                 }
             }
+        } else if (key == "looks.optical_diffusion") {
+            validateOpticalDiffusionObject(val, "looks.optical_diffusion");
+        } else if (key == "looks.film_emulsion") {
+            validateFilmEmulsionObject(val, "looks.film_emulsion");
         } else if (key == "light.curve") {
             if (!val.is_object() || !val.contains("mode") || !val.contains("points")) {
                 throw StoreError(2, "invalid_argument", "light.curve must include mode and points");
@@ -1298,6 +1508,8 @@ struct ParsedAdjustments {
     std::optional<Json> bwMixer;
     std::optional<Json> sharpenV2;
     std::optional<Json> filmOptics;
+    std::optional<Json> opticalDiffusion;
+    std::optional<Json> filmEmulsion;
     std::optional<Json> toneCurveConfig;
     std::optional<Json> colorGradingCanonical; // lowercase keys
     std::optional<Json> hsl;                   // {hue:[8], saturation:[8], lightness:[8]}
@@ -1451,6 +1663,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         "raw_noise_reduction", "chroma_noise_reduction", "wavelet",
         "hsl", "tone_curve", "color_grading", "calibration", "point_color",
         "selective_color", "bw", "photo_effects", "film_optics",
+        "optical_diffusion", "film_emulsion",
         "geometry", "lens_correction", "master_recipe_settings_version",
         "ai_denoise_enabled", "ai_denoise_blend",
     };
@@ -1879,6 +2092,15 @@ ParsedAdjustments parseAndValidateAdjustments(
         }
     }
 
+    if (adjustments.contains("optical_diffusion") && !adjustments.at("optical_diffusion").is_null()) {
+        validateOpticalDiffusionObject(adjustments.at("optical_diffusion"), "optical_diffusion");
+        out.opticalDiffusion = adjustments.at("optical_diffusion");
+    }
+    if (adjustments.contains("film_emulsion") && !adjustments.at("film_emulsion").is_null()) {
+        validateFilmEmulsionObject(adjustments.at("film_emulsion"), "film_emulsion");
+        out.filmEmulsion = adjustments.at("film_emulsion");
+    }
+
     if (adjustments.contains("tone_curve") && !adjustments.at("tone_curve").is_null()) {
         const Json& tcIn = adjustments.at("tone_curve");
         if (!tcIn.is_object()) throw StoreError(2, "invalid_argument", "tone_curve must be an object");
@@ -2186,6 +2408,8 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.bwMixer.has_value()) settings["bwMixer"] = *adj.bwMixer;
     if (adj.sharpenV2.has_value()) settings["sharpenV2"] = *adj.sharpenV2;
     if (adj.filmOptics.has_value()) settings["filmOptics"] = *adj.filmOptics;
+    if (adj.opticalDiffusion.has_value()) settings["opticalDiffusion"] = *adj.opticalDiffusion;
+    if (adj.filmEmulsion.has_value()) settings["filmEmulsion"] = *adj.filmEmulsion;
     if (adj.toneCurveConfig.has_value()) {
         settings["toneCurveConfig"] = *adj.toneCurveConfig;
     }
@@ -2267,6 +2491,8 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         {"bw", "bwMixer"},
         {"sharpen_v2", "sharpenV2"},
         {"film_optics", "filmOptics"},
+        {"optical_diffusion", "opticalDiffusion"},
+        {"film_emulsion", "filmEmulsion"},
         {"hsl", "hsl"},
         {"photo_effects", "photoEffects"},
         {"lens_correction", "lensCorrection"},
@@ -2459,7 +2685,7 @@ std::string syncMacEditsFile(
             auto touched = [&](const char* key) -> bool {
                 return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
             };
-            static const std::array<std::pair<const char*, const char*>, 15> kResetEraseKeys = {{
+            static const std::array<std::pair<const char*, const char*>, 17> kResetEraseKeys = {{
                 {"ai_denoise_blend", "aiDenoiseBlend"},
                 {"wavelet", "waveletNoiseReduction"},
                 {"tone_curve", "toneCurveConfig"},
@@ -2470,6 +2696,8 @@ std::string syncMacEditsFile(
                 {"bw", "bwMixer"},
                 {"sharpen_v2", "sharpenV2"},
                 {"film_optics", "filmOptics"},
+                {"optical_diffusion", "opticalDiffusion"},
+                {"film_emulsion", "filmEmulsion"},
                 {"hsl", "hsl"},
                 {"photo_effects", "photoEffects"},
                 {"lens_correction", "lensCorrection"},
@@ -2881,6 +3109,8 @@ std::string syncWindowsEditsFile(
         syncOptionalBlock("bw", "BwMixer", adj.bwMixer);
         syncOptionalBlock("sharpen_v2", "SharpenV2", adj.sharpenV2);
         syncOptionalBlock("film_optics", "FilmOptics", adj.filmOptics);
+        syncOptionalBlock("optical_diffusion", "OpticalDiffusion", adj.opticalDiffusion);
+        syncOptionalBlock("film_emulsion", "FilmEmulsion", adj.filmEmulsion);
         if (adj.colorGradingCanonical.has_value()) {
             mergedSettings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         } else if (adj.explicitNulls.count("color_grading")) {
@@ -2993,6 +3223,8 @@ std::string syncWindowsEditsFile(
         if (adj.bwMixer.has_value()) settings["BwMixer"] = *adj.bwMixer;
         if (adj.sharpenV2.has_value()) settings["SharpenV2"] = *adj.sharpenV2;
         if (adj.filmOptics.has_value()) settings["FilmOptics"] = *adj.filmOptics;
+        if (adj.opticalDiffusion.has_value()) settings["OpticalDiffusion"] = *adj.opticalDiffusion;
+        if (adj.filmEmulsion.has_value()) settings["FilmEmulsion"] = *adj.filmEmulsion;
         if (adj.colorGradingCanonical.has_value()) {
             settings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         }

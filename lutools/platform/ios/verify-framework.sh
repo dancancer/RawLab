@@ -25,9 +25,24 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     done
     nm -gU "$binary" | grep -F '_sony2fuji_session_set_lens_correction' >/dev/null
     nm -gU "$binary" | grep -F '_sony2fuji_session_set_hdr_progress_callback' >/dev/null
-    for symbol in session_set_x3f_mode session_x3f_error x3f_available; do
+    for symbol in session_set_x3f_mode session_x3f_error x3f_available analog_available; do
         nm -gU "$binary" | grep -F "_sony2fuji_$symbol" >/dev/null
     done
+    if [ -n "${RAWLAB_ANALOG_EXPECTED:-}" ]; then
+        if [ "$RAWLAB_ANALOG_EXPECTED" = 1 ]; then
+            for asset in diffusion_catalog.roptics film_pack_v3.rfilm; do
+                test -s "$(dirname "$binary")/AnalogAssets/$asset" || {
+                    echo "FAIL: $slice is missing or empty Analog asset: $asset" >&2
+                    exit 1
+                }
+            done
+        else
+            if [ -e "$(dirname "$binary")/AnalogAssets" ]; then
+                echo "FAIL: $slice OSS framework must not contain AnalogAssets" >&2
+                exit 1
+            fi
+        fi
+    fi
     dependencies="$(otool -L "$binary")"
     if printf '%s\n' "$dependencies" | sed -n '/^[[:space:]]/p' | grep -Ev '(@rpath/sony2fuji.framework/sony2fuji|/usr/lib/|/System/Library/)' | grep .; then
         echo "FAIL: $slice has a non-system runtime dependency" >&2

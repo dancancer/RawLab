@@ -43,6 +43,7 @@
     <string name="analog_edge_vignette">"Vignette"</string>
     <string name="analog_export_license_required">"The current Analog Darkroom recipe requires a RawLab Analog Pro offline license to export."</string>
     <string name="analog_film_advanced">"Advanced Film Controls"</string>
+    <string name="analog_film_emulsion">"Film Emulsion"</string>
     <string name="analog_film_exposure">"Exposure Density Bias"</string>
     <string name="analog_film_format">"Film Format"</string>
     <string name="analog_film_stock">"Film Stock"</string>
@@ -83,6 +84,7 @@
     <string name="analog_license_status_active_detail">"Licensed to: %1$s · Major coverage: %2$s"</string>
     <string name="analog_license_status_free_detail">"Currently only the 2+2 free sampler stocks can be exported; all 52+20 stocks support live preview."</string>
     <string name="analog_manual_focal_toggle">"Override 35mm Focal Length"</string>
+    <string name="analog_optical_diffusion">"Optical Diffusion"</string>
     <string name="analog_print_auto">"Automatic Matching"</string>
     <string name="analog_print_none">"No Print Paper (Direct Negative)"</string>
     <string name="analog_print_profile">"Print Stock / Paper"</string>

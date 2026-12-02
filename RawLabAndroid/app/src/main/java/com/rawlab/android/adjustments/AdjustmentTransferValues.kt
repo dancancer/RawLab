@@ -1,5 +1,7 @@
 package com.rawlab.android.adjustments
 
+import com.rawlab.android.engine.FilmEmulsionSettings
+import com.rawlab.android.engine.OpticalDiffusionSettings
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.*
 
@@ -79,6 +81,12 @@ internal object AdjustmentTransferValues {
         }
         values[AdjustmentField.LOOK] = AdjustmentValue.Object(mapOf("kind" to AdjustmentValue.Text(kind),
             "id" to (id?.let(AdjustmentValue::Text) ?: AdjustmentValue.Null)))
+        values[AdjustmentField.OPTICAL_DIFFUSION] = s.opticalDiffusionJson?.let {
+            AdjustmentPayload.decodeJsonObject(OpticalDiffusionSettings.fromJson(it).toJson())
+        } ?: AdjustmentValue.Null
+        values[AdjustmentField.FILM_EMULSION] = s.filmEmulsionJson?.let {
+            AdjustmentPayload.decodeJsonObject(FilmEmulsionSettings.fromJson(it).toJson())
+        } ?: AdjustmentValue.Null
         values[AdjustmentField.EXPOSURE_MODE] = AdjustmentValue.Text(if (!context.isRaw) "sensor" else listOf("scene", "preview", "sensor")[s.exposureMode])
         if (!context.isRaw) {
             val rasterRelative = s.recipeID == null && (s.temperature != 6500f || s.tint != 0f)
@@ -195,6 +203,18 @@ internal object AdjustmentTransferValues {
         }
         payload[AdjustmentField.POINT_COLOR]?.pointColor()?.let { result = result.copy(pointColor = it) }
         payload[AdjustmentField.SELECTIVE_COLOR]?.selectiveColor()?.let { result = result.copy(selectiveColor = it) }
+        payload[AdjustmentField.OPTICAL_DIFFUSION]?.let { value ->
+            result = result.copy(
+                opticalDiffusionJson = if (value == AdjustmentValue.Null) null
+                else OpticalDiffusionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toJson(),
+            )
+        }
+        payload[AdjustmentField.FILM_EMULSION]?.let { value ->
+            result = result.copy(
+                filmEmulsionJson = if (value == AdjustmentValue.Null) null
+                else FilmEmulsionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toJson(),
+            )
+        }
         if (payload[AdjustmentField.BW_ENABLED] != null || payload[AdjustmentField.BW_MIXER] != null) {
             result = result.copy(bwMixer = BwMixerSettings(
                 enabled = boolean(AdjustmentField.BW_ENABLED, result.bwMixer.enabled),

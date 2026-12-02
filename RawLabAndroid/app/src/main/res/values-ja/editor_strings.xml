@@ -43,6 +43,7 @@
     <string name="analog_edge_vignette">"周辺減光"</string>
     <string name="analog_export_license_required">"現在の光学暗室レシピを書き出すには RawLab Analog Pro オフラインライセンスが必要です。"</string>
     <string name="analog_film_advanced">"高度なフィルムパラメータ"</string>
+    <string name="analog_film_emulsion">"フィルム現像"</string>
     <string name="analog_film_exposure">"露光濃度補正"</string>
     <string name="analog_film_format">"フィルムフォーマット"</string>
     <string name="analog_film_stock">"フィルム乳剤"</string>
@@ -83,6 +84,7 @@
     <string name="analog_license_status_active_detail">"ライセンス所有者：%1$s · 対象メジャー版：%2$s"</string>
     <string name="analog_license_status_free_detail">"現在は無料の 2+2 レシピのみ書き出し可能です。全 52+20 レシピをリアルタイムプレビューできます。"</string>
     <string name="analog_manual_focal_toggle">"35mm換算焦点距離を手動指定"</string>
+    <string name="analog_optical_diffusion">"光学ディフュージョン"</string>
     <string name="analog_print_auto">"自動マッチング"</string>
     <string name="analog_print_none">"印画紙なし（ネガ直出し）"</string>
     <string name="analog_print_profile">"印画紙 / プリント"</string>

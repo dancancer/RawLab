@@ -43,6 +43,8 @@
 
 > **外置 AI 模型说明**：桌面端正式发布包均**不包含** DualDn / Restormer 模型权重，仅随包提供推理运行时（ONNX Runtime / DirectML）与 `ai-model-catalog.json`。首次使用 AI 降噪时需由用户在应用内手动触发一次下载；从早期内置模型版本升级的用户同样需要执行一次应用内下载。Intel macOS 包不含 AI 运行时与模型。
 >
+> **RawLab Analog（Pro / OSS 双态打包约定）**：开源仓库自身不包含任何私有光学/胶片实现或加密资产，源码归档 `RawLab-<version>-source.tar.gz` 始终为纯净开源快照。官方发布版如需内置 RawLab Analog 物理光学柔光与胶片显影引擎，在四端构建时统一通过可选外部目录 `RAWLAB_ANALOG_DIR`（Windows 亦可通过 `-AnalogDir`）注入；未设置时四端脚本均会先清除旧 `AnalogAssets` 目录并硬性断言产物中不含任何 `AnalogAssets`（纯 OSS 构建），设置时则硬性断言 `AnalogAssets/{diffusion_catalog.roptics,film_pack_v3.rfilm}` 非空存在（Android 额外校验 APK 内 `ZIP_STORED` 非压缩存储，iOS 校验双切片导出 `_sony2fuji_analog_available` 符号）。
+>
 > **禁止上传的文件**：Velopack 附带生成的 `RawLab.Desktop-stable-Portable.zip`、`RELEASES-stable`、`releases.stable.json`、`assets.stable.json` 严禁上传至 GitHub Release；仅在确认仅更新部分平台的热修复发布中，按 [桌面端发布 SOP](desktop-release.md#acceptance-and-publication) 完整保留并校验 `appcast-arm64.xml`、`appcast-x86_64.xml` 与 `windows-stable.json`。
 
 ---

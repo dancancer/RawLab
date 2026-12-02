@@ -51,6 +51,21 @@ function Assert-ReleaseAIOutput([string]$PublishDir) {
         throw "Release output is missing ai-model-catalog.json: $catalog"
     }
 }
+function Assert-ReleaseAnalogOutput([string]$PublishDir, [bool]$ExpectAnalog) {
+    $analogDir = Join-Path $PublishDir 'AnalogAssets'
+    if ($ExpectAnalog) {
+        foreach ($asset in @('diffusion_catalog.roptics','film_pack_v3.rfilm')) {
+            $path = Join-Path $analogDir $asset
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -le 0) {
+                throw "Release output is missing or empty Analog asset: $path"
+            }
+        }
+    } else {
+        if (Test-Path -LiteralPath $analogDir) {
+            throw "OSS release output must not contain AnalogAssets: $analogDir"
+        }
+    }
+}
 # ---------------------------------------------------------------------------
 # Aliyun RUM PC SDK 0.4.4 (usage analytics). Release packages carry it by
 # default and report env=PROD. -NoRumSdk builds an offline package without
@@ -280,6 +295,7 @@ if ($Test) {
 if ($ReleasePackage) {
     # Release packages must never bundle AI model weights and must ship the download catalog.
     Assert-ReleaseAIOutput $output
+    Assert-ReleaseAnalogOutput $output ([bool]$AnalogDir)
     # Package only after native libraries, runtimes, notices and compiler runtimes are copied.
     $tools = Join-Path (Get-SharedCache) 'velopack/1.2.161/tools'
     if (!(Test-Path -LiteralPath "$tools/vpk.exe")) { Invoke-Checked $DotNet @('tool','install','vpk','--version','1.2.161','--tool-path',$tools) }

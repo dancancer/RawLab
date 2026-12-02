@@ -366,6 +366,12 @@
       "source": "高级胶片参数",
       "types": []
     },
+    "analog_film_emulsion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "胶片显影",
+      "types": []
+    },
     "analog_film_exposure": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -630,6 +636,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "手动指定等效焦距",
+      "types": []
+    },
+    "analog_optical_diffusion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "物理柔光镜",
       "types": []
     },
     "analog_print_auto": {

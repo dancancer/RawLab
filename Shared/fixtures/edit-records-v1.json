@@ -37,6 +37,56 @@
           "id": "hamada_daylight_v2"
         },
         "looks.strength": 0.75,
+        "looks.optical_diffusion": {
+          "enabled": true,
+          "family": "Black Pro-Mist",
+          "preset": "Quarter",
+          "intensity": 1.25,
+          "focal_mm": 50.0,
+          "edge_mode": "repeated",
+          "edge_gain": 1.15,
+          "highlight_boost_ev": 0.5,
+          "highlight_recovery": {
+            "enabled": true,
+            "radius": 10.0,
+            "saturation": 1.75,
+            "clip_start": 1.0
+          }
+        },
+        "looks.film_emulsion": {
+          "enabled": true,
+          "stock": "Portra 400",
+          "print_profile": "Kodak 2383",
+          "format": "35mm",
+          "strength": 0.85,
+          "exposure_ev": 0.25,
+          "halation": {
+            "enabled": true,
+            "amount": 0.75,
+            "threshold_ev": 1.4,
+            "radius_scale": 1.2,
+            "amber_ratio": 0.3
+          },
+          "grain": {
+            "enabled": true,
+            "amount": 0.8,
+            "iso": 400.0,
+            "chroma_coupling": 0.5,
+            "exposure_coupling": 1.1,
+            "seed": 42
+          },
+          "lab": {
+            "vibrance": 0.15,
+            "density": -0.1,
+            "separation": 0.2
+          },
+          "acutance": {
+            "enabled": true,
+            "amount": 0.4,
+            "radius": 1.5,
+            "ringing": 0.2
+          }
+        },
         "light.exposure": 1.25,
         "light.exposure_mode": "scene",
         "light.contrast": 1.25,

@@ -110,6 +110,7 @@ build_slice() {
     cp "$core/licenses/libtiff/LICENSE.md" "$framework/Licenses/libtiff-LICENSE.md"
     test -d "$core/licenses/dng-sdk"
     cp -R "$core/licenses/dng-sdk" "$framework/Licenses/"
+    rm -rf "$framework/AnalogAssets"
     if [ -n "${RAWLAB_ANALOG_DIR:-}" ]; then
         mkdir -p "$framework/AnalogAssets"
         cp "$RAWLAB_ANALOG_DIR/assets/diffusion_catalog.roptics" "$framework/AnalogAssets/"
@@ -163,7 +164,8 @@ lipo -create \
 xcodebuild -create-xcframework \
     -framework "$BASE/core-iphoneos-arm64/output/sony2fuji.framework" \
     -framework "$stage/sony2fuji.framework" -output "$stage/sony2fuji.xcframework"
-bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
+RAWLAB_ANALOG_EXPECTED="$([ -n "${RAWLAB_ANALOG_DIR:-}" ] && echo 1 || echo 0)" \
+    bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
 destination="$ROOT/build-ios/sony2fuji.xcframework"
 if [ -d "$destination" ]; then
     backup="$(mktemp -d "$ROOT/build-ios/previous.XXXXXX")"
