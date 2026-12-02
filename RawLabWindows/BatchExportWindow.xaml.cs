@@ -449,12 +449,11 @@ public partial class BatchExportWindow : Window
                             engine.SetCancellation(cancellation.Token);
                             try { engine.PrepareAI(input,settings,progress); cancellation.Token.ThrowIfCancellationRequested(); }
                             finally {
-                                // 取消只中止 AI 准备；后续 32px 预渲染和成片导出必须完成当前项。
+                                // 取消只中止 AI 准备；成片导出必须完成当前项。
                                 engine.SetCancellation(CancellationToken.None);
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=null;Refresh();}));
                             }
                         }
-                        engine.Render(input, settings, look, 32, statistics: false, clipping: false);
                         engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: work.Format, outputSharpening: outputSharpening);
                     });
             });

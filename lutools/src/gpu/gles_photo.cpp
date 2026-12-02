@@ -894,7 +894,9 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     }
                 }
                 if (dehazeActive) {
-                    const auto dehazeState = buildDehazeAnalysis(native, diagSrcW, diagSrcH, params.processingVersion);
+                    DehazeAnalysis localDehaze;
+                    const auto& dehazeState = resolveDehazeAnalysis(
+                        native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                     std::vector<float> dehazeData;
                     SpatialGpuParams spDehaze{};
                     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
@@ -922,7 +924,9 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     return false;
                 }
                 if (dehazeActive) {
-                    const auto dehazeState = buildDehazeAnalysis(native, diagSrcW, diagSrcH, params.processingVersion);
+                    DehazeAnalysis localDehaze;
+                    const auto& dehazeState = resolveDehazeAnalysis(
+                        native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                     std::vector<float> dehazeData;
                     SpatialGpuParams spDehaze{};
                     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
@@ -941,7 +945,9 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
                     return false;
                 }
-                const auto dehazeState = buildDehazeAnalysis(native, diagSrcW, diagSrcH, params.processingVersion);
+                DehazeAnalysis localDehaze;
+                const auto& dehazeState = resolveDehazeAnalysis(
+                    native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                 std::vector<float> dehazeData;
                 SpatialGpuParams spDehaze{};
                 spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);

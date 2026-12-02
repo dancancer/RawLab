@@ -29,6 +29,12 @@ public sealed class EditWorkflowTests
 
     [Fact]
     [Trait("Category", "Model")]
+    [Trait("Suite", "editing")]
+    public Task EditedPhotoPreviewsWorkerLifecycleAndReclamationWork() =>
+        EditedPhotoPreviewChecks.RunWorkerLifecycleAsync();
+
+    [Fact]
+    [Trait("Category", "Model")]
     public void MasterRecipeToneAtmosphereColorGradingCurveHslAndBatchWork()
     {
         var previousLanguage = Loc.Preference;

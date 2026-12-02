@@ -870,9 +870,16 @@ MetalContext& metalContext() {
                 context.textureApplyVPipeline && context.sharpenPrepHPipeline &&
                 context.sharpenPrepVPipeline && context.sharpenMaskHPipeline &&
                 context.sharpenApplyPipeline;
-            if (@available(macOS 15.0, iOS 18.0, *)) {
+            {
                 MTLCompileOptions* options = [MTLCompileOptions new];
-                options.mathMode = MTLMathModeSafe;
+                if (@available(macOS 15.0, iOS 18.0, *)) {
+                    options.mathMode = MTLMathModeSafe;
+                } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                    options.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+                }
                 const std::string effectsStdSource = metalEffectsCombinedShaderSource();
                 NSString* effectsSource = [NSString stringWithUTF8String:effectsStdSource.c_str()];
                 error = nil;
@@ -889,6 +896,11 @@ MetalContext& metalContext() {
                 MTLCompileOptions* foOptions = [MTLCompileOptions new];
                 if (@available(macOS 15.0, iOS 18.0, *)) {
                     foOptions.mathMode = MTLMathModeSafe;
+                } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                    foOptions.fastMathEnabled = NO;
+#pragma clang diagnostic pop
                 }
                 const std::string foStdSource = std::string(sony2fuji::kMetalFilmOpticsKernelSource) +
                     sony2fuji::kFilmOpticsSharedShaderBody + sony2fuji::kMetalFilmOpticsKernelsTail;
@@ -2164,7 +2176,9 @@ bool renderPhotoMetalImpl(
             if (!analogActive) {
                 if (!runBands(input, work, earlyResize, kStagePreLook)) return false;
             }
-            const auto dehazeState = sony2fuji::buildDehazeAnalysis(work, diagSrcW, diagSrcH, renderParams.processingVersion);
+            sony2fuji::DehazeAnalysis localDehaze;
+            const auto& dehazeState = sony2fuji::resolveDehazeAnalysis(
+                work, renderParams.dehazeCache, diagSrcW, diagSrcH, renderParams.processingVersion, localDehaze);
             std::vector<float> dehazeData;
             sony2fuji::packDehazeAnalysisBuffer(dehazeState, dehazeData, dehazeParamsTemplate);
             dehazeFieldBuffer = makeFloatBuffer(context.device, dehazeData, budget);

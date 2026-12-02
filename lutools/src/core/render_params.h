@@ -141,6 +141,7 @@ struct RenderParams {
     bool basicV3 = false;
     BasicToneV3 basicTone{};
     std::shared_ptr<const BasicToneV3Field> basicToneField;
+    DehazeAnalysis* dehazeCache = nullptr;
     bool hasCustomToSrgb = false;
     ColorConverter::Matrix3x3 customToSrgb{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
