@@ -124,6 +124,38 @@ class MpfThumbnailInstrumentedTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun stalePrimarySizeAfterExifStripDecodesPrimary() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = testRoot(context, "mpf-stale-primary-size")
+        try {
+            val primary = jpeg(48, 32, 0xff336699.toInt())
+            val cameraMpf = withThumbnail(primary, jpeg(12, 8, 0xffcc3300.toInt()))
+            val bigExif = app1Segment("Exif\u0000\u0000" + "A".repeat(120))
+            val smallExif = app1Segment("Exif\u0000\u0000" + "A".repeat(20))
+            val withBigExif = cameraMpf.copyOfRange(0, 2) + bigExif + cameraMpf.copyOfRange(2, cameraMpf.size)
+            val originalPrimarySize = ByteBuffer.wrap(withBigExif).order(ByteOrder.LITTLE_ENDIAN)
+                .getInt(64 + bigExif.size) + bigExif.size
+            ByteBuffer.wrap(withBigExif).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(64 + bigExif.size, originalPrimarySize)
+            // 模拟微信等 EXIF 脱敏工具裁剪 APP1 但未更新 APP2(MPF) 主图长度，导致声明终点覆盖附带图起点。
+            val stripped = withBigExif.copyOfRange(0, 2) + smallExif +
+                withBigExif.copyOfRange(2 + bigExif.size, withBigExif.size)
+            val source = File(root, "exif-stripped-mpf.jpg").apply { writeBytes(stripped) }
+            RasterImageDecoder.decode(source).use { decoded ->
+                assertEquals(48, decoded.width)
+                assertEquals(32, decoded.height)
+                assertPixelClose(0xff336699.toInt(), decoded.bitmap.getPixel(24, 16), 8,
+                    "MPF JPEG with stale primary size after APP1 stripping must decode primary image")
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    private fun app1Segment(payload: String): ByteArray {
+        val body = payload.toByteArray(Charsets.ISO_8859_1)
+        val len = body.size + 2
+        return byteArrayOf(-1, 0xe1.toByte(), (len ushr 8).toByte(), len.toByte()) + body
+    }
+
     private fun jpeg(width: Int, height: Int, color: Int): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         return try {
