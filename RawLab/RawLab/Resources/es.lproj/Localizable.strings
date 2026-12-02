@@ -595,8 +595,10 @@
 "无效的曝光基准" = "Punto de referencia de exposición no válido";
 "无效的曲线参数" = "Valores de curva no válidos";
 "无效的清晰度或去朦胧参数" = "Valores de claridad o borrado de neblina no válidos";
+"无效的物理柔光镜参数" = "Parámetros de difusión óptica no válidos";
 "无效的白平衡参数" = "Parámetros de balance de blancos no válidos";
 "无效的相机校准参数" = "Valores de calibración de cámara no válidos";
+"无效的胶片显影参数" = "Parámetros de emulsión de película no válidos";
 "无效的色彩调整参数" = "Valores de ajuste de color no válidos";
 "无效的视口预览模式" = "Modo de vista previa del área visible no válido";
 "无效的锐化参数" = "Valores de enfoque no válidos";

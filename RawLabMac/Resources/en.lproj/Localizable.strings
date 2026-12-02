@@ -619,8 +619,10 @@
 "无效的曝光基准" = "Invalid exposure reference";
 "无效的曲线参数" = "Invalid curve values";
 "无效的清晰度或去朦胧参数" = "Invalid clarity or dehaze values";
+"无效的物理柔光镜参数" = "Invalid optical diffusion parameters";
 "无效的白平衡参数" = "Invalid white balance parameters";
 "无效的相机校准参数" = "Invalid camera calibration values";
+"无效的胶片显影参数" = "Invalid film emulsion parameters";
 "无效的色彩调整参数" = "Invalid color adjustment values";
 "无效的视口预览模式" = "Invalid Viewport Preview Mode";
 "无效的透视参数" = "Invalid perspective settings";
