@@ -105,6 +105,7 @@ struct IOSPhotoPreviewPlan {
     @Published var isEditorBusy = false
     let recentStore: RecentPhotoStore?
     private let worker: IOSPhotoPreviewWorker
+    private var memoryWarningObserver: NSObjectProtocol?
 
     init(recentStore: RecentPhotoStore? = nil,
          cacheDirectory: URL? = nil,
@@ -117,6 +118,20 @@ struct IOSPhotoPreviewPlan {
             cacheDirectory: cacheDirectory ??
                 FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RawLab/EditedPhotoPreviews"),
             digestCache: digestCache)
+        let workerRef = worker
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            Task { await workerRef.releaseProcessor() }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
     }
 
     func reload(editDirectory: URL?) async {
@@ -177,9 +192,14 @@ struct IOSPhotoPreviewPlan {
 private actor IOSPhotoPreviewWorker {
     private let cache: EditedPhotoPreviewCache
     private let digestCache: FileDigestCache
+    private var cachedProcessor: Sony2FujiProcessor?
     init(cacheDirectory: URL, digestCache: FileDigestCache = .shared) {
         cache = EditedPhotoPreviewCache(directory: cacheDirectory)
         self.digestCache = digestCache
+    }
+
+    func releaseProcessor() {
+        cachedProcessor = nil
     }
 
     func recentStates(store: RecentPhotoStore, editDirectory: URL?) throws -> ([RecentPhoto], [String: Bool], String?) {
@@ -249,27 +269,42 @@ private actor IOSPhotoPreviewWorker {
             isCurrent: { try $0.isCurrent(in: edits, digestCache: digestCache) },
             key: { $0.key },
             render: { plan in
-                let processor = Sony2FujiProcessor()
+                let processor: Sony2FujiProcessor
+                if let existing = self.cachedProcessor {
+                    processor = existing
+                } else {
+                    let created = Sony2FujiProcessor()
+                    self.cachedProcessor = created
+                    processor = created
+                }
                 let settings = plan.settings
-                let image: UIImage = try source.file.withReadAccess { url in
-                    if settings.isHDREditing {
-                        let frame = try processor.processHDR(url: url, settings: settings.hdr!.previewSettings(),
-                            previewLongEdge: IOSPhotoPreviewPlan.edge, processing: settings.processing,
-                            proRAWDecodeVersion: settings.proRAWDecodeVersion,
-                            cancelled: { Task.isCancelled })
-                        return try UIImage(cgImage: HDRPresentation.makeSDRImage(frame))
-                    }
-                    if source.isRaw {
-                        let frame = try processor.processRaw(url: url, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
+                let image: UIImage
+                do {
+                    image = try source.file.withReadAccess { url in
+                        if settings.isHDREditing {
+                            let frame = try processor.processHDR(url: url, settings: settings.hdr!.previewSettings(),
+                                previewLongEdge: IOSPhotoPreviewPlan.edge, processing: settings.processing,
+                                proRAWDecodeVersion: settings.proRAWDecodeVersion,
+                                cancelled: { Task.isCancelled })
+                            return try UIImage(cgImage: HDRPresentation.makeSDRImage(frame))
+                        }
+                        if source.isRaw {
+                            let frame = try processor.processRaw(url: url, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
+                                lutURL: look, viewportPreview: true)
+                            guard let image = processor.makeUIImage(from: frame.buffer, orientation: frame.orientation) else { throw CocoaError(.fileReadCorruptFile) }
+                            return image
+                        }
+                        let input = try processor.loadRasterBuffer(url: url, previewLongEdge: IOSPhotoPreviewPlan.edge)
+                        let output = try processor.processBuffer(buffer: input.buffer, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
                             lutURL: look, viewportPreview: true)
-                        guard let image = processor.makeUIImage(from: frame.buffer, orientation: frame.orientation) else { throw CocoaError(.fileReadCorruptFile) }
+                        guard let image = processor.makeUIImage(from: output, orientation: .up) else { throw CocoaError(.fileReadCorruptFile) }
                         return image
                     }
-                    let input = try processor.loadRasterBuffer(url: url, previewLongEdge: IOSPhotoPreviewPlan.edge)
-                    let output = try processor.processBuffer(buffer: input.buffer, settings: settings, previewLongEdge: CGFloat(IOSPhotoPreviewPlan.edge),
-                        lutURL: look, viewportPreview: true)
-                    guard let image = processor.makeUIImage(from: output, orientation: .up) else { throw CocoaError(.fileReadCorruptFile) }
-                    return image
+                } catch {
+                    if !(error is CancellationError) {
+                        self.cachedProcessor = nil
+                    }
+                    throw error
                 }
                 renderedData = try IOSPhotoPreviewPlan.thumbnailData(image)
                 guard let cg = image.cgImage else { throw CocoaError(.fileReadCorruptFile) }

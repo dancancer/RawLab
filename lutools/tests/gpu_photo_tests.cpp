@@ -3,6 +3,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lut_parser.h"
 #include "gpu/photo_gpu.h"
+#include "core/pipeline.h"
 #include "core/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
@@ -872,6 +873,75 @@ int main() {
     }
     std::filesystem::remove(hslLutPath);
     sony2fuji_session_destroy(forced);
+
+    {
+        // GPU Dehaze 必须复用 Pipeline::dehazeAnalysis_ 缓存：仅改 dehaze 强度或后段对比度不重算暗通道分析，
+        // 改变前段曝光时才失效重建，且与 CPU 输出误差在 2/255 内。
+        constexpr uint32_t kW = 64, kH = 48;
+        std::vector<unsigned char> hazePixels(size_t(kW) * kH * 3);
+        for (uint32_t y = 0; y < kH; ++y) {
+            for (uint32_t x = 0; x < kW; ++x) {
+                const size_t idx = (size_t(y) * kW + x) * 3;
+                hazePixels[idx + 0] = static_cast<unsigned char>(40 + (x * 160) / kW);
+                hazePixels[idx + 1] = static_cast<unsigned char>(50 + (y * 140) / kH);
+                hazePixels[idx + 2] = static_cast<unsigned char>(70 + ((x + y) * 110) / (kW + kH));
+            }
+        }
+        sony2fuji::Pipeline gpuPipe;
+        gpuPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        gpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+        sony2fuji::Pipeline cpuPipe;
+        cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        cpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+
+        sony2fuji::RenderParams rp;
+        rp.inputType = sony2fuji::RenderInputType::Buffer;
+        rp.inputPixels = hazePixels.data();
+        rp.inputWidth = kW;
+        rp.inputHeight = kH;
+        rp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+        rp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        rp.inputIsLinear = false;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+        rp.sizeMode = sony2fuji::RenderSizeMode::Native;
+        rp.intent = sony2fuji::RenderIntent::Final;
+
+        sony2fuji::OwnedPixelBuffer gpuOut1, gpuOut2, gpuOut3, cpuOut2;
+        gpuPipe.setAtmosphere(sony2fuji::AtmosphereOptions{0.0f, 0.45f, 0.0f});
+        checkPass(gpuPipe.process(rp, &gpuOut1) == sony2fuji::RenderStatus::Ok &&
+                  gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu,
+                  "GPU Force dehaze first render succeeds on hardware backend");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 1,
+                  "GPU dehaze first render records 1 DehazeAnalysis build");
+
+        gpuPipe.setAtmosphere(sony2fuji::AtmosphereOptions{0.0f, 0.85f, 0.0f});
+        rp.contrast = 1.25f;
+        checkPass(gpuPipe.process(rp, &gpuOut2) == sony2fuji::RenderStatus::Ok &&
+                  gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu,
+                  "GPU Force dehaze second render with changed dehaze/contrast succeeds");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 1,
+                  "GPU dehaze reuses Pipeline::dehazeAnalysis_ cache across dehaze/post-stage edits");
+
+        cpuPipe.setAtmosphere(sony2fuji::AtmosphereOptions{0.0f, 0.85f, 0.0f});
+        checkPass(cpuPipe.process(rp, &cpuOut2) == sony2fuji::RenderStatus::Ok,
+                  "CPU dehaze reference render succeeds");
+        int maxDiff = 0;
+        const auto* gBytes = static_cast<const unsigned char*>(gpuOut2.data);
+        const auto* cBytes = static_cast<const unsigned char*>(cpuOut2.data);
+        for (size_t i = 0; i < gpuOut2.sizeBytes; ++i) {
+            maxDiff = std::max(maxDiff, std::abs(int(gBytes[i]) - int(cBytes[i])));
+        }
+        checkPass(maxDiff <= 2,
+                  "Cached GPU dehaze output matches CPU reference within 2 RGB8 codes (maxDiff=" + std::to_string(maxDiff) + ")");
+
+        rp.exposureEV = 0.8f;
+        checkPass(gpuPipe.process(rp, &gpuOut3) == sony2fuji::RenderStatus::Ok &&
+                  gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu,
+                  "GPU Force dehaze third render with changed pre-dehaze exposure succeeds");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 2,
+                  "GPU dehaze invalidates and rebuilds cache when pre-dehaze exposure changes");
+    }
 
     sony2fuji_session_destroy(session);
     std::error_code error;

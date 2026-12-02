@@ -180,6 +180,7 @@ private struct MacAcceptedPhotoPreview {
     private var activeAIProgressToken: UUID?
     private var activeAIProgressSequence: UInt64 = 0
     private var closedAIProgressTokens: Set<UUID> = []
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     private let worker: MacPhotoPreviewWorker
     private let editDirectory: URL
     private let canonicalEditDirectoryPath: String
@@ -259,6 +260,12 @@ private struct MacAcceptedPhotoPreview {
                                        aiProgressSink: progressSink)
         weakSelf.value = self
         observePersistenceNotifications()
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self] in
+            self?.reclaimEngine()
+        }
+        pressure.resume()
+        memoryPressureSource = pressure
     }
 
     func refresh() { revision &+= 1 }
@@ -593,6 +600,18 @@ private struct MacAcceptedPhotoPreview {
         return (stats.renders, stats.diskReads, imageDecodeCount)
     }
 
+    func reclaimEngine() {
+        Task { await worker.releaseEngine() }
+    }
+
+    func reclaimEngineNow() async {
+        await worker.releaseEngine()
+    }
+
+    func engineBuildCount() async -> Int {
+        await worker.engineBuildCount()
+    }
+
     private func invalidateWatchedPhoto(_ photoURL: URL) {
         let path = PhotoThumbnailCacheKey.canonicalPath(for: photoURL)
         activeKeys.removeValue(forKey: path)
@@ -754,7 +773,10 @@ private struct MacAcceptedPhotoPreview {
         guard existing.source == nil || existing.fingerprint != current else { return }
         rebindWatch(url)
     }
-    deinit { for watch in watches.values { watch.source?.cancel() } }
+    deinit {
+        memoryPressureSource?.cancel()
+        for watch in watches.values { watch.source?.cancel() }
+    }
     func record(for url: URL) async throws -> MacPhotoEditRecord {
         let canonicalPath = PhotoThumbnailCacheKey.canonicalPath(for: url)
         let editGenBeforeRead = thumbnails.editGeneration(forPath: canonicalPath)
@@ -984,6 +1006,8 @@ private actor MacPhotoPreviewWorker {
     private let prepareAI: (@Sendable (URL, Adjustments, AIPreparation) throws -> Void)?
     private let renderThumbnail: (@Sendable (URL, Adjustments, URL?) throws -> CGImage?)?
     private let aiProgressSink: (@Sendable (AIProgressRelay.Event) -> Void)?
+    private var cachedEngine: RenderEngine?
+    private var engineBuilds = 0
     private var renderCount = 0
     private var diskReadCount = 0
     init(editDirectory: URL, cache: EditedPhotoPreviewCache,
@@ -1001,6 +1025,18 @@ private actor MacPhotoPreviewWorker {
         self.aiProgressSink = aiProgressSink
     }
     func stats() -> (renders: Int, diskReads: Int) { (renderCount, diskReadCount) }
+    func engineBuildCount() -> Int { engineBuilds }
+    func releaseEngine() { cachedEngine = nil }
+    private func reusableEngine() throws -> RenderEngine {
+        let desiredModelDirectory = aiModelDirectory ?? RenderEngine.resolvedAIModelDirectory
+        if let existing = cachedEngine, existing.currentAIModelDirectory == desiredModelDirectory {
+            return existing
+        }
+        let created = try RenderEngine()
+        engineBuilds += 1
+        cachedEngine = created
+        return created
+    }
     nonisolated func record(for url: URL) async throws -> MacPhotoEditRecord {
         try Task.checkCancellation()
         return try MacEditPersistence(directory: editDirectory).readState(for: url)
@@ -1037,27 +1073,34 @@ private actor MacPhotoPreviewWorker {
                 guard let settings = plan.record.state?.settings else { throw AdjustmentCommitError.expired }
                 let workerLease = settings.activeAIDenoise ? aiModelAccessTracker.beginReader() : nil
                 defer { workerLease?.end() }
-                let engine = (prepareAI == nil || renderThumbnail == nil) ? try RenderEngine() : nil
-                if settings.activeAIDenoise {
-                    defer { relay.finish() }
-                    relay.emit(phase: 0, done: 0, total: 0)
-                    if let prepareAI {
-                        try prepareAI(plan.url, settings, progress)
-                    } else if let engine {
-                        try RenderEngine.validateAIInput(plan.url, settings: settings)
-                        try engine.prepareAI(plan.url, settings: settings, progress: progress)
+                let engine = (prepareAI == nil || renderThumbnail == nil) ? try reusableEngine() : nil
+                do {
+                    if settings.activeAIDenoise {
+                        defer { relay.finish() }
+                        relay.emit(phase: 0, done: 0, total: 0)
+                        if let prepareAI {
+                            try prepareAI(plan.url, settings, progress)
+                        } else if let engine {
+                            try RenderEngine.validateAIInput(plan.url, settings: settings)
+                            try engine.prepareAI(plan.url, settings: settings, progress: progress)
+                        }
                     }
-                }
-                try Task.checkCancellation()
-                if let renderThumbnail {
-                    guard let custom = try renderThumbnail(plan.url, settings, plan.look) else {
-                        throw CocoaError(.fileReadCorruptFile)
+                    try Task.checkCancellation()
+                    if let renderThumbnail {
+                        guard let custom = try renderThumbnail(plan.url, settings, plan.look) else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        return custom
+                    } else {
+                        guard let frame = try engine!.render(plan.url, settings: settings, lut: plan.look,
+                            edge: MacPhotoPreviewPlan.edge, viewportPreview: true, includeStatistics: false) else { throw CocoaError(.fileReadCorruptFile) }
+                        return frame.image
                     }
-                    return custom
-                } else {
-                    guard let frame = try engine!.render(plan.url, settings: settings, lut: plan.look,
-                        edge: MacPhotoPreviewPlan.edge, viewportPreview: true) else { throw CocoaError(.fileReadCorruptFile) }
-                    return frame.image
+                } catch {
+                    if !(error is CancellationError) {
+                        cachedEngine = nil
+                    }
+                    throw error
                 }
             },
             encode: { cgImage in

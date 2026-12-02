@@ -29,12 +29,21 @@ import ImageIO
             job.outputDirectory = root; job.png = png; job.longEdge = longEdge; job.outputSharpening = sharpening == .off ? nil : sharpening
             var item = try MacBatchExportItem(url: input); item.selected = true
             job.items = [item]
-            let model = BatchExportModel(job: job, journal: journal)
+            var batchPreviewStatsCalls = 0
+            let model = BatchExportModel(job: job, journal: journal, makeEngine: {
+                try RenderEngine(statisticsProvider: { buffer in
+                    batchPreviewStatsCalls += 1
+                    return PreviewStatistics.analyze(&buffer)
+                })
+            })
             model.start()
             let deadline = Date().addingTimeInterval(120)
             while model.running && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
             guard !model.running, model.job.succeededCount == 1, let output = model.job.items[0].output else {
                 throw RenderError.failed(model.error ?? model.job.items[0].error ?? "Batch render timed out")
+            }
+            guard batchPreviewStatsCalls == 0 else {
+                throw RenderError.failed("Batch export triggered redundant preview render (\(batchPreviewStatsCalls) statistics calls)")
             }
             let a = CGImageSourceCreateWithURL(single as CFURL, nil)!
             let b = CGImageSourceCreateWithURL(output as CFURL, nil)!

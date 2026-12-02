@@ -17,6 +17,8 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
     private AIDenoiseJob? preparing;
     private bool activeAIWork;
     private PhotoPreviewResourceWatch? resourceWatch;
+    private RenderEngine? cachedEngine;
+    private (int aiBackend, string aiDevice, string? aiModelDirectory)? cachedEngineKey;
     internal event Action<string>? Ready;
     internal event Action<bool>? AIPreparationChanged;
     internal Action<string,string,X3fMode,AppPaths> ValidateAIInputHook { get; set; } = (path,device,x3fMode,paths) =>
@@ -77,8 +79,13 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
                 if(record.Edit is not {} edit)throw new AdjustmentOperationExpiredException();
                 if(edit.Look!=null && look==null || edit.Settings.MasterRecipeID!=null && look==null)
                     throw new FileNotFoundException(Loc.Text("外观不可用。"));
-                using var engine=new RenderEngine(gpuMode:1,aiBackend:aiBackend,aiDeviceID:aiDevice,appPaths:resolvedPaths);
-                engine.SetCancellation(token);
+                var engineKey=(aiBackend,aiDevice,aiModelDirectory);
+                if(cachedEngine==null || cachedEngineKey!=engineKey) {
+                    cachedEngine?.Dispose();
+                    cachedEngine=new RenderEngine(gpuMode:1,aiBackend:aiBackend,aiDeviceID:aiDevice,appPaths:resolvedPaths);
+                    cachedEngineKey=engineKey;
+                }
+                var engine=cachedEngine;
                 var settings=edit.Settings.Restore();
                 settings.RepairLegacyNormalX3f(record.Identity.Path);
                 var usesAI=settings.ActiveAIDenoise;
@@ -88,6 +95,7 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
                 }
                 BitmapSource frame;
                 try {
+                    engine.SetCancellation(token);
                     if(usesAI) {
                         ValidateAIInputHook(record.Identity.Path,aiDevice,settings.X3fMode,resolvedPaths);
                         var identity=AIDenoiseIdentity.Read(record.Identity.Path,settings,aiBackend,aiDevice);
@@ -117,7 +125,13 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
                         frame=engine.RenderPreview(record.Identity.Path,settings,look,EditedPhotoPreviewKey.Edge,
                             interactive:false,compare:false,clipping:false).Result.Image;
                     } finally {thread.Priority=priority;}
+                } catch(Exception error) when(error is not OperationCanceledException) {
+                    cachedEngine?.Dispose();
+                    cachedEngine=null;
+                    cachedEngineKey=null;
+                    throw;
                 } finally {
+                    cachedEngine?.SetCancellation(CancellationToken.None);
                     if(usesAI) {
                         var stillActive=false;
                         lock(gate) { activeAIWork=false; stillActive=preparing!=null; }
@@ -185,6 +199,9 @@ internal sealed class EditedPhotoPreviews(EditStore store, string? cacheDirector
         resourceWatch?.Dispose();
         lifetime.Cancel();Task[] pending;lock(gate)pending=tasks.ToArray();
         try {await Task.WhenAll(pending).ConfigureAwait(false);}catch { }
+        cachedEngine?.Dispose();
+        cachedEngine=null;
+        cachedEngineKey=null;
         queue.Dispose();lifetime.Dispose();
     }
 }

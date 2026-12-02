@@ -197,6 +197,53 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
     """
 
+    private struct CachedMetalPipelines {
+        let compute: MTLComputePipelineState
+        let render: MTLRenderPipelineState
+    }
+
+    private static let pipelineCacheLock = NSLock()
+    private static var pipelineCache: [UInt64: CachedMetalPipelines] = [:]
+    static var compiledPipelineBuildCount: Int {
+        pipelineCacheLock.lock()
+        defer { pipelineCacheLock.unlock() }
+        return _compiledPipelineBuildCount
+    }
+    private static var _compiledPipelineBuildCount = 0
+
+    private static func pipelines(for device: MTLDevice) throws -> CachedMetalPipelines {
+        let key = device.registryID
+        pipelineCacheLock.lock()
+        if let cached = pipelineCache[key] {
+            pipelineCacheLock.unlock()
+            return cached
+        }
+        pipelineCacheLock.unlock()
+
+        let library = try device.makeLibrary(source: Self.metalSource, options: nil)
+        guard let computeFunction = library.makeFunction(name: "hdr_tonemap"),
+              let vertexFunction = library.makeFunction(name: "hdr_vertex"),
+              let fragmentFunction = library.makeFunction(name: "hdr_fragment") else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        let compute = try device.makeComputePipelineState(function: computeFunction)
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = vertexFunction
+        descriptor.fragmentFunction = fragmentFunction
+        descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+        let render = try device.makeRenderPipelineState(descriptor: descriptor)
+        let built = CachedMetalPipelines(compute: compute, render: render)
+
+        pipelineCacheLock.lock()
+        defer { pipelineCacheLock.unlock() }
+        if let existing = pipelineCache[key] {
+            return existing
+        }
+        pipelineCache[key] = built
+        _compiledPipelineBuildCount += 1
+        return built
+    }
+
     init(presentation: HDRDisplayImage, state: HDRDisplayState, device: MTLDevice, view: HDRMTKView) throws {
         self.presentation = presentation
         self.state = state
@@ -204,18 +251,9 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         self.device = device
         guard let queue = device.makeCommandQueue() else { throw HDRDisplayFailure.invalidBuffer }
         self.queue = queue
-        let library = try device.makeLibrary(source: Self.metalSource, options: nil)
-        guard let computeFunction = library.makeFunction(name: "hdr_tonemap"),
-              let vertexFunction = library.makeFunction(name: "hdr_vertex"),
-              let fragmentFunction = library.makeFunction(name: "hdr_fragment") else {
-            throw HDRDisplayFailure.invalidBuffer
-        }
-        computePipeline = try device.makeComputePipelineState(function: computeFunction)
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertexFunction
-        descriptor.fragmentFunction = fragmentFunction
-        descriptor.colorAttachments[0].pixelFormat = .rgba16Float
-        renderPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        let cached = try Self.pipelines(for: device)
+        computePipeline = cached.compute
+        renderPipeline = cached.render
         super.init()
 
         state.$mode.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in

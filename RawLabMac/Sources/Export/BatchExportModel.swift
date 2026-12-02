@@ -110,6 +110,7 @@ final class BatchExportModel: ObservableObject {
     }
 
     private let prepareAIOperation: (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void
+    private let makeEngine: () throws -> RenderEngine
     private let aiModelAccessTracker: AIModelAccessTracker
     private let onUsage: (UsageEvent) -> Void
     private let hdrPreparation: MacHDRBatchPreparation?
@@ -128,6 +129,7 @@ final class BatchExportModel: ObservableObject {
          prepareAI: @escaping (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void = {
              try $0.prepareAI($1, settings: $2, progress: $3)
          },
+         makeEngine: @escaping () throws -> RenderEngine = { try RenderEngine() },
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         self.job = job
@@ -138,6 +140,7 @@ final class BatchExportModel: ObservableObject {
         self.probeHDRSource = probeHDRSource
         self.resolveX3fMode = resolveX3fMode
         self.prepareAIOperation = prepareAI
+        self.makeEngine = makeEngine
         error = job.failure
         probePendingX3fNotices()
     }
@@ -304,9 +307,9 @@ final class BatchExportModel: ObservableObject {
                         try RenderEngine.validateAIInput(item.input, settings: snapshot.settings)
                     } else {
                         if engine == nil || engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory {
-                            engine = try RenderEngine()
+                            engine = try makeEngine()
                         }
-                        _ = try engine!.render(item.input, settings: snapshot.settings, lut: snapshot.look, edge: 180, interactive: true)
+                        _ = try engine!.render(item.input, settings: snapshot.settings, lut: snapshot.look, edge: 180, interactive: true, includeStatistics: false)
                     }
                 } catch { failure = error.localizedDescription }
                 let message = failure
@@ -456,7 +459,7 @@ final class BatchExportModel: ObservableObject {
                     let settings = frozen.settings
                     let look = frozen.look
                     if self.engine == nil || self.engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory {
-                        self.engine = try RenderEngine()
+                        self.engine = try self.makeEngine()
                     }
                     if settings.activeAIDenoise {
                         let progress = AIPreparation { phase, done, total in
@@ -470,7 +473,6 @@ final class BatchExportModel: ObservableObject {
                         try self.prepareAIOperation(self.engine!, input, settings, progress)
                     }
                     if cancellation.cancelled { throw RenderError.aiCancelled }
-                    _ = try self.engine!.render(input, settings: settings, lut: look, edge: 32)
                     _ = try self.engine!.render(input, settings: settings, lut: look, edge: nil, output: output,
                         stageOutput: false,
                         exportLongEdge:frozen.longEdge,exportFormat:frozen.outputFormat,
