@@ -34,7 +34,7 @@ static_assert(sizeof(RGB) == GlesPhotoPixelContract::kSsboPixelBytes);
 
 struct alignas(16) CurveUbo {
     uint32_t curveCounts[4]{};     // master, R, G, B
-    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, 0, 0
+    uint32_t curveFlags[4]{};      // applyToLuminosity, parametricActive, displayInput, 0
     float parametricAmps[4]{};     // shadows, darks, lights, highlights
     float parametricSplits[4]{};   // splitShadow, splitMidtone, splitHighlight, 0
     float curveRanges[128][4]{};   // 0..31 master, 32..63 R, 64..95 G, 96..127 B
@@ -124,6 +124,8 @@ layout(std140, binding = 0) uniform Parameters {
     uint direction;
     uint sourceRow, outputRow, baseIndex, firmThreshold;
     vec4 vignette, grain;
+    vec4 roiRect;
+    uvec4 roiFullSize;
 };
 float readA(uint i) { return sourceA[i]; }
 float readB(uint i) { return sourceB[i]; }
@@ -541,7 +543,8 @@ struct GlesPhotoRenderer::Impl {
         fp.count = w * h;
         dispatchFilter(fp, buffers[srcIdx], 0u, buffers[dstIdx]);
     }
-    void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, const PhotoEffectsOptions& settings) {
+    void runPhotoEffectsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h,
+                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {}) {
         ensureFilterProgram();
         allocate(dstIdx, static_cast<size_t>(w) * h * sizeof(RGB));
         FilterParams fp{};
@@ -553,16 +556,28 @@ struct GlesPhotoRenderer::Impl {
         fp.vignette[2] = settings.vignetteRoundness; fp.vignette[3] = settings.vignetteFeather;
         fp.grain[0] = settings.vignetteHighlights; fp.grain[1] = settings.grainAmount;
         fp.grain[2] = settings.grainSize; fp.grain[3] = settings.grainRoughness;
+        fillRoiNormalizedRect(roiMap, fp.roiRect);
+        if (roiMap.active()) {
+            fp.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
+            fp.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
+        }
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
         dispatchFilter(fp, buffers[srcIdx], 0u, buffers[dstIdx]);
     }
-    void runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, const FilmOpticsOptions& options) {
+    bool runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w, uint32_t h, const FilmOpticsOptions& options,
+                               const FilmOpticsField* precomputedField = nullptr,
+                               const SubRectMap& roiMap = {}) {
         ensureFilterProgram();
-        const bool hasHal = options.halationAmount > 0.0f;
-        const bool hasBloom = options.bloomAmount > 0.0f;
+        const bool usePrecomputed = precomputedField && !precomputedField->empty();
+        const bool hasHal = options.halationAmount > 0.0f &&
+            (!usePrecomputed || (precomputedField->halWidth > 0 && precomputedField->halHeight > 0 &&
+                                 !precomputedField->halGlow.empty()));
+        const bool hasBloom = options.bloomAmount > 0.0f &&
+            (!usePrecomputed || (precomputedField->bloomWidth > 0 && precomputedField->bloomHeight > 0 &&
+                                 !precomputedField->bloomGlow.empty()));
         if (!hasHal && !hasBloom) {
-            return;
+            return false;
         }
         auto buildProxy = [&](bool isBloom, float thresh, float radiusParam,
                               uint32_t& outW, uint32_t& outH, size_t& outFloats) {
@@ -616,7 +631,31 @@ struct GlesPhotoRenderer::Impl {
         size_t halFloats = 0, bloomFloats = 0;
         GLuint glowBuf = filterBuffers[4];
         uint32_t bloomOffsetFloats = 0u;
-        if (hasHal && hasBloom) {
+        if (usePrecomputed) {
+            std::vector<float> packedGlow;
+            const size_t hCount = hasHal ? precomputedField->halGlow.size() : 0u;
+            const size_t bCount = hasBloom ? precomputedField->bloomGlow.size() : 0u;
+            packedGlow.reserve(hCount + bCount);
+            if (hasHal) {
+                halW = static_cast<uint32_t>(precomputedField->halWidth);
+                halH = static_cast<uint32_t>(precomputedField->halHeight);
+                packedGlow.insert(packedGlow.end(), precomputedField->halGlow.begin(), precomputedField->halGlow.end());
+            }
+            bloomOffsetFloats = static_cast<uint32_t>(packedGlow.size());
+            if (hasBloom) {
+                bloomW = static_cast<uint32_t>(precomputedField->bloomWidth);
+                bloomH = static_cast<uint32_t>(precomputedField->bloomHeight);
+                packedGlow.insert(packedGlow.end(), precomputedField->bloomGlow.begin(), precomputedField->bloomGlow.end());
+            }
+            if (packedGlow.empty()) {
+                return false;
+            }
+            const size_t glowBytes = packedGlow.size() * sizeof(float);
+            allocateFilter(5, glowBytes);
+            glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(glowBytes), packedGlow.data());
+            checkGL();
+            glowBuf = filterBuffers[5];
+        } else if (hasHal && hasBloom) {
             const auto bloomGeomPre = computeFilmOpticsProxyGeometry(
                 static_cast<int>(w), static_cast<int>(h), options.bloomRadius, true, 1024);
             const size_t expectedBloomFloats =
@@ -664,10 +703,12 @@ struct GlesPhotoRenderer::Impl {
         comp.vignette[0] = filmOpticsAmountNorm(options.bloomAmount);
         comp.vignette[1] = hasHal ? 1.0f : 0.0f;
         comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
+        fillRoiNormalizedRect(roiMap, comp.roiRect);
         comp.sourceRow = 0u; comp.outputRow = 0u;
         comp.count = w * h;
         comp.stage = static_cast<uint32_t>(FilterStage::FilmOpticsComposite);
         dispatchFilter(comp, buffers[srcIdx], glowBuf, buffers[dstIdx]);
+        return true;
     }
     void releaseSourceCache() {
         cachedMode = CacheMode::None;
@@ -1019,6 +1060,7 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
         ubo.curveFlags[0] = params.curveApplyToLuminosity ? 1u : 0u;
         const auto parametric = toneCurveParametricGpuParameters(params.parametricCurve);
         ubo.curveFlags[1] = parametric.active;
+        ubo.curveFlags[2] = params.displayInput ? 1u : 0u;
         std::memcpy(ubo.parametricAmps, parametric.amps, sizeof(parametric.amps));
         std::memcpy(ubo.parametricSplits, parametric.splits, sizeof(parametric.splits));
         glBindBuffer(GL_UNIFORM_BUFFER, context.curveUbo);
@@ -1032,6 +1074,8 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
         glUniform1i(context.uniform("hslActive"), params.hsl.active());
         glUniform3f(context.uniform("toneControls"),
             params.toneControls.blackPoint, params.toneControls.whitePoint, params.toneControls.vibrance);
+        float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+        fillRoiNormalizedRect(params.roiMap, roiRect);
         const auto grading = colorGradingParameters(params.colorGrading);
         const float coefficients[16] = {
             grading.coefficients[0].r, grading.coefficients[0].g, grading.coefficients[0].b, grading.luminance[0],
@@ -1040,7 +1084,7 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
             grading.coefficients[3].r, grading.coefficients[3].g, grading.coefficients[3].b, grading.luminance[3]
         };
         glUniform4fv(context.uniform("colorGrading[0]"), 4, coefficients);
-        glUniform4f(context.uniform("colorGradingMix"), grading.blending, grading.balance, 0.0f, 0.0f);
+        glUniform4f(context.uniform("colorGradingMix"), grading.blending, grading.balance, roiRect[2], roiRect[3]);
         glUniform4fv(context.uniform("hslHue[0]"), 2, params.hsl.hue.data());
         glUniform4fv(context.uniform("hslSaturation[0]"), 2, params.hsl.saturation.data());
         glUniform4fv(context.uniform("hslLightness[0]"), 2, params.hsl.lightness.data());
@@ -1053,7 +1097,8 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
             bt ? static_cast<GLuint>(params.basicToneField->height) : 1u);
         glUniform4f(context.uniform("basicTone"),
             bt ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f,
-            bt ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f, 0.0f, 0.0f);
+            bt ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f,
+            roiRect[0], roiRect[1]);
         context.setLut(useLut ? params.lut : nullptr);
         context.setAuxAndDcp(params, useDcp);
         const bool defringeActive = params.defringe.active();
@@ -1063,7 +1108,8 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
         const bool sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
         const bool nativeFilters = defringeActive || params.atmosphere.active() || sharpenV2Active ||
             params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
-            params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution;
+            params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
+            params.roiMap.active();
         context.lastResident = false;
         if (nativeFilters) {
             const int pw = input.width;
@@ -1118,7 +1164,9 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     SpatialGpuParams spDehaze{};
                     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                     spDehaze.strength = params.atmosphere.dehaze;
-                    {
+                    if (params.precomputedDehaze && !params.precomputedDehaze->slope.empty()) {
+                        packDehazeAnalysisBuffer(*params.precomputedDehaze, dehazeData, spDehaze);
+                    } else {
                         ScopedSsboReadMap map(context.buffers[cur], srcBytes);
                         const auto& dehazeState = resolveDehazeAnalysis(
                             static_cast<const RGB*>(map.ptr), pw, ph, params.dehazeCache,
@@ -1126,6 +1174,7 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                         packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
                         map.finish();
                     }
+                    fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                     const int dst = nextSlot();
                     context.runSpatialResident(cur, dst, upw, uph, spDehaze, &dehazeData);
                     cur = dst;
@@ -1203,28 +1252,34 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     SpatialGpuParams spClarity{};
                     spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
                     spClarity.strength = params.atmosphere.clarity;
-                    {
+                    if (params.precomputedClarity && !params.precomputedClarity->empty()) {
+                        packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
+                    } else {
                         ScopedSsboReadMap map(context.buffers[cur], srcBytes);
                         const auto clarityState = buildClarityField(
                             static_cast<const RGB*>(map.ptr), pw, ph, diagSrcW, diagSrcH, params.processingVersion);
                         packClarityFieldBuffer(clarityState, clarityData, spClarity);
                         map.finish();
                     }
+                    fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
                     const int dst = nextSlot();
                     context.runSpatialResident(cur, dst, upw, uph, spClarity, &clarityData);
                     cur = dst;
                 }
                 if (textureActive) {
-                    const float texSigma = textureBlurSigma(pw, ph);
+                    const auto [texDiagW, texDiagH] = resolveTextureSourceSize(pw, ph, params.roiMap);
+                    const float texSigma = textureBlurSigma(texDiagW, texDiagH);
                     const int dst = nextSlot();
                     context.runTextureResident(cur, dst, upw, uph, texSigma, params.atmosphere.texture);
                     cur = dst;
                 }
                 if (params.filmOptics.active()) {
                     const int dst = nextSlot();
-                    context.runFilmOpticsResident(cur, dst, upw, uph, params.filmOptics);
-                    cur = dst;
-                    usedFilterProgram = true;
+                    if (context.runFilmOpticsResident(cur, dst, upw, uph, params.filmOptics,
+                                                      params.precomputedFilmOptics.get(), params.roiMap)) {
+                        cur = dst;
+                        usedFilterProgram = true;
+                    }
                 }
                 if (sharpenV2Active) {
                     const int dst = nextSlot();
@@ -1238,7 +1293,7 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                 }
                 if (params.effects.active()) {
                     const int dst = nextSlot();
-                    context.runPhotoEffectsResident(cur, dst, upw, uph, params.effects);
+                    context.runPhotoEffectsResident(cur, dst, upw, uph, params.effects, params.roiMap);
                     cur = dst;
                     usedFilterProgram = true;
                 }
@@ -1282,14 +1337,17 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     return false;
                 }
                 if (dehazeActive) {
-                    DehazeAnalysis dehazeScratch;
-                    const auto& dehazeState = resolveDehazeAnalysis(
-                        native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
+                    const bool hasPre = params.precomputedDehaze && !params.precomputedDehaze->slope.empty();
+                    DehazeAnalysis localDehaze;
+                    const DehazeAnalysis& dehazeState = hasPre
+                        ? *params.precomputedDehaze
+                        : resolveDehazeAnalysis(native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                     std::vector<float> dehazeData;
                     SpatialGpuParams spDehaze{};
                     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                     spDehaze.strength = params.atmosphere.dehaze;
                     packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                    fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                     ImageData dehazed(pw, ph);
                     context.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
                     native = std::move(dehazed);
@@ -1304,14 +1362,17 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
                     return false;
                 }
-                DehazeAnalysis dehazeScratch;
-                const auto& dehazeState = resolveDehazeAnalysis(
-                    native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
+                const bool hasPre = params.precomputedDehaze && !params.precomputedDehaze->slope.empty();
+                DehazeAnalysis localDehaze;
+                const DehazeAnalysis& dehazeState = hasPre
+                    ? *params.precomputedDehaze
+                    : resolveDehazeAnalysis(native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                 std::vector<float> dehazeData;
                 SpatialGpuParams spDehaze{};
                 spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                 spDehaze.strength = params.atmosphere.dehaze;
                 packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                 ImageData dehazed(pw, ph);
                 context.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
                 context.setAuxAndDcp(params, false);
@@ -1337,25 +1398,30 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
                 }
             }
             if (clarityActive) {
-                const auto clarityState = buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion);
+                const bool hasPre = params.precomputedClarity && !params.precomputedClarity->empty();
+                const ClarityField localClarity = hasPre ? ClarityField{}
+                    : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion);
+                const ClarityField& clarityState = hasPre ? *params.precomputedClarity : localClarity;
                 std::vector<float> clarityData;
                 SpatialGpuParams spClarity{};
                 spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
                 spClarity.strength = params.atmosphere.clarity;
                 packClarityFieldBuffer(clarityState, clarityData, spClarity);
+                fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
                 ImageData clarified(pw, ph);
                 context.spatialBands(native, clarified, spClarity, 0u, &clarityData);
                 native = std::move(clarified);
             }
             if (textureActive) {
-                const float texSigma = textureBlurSigma(pw, ph);
+                const auto [texDiagW, texDiagH] = resolveTextureSourceSize(pw, ph, params.roiMap);
+                const float texSigma = textureBlurSigma(texDiagW, texDiagH);
                 ImageData textured(pw, ph);
                 context.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
                 native = std::move(textured);
             }
             if (params.filmOptics.active()) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuFilmOptics(native, params.filmOptics)) {
+                if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap)) {
                     return failFilter("GLES film optics filter failed");
                 }
             }
@@ -1371,7 +1437,7 @@ bool GlesPhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace
             }
             if (params.effects.active()) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuPhotoEffects(native, params.effects)) {
+                if (!gpuPhotoEffects(native, params.effects, params.roiMap)) {
                     return failFilter("GLES photo effects failed");
                 }
             }

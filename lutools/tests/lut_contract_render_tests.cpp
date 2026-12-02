@@ -96,14 +96,33 @@ int main() {
     r.input_type=SONY2FUJI_INPUT_DISPLAY_BUFFER;r.input_is_linear=0;
     check(render(session,r,SONY2FUJI_GPU_OFF)==std::vector<unsigned char>(pixels.begin(),pixels.end()),"Source-display identity preserves already rendered input");
     {
+        sony2fuji_status contractForceStatus = SONY2FUJI_STATUS_OK;
+        check(render(session, r, SONY2FUJI_GPU_FORCE, &contractForceStatus).empty() &&
+                  contractForceStatus == SONY2FUJI_STATUS_UNSUPPORTED &&
+                  sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU &&
+                  sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_LUT_CONTRACT,
+              "Display buffer with CPU-only source-display contract LUT under Force returns UNSUPPORTED (LutContract)");
+
         auto displayNoLut = r;
         displayNoLut.lut_path = nullptr;
         displayNoLut.lut_strength = 0;
         sony2fuji_status displayForceStatus = SONY2FUJI_STATUS_OK;
-        check(render(session, displayNoLut, SONY2FUJI_GPU_FORCE, &displayForceStatus).empty() &&
+        const auto displayForceOut = render(session, displayNoLut, SONY2FUJI_GPU_FORCE, &displayForceStatus);
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+        if (displayForceStatus == SONY2FUJI_STATUS_OK) {
+            check(displayForceOut == std::vector<unsigned char>(pixels.begin(), pixels.end()),
+                  "Display buffer without LUT under Force succeeds on GPU with exact identity");
+        } else {
+            check(displayForceStatus == SONY2FUJI_STATUS_UNSUPPORTED &&
+                      sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
+                  "Display buffer without LUT under Force fails cleanly when no hardware GPU is available");
+        }
+#else
+        check(displayForceOut.empty() &&
                   displayForceStatus == SONY2FUJI_STATUS_UNSUPPORTED &&
                   sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
-              "Display buffer without LUT under Force returns UNSUPPORTED with Force GPU reason");
+              "Display buffer without LUT under Force without GPU backend returns UNSUPPORTED with Force GPU reason");
+#endif
     }
     write(path,contract("vlog-vgamut"));render(session,r,SONY2FUJI_GPU_OFF,&status);
     check(status==SONY2FUJI_STATUS_UNSUPPORTED,"Scene Log contract cannot recover scene light from a display image");

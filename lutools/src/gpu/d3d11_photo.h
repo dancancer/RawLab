@@ -15,6 +15,8 @@ cbuffer Parameters : register(b0) {
     uint direction;
     uint sourceRow, outputRow, baseIndex, firmThreshold;
     float4 vignette, grain;
+    float4 roiRect;
+    uint4 roiFullSize;
 };
 StructuredBuffer<RgbPixel> sourceA : register(t0);
 StructuredBuffer<float> sourceB : register(t1);
@@ -48,6 +50,8 @@ cbuffer Parameters : register(b0) {
     uint direction;
     uint sourceRow, outputRow, baseIndex, firmThreshold;
     float4 vignette, grain;
+    float4 roiRect;
+    uint4 roiFullSize;
 };
 StructuredBuffer<RgbPixel> sourceRgb : register(t0);
 StructuredBuffer<float> sourceA : register(t1);

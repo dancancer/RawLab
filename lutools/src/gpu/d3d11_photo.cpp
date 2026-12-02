@@ -664,7 +664,7 @@ struct D3D11PhotoRenderer::Impl {
         dispatchFilterRgb(fp, srcBuf, nullptr, dstBuf);
     }
     void runPhotoEffectsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
-                                 const PhotoEffectsOptions& settings) {
+                                 const PhotoEffectsOptions& settings, const SubRectMap& roiMap = {}) {
         allocate(dstBuf, static_cast<size_t>(w) * h, true);
         FilterParams fp{};
         fp.width = w; fp.height = h;
@@ -675,15 +675,27 @@ struct D3D11PhotoRenderer::Impl {
         fp.vignette[2] = settings.vignetteRoundness; fp.vignette[3] = settings.vignetteFeather;
         fp.grain[0] = settings.vignetteHighlights; fp.grain[1] = settings.grainAmount;
         fp.grain[2] = settings.grainSize; fp.grain[3] = settings.grainRoughness;
+        fillRoiNormalizedRect(roiMap, fp.roiRect);
+        if (roiMap.active()) {
+            fp.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
+            fp.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
+        }
         fp.sourceRow = 0u; fp.outputRow = 0u;
         fp.count = w * h;
         dispatchFilterRgb(fp, srcBuf, nullptr, dstBuf);
     }
-    void runFilmOpticsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
-                               const FilmOpticsOptions& options) {
-        const bool hasHal = options.halationAmount > 0.0f;
-        const bool hasBloom = options.bloomAmount > 0.0f;
-        if (!hasHal && !hasBloom) return;
+    bool runFilmOpticsResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
+                               const FilmOpticsOptions& options,
+                               const FilmOpticsField* precomputedField = nullptr,
+                               const SubRectMap& roiMap = {}) {
+        const bool usePrecomputed = precomputedField && !precomputedField->empty();
+        const bool hasHal = options.halationAmount > 0.0f &&
+            (!usePrecomputed || (precomputedField->halWidth > 0 && precomputedField->halHeight > 0 &&
+                                 !precomputedField->halGlow.empty()));
+        const bool hasBloom = options.bloomAmount > 0.0f &&
+            (!usePrecomputed || (precomputedField->bloomWidth > 0 && precomputedField->bloomHeight > 0 &&
+                                 !precomputedField->bloomGlow.empty()));
+        if (!hasHal && !hasBloom) return false;
 
         auto buildProxy = [&](bool isBloom, float thresh, float radiusParam,
                               uint32_t& outW, uint32_t& outH, size_t& outFloats) {
@@ -736,7 +748,27 @@ struct D3D11PhotoRenderer::Impl {
         size_t halFloats = 0, bloomFloats = 0;
         Buffer* glowBuf = &filterProxyTail;
         uint32_t bloomOffsetFloats = 0u;
-        if (hasHal && hasBloom) {
+        if (usePrecomputed) {
+            std::vector<float> packedGlow;
+            const size_t hCount = hasHal ? precomputedField->halGlow.size() : 0u;
+            const size_t bCount = hasBloom ? precomputedField->bloomGlow.size() : 0u;
+            packedGlow.reserve(hCount + bCount);
+            if (hasHal) {
+                halW = static_cast<uint32_t>(precomputedField->halWidth);
+                halH = static_cast<uint32_t>(precomputedField->halHeight);
+                packedGlow.insert(packedGlow.end(), precomputedField->halGlow.begin(), precomputedField->halGlow.end());
+            }
+            bloomOffsetFloats = static_cast<uint32_t>(packedGlow.size());
+            if (hasBloom) {
+                bloomW = static_cast<uint32_t>(precomputedField->bloomWidth);
+                bloomH = static_cast<uint32_t>(precomputedField->bloomHeight);
+                packedGlow.insert(packedGlow.end(), precomputedField->bloomGlow.begin(), precomputedField->bloomGlow.end());
+            }
+            if (packedGlow.empty()) return false;
+            allocateTyped(filterGlowCombined, packedGlow.size(), sizeof(float), false);
+            writeBytes(filterGlowCombined, packedGlow.data(), packedGlow.size() * sizeof(float));
+            glowBuf = &filterGlowCombined;
+        } else if (hasHal && hasBloom) {
             const auto bloomGeomPre = computeFilmOpticsProxyGeometry(
                 static_cast<int>(w), static_cast<int>(h), options.bloomRadius, true, 1024);
             const size_t expectedBloomFloats =
@@ -779,10 +811,12 @@ struct D3D11PhotoRenderer::Impl {
         comp.vignette[0] = filmOpticsAmountNorm(options.bloomAmount);
         comp.vignette[1] = hasHal ? 1.0f : 0.0f;
         comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
+        fillRoiNormalizedRect(roiMap, comp.roiRect);
         comp.sourceRow = 0u; comp.outputRow = 0u;
         comp.count = w * h;
         comp.stage = static_cast<uint32_t>(FilterStage::FilmOpticsComposite);
         dispatchFilterRgb(comp, srcBuf, glowBuf, dstBuf);
+        return true;
     }
     void releaseSourceCache() noexcept {
         revision = 0;
@@ -888,7 +922,8 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
     const bool sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
     const bool nativeFilters = defringeActive || params.atmosphere.active() || sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
-        params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution;
+        params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
+        params.roiMap.active();
     if (input.width <= 0 || input.height <= 0 || width == 0 || height == 0 || width > 65535 || height > 65535 ||
         (nativeFilters && (input.width > 65535 || input.height > 65535)) ||
         input.pixels.size() != static_cast<size_t>(input.width) * input.height || !params.validForGpu()) {
@@ -954,11 +989,14 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         p.curveFlags[0] = params.curveApplyToLuminosity ? 1u : 0u;
         const auto parametric = toneCurveParametricGpuParameters(params.parametricCurve);
         p.curveFlags[1] = parametric.active;
+        p.curveFlags[2] = params.displayInput ? 1u : 0u;
         std::memcpy(p.parametricAmps, parametric.amps, sizeof(parametric.amps));
         std::memcpy(p.parametricSplits, parametric.splits, sizeof(parametric.splits));
         p.control[1]=params.hsl.active();
         p.toneControls[0]=params.toneControls.blackPoint; p.toneControls[1]=params.toneControls.whitePoint;
         p.toneControls[2]=params.toneControls.vibrance;
+        float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+        fillRoiNormalizedRect(params.roiMap, roiRect);
         const bool bt = params.basicV3 && params.basicTone.active() &&
             params.basicToneField && !params.basicToneField->empty();
         p.basicV3[0] = params.basicV3 ? 1u : 0u;
@@ -967,6 +1005,8 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         p.basicV3[3] = bt ? static_cast<uint32_t>(params.basicToneField->height) : 1u;
         p.basicTone[0] = bt ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
         p.basicTone[1] = bt ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
+        p.basicTone[2] = roiRect[0];
+        p.basicTone[3] = roiRect[1];
         c.setBasicToneField(params);
         const ColorScienceGpuParams csParams = colorScienceGpuParameters(params);
         c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
@@ -983,6 +1023,8 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         p.colorGradingGlobal[3]=grading.luminance[3];
         p.colorGradingMix[0]=grading.blending;
         p.colorGradingMix[1]=grading.balance;
+        p.colorGradingMix[2]=roiRect[2];
+        p.colorGradingMix[3]=roiRect[3];
         for (size_t index=0;index<8;++index) {
             p.hslHue[index/4][index%4]=params.hsl.hue[index];
             p.hslSaturation[index/4][index%4]=params.hsl.saturation[index];
@@ -1043,13 +1085,18 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 SpatialGpuParams spDehaze{};
                 spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                 spDehaze.strength = params.atmosphere.dehaze;
-                c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
-                    const auto& dehazeState = resolveDehazeAnalysis(
-                        static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
-                        params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
-                    packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
-                });
-                checked(d3d11DeviceStatus(*c.device.Get()));
+                if (params.precomputedDehaze && !params.precomputedDehaze->slope.empty()) {
+                    packDehazeAnalysisBuffer(*params.precomputedDehaze, dehazeData, spDehaze);
+                } else {
+                    c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
+                        const auto& dehazeState = resolveDehazeAnalysis(
+                            static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
+                            params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
+                        packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                    });
+                    checked(d3d11DeviceStatus(*c.device.Get()));
+                }
+                fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                 Buffer& dst = nextSlot();
                 c.runSpatialResident(*cur, dst, pw, ph, spDehaze, &dehazeData);
                 cur = &dst;
@@ -1142,28 +1189,37 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 SpatialGpuParams spClarity{};
                 spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
                 spClarity.strength = params.atmosphere.clarity;
-                c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
-                    const auto clarityState = buildClarityField(
-                        static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
-                        diagSrcW, diagSrcH, params.processingVersion);
-                    packClarityFieldBuffer(clarityState, clarityData, spClarity);
-                });
-                checked(d3d11DeviceStatus(*c.device.Get()));
+                if (params.precomputedClarity && !params.precomputedClarity->empty()) {
+                    packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
+                } else {
+                    c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
+                        const auto clarityState = buildClarityField(
+                            static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
+                            diagSrcW, diagSrcH, params.processingVersion);
+                        packClarityFieldBuffer(clarityState, clarityData, spClarity);
+                    });
+                    checked(d3d11DeviceStatus(*c.device.Get()));
+                }
+                fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
                 Buffer& dst = nextSlot();
                 c.runSpatialResident(*cur, dst, pw, ph, spClarity, &clarityData);
                 cur = &dst;
             }
             if (textureActive) {
-                const float texSigma = textureBlurSigma(static_cast<int>(pw), static_cast<int>(ph));
+                const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+                    static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
+                const float texSigma = textureBlurSigma(texDiagW, texDiagH);
                 Buffer& dst = nextSlot();
                 c.runTextureResident(*cur, dst, pw, ph, texSigma, params.atmosphere.texture);
                 cur = &dst;
             }
             if (params.filmOptics.active()) {
                 Buffer& dst = nextSlot();
-                c.runFilmOpticsResident(*cur, dst, pw, ph, params.filmOptics);
-                cur = &dst;
-                usedFilterShader = true;
+                if (c.runFilmOpticsResident(*cur, dst, pw, ph, params.filmOptics,
+                                            params.precomputedFilmOptics.get(), params.roiMap)) {
+                    cur = &dst;
+                    usedFilterShader = true;
+                }
             }
             if (sharpenV2Active) {
                 Buffer& dst = nextSlot();
@@ -1177,7 +1233,7 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
             }
             if (params.effects.active()) {
                 Buffer& dst = nextSlot();
-                c.runPhotoEffectsResident(*cur, dst, pw, ph, params.effects);
+                c.runPhotoEffectsResident(*cur, dst, pw, ph, params.effects, params.roiMap);
                 cur = &dst;
                 usedFilterShader = true;
             }
@@ -1230,14 +1286,17 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                     return false;
                 }
                 if (dehazeActive) {
-                    DehazeAnalysis dehazeScratch;
-                    const auto& dehazeState = resolveDehazeAnalysis(
-                        native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
+                    const bool hasPre = params.precomputedDehaze && !params.precomputedDehaze->slope.empty();
+                    DehazeAnalysis localDehaze;
+                    const DehazeAnalysis& dehazeState = hasPre
+                        ? *params.precomputedDehaze
+                        : resolveDehazeAnalysis(native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                     std::vector<float> dehazeData;
                     SpatialGpuParams spDehaze{};
                     spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                     spDehaze.strength = params.atmosphere.dehaze;
                     packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                    fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                     ImageData dehazed(static_cast<int>(pw), static_cast<int>(ph));
                     c.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
                     native = std::move(dehazed);
@@ -1252,14 +1311,17 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                     OutputDebugStringA(outcome.message.c_str());
                     return false;
                 }
-                DehazeAnalysis dehazeScratch;
-                const auto& dehazeState = resolveDehazeAnalysis(
-                    native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
+                const bool hasPre = params.precomputedDehaze && !params.precomputedDehaze->slope.empty();
+                DehazeAnalysis localDehaze;
+                const DehazeAnalysis& dehazeState = hasPre
+                    ? *params.precomputedDehaze
+                    : resolveDehazeAnalysis(native, params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, localDehaze);
                 std::vector<float> dehazeData;
                 SpatialGpuParams spDehaze{};
                 spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                 spDehaze.strength = params.atmosphere.dehaze;
                 packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
+                fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                 ImageData dehazed(static_cast<int>(pw), static_cast<int>(ph));
                 c.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
                 c.bands(dehazed, pw, ph, p, stageMode, native, 3u);
@@ -1301,25 +1363,31 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 }
             }
             if (clarityActive) {
-                const auto clarityState = buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion);
+                const bool hasPre = params.precomputedClarity && !params.precomputedClarity->empty();
+                const ClarityField localClarity = hasPre ? ClarityField{}
+                    : buildClarityField(native, diagSrcW, diagSrcH, params.processingVersion);
+                const ClarityField& clarityState = hasPre ? *params.precomputedClarity : localClarity;
                 std::vector<float> clarityData;
                 SpatialGpuParams spClarity{};
                 spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
                 spClarity.strength = params.atmosphere.clarity;
                 packClarityFieldBuffer(clarityState, clarityData, spClarity);
+                fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
                 ImageData clarified(static_cast<int>(pw), static_cast<int>(ph));
                 c.spatialBands(native, clarified, spClarity, 0u, &clarityData);
                 native = std::move(clarified);
             }
             if (textureActive) {
-                const float texSigma = textureBlurSigma(static_cast<int>(pw), static_cast<int>(ph));
+                const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+                    static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
+                const float texSigma = textureBlurSigma(texDiagW, texDiagH);
                 ImageData textured(static_cast<int>(pw), static_cast<int>(ph));
                 c.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
                 native = std::move(textured);
             }
             if (params.filmOptics.active()) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuFilmOptics(native, params.filmOptics)) {
+                if (!gpuFilmOptics(native, params.filmOptics, params.precomputedFilmOptics.get(), params.roiMap)) {
                     return failFilter("D3D11 film optics filter failed");
                 }
             }
@@ -1335,7 +1403,7 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
             }
             if (params.effects.active()) {
                 lastGpuFilterOutcome() = {};
-                if (!gpuPhotoEffects(native, params.effects)) {
+                if (!gpuPhotoEffects(native, params.effects, params.roiMap)) {
                     return failFilter("D3D11 photo effects failed");
                 }
             }

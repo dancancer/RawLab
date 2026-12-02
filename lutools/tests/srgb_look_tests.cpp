@@ -180,16 +180,20 @@ int main() {
     r = request(pixels); r.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER; r.input_is_linear = 0;
     r.lut_path = swapPath.c_str(); r.lut_strength = 1;
     const auto rasterCPU = render(session, r, SONY2FUJI_GPU_OFF, "CPU raster with sRGB look");
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+    checkGPU(gpu, r, rasterCPU, "Raster with sRGB look");
+#else
     const auto rasterAuto = render(gpu, r, SONY2FUJI_GPU_AUTO, "Auto raster with sRGB look");
     checkPass(!rasterAuto.empty() && rasterAuto == rasterCPU &&
           sony2fuji_session_get_last_backend(gpu) == SONY2FUJI_BACKEND_CPU,
-          "sRGB look support preserves raster Auto CPU policy");
+          "sRGB look raster Auto falls back cleanly on CPU-only build");
     sony2fuji_gpu_config forced{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(forced), SONY2FUJI_GPU_FORCE};
     checkPass(sony2fuji_session_set_gpu_config(gpu, &forced) == SONY2FUJI_STATUS_OK, "Force raster config");
     sony2fuji_buffer rejected{};
     checkPass(sony2fuji_process(gpu, &r, &rejected) == SONY2FUJI_STATUS_UNSUPPORTED && !rejected.data,
-          "sRGB look support preserves raster Force rejection");
+          "sRGB look raster Force rejects on CPU-only build");
     sony2fuji_release_buffer(&rejected);
+#endif
     sony2fuji_session_destroy(gpu);
     sony2fuji_session_destroy(session);
     std::filesystem::remove_all(dir);

@@ -160,9 +160,11 @@ adaptation clears lens settings. Desktop raster controls and the JSON agent
 interface retain their existing capability restrictions until they provide this
 metadata contract.
 
-This display-referred path reuses the reference CPU stages. GPU Auto explicitly
-falls back to CPU and Force returns unsupported until the scene-view GPU
-shaders have a matching display-input mode. Rendered DNG output preserves the
+This display-referred path (`SONY2FUJI_INPUT_DISPLAY_BUFFER`) runs on CPU as
+well as the Metal, GLES, and D3D11 photo GPU pipelines, switching from the RAW
+neutral sigmoid to sRGB display transfer; Auto falls back to CPU on unsupported
+stages or backend failure, and Force requires real platform GPU success. Normal
+X3F remains CPU-only (returning UNSUPPORTED in Force). Rendered DNG output preserves the
 result as output-referred 16-bit integer linear sRGB; it does not turn an 8-bit
 source into RAW/HDR.
 The Apple adapter uses ImageIO. Windows uses WIC for 8-bit JPEG and 8/16-bit
@@ -250,7 +252,7 @@ identity rules are in [the DualDn contract](../../docs/architecture/dualdn-inlin
 1. Decode RAW to linear RGB with the selected exposure baseline, or inverse-sRGB-decode an explicitly tagged raster buffer. Buffer inputs receive neither RAW metadata nor the +0.7 baseline.
 2. Run optional linear-sRGB wavelet denoising, then apply relative white balance and `2^exposure_ev * brightness` in linear sRGB. Custom RAW WB multipliers are applied once, during decode.
    Processing v3 then applies its local highlight/shadow gain in scene-linear RGB, before the neutral or film look. It preserves channel ratios and super-white headroom; v1/v2 keep their display-domain tone stage. This versioned SDR path does not replace the separate HDR renderer.
-   Camera calibration runs between exposure/WB and this gain. For RAW and linear buffer inputs the gain's smoothed analysis field is measured from the pixels after the matrix and exposure/WB but before camera calibration, on every path: export with or without geometry or wavelet, previews, the 1:1 viewport ROI, CPU and Metal/GLES/D3D11. Calibration changes the pixels the gain multiplies, not where it falls. Display-referred buffers render only on the CPU and measure the field after calibration on every path.
+   Camera calibration runs between exposure/WB and this gain. For RAW and linear buffer inputs the gain's smoothed analysis field is measured from the pixels after the matrix and exposure/WB but before camera calibration, on every path: export with or without geometry or wavelet, previews, the 1:1 viewport ROI, CPU and Metal/GLES/D3D11. Calibration changes the pixels the gain multiplies, not where it falls. Display-referred buffers measure the field after calibration on every path (CPU and Metal/GLES/D3D11).
 3. Generate the neutral reference with a fixed log-logistic display curve, then sRGB encode. For positive x the linear display value is `1 / (1 + ((1-g)/g) * (g/x)^1.5)`, with `g=0.1845`; black is 0 and highlights approach 1 smoothly. This independently implemented mathematical subset follows the same curve family as darktable sigmoid, but does not reproduce its primaries adjustment, hue-preservation or full default pipeline.
 4. For a film CUBE: start from the un-tonemapped linear input, transform to its declared F-Gamut or F-Gamut C and encode F-Log, F-Log2 or F-Log2C, then interpolate the CUBE. Named display outputs bypass the neutral curve. Explicit Log outputs are decoded back to linear BT.709/sRGB, then rendered with the neutral display curve. A compiled DCP `.rlook` instead evaluates its preserved matrix/HSV/tone stages directly from common linear sRGB, without F-Log2, an RGB CUBE or an extra neutral curve. Log encoding itself never normalizes exposure, and there is no linear clamp at 1 before it.
 5. Blend neutral and film outputs in the same display-encoded RGB convention. Strength 0 is continuous with the no-LUT rendering. Optional Dehaze precedes black/white endpoint controls and the tone/curve/contrast/saturation sequence. The curve slot selects either the unchanged legacy S scalar or the [custom PCHIP curve](tone-curve-v1.md), with custom identity bypassing all arithmetic; optional vibrance follows it, then HSL, color grading, optional display-chroma and legacy detail denoising, Clarity, sharpening, vignette and grain, optional geometry, and final resizing. Each new zero control bypasses arithmetic and clamping exactly. Versioned formulas and quality admission are in [tone controls v1](tone-controls-v1.md) and [atmosphere v1](atmosphere-v1.md). Active Clarity/Dehaze uses CPU; FINAL/export and previews without viewport reduction use the complete source. Viewport PREVIEW+BUFFER may compute on a reduced source with the full-source analysis scale, as described below. GPU Auto falls back for the whole path and Force returns unsupported. CPU parallel execution preserves output bytes for the same input and preview policy at any thread count.
@@ -621,8 +623,8 @@ the device's shader-storage limit and its compute dispatch limit. Total image
 size does not determine a single GPU dispatch. Upload, dispatch, mapping and
 unmapping must all succeed before the staged image is committed. On failure,
 Auto applies the CPU LUT to the untouched input; Force returns an error. This
-path also serves display-input looks even though the full photo backend remains
-CPU. Its bounds do not change client decoder limits or remove host-memory needs.
+path also serves standalone LUT evaluation or CPU fallback for display-input
+looks when the full GPU photo backend is not used. Its bounds do not change client decoder limits or remove host-memory needs.
 
 The PHOTO API is narrower. Supported files declare comments such as:
 
@@ -646,8 +648,7 @@ display RGB. JPEG/PNG outputs are still display-sRGB, never Log intermediates.
 Missing/incompatible declarations remain rejected. Display-sRGB creative CUBEs
 declare `#Gamma:sRGB to sRGB` and `#Gamut:ITU-R BT.709 to ITU-R BT.709`.
 Their input is the neutral display-sRGB result from step 3, not F-Log or scene
-linear RGB. CPU, Metal and D3D11 support this path; GLES returns to CPU in Auto
-and rejects Force until its photo shader supports display input. D3D11 samples
+linear RGB. CPU, Metal, GLES, and D3D11 all support this path. D3D11 samples
 the neutral display result before strength blending, with the same declared
 domain and unclamped LUT table values as CPU. HSL retains its
 normal post-blend stage and is not baked into these creative tables.
@@ -723,12 +724,11 @@ of up to 1 MiB when the embedded curve is missing. An explicit flag can omit
 Import never substitutes the donor profile for the target RAW calibration/WB,
 and it does not enable a new GPU backend or change rendering results.
 
-Native DCP now has a dedicated Metal kernel on macOS 15+/iOS 18+, using the same
-immutable decoded stages and float32 arithmetic. CPU double evaluation remains
-the reference. Stage nonfiniteness or Metal failure returns to CPU in Auto and
-fails in Force; successful Metal execution reports the actual backend. The old
-CUBE shader/parameter layout is unchanged. Windows/GLES still use CPU Auto
-fallback and reject Force for native DCP looks.
+Native DCP now runs on Metal, GLES, and D3D11 using the same immutable decoded
+stages and float32 arithmetic. CPU double evaluation remains the reference.
+Stage nonfiniteness or GPU failure returns to CPU in Auto and fails in Force;
+successful GPU execution reports the actual backend. The old CUBE
+shader/parameter layout is unchanged.
 
 ## Verification Boundaries
 
@@ -912,8 +912,9 @@ session before final export, and transfers C output ownership into Swift Data
 without a second full-resolution byte copy.
 
 Android uses an OpenGL ES 3.1 compute photo pipeline with the same operation
-order and explicit trilinear LUT interpolation. Pointwise processing and resizing
-run on GPU; neighborhood detail filters use CPU in Auto and fail in Force.
+order and explicit trilinear LUT interpolation. Pointwise processing,
+spatial/detail/effects filters, and resizing run on GPU; active geometry
+finishes on CPU in Auto and fails in Force.
 Source uploads are bounded row bands, and only a reduced linear preview is
 cached by RAW decode revision. Native-resolution exports never use that preview.
 `SONY2FUJI_BACKEND_GLES` reports actual GPU completion, including neutral renders;

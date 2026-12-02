@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "native_gpu_test_support.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
@@ -261,10 +262,35 @@ void testSdrGpuPolicyAndValidation() {
 
     BufferGuard out;
     auto req = makeBufferRequest(src, 64, 48, SONY2FUJI_INTENT_PREVIEW);
-    require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_UNSUPPORTED,
-        "GPU Force with active ROI must fail with UNSUPPORTED");
-    require(sony2fuji_session_get_unsupported_reason(session.get()) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
-        "Unsupported reason must be ForceGpu");
+    if (rawlabtest::nativeGpuAvailable()) {
+        require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_OK,
+            "GPU Force with active ROI (no geometry) must succeed on native GPU");
+        require(sony2fuji_session_get_last_backend(session.get()) == rawlabtest::nativeBackend,
+            "GPU Force with active ROI must execute on native GPU backend");
+        require(sony2fuji_session_get_gpu_fallback_reason(session.get()) == SONY2FUJI_GPU_FALLBACK_NONE,
+            "GPU Force with active ROI must report no fallback reason");
+
+        sony2fuji_geometry_config geom{};
+        geom.version = SONY2FUJI_GEOMETRY_CONFIG_VERSION;
+        geom.struct_size = sizeof(geom);
+        geom.crop_width = 1.0f;
+        geom.crop_height = 1.0f;
+        geom.straighten_degrees = 4.0f;
+        require(sony2fuji_session_set_geometry(session.get(), &geom) == SONY2FUJI_STATUS_OK,
+            "set geometry failed");
+        out.reset();
+        require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_UNSUPPORTED,
+            "GPU Force with active ROI + geometry must fail with UNSUPPORTED");
+        require(sony2fuji_session_get_unsupported_reason(session.get()) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
+            "Unsupported reason must be ForceGpu");
+        require(sony2fuji_session_get_gpu_fallback_reason(session.get()) == SONY2FUJI_GPU_FALLBACK_GEOMETRY,
+            "Fallback reason for ROI + geometry under Force must be Geometry");
+    } else {
+        require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_UNSUPPORTED,
+            "GPU Force with active ROI without hardware GPU must fail with UNSUPPORTED");
+        require(sony2fuji_session_get_unsupported_reason(session.get()) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
+            "Unsupported reason must be ForceGpu");
+    }
 
     sony2fuji_gpu_config autoGpu{};
     autoGpu.version = SONY2FUJI_GPU_CONFIG_VERSION;
@@ -272,8 +298,28 @@ void testSdrGpuPolicyAndValidation() {
     autoGpu.mode = SONY2FUJI_GPU_AUTO;
     require(sony2fuji_session_set_gpu_config(session.get(), &autoGpu) == SONY2FUJI_STATUS_OK,
         "set auto gpu failed");
+    out.reset();
     require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_OK,
-        "GPU Auto with active ROI must fall back to CPU cleanly");
+        "GPU Auto with active ROI must succeed cleanly");
+    if (rawlabtest::nativeGpuAvailable()) {
+        // Geometry was enabled above (straighten_degrees = 4.0f): trailing CPU applyGeometryROI
+        // must report SONY2FUJI_BACKEND_CPU, matching Pipeline::finishOutput contract.
+        require(sony2fuji_session_get_last_backend(session.get()) == SONY2FUJI_BACKEND_CPU,
+            "GPU Auto with active ROI + geometry must report CPU backend");
+
+        sony2fuji_geometry_config identityGeom{};
+        identityGeom.version = SONY2FUJI_GEOMETRY_CONFIG_VERSION;
+        identityGeom.struct_size = sizeof(identityGeom);
+        identityGeom.crop_width = 1.0f;
+        identityGeom.crop_height = 1.0f;
+        require(sony2fuji_session_set_geometry(session.get(), &identityGeom) == SONY2FUJI_STATUS_OK,
+            "clear geometry failed");
+        out.reset();
+        require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_OK,
+            "GPU Auto with active ROI (no geometry) must succeed");
+        require(sony2fuji_session_get_last_backend(session.get()) == rawlabtest::nativeBackend,
+            "GPU Auto with active ROI (no geometry) must report native GPU backend");
+    }
 }
 
 void testSdrRawUpgradeFromInteractivePreview() {
@@ -917,6 +963,213 @@ void testBasicToneFieldBeforeCalibrationAcrossPaths() {
     compare(roiOut.buf, meta.native_x0, meta.native_y0, false, "calibrated Basic v3 export matches the 1:1 ROI");
 }
 
+void testSdrGpuDisplayAndRoiFullStackParity() {
+    if (!rawlabtest::nativeGpuAvailable()) {
+        return;
+    }
+    const uint32_t width = 240;
+    const uint32_t height = 160;
+    const auto src = makePatternRgb8(width, height);
+    const std::string fixtureDir(TEST_FIXTURE_DIR);
+    const std::string srgbLut = fixtureDir + "/golden-srgb-look.cube";
+    const std::string flog2Lut = fixtureDir + "/golden-flog2-look.cube";
+    const std::string dcpLook = fixtureDir + "/golden-dcp-look.rlook";
+    const std::string dngPath = fixtureDir + "/bayer-demosaic.dng";
+
+    auto setGpu = [](sony2fuji_session* s, sony2fuji_gpu_mode mode) {
+        sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), mode};
+        require(sony2fuji_session_set_gpu_config(s, &gpu) == SONY2FUJI_STATUS_OK, "set gpu failed");
+    };
+    auto compareBuffers = [](const sony2fuji_buffer& a, const sony2fuji_buffer& b, int maxAllowed,
+                             const std::string& label) {
+        require(a.width == b.width && a.height == b.height && a.data && b.data,
+            label + ": dimension mismatch");
+        const auto* pa = static_cast<const uint8_t*>(a.data);
+        const auto* pb = static_cast<const uint8_t*>(b.data);
+        int maxDiff = 0;
+        for (uint32_t y = 0; y < a.height; ++y) {
+            for (uint32_t x = 0; x < a.width; ++x) {
+                const size_t ia = size_t(y) * a.stride_bytes + size_t(x) * 3;
+                const size_t ib = size_t(y) * b.stride_bytes + size_t(x) * 3;
+                for (int c = 0; c < 3; ++c) {
+                    maxDiff = std::max(maxDiff, std::abs(int(pa[ia + c]) - int(pb[ib + c])));
+                }
+            }
+        }
+        rawlab::test::checkPass(maxDiff <= maxAllowed,
+            label + " (maxDiff=" + std::to_string(maxDiff) + " <= " + std::to_string(maxAllowed) + ")");
+    };
+
+    auto makeFullRecipe = [](const std::string& lookPath, float lookStrength, bool rasterInput, int chromaMode) {
+        sony2fuji::EditRecipe r;
+        r.schemaVersion = 20;
+        r.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        r.rasterInput = rasterInput;
+        r.exposureMode = SONY2FUJI_EXPOSURE_SENSOR;
+        r.inputPath = rasterInput ? "pattern.png" : "";
+        r.outputPath = "out.png";
+        r.outputFormat = SONY2FUJI_OUTPUT_PNG;
+        r.exposureEv = 0.25f;
+        r.contrast = 1.15f;
+        r.saturation = 1.08f;
+        r.highlights = 0.55f;
+        r.shadows = 0.45f;
+        r.lookPath = lookPath;
+        r.lookStrength = lookStrength;
+        r.calibration = {35.0f, 40.0f, 30.0f, -25.0f, -20.0f, 30.0f, 25.0f};
+        r.atmosphere.dehaze = 0.30f;
+        r.atmosphere.clarity = 0.35f;
+        r.texture = 0.40f;
+        r.defringe.purpleAmount = 8.0f;
+        r.defringe.greenAmount = 6.0f;
+        r.filmOptics = {45.0f, 62.0f, 35.0f, -15.0f, 38.0f, 60.0f, 40.0f};
+        r.sharpening = 0.50f;
+        r.sharpenV2 = {true, 1.2f, 30.0f, 40.0f};
+        r.effects.vignette_amount = -45.0f;
+        r.effects.vignette_midpoint = 45.0f;
+        r.effects.vignette_roundness = 10.0f;
+        r.effects.vignette_feather = 50.0f;
+        r.effects.vignette_highlights = 25.0f;
+        r.effects.grain_amount = 32.0f;
+        r.effects.grain_size = 28.0f;
+        r.effects.grain_roughness = 45.0f;
+        r.chromaDenoise = chromaMode;
+        return r;
+    };
+
+    // 1. DisplayBuffer (JPEG/PNG/HEIC/TIFF) full-frame Force GPU vs CPU parity across No-Look, sRGB LUT, FLog2 LUT, DCP.
+    struct LookCase {
+        const char* name;
+        std::string path;
+        float strength;
+    };
+    const LookCase displayCases[] = {
+        {"DisplayBuffer full-stack (no look, calibrated BasicV3)", "", 0.0f},
+        {"DisplayBuffer full-stack (sRGB LUT @ 0.65)", srgbLut, 0.65f},
+        {"DisplayBuffer full-stack (FLog2 LUT @ 0.70)", flog2Lut, 0.70f},
+        {"DisplayBuffer full-stack (DCP .rlook @ 0.60)", dcpLook, 0.60f},
+    };
+    for (const auto& lc : displayCases) {
+        const std::string json = sony2fuji::serializeEditRecipe(makeFullRecipe(lc.path, lc.strength, true, 0));
+        sony2fuji_render_options_v1 opts{};
+        opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        opts.struct_size = sizeof(opts);
+        opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        opts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        opts.input_pixels = src.data();
+        opts.input_width = width;
+        opts.input_height = height;
+        opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        opts.output_target = SONY2FUJI_TARGET_BUFFER;
+        opts.output_format = SONY2FUJI_OUTPUT_RGB8;
+        opts.intent = SONY2FUJI_INTENT_FINAL;
+        opts.size_mode = SONY2FUJI_SIZE_NATIVE;
+
+        auto cpuS = createSession();
+        auto gpuS = createSession();
+        setGpu(cpuS.get(), SONY2FUJI_GPU_OFF);
+        setGpu(gpuS.get(), SONY2FUJI_GPU_FORCE);
+
+        BufferGuard cpuOut, gpuOut;
+        require(sony2fuji_session_render(cpuS.get(), &opts, json.c_str(), &cpuOut.buf, nullptr) == SONY2FUJI_STATUS_OK,
+            std::string(lc.name) + " CPU failed");
+        require(sony2fuji_session_render(gpuS.get(), &opts, json.c_str(), &gpuOut.buf, nullptr) == SONY2FUJI_STATUS_OK,
+            std::string(lc.name) + " Force GPU failed");
+        require(sony2fuji_session_get_last_backend(gpuS.get()) == rawlabtest::nativeBackend,
+            std::string(lc.name) + " must execute on native GPU backend");
+        compareBuffers(cpuOut.buf, gpuOut.buf, 2, lc.name);
+
+        // Also verify ViewportROI under Force GPU vs CPU ROI tile AND vs full-frame CPU!
+        sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.28, 0.22, 0.74, 0.78, 0};
+        opts.intent = SONY2FUJI_INTENT_PREVIEW;
+        opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+        opts.preview_long_edge = 1024;
+        opts.viewport_roi = &roi;
+        sony2fuji_viewport_roi_result cpuMeta{sizeof(cpuMeta)}, gpuMeta{sizeof(gpuMeta)};
+        BufferGuard cpuRoi, gpuRoi;
+        require(sony2fuji_session_render(cpuS.get(), &opts, json.c_str(), &cpuRoi.buf, &cpuMeta) == SONY2FUJI_STATUS_OK,
+            std::string(lc.name) + " CPU ROI failed");
+        require(sony2fuji_session_render(gpuS.get(), &opts, json.c_str(), &gpuRoi.buf, &gpuMeta) == SONY2FUJI_STATUS_OK,
+            std::string(lc.name) + " Force GPU ROI failed");
+        require(sony2fuji_session_get_last_backend(gpuS.get()) == rawlabtest::nativeBackend,
+            std::string(lc.name) + " ROI must execute on native GPU backend");
+        require(gpuMeta.active == 1 && gpuMeta.native_x0 == cpuMeta.native_x0 && gpuMeta.native_y0 == cpuMeta.native_y0,
+            std::string(lc.name) + " ROI rect mismatch");
+        compareBuffers(cpuRoi.buf, gpuRoi.buf, 2, std::string(lc.name) + " ROI GPU vs CPU");
+    }
+
+    // 2. LinearBuffer ROI with ChromaDenoise + full spatial stack under Force GPU vs CPU ROI.
+    {
+        const std::string json = sony2fuji::serializeEditRecipe(makeFullRecipe(srgbLut, 0.8f, false, 1));
+        sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.25, 0.25, 0.75, 0.75, 0};
+        sony2fuji_render_options_v1 opts{};
+        opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        opts.struct_size = sizeof(opts);
+        opts.input_type = SONY2FUJI_INPUT_BUFFER;
+        opts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        opts.input_pixels = src.data();
+        opts.input_width = width;
+        opts.input_height = height;
+        opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        opts.input_is_linear = 1;
+        opts.output_target = SONY2FUJI_TARGET_BUFFER;
+        opts.output_format = SONY2FUJI_OUTPUT_RGB8;
+        opts.intent = SONY2FUJI_INTENT_PREVIEW;
+        opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+        opts.preview_long_edge = 1024;
+        opts.viewport_roi = &roi;
+
+        auto cpuS = createSession();
+        auto gpuS = createSession();
+        setGpu(cpuS.get(), SONY2FUJI_GPU_OFF);
+        setGpu(gpuS.get(), SONY2FUJI_GPU_FORCE);
+
+        BufferGuard cpuRoi, gpuRoi;
+        sony2fuji_viewport_roi_result meta{sizeof(meta)};
+        require(sony2fuji_session_render(cpuS.get(), &opts, json.c_str(), &cpuRoi.buf, nullptr) == SONY2FUJI_STATUS_OK,
+            "LinearBuffer chroma+fullStack CPU ROI failed");
+        require(sony2fuji_session_render(gpuS.get(), &opts, json.c_str(), &gpuRoi.buf, &meta) == SONY2FUJI_STATUS_OK,
+            "LinearBuffer chroma+fullStack Force GPU ROI failed");
+        require(sony2fuji_session_get_last_backend(gpuS.get()) == rawlabtest::nativeBackend,
+            "LinearBuffer chroma+fullStack ROI must execute on native GPU backend");
+        compareBuffers(cpuRoi.buf, gpuRoi.buf, 2, "LinearBuffer chroma+fullStack ROI GPU vs CPU");
+    }
+
+    // 3. RAW (bayer-demosaic.dng) ROI under Force GPU vs CPU ROI.
+    {
+        auto rawRecipe = makeFullRecipe(dcpLook, 0.75f, false, 0);
+        rawRecipe.inputPath = dngPath;
+        const std::string json = sony2fuji::serializeEditRecipe(rawRecipe);
+        sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.25, 0.20, 0.75, 0.80, 0};
+        sony2fuji_render_options_v1 opts{};
+        opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        opts.struct_size = sizeof(opts);
+        opts.input_type = SONY2FUJI_INPUT_RAW;
+        opts.input_path = dngPath.c_str();
+        opts.output_target = SONY2FUJI_TARGET_BUFFER;
+        opts.output_format = SONY2FUJI_OUTPUT_RGB8;
+        opts.intent = SONY2FUJI_INTENT_PREVIEW;
+        opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+        opts.preview_long_edge = 1024;
+        opts.viewport_roi = &roi;
+
+        auto cpuS = createSession();
+        auto gpuS = createSession();
+        setGpu(cpuS.get(), SONY2FUJI_GPU_OFF);
+        setGpu(gpuS.get(), SONY2FUJI_GPU_FORCE);
+
+        BufferGuard cpuRoi, gpuRoi;
+        sony2fuji_viewport_roi_result meta{sizeof(meta)};
+        require(sony2fuji_session_render(cpuS.get(), &opts, json.c_str(), &cpuRoi.buf, nullptr) == SONY2FUJI_STATUS_OK,
+            "RAW fullStack CPU ROI failed");
+        require(sony2fuji_session_render(gpuS.get(), &opts, json.c_str(), &gpuRoi.buf, &meta) == SONY2FUJI_STATUS_OK,
+            "RAW fullStack Force GPU ROI failed");
+        require(sony2fuji_session_get_last_backend(gpuS.get()) == rawlabtest::nativeBackend,
+            "RAW fullStack ROI must execute on native GPU backend");
+        compareBuffers(cpuRoi.buf, gpuRoi.buf, 2, "RAW fullStack ROI GPU vs CPU");
+    }
+}
+
 } // namespace
 
 RAWLAB_TEST_MAIN(
@@ -927,6 +1180,7 @@ RAWLAB_TEST_MAIN(
     testSdrBufferRoiParity(240, 160, 2, 2);
     testSdrBufferRoiParity(240, 160, 3, 2);
     testSdrGpuPolicyAndValidation();
+    testSdrGpuDisplayAndRoiFullStackParity();
     testSdrRawUpgradeFromInteractivePreview();
     testHdrRoiParityHeadroomAndSubRect();
 )

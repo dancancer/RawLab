@@ -248,6 +248,18 @@ int main(int, char** argv) {
         lutRequest.size_mode = SONY2FUJI_SIZE_NATIVE;
         sony2fuji_session* lutSession = nullptr;
         sony2fuji_session_create(&lutSession);
+        // DisplayBuffer is admitted to the unified Metal photo pipeline; install a non-GPU-supported
+        // steep custom master curve so processImpl routes applyPhotoLook through standalone applyLutMetal.
+        sony2fuji_tone_curve_config steepCurve{};
+        steepCurve.version = SONY2FUJI_TONE_CURVE_CONFIG_VERSION;
+        steepCurve.struct_size = sizeof(steepCurve);
+        steepCurve.mode = SONY2FUJI_CURVE_CUSTOM;
+        steepCurve.count = 4;
+        steepCurve.points[0] = {0.0, 0.0};
+        steepCurve.points[1] = {0.5, 0.1};
+        steepCurve.points[2] = {std::nextafter(0.5, 1.0), 0.9};
+        steepCurve.points[3] = {1.0, 1.0};
+        sony2fuji_session_set_tone_curve(lutSession, &steepCurve);
         sony2fuji_gpu_config gpuOff{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpuOff), SONY2FUJI_GPU_OFF};
         sony2fuji_gpu_config gpuAuto{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpuAuto), SONY2FUJI_GPU_AUTO};
         sony2fuji_buffer cpuLutOut{};

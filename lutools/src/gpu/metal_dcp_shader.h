@@ -71,7 +71,7 @@ kernel void baseAndDcp(
     destination[gid] = packed_float3(dcpApplyLookPixel(
         inCol, inR0, inR1, inR2, outR0, outR1, outR2,
         dcp.exposure, cal, lk, dcp.lookOffset, dcp.toneOffset,
-        params.lutStrength, data, invalid));
+        params.lutStrength, params.displayInput != 0u, data, invalid));
 }
 )metal";
 }

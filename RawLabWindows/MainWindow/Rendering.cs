@@ -396,7 +396,7 @@ public partial class MainWindow
                     }
                     if (exactReady)
                     {
-                        var fellBack = renderedGpuMode == 0 && rendered.Backend != 3 && !LibraryEntry.IsRaster(work.File);
+                        var fellBack = rendered.HDR == null && renderedGpuMode == 1 && rendered.Backend != 3;
                         diagnosticSession.RecordBreadcrumb(
                             "preview",
                             fellBack ? "gpuFallback" : "exactPreviewRendered",

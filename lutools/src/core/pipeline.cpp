@@ -1698,6 +1698,8 @@ RenderStatus Pipeline::processPreviewRoi(
     bool displayInput,
     bool normalX3f,
     bool waveletActive,
+    bool c5Wavelet,
+    bool gpuPipeline,
     int chromaMode,
     bool basicV3,
     float exposure,
@@ -1819,10 +1821,10 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
 
-    BasicToneV3Field basicField;
-    DehazeAnalysis dehazeState;
-    ClarityField clarityField;
-    FilmOpticsField opticsField;
+    auto basicField = std::make_shared<BasicToneV3Field>();
+    auto dehazeState = std::make_shared<DehazeAnalysis>();
+    auto clarityField = std::make_shared<ClarityField>();
+    auto opticsField = std::make_shared<FilmOpticsField>();
     local.lut = lut;
     local.dcp = dcp;
     local.relativeWB = wb;
@@ -1850,6 +1852,9 @@ RenderStatus Pipeline::processPreviewRoi(
     local.parametricCurve = parametricCurve_;
     local.aiDenoiseBlend = aiDenoiseBlend_;
     local.outputSharpening = outputSharpening_;
+    local.basicV3 = basicV3;
+    local.basicTone = basicV3 ? basicTone : BasicToneV3{};
+    local.displayInput = displayInput;
 
     CpuStagePass roiPass;
     roiPass.kind = CpuStagePass::Kind::RoiTile;
@@ -1861,10 +1866,10 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.lookConfig.mode = GpuMode::Off;
     roiPass.analysisWidth = canvasW;
     roiPass.analysisHeight = canvasH;
-    roiPass.basicField = &basicField;
-    roiPass.dehaze = &dehazeState;
-    roiPass.clarity = &clarityField;
-    roiPass.filmOptics = &opticsField;
+    roiPass.basicField = basicField.get();
+    roiPass.dehaze = dehazeState.get();
+    roiPass.clarity = clarityField.get();
+    roiPass.filmOptics = opticsField.get();
     if (needGuides) {
         ImageData guideImage;
         if (local.inputType == RenderInputType::Raw) {
@@ -1907,7 +1912,7 @@ RenderStatus Pipeline::processPreviewRoi(
         CpuStagePass guidePass = roiPass;
         guidePass.kind = CpuStagePass::Kind::RoiGuide;
         guidePass.basicField = nullptr;
-        guidePass.basicFieldOut = &basicField;
+        guidePass.basicFieldOut = basicField.get();
         status = runCpuStageChain(guideImage, guideParams, guidePass);
         if (status != RenderStatus::Ok) return status;
     }
@@ -1925,24 +1930,100 @@ RenderStatus Pipeline::processPreviewRoi(
         WaveletDenoiseDiagnostics diagnostics;
         const ImageData* noiseSource = (local.inputType == RenderInputType::Raw && !rawCache_.pixels.empty())
             ? &rawCache_ : nullptr;
-        const auto wResult = applyWaveletDenoise(image, waveletDenoise_, &diagnostics,
-            GpuMode::Off, nullptr, "", nullptr, colorSpace, noiseSource);
+        const bool cpuC5 = c5Wavelet && gpuConfig_.mode != GpuMode::Force;
+        const auto mode = (gpuPipeline && !cpuC5) ? GpuMode::Force : GpuMode::Off;
+        lastGpuFilterOutcome() = {};
+        auto wResult = applyWaveletDenoise(image, waveletDenoise_, &diagnostics,
+            mode, nullptr, "", nullptr, colorSpace, noiseSource);
         checkProcessingCancellation();
-        if (wResult != ErrorCode::Success) return mapErrorCode(wResult);
+        if (wResult != ErrorCode::Success && mode == GpuMode::Force && gpuConfig_.mode != GpuMode::Off) {
+            const auto filterOutcome = lastGpuFilterOutcome();
+            gpuFallbackReason_ = fallbackReasonFromFault(
+                filterOutcome.fault != GpuBackendFault::None
+                    ? filterOutcome.fault
+                    : GpuBackendFault::FilterError);
+            gpuErrorDetail_ = filterOutcome.message;
+        }
+        const bool fallback = wResult != ErrorCode::Success &&
+            wResult != ErrorCode::OutOfMemory &&
+            gpuConfig_.mode == GpuMode::Auto;
+        if (fallback) {
+            gpuPipeline = false;
+            wResult = applyWaveletDenoise(image, waveletDenoise_, &diagnostics,
+                GpuMode::Off, nullptr, "", nullptr, colorSpace, noiseSource);
+            checkProcessingCancellation();
+        }
+        if (wResult != ErrorCode::Success) {
+            if (wResult == ErrorCode::Unsupported && mode == GpuMode::Force) {
+                unsupportedReason_ = UnsupportedReason::ForceGpu;
+            }
+            return mapErrorCode(wResult);
+        }
         colorSpace = ColorSpace::sRGB;
     }
 
-    roiPass.roiMap = roiMap;
-    roiPass.applyMatrix = colorSpace != ColorSpace::sRGB;
-    roiPass.toSrgb = ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
-    colorSpace = ColorSpace::sRGB;
-    status = runCpuStageChain(image, local, roiPass);
-    if (status != RenderStatus::Ok) return status;
+    RenderBackend renderedBackend = RenderBackend::Cpu;
+    bool ranGpu = false;
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+    if (gpuPipeline) {
+        checkProcessingCancellation();
+        RenderParams gpuLocal = local;
+        gpuLocal.preserveSourceResolution = true;
+        gpuLocal.roiMap = roiMap;
+        if (basicToneActive) gpuLocal.basicToneField = basicField;
+        if (atmosphere_.dehaze != 0.0f) gpuLocal.precomputedDehaze = dehazeState;
+        if (atmosphere_.clarity != 0.0f) gpuLocal.precomputedClarity = clarityField;
+        if (filmOptics_.active()) gpuLocal.precomputedFilmOptics = opticsField;
+        const uint32_t tileW = static_cast<uint32_t>(image.width);
+        const uint32_t tileH = static_cast<uint32_t>(image.height);
+        ImageData rendered;
+        GpuRenderOutcome outcome;
+        RenderBackend candidateBackend = RenderBackend::Cpu;
+#if defined(SONY2FUJI_ENABLE_METAL)
+        candidateBackend = RenderBackend::Metal;
+        outcome = renderPhotoMetalWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, rendered);
+#elif defined(SONY2FUJI_ENABLE_GLES)
+        candidateBackend = RenderBackend::Gles;
+        if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
+        outcome = runtime_->glesRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+        candidateBackend = RenderBackend::D3d11;
+        if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
+        outcome = runtime_->d3dRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+#endif
+        if (outcome.succeeded()) {
+            image = std::move(rendered);
+            renderedBackend = candidateBackend;
+            gpuFallbackReason_ = GpuFallbackReason::None;
+            gpuErrorDetail_.clear();
+            ranGpu = true;
+        } else {
+            gpuFallbackReason_ = fallbackReasonFromFault(outcome.fault);
+            gpuErrorDetail_ = outcome.message;
+            if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
+            if (gpuConfig_.mode == GpuMode::Force) {
+                if (outcome.failure == GpuFailureKind::Unsupported) {
+                    unsupportedReason_ = UnsupportedReason::ForceGpu;
+                    return RenderStatus::Unsupported;
+                }
+                return RenderStatus::ProcessingError;
+            }
+        }
+    }
+#endif
+    if (!ranGpu) {
+        roiPass.roiMap = roiMap;
+        roiPass.applyMatrix = colorSpace != ColorSpace::sRGB;
+        roiPass.toSrgb = ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
+        colorSpace = ColorSpace::sRGB;
+        status = runCpuStageChain(image, local, roiPass);
+        if (status != RenderStatus::Ok) return status;
+    }
 
     image = applyGeometryROI(image, srcRect, canvasW, canvasH, geometry_, plan);
     if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     checkProcessingCancellation();
-    lastBackend_ = RenderBackend::Cpu;
+    lastBackend_ = geometry_.active() ? RenderBackend::Cpu : renderedBackend;
     status = writeOutputBuffer(local, image, outBuffer);
     if (status == RenderStatus::Ok) {
         geometryWidth_ = nativeWidth;
@@ -2152,7 +2233,7 @@ RenderStatus Pipeline::processImpl(
     computeEffectiveWbAndExposure(local, displayInput, wb, exposure);
     if (roiActive) {
         return processPreviewRoi(local, outBuffer, std::move(lut), std::move(dcp),
-            displayInput, normalX3f, waveletActive, chromaMode, basicV3, exposure, wb);
+            displayInput, normalX3f, waveletActive, c5Wavelet, gpuPipeline, chromaMode, basicV3, exposure, wb);
     }
 
     ImageData image;
@@ -2532,6 +2613,7 @@ RenderStatus Pipeline::processImpl(
     local.basicV3 = basicV3;
     local.basicTone = basicV3 ? basicTone : BasicToneV3{};
     local.dehazeCache = &dehazeAnalysis_;
+    local.displayInput = displayInput;
 
     int basicFieldSourceWidth = 0;
     int basicFieldSourceHeight = 0;
@@ -2545,6 +2627,7 @@ RenderStatus Pipeline::processImpl(
             ? local.customToSrgb
             : ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
         const RGB exposureWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+        const bool fieldAfterCalibration = local.inputType == RenderInputType::DisplayBuffer && cameraCalibration_.active();
         const bool cacheBasicField = local.inputType == RenderInputType::Raw && !waveletActive && !geometryActive;
         std::string fieldKey;
         if (cacheBasicField) {
@@ -2566,8 +2649,21 @@ RenderStatus Pipeline::processImpl(
         if (cacheBasicField && basicToneFieldCache_.field && basicToneFieldCache_.key == fieldKey) {
             local.basicToneField = basicToneFieldCache_.field;
         } else {
-            auto computed = std::make_shared<BasicToneV3Field>(
-                buildBasicToneV3Field(fieldSource, fieldToSrgb, exposureWB, atmosphereSourceWidth, atmosphereSourceHeight));
+            std::shared_ptr<BasicToneV3Field> computed;
+            if (fieldAfterCalibration) {
+                const PreparedCameraCalibration prepCal = prepareCameraCalibration(cameraCalibration_);
+                auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+                    return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+                };
+                computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+                    fieldSource, fieldToSrgb, exposureWB,
+                    prepCal.active ? +applyCal : nullptr, &prepCal,
+                    atmosphereSourceWidth, atmosphereSourceHeight));
+            } else {
+                computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+                    fieldSource, fieldToSrgb, exposureWB,
+                    atmosphereSourceWidth, atmosphereSourceHeight));
+            }
             if (cacheBasicField) {
                 basicToneFieldCache_.key = std::move(fieldKey);
                 basicToneFieldCache_.field = computed;

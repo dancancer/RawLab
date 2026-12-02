@@ -151,6 +151,22 @@ BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     }, sourceWidth, sourceHeight);
 }
 
+BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    BasicTonePixelTransform postTransform, const void* postTransformCtx,
+    int sourceWidth, int sourceHeight) {
+    if (!postTransform) {
+        return buildBasicToneV3Field(image, toSrgb, exposureWB, sourceWidth, sourceHeight);
+    }
+    return buildBasicToneV3FieldImpl(image, [&](const RGB& raw) {
+        const RGB linear(
+            (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r,
+            (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g,
+            (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b);
+        return luminance(postTransform(linear, postTransformCtx));
+    }, sourceWidth, sourceHeight);
+}
+
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,
     const BasicToneV3Field& field, const SubRectMap& roiMap) {
     const BasicToneV3Prepared prepared =

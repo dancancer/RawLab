@@ -23,9 +23,21 @@ func assertMacFailureSemantics(_ context: RasterContext, raster: URL, engine: Re
               "decoder allocation errors identify insufficient memory")
 
     let force = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
-    let unsupported = try message(input: raster, renderer: force)
+    let forceOut = context.root.appendingPathComponent("force-default-raster.png")
+    let cpuOut = context.root.appendingPathComponent("cpu-default-raster.png")
+    _ = try force.render(raster, settings: Adjustments(), lut: nil, edge: nil, output: forceOut)
+    try check(force.lastBackend == SONY2FUJI_BACKEND_METAL,
+              "default raster Force GPU executes on Metal backend")
+    _ = try engine.render(raster, settings: Adjustments(), lut: nil, edge: nil, output: cpuOut)
+    try comparePNGClose(cpuOut, forceOut, "default raster CPU/Force Metal")
+
+    var geomSettings = Adjustments()
+    var geom = GeometrySettings()
+    geom.straightenDegrees = 3.5
+    geomSettings.geometry = geom
+    let unsupported = try message(input: raster, settings: geomSettings, renderer: force)
     try check(unsupported == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
-              "unsupported Force GPU does not surface Force GPU prompt: \(unsupported)")
+              "unsupported Force GPU (raster + geometry) does not surface Force GPU prompt: \(unsupported)")
 
     var invalid = Adjustments()
     invalid.exposure = .nan

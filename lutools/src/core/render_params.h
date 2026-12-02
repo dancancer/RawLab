@@ -14,17 +14,20 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/photo_geometry.h"
 #include "core/photo_point_color.h"
 #include "core/photo_selective_color.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/photo_tone_controls.h"
 #include "core/photo_tone_curve.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace sony2fuji {
 
@@ -139,6 +142,11 @@ struct RenderParams {
     BasicToneV3 basicTone{};
     std::shared_ptr<const BasicToneV3Field> basicToneField;
     DehazeAnalysis* dehazeCache = nullptr;
+    bool displayInput = false;
+    SubRectMap roiMap{};
+    std::shared_ptr<const DehazeAnalysis> precomputedDehaze;
+    std::shared_ptr<const ClarityField> precomputedClarity;
+    std::shared_ptr<const FilmOpticsField> precomputedFilmOptics;
     bool hasCustomToSrgb = false;
     ColorConverter::Matrix3x3 customToSrgb{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
@@ -186,6 +194,12 @@ struct RenderParams {
                 }
             }
         }
+        if (roiMap.active()) {
+            if (!std::isfinite(roiMap.sourceX0) || !std::isfinite(roiMap.sourceY0) ||
+                !std::isfinite(roiMap.sourceSpanX) || !std::isfinite(roiMap.sourceSpanY)) {
+                return false;
+            }
+        }
         return std::isfinite(exposureEV) && std::isfinite(brightness) &&
                std::isfinite(contrast) && std::isfinite(saturation) &&
                std::isfinite(temperature) && std::isfinite(tint) &&
@@ -220,5 +234,33 @@ RenderStatus computeTargetSize(const RenderParams& params,
                                uint32_t srcHeight,
                                uint32_t* outWidth,
                                uint32_t* outHeight);
+
+// 将 ROI 源矩形映射为整图归一化 UV 变换 (offsetX, offsetY, scaleX, scaleY)；
+// 未开启 ROI 时返回恒等 (0, 0, 1, 1)，保证 GPU 全局场采样与整图路径公式完全一致。
+inline void fillRoiNormalizedRect(const SubRectMap& roiMap, float out[4]) noexcept {
+    if (roiMap.active()) {
+        const double invW = 1.0 / static_cast<double>(roiMap.fullWidth);
+        const double invH = 1.0 / static_cast<double>(roiMap.fullHeight);
+        out[0] = static_cast<float>(roiMap.sourceX0 * invW);
+        out[1] = static_cast<float>(roiMap.sourceY0 * invH);
+        out[2] = static_cast<float>(roiMap.sourceSpanX * invW);
+        out[3] = static_cast<float>(roiMap.sourceSpanY * invH);
+    } else {
+        out[0] = 0.0f;
+        out[1] = 0.0f;
+        out[2] = 1.0f;
+        out[3] = 1.0f;
+    }
+}
+
+// 纹理高斯半径按整图对角线换算：整图用工作尺寸，ROI 瓦片按 roiMap 折算回整图尺寸（与 CPU 一致）。
+inline std::pair<int, int> resolveTextureSourceSize(int workW, int workH, const SubRectMap& roiMap) noexcept {
+    if (!roiMap.active()) return {workW, workH};
+    const int tw = std::max(1, static_cast<int>(std::lround(
+        roiMap.fullWidth * static_cast<double>(workW) / std::max(1.0, roiMap.sourceSpanX))));
+    const int th = std::max(1, static_cast<int>(std::lround(
+        roiMap.fullHeight * static_cast<double>(workH) / std::max(1.0, roiMap.sourceSpanY))));
+    return {tw, th};
+}
 
 } // namespace sony2fuji

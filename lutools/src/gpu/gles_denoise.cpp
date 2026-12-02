@@ -66,6 +66,8 @@ layout(std140, binding = 0) uniform Parameters {
     uint direction;
     uint sourceRow, outputRow, baseIndex, firmThreshold;
     vec4 vignette, grain;
+    vec4 roiRect;
+    uvec4 roiFullSize;
 };
 float readA(uint i) { return sourceA[i]; }
 float readB(uint i) { return sourceB[i]; }

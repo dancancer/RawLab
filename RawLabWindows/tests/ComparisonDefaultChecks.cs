@@ -90,7 +90,7 @@ internal static class ComparisonDefaultChecks
             check(IsMode(window, "swipe"),
                 "Async exposure publish preserves swipe mode and divider support");
 
-            WaitBusyThenReady(window, () => {window.GpuMode.SelectedIndex=2;window.OpenFile(fixtures.Png);});
+            WaitBusyThenReady(window, () => {window.GpuMode.SelectedIndex=0;window.OpenFile(fixtures.Png);});
             check(IsMode(window, "off"), "Raster switch resets comparison to single mode");
             check(!window.LensEditor.IsEnabled, "Raster disables the RAW-only lens editor");
             check(!window.LensCategory.IsEnabled, "Raster disables the RAW-only lens navigation entry");
@@ -100,8 +100,8 @@ internal static class ComparisonDefaultChecks
             check(window.ActiveFilm.Text == Loc.Text("中性") && window.CurrentLookIdentity() == null &&
                   rasterSettings.MasterRecipeID == null && rasterSettings[Parameter.Exposure] == 0,
                 "An unseen raster opens without inheriting another photo's film or adjustments");
-            check(window.GpuMode.SelectedIndex==1 && !window.GpuMode.IsEnabled,
-                "Opening raster from RAW Force GPU visibly selects CPU rather than failing or pretending Force succeeded");
+            check(window.GpuMode.SelectedIndex==0 && window.GpuMode.IsEnabled,
+                "Opening raster keeps the GPU mode selector enabled and preserves the user's GPU Auto selection");
             WaitBusyThenReady(window, () => window.OpenFile(fixtures.Jpeg));
             check(IsMode(window, "off"),
                 "JPEG switch resets comparison to single mode");
@@ -135,7 +135,7 @@ internal static class ComparisonDefaultChecks
 
             WaitBusyThenReady(window, () => {
                 window.OpenFile(raw);
-                check(window.GpuMode.SelectedIndex==2 && window.GpuMode.IsEnabled,"Returning to RAW restores its GPU choice");
+                check(window.GpuMode.SelectedIndex==0 && window.GpuMode.IsEnabled,"Returning to RAW preserves its GPU choice");
                 window.GpuMode.SelectedIndex=1;
             });
             check(IsMode(window, "off") && Math.Abs(window.ValueSlider.Value - .75) < .001,

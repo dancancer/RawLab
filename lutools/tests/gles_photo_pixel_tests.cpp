@@ -1346,6 +1346,229 @@ void testCombinedV014AllFeaturesGlesParity() {
               "GLES SPIR-V VM combined all-v0.14.0 features parity maxDiff=" + std::to_string(diff));
 }
 
+void testDisplayInputAndViewportRoiGlesParity() {
+    rawlabtest::glesVmStats().resetCounters();
+    sony2fuji::GlesPhotoRenderer renderer;
+
+    // 1. DisplayInput (JPEG/sRGB base transfer) parity: no LUT, sRGB LUT, FLog2 LUT, and DCP @ 0.6 strength.
+    {
+        const int w = 24, h = 16;
+        const auto input = makeColorfulTestImage(w, h);
+        const auto srgbLut = buildSyntheticLut("sRGB to sRGB", "ITU-R BT.709 to ITU-R BT.709", 5, false, false);
+        const auto flog2Lut = buildSyntheticLut("F-Log2 to ITU-R BT.709", "F-Gamut to ITU-R BT.709", 5, true, false);
+        const auto dcp = buildSyntheticDcpLook();
+        checkPass(srgbLut != nullptr && flog2Lut != nullptr && dcp != nullptr,
+                  "GLES DisplayInput parity looks load");
+
+        auto checkDisplayLook = [&](const std::string& label,
+                                    const std::shared_ptr<sony2fuji::LUT3D>& lut,
+                                    const std::shared_ptr<const sony2fuji::DcpLook>& dcpLook,
+                                    float strength) {
+            sony2fuji::RenderParams params{};
+            params.intent = sony2fuji::RenderIntent::Final;
+            params.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+            params.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            params.displayInput = true;
+            params.brightness = 1.0f;
+            params.contrast = 1.0f;
+            params.saturation = 1.0f;
+            params.temperature = 6500.0f;
+            params.lut = lut;
+            params.dcp = dcpLook;
+            params.lutStrength = strength;
+
+            sony2fuji::ImageData gpuDisplay;
+            const bool okDisplay = renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 0, gpuDisplay);
+
+            params.displayInput = false;
+            sony2fuji::ImageData gpuScene;
+            const bool okScene = renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 0, gpuScene);
+
+            sony2fuji::ImageData cpuRef(w, h);
+            std::vector<sony2fuji::RGB> table;
+            int sz = 0;
+            if (lut) {
+                sz = lut->getSize();
+                table.reserve(size_t(sz) * sz * sz);
+                for (int b = 0; b < sz; ++b)
+                    for (int g = 0; g < sz; ++g)
+                        for (int r = 0; r < sz; ++r)
+                            table.push_back(lut->getValue(r, g, b));
+            }
+            const auto toFGamut = sony2fuji::photoLUTInputMatrix(lut ? lut->inputTransfer() : sony2fuji::LUTTransfer::FLog2);
+            for (size_t i = 0; i < input.pixels.size(); ++i) {
+                const auto& lin = input.pixels[i];
+                const sony2fuji::RGB base(
+                    sony2fuji::GammaConverter::applySRGBGamma(lin.r),
+                    sony2fuji::GammaConverter::applySRGBGamma(lin.g),
+                    sony2fuji::GammaConverter::applySRGBGamma(lin.b));
+                sony2fuji::RGB out = base;
+                if (dcpLook && strength > 0.0f) {
+                    const auto looked = dcpLook->apply(lin);
+                    out = {
+                        base.r + (looked.r - base.r) * strength,
+                        base.g + (looked.g - base.g) * strength,
+                        base.b + (looked.b - base.b) * strength
+                    };
+                } else if (lut && strength > 0.0f) {
+                    sony2fuji::RGB lutIn = base;
+                    if (lut->inputTransfer() != sony2fuji::LUTTransfer::SRGB) {
+                        const sony2fuji::RGB fg(
+                            toFGamut[0][0] * lin.r + toFGamut[0][1] * lin.g + toFGamut[0][2] * lin.b,
+                            toFGamut[1][0] * lin.r + toFGamut[1][1] * lin.g + toFGamut[1][2] * lin.b,
+                            toFGamut[2][0] * lin.r + toFGamut[2][1] * lin.g + toFGamut[2][2] * lin.b);
+                        lutIn = {
+                            sony2fuji::encodePhotoLog(fg.r, lut->inputTransfer()),
+                            sony2fuji::encodePhotoLog(fg.g, lut->inputTransfer()),
+                            sony2fuji::encodePhotoLog(fg.b, lut->inputTransfer())
+                        };
+                    }
+                    const auto dMin = lut->domainMin(), dMax = lut->domainMax();
+                    const float nr = std::clamp((lutIn.r - dMin.r) / (dMax.r - dMin.r), 0.f, 1.f);
+                    const float ng = std::clamp((lutIn.g - dMin.g) / (dMax.g - dMin.g), 0.f, 1.f);
+                    const float nb = std::clamp((lutIn.b - dMin.b) / (dMax.b - dMin.b), 0.f, 1.f);
+                    const auto looked = sony2fuji::detail::interpolateLUT(table.data(), sz, nr, ng, nb);
+                    out = {
+                        base.r + (looked.r - base.r) * strength,
+                        base.g + (looked.g - base.g) * strength,
+                        base.b + (looked.b - base.b) * strength
+                    };
+                }
+                cpuRef.pixels[i] = out;
+            }
+            const float diff = okDisplay ? maxPixelDiff(gpuDisplay, cpuRef) : std::numeric_limits<float>::infinity();
+            const float deltaVsScene = (okDisplay && okScene) ? maxPixelDiff(gpuDisplay, gpuScene) : 0.0f;
+            checkPass(okDisplay && diff <= (2.0f / 255.0f),
+                      "GLES DisplayInput [" + label + "] parity maxDiff=" + std::to_string(diff));
+            checkPass(deltaVsScene > 0.02f,
+                      "GLES DisplayInput [" + label + "] differs from scene neutral (delta=" +
+                      std::to_string(deltaVsScene) + ")");
+        };
+
+        checkDisplayLook("no LUT", nullptr, nullptr, 0.0f);
+        checkDisplayLook("sRGB LUT @ 0.70", srgbLut, nullptr, 0.70f);
+        checkDisplayLook("FLog2 LUT @ 0.65", flog2Lut, nullptr, 0.65f);
+        checkDisplayLook("DCP .rlook @ 0.60", nullptr, dcp, 0.60f);
+    }
+
+    // 2. ViewportROI (global precomputed fields + roiMap UV/global coordinates) parity in GLES SPIR-V VM.
+    {
+        const int fullW = 96, fullH = 64;
+        sony2fuji::ImageData full(fullW, fullH);
+        for (int y = 0; y < fullH; ++y) {
+            for (int x = 0; x < fullW; ++x) {
+                float r = 0.08f + 0.75f * float(x) / (fullW - 1);
+                float g = 0.06f + 0.65f * float(y) / (fullH - 1);
+                float b = 0.12f + 0.40f * std::sin(float(x) * 0.25f) * std::cos(float(y) * 0.21f);
+                // Put bright specular highlight OUTSIDE the ROI tile (top-left) to test global guide sampling!
+                if (x < 16 && y < 14) {
+                    r = 1.6f; g = 1.4f; b = 1.2f;
+                }
+                full.at(x, y) = sony2fuji::RGB(std::max(0.01f, r), std::max(0.01f, g), std::max(0.01f, b));
+            }
+        }
+        const int x0 = 28, y0 = 18, tileW = 40, tileH = 30;
+        sony2fuji::ImageData tile(tileW, tileH);
+        for (int y = 0; y < tileH; ++y)
+            for (int x = 0; x < tileW; ++x)
+                tile.at(x, y) = full.at(x0 + x, y0 + y);
+
+        const sony2fuji::SubRectMap roiMap{fullW, fullH, double(x0), double(y0), double(tileW), double(tileH)};
+
+        // Build global guide fields from full canvas (mirrors processPreviewRoi guide pass).
+        sony2fuji::ImageData guide = full;
+        const sony2fuji::BasicToneV3 basicTone{0.55f, 0.50f};
+        auto basicField = std::make_shared<sony2fuji::BasicToneV3Field>(
+            sony2fuji::buildBasicToneV3Field(guide, fullW, fullH));
+        sony2fuji::applyBasicToneV3WithField(guide, basicTone, *basicField);
+        for (auto& p : guide.pixels) {
+            p = {
+                sony2fuji::GammaConverter::applySRGBGamma(p.r),
+                sony2fuji::GammaConverter::applySRGBGamma(p.g),
+                sony2fuji::GammaConverter::applySRGBGamma(p.b)
+            };
+        }
+        auto dehazeField = std::make_shared<sony2fuji::DehazeAnalysis>(
+            sony2fuji::buildDehazeAnalysis(guide, fullW, fullH, sony2fuji::ProcessingVersion::BasicV3));
+        sony2fuji::applyDehazeWithAnalysis(guide, 0.35f, *dehazeField);
+        auto clarityField = std::make_shared<sony2fuji::ClarityField>(
+            sony2fuji::buildClarityField(guide, fullW, fullH, sony2fuji::ProcessingVersion::BasicV3));
+        sony2fuji::applyClarityWithField(guide, 0.40f, *clarityField);
+        sony2fuji::FilmOpticsOptions optics{};
+        optics.halationAmount = 55.0f; optics.halationThreshold = 60.0f; optics.halationRadius = 40.0f; optics.halationHue = -20.0f;
+        optics.bloomAmount = 45.0f; optics.bloomThreshold = 58.0f; optics.bloomRadius = 45.0f;
+        auto opticsField = std::make_shared<sony2fuji::FilmOpticsField>(
+            sony2fuji::buildFilmOpticsField(guide, fullW, fullH, optics));
+
+        sony2fuji::RenderParams params{};
+        params.intent = sony2fuji::RenderIntent::Final;
+        params.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+        params.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        params.displayInput = true;
+        params.preserveSourceResolution = true;
+        params.brightness = 1.0f;
+        params.contrast = 1.0f;
+        params.saturation = 1.0f;
+        params.temperature = 6500.0f;
+        params.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+        params.basicV3 = true;
+        params.basicTone = basicTone;
+        params.basicToneField = basicField;
+        params.atmosphere.dehaze = 0.35f;
+        params.atmosphere.clarity = 0.40f;
+        params.atmosphere.texture = 0.35f;
+        params.filmOptics = optics;
+        params.effects.vignetteAmount = -50.0f;
+        params.effects.vignetteMidpoint = 40.0f;
+        params.effects.vignetteFeather = 50.0f;
+        params.effects.grainAmount = 35.0f;
+        params.effects.grainSize = 25.0f;
+        params.effects.grainRoughness = 50.0f;
+        params.roiMap = roiMap;
+        params.precomputedDehaze = dehazeField;
+        params.precomputedClarity = clarityField;
+        params.precomputedFilmOptics = opticsField;
+
+        sony2fuji::ImageData gpuRoi;
+        const bool okRoi = renderer.render(tile, sony2fuji::ColorSpace::sRGB, params, tileW, tileH, 0, gpuRoi);
+
+        // Compare against exact CPU ROI tile chain.
+        sony2fuji::ImageData cpuRef = tile;
+        sony2fuji::applyBasicToneV3WithField(cpuRef, basicTone, *basicField, roiMap);
+        for (auto& p : cpuRef.pixels) {
+            p = {
+                sony2fuji::GammaConverter::applySRGBGamma(p.r),
+                sony2fuji::GammaConverter::applySRGBGamma(p.g),
+                sony2fuji::GammaConverter::applySRGBGamma(p.b)
+            };
+        }
+        sony2fuji::applyDehazeWithAnalysis(cpuRef, 0.35f, *dehazeField, roiMap);
+        sony2fuji::applyClarityWithField(cpuRef, 0.40f, *clarityField, roiMap);
+        const auto [texW, texH] = sony2fuji::resolveTextureSourceSize(tileW, tileH, roiMap);
+        sony2fuji::applyTexture(cpuRef, 0.35f, texW, texH);
+        sony2fuji::applyFilmOpticsWithField(cpuRef, *opticsField, optics, roiMap);
+        sony2fuji::applyPhotoEffectsROI(cpuRef, params.effects, roiMap);
+
+        // Also render WITHOUT roiMap to prove roiMap actively changes UV/vignette/grain coordinates!
+        params.roiMap = {};
+        sony2fuji::ImageData gpuNoRoi;
+        const bool okNoRoi = renderer.render(tile, sony2fuji::ColorSpace::sRGB, params, tileW, tileH, 0, gpuNoRoi);
+
+        const float diff = okRoi ? maxPixelDiff(gpuRoi, cpuRef) : std::numeric_limits<float>::infinity();
+        const float roiDelta = (okRoi && okNoRoi) ? maxPixelDiff(gpuRoi, gpuNoRoi) : 0.0f;
+        checkPass(okRoi && renderer.lastRenderResident(),
+                  "GLES SPIR-V VM ViewportROI runs on unified GPU-resident path");
+        checkPass(rawlabtest::glesVmStats().createContextCalls == 1,
+                  "GLES SPIR-V VM ViewportROI stays in single EGLContext (contexts=" +
+                  std::to_string(rawlabtest::glesVmStats().createContextCalls) + ")");
+        checkPass(okRoi && diff <= (2.0f / 255.0f),
+                  "GLES SPIR-V VM ViewportROI full-stack parity maxDiff=" + std::to_string(diff));
+        checkPass(roiDelta > 0.05f,
+                  "GLES SPIR-V VM ViewportROI differs from local non-ROI coordinates (delta=" +
+                  std::to_string(roiDelta) + ")");
+    }
+}
+
 void testT1bGlesUnifiedContextAndResidency() {
     rawlabtest::glesVmStats().resetCounters();
     rawlabtest::glesVmConfig() = {};
@@ -1476,6 +1699,7 @@ int main(int argc, char** argv) {
     testChromaDenoiseUsesWorkingBands();
     testFilmOpticsAndNegativeGrainParity();
     testCombinedV014AllFeaturesGlesParity();
+    testDisplayInputAndViewportRoiGlesParity();
     testT1bGlesUnifiedContextAndResidency();
     testBasicV3AndToneFieldParity();
     testColorScienceGlesParity();

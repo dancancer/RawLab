@@ -66,6 +66,38 @@ func comparePNG(_ expected: URL, _ actual: URL, _ label: String) throws {
     try check(pixelData(a) == pixelData(b), "\(label): decoded PNG pixels match exactly")
 }
 
+func comparePNGClose(_ expected: URL, _ actual: URL, _ label: String, maxChannelDiff16: Int = 514) throws {
+    let a = try image(expected)
+    let b = try image(actual)
+    try check(a.bitsPerComponent == 16 && b.bitsPerComponent == 16,
+              "\(label): both outputs are 16-bit PNG")
+    try check(a.width == b.width && a.height == b.height,
+              "\(label): output dimensions match (\(a.width)x\(a.height))")
+    let da = pixelData(a)
+    let db = pixelData(b)
+    try check(da.count == db.count && da.count % 2 == 0,
+              "\(label): 16-bit PNG buffer byte counts match (\(da.count) vs \(db.count))")
+    let littleA = a.bitmapInfo.contains(.byteOrder16Little)
+    let littleB = b.bitmapInfo.contains(.byteOrder16Little)
+    var maxDiff = 0
+    da.withUnsafeBytes { rawA in
+        db.withUnsafeBytes { rawB in
+            let ba = rawA.bindMemory(to: UInt8.self)
+            let bb = rawB.bindMemory(to: UInt8.self)
+            var i = 0
+            while i < ba.count {
+                let va = littleA ? (Int(ba[i]) | (Int(ba[i + 1]) << 8)) : ((Int(ba[i]) << 8) | Int(ba[i + 1]))
+                let vb = littleB ? (Int(bb[i]) | (Int(bb[i + 1]) << 8)) : ((Int(bb[i]) << 8) | Int(bb[i + 1]))
+                let d = abs(va - vb)
+                if d > maxDiff { maxDiff = d }
+                i += 2
+            }
+        }
+    }
+    try check(maxDiff <= maxChannelDiff16,
+              "\(label): decoded 16-bit PNG pixels match within GPU/CPU parity (maxDiff16=\(maxDiff))")
+}
+
 func writeImage(_ image: CGImage, to url: URL, type: CFString,
                         properties: [CFString: Any]) -> Bool {
     guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else { return false }

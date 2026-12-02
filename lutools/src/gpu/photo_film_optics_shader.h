@@ -32,8 +32,9 @@ struct FilmOpticsGpuParams {
     float bloomThresholdNorm = 0.672f;
     float coreWeight = 0.40f;
     float tailWeight = 0.60f;
+    float roiRect[4] = {0.0f, 0.0f, 1.0f, 1.0f}; // offsetX, offsetY, scaleX, scaleY
 };
-static_assert(sizeof(FilmOpticsGpuParams) == 96, "FilmOptics GPU parameter layout");
+static_assert(sizeof(FilmOpticsGpuParams) == 112, "FilmOptics GPU parameter layout");
 
 // Shared cross-dialect arithmetic body consumed by Metal, GLSL ES 3.10, and HLSL cs_5_0.
 // Dialect preamble defines `V3` (`float3` in Metal/HLSL, `vec3` in GLSL).
@@ -149,6 +150,7 @@ struct FilmOpticsParams {
     float bloomThresholdNorm;
     float coreWeight;
     float tailWeight;
+    float roiRect[4];
 };
 )metal";
 
@@ -339,16 +341,18 @@ kernel void filmOpticsComposite(
     uint x = gid % p.width;
     uint y = gid / p.width + p.rowOffset;
     float3 pixel = float3(source[gid]);
+    float u = p.roiRect[0] + ((float(x) + 0.5f) / float(p.width)) * p.roiRect[2];
+    float v = p.roiRect[1] + ((float(y) + 0.5f) / float(p.height)) * p.roiRect[3];
     float halGlow = 0.0f;
     if (p.halationAmountNorm > 0.0f && p.halProxyWidth > 0u && p.halProxyHeight > 0u) {
-        float hx = (float(x) + 0.5f) * (float(p.halProxyWidth) / float(p.width)) - 0.5f;
-        float hy = (float(y) + 0.5f) * (float(p.halProxyHeight) / float(p.height)) - 0.5f;
+        float hx = u * float(p.halProxyWidth) - 0.5f;
+        float hy = v * float(p.halProxyHeight) - 0.5f;
         halGlow = foSampleProxy1(glowBuffer, 0u, p.halProxyWidth, p.halProxyHeight, hx, hy);
     }
     float3 bloomGlow = float3(0.0f);
     if (p.bloomAmountNorm > 0.0f && p.bloomProxyWidth > 0u && p.bloomProxyHeight > 0u) {
-        float bx = (float(x) + 0.5f) * (float(p.bloomProxyWidth) / float(p.width)) - 0.5f;
-        float by = (float(y) + 0.5f) * (float(p.bloomProxyHeight) / float(p.height)) - 0.5f;
+        float bx = u * float(p.bloomProxyWidth) - 0.5f;
+        float by = v * float(p.bloomProxyHeight) - 0.5f;
         bloomGlow = foSampleProxy3(glowBuffer, p.bloomOffsetFloats, p.bloomProxyWidth, p.bloomProxyHeight, bx, by);
     }
     destination[gid] = packed_float3(foApplyOpticsBlend(pixel, halGlow, bloomGlow, p.halationAmountNorm, p.halationHueNorm, p.bloomAmountNorm));
