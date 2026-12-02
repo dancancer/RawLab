@@ -72,21 +72,42 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const ImageData& image, LumFn&& pixel
     const int width = std::max(1, std::min(image.width, int(std::lround(sourceWidth * scale))));
     const int height = std::max(1, std::min(image.height, int(std::lround(sourceHeight * scale))));
     const double sx = double(image.width) / width, sy = double(image.height) / height;
+    const double invArea = 1.0 / (sx * sy);
+    const RGB* pixels = image.pixels.data();
+    const int imgW = image.width, imgH = image.height;
     std::vector<float> guide(size_t(width) * height);
     parallelPixelRanges(guide.size(), [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
             const int x = int(i % width), y = int(i / width);
             const double left = x * sx, right = (x + 1) * sx, top = y * sy, bottom = (y + 1) * sy;
+            const int iy0 = int(top), iy1 = std::min(imgH, int(std::ceil(bottom)));
+            const int ix0 = int(left), ix1 = std::min(imgW, int(std::ceil(right)));
             double sum = 0;
-            for (int iy = int(top); iy < std::min(image.height, int(std::ceil(bottom))); ++iy) {
-                for (int ix = int(left); ix < std::min(image.width, int(std::ceil(right))); ++ix) {
-                    const double weight = (std::min(right, double(ix + 1)) - std::max(left, double(ix))) *
-                        (std::min(bottom, double(iy + 1)) - std::max(top, double(iy)));
-                    const float light = pixelLuminance(image.at(ix, iy));
-                    sum += weight * std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+            for (int iy = iy0; iy < iy1; ++iy) {
+                const double wy = std::min(bottom, double(iy + 1)) - std::max(top, double(iy));
+                const RGB* row = pixels + size_t(iy) * imgW;
+                if (ix1 - ix0 >= 3) {
+                    const double wxLeft = std::min(right, double(ix0 + 1)) - std::max(left, double(ix0));
+                    const float lLeft = pixelLuminance(row[ix0]);
+                    sum += (wxLeft * wy) * std::log2(std::max(std::isfinite(lLeft) ? lLeft : 0.f, 1e-7f) / .1845f);
+                    double mid = 0;
+                    for (int ix = ix0 + 1; ix < ix1 - 1; ++ix) {
+                        const float light = pixelLuminance(row[ix]);
+                        mid += std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+                    }
+                    sum += wy * mid;
+                    const double wxRight = std::min(right, double(ix1)) - std::max(left, double(ix1 - 1));
+                    const float lRight = pixelLuminance(row[ix1 - 1]);
+                    sum += (wxRight * wy) * std::log2(std::max(std::isfinite(lRight) ? lRight : 0.f, 1e-7f) / .1845f);
+                } else {
+                    for (int ix = ix0; ix < ix1; ++ix) {
+                        const double weight = (std::min(right, double(ix + 1)) - std::max(left, double(ix))) * wy;
+                        const float light = pixelLuminance(row[ix]);
+                        sum += weight * std::log2(std::max(std::isfinite(light) ? light : 0.f, 1e-7f) / .1845f);
+                    }
                 }
             }
-            guide[i] = static_cast<float>(sum / (sx * sy));
+            guide[i] = static_cast<float>(sum * invArea);
         }
     });
 

@@ -32,22 +32,53 @@ ImageData analysisImage(const ImageData& source, int sourceWidth, int sourceHeig
     const int height=std::max(1,int(std::lround(sourceHeight*scale)));
     ImageData result(width,height);
     const double sx=double(source.width)/width, sy=double(source.height)/height;
+    const double invArea=1.0/(sx*sy);
+    const RGB* srcPixels=source.pixels.data();
+    RGB* dstPixels=result.pixels.data();
+    const int srcW=source.width, srcH=source.height;
     parallelPixelRanges(result.pixels.size(), [&](size_t first, size_t last) {
         for(size_t index=first;index<last;++index) {
             const int y=static_cast<int>(index / width), x=static_cast<int>(index % width);
             const double left=x*sx,right=(x+1)*sx,top=y*sy,bottom=(y+1)*sy;
+            const int iy0=int(top), iy1=std::min(srcH,int(std::ceil(bottom)));
+            const int ix0=int(left), ix1=std::min(srcW,int(std::ceil(right)));
             double r=0,g=0,b=0;
-            for(int iy=int(top);iy<std::min(source.height,int(std::ceil(bottom)));++iy)
-                for(int ix=int(left);ix<std::min(source.width,int(std::ceil(right)));++ix) {
-                    const double weight=(std::min(right,double(ix+1))-std::max(left,double(ix)))*
-                        (std::min(bottom,double(iy+1))-std::max(top,double(iy)));
-                    const auto& p=source.at(ix,iy);
-                    // 扩展工作值仅在统计里限幅；应用阶段保留其连续的工作范围。
-                    r+=weight*decode(std::clamp(p.r,0.f,1.f));
-                    g+=weight*decode(std::clamp(p.g,0.f,1.f));
-                    b+=weight*decode(std::clamp(p.b,0.f,1.f));
+            for(int iy=iy0;iy<iy1;++iy) {
+                const double wy=std::min(bottom,double(iy+1))-std::max(top,double(iy));
+                const RGB* row=srcPixels+size_t(iy)*srcW;
+                if(ix1-ix0>=3) {
+                    const double wxLeft=std::min(right,double(ix0+1))-std::max(left,double(ix0));
+                    const double wLeft=wxLeft*wy;
+                    const RGB& pLeft=row[ix0];
+                    r+=wLeft*decode(std::clamp(pLeft.r,0.f,1.f));
+                    g+=wLeft*decode(std::clamp(pLeft.g,0.f,1.f));
+                    b+=wLeft*decode(std::clamp(pLeft.b,0.f,1.f));
+                    double mr=0,mg=0,mb=0;
+                    for(int ix=ix0+1;ix<ix1-1;++ix) {
+                        const RGB& p=row[ix];
+                        mr+=decode(std::clamp(p.r,0.f,1.f));
+                        mg+=decode(std::clamp(p.g,0.f,1.f));
+                        mb+=decode(std::clamp(p.b,0.f,1.f));
+                    }
+                    r+=wy*mr; g+=wy*mg; b+=wy*mb;
+                    const double wxRight=std::min(right,double(ix1))-std::max(left,double(ix1-1));
+                    const double wRight=wxRight*wy;
+                    const RGB& pRight=row[ix1-1];
+                    r+=wRight*decode(std::clamp(pRight.r,0.f,1.f));
+                    g+=wRight*decode(std::clamp(pRight.g,0.f,1.f));
+                    b+=wRight*decode(std::clamp(pRight.b,0.f,1.f));
+                } else {
+                    for(int ix=ix0;ix<ix1;++ix) {
+                        const double weight=(std::min(right,double(ix+1))-std::max(left,double(ix)))*wy;
+                        const RGB& p=row[ix];
+                        // 扩展工作值仅在统计里限幅；应用阶段保留其连续的工作范围。
+                        r+=weight*decode(std::clamp(p.r,0.f,1.f));
+                        g+=weight*decode(std::clamp(p.g,0.f,1.f));
+                        b+=weight*decode(std::clamp(p.b,0.f,1.f));
+                    }
                 }
-            result.at(x,y)=RGB(r/(sx*sy),g/(sx*sy),b/(sx*sy));
+            }
+            dstPixels[index]=RGB(r*invArea,g*invArea,b*invArea);
         }
     });
     return result;
@@ -226,7 +257,7 @@ void applyClarityWithField(ImageData& image, float amount, const ClarityField& f
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         for (size_t index = first; index < last; ++index) {
             const int y = static_cast<int>(index / image.width), x = static_cast<int>(index % image.width);
-            auto& encodedPixel = image.at(x, y); if (!finite(encodedPixel)) continue;
+            auto& encodedPixel = image.pixels[index]; if (!finite(encodedPixel)) continue;
             const bool bounded = inGamut(encodedPixel);
             const auto p = linear(encodedPixel); const float luma = luminance(p);
             const float ax = hasRoi
@@ -280,6 +311,27 @@ DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int 
     return state;
 }
 
+const DehazeAnalysis& resolveDehazeAnalysis(const ImageData& image, DehazeAnalysis* cache,
+    int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& local) {
+    if (image.width <= 0 || image.height <= 0) return local;
+    if (sourceWidth <= 0 || sourceHeight <= 0) { sourceWidth = image.width; sourceHeight = image.height; }
+    const auto analysis = analysisImage(image, sourceWidth, sourceHeight);
+    auto& state = cache ? *cache : local;
+    const auto key = fingerprint(analysis);
+    if (state.slope.empty() || state.processingVersion != version || state.fingerprint != key ||
+        state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
+        state.workingWidth != image.width || state.workingHeight != image.height) {
+        analyzeDehaze(analysis, state, version);
+        state.fingerprint = key;
+        state.processingVersion = version;
+        state.sourceWidth = sourceWidth;
+        state.sourceHeight = sourceHeight;
+        state.workingWidth = image.width;
+        state.workingHeight = image.height;
+    }
+    return state;
+}
+
 void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) {
     if (amount == 0 || image.width <= 0 || image.height <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
     const bool basicV3 = state.processingVersion == ProcessingVersion::BasicV3;
@@ -288,7 +340,7 @@ void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysi
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         for (size_t index = first; index < last; ++index) {
             const int y = static_cast<int>(index / image.width), x = static_cast<int>(index % image.width);
-            auto& encodedPixel = image.at(x, y); if (!finite(encodedPixel)) continue;
+            auto& encodedPixel = image.pixels[index]; if (!finite(encodedPixel)) continue;
             const bool bounded = inGamut(encodedPixel);
             if (amount > 0 && !bounded) continue;
             const auto p = linear(encodedPixel); const float luma = luminance(p);
@@ -323,16 +375,8 @@ void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysi
 
 void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache, int sourceWidth, int sourceHeight, ProcessingVersion version) {
     if (amount == 0 || image.width <= 0 || image.height <= 0) return;
-    if (sourceWidth <= 0 || sourceHeight <= 0) { sourceWidth = image.width; sourceHeight = image.height; }
-    const auto analysis = analysisImage(image, sourceWidth, sourceHeight);
-    DehazeAnalysis local; auto& state = cache ? *cache : local;
-    const auto key = fingerprint(analysis);
-    if (state.slope.empty() || state.processingVersion != version || state.fingerprint != key || state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
-        state.workingWidth != image.width || state.workingHeight != image.height) {
-        analyzeDehaze(analysis, state, version); state.fingerprint = key; state.processingVersion = version;
-        state.sourceWidth = sourceWidth; state.sourceHeight = sourceHeight;
-        state.workingWidth = image.width; state.workingHeight = image.height;
-    }
+    DehazeAnalysis local;
+    const auto& state = resolveDehazeAnalysis(image, cache, sourceWidth, sourceHeight, version, local);
     applyDehazeWithAnalysis(image, amount, state, {});
 }
 

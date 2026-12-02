@@ -235,6 +235,7 @@ public:
     GpuFallbackReason gpuFallbackReason() const noexcept { return gpuFallbackReason_; }
     const std::string& gpuError() const noexcept { return gpuErrorDetail_; }
     uint64_t rawDecodeCount() const noexcept { return rawDecodeCount_; }
+    uint64_t dehazeAnalysisBuilds() const noexcept { return dehazeAnalysis_.builds; }
 
     // Raw & processing controls
     void setRawExposureMode(RawExposureMode mode) noexcept { rawExposureMode_ = mode; }
