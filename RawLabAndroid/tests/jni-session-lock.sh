@@ -49,6 +49,7 @@ CORE_CXXFLAGS=(
   -I"$ROOT/lutools/include"
   -I"$ROOT/lutools/src"
 )
+"$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/core/cpu_executor.cpp" -o "$TMP/cpu_executor.o"
 "$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/core/photo_geometry.cpp" -o "$TMP/photo_geometry.o"
 "$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/core/inspection_overlay.cpp" -o "$TMP/inspection_overlay.o"
 "$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/ffi/inspection_c.cpp" -o "$TMP/inspection_c.o"
@@ -66,7 +67,7 @@ CORE_CXXFLAGS=(
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_camera_focus.cpp" -o "$TMP/jni_camera_focus.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/tests/jni_session_lock_test.cpp" -o "$TMP/jni_session_lock_test.o"
 "$CXX" -std=c++17 -O2 -pthread \
-  "$TMP/photo_geometry.o" "$TMP/inspection_overlay.o" "$TMP/inspection_c.o" \
+  "$TMP/cpu_executor.o" "$TMP/photo_geometry.o" "$TMP/inspection_overlay.o" "$TMP/inspection_c.o" \
   "$TMP/viewport_pyramid.o" "$TMP/viewport_pyramid_c.o" \
   "$TMP/sony_ptpip.o" "$TMP/sony_ptpip_c.o" \
   "$TMP/jni_sdr.o" "$TMP/jni_hdr.o" "$TMP/jni_hdr_display.o" "$TMP/jni_lens_lut.o" "$TMP/jni_inspection.o" "$TMP/jni_viewport.o" "$TMP/jni_camera_protocol.o" "$TMP/jni_camera_focus.o" \

@@ -1,7 +1,10 @@
 #include "gpu/image_stats.h"
+#include "core/parallel_pixels.h"
 
+#include <array>
 #include <cstddef>
 #include <limits>
+#include <mutex>
 #include <utility>
 
 namespace {
@@ -84,28 +87,62 @@ bool computeImageStatsCPU(const PixelBufferView& buffer, ImageStats& output, boo
         if (includeClipping) result.clipping.assign(layout.maskBytes, 0);
 
         const bool bgra = buffer.format == PixelBufferFormat::BGRA8;
-        for (uint32_t y = 0; y < buffer.height; ++y) {
+        auto processRow = [&](uint32_t y, std::array<uint32_t, 768>& hist,
+                              uint32_t& highlights, uint32_t& shadows) {
             const uint8_t* row = layout.data +
                 static_cast<size_t>(y) * static_cast<size_t>(buffer.strideBytes);
+            uint8_t* maskRow = includeClipping
+                ? result.clipping.data() + static_cast<size_t>(y) * buffer.width * 4
+                : nullptr;
             for (uint32_t x = 0; x < buffer.width; ++x) {
                 const size_t pixelOffset = static_cast<size_t>(x) * layout.channels;
                 const uint8_t r = row[pixelOffset + (bgra ? 2 : 0)];
                 const uint8_t g = row[pixelOffset + 1];
                 const uint8_t b = row[pixelOffset + (bgra ? 0 : 2)];
-                ++result.histogram[r];
-                ++result.histogram[256 + g];
-                ++result.histogram[512 + b];
+                ++hist[r];
+                ++hist[256 + g];
+                ++hist[512 + b];
 
-                const size_t maskOffset =
-                    (static_cast<size_t>(y) * buffer.width + x) * 4;
-                uint8_t* mask = includeClipping ? result.clipping.data() + maskOffset : nullptr;
                 if (r == 255 || g == 255 || b == 255) {
-                    ++result.highlights;
-                    if (mask) { mask[0] = 255; mask[3] = 160; }
+                    ++highlights;
+                    if (maskRow) {
+                        uint8_t* mask = maskRow + static_cast<size_t>(x) * 4;
+                        mask[0] = 255;
+                        mask[3] = 160;
+                    }
                 } else if (r == 0 && g == 0 && b == 0) {
-                    ++result.shadows;
-                    if (mask) { mask[1] = 130; mask[2] = 255; mask[3] = 160; }
+                    ++shadows;
+                    if (maskRow) {
+                        uint8_t* mask = maskRow + static_cast<size_t>(x) * 4;
+                        mask[1] = 130;
+                        mask[2] = 255;
+                        mask[3] = 160;
+                    }
                 }
+            }
+        };
+
+        if (buffer.height <= static_cast<uint32_t>(std::numeric_limits<int>::max()) &&
+            buffer.width <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+            std::mutex mergeMutex;
+            parallelRowRanges(static_cast<int>(buffer.height), static_cast<int>(buffer.width),
+                [&](int firstRow, int lastRow) {
+                    std::array<uint32_t, 768> localHist{};
+                    uint32_t localHighlights = 0;
+                    uint32_t localShadows = 0;
+                    for (int y = firstRow; y < lastRow; ++y) {
+                        processRow(static_cast<uint32_t>(y), localHist, localHighlights, localShadows);
+                    }
+                    std::lock_guard<std::mutex> lock(mergeMutex);
+                    for (size_t i = 0; i < 768; ++i) {
+                        result.histogram[i] += localHist[i];
+                    }
+                    result.highlights += localHighlights;
+                    result.shadows += localShadows;
+                });
+        } else {
+            for (uint32_t y = 0; y < buffer.height; ++y) {
+                processRow(y, result.histogram, result.highlights, result.shadows);
             }
         }
 

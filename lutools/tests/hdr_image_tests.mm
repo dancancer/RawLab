@@ -2,6 +2,7 @@
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "platform/hdr_image.h"
 #include "core/hdr_jpeg.h"
+#include "core/hdr_srgb_lut.h"
 #import <Foundation/Foundation.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -148,8 +149,189 @@ void tiledExports(NSURL* directory) API_AVAILABLE(macos(15.0), ios(18.0)) {
     dngConfig.output_format = SONY2FUJI_OUTPUT_DNG; dngConfig.quality = 95;
     require(sony2fuji_hdr_export_sdr(&rendered, &dngConfig, dngReference.c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
         "Full-frame DNG reference failed");
-    require(run(dng, SONY2FUJI_HDR_TILED_SDR_DNG) == SONY2FUJI_STATUS_OK && read(dng) == read(dngReference),
-        "Tiled DNG differs from the full-frame pixels, tags or previews");
+    require(run(dng, SONY2FUJI_HDR_TILED_SDR_DNG) == SONY2FUJI_STATUS_OK,
+        "Tiled DNG export from raster source failed");
+    {
+        struct TiffCloseGuard {
+            TIFF* tif = nullptr;
+            ~TiffCloseGuard() { if (tif) TIFFClose(tif); }
+        } actualTif{TIFFOpen(dng.c_str(), "r")}, refTif{TIFFOpen(dngReference.c_str(), "r")};
+        require(actualTif.tif && refTif.tif, "Cannot open tiled/reference DNG for parity verification");
+
+        uint32_t thumbW0 = 0, thumbH0 = 0, thumbW1 = 0, thumbH1 = 0;
+        uint16_t comp0 = 0, comp1 = 0, photo0 = 0, photo1 = 0, ori0 = 0, ori1 = 0;
+        uint16_t subCount0 = 0, subCount1 = 0;
+        uint64_t* subIfds0 = nullptr;
+        uint64_t* subIfds1 = nullptr;
+        require(TIFFGetField(actualTif.tif, TIFFTAG_IMAGEWIDTH, &thumbW0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGEWIDTH, &thumbW1) && thumbW0 == thumbW1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_IMAGELENGTH, &thumbH0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGELENGTH, &thumbH1) && thumbH0 == thumbH1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_COMPRESSION, &comp0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_COMPRESSION, &comp1) && comp0 == comp1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_PHOTOMETRIC, &photo0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_PHOTOMETRIC, &photo1) && photo0 == photo1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_ORIENTATION, &ori0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_ORIENTATION, &ori1) && ori0 == ori1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_SUBIFD, &subCount0, &subIfds0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_SUBIFD, &subCount1, &subIfds1) &&
+                subCount0 == 2 && subCount1 == 2 && subIfds0 && subIfds1,
+                "Tiled DNG IFD0 tags/SubIFDs differ from full-frame reference");
+
+        const uint64_t rawOff0 = subIfds0[0], previewOff0 = subIfds0[1];
+        const uint64_t rawOff1 = subIfds1[0], previewOff1 = subIfds1[1];
+        require(TIFFSetSubDirectory(actualTif.tif, rawOff0) && TIFFSetSubDirectory(refTif.tif, rawOff1),
+                "Cannot select LinearRaw SubIFD in DNG");
+        uint32_t w0 = 0, h0 = 0, w1 = 0, h1 = 0;
+        uint16_t bps0 = 0, bps1 = 0, spp0 = 0, spp1 = 0, fmt0 = 0, fmt1 = 0, rawPhoto0 = 0, rawPhoto1 = 0;
+        require(TIFFGetField(actualTif.tif, TIFFTAG_IMAGEWIDTH, &w0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGEWIDTH, &w1) && w0 == w1 && w0 == rendered.sdr.width &&
+                TIFFGetField(actualTif.tif, TIFFTAG_IMAGELENGTH, &h0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGELENGTH, &h1) && h0 == h1 && h0 == rendered.sdr.height &&
+                TIFFGetField(actualTif.tif, TIFFTAG_BITSPERSAMPLE, &bps0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_BITSPERSAMPLE, &bps1) && bps0 == 16 && bps1 == 16 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_SAMPLESPERPIXEL, &spp0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_SAMPLESPERPIXEL, &spp1) && spp0 == 3 && spp1 == 3 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_SAMPLEFORMAT, &fmt0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_SAMPLEFORMAT, &fmt1) && fmt0 == SAMPLEFORMAT_UINT && fmt1 == SAMPLEFORMAT_UINT &&
+                TIFFGetField(actualTif.tif, TIFFTAG_PHOTOMETRIC, &rawPhoto0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_PHOTOMETRIC, &rawPhoto1) && rawPhoto0 == 34892 && rawPhoto1 == 34892,
+                "Tiled DNG LinearRaw tags/canvas differ from full-frame reference");
+
+        std::vector<uint16_t> rowA(size_t(w0) * 3), rowB(size_t(w0) * 3);
+        double maxSrgbDiff = 0.0, srgbAbsSum = 0.0;
+        for (uint32_t y = 0; y < h0; ++y) {
+            require(TIFFReadScanline(actualTif.tif, rowA.data(), y, 0) >= 0 &&
+                    TIFFReadScanline(refTif.tif, rowB.data(), y, 0) >= 0,
+                    "Failed reading LinearRaw scanline from DNG");
+            for (size_t i = 0; i < rowA.size(); ++i) {
+                const double sA = hdr::linearToSrgbUnit(float(rowA[i]) / 65535.0f);
+                const double sB = hdr::linearToSrgbUnit(float(rowB[i]) / 65535.0f);
+                const double diff = std::abs(sA - sB);
+                maxSrgbDiff = std::max(maxSrgbDiff, diff);
+                srgbAbsSum += diff;
+            }
+        }
+        const double maeSrgb = srgbAbsSum / double(size_t(w0) * h0 * 3);
+        require(maxSrgbDiff <= 2.0 / 255.0 + 1e-4 && maeSrgb <= 1e-3,
+                "Tiled DNG LinearRaw pixels exceeded Core Image #693 parity tolerance");
+
+        require(TIFFSetSubDirectory(actualTif.tif, previewOff0) && TIFFSetSubDirectory(refTif.tif, previewOff1),
+                "Cannot select full-size preview SubIFD in DNG");
+        uint32_t pw0 = 0, ph0 = 0, pw1 = 0, ph1 = 0;
+        uint16_t pcomp0 = 0, pcomp1 = 0;
+        require(TIFFGetField(actualTif.tif, TIFFTAG_IMAGEWIDTH, &pw0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGEWIDTH, &pw1) && pw0 == pw1 && pw0 == w0 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_IMAGELENGTH, &ph0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGELENGTH, &ph1) && ph0 == ph1 && ph0 == h0 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_COMPRESSION, &pcomp0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_COMPRESSION, &pcomp1) &&
+                pcomp0 == COMPRESSION_JPEG && pcomp1 == COMPRESSION_JPEG,
+                "Tiled DNG preview SubIFD tags differ from full-frame reference");
+        auto decodePreviewRgba = [](TIFF* tif, uint32_t w, uint32_t h) -> std::vector<uint8_t> {
+            const uint64_t sz = TIFFRawStripSize64(tif, 0);
+            require(sz > 0 && sz <= std::numeric_limits<uint32_t>::max(), "Invalid DNG JPEG preview size");
+            std::vector<uint8_t> jpeg(static_cast<size_t>(sz));
+            require(TIFFReadRawStrip(tif, 0, jpeg.data(), static_cast<tmsize_t>(sz)) == static_cast<tmsize_t>(sz),
+                    "Failed reading DNG JPEG preview strip");
+            NSData* nsData = [NSData dataWithBytesNoCopy:jpeg.data() length:jpeg.size() freeWhenDone:NO];
+            CGImageSourceRef imgSrc = CGImageSourceCreateWithData((__bridge CFDataRef)nsData, nullptr);
+            CGImageRef cgImg = imgSrc ? CGImageSourceCreateImageAtIndex(imgSrc, 0, nullptr) : nullptr;
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            std::vector<uint8_t> rgba(size_t(w) * h * 4, 0);
+            CGContextRef ctx = cgImg && cs ? CGBitmapContextCreate(
+                rgba.data(), w, h, 8, size_t(w) * 4, cs,
+                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : nullptr;
+            require(ctx != nullptr, "Cannot decode DNG JPEG preview");
+            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cgImg);
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(cs);
+            CGImageRelease(cgImg);
+            CFRelease(imgSrc);
+            return rgba;
+        };
+        const auto prevA = decodePreviewRgba(actualTif.tif, pw0, ph0);
+        const auto prevB = decodePreviewRgba(refTif.tif, pw1, ph1);
+        int maxPrevDiff = 0;
+        double prevAbsSum = 0.0;
+        for (size_t i = 0; i < prevA.size(); ++i) {
+            if ((i & 3u) == 3u) continue;
+            const int diff = std::abs(int(prevA[i]) - int(prevB[i]));
+            maxPrevDiff = std::max(maxPrevDiff, diff);
+            prevAbsSum += double(diff) / 255.0;
+        }
+        const double prevMae = prevAbsSum / double(size_t(pw0) * ph0 * 3);
+        require(maxPrevDiff <= 2 && prevMae <= 1e-3,
+                "Tiled DNG JPEG preview exceeded Core Image #693 parity tolerance");
+    }
+    // Deterministic in-memory stream source bypasses Core Image non-determinism (#693) for byte-exact DNG parity.
+    {
+        auto memPair = init<sony2fuji_hdr_image_pair_v1>();
+        auto bindPlane = [&](const ImageData& plane, float headroom, uint32_t kind) {
+            auto b = init<sony2fuji_hdr_buffer_v1>();
+            b.data = const_cast<RGB*>(plane.pixels.data());
+            b.width = uint32_t(plane.width);
+            b.height = uint32_t(plane.height);
+            b.stride_bytes = uint64_t(plane.width) * sizeof(RGB);
+            b.size_bytes = plane.pixels.size() * sizeof(RGB);
+            b.pixel_format = SONY2FUJI_HDR_RGB32F_LINEAR;
+            b.color_encoding = SONY2FUJI_HDR_LINEAR_SRGB;
+            b.content_headroom = headroom;
+            b.headroom_kind = kind;
+            return b;
+        };
+        memPair.hdr = bindPlane(source.hdr, source.sourceHeadroom, SONY2FUJI_HDR_HEADROOM_MEASURED);
+        memPair.sdr = bindPlane(source.sdr, 1.0f, SONY2FUJI_HDR_HEADROOM_MEASURED);
+        memPair.native_width = source.nativeWidth;
+        memPair.native_height = source.nativeHeight;
+        memPair.orientation_applied = 1;
+        memPair.source_intent = memPair.render_intent = SONY2FUJI_INTENT_FINAL;
+        memPair.source_headroom = source.sourceHeadroom;
+        memPair.source_headroom_kind = SONY2FUJI_HDR_HEADROOM_DECLARED;
+
+        auto memRendered = init<sony2fuji_hdr_image_pair_v1>();
+        require(sony2fuji_hdr_render(session, &memPair, &request, &memRendered, &diagnostic) == SONY2FUJI_STATUS_OK,
+            "Deterministic in-memory HDR render failed");
+        struct MemPairGuard {
+            sony2fuji_hdr_image_pair_v1& p;
+            ~MemPairGuard() { sony2fuji_hdr_release_pair(&p); }
+        } memGuard{memRendered};
+
+        const auto memDngRef = root / "mem-full-reference.dng";
+        const auto memDngTiled = root / "mem-tiled-output.dng";
+        require(sony2fuji_hdr_export_sdr(&memRendered, &dngConfig, memDngRef.c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+            "Deterministic in-memory full-frame DNG export failed");
+
+        auto memStream = init<sony2fuji_hdr_stream_source_v1>();
+        memStream.native_width = source.nativeWidth;
+        memStream.native_height = source.nativeHeight;
+        memStream.orientation_applied = 1;
+        memStream.source_intent = SONY2FUJI_INTENT_FINAL;
+        memStream.decode_revision = 1;
+        memStream.decoder_identifier = "deterministic-memory";
+        std::copy_n(info.source_sha256, 32, memStream.source_sha256);
+        memStream.context = &source;
+        memStream.read_rows = [](void* context, uint32_t hdr, uint32_t firstRow, uint32_t rowCount, float* out) -> sony2fuji_status {
+            const auto* src = static_cast<const HDRImagePair*>(context);
+            const auto& plane = hdr ? src->hdr : src->sdr;
+            if (!out || firstRow > uint32_t(plane.height) || rowCount > uint32_t(plane.height) - firstRow) {
+                return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+            }
+            std::copy_n(plane.pixels.data() + size_t(firstRow) * plane.width,
+                size_t(rowCount) * plane.width, reinterpret_cast<RGB*>(out));
+            return SONY2FUJI_STATUS_OK;
+        };
+        memStream.finish_decode = [](void*) -> sony2fuji_status { return SONY2FUJI_STATUS_OK; };
+
+        auto memConfig = config;
+        memConfig.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+        auto memResult = init<sony2fuji_hdr_stream_result_v1>();
+        require(sony2fuji_hdr_export_tiled(session, nullptr, &memStream, original.c_str(), &request, &memConfig,
+            SONY2FUJI_HDR_TILED_SDR_DNG, scratch.c_str(), memDngTiled.c_str(), &memResult, &diagnostic) == SONY2FUJI_STATUS_OK,
+            "Deterministic stream tiled DNG export failed");
+        require(read(memDngTiled) == read(memDngRef),
+            "Deterministic tiled DNG differs byte-for-byte from full-frame reference");
+    }
     const auto saved = read(dng);
     request.intent = SONY2FUJI_INTENT_PREVIEW;
     require(run(dng, SONY2FUJI_HDR_TILED_SDR_DNG) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&

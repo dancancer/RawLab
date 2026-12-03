@@ -46,20 +46,14 @@ bool isLowerHex64(const char* hex) {
     });
 }
 
+inline void atomicMaxFloat(std::atomic<float>& target, float value) noexcept {
+    float cur = target.load(std::memory_order_relaxed);
+    while (value > cur && !target.compare_exchange_weak(cur, value, std::memory_order_relaxed)) {}
+}
+
 float decodeSRGB(uint8_t component) {
     const float x = component / 255.0f;
     return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
-}
-
-void linearToDisplaySRGB(RGB* pixels, size_t count) {
-    parallelPixelRanges(count, [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            auto& pixel = pixels[i];
-            pixel.r = linearToSrgbUnit(pixel.r);
-            pixel.g = linearToSrgbUnit(pixel.g);
-            pixel.b = linearToSrgbUnit(pixel.b);
-        }
-    });
 }
 
 void cameraRawStatus(ErrorCode code) {
@@ -170,10 +164,22 @@ void exportSDRDNG(const HDRImagePair& pixels, uint32_t quality, const char* meta
         }
     }
     // 既有 DNG writer 消费显示编码 sRGB，并自行转成中性的 16 位整数 LinearRaw。
-    // 只烘焙 SDR 呈现，不给成片复制来源相机的 RAW 白平衡/校准标签。
-    ImageData display = pixels.sdr;
-    linearToDisplaySRGB(display.pixels.data(), display.pixels.size());
-    const auto status = saveRenderedDNG(display, file);
+    // 只烘焙 SDR 呈现，不给成片复制来源相机的 RAW 白平衡/校准标签；按行零拷贝编码免去全图副本。
+    std::vector<RGB> row(static_cast<size_t>(pixels.sdr.width));
+    const uint32_t sdrWidth = static_cast<uint32_t>(pixels.sdr.width);
+    const uint32_t sdrHeight = static_cast<uint32_t>(pixels.sdr.height);
+    RenderedDNGRows image{sdrWidth, sdrHeight, [&](uint32_t y) -> const RGB* {
+        const RGB* srcRow = pixels.sdr.pixels.data() + static_cast<size_t>(y) * sdrWidth;
+        for (uint32_t x = 0; x < sdrWidth; ++x) {
+            row[x] = {
+                linearToSrgbUnit(srcRow[x].r),
+                linearToSrgbUnit(srcRow[x].g),
+                linearToSrgbUnit(srcRow[x].b)
+            };
+        }
+        return row.data();
+    }};
+    const auto status = saveRenderedDNGRows(image, file);
     if (status == ErrorCode::OutOfMemory) {
         throw std::bad_alloc();
     }
@@ -341,17 +347,15 @@ float measureContentHeadroom(const ImageData& image, float measuredContentHeadro
     if (measuredContentHeadroom >= 1.0f) {
         return measuredContentHeadroom;
     }
-    float peak = 1.0f;
-    std::mutex peakMutex;
+    std::atomic<float> peak{1.0f};
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         float localPeak = 1.0f;
         for (size_t i = first; i < last; ++i) {
             localPeak = std::max(localPeak, cameraLuminance(image.pixels[i]));
         }
-        std::lock_guard<std::mutex> lock(peakMutex);
-        peak = std::max(peak, localPeak);
+        atomicMaxFloat(peak, localPeak);
     });
-    return peak;
+    return peak.load(std::memory_order_relaxed);
 }
 
 std::shared_ptr<const HDRLook> loadLookResource(const char* file, std::string_view expected) {
@@ -595,8 +599,7 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         pair.sdr = ImageData(pair.hdr.width, pair.hdr.height);
     }
     std::atomic<bool> nonfinite{false};
-    float fusedHeadroom = 1.0f;
-    std::mutex headroomMutex;
+    std::atomic<float> fusedHeadroom{1.0f};
     parallelPixelRanges(pair.hdr.pixels.size(), [&](size_t first, size_t last) {
         float localHeadroom = 1.0f;
         for (size_t i = first; i < last; ++i) {
@@ -613,15 +616,14 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
             }
         }
         if (!useHalfSizePreview) {
-            std::lock_guard<std::mutex> lock(headroomMutex);
-            fusedHeadroom = std::max(fusedHeadroom, localHeadroom);
+            atomicMaxFloat(fusedHeadroom, localHeadroom);
         }
     });
     if (nonfinite.load(std::memory_order_relaxed)) {
         fail(kHdrReasonNonfinite, kHdrFieldSource, "Nonfinite camera RAW pixel", RenderStatus::ProcessingError);
     }
     if (!useHalfSizePreview) {
-        pair.sourceHeadroom = fusedHeadroom;
+        pair.sourceHeadroom = fusedHeadroom.load(std::memory_order_relaxed);
         result.sourceHeadroomKind = kHdrHeadroomMeasured;
     }
 
@@ -677,15 +679,20 @@ HDRImagePair renderPair(HDRImagePair& source, bool ownedSource, const HDRRenderO
         requireCompleteFinalSource(source, "FINAL render requires the complete decoded source canvas");
     }
     const uint64_t pixels = uint64_t(source.hdr.width) * source.hdr.height;
+    const auto native = geometryOutputSize(source.hdr.width, source.hdr.height, options.geometry);
+    const auto size = hdrResizeSize(native.first, native.second, options.longEdge);
+    const bool integerGeometry = options.geometry.active() &&
+        options.geometry.straighten_degrees == 0 &&
+        options.geometry.perspective_horizontal == 0 &&
+        options.geometry.perspective_vertical == 0;
+    const uint64_t editPixels = integerGeometry ? uint64_t(native.first) * native.second : pixels;
     uint64_t extra = 0;
     if (options.hasDetail()) {
-        const auto native = geometryOutputSize(source.hdr.width, source.hdr.height, options.geometry);
-        const auto size = hdrResizeSize(native.first, native.second, options.longEdge);
         const auto halo = options.detail.halo(size.first, size.second);
         extra = uint64_t(size.first) * size.second * sizeof(RGB) +
             uint64_t(size.first) * std::min(size.second, hdrDetailBandHeight + 2 * halo) * sizeof(float);
     }
-    admitMemory(pixels * (ownedSource ? 48 : 24) + extra);
+    admitMemory((ownedSource ? (pixels + editPixels) * 24 : pixels * 24) + extra);
     return ownedSource ? renderHDRPair(source, options) : renderHDRPair(std::move(source), options);
 }
 

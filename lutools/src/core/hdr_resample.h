@@ -1,9 +1,11 @@
 #pragma once
 #include "sony2fuji/common.h"
+#include "core/hdr_hwy.h"
 #include "core/parallel_pixels.h"
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace sony2fuji::hdr {
 
@@ -123,6 +125,54 @@ inline ImageData resample(const ImageData& image, uint32_t width, uint32_t heigh
     const int dstW = static_cast<int>(width);
     const int dstH = static_cast<int>(height);
     ImageData output(dstW, dstH);
+    if (dstW < image.width && dstH < image.height) {
+        std::vector<uint64_t> lefts(static_cast<size_t>(dstW));
+        std::vector<uint64_t> rights(static_cast<size_t>(dstW));
+        std::vector<int> firstXs(static_cast<size_t>(dstW));
+        std::vector<int> endXs(static_cast<size_t>(dstW));
+        const uint64_t srcW64 = static_cast<uint64_t>(image.width);
+        const uint64_t dstW64 = static_cast<uint64_t>(dstW);
+        for (int x = 0; x < dstW; ++x) {
+            const uint64_t left = static_cast<uint64_t>(x) * srcW64;
+            const uint64_t right = static_cast<uint64_t>(x + 1) * srcW64;
+            lefts[x] = left;
+            rights[x] = right;
+            firstXs[x] = static_cast<int>(left / dstW64);
+            endXs[x] = static_cast<int>((right - 1) / dstW64 + 1);
+        }
+        const double norm = static_cast<double>(image.width) * static_cast<double>(image.height);
+        const uint64_t srcH64 = static_cast<uint64_t>(image.height);
+        const uint64_t dstH64 = static_cast<uint64_t>(dstH);
+        parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
+            std::vector<double> rowScratch(static_cast<size_t>(dstW) * 3);
+            std::vector<double> dstAccum(static_cast<size_t>(dstW) * 3);
+            for (int y = firstRow; y < lastRow; ++y) {
+                const uint64_t top = static_cast<uint64_t>(y) * srcH64;
+                const uint64_t bottom = static_cast<uint64_t>(y + 1) * srcH64;
+                const int firstY = static_cast<int>(top / dstH64);
+                const int endY = static_cast<int>((bottom - 1) / dstH64 + 1);
+                std::fill(dstAccum.begin(), dstAccum.end(), 0.0);
+                for (int sy = firstY; sy < endY; ++sy) {
+                    const uint64_t wy = std::min(bottom, static_cast<uint64_t>(sy + 1) * dstH64) -
+                        std::max(top, static_cast<uint64_t>(sy) * dstH64);
+                    hdr_hwy::accumulateDownsampleBoxRow(
+                        image.pixels.data() + static_cast<size_t>(sy) * static_cast<size_t>(image.width),
+                        dstW, lefts.data(), rights.data(), firstXs.data(), endXs.data(),
+                        static_cast<double>(wy), rowScratch.data(), dstAccum.data());
+                }
+                RGB* dstRow = output.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(dstW);
+                for (int x = 0; x < dstW; ++x) {
+                    const size_t idx = static_cast<size_t>(x) * 3;
+                    dstRow[x] = {
+                        static_cast<float>(dstAccum[idx + 0] / norm),
+                        static_cast<float>(dstAccum[idx + 1] / norm),
+                        static_cast<float>(dstAccum[idx + 2] / norm)
+                    };
+                }
+            }
+        });
+        return output;
+    }
     parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
             RGB* dstRow = output.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(dstW);

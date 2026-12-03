@@ -108,6 +108,7 @@ set(CORE_SOURCES
     src/core/photo_geometry.cpp
     src/core/inspection_overlay.cpp
     src/core/hdr_rendering.cpp
+    src/core/hdr_hwy.cpp
     src/core/hdr_pipeline.cpp
     src/core/hdr_detail.cpp
     src/core/hdr_display.cpp

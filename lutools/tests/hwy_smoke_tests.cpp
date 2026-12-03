@@ -5,6 +5,10 @@
 
 #include "test_harness.h"
 #include "core/eaw_hwy.h"
+#include "core/hdr_half.h"
+#include "core/hdr_hwy.h"
+#include "core/hdr_resample.h"
+#include "core/hdr_srgb_lut.h"
 #include "core/lut_hwy.h"
 #include "core/lut_interpolation.h"
 #include "core/photo_color_hwy.h"
@@ -240,12 +244,130 @@ void testWave2BSdrHighwayKernels() {
                   "eaw_hwy filterScaleRow + accumulateThresholded + sumEnergy finite");
     }
 }
+
+void testWave2BHdrHighwayKernels() {
+    using rawlab::test::checkPass;
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    // 1. allFiniteRgb, validateAndMaxLuma, maxRgbChannel across non-aligned counts
+    for (size_t n : {size_t(1), size_t(3), size_t(7), size_t(17), size_t(131)}) {
+        std::vector<RGB> px(n);
+        float expectedLumaMax = 0.0f;
+        float expectedChanMax = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            px[i] = RGB(0.1f + 0.03f * float(i % 29), 0.2f + 0.05f * float((i * 3) % 19), -0.02f + 0.04f * float((i * 7) % 23));
+            const float y = (.2126f * px[i].r + .7152f * px[i].g) + .0722f * px[i].b;
+            expectedLumaMax = std::max(expectedLumaMax, y);
+            expectedChanMax = std::max({expectedChanMax, px[i].r, px[i].g, px[i].b});
+        }
+        float gotLuma = -std::numeric_limits<float>::infinity();
+        float gotChan = -std::numeric_limits<float>::infinity();
+        checkPass(sony2fuji::hdr_hwy::allFiniteRgb(px.data(), n) &&
+                  sony2fuji::hdr_hwy::validateAndMaxLuma(px.data(), n, gotLuma) &&
+                  sony2fuji::hdr_hwy::maxRgbChannel(px.data(), n, gotChan) &&
+                  std::abs(gotLuma - expectedLumaMax) <= 1e-6f &&
+                  std::abs(gotChan - expectedChanMax) <= 1e-6f,
+                  "hdr_hwy finite/max reductions match for count=" + std::to_string(n));
+
+        px.back().b = qnan;
+        float nanLuma = 0.0f, nanChan = 0.0f;
+        checkPass(!sony2fuji::hdr_hwy::allFiniteRgb(px.data(), n) &&
+                  !sony2fuji::hdr_hwy::validateAndMaxLuma(px.data(), n, nanLuma) &&
+                  !sony2fuji::hdr_hwy::maxRgbChannel(px.data(), n, nanChan),
+                  "hdr_hwy finite checks reject tail NaN for count=" + std::to_string(n));
+    }
+
+    // 2. applyExposureWb, applyToneHdr, applyHdrGrade, applyLimitHdrLuminance, computeStopsRow
+    {
+        constexpr size_t n = 131;
+        std::vector<RGB> src(n), dst(n);
+        for (size_t i = 0; i < n; ++i) {
+            src[i] = RGB(0.05f + 0.04f * float(i), 0.03f + 0.03f * float((i * 5) % 97), 0.01f + 0.02f * float((i * 7) % 83));
+        }
+        src[0] = {0.0f, 0.0f, 0.0f};
+        src[1] = {0.18f, 0.18f, 0.18f};
+        src[2] = {4.0f, 2.5f, 1.2f};
+
+        sony2fuji::hdr_hwy::applyExposureWb(src.data(), dst.data(), n, 1.5f, 1.0f, 0.75f);
+        checkPass(std::abs(dst[1].r - 0.27f) < 1e-6f && std::abs(dst[1].g - 0.18f) < 1e-6f &&
+                  std::abs(dst[1].b - 0.135f) < 1e-6f,
+                  "hdr_hwy::applyExposureWb scales channels accurately");
+
+        auto toneBuf = src;
+        sony2fuji::hdr_hwy::applyToneHdr(toneBuf.data(), n, 40.0f, -30.0f, 25.0f, 15.0f);
+        checkPass(toneBuf[0].r == 0.0f && toneBuf[0].g == 0.0f && toneBuf[0].b == 0.0f &&
+                  std::all_of(toneBuf.begin(), toneBuf.end(), [](const RGB& p) {
+                      return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b);
+                  }),
+                  "hdr_hwy::applyToneHdr preserves black and produces finite results");
+
+        const float lum[4] = {0.2f, -0.1f, 0.3f, 0.05f};
+        const float cr[4] = {0.1f, -0.05f, 0.2f, 0.0f};
+        const float cg[4] = {0.0f, 0.05f, -0.1f, 0.02f};
+        const float cb[4] = {-0.1f, 0.02f, 0.15f, -0.03f};
+        auto gradeA = src, gradeB = src;
+        sony2fuji::hdr_hwy::applyHdrGrade(gradeA.data(), n, 50.0f, 0.0f, lum, cr, cg, cb);
+        sony2fuji::hdr_hwy::applyHdrGrade(gradeB.data(), n, 75.0f, -20.0f, lum, cr, cg, cb);
+        checkPass(gradeA[0].r == 0.0f && std::isfinite(gradeA[2].r) && std::isfinite(gradeB[2].r) &&
+                  (gradeA[2].r != gradeB[2].r),
+                  "hdr_hwy::applyHdrGrade default and custom blending/balance produce finite distinct outputs");
+
+        auto limitBuf = src;
+        sony2fuji::hdr_hwy::applyLimitHdrLuminance(limitBuf.data(), n, 1.0, 1.0);
+        const float peakY = (.2126f * limitBuf[2].r + .7152f * limitBuf[2].g) + .0722f * limitBuf[2].b;
+        checkPass(peakY <= 2.0f + 1e-5f && std::abs(limitBuf[1].r - 0.18f) < 1e-6f,
+                  "hdr_hwy::applyLimitHdrLuminance compresses above knee and preserves below knee");
+
+        std::vector<float> stops(n);
+        sony2fuji::hdr_hwy::computeStopsRow(src.data(), stops.data(), static_cast<int>(n));
+        checkPass(std::abs(stops[0] - (-16.0f)) < 1e-4f &&
+                  std::abs(stops[1] - std::log2f(0.18f)) < 1e-4f,
+                  "hdr_hwy::computeStopsRow matches log2(max(y, 1/65536))");
+    }
+
+    // 3. packJpegHdrHalf, packJpegSdrRgba8, encodeSdrRowRgb8
+    {
+        constexpr size_t n = 35;
+        std::vector<RGB> hdrPx(n), sdrPx(n);
+        for (size_t i = 0; i < n; ++i) {
+            hdrPx[i] = RGB(0.1f * float(i % 15), 0.2f * float((i * 3) % 11), 0.15f * float((i * 5) % 13));
+            sdrPx[i] = RGB(float(i) / float(n), float((i * 7) % n) / float(n), 0.5f);
+        }
+        std::vector<uint16_t> out16(n * 4);
+        float headroom = 1.0f;
+        checkPass(sony2fuji::hdr_hwy::packJpegHdrHalf(hdrPx.data(), n, true, out16.data(), headroom) &&
+                  headroom > 1.0f && out16[3] == sony2fuji::hdr::floatToHalf(1.0f),
+                  "hdr_hwy::packJpegHdrHalf Display P3 succeeds and tracks headroom");
+        hdrPx[n - 1].r = 70000.0f;
+        float ovHeadroom = 1.0f;
+        checkPass(!sony2fuji::hdr_hwy::packJpegHdrHalf(hdrPx.data(), n, false, out16.data(), ovHeadroom),
+                  "hdr_hwy::packJpegHdrHalf rejects |c| > 65504");
+
+        std::vector<uint8_t> rgba8(n * 4), rgb8(n * 3);
+        checkPass(sony2fuji::hdr_hwy::packJpegSdrRgba8(sdrPx.data(), n, false, rgba8.data()),
+                  "hdr_hwy::packJpegSdrRgba8 sRGB succeeds");
+        sony2fuji::hdr_hwy::encodeSdrRowRgb8(sdrPx.data(), rgb8.data(), static_cast<int>(n));
+        int maxByteDiff = 0;
+        for (size_t i = 0; i < n; ++i) {
+            maxByteDiff = std::max(maxByteDiff, std::abs(int(rgba8[i * 4 + 0]) - int(sony2fuji::hdr::exactSrgbToUInt8(sdrPx[i].r))));
+            maxByteDiff = std::max(maxByteDiff, std::abs(int(rgb8[i * 3 + 0]) - int(sony2fuji::hdr::exactSrgbToUInt8(sdrPx[i].r))));
+            checkPass(rgba8[i * 4 + 3] == 255, "hdr_hwy::packJpegSdrRgba8 sets alpha=255");
+        }
+        checkPass(maxByteDiff <= 1, "hdr_hwy sRGB uint8 packing within 1 LSB of exactSrgbToUInt8");
+
+        sdrPx[n - 1].g = inf;
+        checkPass(!sony2fuji::hdr_hwy::packJpegSdrRgba8(sdrPx.data(), n, true, rgba8.data()),
+                  "hdr_hwy::packJpegSdrRgba8 rejects +Inf");
+    }
+}
 } // namespace sony2fuji::test
 
 int main() {
     rawlab::test::resetFailures();
     sony2fuji::test::runHighwaySmokeTest();
     sony2fuji::test::testWave2BSdrHighwayKernels();
+    sony2fuji::test::testWave2BHdrHighwayKernels();
     return rawlab::test::failureCount() == 0 ? 0 : 1;
 }
 #endif

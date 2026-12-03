@@ -727,6 +727,74 @@ void parallel() {
 }
 #endif
 
+void lvalueCopyAvoidanceAndDetailRingParity() {
+    // Exercise lvalue renderHDRPair(const HDRImagePair&, ...) on integer geometry, multi-band detail (>256 rows),
+    // output sharpening, and zero-copy SDR DNG export vs rvalue path.
+    HDRImagePair source;
+    source.hdr = ImageData(140, 300);
+    source.sdr = ImageData(140, 300);
+    source.nativeWidth = 140;
+    source.nativeHeight = 300;
+    source.sourceHeadroom = 8.0f;
+    source.decodeRevision = 77;
+    for (int y = 0; y < 300; ++y) {
+        for (int x = 0; x < 140; ++x) {
+            const float v = 0.05f + float((x * 13 + y * 7) % 1009) / 250.0f;
+            source.hdr.at(x, y) = {v * 1.8f, v, v * 0.6f};
+            source.sdr.at(x, y) = {std::min(v * 0.25f, 1.0f), std::min(v * 0.2f, 1.0f), std::min(v * 0.15f, 1.0f)};
+        }
+    }
+    const auto snapshot = source;
+
+    // 1. Integer geometry lvalue vs rvalue parity
+    {
+        HDRRenderOptions opts;
+        opts.exposureEV = 0.35f;
+        opts.contrast = 18.0f;
+        opts.highlights = -20.0f;
+        opts.shadows = 15.0f;
+        opts.geometry.quarter_turns = 1;
+        opts.geometry.flip_horizontal = true;
+        opts.geometry.crop_x = 0.1f;
+        opts.geometry.crop_y = 0.12f;
+        opts.geometry.crop_width = 0.7f;
+        opts.geometry.crop_height = 0.65f;
+        opts.longEdge = 160;
+        const auto lval = renderHDRPair(source, opts);
+        auto copy = source;
+        const auto rval = renderHDRPair(std::move(copy), opts);
+        require(lval.hdr.width == rval.hdr.width && lval.hdr.height == rval.hdr.height &&
+                lval.editedHeadroom == rval.editedHeadroom &&
+                std::memcmp(lval.hdr.pixels.data(), rval.hdr.pixels.data(), lval.hdr.pixels.size() * sizeof(RGB)) == 0 &&
+                std::memcmp(lval.sdr.pixels.data(), rval.sdr.pixels.data(), lval.sdr.pixels.size() * sizeof(RGB)) == 0,
+            "Integer geometry lvalue renderHDRPair diverged from rvalue reference");
+    }
+
+    // 2. Multi-band detail (300 rows > 256) + output sharpening + grading lvalue vs rvalue parity
+    {
+        HDRRenderOptions opts;
+        opts.processingVersion = SONY2FUJI_HDR_PROCESSING_V2_GRADING_CURVE_VERSION;
+        opts.detail = {1.1f, 0.45f, -0.35f, 0.55f};
+        opts.outputSharpening = OutputSharpening::High;
+        opts.color.grading.blending = 60.0f;
+        opts.color.grading.balance = -25.0f;
+        opts.color.grading.wheels[0] = {20.0f, 35.0f, -10.0f};
+        opts.color.grading.wheels[2] = {210.0f, 25.0f, 15.0f};
+        const auto lval = renderHDRPair(source, opts);
+        auto copy = source;
+        const auto rval = renderHDRPair(std::move(copy), opts);
+        require(lval.hdr.width == rval.hdr.width && lval.hdr.height == rval.hdr.height &&
+                lval.editedHeadroom == rval.editedHeadroom &&
+                std::memcmp(lval.hdr.pixels.data(), rval.hdr.pixels.data(), lval.hdr.pixels.size() * sizeof(RGB)) == 0 &&
+                std::memcmp(lval.sdr.pixels.data(), rval.sdr.pixels.data(), lval.sdr.pixels.size() * sizeof(RGB)) == 0,
+            "Multi-band detail/sharpening lvalue renderHDRPair diverged from rvalue reference");
+    }
+
+    require(std::memcmp(source.hdr.pixels.data(), snapshot.hdr.pixels.data(), source.hdr.pixels.size() * sizeof(RGB)) == 0 &&
+            std::memcmp(source.sdr.pixels.data(), snapshot.sdr.pixels.data(), source.sdr.pixels.size() * sizeof(RGB)) == 0,
+        "lvalue renderHDRPair mutated caller source");
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -738,7 +806,7 @@ int main(int argc, char* argv[]) {
         else if (name == "color") color();
         else if (name == "rendition") rendition();
         else if (name == "effects") effects();
-        else if (name == "detail") detail();
+        else if (name == "detail") { detail(); lvalueCopyAvoidanceAndDetailRingParity(); }
         else if (name == "look" && argc == 3) look(argv[2]);
         else if (name == "look_cache_alternating") lookCacheAlternating();
         else if (name == "look_cache_overwrite") lookCacheOverwrite();

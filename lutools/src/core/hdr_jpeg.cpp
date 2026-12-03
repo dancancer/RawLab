@@ -1,5 +1,6 @@
 #include "core/hdr_jpeg.h"
 #include "core/hdr_half.h"
+#include "core/hdr_hwy.h"
 #include "core/hdr_progress.h"
 #include "core/hdr_resample.h"
 #include "core/hdr_srgb_lut.h"
@@ -68,13 +69,6 @@ RGB toSRGB(RGB p,uhdr_color_gamut_t gamut) {
         -.0181508f*p.r-.1005789f*p.g+1.1187297f*p.b};
     throw Error(RenderStatus::Unsupported, kHdrReasonUnsupportedColor, kHdrFieldSource,
         "Unknown Ultra HDR output gamut");
-}
-RGB outputRGB(RGB p,uint32_t color) {
-    if (color==kHdrColorDisplayP3) return {
-        .8225929f*p.r+.1775339f*p.g,
-        .0331995f*p.r+.9667835f*p.g,
-        .0170854f*p.r+.0723957f*p.g+.9103015f*p.b};
-    return p;
 }
 std::vector<uint8_t> stream(uhdr_codec_private_t* enc) {
     checked(uhdr_encode(enc)); const auto* data=uhdr_get_encoded_stream(enc);
@@ -414,12 +408,7 @@ std::vector<uint8_t> encodeSDRJPEGRows(uint32_t width, uint32_t height, uint32_t
         const uint32_t y = state->codec.next_scanline;
         const auto* pixels = read(y);
         if (!pixels) throw std::invalid_argument("Missing SDR JPEG row");
-        for (uint32_t x=0;x<width;++x) {
-            const auto& p=pixels[x];
-            state->row[size_t(x)*3+0] = srgbToUInt8(p.r);
-            state->row[size_t(x)*3+1] = srgbToUInt8(p.g);
-            state->row[size_t(x)*3+2] = srgbToUInt8(p.b);
-        }
+        hdr_hwy::encodeSdrRowRgb8(pixels, state->row.data(), static_cast<int>(width));
         JSAMPROW row=state->row.data(); jpeg_write_scanlines(&state->codec,&row,1);
         if ((y & 63u) == 0 || y + 1 == height) {
             reportHdrProgress(y + 1, height);
@@ -496,24 +485,21 @@ std::vector<uint8_t> encodeJPEG(const HDRImagePair& image,uint32_t quality,uint3
 }
 
 float packJPEGInput(const RGB* pixels, size_t count, bool hdr, uint32_t baseColor, void* output) {
-    auto* high = static_cast<uint16_t*>(output);
-    auto* low = static_cast<uint8_t*>(output);
-    float headroom = 1;
-    for (size_t i = 0; i < count; ++i) {
-        const auto p = outputRGB(pixels[i], baseColor);
-        const float values[] = {p.r, p.g, p.b};
-        for (size_t c = 0; c < 3; ++c) {
-            if (!std::isfinite(values[c]) || (hdr && std::abs(values[c]) > 65504))
-                throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
-            if (hdr) {
-                high[i * 4 + c] = floatToHalf(std::max(0.0f, values[c]));
-                headroom = std::max(headroom, values[c]);
-            } else low[i * 4 + c] = srgbToUInt8(values[c]);
-        }
-        if (hdr) high[i * 4 + 3] = floatToHalf(1);
-        else low[i * 4 + 3] = 255;
+    if (baseColor != kHdrColorSrgb && baseColor != kHdrColorDisplayP3) {
+        throw std::invalid_argument("Invalid HDR JPEG gamut");
     }
-    return headroom;
+    const bool displayP3 = (baseColor == kHdrColorDisplayP3);
+    if (hdr) {
+        float headroom = 1.0f;
+        if (!hdr_hwy::packJpegHdrHalf(pixels, count, displayP3, static_cast<uint16_t*>(output), headroom)) {
+            throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
+        }
+        return headroom;
+    }
+    if (!hdr_hwy::packJpegSdrRgba8(pixels, count, displayP3, static_cast<uint8_t*>(output))) {
+        throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
+    }
+    return 1.0f;
 }
 
 std::vector<uint8_t> encodeJPEGInputs(uint32_t width, uint32_t height, uint32_t quality,
