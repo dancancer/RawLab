@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -148,20 +149,91 @@ struct HDRCommandResult {
     std::string error;
 };
 
+struct WorkerSessionState {
+    sony2fuji_session* session = nullptr;
+    bool hasLensDatabase = false;
+    std::string lensDatabase;
+    bool hasGpuOverride = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+
+    WorkerSessionState() = default;
+    WorkerSessionState(const WorkerSessionState&) = delete;
+    WorkerSessionState& operator=(const WorkerSessionState&) = delete;
+    ~WorkerSessionState() { reset(); }
+
+    void reset() noexcept {
+        if (session) {
+            sony2fuji_session_destroy(session);
+            session = nullptr;
+        }
+        hasLensDatabase = false;
+        lensDatabase.clear();
+        hasGpuOverride = false;
+        gpuMode = SONY2FUJI_GPU_AUTO;
+    }
+
+    sony2fuji_status ensureSession(
+        const std::string& requestedLensDb,
+        bool requestedHasGpu,
+        sony2fuji_gpu_mode requestedGpuMode
+    ) {
+        if (session && ((hasLensDatabase && requestedLensDb.empty()) || (hasGpuOverride && !requestedHasGpu))) {
+            reset();
+        }
+        if (!session) {
+            const auto status = sony2fuji_session_create(&session);
+            if (status != SONY2FUJI_STATUS_OK) {
+                session = nullptr;
+                return status;
+            }
+        }
+        if (requestedHasGpu && (!hasGpuOverride || gpuMode != requestedGpuMode)) {
+            sony2fuji_gpu_config cfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cfg), requestedGpuMode};
+            const auto status = sony2fuji_session_set_gpu_config(session, &cfg);
+            if (status != SONY2FUJI_STATUS_OK) return status;
+            hasGpuOverride = true;
+            gpuMode = requestedGpuMode;
+        }
+        if (!requestedLensDb.empty() && (!hasLensDatabase || lensDatabase != requestedLensDb)) {
+            const auto status = sony2fuji_session_set_lens_database(session, requestedLensDb.c_str());
+            if (status != SONY2FUJI_STATUS_OK) return status;
+            hasLensDatabase = true;
+            lensDatabase = requestedLensDb;
+        }
+        return SONY2FUJI_STATUS_OK;
+    }
+};
+
 HDRCommandResult renderHDR(
     const EditRecipe& recipe,
     bool preview,
     bool analyze,
-    const std::string& lensDatabase
+    const std::string& lensDatabase,
+    WorkerSessionState* workerSession,
+    bool hasGpuOverride,
+    sony2fuji_gpu_mode gpuMode
 ) {
     HDRCommandResult result;
     HDRPair source,edited;
     const auto& settings=*recipe.hdr;
-    sony2fuji_session* pointer=nullptr;
-    result.status=sony2fuji_session_create(&pointer);
-    const std::unique_ptr<sony2fuji_session,decltype(&sony2fuji_session_destroy)> session(pointer,sony2fuji_session_destroy);
-    if (result.status==SONY2FUJI_STATUS_OK && settings.inputType=="raw" && !lensDatabase.empty())
-        result.status=sony2fuji_session_set_lens_database(session.get(),lensDatabase.c_str());
+    std::unique_ptr<sony2fuji_session,decltype(&sony2fuji_session_destroy)> ownedSession(nullptr,sony2fuji_session_destroy);
+    sony2fuji_session* sessionPtr=nullptr;
+    const std::string requiredLensDb=(settings.inputType=="raw") ? lensDatabase : std::string();
+    if (workerSession) {
+        result.status=workerSession->ensureSession(requiredLensDb,hasGpuOverride,gpuMode);
+        sessionPtr=workerSession->session;
+    } else {
+        sony2fuji_session* pointer=nullptr;
+        result.status=sony2fuji_session_create(&pointer);
+        ownedSession.reset(pointer);
+        sessionPtr=ownedSession.get();
+        if (result.status==SONY2FUJI_STATUS_OK && hasGpuOverride) {
+            sony2fuji_gpu_config cfg{SONY2FUJI_GPU_CONFIG_VERSION,sizeof(cfg),gpuMode};
+            result.status=sony2fuji_session_set_gpu_config(sessionPtr,&cfg);
+        }
+        if (result.status==SONY2FUJI_STATUS_OK && !requiredLensDb.empty())
+            result.status=sony2fuji_session_set_lens_database(sessionPtr,requiredLensDb.c_str());
+    }
     if (result.status!=SONY2FUJI_STATUS_OK) return result;
     // 编辑参数只经 canonical 配方 JSON 进入 HDR 核心，不再拼冻结的 sony2fuji_hdr_request_v* 嵌套结构。
     // 输出路径与格式不参与 HDR 渲染参数；`--input --analyze` 的内存配方没有输出路径，且 schema 6
@@ -192,7 +264,7 @@ HDRCommandResult renderHDR(
         // 全零 source_sha256：导出内部在 validate 单次读取时自采冻结摘要，CLI 不再前置扫盘（C-10）。
         auto streamed=hdrInitial<sony2fuji_hdr_stream_result_v1>();
         const auto temporary=std::filesystem::temp_directory_path().u8string();
-        result.status=sony2fuji_hdr_export_proraw_json(session.get(),recipe.inputPath.c_str(),
+        result.status=sony2fuji_hdr_export_proraw_json(sessionPtr,recipe.inputPath.c_str(),
             &execOptions,editState.c_str(),&config,1,temporary.c_str(),recipe.outputPath.c_str(),&streamed,&result.diagnostic);
         result.sourceHeadroom=streamed.source_headroom; result.editedHeadroom=streamed.edited_headroom;
         return result;
@@ -200,14 +272,14 @@ HDRCommandResult renderHDR(
     auto options=hdrInitial<sony2fuji_hdr_decode_options_v1>(); options.intent=SONY2FUJI_INTENT_FINAL;
     if (settings.inputType=="raw") {
         // 相机显影（白平衡、镜头、相机配置）随配方 JSON 的 input.camera_development 传入。
-        result.status=sony2fuji_hdr_decode_camera_raw_json(session.get(),recipe.inputPath.c_str(),
+        result.status=sony2fuji_hdr_decode_camera_raw_json(sessionPtr,recipe.inputPath.c_str(),
             &options,editState.c_str(),&source.value,&result.diagnostic);
     } else if (settings.inputType=="proraw") {
         const auto temporary=std::filesystem::temp_directory_path().u8string();
-        result.status=sony2fuji_hdr_decode_proraw(session.get(),recipe.inputPath.c_str(),&options,temporary.c_str(),&source.value,&result.diagnostic);
+        result.status=sony2fuji_hdr_decode_proraw(sessionPtr,recipe.inputPath.c_str(),&options,temporary.c_str(),&source.value,&result.diagnostic);
     } else result.status=sony2fuji_hdr_decode(recipe.inputPath.c_str(),&options,&source.value,&result.diagnostic);
     if (result.status==SONY2FUJI_STATUS_OK)
-        result.status=sony2fuji_hdr_render_json(session.get(),&source.value,&execOptions,editState.c_str(),&edited.value,&result.diagnostic);
+        result.status=sony2fuji_hdr_render_json(sessionPtr,&source.value,&execOptions,editState.c_str(),&edited.value,&result.diagnostic);
     if (result.status!=SONY2FUJI_STATUS_OK) return result;
     result.sourceHeadroom=edited.value.source_headroom; result.editedHeadroom=edited.value.hdr.content_headroom;
     if (analyze) {
@@ -632,15 +704,15 @@ private:
     std::streambuf* previous_;
 };
 
-} // namespace
-
-int runAgentCommands(int argc, char* argv[]) {
+int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
     bool jsonOutput = false, capabilities = false, printRecipe = false, printTransfer = false;
     bool info = false, preview = false, analyze = false;
     bool savePreset = false, syncPhotoEdit = false;
     std::string recipeFile, inputFile, infoFile, previewFile, lensDatabase, requestFile;
     std::vector<std::string> rawSamples;
     uint32_t previewEdge = 1280;
+    bool hasGpuOverride = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         jsonOutput |= arg == "--json";
@@ -684,6 +756,7 @@ int runAgentCommands(int argc, char* argv[]) {
     try {
         bool seenJson = false, seenCapabilities = false, seenPrint = false, seenPrintTransfer = false;
         bool seenAnalyze = false, seenEdge = false, seenSavePreset = false, seenSyncPhotoEdit = false;
+        bool seenGpu = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--json" && !seenJson) seenJson = true;
@@ -707,6 +780,15 @@ int runAgentCommands(int argc, char* argv[]) {
                 lensDatabase = argv[++i];
             else if (arg == "--sample" && i + 1 < argc)
                 rawSamples.emplace_back(argv[++i]);
+            else if (arg == "--gpu" && !seenGpu && i + 1 < argc) {
+                const std::string mode = argv[++i];
+                if (mode == "off") gpuMode = SONY2FUJI_GPU_OFF;
+                else if (mode == "auto") gpuMode = SONY2FUJI_GPU_AUTO;
+                else if (mode == "force") gpuMode = SONY2FUJI_GPU_FORCE;
+                else return fail("invalid_argument", "--gpu must be one of: off, auto, force", 2);
+                seenGpu = true;
+                hasGpuOverride = true;
+            }
             else if (arg == "--long-edge" && !seenEdge && i + 1 < argc) {
                 const std::string value = argv[++i];
                 const auto parsed = std::from_chars(value.data(), value.data() + value.size(), previewEdge);
@@ -719,7 +801,7 @@ int runAgentCommands(int argc, char* argv[]) {
         if (capabilities) {
             if (!recipeFile.empty() || !inputFile.empty() || printRecipe || printTransfer || info || preview ||
                 analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
-                savePreset || syncPhotoEdit || !requestFile.empty())
+                savePreset || syncPhotoEdit || !requestFile.empty() || seenGpu)
                 return fail("invalid_argument", "Capabilities cannot be combined with another command");
             Json inputs = {"raw"};
             Json raster = nullptr;
@@ -774,6 +856,7 @@ int runAgentCommands(int argc, char* argv[]) {
             versions.push_back(20);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
+                {"worker_protocol", 1},
                 {"input_types", inputs},
                 {"raster_input", raster},
                 {"hdr",hdr},
@@ -1036,16 +1119,28 @@ int runAgentCommands(int argc, char* argv[]) {
 
         if (recipe.hdr) {
             DiagnosticsToStderr diagnostics;
-            hdrResult = renderHDR(recipe, preview, analyze, lensDatabase);
+            hdrResult = renderHDR(recipe, preview, analyze, lensDatabase, workerSession, hasGpuOverride, gpuMode);
             status = hdrResult.status;
         } else {
             DiagnosticsToStderr diagnostics;
-            sony2fuji_session* pointer = nullptr;
-            status = sony2fuji_session_create(&pointer);
-            auto destroy = [](sony2fuji_session* session) { sony2fuji_session_destroy(session); };
-            const std::unique_ptr<sony2fuji_session, decltype(destroy)> session(pointer, destroy);
-            if (status == SONY2FUJI_STATUS_OK && !lensDatabase.empty())
-                status = sony2fuji_session_set_lens_database(session.get(), lensDatabase.c_str());
+            std::unique_ptr<sony2fuji_session, void (*)(sony2fuji_session*)> ownedSession(nullptr,
+                [](sony2fuji_session* s) { sony2fuji_session_destroy(s); });
+            sony2fuji_session* sessionPtr = nullptr;
+            if (workerSession) {
+                status = workerSession->ensureSession(lensDatabase, hasGpuOverride, gpuMode);
+                sessionPtr = workerSession->session;
+            } else {
+                sony2fuji_session* pointer = nullptr;
+                status = sony2fuji_session_create(&pointer);
+                ownedSession.reset(pointer);
+                sessionPtr = ownedSession.get();
+                if (status == SONY2FUJI_STATUS_OK && hasGpuOverride) {
+                    sony2fuji_gpu_config cfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cfg), gpuMode};
+                    status = sony2fuji_session_set_gpu_config(sessionPtr, &cfg);
+                }
+                if (status == SONY2FUJI_STATUS_OK && !lensDatabase.empty())
+                    status = sony2fuji_session_set_lens_database(sessionPtr, lensDatabase.c_str());
+            }
             if (status == SONY2FUJI_STATUS_OK) {
                 EditRecipe canonicalSource = recipe;
                 if (analyze && canonicalSource.outputPath.empty()) {
@@ -1053,7 +1148,7 @@ int runAgentCommands(int argc, char* argv[]) {
                     canonicalSource.outputFormat = SONY2FUJI_OUTPUT_PNG;
                 }
                 const std::string canonicalJson = serializeEditRecipe(canonicalSource);
-                status = sony2fuji_apply_params(session.get(), canonicalJson.c_str());
+                status = sony2fuji_apply_params(sessionPtr, canonicalJson.c_str());
             }
             auto request = recipe.toRequest();
             if (analyze && !preview) {
@@ -1073,16 +1168,16 @@ int runAgentCommands(int argc, char* argv[]) {
             }
             if (status == SONY2FUJI_STATUS_OK) {
                 if (analyze) {
-                    status = sony2fuji_session_render_rgba16(session.get(), &request, &sdrDiagRgba16.value);
+                    status = sony2fuji_session_render_rgba16(sessionPtr, &request, &sdrDiagRgba16.value);
                 } else {
-                    status = sony2fuji_process(session.get(), &request, nullptr);
+                    status = sony2fuji_process(sessionPtr, &request, nullptr);
                 }
             }
-            if (status != SONY2FUJI_STATUS_OK) sourceError = sony2fuji_session_x3f_error(session.get());
+            if (status != SONY2FUJI_STATUS_OK) sourceError = sony2fuji_session_x3f_error(sessionPtr);
             if (status == SONY2FUJI_STATUS_OK && recipe.schemaVersion >= 4 &&
                 (recipe.lensDistortion || recipe.lensTca || recipe.lensVignetting)) {
                 sony2fuji_lens_report_v2 report{};
-                if (sony2fuji_session_get_lens_report_v2(session.get(), &report) == SONY2FUJI_STATUS_OK) {
+                if (sony2fuji_session_get_lens_report_v2(sessionPtr, &report) == SONY2FUJI_STATUS_OK) {
                     const char* states[] = {"off", "matched", "no_database", "no_camera", "no_lens", "ambiguous",
                         "no_calibration", "missing_focal_length", "embedded_geometry", "unsupported_input"};
                     const auto state = static_cast<unsigned>(report.base.state);
@@ -1141,5 +1236,106 @@ int runAgentCommands(int argc, char* argv[]) {
     } catch (const std::exception& exception) {
         return fail("processing_error", exception.what(), SONY2FUJI_STATUS_PROCESSING_ERROR);
     }
+}
+
+int runWorkerLoop(int argc, char* argv[]) {
+    if (argc != 2 || std::string(argv[1]) != "--worker") {
+        std::cout << machineJson(envelope("worker", nullptr, {
+            {"code", "invalid_argument"},
+            {"message", "--worker cannot be combined with other CLI arguments"},
+            {"status", SONY2FUJI_STATUS_INVALID_ARGUMENT}
+        })) << '\n' << std::flush;
+        return 1;
+    }
+    WorkerSessionState workerSession;
+    std::streambuf* const originalStdout = std::cout.rdbuf();
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (std::all_of(line.begin(), line.end(), [](unsigned char c) { return std::isspace(c) != 0; })) {
+            continue;
+        }
+        auto emit = [&](const std::string& payload) {
+            std::cout.rdbuf(originalStdout);
+            std::cout << payload;
+            if (payload.empty() || payload.back() != '\n') std::cout << '\n';
+            std::cout.flush();
+        };
+        auto emitError = [&](const std::string& code, const std::string& message, int status) {
+            emit(machineJson(envelope("worker", nullptr, {
+                {"code", code}, {"message", message}, {"status", status}
+            })));
+        };
+        Json request = Json::parse(line, nullptr, false);
+        if (request.is_discarded() || !request.is_object()) {
+            emitError("invalid_argument", "Worker request must be a JSON object", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            continue;
+        }
+        if (!request.contains("protocol_version") || !request["protocol_version"].is_number_integer() ||
+            request["protocol_version"].get<int>() != 1) {
+            emitError("invalid_argument", "Worker request protocol_version must be 1", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            continue;
+        }
+        if (!request.contains("args") || !request["args"].is_array() || request["args"].empty()) {
+            emitError("invalid_argument", "Worker request args must be a non-empty array of strings", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            continue;
+        }
+        std::vector<std::string> storage;
+        storage.reserve(request["args"].size() + 1);
+        storage.emplace_back(argv[0] ? argv[0] : "sony2fuji");
+        bool validArgs = true;
+        for (const auto& item : request["args"]) {
+            if (!item.is_string()) {
+                emitError("invalid_argument", "Worker request args entries must be strings", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                validArgs = false;
+                break;
+            }
+            const std::string arg = item.get<std::string>();
+            if (arg.find('\0') != std::string::npos || arg == "--worker") {
+                emitError("invalid_argument", "Worker request args contain an invalid argument", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+                validArgs = false;
+                break;
+            }
+            storage.push_back(arg);
+        }
+        if (!validArgs) continue;
+        std::vector<char*> argvVec;
+        argvVec.reserve(storage.size() + 1);
+        for (auto& s : storage) argvVec.push_back(s.data());
+        argvVec.push_back(nullptr);
+
+        std::ostringstream capturedStdout;
+        std::cout.rdbuf(capturedStdout.rdbuf());
+        try {
+            (void)runAgentCommand(static_cast<int>(storage.size()), argvVec.data(), &workerSession);
+        } catch (const std::exception& error) {
+            std::cout.rdbuf(originalStdout);
+            emitError("processing_error", error.what(), SONY2FUJI_STATUS_PROCESSING_ERROR);
+            continue;
+        } catch (...) {
+            std::cout.rdbuf(originalStdout);
+            emitError("processing_error", "Unknown worker error", SONY2FUJI_STATUS_PROCESSING_ERROR);
+            continue;
+        }
+        std::cout.rdbuf(originalStdout);
+        const std::string output = capturedStdout.str();
+        if (output.empty()) {
+            emitError("processing_error", "Worker command did not emit a JSON envelope", SONY2FUJI_STATUS_PROCESSING_ERROR);
+        } else {
+            emit(output);
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+int runAgentCommands(int argc, char* argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--worker") {
+            return runWorkerLoop(argc, argv);
+        }
+    }
+    return runAgentCommand(argc, argv, nullptr);
 }
 } // namespace sony2fuji

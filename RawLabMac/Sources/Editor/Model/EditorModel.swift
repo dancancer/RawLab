@@ -70,6 +70,7 @@ final class EditorModel: ObservableObject {
         let draftEpoch: UUID
         let editingGeometry: Bool
         let previewScope: MacExactPreviewCache.Scope?
+        let includeClipping: Bool
     }
 
     @Published var adjustmentNavigation = EditorAdjustmentNavigation() { didSet {
@@ -113,6 +114,7 @@ final class EditorModel: ObservableObject {
     @Published var cropLockedRatio: Double?
     @Published var cropGridEnabled = true
     @Published var geometryDraftDeparturePending = false
+    @Published var clippingOverlayEnabled = false
     @Published var invalidGeometryDraftInputs = Set<String>()
     @Published var geometryCropInteracting = false
     @Published var geometryDraftRevision = 0

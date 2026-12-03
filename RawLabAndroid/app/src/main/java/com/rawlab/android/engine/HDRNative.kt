@@ -7,6 +7,9 @@ import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRSettings
 import java.io.File
+import java.lang.ref.PhantomReference
+import java.lang.ref.ReferenceQueue
+import java.util.concurrent.ConcurrentHashMap
 
 internal fun interface HDRProgressListener {
     fun onProgress(permille: Int)
@@ -168,13 +171,42 @@ internal object NativeHDRBridge {
     fun clearSessionCache(session: Long) = nativeClearHdrSessionCache(session)
 
     fun plane(pair: NativeHDRImage, hdr: Boolean): FloatArray = nativePlane(pair.handle, hdr)
+    fun retain(pair: NativeHDRImage): NativeHDRPairRef {
+        val retainedHandle = nativeRetain(pair.handle)
+        try {
+            return NativeHDRPairRef.create(retainedHandle, pair.width, pair.height)
+        } catch (error: Throwable) {
+            nativeRelease(retainedHandle)
+            throw error
+        }
+    }
     fun analyzeLuminance(values: FloatArray, width: Int, height: Int, stride: Int, bins: IntArray, peak: FloatArray): Int =
         nativeAnalyzeLuminance(values, width, height, stride, bins, peak)
+    fun analyzeLuminance(pair: NativeHDRImage, bins: IntArray, peak: FloatArray): Int =
+        nativeAnalyzePairLuminance(pair.handle, bins, peak)
 
-    /** 把紧密排列的 HDR/SDR 平面 [firstRow, firstRow + rowCount) 行映射为 RGBA16F；超出半精度范围时返回 false。 */
-    fun displayRows(hdr: FloatArray, sdr: FloatArray, width: Int, height: Int, firstRow: Int, rowCount: Int,
-        displayHeadroom: Float, contentHeadroom: Float, flags: Int, output: ShortArray): Boolean =
-        nativeDisplayRows(hdr, sdr, width, height, firstRow, rowCount, displayHeadroom, contentHeadroom, flags, output)
+    /** 直接把持有中的原生 HDR/SDR 对写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
+    fun displayPairBitmap(
+        pairHandle: Long,
+        displayHeadroom: Float,
+        contentHeadroom: Float,
+        flags: Int,
+        bitmap: Bitmap,
+        checkCancellation: Runnable? = null,
+    ): Boolean = nativeDisplayPairBitmap(pairHandle, displayHeadroom, contentHeadroom, flags, bitmap, checkCancellation)
+
+    /** 把合成浮点平面直接写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
+    fun displayFloatBitmap(
+        hdr: FloatArray,
+        sdr: FloatArray,
+        width: Int,
+        height: Int,
+        displayHeadroom: Float,
+        contentHeadroom: Float,
+        flags: Int,
+        bitmap: Bitmap,
+        checkCancellation: Runnable? = null,
+    ): Boolean = nativeDisplayFloatBitmap(hdr, sdr, width, height, displayHeadroom, contentHeadroom, flags, bitmap, checkCancellation)
     fun estimateAutoExposure(session: Long, source: NativeHDRImage, settings: HDRSettings, cancellationGeneration: Long): Float =
         nativeEstimateAutoExposure(session, source.handle, settings.temperature, settings.tint, cancellationGeneration)
 
@@ -259,11 +291,18 @@ internal object NativeHDRBridge {
     @JvmStatic
     private external fun nativePlane(pair: Long, hdr: Boolean): FloatArray
     @JvmStatic
+    private external fun nativeRetain(pair: Long): Long
+    @JvmStatic
     private external fun nativeAnalyzeLuminance(values: FloatArray, width: Int, height: Int, stride: Int,
         bins: IntArray, peak: FloatArray): Int
     @JvmStatic
-    private external fun nativeDisplayRows(hdr: FloatArray, sdr: FloatArray, width: Int, height: Int, firstRow: Int,
-        rowCount: Int, displayHeadroom: Float, contentHeadroom: Float, flags: Int, output: ShortArray): Boolean
+    private external fun nativeAnalyzePairLuminance(pair: Long, bins: IntArray, peak: FloatArray): Int
+    @JvmStatic
+    private external fun nativeDisplayPairBitmap(pair: Long, displayHeadroom: Float, contentHeadroom: Float,
+        flags: Int, bitmap: Bitmap, cancelCallback: Runnable?): Boolean
+    @JvmStatic
+    private external fun nativeDisplayFloatBitmap(hdr: FloatArray, sdr: FloatArray, width: Int, height: Int,
+        displayHeadroom: Float, contentHeadroom: Float, flags: Int, bitmap: Bitmap, cancelCallback: Runnable?): Boolean
     @JvmStatic
     private external fun nativeSdrBitmap(pair: Long, bitmap: Bitmap)
     @JvmStatic
@@ -296,18 +335,25 @@ internal class NativeHDRImage internal constructor(
 
     fun snapshot(headroomOverride: Float = 0f): com.rawlab.android.editor.render.HDRPreviewFrame {
         check(!closed)
-        val hdr = hdrPlane()
-        val sdr = sdrPlane()
         val resolvedHeadroom = if (headroomOverride.isFinite() && headroomOverride > 1f) headroomOverride else contentHeadroom
-        val measured = HDRStatistics.analyze(hdr, width, height, width * 3)
+        val measured = HDRStatistics.analyze(this)
         val statistics = if (headroomOverride.isFinite() && headroomOverride > 1f) {
             measured.copy(headroom = headroomOverride)
         } else {
             measured
         }
+        val pairRef = NativeHDRBridge.retain(this)
         return com.rawlab.android.editor.render.HDRPreviewFrame(
-            width, height, hdr, sdr, resolvedHeadroom, sourceHeadroom,
-            outputNativeWidth, outputNativeHeight, statistics,
+            width = width,
+            height = height,
+            hdr = null,
+            sdr = null,
+            contentHeadroom = resolvedHeadroom,
+            sourceHeadroom = sourceHeadroom,
+            nativeWidth = outputNativeWidth,
+            nativeHeight = outputNativeHeight,
+            statistics = statistics,
+            nativePair = pairRef,
         )
     }
 
@@ -336,4 +382,102 @@ internal class NativeHDRRoiImage(
     val bounds: NativeRoiBounds,
 ) : AutoCloseable {
     override fun close() = image.close()
+}
+
+internal class NativeHDRPairRef private constructor(
+    private val state: State,
+    val width: Int,
+    val height: Int,
+) {
+    val byteCount: Long = width.toLong() * height.toLong() * 3L * Float.SIZE_BYTES * 2L
+
+    private class State(val handle: Long) {
+        val lock = Any()
+        var activeUsers = 0
+        var closed = false
+        var released = false
+
+        fun releaseWhenIdle() {
+            val shouldRelease = synchronized(lock) {
+                closed = true
+                if (activeUsers == 0 && !released) {
+                    released = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldRelease) {
+                NativeHDRBridge.release(handle)
+            }
+        }
+    }
+
+    private class PairPhantomRef(
+        referent: NativeHDRPairRef,
+        val state: State,
+    ) : PhantomReference<NativeHDRPairRef>(referent, queue)
+
+    inline fun <T> withHandle(block: (Long) -> T): T {
+        val handle = acquireHandle()
+        try {
+            return block(handle)
+        } finally {
+            releaseHandle()
+        }
+    }
+
+    @PublishedApi
+    internal fun acquireHandle(): Long {
+        synchronized(state.lock) {
+            check(!state.closed && !state.released) { "HDR pair reference is closed" }
+            state.activeUsers++
+            return state.handle
+        }
+    }
+
+    @PublishedApi
+    internal fun releaseHandle() {
+        val shouldRelease = synchronized(state.lock) {
+            state.activeUsers--
+            if (state.closed && state.activeUsers == 0 && !state.released) {
+                state.released = true
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldRelease) {
+            NativeHDRBridge.release(state.handle)
+        }
+    }
+
+    companion object {
+        private val queue = ReferenceQueue<NativeHDRPairRef>()
+        private val activeRefs = ConcurrentHashMap.newKeySet<PairPhantomRef>()
+
+        init {
+            Thread({
+                while (true) {
+                    try {
+                        val ref = queue.remove() as PairPhantomRef
+                        activeRefs.remove(ref)
+                        ref.clear()
+                        ref.state.releaseWhenIdle()
+                    } catch (_: InterruptedException) {
+                    }
+                }
+            }, "RawLab-HDRPairReaper").apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        fun create(handle: Long, width: Int, height: Int): NativeHDRPairRef {
+            val state = State(handle)
+            val owner = NativeHDRPairRef(state, width, height)
+            activeRefs.add(PairPhantomRef(owner, state))
+            return owner
+        }
+    }
 }

@@ -314,6 +314,7 @@ public:
     // Diagnostics for internal native benchmarks/tests
     WaveletCacheDiagnostics waveletCacheDiagnostics() const;
     PreviewExposureDiagnostics previewExposureDiagnostics() const;
+    uint64_t basicToneFieldBuildCount() const noexcept { return basicToneFieldBuildCount_; }
 
     struct RenderExecutionOptions {
         RenderInputType inputType = RenderInputType::Raw;
@@ -586,10 +587,14 @@ private:
     std::array<float, 3> rawCacheAsShotWbMul_{1.0f, 1.0f, 1.0f};
     float rawCacheCamToSrgb_[3][3]{};
     struct BasicToneFieldCacheEntry {
-        std::string key;
-        std::shared_ptr<const BasicToneV3Field> field;
+        std::string baseKey;
+        std::shared_ptr<const BasicToneV3Field> baseField;
+        bool hasDerivedExposure = false;
+        uint32_t derivedExposureBits = 0;
+        std::shared_ptr<const BasicToneV3Field> derivedField;
     };
     BasicToneFieldCacheEntry basicToneFieldCache_{};
+    uint64_t basicToneFieldBuildCount_ = 0;
     ImageData viewportRawCache_;
     uint64_t viewportRawSourceRev_ = 0;
     uint64_t viewportRawRevision_ = 0;

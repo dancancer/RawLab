@@ -8,6 +8,13 @@ namespace rawlab::jni {
 std::mutex hdrPairsMutex;
 std::unordered_map<jlong, std::shared_ptr<const HdrPairOwner>> hdrPairs;
 
+std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id) {
+    std::lock_guard<std::mutex> lock(hdrPairsMutex);
+    const auto found = hdrPairs.find(id);
+    if (found == hdrPairs.end()) throw std::invalid_argument("HDR pair is closed");
+    return found->second;
+}
+
 } // namespace rawlab::jni
 
 using namespace rawlab::jni;
@@ -55,13 +62,6 @@ void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept {
     } catch (...) {
         throwJava(env, "java/io/IOException", "HDR processing failed");
     }
-}
-
-std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id) {
-    std::lock_guard<std::mutex> lock(hdrPairsMutex);
-    const auto found = hdrPairs.find(id);
-    if (found == hdrPairs.end()) throw std::invalid_argument("HDR pair is closed");
-    return found->second;
 }
 
 jlong retainHdrPair(sony2fuji_hdr_image_pair_v1 value) {
@@ -588,6 +588,18 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeSdrBitmap(JNIEnv* env, jcla
         }
         if (status != SONY2FUJI_STATUS_OK) throw std::runtime_error("SDR bitmap encoding failed");
     } catch (...) { handleHdrException(env, "Not enough memory for SDR bitmap"); }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(JNIEnv* env, jclass, jlong pairId) {
+    try {
+        auto owner = acquireHdrPair(pairId);
+        std::lock_guard<std::mutex> lock(hdrPairsMutex);
+        const jlong id = nextHdrPairId++;
+        hdrPairs.emplace(id, std::move(owner));
+        return id;
+    } catch (...) { handleHdrException(env, "Not enough memory to retain HDR pair"); }
+    return 0;
 }
 
 extern "C" JNIEXPORT void JNICALL

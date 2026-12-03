@@ -14,6 +14,7 @@ import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.geometry.uncropped
 import com.rawlab.android.engine.NativeHDRBridge
+import com.rawlab.android.engine.NativeHDRPairRef
 import com.rawlab.android.looks.ManagedLook
 import com.rawlab.android.looks.LUTCompatibility
 import com.rawlab.android.editor.PendingDcpImport
@@ -41,10 +42,31 @@ import com.rawlab.android.settings.LookChoice
 //  编辑器提交给渲染队列与外观队列的工作，以及它们的结果
 // ============================================================================
 
-data class HDRPreviewFrame(val width: Int, val height: Int, val hdr: FloatArray, val sdr: FloatArray,
-    val contentHeadroom: Float, val sourceHeadroom: Float,
-    val nativeWidth: Int = width, val nativeHeight: Int = height,
-    val statistics: com.rawlab.android.engine.HDRStatistics = com.rawlab.android.engine.HDRStatistics.analyze(hdr, width, height, width * 3))
+data class HDRPreviewFrame internal constructor(
+    val width: Int,
+    val height: Int,
+    val hdr: FloatArray?,
+    val sdr: FloatArray?,
+    val contentHeadroom: Float,
+    val sourceHeadroom: Float,
+    val nativeWidth: Int = width,
+    val nativeHeight: Int = height,
+    val statistics: com.rawlab.android.engine.HDRStatistics,
+    internal val nativePair: NativeHDRPairRef? = null,
+) {
+    constructor(
+        width: Int,
+        height: Int,
+        hdr: FloatArray,
+        sdr: FloatArray,
+        contentHeadroom: Float,
+        sourceHeadroom: Float,
+        nativeWidth: Int = width,
+        nativeHeight: Int = height,
+        statistics: com.rawlab.android.engine.HDRStatistics =
+            com.rawlab.android.engine.HDRStatistics.analyze(hdr, width, height, width * 3),
+    ) : this(width, height, hdr, sdr, contentHeadroom, sourceHeadroom, nativeWidth, nativeHeight, statistics, null)
+}
 data class HDRPreview(val neutral: HDRPreviewFrame, val result: HDRPreviewFrame)
 
 data class PreviewPair(val neutral: Bitmap, val result: Bitmap, val temperature: Float, val tint: Float,

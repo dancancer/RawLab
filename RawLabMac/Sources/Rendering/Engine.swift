@@ -42,36 +42,46 @@ struct RenderedImage {
 
 struct PreviewStatistics {
     let histogram: [[Double]]
-    let clipping: CGImage
+    let clipping: CGImage?
     let shadows: Double
     let highlights: Double
 
-    static func analyze(_ buffer: inout sony2fuji_buffer) -> PreviewStatistics? {
+    static func analyze(_ buffer: inout sony2fuji_buffer, includeClipping: Bool = true) -> PreviewStatistics? {
         var bins = [UInt32](repeating: 0, count: 768)
         var black: UInt32 = 0, white: UInt32 = 0
         var mask = sony2fuji_buffer()
         defer { sony2fuji_release_buffer(&mask) }
         // 显示像素已在 CPU；统计失败不改变照片渲染的 GPU 模式或丢弃照片。
-        guard sony2fuji_analyze_image(&buffer, SONY2FUJI_GPU_OFF, &bins, &black, &white, &mask) == SONY2FUJI_STATUS_OK,
-              let pixels = mask.data else { return nil }
+        let status: sony2fuji_status
+        if includeClipping {
+            status = sony2fuji_analyze_image(&buffer, SONY2FUJI_GPU_OFF, &bins, &black, &white, &mask)
+        } else {
+            status = sony2fuji_analyze_image(&buffer, SONY2FUJI_GPU_OFF, &bins, &black, &white, nil)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { return nil }
         let width = Int(buffer.width), height = Int(buffer.height), count = Double(width * height)
         let histogram = (0..<3).map { channel in (0..<256).map { Double(bins[channel * 256 + $0]) } }
         guard count > 0, histogram.allSatisfy({ $0.reduce(0, +) == count }) else { return nil }
-        let maskSize = mask.size_bytes
-        let maskStride = Int(mask.stride_bytes)
-        let boxedMask = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
-        boxedMask.initialize(to: mask)
-        mask = sony2fuji_buffer()
-        let data = Data(bytesNoCopy: pixels, count: maskSize, deallocator: .custom { _, _ in
-            sony2fuji_release_buffer(boxedMask)
-            boxedMask.deallocate()
-        })
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: data as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                bytesPerRow: maskStride, space: space,
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
-                decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-        return PreviewStatistics(histogram: histogram, clipping: image,
+        var clippingImage: CGImage?
+        if includeClipping {
+            guard let pixels = mask.data else { return nil }
+            let maskSize = mask.size_bytes
+            let maskStride = Int(mask.stride_bytes)
+            let boxedMask = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
+            boxedMask.initialize(to: mask)
+            mask = sony2fuji_buffer()
+            let data = Data(bytesNoCopy: pixels, count: maskSize, deallocator: .custom { _, _ in
+                sony2fuji_release_buffer(boxedMask)
+                boxedMask.deallocate()
+            })
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: data as CFData),
+                  let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                    bytesPerRow: maskStride, space: space,
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
+                    decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+            clippingImage = image
+        }
+        return PreviewStatistics(histogram: histogram, clipping: clippingImage,
             shadows: Double(black) / count, highlights: Double(white) / count)
     }
 }
@@ -211,7 +221,7 @@ final class RenderEngine {
     }
     static var resolvedAIModelDirectory: URL? { resolvedAIModelSource?.url }
     private let gpuMode: sony2fuji_gpu_mode
-    private let statisticsProvider: (inout sony2fuji_buffer) -> PreviewStatistics?
+    private let statisticsProvider: (inout sony2fuji_buffer, Bool) -> PreviewStatistics?
     static var x3fAvailable: Bool { sony2fuji_x3f_available() != 0 }
     static func isX3fInput(_ url: URL?) -> Bool { url?.pathExtension.lowercased() == "x3f" }
     static func isNormalX3f(_ url: URL, settings: Adjustments) -> Bool {
@@ -273,11 +283,13 @@ final class RenderEngine {
         try ExportMetadata.preserve(from: source, in: destination, fallbackSourceProperties: fallback)
     }
     init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil,
-         statisticsProvider: @escaping (inout sony2fuji_buffer) -> PreviewStatistics? = PreviewStatistics.analyze,
+         statisticsProviderWithClipping: @escaping (inout sony2fuji_buffer, Bool) -> PreviewStatistics? = { buffer, includeClipping in
+             PreviewStatistics.analyze(&buffer, includeClipping: includeClipping)
+         },
          aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory, aiCacheDirectory: URL? = nil,
          aiBackend: sony2fuji_ai_backend = SONY2FUJI_AI_AUTO) throws {
         self.gpuMode = gpuMode
-        self.statisticsProvider = statisticsProvider
+        self.statisticsProvider = statisticsProviderWithClipping
         self.lensDatabaseURL = lensDatabaseURL
         self.aiModelDirectory = aiModelDirectory
         self.aiBackend = aiBackend
@@ -285,6 +297,15 @@ final class RenderEngine {
             .appendingPathComponent("RawLab/DualDn", isDirectory: true)
         MacBatchExportEnvironment.defaultX3fMode = RenderEngine.x3fDefaultMode(for:)
         try resetSession()
+    }
+
+    convenience init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil,
+                     statisticsProvider: @escaping (inout sony2fuji_buffer) -> PreviewStatistics?,
+                     aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory, aiCacheDirectory: URL? = nil,
+                     aiBackend: sony2fuji_ai_backend = SONY2FUJI_AI_AUTO) throws {
+        try self.init(gpuMode: gpuMode, lensDatabaseURL: lensDatabaseURL,
+                      statisticsProviderWithClipping: { buffer, _ in statisticsProvider(&buffer) },
+                      aiModelDirectory: aiModelDirectory, aiCacheDirectory: aiCacheDirectory, aiBackend: aiBackend)
     }
 
     func recreateSession() throws {
@@ -771,7 +792,7 @@ final class RenderEngine {
 
     /// `referenceLongEdge` 仅用于 `edge == nil` 的中性基准帧：FINAL 质量路径加
     /// 「只降不放大」的长边封顶（Q8）；`edge != nil` 的按需预览不受影响。
-    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true) throws -> RenderedImage? {
+    func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
                                  format: exportFormat, outputSharpening: outputSharpening)
@@ -863,7 +884,7 @@ final class RenderEngine {
             let native=try hdrNativeGeometrySize(sourceSize,geometry:settings.geometrySettings)
             nativeWidth=UInt32(native.width); nativeHeight=UInt32(native.height)
         }
-        let statistics = includeStatistics ? statisticsProvider(&buffer) : nil
+        let statistics = includeStatistics ? statisticsProvider(&buffer, includeClipping) : nil
         let bufferSize = buffer.size_bytes
         let strideBytes = Int(buffer.stride_bytes)
         let boxedBuffer = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)

@@ -106,7 +106,15 @@ extension EditorModel {
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
         return RenderWork(file: file, settings: preview, source: source, lut: effectiveLUT,
                           edge: edge, pass: pass,
-                          draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil, previewScope: scope)
+                          draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
+                          previewScope: scope, includeClipping: clippingOverlayEnabled)
+    }
+
+    func setClippingOverlayEnabled(_ enabled: Bool) {
+        guard clippingOverlayEnabled != enabled else { return }
+        clippingOverlayEnabled = enabled
+        guard enabled, file != nil, !settings.isHDREditing, geometryDraft == nil, result?.clipping == nil else { return }
+        schedule(forceExact: !scheduler.interacting)
     }
 
     func launchNextRender() {
@@ -160,7 +168,8 @@ extension EditorModel {
                     self.originalCache = nil
                     self.geometryReferenceCache = nil
                     if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
-                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap) {
+                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                              includeClipping: false) {
                         self.originalCache = (originalKey, original)
                     }
                 }
@@ -178,13 +187,15 @@ extension EditorModel {
                 } else {
                     neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
                                                       lut: nil, edge: nil,
-                                                      referenceLongEdge: MacReferenceFramePolicy.longEdgeCap)
+                                                      referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                      includeClipping: false)
                     if let neutral { self.geometryReferenceCache = (key, neutral) }
                 }
                 let result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
-                                                     viewportPreview: work.edge != nil)
+                                                     viewportPreview: work.edge != nil,
+                                                     includeClipping: work.includeClipping)
                 let origSize: CGSize? = self.originalCache.map {
                     CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.image.width),
                            height: CGFloat($0.frame.nativeHeight ?? $0.frame.image.height))
@@ -346,6 +357,7 @@ struct MacExactPreviewCache {
     func frames(for work: EditorModel.RenderWork) -> (neutral: RenderedImage, result: RenderedImage)? {
         guard work.pass == .exact, scope != nil, work.previewScope == scope,
               let entry = entries.first(where: { $0.edge == work.edge }) else { return nil }
+        if work.includeClipping && entry.result.clipping == nil { return nil }
         return (entry.neutral, entry.result)
     }
 

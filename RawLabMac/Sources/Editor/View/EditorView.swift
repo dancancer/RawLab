@@ -101,6 +101,9 @@ struct EditorView: View {
         }
         .frame(minWidth: 950, minHeight: 620)
         .preferredColorScheme(.dark)
+        .onChange(of: clipping, initial: true) { _, enabled in
+            model.setClippingOverlayEnabled(enabled)
+        }
     }
 
     private var fileBrowser: some View {

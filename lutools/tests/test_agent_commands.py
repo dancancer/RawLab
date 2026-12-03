@@ -780,6 +780,75 @@ class AgentCommands(unittest.TestCase):
             self.assertEqual(st2["lutID"], "builtin:astia")
             self.assertEqual(st2["FutureUnknown"], {"v": 15})
 
+    def test_gpu_flag_and_worker_session_reuse(self):
+        caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
+        self.assertEqual(caps.get("worker_protocol"), 1)
+
+        source = pathlib.Path(__file__).parent / "fixtures/linear-uncompressed.dng"
+        recipe = self.root / "worker-recipe.json"
+        recipe.write_text(json.dumps({
+            "schema_version": 5,
+            "processing": {"family": "rawlab", "version": 2, "quality": "standard"},
+            "input": {"path": str(source)},
+            "edits": {"exposure": {"mode": "scene", "ev": 0.25}},
+            "output": {"path": str(self.root / "worker-export.png"), "format": "png"},
+        }), encoding="utf-8")
+
+        bad_gpu = self.run_cli("--recipe", recipe, "--preview", self.root / "bad.png", "--gpu", "bogus", "--json")
+        self.envelope(bad_gpu, "preview", error="invalid_argument")
+
+        proc = subprocess.Popen(
+            [str(CLI), "--worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            def send(payload):
+                line_in = payload if isinstance(payload, str) else json.dumps(payload)
+                proc.stdin.write(line_in + "\n")
+                proc.stdin.flush()
+                line_out = proc.stdout.readline()
+                self.assertTrue(line_out, "worker exited unexpectedly")
+                return json.loads(line_out)
+
+            cap_env = send({"protocol_version": 1, "args": ["--capabilities", "--json"]})
+            self.assertTrue(cap_env["ok"])
+            self.assertEqual(cap_env["command"], "capabilities")
+            self.assertEqual(cap_env["result"].get("worker_protocol"), 1)
+
+            preview_off = self.root / "worker-off.png"
+            env_off = send({"protocol_version": 1, "args": [
+                "--recipe", str(recipe), "--preview", str(preview_off), "--long-edge", "128", "--gpu", "off", "--json",
+            ]})
+            self.assertTrue(env_off["ok"], env_off)
+            self.assertEqual(env_off["command"], "preview")
+            self.assertTrue(preview_off.is_file())
+
+            preview_auto = self.root / "worker-auto.png"
+            env_auto = send({"protocol_version": 1, "args": [
+                "--recipe", str(recipe), "--preview", str(preview_auto), "--long-edge", "128", "--json",
+            ]})
+            self.assertTrue(env_auto["ok"], env_auto)
+            self.assertTrue(preview_auto.is_file())
+
+            bad_req = send("{malformed")
+            self.assertFalse(bad_req["ok"])
+            self.assertEqual(bad_req["error"]["code"], "invalid_argument")
+
+            info_env = send({"protocol_version": 1, "args": ["--info", str(source), "--json"]})
+            self.assertTrue(info_env["ok"], info_env)
+            self.assertEqual(info_env["command"], "info")
+
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

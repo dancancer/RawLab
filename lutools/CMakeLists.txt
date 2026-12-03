@@ -2036,6 +2036,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME basic_tone_field_cache
+        SOURCES tests/basic_tone_field_cache_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     add_executable(raw_smoke tests/raw_smoke.cpp)
     target_link_libraries(raw_smoke sony2fuji_core)
     if(SONY2FUJI_ENABLE_DNGSDK)

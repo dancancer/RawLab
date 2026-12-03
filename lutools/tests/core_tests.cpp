@@ -812,8 +812,15 @@ int main(int argc, char** argv) {
         checkPass(overflowRejected, "ImageData rejects unrepresentable pixel byte counts");
     }
 
+    auto createCpuSession = [](sony2fuji_session** out) {
+        sony2fuji_session_create(out);
+        if (out && *out) {
+            sony2fuji_gpu_config cfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cfg), SONY2FUJI_GPU_OFF};
+            sony2fuji_session_set_gpu_config(*out, &cfg);
+        }
+    };
     sony2fuji_session* session=nullptr;
-    sony2fuji_session_create(&session);
+    createCpuSession(&session);
     const unsigned char dngPixels[3] = {128, 70, 220};
     const std::string linearDngFixture = std::string(TEST_SOURCE_DIR) + "/tests/fixtures/linear-uncompressed.dng";
     {
@@ -2405,7 +2412,7 @@ int main(int argc, char** argv) {
     checkPass(sony2fuji_process(session,&r,&out)==SONY2FUJI_STATUS_INVALID_ARGUMENT,"Non-finite exposure is rejected");
     sony2fuji_release_buffer(&out);
     sony2fuji_session_destroy(session);
-    sony2fuji_session_create(&session);
+    createCpuSession(&session);
     std::vector<unsigned char> detail(16*16*3);
     for (int y=0;y<16;++y) for (int x=0;x<16;++x) for (int c=0;c<3;++c)
         detail[(y*16+x)*3+c]=static_cast<unsigned char>((x*37+y*19+c*23)%220+10);

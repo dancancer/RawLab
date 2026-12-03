@@ -5,6 +5,7 @@ import android.system.Os
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.engine.HDRProgressListener
 import com.rawlab.android.engine.NativeHDRBridge
+import com.rawlab.android.engine.NativeHDRPairRef
 import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.engine.NativeHDRImage
 import com.rawlab.android.engine.requireAsset
@@ -835,20 +836,23 @@ internal class EditorRenderer(
     private fun previewBytes(pairs: List<PreviewPair>): Long {
         val bitmaps = IdentityHashMap<Bitmap, Unit>()
         val planes = IdentityHashMap<FloatArray, Unit>()
+        val nativePairs = IdentityHashMap<NativeHDRPairRef, Unit>()
         for (pair in pairs) {
             bitmaps[pair.neutral] = Unit
             bitmaps[pair.result] = Unit
             pair.hdr?.let {
                 for (frame in listOf(it.neutral, it.result)) {
-                    planes[frame.hdr] = Unit
-                    planes[frame.sdr] = Unit
+                    frame.nativePair?.let { ref -> nativePairs[ref] = Unit }
+                    frame.hdr?.let { hdr -> planes[hdr] = Unit }
+                    frame.sdr?.let { sdr -> planes[sdr] = Unit }
                 }
             }
         }
         // 原图由现有参考缓存持有。其他共用的对照帧只计算一次实际分配。
         original?.second?.bitmap?.let(bitmaps::remove)
         return bitmaps.keys.sumOf { it.allocationByteCount.toLong() } +
-            planes.keys.sumOf { it.size.toLong() * Float.SIZE_BYTES }
+            planes.keys.sumOf { it.size.toLong() * Float.SIZE_BYTES } +
+            nativePairs.keys.sumOf { it.byteCount }
     }
 
     private fun performSDR(work: Work.Preview, lut: File?, generation: Long): PreviewPair {

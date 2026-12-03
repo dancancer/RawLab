@@ -15,7 +15,6 @@ import com.rawlab.android.engine.NativeHDRBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.nio.ShortBuffer
 import kotlin.math.abs
 
 internal fun canRetainBitmap(
@@ -65,21 +64,36 @@ internal object HDRBitmapAdapter {
 
     fun bitmap(frame: HDRPreviewFrame, parameters: HDRDisplayParameters, checkCancellation: () -> Unit = {}): Bitmap? {
         if (Build.VERSION.SDK_INT < 26) return null
-        val packed = ShortArray(frame.width * frame.height * 4)
-        // 线性扩展 sRGB、SDR 平面不夹取：与共享核心的默认显示约定一致，按行段映射以便及时取消。
+        // 线性扩展 sRGB、SDR 平面不夹取：与共享核心的默认显示约定一致，直接写入 RGBA_F16 Bitmap 并按行段检查取消。
         val flags = (if (parameters.mode == HDRPreviewMode.SDR) SONY2FUJI_HDR_DISPLAY_SDR else 0) or
             (if (parameters.falseColor) SONY2FUJI_HDR_DISPLAY_FALSE_COLOR else 0)
-        var row = 0
-        while (row < frame.height) {
-            checkCancellation()
-            val rows = minOf(DISPLAY_ROW_BAND, frame.height - row)
-            if (!NativeHDRBridge.displayRows(frame.hdr, frame.sdr, frame.width, frame.height, row, rows,
-                    parameters.safeHeadroom, frame.contentHeadroom, flags, packed)) return null
-            row += rows
-        }
-        return runCatching {
+        val bitmap = runCatching {
             Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.RGBA_F16, true,
-                ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB)).also { it.copyPixelsFromBuffer(ShortBuffer.wrap(packed)) }
-        }.getOrNull()
+                ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB))
+        }.getOrNull() ?: return null
+        val cancelRunnable = Runnable { checkCancellation() }
+        return try {
+            val mapped = when {
+                frame.nativePair != null -> frame.nativePair.withHandle { handle ->
+                    NativeHDRBridge.displayPairBitmap(
+                        handle, parameters.safeHeadroom, frame.contentHeadroom, flags, bitmap, cancelRunnable,
+                    )
+                }
+                frame.hdr != null && frame.sdr != null -> NativeHDRBridge.displayFloatBitmap(
+                    frame.hdr, frame.sdr, frame.width, frame.height,
+                    parameters.safeHeadroom, frame.contentHeadroom, flags, bitmap, cancelRunnable,
+                )
+                else -> false
+            }
+            if (!mapped) {
+                bitmap.recycle()
+                null
+            } else {
+                bitmap
+            }
+        } catch (error: Throwable) {
+            bitmap.recycle()
+            throw error
+        }
     }
 }

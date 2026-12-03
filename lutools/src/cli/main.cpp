@@ -40,6 +40,7 @@ void printUsage(const char* programName) {
     std::cout << "  --camera-wb            使用相机白平衡 (默认)\n";
     std::cout << "  --exposure <EV>        曝光补偿 (默认: 0.0)\n";
     std::cout << "  --raw-exposure <mode>  曝光基准: scene (默认), preview, sensor\n";
+    std::cout << "  --gpu <mode>           GPU 模式: auto (默认), off, force\n";
     std::cout << "  --brightness <value>   亮度调整 (默认: 1.0)\n";
     std::cout << "  -h, --help             显示此帮助信息\n";
     std::cout << "  -v, --version          显示版本信息\n\n";
@@ -68,6 +69,8 @@ struct Options {
     float brightness = 1.0f;
     bool noLut = false;  // 新增：不应用 LUT
     sony2fuji_raw_exposure_mode rawExposure = SONY2FUJI_EXPOSURE_SCENE;
+    bool hasGpuMode = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 };
 
 bool parseArguments(int argc, char* argv[], Options& options) {
@@ -121,6 +124,17 @@ bool parseArguments(int argc, char* argv[], Options& options) {
             else if (mode=="preview") options.rawExposure=SONY2FUJI_EXPOSURE_PREVIEW;
             else if (mode=="sensor") options.rawExposure=SONY2FUJI_EXPOSURE_SENSOR;
             else { std::cerr << "Invalid RAW exposure mode: " << mode << '\n'; return false; }
+        } else if (arg == "--gpu") {
+            if (i + 1 >= argc) {
+                std::cerr << "错误: " << arg << " 需要参数\n";
+                return false;
+            }
+            const std::string mode = argv[++i];
+            if (mode == "off") options.gpuMode = SONY2FUJI_GPU_OFF;
+            else if (mode == "auto") options.gpuMode = SONY2FUJI_GPU_AUTO;
+            else if (mode == "force") options.gpuMode = SONY2FUJI_GPU_FORCE;
+            else { std::cerr << "Invalid GPU mode: " << mode << '\n'; return false; }
+            options.hasGpuMode = true;
         } else if (arg == "--exposure") {
             if (i + 1 < argc) {
                 options.exposure = std::stof(argv[++i]);
@@ -182,9 +196,18 @@ OutputFormat getOutputFormat(const std::string& filename) {
     return OutputFormat::JPEG;  // 默认
 }
 
-int processRequest(const sony2fuji_request& request, sony2fuji_raw_exposure_mode exposureMode) {
+int processRequest(
+    const sony2fuji_request& request,
+    sony2fuji_raw_exposure_mode exposureMode,
+    bool hasGpuMode,
+    sony2fuji_gpu_mode gpuMode
+) {
     sony2fuji_session* session = nullptr;
     auto status = sony2fuji_session_create(&session);
+    if (status == SONY2FUJI_STATUS_OK && hasGpuMode) {
+        sony2fuji_gpu_config gpuConfig{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpuConfig), gpuMode};
+        status = sony2fuji_session_set_gpu_config(session, &gpuConfig);
+    }
     if (status == SONY2FUJI_STATUS_OK) {
         const char* mode = exposureMode == SONY2FUJI_EXPOSURE_PREVIEW ? "preview"
             : exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor" : "scene";
@@ -209,11 +232,12 @@ static int runMain(int argc, char* argv[]) {
         if (arg == "--json" || arg == "--capabilities" || arg == "--info" || arg == "--preview" ||
             arg == "--analyze" || arg == "--print-transfer" || arg == "--sample" ||
             arg == "--save-preset" || arg == "--sync-photo-edit" || arg == "--request" ||
+            arg == "--worker" ||
             (i == 1 && (arg == "--recipe" || arg == "--lens-database" || arg == "--print-recipe" || arg == "--input")))
             return runAgentCommands(argc, argv);
         // Legacy option values may themselves be filenames such as "--json".
         if (arg == "-o" || arg == "--output" || arg == "-l" || arg == "--lut" ||
-            arg == "-q" || arg == "--quality" || arg == "--raw-exposure" ||
+            arg == "-q" || arg == "--quality" || arg == "--raw-exposure" || arg == "--gpu" ||
             arg == "--exposure" || arg == "--brightness") {
             if (i + 1 < argc) ++i;
         }
@@ -247,7 +271,7 @@ static int runMain(int argc, char* argv[]) {
         case OutputFormat::DNG: request.output_format = SONY2FUJI_OUTPUT_DNG; break;
     }
     request.jpeg_quality = options.quality;
-    return processRequest(request, options.rawExposure);
+    return processRequest(request, options.rawExposure, options.hasGpuMode, options.gpuMode);
 }
 
 #if defined(_WIN32)

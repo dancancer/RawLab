@@ -76,6 +76,7 @@ extern std::unordered_map<jlong, std::shared_ptr<std::atomic<jlong>>> cancellati
 // Defined strictly in jni_hdr.cpp (single TU).
 extern std::mutex hdrPairsMutex;
 extern std::unordered_map<jlong, std::shared_ptr<const HdrPairOwner>> hdrPairs;
+std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id);
 
 struct CancellationScope {
     sony2fuji_session* session;

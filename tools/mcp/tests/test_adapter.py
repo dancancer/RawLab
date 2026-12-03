@@ -13,7 +13,7 @@ import anyio
 from unittest.mock import patch
 from pathlib import Path
 
-from subprocess_support import python_cli_patch
+from subprocess_support import process_exited, python_cli_patch
 
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -1345,6 +1345,126 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("point_color", READ_ONLY_TOOL_SPECS["diagnose_image"][2])
         self.assertIn("v0.14.0", GUI_SYNC_TOOL_SPECS["save_preset"][2])
         self.assertIn("v0.14.0", GUI_SYNC_TOOL_SPECS["sync_photo_edit"][2])
+
+    async def test_persistent_worker_reuses_process_and_recovers_on_cancel(self):
+        worker_cli = self.root / "worker_cli.py"
+        spawn_log = self.root / "worker_spawns.log"
+        worker_cli.write_text(textwrap.dedent("""
+            #!/usr/bin/env python3
+            import json
+            import os
+            from pathlib import Path
+            import sys
+            import time
+
+            spawn_log = Path(os.environ["WORKER_SPAWN_LOG"])
+            if "--capabilities" in sys.argv:
+                print(json.dumps({
+                    "protocol_version": 1, "command": "capabilities", "ok": True,
+                    "result": {
+                        "recipe_versions": [1, 2, 3, 4, 5],
+                        "commands": ["capabilities", "validate_recipe", "info", "preview", "export", "analyze"],
+                        "worker_protocol": 1,
+                    },
+                    "error": None,
+                }))
+                sys.exit(0)
+
+            assert sys.argv[1:] == ["--worker"], sys.argv
+            with spawn_log.open("a", encoding="utf-8") as fh:
+                fh.write(f"{os.getpid()}\\n")
+            for raw in sys.stdin:
+                req = json.loads(raw)
+                args = req["args"]
+                if "--info" in args:
+                    mode = os.environ.get("WORKER_INFO_STATUS", "")
+                    if mode == "8":
+                        print(json.dumps({
+                            "protocol_version": 1, "command": "info", "ok": False, "result": None,
+                            "error": {"code": "ai_not_ready", "message": "AI missing", "status": 8},
+                        }), flush=True)
+                    else:
+                        print(json.dumps({
+                            "protocol_version": 1, "command": "info", "ok": True,
+                            "result": {"input_path": args[args.index("--info") + 1]}, "error": None,
+                        }), flush=True)
+                elif "--print-recipe" in args:
+                    recipe = json.loads(Path(args[args.index("--recipe") + 1]).read_text(encoding="utf-8"))
+                    print(json.dumps({
+                        "protocol_version": 1, "command": "validate_recipe", "ok": True,
+                        "result": recipe, "error": None,
+                    }), flush=True)
+                elif "--preview" in args:
+                    if os.environ.get("WORKER_SLEEP"):
+                        time.sleep(float(os.environ["WORKER_SLEEP"]))
+                    out = Path(args[args.index("--preview") + 1])
+                    out.write_bytes(b"png")
+                    print(json.dumps({
+                        "protocol_version": 1, "command": "preview", "ok": True,
+                        "result": {"output_path": str(out), "width": 16, "height": 16}, "error": None,
+                    }), flush=True)
+                elif "--analyze" in args:
+                    print(json.dumps({
+                        "protocol_version": 1, "command": "analyze", "ok": True,
+                        "result": {"summary": "ok", "exposure": {}, "highlights": {}, "shadows": {}, "regions": []},
+                        "error": None,
+                    }), flush=True)
+                else:
+                    recipe = json.loads(Path(args[args.index("--recipe") + 1]).read_text(encoding="utf-8"))
+                    out = Path(recipe["output"]["path"])
+                    out.write_bytes(b"jpg")
+                    print(json.dumps({
+                        "protocol_version": 1, "command": "export", "ok": True,
+                        "result": {"output_path": str(out)}, "error": None,
+                    }), flush=True)
+        """).lstrip(), encoding="utf-8")
+        worker_cli.chmod(0o755)
+
+        with python_cli_patch():
+            adapter = CliAdapter(ServerConfig(
+                cli=worker_cli, read_roots=(self.read_root,), write_roots=(self.write_root,), timeout=5.0,
+            ), environment={"WORKER_SPAWN_LOG": str(spawn_log), "RAWLAB_MCP_TEST_CLI_SCRIPT": str(worker_cli)})
+            await adapter.start()
+            self.assertTrue(adapter._supports_worker)
+            v_res = await adapter.validate_recipe(self.recipe_path)
+            self.assertTrue(v_res.ok)
+            p_res = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev.png", long_edge=320)
+            self.assertTrue(p_res.ok)
+            e_res = await adapter.export_photo(self.recipe_path)
+            self.assertTrue(e_res.ok)
+            i_res = await adapter.image_info(self.input_path)
+            self.assertTrue(i_res.ok)
+            a_res = await adapter.diagnose_image(image_path=self.input_path)
+            self.assertTrue(a_res.ok)
+
+            # All 5 tool calls (including validate + preview + export) reused a single worker process!
+            pids = [int(line) for line in spawn_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(pids), 1, f"Expected single worker spawn, got {pids}")
+
+            # Cancellation stops the worker process cleanly and respawns a fresh worker on next call.
+            adapter.environment["WORKER_SLEEP"] = "5"
+            # Force respawn with WORKER_SLEEP=5 by stopping current worker
+            await adapter._stop_worker()
+            task = asyncio.create_task(adapter.render_preview(self.recipe_path, self.write_root / "w-cancel.png"))
+            async with asyncio.timeout(3):
+                while len(spawn_log.read_text(encoding="utf-8").splitlines()) < 2:
+                    await asyncio.sleep(0.01)
+            cancelled_pid = int(spawn_log.read_text(encoding="utf-8").splitlines()[-1])
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertTrue(process_exited(cancelled_pid), "Cancelled worker process must be terminated")
+            self.assertIsNone(adapter._worker)
+
+            adapter.environment["WORKER_SLEEP"] = "0"
+            adapter.environment["WORKER_INFO_STATUS"] = "8"
+            err_res = await adapter.image_info(self.input_path)
+            self.assertFalse(err_res.ok)
+            self.assertEqual((err_res.error.code, err_res.error.status), ("ai_not_ready", 8))
+            self.assertIsNotNone(adapter._worker)
+
+            await adapter.close()
+            self.assertIsNone(adapter._worker)
 
 
 if __name__ == "__main__":
