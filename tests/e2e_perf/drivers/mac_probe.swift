@@ -101,6 +101,9 @@ struct MacProbe {
         var includeClippingFlag = false
         var serialMode = false
         var warmupMode = false
+        var aiDenoiseFlag = false
+        var aiModelDir = ""
+        var aiCacheDir = ""
 
         var i = 1
         while i < args.count {
@@ -118,6 +121,9 @@ struct MacProbe {
             case "--include-clipping": includeClippingFlag = (nextVal() == "true" || nextVal() == "1")
             case "--serial": serialMode = true
             case "--warmup": warmupMode = true
+            case "--ai-denoise": aiDenoiseFlag = true
+            case "--ai-model-dir": aiModelDir = nextVal()
+            case "--ai-cache-dir": aiCacheDir = nextVal()
             default: break
             }
             i += 1
@@ -300,14 +306,29 @@ struct MacProbe {
             do {
                 let urls = inputPaths.map { URL(fileURLWithPath: $0) }
                 let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
+                if !aiModelDir.isEmpty {
+                    RenderEngine.aiModelOverrideDirectory = URL(fileURLWithPath: aiModelDir, isDirectory: true)
+                }
+                let aiCacheURL = aiCacheDir.isEmpty
+                    ? workURL.appendingPathComponent("ai_cache", isDirectory: true)
+                    : URL(fileURLWithPath: aiCacheDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: aiCacheURL, withIntermediateDirectories: true)
 
-                let sharedSerialEngine: RenderEngine? = serialMode ? try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO) : nil
+                var batchSettings = Adjustments()
+                if aiDenoiseFlag {
+                    batchSettings.aiDenoiseEnabled = true
+                    batchSettings.aiDenoiseStrength = 100.0
+                }
+
+                let sharedSerialEngine: RenderEngine? = serialMode
+                    ? try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO, aiCacheDirectory: aiCacheURL)
+                    : nil
 
                 func runBatch(_ batchURLs: [URL], outSubdir: URL, journalDir: URL) throws -> (succeeded: Int, failed: Int, running: Bool, message: String?) {
                     try FileManager.default.createDirectory(at: outSubdir, withIntermediateDirectories: true)
                     try FileManager.default.createDirectory(at: journalDir, withIntermediateDirectories: true)
                     let journal = MacBatchJournal(directory: journalDir)
-                    var job = MacBatchExportJob(source: batchURLs[0], settings: Adjustments(), look: nil, lookName: "Neutral")
+                    var job = MacBatchExportJob(source: batchURLs[0], settings: batchSettings, look: nil, lookName: "Neutral")
                     job.outputDirectory = outSubdir
                     job.format = (format == "png") ? .png : .jpeg
                     job.items = try batchURLs.map { u in
@@ -321,7 +342,7 @@ struct MacProbe {
                         resolveX3fMode: { try RenderEngine.x3fDefaultMode(for: $0) },
                         makeEngine: {
                             if let eng = sharedSerialEngine { return eng }
-                            return try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
+                            return try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO, aiCacheDirectory: aiCacheURL)
                         }
                     )
                     guard model.start() else {

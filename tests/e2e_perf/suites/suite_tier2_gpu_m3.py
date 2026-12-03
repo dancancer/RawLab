@@ -221,9 +221,17 @@ def test_t2_f11_02(cabi_driver, e2e_config, e2e_tmp, phase):
     finally:
         os.chmod(ro_cache, 0o755)
 
-    metallibs = list(e2e_config.build_dir.rglob("*.metallib"))
-    gpu_src = (e2e_config.repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
-    has_precompiled_support = bool(metallibs) or ("newLibraryWithURL" in gpu_src) or ("newLibraryWithData" in gpu_src)
+    metallibs = list(e2e_config.build_dir.rglob("*.metallib*"))
+    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gpu_src = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
+        for p in sorted(gpu_dir.glob(pat))
+    )
+    has_precompiled_support = bool(metallibs) or any(
+        tok in gpu_src
+        for tok in ("metal_library_loader.h", "newLibraryWithURL", "newLibraryWithData", "metallibarchive", "metallib")
+    )
     phase.record_metrics(
         render_status=res.data.get("status"),
         elapsed_ms=res.data.get("elapsed_ms"),

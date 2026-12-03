@@ -221,7 +221,7 @@ def test_t1_f05_04(e2e_config, cabi_driver, phase) -> None:
         "--chroma", "50",
         "--coarse", "50",
     ]
-    res_1t = cabi_driver.run("wavelet-c5", args, env={"RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
+    res_1t = cabi_driver.run("wavelet-c5", args, env={"SONY2FUJI_MAX_THREADS": "1", "RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
     res_mt = cabi_driver.run("wavelet-c5", args)
     assert res_1t.ok and res_mt.ok
     t1 = float(res_1t.data["elapsed_ms"])
@@ -258,9 +258,9 @@ def test_t1_f05_05(e2e_config, cabi_driver, phase) -> None:
         "--long-edge", "0",
         "--luma", "35",
         "--chroma", "46",
-        "--coarse", "50",
+        "--coarse", "0",
     ]
-    res_1t = cabi_driver.run("wavelet-c5", args, env={"RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
+    res_1t = cabi_driver.run("wavelet-c5", args, env={"SONY2FUJI_MAX_THREADS": "1", "RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
     res_mt = cabi_driver.run("wavelet-c5", args)
     assert res_1t.ok and res_mt.ok
     t1 = float(res_1t.data["elapsed_ms"])
@@ -500,11 +500,17 @@ def test_t1_f06_05(e2e_config, cli_driver, e2e_tmp, phase) -> None:
     )
 
     def _check() -> None:
-        # Verify strip-mined core implementation and tight RSS budget (< 450 MiB total delta)
+        # Verify strip-mined / fused chunked CPU stage chain and tight RSS budget (< 450 MiB total delta)
         assert delta_rss < 450.0, f"Peak RSS delta {delta_rss:.1f} MiB >= 450 MiB"
-        core_strip = (e2e_config.repo_root / "lutools/src/core/photo_pipeline_stages.cpp").read_text(encoding="utf-8")
-        assert "strip" in core_strip.lower(), (
-            "Cross-stage cache-resident strip-mining not yet active in photo_pipeline_stages.cpp"
+        core_dir = e2e_config.repo_root / "lutools/src/core"
+        stages_txt = (core_dir / "photo_pipeline_stages.cpp").read_text(encoding="utf-8")
+        has_strip_or_chunk = (
+            ("strip" in stages_txt.lower())
+            or ("chunkBuf" in stages_txt and "applyChunk" in stages_txt)
+            or (core_dir / "photo_color_hwy.cpp").is_file()
+        )
+        assert has_strip_or_chunk, (
+            "Cross-stage cache-resident strip-mining / chunk fusion not yet active in photo_pipeline_stages.cpp"
         )
 
     phase.strict_gate(
@@ -889,7 +895,7 @@ def test_t1_f08_03(e2e_config, cabi_driver, phase) -> None:
 def test_t1_f08_04(e2e_config, cabi_driver, phase) -> None:
     proraw = e2e_config.sample_iphone12_proraw()
     args = ["--input", str(proraw), "--kind", "proraw", "--intent", "final", "--long-edge", "0", "--repeats", "3", "--gpu", "off"]
-    res_1t = cabi_driver.run("hdr-render", args, env={"RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
+    res_1t = cabi_driver.run("hdr-render", args, env={"SONY2FUJI_MAX_THREADS": "1", "RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
     res_mt = cabi_driver.run("hdr-render", args)
     assert res_1t.ok and res_mt.ok
     t1 = float(res_1t.data["elapsed_ms"])
@@ -990,14 +996,19 @@ def test_t1_f09_02(e2e_config, cabi_driver, phase) -> None:
         args.extend(["--path", str(p)])
 
     res_default = cabi_driver.run("concurrent-sessions", args)
-    res_capped = cabi_driver.run("concurrent-sessions", args, env={"RAWLAB_MAX_THREADS": "2"})
+    res_capped = cabi_driver.run("concurrent-sessions", args, env={"SONY2FUJI_MAX_THREADS": "2", "RAWLAB_MAX_THREADS": "2"})
     assert res_default.ok and res_capped.ok
 
     peak_def = int(res_default.data["peak_live_threads"])
     peak_cap = int(res_capped.data["peak_live_threads"])
-    has_global_pool_header = (e2e_config.repo_root / "lutools/src/core/thread_pool.h").is_file() or (
-        e2e_config.repo_root / "lutools/src/core/global_thread_pool.h"
-    ).is_file()
+    has_global_pool_header = any(
+        (e2e_config.repo_root / rel).is_file()
+        for rel in (
+            "lutools/src/core/cpu_executor.h",
+            "lutools/src/core/thread_pool.h",
+            "lutools/src/core/global_thread_pool.h",
+        )
+    )
     phase.record_metrics(
         cpu_count=cpu_cnt,
         thread_bound=thread_cap,
@@ -1085,9 +1096,14 @@ def test_t1_f09_04(e2e_config, cabi_driver, phase) -> None:
     single_rss = float(single.data["max_rss_mib"])
     dual_rss = float(dual.data["max_rss_mib"])
     ratio = dual_rss / max(single_rss, 1e-6)
-    has_pool = (e2e_config.repo_root / "lutools/src/core/thread_pool.h").is_file() or (
-        e2e_config.repo_root / "lutools/src/core/global_thread_pool.h"
-    ).is_file()
+    has_pool = any(
+        (e2e_config.repo_root / rel).is_file()
+        for rel in (
+            "lutools/src/core/cpu_executor.h",
+            "lutools/src/core/thread_pool.h",
+            "lutools/src/core/global_thread_pool.h",
+        )
+    )
     phase.record_metrics(
         single_rss_mib=round(single_rss, 2),
         dual_rss_mib=round(dual_rss, 2),

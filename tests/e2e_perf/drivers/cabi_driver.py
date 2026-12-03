@@ -41,6 +41,9 @@ class CabiDriver:
     def _needs_rebuild(self) -> bool:
         if not self.bin_path.is_file():
             return True
+        stamp_path = self.bin_path.with_suffix(".build_dir")
+        if not stamp_path.is_file() or stamp_path.read_text(encoding="utf-8").strip() != str(self.config.build_dir):
+            return True
         bin_mtime = self.bin_path.stat().st_mtime
         deps = [
             self.source_path,
@@ -68,15 +71,29 @@ class CabiDriver:
                 "compile cabi_probe.cpp against build_dir or pass prebuilt binary."
             )
 
-        root_q = str(self.config.repo_root)
+        build_root = self.config.repo_root
+        if len(self.config.build_dir.parents) >= 2:
+            cand_root = self.config.build_dir.parents[1]
+            if (cand_root / "RawLabMac/tests/lib/compile.sh").is_file():
+                build_root = cand_root
+        root_q = str(build_root)
         out_q = str(self.bin_path)
         src_q = str(self.source_path)
         script = f'''
 set -euo pipefail
 ROOT="{root_q}"
+export RAWLAB_BUILD_DIR="{self.config.build_dir}"
 export RAWLAB_LUTOOLS_BUILD_DIR="{self.config.build_dir}"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_native_env
+for opt_lib in "$RAWLAB_BUILD_DIR/librawlab_cpu_executor.a" "$RAWLAB_BUILD_DIR/highway/libhwy.a"; do
+    if [ -f "$opt_lib" ]; then
+        case " ${{CORE_LINK[*]}} " in
+            *" $opt_lib "*) ;;
+            *) CORE_LINK+=("$opt_lib") ;;
+        esac
+    fi
+done
 PKG_LIBS=($(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4))
 rawlab_mac_clangxx -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \\
     -I"$ROOT/lutools/include" \\
@@ -99,6 +116,7 @@ rawlab_mac_clangxx -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \\
                 f"Failed compiling cabi_probe.cpp ({proc.returncode}):\n"
                 f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
             )
+        self.bin_path.with_suffix(".build_dir").write_text(str(self.config.build_dir), encoding="utf-8")
         self._compiled = True
         return self.bin_path
 

@@ -347,7 +347,7 @@ def test_t2_f20_02(client_runners, e2e_tmp, phase):
 @pytest.mark.feature("F20")
 @pytest.mark.parity_always
 @pytest.mark.remote_win
-def test_t2_f20_03(client_runners, phase):
+def test_t2_f20_03(e2e_config, client_runners, phase):
     """T2-F20-03: Windows MainWindow viewmodels handle null/empty workspace & missing photo gracefully."""
     if not client_runners.win_profiles:
         phase.require_env(
@@ -358,7 +358,11 @@ def test_t2_f20_03(client_runners, phase):
             "Remote Windows profile not requested in this run",
         )
     profile = client_runners.win_profiles[0]
-    res = client_runners.run_windows_build_remote(profile, verify_args=["--suite", "wpf-model"])
+    arw = e2e_config.sample_dsc06251_arw()
+    res = client_runners.run_windows_build_remote(
+        profile,
+        verify_args=["--v08-only", "unhandled-ui,editor-shell", "--raw", str(arw)],
+    )
     assert res.ok, f"Windows WPF model verification failed:\n{res.stdout}\n{res.stderr}"
     phase.record_metrics(profile=profile, wall_ms=res.wall_ms)
 

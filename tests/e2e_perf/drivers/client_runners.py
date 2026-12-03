@@ -2,17 +2,36 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
+import threading
 import time
-from typing import Any
+from typing import Any, Iterator
 
 from tests.e2e_perf.config import E2EConfig
+
+
+_GRADLE_THREAD_LOCK = threading.Lock()
+
+
+@contextmanager
+def _android_gradle_lock(config: E2EConfig) -> Iterator[None]:
+    config.ensure_runtime_dirs()
+    lock_path = config.tmp_root / "android_gradle.lock"
+    with _GRADLE_THREAD_LOCK:
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 @dataclass(frozen=True)
@@ -75,6 +94,7 @@ class MacProbeDriver:
         script = f'''
 set -euo pipefail
 ROOT="{self.config.repo_root}"
+export RAWLAB_BUILD_DIR="{self.config.build_dir}"
 export RAWLAB_LUTOOLS_BUILD_DIR="{self.config.build_dir}"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_compile_native editor-model "{self.swiftpm_dir}" "{self.bin_path}" -- {extra_flags} "{self.source_path}"
@@ -256,12 +276,16 @@ class ClientRunners:
     def run_android_unit_tests(self, extra_args: list[str] | None = None, *, timeout: float = 900.0) -> RunnerResult:
         and_dir = self.config.repo_root / "RawLabAndroid"
         gradlew = and_dir / "gradlew"
-        return self._run_cmd(
-            [str(gradlew), ":app:testDebugUnitTest", "--no-daemon", *(extra_args or ())],
-            cwd=and_dir,
-            env=self._android_env(),
-            timeout=timeout,
-        )
+        args = list(extra_args or ())
+        if not any(a.startswith("--max-workers") for a in args):
+            args.append("--max-workers=1")
+        with _android_gradle_lock(self.config):
+            return self._run_cmd(
+                [str(gradlew), ":app:testDebugUnitTest", "--no-daemon", *args],
+                cwd=and_dir,
+                env=self._android_env(),
+                timeout=timeout,
+            )
 
     def run_android_script(
         self,
@@ -294,7 +318,7 @@ class ClientRunners:
             return False, "adb binary not found"
         res = self._run_cmd([adb_bin, "-P", str(adb_port), "devices", "-l"], env=env, timeout=15.0)
         lines = [ln.strip() for ln in res.stdout.splitlines()[1:] if ln.strip()]
-        physical = [ln for ln in lines if not ln.startswith("emulator-") and "\tdevice" in ln or " device " in ln]
+        physical = [ln for ln in lines if not ln.startswith("emulator-") and ("\tdevice" in ln or " device " in ln)]
         return bool(physical), res.stdout.strip() or res.stderr.strip()
 
     def probe_ios_physical_device(self) -> tuple[bool, str]:
@@ -328,10 +352,11 @@ class ClientRunners:
             "--workspace",
             workspace,
         ]
+        if models or verify_args:
+            cmd.append("--verify")
         if models:
             cmd.append("--models")
         if verify_args:
-            cmd.append("--verify")
             cmd.extend(verify_args)
         return self._run_cmd(cmd, cwd=self.config.repo_root, timeout=timeout)
 

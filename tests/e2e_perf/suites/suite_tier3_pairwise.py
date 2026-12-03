@@ -653,7 +653,7 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
 
     arw = e2e_config.sample_dsc06251_arw()
     c5_args = ["--input", str(arw), "--version", "2", "--gpu", "off", "--intent", "final", "--long-edge", "0", "--luma", "40", "--chroma", "50", "--coarse", "50"]
-    c5_1t = cabi_driver.run("wavelet-c5", c5_args, env={"RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
+    c5_1t = cabi_driver.run("wavelet-c5", c5_args, env={"SONY2FUJI_MAX_THREADS": "1", "RAWLAB_MAX_THREADS": "1", "OMP_NUM_THREADS": "1"})
     c5_mt = cabi_driver.run("wavelet-c5", c5_args)
     assert c5_1t.ok and c5_mt.ok
     c5_ratio = float(c5_mt.data["elapsed_ms"]) / max(float(c5_1t.data["elapsed_ms"]), 1e-6)
@@ -664,14 +664,19 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     for p in inputs:
         conc_args.extend(["--path", str(p)])
     conc_def = cabi_driver.run("concurrent-sessions", conc_args)
-    conc_cap = cabi_driver.run("concurrent-sessions", conc_args, env={"RAWLAB_MAX_THREADS": "2"})
+    conc_cap = cabi_driver.run("concurrent-sessions", conc_args, env={"SONY2FUJI_MAX_THREADS": "2", "RAWLAB_MAX_THREADS": "2"})
     assert conc_def.ok and conc_cap.ok
 
     peak_def = int(conc_def.data["peak_live_threads"])
     peak_cap = int(conc_cap.data["peak_live_threads"])
-    has_pool = (e2e_config.repo_root / "lutools/src/core/thread_pool.h").is_file() or (
-        e2e_config.repo_root / "lutools/src/core/global_thread_pool.h"
-    ).is_file()
+    has_pool = any(
+        (e2e_config.repo_root / rel).is_file()
+        for rel in (
+            "lutools/src/core/cpu_executor.h",
+            "lutools/src/core/thread_pool.h",
+            "lutools/src/core/global_thread_pool.h",
+        )
+    )
 
     phase.record_metrics(
         c5_ratio=round(c5_ratio, 4),
@@ -1009,15 +1014,20 @@ def test_t3_12(e2e_config, cli_driver, cabi_driver, e2e_tmp, phase) -> None:
     thread_cap = 3 * cpu_cnt + 8
     conc_args = ["--gpu", "off", "--long-edge", "512", "--path", str(jxl_dng), "--path", str(arw), "--path", str(x3f), "--path", str(e2e_config.fixture("bayer-demosaic.dng"))]
     conc_def = cabi_driver.run("concurrent-sessions", conc_args)
-    conc_cap = cabi_driver.run("concurrent-sessions", conc_args, env={"RAWLAB_MAX_THREADS": "2"})
+    conc_cap = cabi_driver.run("concurrent-sessions", conc_args, env={"SONY2FUJI_MAX_THREADS": "2", "RAWLAB_MAX_THREADS": "2"})
     assert conc_def.ok and conc_cap.ok
     assert conc_def.data["statuses"] == [0, 0, 0, 0]
 
     peak_def = int(conc_def.data["peak_live_threads"])
     peak_cap = int(conc_cap.data["peak_live_threads"])
-    has_pool = (e2e_config.repo_root / "lutools/src/core/thread_pool.h").is_file() or (
-        e2e_config.repo_root / "lutools/src/core/global_thread_pool.h"
-    ).is_file()
+    has_pool = any(
+        (e2e_config.repo_root / rel).is_file()
+        for rel in (
+            "lutools/src/core/cpu_executor.h",
+            "lutools/src/core/thread_pool.h",
+            "lutools/src/core/global_thread_pool.h",
+        )
+    )
     bsh_cpp = (e2e_config.repo_root / "lutools/src/core/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
     bsh_parallel = "parallel" in bsh_cpp.lower() or "thread" in bsh_cpp.lower()
 
@@ -1127,9 +1137,18 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         "render-sdr",
         ["--input", str(arw), "--width", "4672", "--height", "7008", "--gpu", "force", "--chroma-mode", "2", "--check-fast-gpu", "--edit-json-file", str(rec_path)],
     )
-    metal_mm = (e2e_config.repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    metal_mm = (gpu_dir / "metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    metal_gpu_text = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
+        for p in sorted(gpu_dir.glob(pat))
+    )
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
-    has_metallib = any(e2e_config.build_dir.glob("**/*.metallib")) or ("metallib" in metal_mm)
+    has_metallib = any(e2e_config.build_dir.glob("**/*.metallib*")) or any(
+        tok in metal_gpu_text
+        for tok in ("metal_library_loader.h", "newLibraryWithData", "newLibraryWithURL", "metallibarchive", "metallib")
+    )
     fast_supported = bool(fast_q.data.get("fast_full_res_gpu_supported"))
 
     phase.record_metrics(
@@ -1400,21 +1419,27 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         shutil.copy2(src, pi)
         input_args.extend(["--input", str(pi)])
 
+    ai_backend = str(ai_res.data.get("ai_backend", ""))
+    ai_args: list[str] = []
+    if ai_backend and "CPU" not in ai_backend:
+        model_dir = e2e_config.sample_ai_model_dir()
+        ai_cache_dir = e2e_config.tmp_root / "ai_cache_mac_batch"
+        ai_args = ["--ai-denoise", "--ai-model-dir", str(model_dir), "--ai-cache-dir", str(ai_cache_dir)]
+
     r_ser, d_ser = mac_probe.run(
         "batch-export",
-        ["--serial", "--warmup", "--out-dir", str(e2e_tmp / "out_ser"), "--work-dir", str(e2e_tmp / "w_ser"), "--format", "jpeg", *input_args],
-        timeout=300.0,
+        ["--serial", "--warmup", *ai_args, "--out-dir", str(e2e_tmp / "out_ser"), "--work-dir", str(e2e_tmp / "w_ser"), "--format", "jpeg", *input_args],
+        timeout=600.0,
     )
     r_bat, d_bat = mac_probe.run(
         "batch-export",
-        ["--warmup", "--out-dir", str(e2e_tmp / "out_bat"), "--work-dir", str(e2e_tmp / "w_bat"), "--format", "jpeg", *input_args],
-        timeout=300.0,
+        ["--warmup", *ai_args, "--out-dir", str(e2e_tmp / "out_bat"), "--work-dir", str(e2e_tmp / "w_bat"), "--format", "jpeg", *input_args],
+        timeout=600.0,
     )
     assert r_ser.ok and d_ser.get("ok") and d_ser.get("batch_succeeded_count") == 4
     assert r_bat.ok and d_bat.get("ok") and d_bat.get("batch_succeeded_count") == 4
 
     overlap_ratio = float(d_bat["elapsed_ms"]) / max(1.0, float(d_ser["elapsed_ms"]))
-    ai_backend = str(ai_res.data.get("ai_backend", ""))
     ai_net_cpp = (e2e_config.repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
     has_double_buf = "double_buffer" in ai_net_cpp.lower() or "iobinding" in ai_net_cpp.lower()
 
@@ -1483,13 +1508,50 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
     for p in (p_mac, p_win, p_and):
         shutil.copy2(dng_src, p)
 
+    p_mac_size = p_mac.stat().st_size
+    p_win_size = p_win.stat().st_size
     _write_json(
         mac_dir / "Edits/edits.json",
-        {"version": 1, "records": {str(p_mac): {"state": {"settings": {"exposure": 0.5, "contrast": 1.2}}}}},
+        {
+            "version": 1,
+            "records": {
+                str(p_mac): {
+                    "identity": {
+                        "path": str(p_mac),
+                        "size": p_mac_size,
+                        "modified": 750000000.0,
+                        "fileNumber": 2000,
+                    },
+                    "state": {
+                        "filmID": "",
+                        "filmStrength": 0.75,
+                        "settings": {"exposure": 0.5, "contrast": 1.2},
+                    },
+                }
+            },
+        },
     )
     _write_json(
         win_dir / "Edits/edits.json",
-        {"Version": 1, "Records": {str(p_win): {"Settings": {"Values": [90, 0.5, 5500, 0, 0, 0, 0, 0, 0, 0]}, "Look": ""}}},
+        {
+            "Version": 1,
+            "Records": {
+                str(p_win): {
+                    "Identity": {
+                        "Path": str(p_win),
+                        "Length": p_win_size,
+                        "Modified": 638000000000000000,
+                        "Created": 638000000000000000,
+                    },
+                    "Settings": {
+                        "Values": [90, 0.5, 5500, 0, 0, 0, 0, 0, 0, 0],
+                        "ExposureMode": 1,
+                        "CameraWhiteBalance": True,
+                    },
+                    "Look": "",
+                }
+            },
+        },
     )
     enc_id = base64.urlsafe_b64encode(str(p_and).encode("utf-8")).decode("ascii").rstrip("=")
     (and_dir / "Edits/edits.properties").write_text(
@@ -1709,11 +1771,16 @@ def test_t3_24(e2e_config, client_runners, phase) -> None:
 
     def _check() -> None:
         assert len(mw_partials) <= 3, f"MainWindow still split across {len(mw_partials)} partial files"
+        arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
-            w_batch = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "batch-selection"])
+            w_batch = client_runners.run_windows_build_remote(
+                prof, verify_args=["--v08-only", "batch-selection", "--raw", str(arw)]
+            )
             assert w_batch.ok, f"Windows {prof} batch-selection failed"
-            w_wpf = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "wpf-model"])
-            assert w_wpf.ok, f"Windows {prof} wpf-model failed"
+            w_wpf = client_runners.run_windows_build_remote(
+                prof, verify_args=["--models", "--v08-only", "editor-shell,unhandled-ui", "--raw", str(arw)]
+            )
+            assert w_wpf.ok, f"Windows {prof} WpfModel failed"
 
     phase.strict_gate(
         "T3-24",

@@ -767,7 +767,7 @@ def test_t2_f09_02(cabi_driver, e2e_config, e2e_tmp, phase):
     r1 = cabi_driver.run(
         "render-sdr",
         ["--input", str(arw), "--gpu", "off", "--long-edge", "512", "--dump-raw", str(raw_1)],
-        env={"RAWLAB_MAX_THREADS": "1"},
+        env={"SONY2FUJI_MAX_THREADS": "1", "RAWLAB_MAX_THREADS": "1"},
     )
     r_def = cabi_driver.run(
         "render-sdr",
@@ -780,7 +780,7 @@ def test_t2_f09_02(cabi_driver, e2e_config, e2e_tmp, phase):
     conc = cabi_driver.run(
         "concurrent-sessions",
         ["--gpu", "off", "--path", str(arw), "--path", str(arw)],
-        env={"RAWLAB_MAX_THREADS": "1"},
+        env={"SONY2FUJI_MAX_THREADS": "1", "RAWLAB_MAX_THREADS": "1"},
     )
     assert conc.ok
     peak_threads = conc.data["peak_live_threads"]

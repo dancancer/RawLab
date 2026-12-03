@@ -352,8 +352,15 @@ def test_t1_f11_02(e2e_config, cabi_driver, phase) -> None:
         ["--input", str(dng), "--gpu", "force", "--preview-edge", "128"],
     )
     assert res.ok, res.data
-    has_metallib = any(e2e_config.build_dir.glob("**/*.metallib")) or (
-        "metallib" in (e2e_config.repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8")
+    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    metal_gpu_text = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
+        for p in sorted(gpu_dir.glob(pat))
+    )
+    has_metallib = any(e2e_config.build_dir.glob("**/*.metallib*")) or any(
+        tok in metal_gpu_text
+        for tok in ("metal_library_loader.h", "newLibraryWithData", "newLibraryWithURL", "metallibarchive", "metallib")
     )
     elapsed = float(res.data["elapsed_ms"])
     phase.record_metrics(
@@ -410,8 +417,13 @@ def test_t1_f11_03(e2e_config, cabi_driver, phase) -> None:
 def test_t1_f11_04(e2e_config, client_runners, phase) -> None:
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert ndk_res.ok, ndk_res.stderr
-    gles_photo = (e2e_config.repo_root / "lutools/src/gpu/gles_photo.cpp").read_text(encoding="utf-8")
-    has_prog_bin = "glProgramBinary" in gles_photo
+    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gles_txt = "\n".join(
+        (gpu_dir / fname).read_text(encoding="utf-8", errors="replace")
+        for fname in ("gles_photo.cpp", "gles_program_cache.h")
+        if (gpu_dir / fname).is_file()
+    )
+    has_prog_bin = "glProgramBinary" in gles_txt
 
     avail, probe_out = client_runners.probe_adb_physical_device(adb_port=5039)
     if not avail:

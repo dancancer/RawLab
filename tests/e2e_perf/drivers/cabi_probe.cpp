@@ -1781,7 +1781,35 @@ Json cmdSessionCycles(const CliArgs& args) {
 
 Json cmdBinaryParams() {
 #ifdef SONY2FUJI_BINARY_PARAMS_V1_VERSION
-    return Json{{"ok", true}, {"supported", true}, {"status", 0}};
+    SessionGuard sg;
+    constexpr int kFrames = 120;
+    static constexpr const char* kDragPayloads[4] = {
+        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.10},"tone":{"contrast":1.05,"highlights":-0.10,"shadows":0.15}},"output":{"path":"o.png","format":"png"}})",
+        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.25},"tone":{"contrast":1.10,"highlights":-0.20,"shadows":0.20}},"output":{"path":"o.png","format":"png"}})",
+        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.40},"tone":{"contrast":1.15,"highlights":-0.30,"shadows":0.25}},"output":{"path":"o.png","format":"png"}})",
+        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.55},"tone":{"contrast":1.20,"highlights":-0.40,"shadows":0.30}},"output":{"path":"o.png","format":"png"}})"
+    };
+    sony2fuji_status st = sony2fuji_apply_params(sg.s, kDragPayloads[0]);
+    if (st != SONY2FUJI_STATUS_OK) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(st)}, {"reason", "warmup_apply_failed"}};
+    }
+    const auto t0 = Clock::now();
+    for (int i = 0; i < kFrames; ++i) {
+        st = sony2fuji_apply_params(sg.s, kDragPayloads[i & 3]);
+        if (st != SONY2FUJI_STATUS_OK) {
+            return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(st)}, {"frame", i}};
+        }
+    }
+    const double totalMs = elapsedMs(t0, Clock::now());
+    const double perFrameMs = totalMs / static_cast<double>(kFrames);
+    return Json{
+        {"ok", true},
+        {"supported", true},
+        {"status", 0},
+        {"frames", kFrames},
+        {"total_ms", totalMs},
+        {"per_frame_ms", perFrameMs},
+    };
 #else
     return Json{{"ok", false}, {"supported", false}, {"status", 2}, {"reason", "symbol_absent_in_header"}};
 #endif

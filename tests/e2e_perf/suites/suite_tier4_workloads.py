@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -13,21 +11,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from typing import Any, Iterator
+from typing import Any
 
 import pytest
-
-
-@contextmanager
-def _gradle_lock(e2e_config) -> Iterator[None]:
-    e2e_config.ensure_runtime_dirs()
-    lock_path = e2e_config.tmp_root / "android_gradle.lock"
-    with lock_path.open("a+", encoding="utf-8") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
 def _write_json(path: Path, obj: Any) -> Path:
@@ -672,8 +658,11 @@ def test_t4_04(e2e_config, mac_probe, client_runners, oracle, e2e_tmp, phase) ->
         assert has_pipeline_stages, "BatchExportModel still serial (concurrency=1)"
         assert overlap_ratio <= 0.75, f"12-photo overlap ratio {overlap_ratio:.3f} > 0.75"
         assert rss_ratio <= 2.5, f"12-photo batch RSS ratio {rss_ratio:.2f}x > 2.5x"
+        arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
-            wres = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "batch-selection"])
+            wres = client_runners.run_windows_build_remote(
+                prof, verify_args=["--v08-only", "batch-selection", "--raw", str(arw)]
+            )
             assert wres.ok
 
     phase.strict_gate(
@@ -917,8 +906,7 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
     assert abs(cli_tr.envelope["result"]["values"]["light.exposure"] - 0.42) < 1e-6
 
     swift_tr = client_runners.run_swift_test(filter_expr="CanonicalEditRecipeTests")
-    with _gradle_lock(e2e_config):
-        and_tr = client_runners.run_android_unit_tests(["--tests", "*EditRecordFixtureTest*", "--tests", "*AdjustmentTransferTest*"])
+    and_tr = client_runners.run_android_unit_tests(["--tests", "*EditRecordFixtureTest*", "--tests", "*AdjustmentTransferTest*"])
     assert swift_tr.ok, swift_tr.stdout[-1500:]
     assert and_tr.ok, and_tr.stdout[-1500:]
 
@@ -1105,8 +1093,7 @@ def test_t4_08(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
 @pytest.mark.hw_device("android")
 def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     """T4-09: Android Gradle unit/host-JNI + jni-session-lock + NDK build + HDR native bridge + optional adb device."""
-    with _gradle_lock(e2e_config):
-        gradle_res = client_runners.run_android_unit_tests(["--max-workers=1"])
+    gradle_res = client_runners.run_android_unit_tests(["--max-workers=1"])
     lock_res = client_runners.run_android_script("jni-session-lock.sh")
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert gradle_res.ok, f"Gradle :app:testDebugUnitTest failed:\n{gradle_res.stdout[-2000:]}\n{gradle_res.stderr[-1000:]}"
@@ -1134,13 +1121,18 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     jni_hdr_cpp = (e2e_config.repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(
         encoding="utf-8"
     )
-    gles_photo = (e2e_config.repo_root / "lutools/src/gpu/gles_photo.cpp").read_text(encoding="utf-8")
+    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gles_txt = "\n".join(
+        (gpu_dir / fname).read_text(encoding="utf-8", errors="replace")
+        for fname in ("gles_photo.cpp", "gles_program_cache.h")
+        if (gpu_dir / fname).is_file()
+    )
 
     uses_jvm_arrays = "fun displayRows(hdr: FloatArray" in hdr_native_kt and "fun hdrPlane(): FloatArray" in hdr_native_kt
     has_direct_native = (
         "AndroidBitmap_lockPixels" in jni_hdr_cpp or "AHardwareBuffer_lock" in jni_hdr_cpp
     ) and "sony2fuji_hdr_display_into" in jni_hdr_cpp
-    has_prog_bin = "glProgramBinary" in gles_photo
+    has_prog_bin = "glProgramBinary" in gles_txt
 
     avail, probe_out = client_runners.probe_adb_physical_device(adb_port=5039)
     if not avail:
@@ -1159,7 +1151,7 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     def _check() -> None:
         assert not uses_jvm_arrays, "HDRNative.kt still performs JVM FloatArray/ShortArray round-trip"
         assert has_direct_native, "jni_hdr_display.cpp lacks direct Bitmap/AHardwareBuffer HDR output"
-        assert has_prog_bin, "gles_photo.cpp lacks glProgramBinary persistent shader cache"
+        assert has_prog_bin, "gles_photo.cpp / gles_program_cache.h lacks glProgramBinary persistent shader cache"
 
     phase.strict_gate(
         "T4-09",
@@ -1295,7 +1287,7 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
         args.extend(["--path", str(p)])
 
     res_def = cabi_driver.run("concurrent-sessions", args, timeout=300.0)
-    res_cap = cabi_driver.run("concurrent-sessions", args, env={"RAWLAB_MAX_THREADS": "2"}, timeout=300.0)
+    res_cap = cabi_driver.run("concurrent-sessions", args, env={"SONY2FUJI_MAX_THREADS": "2", "RAWLAB_MAX_THREADS": "2"}, timeout=300.0)
     assert res_def.ok and res_cap.ok
     assert res_def.data["statuses"] == [0] * 10
     assert res_cap.data["statuses"] == [0] * 10
@@ -1360,9 +1352,14 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     thread_cap = 3 * cpu_cnt + 8
     peak_def = int(res_def.data["peak_live_threads"])
     peak_cap = int(res_cap.data["peak_live_threads"])
-    has_global_pool = (e2e_config.repo_root / "lutools/src/core/thread_pool.h").is_file() or (
-        e2e_config.repo_root / "lutools/src/core/global_thread_pool.h"
-    ).is_file()
+    has_global_pool = any(
+        (e2e_config.repo_root / rel).is_file()
+        for rel in (
+            "lutools/src/core/cpu_executor.h",
+            "lutools/src/core/thread_pool.h",
+            "lutools/src/core/global_thread_pool.h",
+        )
+    )
 
     phase.record_metrics(
         cpu_count=cpu_cnt,

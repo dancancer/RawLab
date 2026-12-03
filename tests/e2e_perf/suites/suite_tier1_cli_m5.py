@@ -269,8 +269,11 @@ def test_t1_f19_02(e2e_config, client_runners, e2e_tmp, phase) -> None:
     assert and_res.ok, f"Android batch tests failed:\n{and_res.stdout[-1500:]}"
 
     if client_runners.win_profiles:
+        arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
-            wres = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "batch-selection"])
+            wres = client_runners.run_windows_build_remote(
+                prof, verify_args=["--v08-only", "batch-selection", "--raw", str(arw)]
+            )
             assert wres.ok, f"Windows {prof} batch-selection failed:\n{wres.stdout[-1500:]}"
 
 
@@ -323,7 +326,7 @@ def test_t1_f19_03(e2e_config, mac_probe, e2e_tmp, phase) -> None:
 @pytest.mark.feature("F19")
 @pytest.mark.post_opt_strict
 @pytest.mark.remote_win
-def test_t1_f19_04(client_runners, phase) -> None:
+def test_t1_f19_04(e2e_config, client_runners, phase) -> None:
     has_win = bool(client_runners.win_profiles)
     phase.require_env(
         "T1-F19-04",
@@ -334,8 +337,11 @@ def test_t1_f19_04(client_runners, phase) -> None:
     )
 
     def _check() -> None:
+        arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
-            wres = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "batch-selection"])
+            wres = client_runners.run_windows_build_remote(
+                prof, verify_args=["--v08-only", "batch-selection", "--raw", str(arw)]
+            )
             assert wres.ok
 
     phase.strict_gate(
@@ -453,7 +459,7 @@ def test_t1_f20_01(e2e_config, client_runners, e2e_tmp, phase) -> None:
 @pytest.mark.feature("F20")
 @pytest.mark.parity_always
 @pytest.mark.remote_win
-def test_t1_f20_02(client_runners, phase) -> None:
+def test_t1_f20_02(e2e_config, client_runners, phase) -> None:
     has_win = bool(client_runners.win_profiles)
     phase.require_env(
         "T1-F20-02",
@@ -462,8 +468,18 @@ def test_t1_f20_02(client_runners, phase) -> None:
         f"win_profiles={client_runners.win_profiles!r}",
         "Windows remote profile not requested; pass --win-profiles to execute dotnet test WpfModel",
     )
+    arw = e2e_config.sample_dsc06251_arw()
     for prof in client_runners.win_profiles:
-        wres = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "wpf-model"])
+        wres = client_runners.run_windows_build_remote(
+            prof,
+            verify_args=[
+                "--models",
+                "--v08-only",
+                "editor-shell,unhandled-ui,comparison,entry-selection,inspection-suite",
+                "--raw",
+                str(arw),
+            ],
+        )
         assert wres.ok, f"Windows {prof} WpfModel failed:\n{wres.stdout[-1500:]}"
 
 
@@ -541,8 +557,18 @@ def test_t1_f20_05(e2e_config, client_runners, phase) -> None:
 
     def _check() -> None:
         assert len(mw_partials) <= 3
+        arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
-            wres = client_runners.run_windows_build_remote(prof, verify_args=["--suite", "wpf-model"])
+            wres = client_runners.run_windows_build_remote(
+                prof,
+                verify_args=[
+                    "--models",
+                    "--v08-only",
+                    "editor-shell,unhandled-ui,inspection-suite",
+                    "--raw",
+                    str(arw),
+                ],
+            )
             assert wres.ok
 
     phase.strict_gate(
