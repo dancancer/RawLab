@@ -1,4 +1,6 @@
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_state.h"
 
 #include "core/processing_cancellation.h"
 #include "core/x3f_processor.h"
@@ -61,12 +63,16 @@ RenderStatus Pipeline::setX3fMode(X3fMode mode) {
     if (mode != X3fMode::Legacy && mode != X3fMode::Normal) {
         return RenderStatus::InvalidArgument;
     }
-    x3fMode_ = mode;
-    x3fError_.clear();
-    unsupportedReason_ = UnsupportedReason::None;
-    gpuFallbackReason_ = GpuFallbackReason::None;
-    gpuErrorDetail_.clear();
+    state_->x3fMode = mode;
+    fieldCaches_->x3fError.clear();
+    fieldCaches_->unsupportedReason = UnsupportedReason::None;
+    fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
+    fieldCaches_->gpuErrorDetail.clear();
     return RenderStatus::Ok;
+}
+
+const std::string& Pipeline::x3fError() const noexcept {
+    return fieldCaches_->x3fError;
 }
 
 } // namespace sony2fuji

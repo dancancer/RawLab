@@ -47,7 +47,7 @@ Sony 的 [Creators' App 遥控说明](https://helpguide.sony.net/di-app/ca/v1/en
 
 ### 首个已验证 profile
 
-独立 [Android 实验包](../../../tools/camera-transfer/android-connect/README.md#无线联机拍摄实验) 已在
+早期独立的 Android 实验包（现已退休清理，相关协议实现与测试已并入 `RawLabAndroid`）曾在
 `ILCE-7CM2 / 2.00 / Smartphone Connection / Pixel XL / Android 10` 核实：
 
 - BLE `CC08=01` 后，同一手机 Wi-Fi 链路可执行 `0x9201` phase 1/2、`0x9202(0x12C,1)`、phase 3；

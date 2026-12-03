@@ -1,4 +1,6 @@
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_state.h"
 
 #include "core/photo_pipeline_stages.h"
 #include "core/processing_cancellation.h"
@@ -8,7 +10,7 @@
 namespace sony2fuji {
 
 RenderStatus Pipeline::setGeometry(const GeometryOptions& options) {
-    GeometryOptions normalized = geometry_;
+    GeometryOptions normalized = state_->geometry;
     normalized.crop_x = options.crop_x;
     normalized.crop_y = options.crop_y;
     normalized.crop_width = options.crop_width;
@@ -20,30 +22,34 @@ RenderStatus Pipeline::setGeometry(const GeometryOptions& options) {
     if (!normalized.valid()) return RenderStatus::InvalidArgument;
     normalized.crop_width = std::min(normalized.crop_width, 1.0f - normalized.crop_x);
     normalized.crop_height = std::min(normalized.crop_height, 1.0f - normalized.crop_y);
-    geometry_ = normalized;
-    geometryWidth_ = geometryHeight_ = 0;
+    state_->geometry = normalized;
+    fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
     return RenderStatus::Ok;
 }
 
 RenderStatus Pipeline::setPerspective(float horizontal, float vertical) {
-    auto options = geometry_;
+    auto options = state_->geometry;
     options.perspective_horizontal = horizontal;
     options.perspective_vertical = vertical;
     if (!options.valid()) return RenderStatus::InvalidArgument;
-    geometry_ = options;
-    geometryWidth_ = geometryHeight_ = 0;
+    state_->geometry = options;
+    fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
     return RenderStatus::Ok;
 }
 
 RenderStatus Pipeline::getGeometrySize(uint32_t& width, uint32_t& height) const {
     width = 0;
     height = 0;
-    if (geometryWidth_ == 0 || geometryHeight_ == 0) {
+    if (fieldCaches_->geometryWidth == 0 || fieldCaches_->geometryHeight == 0) {
         return RenderStatus::Unsupported;
     }
-    width = geometryWidth_;
-    height = geometryHeight_;
+    width = fieldCaches_->geometryWidth;
+    height = fieldCaches_->geometryHeight;
     return RenderStatus::Ok;
+}
+
+void Pipeline::clearGeometrySize() noexcept {
+    fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
 }
 
 RenderStatus Pipeline::finishGeometry(
@@ -56,7 +62,7 @@ RenderStatus Pipeline::finishGeometry(
     uint32_t width = 0, height = 0;
     const auto status = computeTargetSize(params, nativeWidth, nativeHeight, &width, &height);
     if (status != RenderStatus::Ok) return status;
-    const auto transformed = applyGeometry(image, geometry_);
+    const auto transformed = applyGeometry(image, state_->geometry);
     if (transformed != ErrorCode::Success) return mapErrorCode(transformed);
     if (width != static_cast<uint32_t>(image.width) || height != static_cast<uint32_t>(image.height)) {
         image = resizeBilinear(image, width, height);

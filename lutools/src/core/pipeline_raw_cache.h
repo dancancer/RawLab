@@ -1,0 +1,83 @@
+#pragma once
+
+#include "core/image_header_probe.h"
+#include "core/pipeline_runtime.h"
+#include "core/preview_exposure.h"
+#include "core/render_params.h"
+#include "core/white_balance.h"
+#include "sony2fuji/processing_version.h"
+#include "sony2fuji/raw_processor.h"
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace sony2fuji {
+
+struct PipelineRawCache {
+    struct RecipeWbCacheEntry {
+        bool valid = false;
+        std::string fileKey;
+        ProcessingVersion processingVersion = ProcessingVersion::Legacy;
+        X3fMode x3fMode = X3fMode::Legacy;
+        RawExposureMode exposureMode = RawExposureMode::Scene;
+        bool calibrated = false;
+        float temperature = 0.0f;
+        float tint = 0.0f;
+    };
+
+    PageAlignedRgbBuffer rawCache{};
+    std::pair<int, int> rawNativeSize{};
+    std::string rawKey;
+    std::string probedHeaderKey;
+    ProbeSizeResult probedHeaderResult = ProbeSizeResult::Unsupported;
+    uint32_t probedHeaderWidth = 0;
+    uint32_t probedHeaderHeight = 0;
+
+    std::unique_ptr<RAWProcessor> rawProcessor;
+    std::string processorKey;
+    std::string rawCacheWbBaseKey;
+    bool rawCacheWbValid = false;
+    bool rawCacheAnchoredPreview = false;
+    std::array<float, 3> rawCacheAppliedWbMul{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> rawCacheAsShotWbMul{1.0f, 1.0f, 1.0f};
+    float rawCacheCamToSrgb[3][3]{};
+
+    std::string previewExposureKey;
+    float previewCameraEv = 0.0f;
+    PreviewExposureCache previewExposureCache{};
+
+    bool rawNoiseReductionSupported = false;
+    float baselineEv = 0.0f;
+    float metadataEv = 0.0f;
+    float asShotTemperature = 6500.0f;
+    float asShotTint = 0.0f;
+    bool calibratedWb = false;
+    bool hasCachedRawWb = false;
+    CameraWhiteBalance cachedRawWb{};
+    std::array<std::array<float, 3>, 3> cachedRgbCam{};
+    std::array<float, 3> cachedWbUsed{1.0f, 1.0f, 1.0f};
+    float cachedBaselineEv = 0.0f;
+    RecipeWbCacheEntry recipeWbCache{};
+    uint64_t rawDecodeCount = 0;
+    bool rawDisplayReferred = false;
+
+    void resetProcessorAndWbValidity() noexcept {
+        rawProcessor.reset();
+        processorKey.clear();
+        rawCacheWbValid = false;
+        rawCacheAnchoredPreview = false;
+    }
+
+    void resetDecodedRawCache() noexcept {
+        rawCache.reset();
+        rawKey.clear();
+        rawCacheWbBaseKey.clear();
+        rawCacheWbValid = false;
+        rawCacheAnchoredPreview = false;
+    }
+};
+
+} // namespace sony2fuji

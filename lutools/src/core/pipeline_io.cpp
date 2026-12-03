@@ -1,5 +1,9 @@
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_raw_cache.h"
 #include "core/pipeline_runtime.h"
+#include "core/pipeline_state.h"
+#include "core/pipeline_viewport_cache.h"
 
 #include "sony2fuji/sony2fuji.h"
 #include "core/parallel_pixels.h"
@@ -303,14 +307,11 @@ RenderStatus Pipeline::finishOutput(
 ) {
     // 预览保留唯一 RAW 缓存供连续调整复用；导出/非预览路径同步释放视口与 GPU 驻留缓存和大工作区。
     if (params.intent != RenderIntent::Preview || params.outputTarget != RenderOutputTarget::Buffer) {
-        roiGuideCache_ = {};
+        viewportCache_->roiGuideCache = {};
         clearViewportRawCache();
-        if (rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
-            rawCache_.reset();
-            rawProcessor_.reset();
-            processorKey_.clear();
-            rawCacheWbValid_ = false;
-            rawCacheAnchoredPreview_ = false;
+        if (rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
+            rawCache_->rawCache.reset();
+            rawCache_->resetProcessorAndWbValidity();
         }
         if (runtime_) {
             runtime_->releaseGpuSourceCaches();
@@ -320,7 +321,7 @@ RenderStatus Pipeline::finishOutput(
     if (!gpuAppliedGeometry && !gpuWroteDirectBuffer) {
         const auto status = finishGeometry(params, image, nativeWidth, nativeHeight);
         if (status != RenderStatus::Ok) return status;
-        if (geometry_.active()) lastBackend_ = RenderBackend::Cpu;
+        if (state_->geometry.active()) fieldCaches_->lastBackend = RenderBackend::Cpu;
     }
     if (migrationFrame) {
         *migrationFrame = captureMigrationFrame(image, migrationFrame->retainNativePixels, migrationFrame->validationReference);
@@ -333,21 +334,21 @@ RenderStatus Pipeline::finishOutput(
         *outImage = image;
     }
     if (params.outputTarget == RenderOutputTarget::Buffer && !outBuffer && outImage) {
-        geometryWidth_ = nativeWidth;
-        geometryHeight_ = nativeHeight;
+        fieldCaches_->geometryWidth = nativeWidth;
+        fieldCaches_->geometryHeight = nativeHeight;
         return RenderStatus::Ok;
     }
     if (gpuWroteDirectBuffer) {
-        geometryWidth_ = nativeWidth;
-        geometryHeight_ = nativeHeight;
+        fieldCaches_->geometryWidth = nativeWidth;
+        fieldCaches_->geometryHeight = nativeHeight;
         return RenderStatus::Ok;
     }
     const auto written = params.outputTarget == RenderOutputTarget::File
         ? writeOutputFile(params, image)
         : writeOutputBuffer(params, image, outBuffer);
     if (written == RenderStatus::Ok) {
-        geometryWidth_ = nativeWidth;
-        geometryHeight_ = nativeHeight;
+        fieldCaches_->geometryWidth = nativeWidth;
+        fieldCaches_->geometryHeight = nativeHeight;
     }
     return written;
 }

@@ -1379,6 +1379,79 @@ hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
     return spec;
 }
 
+bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
+    if (isHdr) {
+        return false;
+    }
+    if (!validProcessingVersion(processingVersion)) {
+        return false;
+    }
+    if (x3fMode != X3fMode::Legacy && x3fMode != X3fMode::Normal) {
+        return false;
+    }
+    if (exposureMode < RawExposureMode::Scene || exposureMode > RawExposureMode::Sensor) {
+        return false;
+    }
+    if (!std::isfinite(exposureEv) || std::abs(exposureEv) > 20.0f ||
+        !std::isfinite(brightness) || brightness <= 0.0f ||
+        !std::isfinite(contrast) || contrast < 0.0f || contrast > 2.0f ||
+        !std::isfinite(saturation) || saturation < 0.0f || saturation > 2.0f ||
+        !std::isfinite(highlights) || highlights < -1.0f || highlights > 1.0f ||
+        !std::isfinite(shadows) || shadows < -1.0f || shadows > 1.0f ||
+        !std::isfinite(sCurve) || sCurve < -1.0f || sCurve > 1.0f ||
+        !std::isfinite(sharpening) || sharpening < 0.0f || sharpening > 2.0f ||
+        !std::isfinite(lookStrength) || lookStrength < 0.0f || lookStrength > 2.0f ||
+        !std::isfinite(aiDenoiseBlend) || aiDenoiseBlend < 0.0f || aiDenoiseBlend > 1.0f ||
+        !std::isfinite(masterRecipe.strength) || masterRecipe.strength < 0.0f || masterRecipe.strength > 2.0f ||
+        !std::isfinite(masterRecipe.temperatureKelvin) || masterRecipe.temperatureKelvin < 2000.0f || masterRecipe.temperatureKelvin > 50000.0f ||
+        !std::isfinite(masterRecipe.tint) || std::abs(masterRecipe.tint) > 150.0f ||
+        rawNoiseReduction < 0 || rawNoiseReduction > 2 ||
+        chromaDenoise < 0 || chromaDenoise > 2) {
+        return false;
+    }
+    WaveletDenoiseOptions validatedWavelet = wavelet;
+    validatedWavelet.processingVersion = processingVersion;
+    if (!validWaveletDenoiseOptions(validatedWavelet)) {
+        return false;
+    }
+    const auto freeCurveEndpoints = schemaVersion >= 18 ? ToneCurveEndpoints::Free
+        : schemaVersion >= 17 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
+    if (!effects.valid() || !hsl.valid() || !toneControls.valid() ||
+        !atmosphere.valid() || !colorGrading.valid() || !parametricCurve.valid() ||
+        !calibration.valid() || !pointColor.valid() || !selectiveColor.valid() ||
+        !bw.valid() || !sharpenV2.valid() || !defringe.valid() ||
+        !filmOptics.valid() ||
+        outputSharpening < OutputSharpening::Off || outputSharpening > OutputSharpening::High) {
+        return false;
+    }
+    if (!validToneCurve(toneCurve, freeCurveEndpoints) ||
+        !std::all_of(channelCurves.begin(), channelCurves.end(),
+            [freeCurveEndpoints](const auto& c) { return validToneCurve(c, freeCurveEndpoints); })) {
+        return false;
+    }
+    ToneCurve validatedMasterCurve(toneCurve, freeCurveEndpoints);
+    if (validatedMasterCurve.custom() && sCurve != 0.0f) {
+        return false;
+    }
+    std::array<ToneCurve, 3> validatedChannelCurves = {
+        ToneCurve(channelCurves[0], freeCurveEndpoints),
+        ToneCurve(channelCurves[1], freeCurveEndpoints),
+        ToneCurve(channelCurves[2], freeCurveEndpoints)
+    };
+    GeometryOptions validatedGeometry = geometry;
+    if (!validatedGeometry.valid() || !validProfileId(lensProfileId)) {
+        return false;
+    }
+    validatedGeometry.crop_width = std::min(validatedGeometry.crop_width, 1.0f - validatedGeometry.crop_x);
+    validatedGeometry.crop_height = std::min(validatedGeometry.crop_height, 1.0f - validatedGeometry.crop_y);
+
+    out.wavelet = validatedWavelet;
+    out.masterCurve = std::move(validatedMasterCurve);
+    out.channelCurves = std::move(validatedChannelCurves);
+    out.geometry = validatedGeometry;
+    return true;
+}
+
 bool parseCanonicalEditState(
     const std::string& document,
     CanonicalEditState& out,

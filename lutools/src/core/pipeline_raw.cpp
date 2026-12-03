@@ -1,5 +1,9 @@
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_raw_cache.h"
 #include "core/pipeline_runtime.h"
+#include "core/pipeline_state.h"
+#include "core/pipeline_viewport_cache.h"
 
 #include "core/image_header_probe.h"
 #include "core/x3f_processor.h"
@@ -17,10 +21,57 @@
 
 namespace sony2fuji {
 
+uint64_t Pipeline::rawDecodeCount() const noexcept {
+    return rawCache_->rawDecodeCount;
+}
+
+PreviewExposureDiagnostics Pipeline::previewExposureDiagnostics() const {
+    return rawCache_->previewExposureCache.diagnostics();
+}
+
+RenderStatus Pipeline::getRawNoiseReductionSupport(int32_t& supported) const {
+    if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
+    supported = rawCache_->rawNoiseReductionSupported ? 1 : 0;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::getRawExposure(float& baselineEv, float& metadataEv) const {
+    if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
+    baselineEv = rawCache_->baselineEv;
+    metadataEv = rawCache_->metadataEv;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::getRawWhiteBalance(float& temperature, float& tint) const {
+    if (rawCache_->rawKey.empty()) return RenderStatus::InvalidArgument;
+    if (!rawCache_->calibratedWb) return RenderStatus::Unsupported;
+    temperature = rawCache_->asShotTemperature;
+    tint = rawCache_->asShotTint;
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::getEffectiveRawWhiteBalance(float& temperature, float& tint) const {
+    if (!fieldCaches_->lastRenderRendered) return RenderStatus::InvalidArgument;
+    if (!fieldCaches_->lastRenderWasRaw) return RenderStatus::Unsupported;
+    if (fieldCaches_->lastRenderWasNormalX3f) {
+        temperature = 6500.0f;
+        tint = 0.0f;
+        return RenderStatus::Ok;
+    }
+    float rawTemp = 0.0f;
+    float rawTint = 0.0f;
+    const auto status = getRawWhiteBalance(rawTemp, rawTint);
+    if (status != RenderStatus::Ok) return status;
+    if (!std::isfinite(rawTemp) || !std::isfinite(rawTint)) return RenderStatus::Unsupported;
+    temperature = std::round(rawTemp);
+    tint = std::round(rawTint);
+    return RenderStatus::Ok;
+}
+
 RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) const {
     RAWProcessOptions options;
-    options.legacySonyCrop = sony2fuji::usesLegacySonyCrop(processingVersion_);
-    options.bayerDemosaic = processingVersion_ == ProcessingVersion::Legacy
+    options.legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
+    options.bayerDemosaic = state_->processingVersion == ProcessingVersion::Legacy
         ? BayerDemosaicMethod::Legacy
         : BayerDemosaicMethod::VNG;
     options.useCameraWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Camera;
@@ -30,9 +81,9 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     options.temperature = params.temperature;
     options.tint = params.tint;
     std::copy(params.wbMul.begin(), params.wbMul.end(), options.customWhiteBalance);
-    options.lensDatabase = lensDatabase_;
-    options.lensCorrection = lensCorrection_;
-    options.x3fMode = x3fMode_;
+    options.lensDatabase = state_->lensDatabase;
+    options.lensCorrection = state_->lensCorrection;
+    options.x3fMode = state_->x3fMode;
     if (options.x3fMode == X3fMode::Normal && !params.inputPath.empty() &&
         hasX3fSignature(params.inputPath)) {
         // 正常 X3F 的保存 WB 已显影；用户调整在 display-linear RGB 上相对应用。
@@ -50,7 +101,7 @@ bool Pipeline::buildRawCacheWbKeys(
     std::string& outWbBaseKey,
     std::string& outPreviewExposureKey
 ) {
-    const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(processingVersion_);
+    const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
     if (!buildRawSourceIdentityKey(params.inputPath.c_str(), legacySonyCrop, outBaseSourceKey)) {
         return false;
     }
@@ -58,19 +109,19 @@ bool Pipeline::buildRawCacheWbKeys(
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     if (aiEnabled()) outFileKey += ":ai-source:" + ai::sourceIdentityKey(params.inputPath.c_str());
 #endif
-    const std::string processingKey = ":processing:" + std::to_string(static_cast<int>(processingVersion_)) +
-        ":x3f-v1:" + std::to_string(static_cast<int>(x3fMode_));
+    const std::string processingKey = ":processing:" + std::to_string(static_cast<int>(state_->processingVersion)) +
+        ":x3f-v1:" + std::to_string(static_cast<int>(state_->x3fMode));
     std::string lensKey;
-    if (lensCorrection_.active()) {
+    if (state_->lensCorrection.active()) {
         ensureLensDatabase();
-        lensKey = ":lens:" + std::to_string(lensDatabaseRevision_) + ":" +
-            std::to_string(lensCorrection_.distortion) + ":" + std::to_string(lensCorrection_.tca) + ":" +
-            std::to_string(lensCorrection_.autoCrop) + ":" + std::to_string(lensCorrection_.vignetting) + ":" +
-            lensCorrection_.profileID;
+        lensKey = ":lens:" + std::to_string(state_->lensDatabaseRevision) + ":" +
+            std::to_string(state_->lensCorrection.distortion) + ":" + std::to_string(state_->lensCorrection.tca) + ":" +
+            std::to_string(state_->lensCorrection.autoCrop) + ":" + std::to_string(state_->lensCorrection.vignetting) + ":" +
+            state_->lensCorrection.profileID;
     }
-    const int rawNoiseReduction = aiEnabled() ? 0 : rawNoiseReduction_;
+    const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
     outPreviewExposureKey = outFileKey + processingKey + lensKey;
-    outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(rawExposureMode_)) +
+    outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
         ":" + std::to_string(rawNoiseReduction) + lensKey;
     return true;
 }
@@ -84,13 +135,13 @@ RenderStatus Pipeline::loadRawImage(
     bool applyAI,
     bool forceFullResolution
 ) {
-    const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(processingVersion_);
+    const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
     std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
     if (!buildRawCacheWbKeys(params, baseSourceKey, fileKey, wbBaseKey, previewExposureKey)) {
         return RenderStatus::IoError;
     }
     const bool useAI = applyAI && aiEnabled();
-    const int rawNoiseReduction = aiEnabled() ? 0 : rawNoiseReduction_;
+    const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
     auto wbOptions = rawWhiteBalanceOptions(params);
     std::string aiKey;
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -100,21 +151,21 @@ RenderStatus Pipeline::loadRawImage(
         aiKey = ":ai:" + runtime_->ai->renderKey(params.inputPath.c_str(), wbOptions, aiSourceIdentity);
     }
 #endif
-    const bool normalX3f = isNormalX3f(params.inputPath.c_str(), x3fMode_);
+    const bool normalX3f = isNormalX3f(params.inputPath.c_str(), state_->x3fMode);
     if (normalX3f && useAI) {
-        x3fError_ = "AI RAW replacement is not supported for normal X3F rendering";
+        fieldCaches_->x3fError = "AI RAW replacement is not supported for normal X3F rendering";
         return RenderStatus::Unsupported;
     }
-    const bool interactive = !forceFullResolution && !normalX3f && !useAI && interactivePreview_ && rawNoiseReduction_ == 0 &&
-        chromaDenoise_ == 0 && !photoEffects_.active() &&
+    const bool interactive = !forceFullResolution && !normalX3f && !useAI && viewportCache_->interactivePreview &&
+        state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 && !state_->photoEffects.active() &&
         params.intent == RenderIntent::Preview &&
         params.outputTarget == RenderOutputTarget::Buffer &&
-        !(rawExposureMode_ == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera);
+        !(state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera);
     std::string key = wbBaseKey + ":" + std::to_string(static_cast<int>(params.wbMode));
     for (float multiplier : params.wbMul) key += ":" + std::to_string(multiplier);
     key += aiKey;
     if (useAI) {
-        const float blend = std::clamp(aiDenoiseBlend_, 0.0f, 1.0f) + 0.0f;
+        const float blend = std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f) + 0.0f;
         key += ":ai-blend:" + std::to_string(blend);
     }
     if (params.wbMode == RenderWhiteBalanceMode::Temperature)
@@ -122,31 +173,27 @@ RenderStatus Pipeline::loadRawImage(
     // A full-quality cache can serve a proxy, but never the reverse. Non-WB
     // sliders should not trigger another demosaic just because dragging began.
     const std::string exactKey = key + ":exact";
-    const bool halfSize = interactive && (rawCache_.empty() || rawKey_ != exactKey);
+    const bool halfSize = interactive && (rawCache_->rawCache.empty() || rawCache_->rawKey != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
-    if (rawKey_ != key || rawCache_.empty()) {
+    if (rawCache_->rawKey != key || rawCache_->rawCache.empty()) {
         // 失效的整图缓存必须在下一次解码之前释放，WB/照片切换不能叠加两张 RAW。
-        rawCache_.reset();
+        rawCache_->resetDecodedRawCache();
         clearViewportRawCache();
         if (runtime_) runtime_->releaseGpuSourceCaches();
-        rawKey_.clear();
-        rawCacheWbBaseKey_.clear();
-        rawCacheWbValid_ = false;
-        rawCacheAnchoredPreview_ = false;
-        if (!rawProcessor_ || processorKey_ != fileKey) {
-            rawProcessor_.reset();
-            processorKey_.clear();
+        if (!rawCache_->rawProcessor || rawCache_->processorKey != fileKey) {
+            rawCache_->rawProcessor.reset();
+            rawCache_->processorKey.clear();
             auto processor = std::make_unique<RAWProcessor>(legacySonyCrop);
-            const auto loaded = processor->loadFile(params.inputPath, x3fMode_);
+            const auto loaded = processor->loadFile(params.inputPath, state_->x3fMode);
             if (loaded != ErrorCode::Success) return mapErrorCode(loaded);
-            rawProcessor_ = std::move(processor);
-            processorKey_ = fileKey;
+            rawCache_->rawProcessor = std::move(processor);
+            rawCache_->processorKey = fileKey;
         }
-        auto& processor = *rawProcessor_;
-        const bool anchoredPreview = !normalX3f && rawExposureMode_ == RawExposureMode::Preview &&
+        auto& processor = *rawCache_->rawProcessor;
+        const bool anchoredPreview = !normalX3f && state_->rawExposureMode == RawExposureMode::Preview &&
             (params.wbMode == RenderWhiteBalanceMode::Temperature || useAI);
-        if (anchoredPreview && previewExposureKey_ != previewExposureKey) {
+        if (anchoredPreview && rawCache_->previewExposureKey != previewExposureKey) {
             auto anchorOptions = wbOptions;
             anchorOptions.useCameraWhiteBalance = true;
             anchorOptions.useAutoWhiteBalance = false;
@@ -156,38 +203,38 @@ RenderStatus Pipeline::loadRawImage(
             anchorOptions.rawNoiseReduction = 0;
             anchorOptions.outputLinear = true;
             anchorOptions.outputAdobe = true;
-            anchorOptions.lensDatabase = lensDatabase_;
-            anchorOptions.lensCorrection = lensCorrection_;
+            anchorOptions.lensDatabase = state_->lensDatabase;
+            anchorOptions.lensCorrection = state_->lensCorrection;
             anchorOptions.matchEmbeddedPreviewExposure = true;
             anchorOptions.applyBaselineExposure = true;
             float anchorBaselineEv = 0.0f;
             ErrorCode anchorResult = ErrorCode::ProcessingError;
             try {
-                PreviewExposureCacheScope previewCacheScope(&previewExposureCache_);
+                PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
                 anchorResult = processor.estimatePreviewExposure(anchorOptions, anchorBaselineEv);
             } catch (...) {
-                rawProcessor_.reset();
-                processorKey_.clear();
+                rawCache_->rawProcessor.reset();
+                rawCache_->processorKey.clear();
                 throw;
             }
             if (anchorResult != ErrorCode::Success) {
-                rawProcessor_.reset();
-                processorKey_.clear();
+                rawCache_->rawProcessor.reset();
+                rawCache_->processorKey.clear();
                 return mapErrorCode(anchorResult);
             }
-            previewExposureKey_ = previewExposureKey;
-            previewCameraEv_ = anchorBaselineEv;
+            rawCache_->previewExposureKey = previewExposureKey;
+            rawCache_->previewCameraEv = anchorBaselineEv;
         }
         auto options = wbOptions;
         options.halfSize = halfSize;
         options.rawNoiseReduction = rawNoiseReduction;
         options.outputLinear = true;
         options.outputAdobe = true;
-        options.lensDatabase = lensDatabase_;
-        options.lensCorrection = lensCorrection_;
-        options.matchEmbeddedPreviewExposure = rawExposureMode_ == RawExposureMode::Preview && !anchoredPreview;
-        options.applyBaselineExposure = rawExposureMode_ != RawExposureMode::Sensor && !anchoredPreview;
-        if (anchoredPreview) options.exposure = previewCameraEv_;
+        options.lensDatabase = state_->lensDatabase;
+        options.lensCorrection = state_->lensCorrection;
+        options.matchEmbeddedPreviewExposure = state_->rawExposureMode == RawExposureMode::Preview && !anchoredPreview;
+        options.applyBaselineExposure = state_->rawExposureMode != RawExposureMode::Sensor && !anchoredPreview;
+        if (anchoredPreview) options.exposure = rawCache_->previewCameraEv;
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
         std::optional<ai::PreparedDenoise> prepared;
         if (useAI) {
@@ -195,7 +242,7 @@ RenderStatus Pipeline::loadRawImage(
             const bool bayer = processor.getBayerMetadata(metadata);
             prepared = runtime_->ai->takeResult(params.inputPath.c_str(), wbOptions, bayer ? &metadata : nullptr, aiSourceIdentity);
             if (!prepared->isSceneRGB()) {
-                prepared->bayer.blend = std::clamp(aiDenoiseBlend_, 0.0f, 1.0f);
+                prepared->bayer.blend = std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f);
                 options.bayerOverride = &prepared->bayer;
             }
         }
@@ -203,11 +250,11 @@ RenderStatus Pipeline::loadRawImage(
         ImageData decoded;
         ErrorCode result;
         try {
-            PreviewExposureCacheScope previewCacheScope(&previewExposureCache_);
+            PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
             result = processor.process(options, decoded);
         } catch (...) {
-            rawProcessor_.reset();
-            processorKey_.clear();
+            rawCache_->rawProcessor.reset();
+            rawCache_->processorKey.clear();
             throw;
         }
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -217,45 +264,45 @@ RenderStatus Pipeline::loadRawImage(
         }
 #endif
         if (result != ErrorCode::Success) {
-            x3fError_ = processor.getLastError();
-            rawProcessor_.reset();
-            processorKey_.clear();
+            fieldCaches_->x3fError = processor.getLastError();
+            rawCache_->rawProcessor.reset();
+            rawCache_->processorKey.clear();
             return mapErrorCode(result);
         }
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
         if (prepared && prepared->isSceneRGB()) {
             ai::applySceneRGBCorrection(decoded, prepared->scene, ColorSpace::AdobeRGB,
                 std::exp2(processor.getBaselineExposureEV() + options.exposure) * options.brightness,
-                std::clamp(aiDenoiseBlend_, 0.0f, 1.0f));
+                std::clamp(state_->aiDenoiseBlend, 0.0f, 1.0f));
             prepared.reset();
         }
 #endif
-        rawNativeSize_ = halfSize ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
-        if (rawNativeSize_.first > 0 && rawNativeSize_.second > 0) {
-            probedHeaderKey_ = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(x3fMode_));
-            probedHeaderResult_ = ProbeSizeResult::Probed;
-            probedHeaderWidth_ = static_cast<uint32_t>(rawNativeSize_.first);
-            probedHeaderHeight_ = static_cast<uint32_t>(rawNativeSize_.second);
+        rawCache_->rawNativeSize = halfSize ? processor.getNativeOutputSize() : std::pair{decoded.width, decoded.height};
+        if (rawCache_->rawNativeSize.first > 0 && rawCache_->rawNativeSize.second > 0) {
+            rawCache_->probedHeaderKey = baseSourceKey + ":x3f:" + std::to_string(static_cast<int>(state_->x3fMode));
+            rawCache_->probedHeaderResult = ProbeSizeResult::Probed;
+            rawCache_->probedHeaderWidth = static_cast<uint32_t>(rawCache_->rawNativeSize.first);
+            rawCache_->probedHeaderHeight = static_cast<uint32_t>(rawCache_->rawNativeSize.second);
         }
-        if (!rawCache_.assignCopy(decoded)) {
+        if (!rawCache_->rawCache.assignCopy(decoded)) {
             return RenderStatus::OutOfMemory;
         }
         decoded = {};
-        ++rawDecodeCount_;
-        rawDisplayReferred_ = processor.isDisplayReferred();
-        rawLensReport_ = processor.getLensCorrectionReport();
+        ++rawCache_->rawDecodeCount;
+        rawCache_->rawDisplayReferred = processor.isDisplayReferred();
+        fieldCaches_->rawLensReport = processor.getLensCorrectionReport();
         if (runtime_) runtime_->rawRevision = ++runtime_->gpuRevision;
-        rawKey_ = key;
-        rawNoiseReductionSupported_ = processor.supportsNoiseReduction();
-        baselineEv_ = anchoredPreview ? previewCameraEv_ : processor.getBaselineExposureEV();
-        metadataEv_ = processor.getMetadataExposureEV();
-        calibratedWb_ = processor.getAsShotWhiteBalance(asShotTemperature_, asShotTint_);
-        hasCachedRawWb_ = false;
+        rawCache_->rawKey = key;
+        rawCache_->rawNoiseReductionSupported = processor.supportsNoiseReduction();
+        rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
+        rawCache_->metadataEv = processor.getMetadataExposureEV();
+        rawCache_->calibratedWb = processor.getAsShotWhiteBalance(rawCache_->asShotTemperature, rawCache_->asShotTint);
+        rawCache_->hasCachedRawWb = false;
         double wbFirst[3][3]{}, wbSecond[3][3]{};
         double wbFirstTemp = 0.0, wbSecondTemp = 0.0;
         float rgbCam[3][3]{};
         float wbUsed[3]{1.0f, 1.0f, 1.0f};
-        if (calibratedWb_ && !normalX3f &&
+        if (rawCache_->calibratedWb && !normalX3f &&
             processor.getWhiteBalanceCalibration(wbFirst, wbSecond, wbFirstTemp, wbSecondTemp) &&
             processor.getLastRgbCam(rgbCam) &&
             processor.getLastWbUsed(wbUsed)) {
@@ -264,37 +311,37 @@ RenderStatus Pipeline::loadRawImage(
                 for (int c = 0; c < 3; ++c) {
                     firstMat[r][c] = wbFirst[r][c];
                     secondMat[r][c] = wbSecond[r][c];
-                    cachedRgbCam_[r][c] = rgbCam[r][c];
+                    rawCache_->cachedRgbCam[r][c] = rgbCam[r][c];
                 }
-                cachedWbUsed_[r] = wbUsed[r];
+                rawCache_->cachedWbUsed[r] = wbUsed[r];
             }
-            cachedRawWb_ = CameraWhiteBalance(firstMat, secondMat, wbFirstTemp, wbSecondTemp);
-            cachedBaselineEv_ = baselineEv_;
-            hasCachedRawWb_ = cachedRawWb_.available();
+            rawCache_->cachedRawWb = CameraWhiteBalance(firstMat, secondMat, wbFirstTemp, wbSecondTemp);
+            rawCache_->cachedBaselineEv = rawCache_->baselineEv;
+            rawCache_->hasCachedRawWb = rawCache_->cachedRawWb.available();
         }
         if (!normalX3f) {
             std::string wbFileKey;
             if (buildFileIdentityKey(params.inputPath.c_str(), wbFileKey)) {
-                recipeWbCache_.valid = true;
-                recipeWbCache_.fileKey = std::move(wbFileKey);
-                recipeWbCache_.processingVersion = processingVersion_;
-                recipeWbCache_.x3fMode = x3fMode_;
-                recipeWbCache_.exposureMode = rawExposureMode_;
-                recipeWbCache_.calibrated = calibratedWb_;
-                recipeWbCache_.temperature = calibratedWb_ ? std::round(asShotTemperature_) : 0.0f;
-                recipeWbCache_.tint = calibratedWb_ ? std::round(asShotTint_) : 0.0f;
+                rawCache_->recipeWbCache.valid = true;
+                rawCache_->recipeWbCache.fileKey = std::move(wbFileKey);
+                rawCache_->recipeWbCache.processingVersion = state_->processingVersion;
+                rawCache_->recipeWbCache.x3fMode = state_->x3fMode;
+                rawCache_->recipeWbCache.exposureMode = state_->rawExposureMode;
+                rawCache_->recipeWbCache.calibrated = rawCache_->calibratedWb;
+                rawCache_->recipeWbCache.temperature = rawCache_->calibratedWb ? std::round(rawCache_->asShotTemperature) : 0.0f;
+                rawCache_->recipeWbCache.tint = rawCache_->calibratedWb ? std::round(rawCache_->asShotTint) : 0.0f;
             }
         }
-        rawCacheWbBaseKey_ = wbBaseKey;
-        rawCacheWbValid_ = !normalX3f && !useAI && !rawDisplayReferred_ &&
-            processor.getLastAppliedWhiteBalanceMultipliers(rawCacheAppliedWbMul_.data()) &&
-            processor.getCameraToSrgbMatrix(rawCacheCamToSrgb_) &&
-            processor.getAsShotWhiteBalanceMultipliers(rawCacheAsShotWbMul_.data());
-        rawCacheAnchoredPreview_ = rawExposureMode_ == RawExposureMode::Preview &&
+        rawCache_->rawCacheWbBaseKey = wbBaseKey;
+        rawCache_->rawCacheWbValid = !normalX3f && !useAI && !rawCache_->rawDisplayReferred &&
+            processor.getLastAppliedWhiteBalanceMultipliers(rawCache_->rawCacheAppliedWbMul.data()) &&
+            processor.getCameraToSrgbMatrix(rawCache_->rawCacheCamToSrgb) &&
+            processor.getAsShotWhiteBalanceMultipliers(rawCache_->rawCacheAsShotWbMul.data());
+        rawCache_->rawCacheAnchoredPreview = state_->rawExposureMode == RawExposureMode::Preview &&
             (anchoredPreview || params.wbMode == RenderWhiteBalanceMode::Camera);
-        if (rawExposureMode_ == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera) {
-            previewExposureKey_ = previewExposureKey;
-            previewCameraEv_ = baselineEv_;
+        if (state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera) {
+            rawCache_->previewExposureKey = previewExposureKey;
+            rawCache_->previewCameraEv = rawCache_->baselineEv;
         }
     }
     // 预览编辑期内保留合理上限内的解包 RAW，避免大师配方切牌重读磁盘；导出或超大文件仍及时释放。
@@ -306,18 +353,15 @@ RenderStatus Pipeline::loadRawImage(
 #endif
     const bool keepMosaic = params.intent == RenderIntent::Preview &&
         params.outputTarget == RenderOutputTarget::Buffer &&
-        rawCache_.size() * sizeof(uint16_t) <= kMosaicRetainBudget;
-    if (!keepMosaic && rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
-        rawProcessor_.reset();
-        processorKey_.clear();
-        rawCacheWbValid_ = false;
-        rawCacheAnchoredPreview_ = false;
+        rawCache_->rawCache.size() * sizeof(uint16_t) <= kMosaicRetainBudget;
+    if (!keepMosaic && rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
+        rawCache_->resetProcessorAndWbValidity();
     }
-    lensReport_ = rawLensReport_;
-    if (copyImage) image = rawCache_.toImageData();
+    fieldCaches_->lensReport = fieldCaches_->rawLensReport;
+    if (copyImage) image = rawCache_->rawCache.toImageData();
     else {
-        image.width = rawCache_.width;
-        image.height = rawCache_.height;
+        image.width = rawCache_->rawCache.width;
+        image.height = rawCache_->rawCache.height;
     }
     *space = ColorSpace::AdobeRGB;
     *isLinear = true;

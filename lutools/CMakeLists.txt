@@ -142,7 +142,12 @@ set(CORE_SOURCES
     src/core/bsh_diagnostics.cpp
     src/core/gpu_admission.cpp
     src/core/pipeline.cpp
+    src/core/pipeline_helpers.cpp
+    src/core/pipeline_state.cpp
     src/core/pipeline_raw.cpp
+    src/core/pipeline_roi.cpp
+    src/core/pipeline_render.cpp
+    src/core/pipeline_probes.cpp
     src/core/pipeline_lens.cpp
     src/core/pipeline_ai.cpp
     src/core/pipeline_x3f.cpp

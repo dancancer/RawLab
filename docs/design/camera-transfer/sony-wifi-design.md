@@ -12,7 +12,7 @@
 初代 `ZV-E10 / 2.02` 已增加独立 Android profile，使用手动连接相机 Wi-Fi 与标准 PTP 卡内原件接口；
 RAW/JPEG 协议传输已实测，蓝牙自动 Wi-Fi 交接尚未验证。α7C II 的 JPEG 原件、其他 Android 设备和固件仍未实测；
 iOS 已使用原生 Swift 协议与持久原件区接入相机 UI，模拟器验证不代表相机硬件验证。其他平台的完整产品相机 UI、跨平台统一相机 C ABI 与其他品牌尚未实现。
-单机结果不代表完整四端兼容；独立 [Android 实验程序](../../../tools/camera-transfer/android-connect/README.md) 仍保留为协议验证入口。
+单机结果不代表完整四端兼容；早期独立的 Android 实验程序（`tools/camera-transfer/android-connect/`）已退休清理，协议与设备验证统一维护在 [RawLab Android](../../../RawLabAndroid/README.md)。
 界面方案见 [Sony UI 与交互设计](ui-interaction.md) 和 [可点击原型](prototype/index.html)。
 移动端方案及实现边界见 [iOS / Android UI 与交互](mobile-ui-interaction.md) 及 [移动端原型](prototype/mobile.html)。
 Android 原件位置、拍摄日期分目录和相册重开遵循 [系统媒体库接入](android-media-library.md)。
