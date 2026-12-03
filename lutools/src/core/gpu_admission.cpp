@@ -63,10 +63,11 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
             if (f.basicControls) return GpuFallbackReason::BasicV3Controls;
         }
         if (curvesGpuUnsupported) return GpuFallbackReason::Curves;
-        if (facts.c5Wavelet) return GpuFallbackReason::C5Wavelet;
+        if (facts.c5Wavelet && !facts.c5WaveletGpuSupported) return GpuFallbackReason::C5Wavelet;
         return GpuFallbackReason::GpuDisabled;
     };
-    if ((admission.cpuOnlyStages || facts.c5Wavelet) && force) {
+    const bool c5WaveletCpuOnly = facts.c5Wavelet && !facts.c5WaveletGpuSupported;
+    if ((admission.cpuOnlyStages || c5WaveletCpuOnly) && force) {
         admission.fallbackReason = cpuStageFallbackReason();
         return rejectForceGpu(admission);
     }

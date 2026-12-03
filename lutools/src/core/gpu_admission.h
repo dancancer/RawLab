@@ -49,6 +49,7 @@ struct GpuAdmissionFacts {
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
     bool c5Wavelet = false;
+    bool c5WaveletGpuSupported = false;
     bool roiActive = false;
     bool geometryGpuSupported = false;
 };

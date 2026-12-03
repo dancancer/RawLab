@@ -1,4 +1,5 @@
 #include "gpu/metal_denoise_shader.h"
+#include "gpu/metal_eaw_shader.h"
 #include "gpu/metal_dcp_shader.h"
 #include "gpu/metal_effects_shader.h"
 #include "gpu/metal_lut_shader.h"
@@ -66,6 +67,7 @@ kernel void photoEffects(
     writeShader("photo_dcp", dcpSrc);
     writeShader("photo_film_optics", foSrc);
     writeShader("denoise", kDenoiseShaderSource);
+    writeShader("eaw_denoise", kMetalEawShaderSource);
     writeShader("sharpen", kNoiseAwareSharpenShader);
     writeShader("lut", sony2fuji::kMetalLutShaderSource);
     writeShader("stats", sony2fuji::kMetalStatsShaderSource);

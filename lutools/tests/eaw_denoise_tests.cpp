@@ -117,11 +117,21 @@ static void tiledChecks() {
         WaveletDenoiseDiagnostics diagnostics;
         require(applyWaveletDenoise(cached,options,&diagnostics,GpuMode::Auto,&cache,"odd-fixture")==ErrorCode::Success,
                 "cached C5 filtering");
-        require(diagnostics.applied && !diagnostics.gpuUsed,"Auto C5 uses CPU");
-        require(difference(cached,expected)<2e-6,"odd dimensions and corners match full-frame C5");
+        const bool gpuAvailable = eawGpuAvailable();
+        require(diagnostics.applied && diagnostics.gpuUsed == gpuAvailable,
+                "Auto C5 uses GPU when available and CPU otherwise");
+        const double cachedDiff = difference(cached, expected);
+        // 779x539 fixture normalizes base=1.2 to o.x~78 (1 ULP=7.63e-6) with energy~sigma^2 at scale 2.
+        const double gpuTol = gpuAvailable ? 2.5e-5 : 2e-6;
+        require(cachedDiff < gpuTol, "odd dimensions and corners match full-frame C5");
         auto fresh=source;
         require(applyWaveletDenoise(fresh,options)==ErrorCode::Success,"fresh C5 filtering");
-        require(difference(cached,fresh)==0,"changed strengths reuse only input statistics");
+        if (!gpuAvailable) {
+            require(difference(cached,fresh)==0,"changed strengths reuse only input statistics");
+        } else {
+            require(difference(fresh,expected)<2e-6,"CPU C5 matches reference within < 2e-6 NORM_INF");
+            require(difference(cached,fresh)<gpuTol,"GPU C5 matches CPU C5 within tolerance");
+        }
     }
     const WaveletDenoiseOptions options{true,10,72,100};
     const auto expected=reference(source,options);
@@ -133,13 +143,19 @@ static void tiledChecks() {
     }
     auto forced=source, automatic=source;
     WaveletDenoiseDiagnostics diagnostics;
-    require(applyWaveletDenoise(forced,options,&diagnostics,GpuMode::Force)==ErrorCode::Unsupported,
-            "C5 Force must reject unsupported GPU");
-    require(difference(forced,source)==0 && diagnostics.outcome==WaveletDenoiseOutcome::GpuFailure,
-            "Force failure is atomic");
+    if (eawGpuAvailable()) {
+        require(applyWaveletDenoise(forced,options,&diagnostics,GpuMode::Force)==ErrorCode::Success &&
+                diagnostics.applied && diagnostics.gpuUsed && difference(forced,expected)<2.5e-5,
+                "C5 Force executes on GPU within tolerance");
+    } else {
+        require(applyWaveletDenoise(forced,options,&diagnostics,GpuMode::Force)==ErrorCode::Unsupported,
+                "C5 Force must reject unsupported GPU");
+        require(difference(forced,source)==0 && diagnostics.outcome==WaveletDenoiseOutcome::GpuFailure,
+                "Force failure is atomic");
+    }
     require(applyWaveletDenoise(automatic,options,&diagnostics,GpuMode::Auto)==ErrorCode::Success &&
-            difference(automatic,expected)<2e-6,
-            "C5 Auto retains CPU fallback");
+            difference(automatic,expected)<(eawGpuAvailable() ? 2.5e-5 : 2e-6),
+            "C5 Auto retains parity across GPU/CPU fallback");
     auto zero=source;
     require(applyWaveletDenoise(zero,{true,0,0,100})==ErrorCode::Success && difference(zero,source)==0,
             "zero strengths preserve exact input");

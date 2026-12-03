@@ -140,21 +140,35 @@ cv::Mat stages(const cv::Mat& rgb, const NoiseModel& model, const cv::Vec3f& gui
     return buf.coarse.clone();
 }
 
+std::vector<cv::Rect> selectedPatchRects(const std::vector<Sample>& samples) {
+    const int count = std::min(24, static_cast<int>(samples.size()));
+    std::vector<cv::Rect> patches;
+    patches.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        const auto& sample = samples[count == 1 ? 0 : static_cast<size_t>(double(i) * (samples.size() - 1) / (count - 1))];
+        patches.emplace_back(sample.x, sample.y, 64, 64);
+    }
+    return patches;
+}
+
+cv::Vec3f computeGuideSigmas(const cv::Mat& rgb, const NoiseModel& model, const std::vector<cv::Rect>& patches) {
+    std::vector<cv::Vec3f> guides;
+    guides.reserve(patches.size());
+    for (const auto& r : patches) {
+        cv::Mat patch, smooth;
+        cv::transform(normalize(rgb(r), model), patch, opponent());
+        cv::GaussianBlur(patch, smooth, {}, 3);
+        guides.push_back(patchSigma(patch - smooth));
+    }
+    return medianSigma(guides);
+}
+
 Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<Sample>& samples,
                  int tileSize=centerSize, RetainedPyramid* retained=nullptr) {
     Analysis result;
-    const int count=std::min(24,static_cast<int>(samples.size()));
-    std::vector<cv::Rect> patches;
-    std::vector<cv::Vec3f> guides;
-    for (int i=0;i<count;++i) {
-        const auto& sample=samples[count==1 ? 0 : static_cast<size_t>(double(i)*(samples.size()-1)/(count-1))];
-        patches.emplace_back(sample.x,sample.y,64,64);
-        cv::Mat patch,smooth;
-        cv::transform(normalize(rgb(patches.back()),model),patch,opponent());
-        cv::GaussianBlur(patch,smooth,{},3);
-        guides.push_back(patchSigma(patch-smooth));
-    }
-    result.guideSigma=medianSigma(guides);
+    const auto patches = selectedPatchRects(samples);
+    const int count = static_cast<int>(patches.size());
+    result.guideSigma = computeGuideSigmas(rgb, model, patches);
     std::array<std::vector<cv::Mat>,depth> measurements;
     for (auto& band:measurements) for (int i=0;i<count;++i) band.emplace_back(64,64,CV_32FC3);
 
@@ -266,5 +280,91 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
         restored(localRect(center,restoredRegion)).copyTo(output(center));
     });
     return output;
+}
+
+inline sony2fuji::EawGpuModel buildGpuModel(const NoiseModel& model) noexcept {
+    sony2fuji::EawGpuModel gpu{};
+    for (int c = 0; c < 3; ++c) {
+        const float a = std::max(model.a[c], 1e-12f);
+        const float b = std::max(model.b[c], 1e-12f) + .375f * a * a;
+        const float r = std::sqrt(b);
+        gpu.a[c] = a;
+        gpu.b[c] = b;
+        gpu.r[c] = r;
+        gpu.sqrtB[c] = r;
+    }
+    return gpu;
+}
+
+inline void computePatchMedianSigma(const float* patchesRgb64x64, int patchCount, float outSigma[3]) {
+    std::vector<cv::Vec3f> estimates;
+    estimates.reserve(patchCount);
+    for (int i = 0; i < patchCount; ++i) {
+        const float* ptr = patchesRgb64x64 + static_cast<size_t>(i) * 4096u * 3u;
+        const cv::Mat patch(64, 64, CV_32FC3, const_cast<float*>(ptr));
+        estimates.push_back(patchSigma(patch));
+    }
+    const cv::Vec3f med = medianSigma(estimates);
+    for (int c = 0; c < 3; ++c) outSigma[c] = med[c];
+}
+
+inline bool analyzeGpu(const cv::Mat& rgb, const NoiseModel& model, const std::vector<Sample>& samples,
+                       Analysis& outAnalysis) {
+    const auto patches = selectedPatchRects(samples);
+    if (patches.empty()) return false;
+    const cv::Vec3f guideSigma = computeGuideSigmas(rgb, model, patches);
+    std::vector<sony2fuji::EawGpuPatch> gpuPatches;
+    gpuPatches.reserve(patches.size());
+    for (const auto& r : patches) {
+        gpuPatches.push_back({r.x, r.y});
+    }
+    const cv::Mat contiguous = rgb.isContinuous() ? rgb : rgb.clone();
+    sony2fuji::EawGpuAnalysis gpuResult{};
+    if (!sony2fuji::gpuEawAnalyze(
+            contiguous.ptr<float>(), contiguous.cols, contiguous.rows,
+            buildGpuModel(model),
+            gpuPatches.data(), static_cast<int>(gpuPatches.size()),
+            guideSigma.val, &computePatchMedianSigma, gpuResult)) {
+        return false;
+    }
+    for (int c = 0; c < 3; ++c) outAnalysis.guideSigma[c] = gpuResult.guideSigma[c];
+    for (int scale = 0; scale < depth; ++scale) {
+        for (int c = 0; c < 3; ++c) {
+            outAnalysis.sigma[scale][c] = gpuResult.sigma[scale][c];
+            outAnalysis.energy[scale][c] = gpuResult.energy[scale][c];
+        }
+    }
+    return true;
+}
+
+inline bool filterGpu(const cv::Mat& rgb, const NoiseModel& model, const Analysis& analysis,
+                      const sony2fuji::WaveletDenoiseOptions& options, float scaleStrength,
+                      cv::Mat& outRgb) {
+    float thresholds[depth][3]{};
+    for (int scale = 0; scale < depth; ++scale) {
+        for (int c = 0; c < 3; ++c) {
+            const int level = scale + 1;
+            const float strength = c == 0
+                ? options.luma * .02f * (level == 3 || level == 4 ? 2.f : 1.f)
+                : options.chroma * .025f * (level >= 4 ? options.coarse * .01f : 1.f);
+            const float variance = analysis.sigma[scale][c] * analysis.sigma[scale][c];
+            const float threshold = strength * scaleStrength * variance /
+                std::sqrt(std::max(analysis.energy[scale][c] - variance, .05 * variance));
+            const float bandGain = c == 0 ? gain : gain * 0.2783275280746028f * (scale == 0 || scale >= 4 ? gain : 1.f);
+            thresholds[scale][c] = threshold * bandGain;
+        }
+    }
+    const cv::Mat contiguous = rgb.isContinuous() ? rgb : rgb.clone();
+    cv::Mat output(contiguous.size(), CV_32FC3);
+    if (!sony2fuji::gpuEawFilter(
+            contiguous.ptr<float>(), contiguous.cols, contiguous.rows,
+            buildGpuModel(model),
+            analysis.guideSigma.val,
+            thresholds,
+            output.ptr<float>())) {
+        return false;
+    }
+    outRgb = std::move(output);
+    return true;
 }
 } // namespace eaw

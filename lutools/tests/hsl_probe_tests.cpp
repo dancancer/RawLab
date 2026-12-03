@@ -65,23 +65,13 @@ int main(int argc,char** argv) {
         require(close(first.rgb[0],1)&&close(first.rgb[1],64/255.f)&&close(first.rgb[2],0),"display input uses pre-HSL RGB");
         require(close(first.hsl[0],64/255.f*60)&&close(first.hsl[1],1)&&close(first.hsl[2],.5f),"HSL sample units are degrees and unit saturation/lightness");
         gpu.mode=SONY2FUJI_GPU_FORCE;sony2fuji_session_set_gpu_config(session,&gpu);
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
-        require(sony2fuji_session_set_processing_version(session, SONY2FUJI_PROCESSING_C5_V2)==SONY2FUJI_STATUS_OK,"set C5_V2 for Force check");
-        sony2fuji_wavelet_denoise_config forceRejectWavelet{SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION,sizeof(forceRejectWavelet),1,50.f,0.f,0.f};
-        require(sony2fuji_session_set_wavelet_denoise(session,&forceRejectWavelet)==SONY2FUJI_STATUS_OK,"set C5 wavelet for Force check");
+        sony2fuji_tone_curve_config forceRejectCurve{SONY2FUJI_TONE_CURVE_CONFIG_VERSION,sizeof(forceRejectCurve),SONY2FUJI_CURVE_CUSTOM,4,
+            {{0.0,0.0},{0.5,0.1},{std::nextafter(0.5,1.0),0.9},{1.0,1.0}}};
+        require(sony2fuji_session_set_tone_curve(session,&forceRejectCurve)==SONY2FUJI_STATUS_OK,"set precision-limited curve for Force check");
         auto forced=capture(session,request);sony2fuji_buffer rejected{};
-        require(sony2fuji_process(session,&request,&rejected)==SONY2FUJI_STATUS_UNSUPPORTED,"capture restores Force; C5 wavelet cannot secretly fall back");
-        forceRejectWavelet.enabled=0;
-        require(sony2fuji_session_set_wavelet_denoise(session,&forceRejectWavelet)==SONY2FUJI_STATUS_OK,"clear wavelet");
-        require(sony2fuji_session_set_processing_version(session, SONY2FUJI_PROCESSING_BASIC_V3)==SONY2FUJI_STATUS_OK,"restore BasicV3");
-#else
-        sony2fuji_geometry_config forceRejectCrop{1,sizeof(forceRejectCrop),.1f,.1f,.8f,.8f,0,0,0,0};
-        require(sony2fuji_session_set_geometry(session,&forceRejectCrop)==SONY2FUJI_STATUS_OK,"set CPU-only geometry for Force check");
-        auto forced=capture(session,request);sony2fuji_buffer rejected{};
-        require(sony2fuji_process(session,&request,&rejected)==SONY2FUJI_STATUS_UNSUPPORTED,"capture restores Force; CPU-only geometry cannot secretly fall back");
-        sony2fuji_geometry_config resetGeom{1,sizeof(resetGeom),0,0,1,1,0,0,0,0};
-        require(sony2fuji_session_set_geometry(session,&resetGeom)==SONY2FUJI_STATUS_OK,"clear geometry");
-#endif
+        require(sony2fuji_process(session,&request,&rejected)==SONY2FUJI_STATUS_UNSUPPORTED,"capture restores Force; CPU-only curve cannot secretly fall back");
+        forceRejectCurve={SONY2FUJI_TONE_CURVE_CONFIG_VERSION,sizeof(forceRejectCurve),SONY2FUJI_CURVE_LEGACY,0,{}};
+        require(sony2fuji_session_set_tone_curve(session,&forceRejectCurve)==SONY2FUJI_STATUS_OK,"clear curve");
         if(rawlabtest::nativeGpuAvailable()) {
             uint32_t dw,dh;render(session,request,dw,dh);
             require(sony2fuji_session_get_last_backend(session)==rawlabtest::nativeBackend,"display buffer Force render runs on native GPU");

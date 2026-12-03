@@ -4,6 +4,7 @@
 #include "gpu/gles_photo.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/denoise.h"
+#include "gpu/eaw_gpu.h"
 #include "gpu/lut_gpu_internal.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lut_parser.h"
@@ -22,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -618,6 +620,248 @@ void testGeometryOutputSharpenAndTpdfReadback() {
     std::cout << "PASS testGeometryOutputSharpenAndTpdfReadback (geomDiff=" << geomDiff << ")\n";
 }
 
+void testGlesC5EawWavelet() {
+    rawlabtest::resetGlesVmState();
+    rawlabtest::glesVmConfig() = {};
+    ScopedTempDir cacheDir("wave3d_eaw_cache_tmp");
+    ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
+
+    constexpr int w = 96, h = 80;
+    std::mt19937 rng(20261203);
+    std::normal_distribution<float> noise(0.0f, 0.015f);
+    sony2fuji::ImageData src(w, h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const float base = x < 48 ? 0.16f : 0.42f;
+            src.at(x, y) = sony2fuji::RGB(base + noise(rng), base + noise(rng), base + noise(rng));
+        }
+    }
+
+    sony2fuji::EawGpuModel model{};
+    for (int c = 0; c < 3; ++c) {
+        model.a[c] = 1e-4f;
+        model.b[c] = 2.25e-4f + 0.375f * model.a[c] * model.a[c];
+        model.r[c] = std::sqrt(model.b[c]);
+        model.sqrtB[c] = model.r[c];
+    }
+    const float guideSigma[3]{0.025f, 0.018f, 0.018f};
+    const sony2fuji::EawGpuPatch patches[2]{{8, 8}, {24, 12}};
+
+    // CPU reference for 6-level C5 EAW (matches eaw_denoise_impl.h + wavelet_denoise.cpp)
+    auto normalizeRgb = [&](const sony2fuji::RGB& p) -> sony2fuji::RGB {
+        auto normCh = [&](float v, int c) {
+            return v >= 0.0f ? 2.0f * v / (std::sqrt(model.a[c] * v + model.b[c]) + model.r[c]) : v / model.r[c];
+        };
+        return {normCh(p.r, 0), normCh(p.g, 1), normCh(p.b, 2)};
+    };
+    const float oa = 1.0f / std::sqrt(3.0f), ob = 1.0f / std::sqrt(2.0f), oc = 1.0f / std::sqrt(6.0f);
+    std::vector<float> coarse(size_t(w) * h * 3u);
+    for (int i = 0; i < w * h; ++i) {
+        const auto n = normalizeRgb(src.pixels[i]);
+        coarse[i * 3 + 0] = oa * n.r + oa * n.g + oa * n.b;
+        coarse[i * 3 + 1] = ob * n.r - ob * n.b;
+        coarse[i * 3 + 2] = oc * n.r - 2.0f * oc * n.g + oc * n.b;
+    }
+    constexpr float taps[5]{1.0f, 4.0f, 6.0f, 4.0f, 1.0f};
+    const float decay = std::sqrt(70.0f) / 16.0f;
+    double refEnergy[6][3]{};
+    std::vector<std::vector<float>> refDetails(6, std::vector<float>(size_t(w) * h * 3u));
+    for (int scale = 0; scale < 6; ++scale) {
+        const int step = 1 << scale;
+        float invVar[3]{};
+        for (int c = 0; c < 3; ++c) {
+            const float sig = guideSigma[c] * std::pow(decay, static_cast<float>(scale));
+            invVar[c] = 1.0f / (sig * sig);
+        }
+        std::vector<float> next(size_t(w) * h * 3u);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t cIdx = (size_t(y) * w + x) * 3u;
+                const float c0 = coarse[cIdx], c1 = coarse[cIdx + 1], c2 = coarse[cIdx + 2];
+                float s0 = 0, s1 = 0, s2 = 0, ws = 0;
+                for (int ky = 0; ky < 5; ++ky) {
+                    const int ry = std::clamp(y + (ky - 2) * step, 0, h - 1);
+                    for (int kx = 0; kx < 5; ++kx) {
+                        const int rx = std::clamp(x + (kx - 2) * step, 0, w - 1);
+                        const size_t nIdx = (size_t(ry) * w + rx) * 3u;
+                        const float n0 = coarse[nIdx], n1 = coarse[nIdx + 1], n2 = coarse[nIdx + 2];
+                        const float d0 = c0 - n0, d1 = c1 - n1, d2 = c2 - n2;
+                        const float dist = d0 * d0 * invVar[0] + d1 * d1 * invVar[1] + d2 * d2 * invVar[2];
+                        const float wt = taps[ky] * taps[kx] * (1.0f / 256.0f) * std::exp2(-std::max(0.0f, 0.02f * dist - 9.0f));
+                        s0 += n0 * wt; s1 += n1 * wt; s2 += n2 * wt; ws += wt;
+                    }
+                }
+                const float invW = 1.0f / ws;
+                const float o0 = s0 * invW, o1 = s1 * invW, o2 = s2 * invW;
+                next[cIdx] = o0; next[cIdx + 1] = o1; next[cIdx + 2] = o2;
+                const float det0 = c0 - o0, det1 = c1 - o1, det2 = c2 - o2;
+                refDetails[scale][cIdx] = det0;
+                refDetails[scale][cIdx + 1] = det1;
+                refDetails[scale][cIdx + 2] = det2;
+                refEnergy[scale][0] += double(det0) * det0;
+                refEnergy[scale][1] += double(det1) * det1;
+                refEnergy[scale][2] += double(det2) * det2;
+            }
+        }
+        coarse.swap(next);
+    }
+    for (int s = 0; s < 6; ++s) {
+        for (int c = 0; c < 3; ++c) refEnergy[s][c] /= double(w) * h;
+    }
+
+    auto patchMeanAbs = [](const float* patchBuf, int patchCount, float outSigma[3]) {
+        for (int c = 0; c < 3; ++c) {
+            double acc = 0.0;
+            for (int p = 0; p < patchCount; ++p) {
+                for (int i = 0; i < 4096; ++i) {
+                    acc += std::abs(patchBuf[(size_t(p) * 4096u + i) * 3u + c]);
+                }
+            }
+            outSigma[c] = static_cast<float>(acc / (double(patchCount) * 4096.0));
+        }
+    };
+
+    float refSigma[6][3]{};
+    for (int s = 0; s < 6; ++s) {
+        std::vector<float> pBuf(2u * 4096u * 3u);
+        for (int pi = 0; pi < 2; ++pi) {
+            for (int py = 0; py < 64; ++py) {
+                for (int px = 0; px < 64; ++px) {
+                    const size_t sIdx = (size_t(patches[pi].y + py) * w + (patches[pi].x + px)) * 3u;
+                    const size_t dIdx = (size_t(pi) * 4096u + size_t(py) * 64u + px) * 3u;
+                    for (int c = 0; c < 3; ++c) pBuf[dIdx + c] = refDetails[s][sIdx + c];
+                }
+            }
+        }
+        patchMeanAbs(pBuf.data(), 2, refSigma[s]);
+    }
+
+    // Bind ScopedFilterContext to GlesPhotoRenderer's shared EGLContext
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::ImageData warmupOut;
+    sony2fuji::RenderParams warmParams{};
+    require(renderer.renderWithOutcome(
+        sony2fuji::GpuSourceSpan::fromImageData(src), sony2fuji::ColorSpace::sRGB,
+        warmParams, w, h, 901, warmupOut).succeeded(), "warmup renderer for shared EGLContext");
+    const size_t contextsAfterWarmup = rawlabtest::glesVmStats().createContextCalls;
+
+    sony2fuji::FilterExecutionContext fctx;
+    fctx.nativeDevice = renderer.glesDisplayHandle();
+    fctx.nativeQueue = renderer.glesContextHandle();
+    fctx.nativeSurface = renderer.glesSurfaceHandle();
+    sony2fuji::ScopedFilterContext filterScope(&fctx);
+
+    sony2fuji::EawGpuAnalysis gpuAnalysis{};
+    require(sony2fuji::gpuEawAnalyze(
+        reinterpret_cast<const float*>(src.pixels.data()), w, h,
+        model, patches, 2, guideSigma, patchMeanAbs, gpuAnalysis),
+        "GLES gpuEawAnalyze succeeded");
+    require(rawlabtest::glesVmStats().createContextCalls == contextsAfterWarmup,
+        "gpuEawAnalyze reused renderer EGLContext with zero extra context creation");
+
+    double maxEnergyErr = 0.0;
+    float maxSigmaErr = 0.0f;
+    for (int s = 0; s < 6; ++s) {
+        for (int c = 0; c < 3; ++c) {
+            maxEnergyErr = std::max(maxEnergyErr, std::abs(gpuAnalysis.energy[s][c] - refEnergy[s][c]));
+            maxSigmaErr = std::max(maxSigmaErr, std::abs(gpuAnalysis.sigma[s][c] - refSigma[s][c]));
+        }
+    }
+    require(maxEnergyErr < 1e-8, "GLES C5 energy reduction matches CPU double within 1e-8");
+    require(maxSigmaErr < 1e-6f, "GLES C5 patch extraction matches CPU within 1e-6");
+
+    float thresholds[6][3]{};
+    for (int s = 0; s < 6; ++s) {
+        for (int c = 0; c < 3; ++c) {
+            thresholds[s][c] = 0.01f * float(s + 1);
+        }
+    }
+    std::vector<float> filtered(size_t(w) * h * 3u, 0.0f);
+    for (int s = 0; s < 6; ++s) {
+        for (size_t i = 0; i < size_t(w) * h * 3u; ++i) {
+            const float d = refDetails[s][i];
+            const float t = thresholds[s][i % 3u];
+            filtered[i] += std::copysign(std::max(0.0f, std::abs(d) - t), d);
+        }
+    }
+    for (size_t i = 0; i < size_t(w) * h * 3u; ++i) filtered[i] += coarse[i];
+
+    std::vector<float> norm(size_t(w) * h * 3u);
+    std::vector<float> diff(size_t(w) * h * 3u);
+    for (int i = 0; i < w * h; ++i) {
+        const float f0 = filtered[i * 3 + 0], f1 = filtered[i * 3 + 1], f2 = filtered[i * 3 + 2];
+        const float n0 = oa * f0 + ob * f1 + oc * f2;
+        const float n1 = oa * f0 - 2.0f * oc * f2;
+        const float n2 = oa * f0 - ob * f1 + oc * f2;
+        norm[i * 3 + 0] = n0; norm[i * 3 + 1] = n1; norm[i * 3 + 2] = n2;
+        const auto orig = normalizeRgb(src.pixels[i]);
+        diff[i * 3 + 0] = (orig.r - n0) * (orig.r - n0);
+        diff[i * 3 + 1] = (orig.g - n1) * (orig.g - n1);
+        diff[i * 3 + 2] = (orig.b - n2) * (orig.b - n2);
+    }
+    constexpr float gauss25[25] = {
+        4.46113445e-05f, 0.000160094773f, 0.000514107582f, 0.00147732475f, 0.00379877002f,
+        0.00874087773f,  0.0179974996f,   0.0331599899f,   0.0546715781f,  0.0806592032f,
+        0.106485695f,    0.125797987f,    0.132984534f,    0.125797987f,   0.106485695f,
+        0.0806592032f,   0.0546715781f,   0.0331599899f,   0.0179974996f,  0.00874087773f,
+        0.00379877002f,  0.00147732475f,  0.000514107582f, 0.000160094773f, 4.46113445e-05f
+    };
+    auto reflect101 = [](int idx, int len) {
+        if (len <= 1) return 0;
+        const int period = 2 * (len - 1);
+        idx %= period;
+        if (idx < 0) idx += period;
+        return idx < len ? idx : period - idx;
+    };
+    std::vector<float> tmpBlur(size_t(w) * h * 3u, 0.0f), varBlur(size_t(w) * h * 3u, 0.0f);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            for (int k = 0; k < 25; ++k) {
+                const int rx = reflect101(x + k - 12, w);
+                for (int c = 0; c < 3; ++c) tmpBlur[(y * w + x) * 3 + c] += diff[(y * w + rx) * 3 + c] * gauss25[k];
+            }
+        }
+    }
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            for (int k = 0; k < 25; ++k) {
+                const int ry = reflect101(y + k - 12, h);
+                for (int c = 0; c < 3; ++c) varBlur[(y * w + x) * 3 + c] += tmpBlur[(ry * w + x) * 3 + c] * gauss25[k];
+            }
+        }
+    }
+    sony2fuji::ImageData cpuOut(w, h);
+    for (int i = 0; i < w * h; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            const float variance = std::max(varBlur[i * 3 + c], 0.0f);
+            const float radius = std::sqrt(variance);
+            const float val = norm[i * 3 + c];
+            const float lin = model.sqrtB[c] * val;
+            float res;
+            if (val >= radius) res = lin + 0.25f * model.a[c] * val * val + 0.25f * model.a[c] * variance;
+            else if (val <= -radius) res = lin;
+            else {
+                const float pos = val + radius;
+                res = lin + 0.125f * model.a[c] * pos * pos;
+            }
+            (&cpuOut.pixels[i].r)[c] = res;
+        }
+    }
+
+    sony2fuji::ImageData gpuOut(w, h);
+    require(sony2fuji::gpuEawFilter(
+        reinterpret_cast<const float*>(src.pixels.data()), w, h,
+        model, guideSigma, thresholds,
+        reinterpret_cast<float*>(gpuOut.pixels.data())),
+        "GLES gpuEawFilter succeeded");
+    require(rawlabtest::glesVmStats().createContextCalls == contextsAfterWarmup,
+        "gpuEawFilter reused renderer EGLContext with zero extra context creation");
+
+    const float eawDiff = maxRgbDiff(cpuOut, gpuOut);
+    require(eawDiff < 2e-6f, ("GLES C5 EAW parity < 2e-6 NORM_INF (got " + std::to_string(eawDiff) + ")").c_str());
+    std::cout << "PASS testGlesC5EawWavelet (energyErr=" << maxEnergyErr << ", eawDiff=" << eawDiff << ")\n";
+}
+
 } // namespace
 
 int main() {
@@ -626,5 +870,6 @@ int main() {
     testGpuGuidanceFieldsAndExposureCache();
     testFusedChromaDenoiseZeroReadback();
     testGeometryOutputSharpenAndTpdfReadback();
+    testGlesC5EawWavelet();
     return 0;
 }

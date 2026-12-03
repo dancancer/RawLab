@@ -112,12 +112,24 @@ void c5WaveletRules() {
     auto f = facts(GpuMode::Force, true);
     f.features.wavelet = true;
     f.c5Wavelet = true;
-    RAWLAB_CHECK(rejectedForce(admit(f), GpuFallbackReason::C5Wavelet), "Force + C5 wavelet -> Unsupported(C5Wavelet)");
+    f.c5WaveletGpuSupported = false;
+    RAWLAB_CHECK(rejectedForce(admit(f), GpuFallbackReason::C5Wavelet), "Force + CPU-only C5 wavelet -> Unsupported(C5Wavelet)");
 
     f.gpuMode = GpuMode::Auto;
-    const auto a = admit(f);
+    auto a = admit(f);
     RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None && a.gpuPipeline,
-        "Auto + C5 wavelet keeps the GPU photo pipeline (the wavelet itself runs on CPU)");
+        "Auto + CPU-only C5 wavelet keeps the GPU photo pipeline");
+
+    f.c5WaveletGpuSupported = true;
+    f.gpuMode = GpuMode::Force;
+    a = admit(f);
+    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None && a.gpuPipeline,
+        "Force + GPU-supported C5 wavelet -> admitted on GPU pipeline");
+
+    f.gpuMode = GpuMode::Auto;
+    a = admit(f);
+    RAWLAB_CHECK(!a.unsupported && a.fallbackReason == GpuFallbackReason::None && a.gpuPipeline,
+        "Auto + GPU-supported C5 wavelet -> admitted on GPU pipeline");
 }
 
 void lutContractRules() {

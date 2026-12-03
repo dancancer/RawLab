@@ -1,6 +1,7 @@
 #include "wavelet_denoise.h"
 #include "sony2fuji/color_converter.h"
 #include "gpu/denoise.h"
+#include "gpu/eaw_gpu.h"
 #include <atomic>
 #include <cmath>
 #include <algorithm>
@@ -862,19 +863,52 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             for (int c=0;c<3;++c) { diagnostics->a[c]=model.a[c]; diagnostics->b[c]=model.b[c]; }
         }
         if (usesC5Denoise(options.processingVersion)) {
-            // C5 暂无 GPU 滤波后端，Force 不能把 CPU 结果当作 GPU 成功。
-            if (gpuMode == GpuMode::Force) {
-                lastGpuFilterOutcome() = {
-                    GpuFailureKind::Unsupported,
-                    GpuBackendFault::UnsupportedCapability,
-                    "C5 wavelet denoise requires CPU"
-                };
-                return finish(WaveletDenoiseOutcome::GpuFailure, ErrorCode::Unsupported);
-            }
             const float strengthScale=eaw::noiseScale(model);
             if (strengthScale==0) {
                 state->ready=true;
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
+            }
+            if (gpuMode != GpuMode::Off) {
+                eaw::Analysis gpuAnalysis;
+                bool analysisOk = state->eawReady;
+                if (analysisOk) {
+                    gpuAnalysis = state->eawAnalysis;
+                } else {
+                    analysisOk = eaw::analyzeGpu(rgb, model, samples, gpuAnalysis);
+                }
+                if (analysisOk) {
+                    cv::Mat gpuFiltered;
+                    if (eaw::filterGpu(rgb, model, gpuAnalysis, options, strengthScale, gpuFiltered)) {
+                        if (!state->eawReady) {
+                            state->eawAnalysis = gpuAnalysis;
+                            state->eawReady = true;
+                        }
+                        if (diagnostics) diagnostics->coarseAnalysisReused = reused;
+                        state->ready = true;
+                        gpuFiltered.copyTo(rgb);
+                        if (diagnostics) {
+                            diagnostics->applied = true;
+                            diagnostics->gpuUsed = true;
+                        }
+                        return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
+                    }
+                }
+                if (gpuMode == GpuMode::Force) {
+                    const auto outcome = lastGpuFilterOutcome();
+                    const auto failure = outcome.failure != GpuFailureKind::None
+                        ? outcome.failure
+                        : GpuFailureKind::ProcessingError;
+                    const auto fault = outcome.fault != GpuBackendFault::None
+                        ? outcome.fault
+                        : GpuBackendFault::FilterError;
+                    lastGpuFilterOutcome() = {failure, fault, outcome.message};
+                    const ErrorCode code = failure == GpuFailureKind::Unsupported
+                        ? ErrorCode::Unsupported
+                        : failure == GpuFailureKind::OutOfMemory
+                            ? ErrorCode::OutOfMemory
+                            : ErrorCode::ProcessingError;
+                    return finish(WaveletDenoiseOutcome::GpuFailure, code);
+                }
             }
             eaw::RetainedPyramid retained;
             if (!state->eawReady) {

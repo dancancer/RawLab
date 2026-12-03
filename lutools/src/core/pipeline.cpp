@@ -1988,6 +1988,37 @@ RenderStatus Pipeline::processPreviewRoi(
     };
 
     if (waveletActive) {
+        (void)c5Wavelet;
+#if defined(SONY2FUJI_ENABLE_GLES)
+        if (runtime_ && runtime_->filterContext && runtime_->glesRenderer) {
+            void* dpy = runtime_->glesRenderer->glesDisplayHandle();
+            void* ctx = runtime_->glesRenderer->glesContextHandle();
+            void* surf = runtime_->glesRenderer->glesSurfaceHandle();
+            if (dpy && ctx && surf &&
+                (runtime_->filterContext->nativeDevice != dpy ||
+                 runtime_->filterContext->nativeQueue != ctx ||
+                 runtime_->filterContext->nativeSurface != surf)) {
+                runtime_->filterContext->device.reset();
+                runtime_->filterContext->eawDevice.reset();
+                runtime_->filterContext->nativeDevice = dpy;
+                runtime_->filterContext->nativeQueue = ctx;
+                runtime_->filterContext->nativeSurface = surf;
+            }
+        }
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+        if (runtime_ && runtime_->filterContext && runtime_->d3dRenderer) {
+            void* dev = runtime_->d3dRenderer->d3d11DeviceHandle();
+            void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
+            if (dev && ctx &&
+                (runtime_->filterContext->nativeDevice != dev ||
+                 runtime_->filterContext->nativeQueue != ctx)) {
+                runtime_->filterContext->device.reset();
+                runtime_->filterContext->eawDevice.reset();
+                runtime_->filterContext->nativeDevice = dev;
+                runtime_->filterContext->nativeQueue = ctx;
+            }
+        }
+#endif
         ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
         checkProcessingCancellation();
         ColorConverter converter;
@@ -1998,8 +2029,7 @@ RenderStatus Pipeline::processPreviewRoi(
             rawNoiseCopy = rawCache_.toImageData();
         }
         const ImageData* noiseSource = !rawNoiseCopy.pixels.empty() ? &rawNoiseCopy : nullptr;
-        const bool cpuC5 = c5Wavelet && gpuConfig_.mode != GpuMode::Force;
-        const auto mode = (gpuPipeline && !cpuC5) ? GpuMode::Force : GpuMode::Off;
+        const auto mode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
         lastGpuFilterOutcome() = {};
         auto wResult = applyWaveletDenoise(image, waveletDenoise_, &diagnostics,
             mode, nullptr, "", nullptr, colorSpace, noiseSource);
@@ -2063,6 +2093,7 @@ RenderStatus Pipeline::processPreviewRoi(
                  runtime_->filterContext->nativeQueue != ctx ||
                  runtime_->filterContext->nativeSurface != surf)) {
                 runtime_->filterContext->device.reset();
+                runtime_->filterContext->eawDevice.reset();
                 runtime_->filterContext->nativeDevice = dpy;
                 runtime_->filterContext->nativeQueue = ctx;
                 runtime_->filterContext->nativeSurface = surf;
@@ -2145,9 +2176,23 @@ RenderStatus Pipeline::processImpl(
              runtime_->filterContext->nativeQueue != ctx ||
              runtime_->filterContext->nativeSurface != surf)) {
             runtime_->filterContext->device.reset();
+            runtime_->filterContext->eawDevice.reset();
             runtime_->filterContext->nativeDevice = dpy;
             runtime_->filterContext->nativeQueue = ctx;
             runtime_->filterContext->nativeSurface = surf;
+        }
+    }
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (runtime_ && runtime_->filterContext && runtime_->d3dRenderer) {
+        void* dev = runtime_->d3dRenderer->d3d11DeviceHandle();
+        void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
+        if (dev && ctx &&
+            (runtime_->filterContext->nativeDevice != dev ||
+             runtime_->filterContext->nativeQueue != ctx)) {
+            runtime_->filterContext->device.reset();
+            runtime_->filterContext->eawDevice.reset();
+            runtime_->filterContext->nativeDevice = dev;
+            runtime_->filterContext->nativeQueue = ctx;
         }
     }
 #endif
@@ -2247,6 +2292,7 @@ RenderStatus Pipeline::processImpl(
     admissionFacts.channelCurvesGpuSupported = std::all_of(channelCurves_.begin(), channelCurves_.end(),
         [](const auto& curve) { return curve.gpuSupported(); });
     admissionFacts.c5Wavelet = c5Wavelet;
+    admissionFacts.c5WaveletGpuSupported = kGpuBackendCompiled && waveletDenoiseAvailable();
     admissionFacts.roiActive = roiActive;
     admissionFacts.geometryGpuSupported =
         (kMetalGeometrySupported || kD3D11GeometrySupported || kGlesGeometrySupported) && !roiActive;
@@ -2640,9 +2686,7 @@ RenderStatus Pipeline::processImpl(
             }
             ColorConverter converter;
             converter.convertImage(image, colorSpace, ColorSpace::sRGB);
-            const bool cpuC5 = usesC5Denoise(waveletDenoise_.processingVersion) &&
-                effectiveGpuMode != GpuMode::Force;
-            const auto mode = gpuPipeline && !cpuC5 ? GpuMode::Force : GpuMode::Off;
+            const auto mode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
             WaveletDenoiseDiagnostics diagnostics;
             auto filter = [&](GpuMode backend) {
                 ++waveletCache_.diagnostics.filterRuns;
@@ -2686,8 +2730,7 @@ RenderStatus Pipeline::processImpl(
             }
             if (entry && !preserveCachedOutput) {
                 const bool ranCpu = fallback || mode == GpuMode::Off;
-                const bool normalUsesCpuWavelet = gpuConfig_.mode != GpuMode::Force &&
-                    (!sessionGpuPipeline || usesC5Denoise(waveletDenoise_.processingVersion));
+                const bool normalUsesCpuWavelet = gpuConfig_.mode != GpuMode::Force && !sessionGpuPipeline;
                 const auto storeMode = (!fallback && (!cpuAnalysis || normalUsesCpuWavelet))
                     ? gpuConfig_.mode
                     : GpuMode::Off;
@@ -3012,6 +3055,7 @@ RenderStatus Pipeline::processImpl(
                     void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
                     if (runtime_->filterContext->nativeDevice != dev || runtime_->filterContext->nativeQueue != ctx) {
                         runtime_->filterContext->device.reset();
+                        runtime_->filterContext->eawDevice.reset();
                         runtime_->filterContext->nativeDevice = dev;
                         runtime_->filterContext->nativeQueue = ctx;
                     }
@@ -3023,6 +3067,7 @@ RenderStatus Pipeline::processImpl(
                     void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
                     if (runtime_->filterContext->nativeDevice != dev || runtime_->filterContext->nativeQueue != ctx) {
                         runtime_->filterContext->device.reset();
+                        runtime_->filterContext->eawDevice.reset();
                         runtime_->filterContext->nativeDevice = dev;
                         runtime_->filterContext->nativeQueue = ctx;
                     }

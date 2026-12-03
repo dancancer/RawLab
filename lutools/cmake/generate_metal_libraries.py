@@ -19,6 +19,7 @@ LIBRARY_NAMES = [
     "photo_dcp",
     "photo_film_optics",
     "denoise",
+    "eaw_denoise",
     "sharpen",
     "lut",
     "stats",
@@ -112,7 +113,7 @@ def build_embedded_cpp(
             air_file = tmp_path / f"{name}.air"
             lib_file = tmp_path / f"{name}.metallib"
             cmd_metal = ["xcrun", "--sdk", sdk, "metal", "-c", str(metal_file), "-o", str(air_file)]
-            if name in ("photo_spatial", "photo_effects", "photo_dcp", "photo_film_optics", "denoise", "sharpen"):
+            if name in ("photo_spatial", "photo_effects", "photo_dcp", "photo_film_optics", "denoise", "eaw_denoise", "sharpen"):
                 cmd_metal.append("-fno-fast-math")
             if deployment_target:
                 flag = "-mmacosx-version-min=" if sdk == "macosx" else "-mios-version-min="

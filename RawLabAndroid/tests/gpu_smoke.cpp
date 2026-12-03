@@ -295,6 +295,47 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Wave 3D (F13): GLES C5 6-level EAW wavelet Force & Auto vs CPU parity
+    {
+        Session c5Cpu(SONY2FUJI_GPU_OFF), c5Force(SONY2FUJI_GPU_FORCE), c5Auto(SONY2FUJI_GPU_AUTO);
+        sony2fuji_wavelet_denoise_config c5Wavelet{SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION, sizeof(c5Wavelet), 1, 40.0f, 65.0f, 75.0f};
+        for (Session* s : {&c5Cpu, &c5Force, &c5Auto}) {
+            require(sony2fuji_session_set_processing_version(s->value, SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK, "C5 BasicV3 setter");
+            require(sony2fuji_session_set_wavelet_denoise(s->value, &c5Wavelet) == SONY2FUJI_STATUS_OK, "C5 wavelet setter");
+        }
+        constexpr uint32_t cw = 193, ch = 197;
+        std::vector<uint8_t> noisyRgb(size_t(cw) * ch * 3u);
+        for (uint32_t y = 0; y < ch; ++y) {
+            for (uint32_t x = 0; x < cw; ++x) {
+                const uint32_t h1 = (x * 73856093u) ^ (y * 19349663u);
+                const int n0 = int((h1 & 31u)) - 16;
+                const int n1 = int(((h1 >> 5) & 31u)) - 16;
+                const int n2 = int(((h1 >> 10) & 31u)) - 16;
+                const int base = x < 96 ? 48 : 112;
+                const size_t i = (size_t(y) * cw + x) * 3u;
+                noisyRgb[i + 0] = static_cast<uint8_t>(std::clamp(base + n0, 0, 255));
+                noisyRgb[i + 1] = static_cast<uint8_t>(std::clamp(base + n1, 0, 255));
+                noisyRgb[i + 2] = static_cast<uint8_t>(std::clamp(base + n2, 0, 255));
+            }
+        }
+        auto c5Req = request;
+        c5Req.input_pixels = noisyRgb.data();
+        c5Req.input_width = cw;
+        c5Req.input_height = ch;
+        c5Req.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        c5Req.size_mode = SONY2FUJI_SIZE_NATIVE;
+        c5Req.target_width = 0;
+        c5Req.target_height = 0;
+        c5Req.lut_path = nullptr;
+        c5Req.sharpening = 0.0f;
+        c5Req.output_format = SONY2FUJI_OUTPUT_RGBA8;
+        const auto cpuC5 = render(c5Cpu, c5Req, false);
+        const auto forceC5 = render(c5Force, c5Req, true);
+        const auto autoC5 = render(c5Auto, c5Req, true);
+        compare(cpuC5, forceC5, "Wave3D C5 EAW Force");
+        compare(cpuC5, autoC5, "Wave3D C5 EAW Auto");
+    }
+
     if (argc < 3) return 0;
     request = {};
     request.version = SONY2FUJI_REQUEST_VERSION; request.struct_size = sizeof(request);

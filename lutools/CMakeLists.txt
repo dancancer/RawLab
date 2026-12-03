@@ -164,6 +164,7 @@ set(CORE_SOURCES
     src/gpu/image_stats.cpp
     src/gpu/denoise.cpp
     src/gpu/compute_denoise.cpp
+    src/gpu/eaw_gpu.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
@@ -219,6 +220,7 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_denoise_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_eaw_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_dcp_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_effects_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_sharpen_shader.h"
@@ -736,6 +738,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LIBRARIES sony2fuji_core
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME eaw_gpu
+            SOURCES tests/eaw_gpu_tests.cpp
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+            SKIP_RETURN_CODE 77
+            LABELS gpu denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
             NAME eaw_failure
@@ -1483,7 +1493,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     if(RAWLAB_GLSLANG)
         set(gles_photo_sources
             src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/compute_denoise.cpp
-            src/gpu/denoise.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
+            src/gpu/denoise.cpp src/gpu/eaw_gpu.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
             src/core/chroma_denoise.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
             src/core/color_converter.cpp src/core/photo_color.cpp src/core/photo_effects.cpp
             src/core/photo_tone_controls.cpp src/core/photo_basic_controls_v3.cpp

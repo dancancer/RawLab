@@ -434,15 +434,16 @@ void geometrySizeTests() {
     if (rawlabtest::nativeGpuAvailable()) {
         render(session.value, request, "native active geometry Force succeeds");
         geometrySize(session.value, dimensions.first, dimensions.second, "native Force render preserves dimensions");
-        checkStatus(sony2fuji_session_set_processing_version(session.value, SONY2FUJI_PROCESSING_C5_V2),
-            SONY2FUJI_STATUS_OK, "set C5_V2 for Force rejection");
-        sony2fuji_wavelet_denoise_config c5{SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION, sizeof(c5), 1, 50.f, 0.f, 0.f};
-        checkStatus(sony2fuji_session_set_wavelet_denoise(session.value, &c5), SONY2FUJI_STATUS_OK, "enable C5 wavelet for Force rejection");
+        sony2fuji_tone_curve_config forceRejectCurve{SONY2FUJI_TONE_CURVE_CONFIG_VERSION, sizeof(forceRejectCurve),
+            SONY2FUJI_CURVE_CUSTOM, 4, {{0.0, 0.0}, {0.5, 0.1}, {std::nextafter(0.5, 1.0), 0.9}, {1.0, 1.0}}};
+        checkStatus(sony2fuji_session_set_tone_curve(session.value, &forceRejectCurve), SONY2FUJI_STATUS_OK,
+            "set precision-limited custom curve for Force rejection");
         checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
-            SONY2FUJI_STATUS_UNSUPPORTED, "C5 wavelet Force rejected after successful render");
+            SONY2FUJI_STATUS_UNSUPPORTED, "CPU-only custom curve Force rejected after successful render");
         geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
-        c5.enabled = 0;
-        checkStatus(sony2fuji_session_set_wavelet_denoise(session.value, &c5), SONY2FUJI_STATUS_OK, "disable C5 wavelet");
+        forceRejectCurve = {SONY2FUJI_TONE_CURVE_CONFIG_VERSION, sizeof(forceRejectCurve), SONY2FUJI_CURVE_LEGACY, 0, {}};
+        checkStatus(sony2fuji_session_set_tone_curve(session.value, &forceRejectCurve), SONY2FUJI_STATUS_OK,
+            "restore default curve");
     } else {
         checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
             SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected when native GPU unavailable");

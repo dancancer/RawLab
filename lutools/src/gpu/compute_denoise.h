@@ -50,11 +50,14 @@ public:
     virtual void clearErrors() {}
 };
 
+class EawDevice;
+
 struct FilterExecutionContext {
     void* nativeDevice = nullptr;
     void* nativeQueue = nullptr;
     void* nativeSurface = nullptr;
     std::unique_ptr<FilterDevice> device;
+    std::shared_ptr<EawDevice> eawDevice;
 };
 
 class ScopedFilterContext {
