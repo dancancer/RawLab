@@ -4,10 +4,21 @@
 #include <hwy/highway.h>
 
 #include "test_harness.h"
+#include "core/eaw_hwy.h"
+#include "core/lut_hwy.h"
+#include "core/lut_interpolation.h"
+#include "core/photo_color_hwy.h"
+#include "core/photo_rendering.h"
+#include "core/simd_float.h"
+#include "sony2fuji/color_converter.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 HWY_BEFORE_NAMESPACE();
@@ -73,11 +84,168 @@ void runHighwaySmokeTest() {
                             "ARM64 host supports Highway NEON target");
 #endif
 }
+
+void testWave2BSdrHighwayKernels() {
+    using rawlab::test::checkPass;
+
+    // 1. simd_hwy via simd_float.h (blur121RowHorizontal & sum3RowPackedRgb)
+    for (int width : {1, 2, 3, 7, 17, 131}) {
+        std::vector<RGB> src(static_cast<size_t>(width));
+        std::vector<float> srow(static_cast<size_t>(width));
+        std::vector<float> blurDst(static_cast<size_t>(width));
+        std::vector<RGB> sumDst(static_cast<size_t>(width));
+        for (int x = 0; x < width; ++x) {
+            src[static_cast<size_t>(x)] = RGB(0.1f + 0.01f * (x % 19), 0.25f + 0.02f * (x % 11), 0.7f - 0.03f * (x % 7));
+            srow[static_cast<size_t>(x)] = src[static_cast<size_t>(x)].r;
+        }
+        sony2fuji::simd::blur121RowHorizontal(srow.data(), blurDst.data(), width);
+        sony2fuji::simd::sum3RowPackedRgb(&src[0].r, &sumDst[0].r, width);
+        float maxBlurErr = 0.0f, maxSumErr = 0.0f;
+        for (int x = 0; x < width; ++x) {
+            const float sl = srow[static_cast<size_t>(std::max(0, x - 1))];
+            const float sc = srow[static_cast<size_t>(x)];
+            const float sr = srow[static_cast<size_t>(std::min(width - 1, x + 1))];
+            const float refBlur = (sl + 2.0f * sc + sr) * 0.25f;
+            const RGB& l = src[static_cast<size_t>(std::max(0, x - 1))];
+            const RGB& c = src[static_cast<size_t>(x)];
+            const RGB& r = src[static_cast<size_t>(std::min(width - 1, x + 1))];
+            const RGB refSum(l.r + c.r + r.r, l.g + c.g + r.g, l.b + c.b + r.b);
+            maxBlurErr = std::max(maxBlurErr, std::abs(blurDst[x] - refBlur));
+            maxSumErr = std::max({maxSumErr, std::abs(sumDst[x].r - refSum.r), std::abs(sumDst[x].g - refSum.g), std::abs(sumDst[x].b - refSum.b)});
+        }
+        checkPass(maxBlurErr < 1e-6f && maxSumErr < 1e-6f,
+                  "simd_hwy blur121RowHorizontal/sum3RowPackedRgb exact for width=" + std::to_string(width));
+    }
+
+    // 2. lut_hwy trilinear & tetrahedral interpolation + non-finite safety
+    {
+        constexpr int N = 5;
+        std::vector<RGB> table(static_cast<size_t>(N * N * N));
+        for (int b = 0; b < N; ++b) {
+            for (int g = 0; g < N; ++g) {
+                for (int r = 0; r < N; ++r) {
+                    const float fr = static_cast<float>(r) / (N - 1);
+                    const float fg = static_cast<float>(g) / (N - 1);
+                    const float fb = static_cast<float>(b) / (N - 1);
+                    table[static_cast<size_t>((b * N + g) * N + r)] = RGB(
+                        0.9f * fr + 0.1f * fg, 0.85f * fg + 0.15f * fb, 0.8f * fb + 0.2f * fr);
+                }
+            }
+        }
+        const RGB low(0.05f, 0.05f, 0.05f), high(0.95f, 0.95f, 0.95f);
+        std::vector<RGB> inputs(131);
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            inputs[i] = RGB(-0.05f + 0.009f * float(i), 0.02f + 0.008f * float((i * 5) % 131), 0.1f + 0.007f * float((i * 11) % 131));
+        }
+        inputs[0] = RGB(std::numeric_limits<float>::quiet_NaN(), 0.5f, std::numeric_limits<float>::infinity());
+        auto normCoord = [&](float v, float lo, float hi) {
+            return std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f);
+        };
+        for (bool tet : {false, true}) {
+            std::vector<RGB> got(inputs.size());
+            sony2fuji::lut_hwy::applyLutBuffer(table.data(), N, low, high, false, tet, inputs.data(), got.data(), inputs.size());
+            float maxErr = 0.0f;
+            bool nfOk = true;
+            for (size_t i = 0; i < inputs.size(); ++i) {
+                const float nr = normCoord(inputs[i].r, low.r, high.r);
+                const float ng = normCoord(inputs[i].g, low.g, high.g);
+                const float nb = normCoord(inputs[i].b, low.b, high.b);
+                const RGB ref = tet
+                    ? sony2fuji::detail::tetrahedralLUT(table.data(), N, nr, ng, nb)
+                    : sony2fuji::detail::interpolateLUT(table.data(), N, nr, ng, nb);
+                for (int c = 0; c < 3; ++c) {
+                    const float a = c == 0 ? got[i].r : (c == 1 ? got[i].g : got[i].b);
+                    const float b = c == 0 ? ref.r : (c == 1 ? ref.g : ref.b);
+                    if (std::isnan(a) && std::isnan(b)) continue;
+                    if (!std::isfinite(a) || !std::isfinite(b)) { nfOk = false; continue; }
+                    maxErr = std::max(maxErr, std::abs(a - b));
+                }
+            }
+            checkPass(nfOk && maxErr < 1e-6f,
+                      std::string("lut_hwy parity tet=") + (tet ? "1" : "0"));
+        }
+    }
+
+    // 3. photo_color_hwy chunk-length invariance + parity vs scalar formulas
+    {
+        std::vector<RGB> src(131);
+        for (size_t i = 0; i < src.size(); ++i) {
+            src[i] = RGB(-0.02f + 0.015f * float(i % 97), 0.003f + 0.012f * float((i * 3) % 89), 0.05f + 0.018f * float((i * 7) % 73));
+        }
+        std::vector<RGB> fullDisp(src.size()), rowDisp(src.size());
+        sony2fuji::photo_color_hwy::applyNeutralDisplay(src.data(), fullDisp.data(), src.size());
+        // Calling on 17-pixel chunks must match calling on 131 pixels bit-identically
+        for (size_t off = 0; off < src.size(); off += 17) {
+            const size_t n = std::min<size_t>(17, src.size() - off);
+            sony2fuji::photo_color_hwy::applyNeutralDisplay(src.data() + off, rowDisp.data() + off, n);
+        }
+        checkPass(std::memcmp(fullDisp.data(), rowDisp.data(), src.size() * sizeof(RGB)) == 0,
+                  "photo_color_hwy::applyNeutralDisplay is chunk-alignment invariant");
+
+        float maxDispErr = 0.0f;
+        for (size_t i = 0; i < src.size(); ++i) {
+            maxDispErr = std::max({maxDispErr,
+                std::abs(fullDisp[i].r - sony2fuji::neutralDisplay(src[i].r)),
+                std::abs(fullDisp[i].g - sony2fuji::neutralDisplay(src[i].g)),
+                std::abs(fullDisp[i].b - sony2fuji::neutralDisplay(src[i].b))});
+        }
+        checkPass(maxDispErr < 1e-5f, "photo_color_hwy::applyNeutralDisplay matches scalar neutralDisplay");
+
+        std::vector<RGB> enc(src.size()), dec(src.size());
+        sony2fuji::photo_color_hwy::applySrgbEncode(src.data(), enc.data(), src.size());
+        sony2fuji::photo_color_hwy::applySrgbDecode(enc.data(), dec.data(), src.size());
+        float maxRoundErr = 0.0f;
+        for (size_t i = 0; i < src.size(); ++i) {
+            maxRoundErr = std::max({maxRoundErr,
+                std::abs(dec[i].r - src[i].r), std::abs(dec[i].g - src[i].g), std::abs(dec[i].b - src[i].b)});
+        }
+        checkPass(maxRoundErr < 2e-5f, "photo_color_hwy sRGB encode/decode round-trip within 2e-5");
+
+        const float flogMat[9] = {1.05f, -0.03f, -0.02f, -0.01f, 1.02f, -0.01f, 0.01f, -0.02f, 1.01f};
+        std::vector<RGB> logBuf(src.size());
+        sony2fuji::photo_color_hwy::applyMatrixAndLogEncode(src.data(), logBuf.data(), src.size(), flogMat, false);
+        sony2fuji::photo_color_hwy::applyLogDecodeAndNeutralDisplay(logBuf.data(), src.size(), false);
+        bool allFlogFinite = true;
+        for (const RGB& p : logBuf) {
+            if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b)) {
+                allFlogFinite = false;
+                break;
+            }
+        }
+        checkPass(allFlogFinite, "photo_color_hwy F-Log2 encode/decode finite");
+    }
+
+    // 4. eaw_hwy direct smoke test (filterScaleRow, accumulateThresholded, sumEnergy)
+    {
+        constexpr int W = 33, H = 9, step = 1;
+        std::vector<float> plane(static_cast<size_t>(W * H * 3));
+        for (size_t i = 0; i < plane.size(); ++i) {
+            plane[i] = 0.25f * std::sin(0.17f * static_cast<float>(i)) + 1.5f;
+        }
+        const float* rows[5] = {
+            plane.data() + 2 * W * 3,
+            plane.data() + 3 * W * 3,
+            plane.data() + 4 * W * 3,
+            plane.data() + 5 * W * 3,
+            plane.data() + 6 * W * 3,
+        };
+        std::vector<float> next(W * 3), detail(W * 3), accum(W * 3, 0.0f);
+        const float invVar[3] = {1.2f, 1.4f, 1.3f};
+        sony2fuji::eaw_hwy::filterScaleRow(rows, rows[2], next.data(), detail.data(), W, W, 0, step, invVar);
+        const float thresh[3] = {0.05f, 0.08f, 0.06f};
+        sony2fuji::eaw_hwy::accumulateThresholded(detail.data(), accum.data(), W, thresh);
+        double energy[3]{};
+        sony2fuji::eaw_hwy::sumEnergy(detail.data(), W, energy);
+        checkPass(std::isfinite(energy[0]) && energy[0] >= 0.0 && std::isfinite(accum[10]),
+                  "eaw_hwy filterScaleRow + accumulateThresholded + sumEnergy finite");
+    }
+}
 } // namespace sony2fuji::test
 
 int main() {
     rawlab::test::resetFailures();
     sony2fuji::test::runHighwaySmokeTest();
+    sony2fuji::test::testWave2BSdrHighwayKernels();
     return rawlab::test::failureCount() == 0 ? 0 : 1;
 }
 #endif

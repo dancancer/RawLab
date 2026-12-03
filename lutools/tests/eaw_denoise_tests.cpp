@@ -156,6 +156,64 @@ static void tiledChecks() {
     }
 }
 
+static void retainedPyramidAndCancellationChecks() {
+    require(eaw::RetainedPyramid::fitsBudget({1024, 1024}), "1MP image fits 128 MiB RetainedPyramid budget");
+    require(!eaw::RetainedPyramid::fitsBudget({4096, 3072}), "12.5MP image exceeds 128 MiB RetainedPyramid budget");
+
+    ImageData source(779, 539);
+    std::mt19937 random(20261203);
+    std::normal_distribution<float> noise(0, 1);
+    for (int y = 0; y < source.height; ++y) {
+        for (int x = 0; x < source.width; ++x) {
+            const float base = x < 300 ? 0.12f : 0.65f;
+            const float sigma = std::sqrt(0.002f * base + 0.00002f);
+            source.at(x, y) = {base + sigma * noise(random), base + sigma * noise(random), base + sigma * noise(random)};
+        }
+    }
+    const cv::Mat rgb(source.height, source.width, CV_32FC3, source.pixels.data());
+    WaveletNoiseEstimateDiagnostics estimate;
+    const auto samples = flatSamples(rgb, estimate);
+    require(samples.size() >= 8, "retained pyramid fixture needs calibration");
+    const auto model = fitNoise(samples);
+    const WaveletDenoiseOptions options{true, 35, 65, 80};
+
+    for (int ts : {193, 512}) {
+        eaw::RetainedPyramid retained;
+        require(eaw::RetainedPyramid::fitsBudget(rgb.size()), "779x539 fits RetainedPyramid budget");
+        retained.allocate(rgb.size());
+        const auto analysisRetained = eaw::analyze(rgb, model, samples, ts, &retained);
+        const auto analysisTwoPass = eaw::analyze(rgb, model, samples, ts, nullptr);
+        const auto filteredRetained = eaw::filter(rgb, model, analysisRetained, options, 1.0f, ts, &retained);
+        const auto filteredTwoPass = eaw::filter(rgb, model, analysisTwoPass, options, 1.0f, ts, nullptr);
+        const double pyramidDiff = cv::norm(filteredRetained, filteredTwoPass, cv::NORM_INF);
+        require(pyramidDiff == 0.0, "single-pass RetainedPyramid must match two-pass EAW bit-identically");
+    }
+
+    // Verify ProcessingCancellation propagates cleanly out of parallel outer tiles
+    std::atomic<bool> cancelFlag{true};
+    std::atomic<bool> cancelLatch{false};
+    struct CancelGuard {
+        ProcessingCancellation prev;
+        CancelGuard(std::atomic<bool>& flag, std::atomic<bool>& latch) : prev(processingCancellation) {
+            processingCancellation = ProcessingCancellation{
+                +[](void* ctx) -> int32_t {
+                    return static_cast<std::atomic<bool>*>(ctx)->load(std::memory_order_acquire) ? 1 : 0;
+                },
+                &flag,
+                &latch
+            };
+        }
+        ~CancelGuard() { processingCancellation = prev; }
+    } guard(cancelFlag, cancelLatch);
+    bool caughtCancel = false;
+    try {
+        (void)eaw::analyze(rgb, model, samples, 256, nullptr);
+    } catch (const ProcessingCancelled&) {
+        caughtCancel = true;
+    }
+    require(caughtCancel, "ProcessingCancellation must propagate from outer EAW tile workers");
+}
+
 int main() {
     try {
         cv::setNumThreads(4);
@@ -171,6 +229,7 @@ int main() {
         require(error<2e-6,"v2 must reproduce the independent C5 reference");
         viewportSourceChecks();
         tiledChecks();
+        retainedPyramidAndCancellationChecks();
         return 0;
     } catch (const std::exception& error) {
         std::cerr<<error.what()<<'\n';

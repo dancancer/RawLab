@@ -42,12 +42,16 @@ const DehazeAnalysis& resolveDehazeAnalysis(const ImageData& image, DehazeAnalys
     int sourceWidth, int sourceHeight, ProcessingVersion version, DehazeAnalysis& scratch);
 void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysis& state,
     const SubRectMap& roiMap = {});
+void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imageWidth, int imageHeight,
+    float amount, const DehazeAnalysis& state, const SubRectMap& roiMap = {}) noexcept;
 ClarityField buildClarityField(const RGB* pixels, int width, int height, int sourceWidth = 0, int sourceHeight = 0,
     ProcessingVersion version = ProcessingVersion::Legacy);
 ClarityField buildClarityField(const ImageData& image, int sourceWidth = 0, int sourceHeight = 0,
     ProcessingVersion version = ProcessingVersion::Legacy);
 void applyClarityWithField(ImageData& image, float amount, const ClarityField& field,
     const SubRectMap& roiMap = {});
+void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int width, int y, int imageHeight,
+    float amount, const ClarityField& field, const SubRectMap& roiMap = {}) noexcept;
 
 void applyDehaze(ImageData& image, float amount, DehazeAnalysis* cache = nullptr,
     int sourceWidth = 0, int sourceHeight = 0, ProcessingVersion version = ProcessingVersion::Legacy);

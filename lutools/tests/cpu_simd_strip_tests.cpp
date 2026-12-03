@@ -910,12 +910,205 @@ void testOverWhiteAndNonFiniteSafety() {
     }
 }
 
+std::shared_ptr<sony2fuji::LUT3D> makeTestLut3D(bool vlt) {
+    std::string data;
+    const int n = vlt ? 17 : 4;
+    data.reserve(static_cast<size_t>(n * n * n * 30 + 256));
+    if (vlt) {
+        data += "# panasonic vlt file version 1.0\n# source vlt file \"test.vlt\"\n# gamma: F-Log2\n# gamut: F-Gamut\nLUT_3D_SIZE 17\n";
+    } else {
+        data += "TITLE \"Test sRGB LUT\"\n# gamma: sRGB\n# gamut: sRGB\nLUT_3D_SIZE 4\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n";
+    }
+    for (int bi = 0; bi < n; ++bi) {
+        for (int gi = 0; gi < n; ++gi) {
+            for (int ri = 0; ri < n; ++ri) {
+                const float r = static_cast<float>(ri) / static_cast<float>(n - 1);
+                const float g = static_cast<float>(gi) / static_cast<float>(n - 1);
+                const float b = static_cast<float>(bi) / static_cast<float>(n - 1);
+                const float outR = std::clamp(0.92f * r + 0.06f * g + 0.02f, 0.0f, 1.0f);
+                const float outG = std::clamp(0.03f * r + 0.94f * g + 0.02f * (1.0f - b), 0.0f, 1.0f);
+                const float outB = std::clamp(0.05f + 0.90f * b, 0.0f, 1.0f);
+                if (vlt) {
+                    data += std::to_string(std::lround(outR * 4095.0f)) + " " +
+                            std::to_string(std::lround(outG * 4095.0f)) + " " +
+                            std::to_string(std::lround(outB * 4095.0f)) + "\n";
+                } else {
+                    data += std::to_string(outR) + " " + std::to_string(outG) + " " + std::to_string(outB) + "\n";
+                }
+            }
+        }
+    }
+    auto lut = std::make_shared<sony2fuji::LUT3D>();
+    checkPass(lut->loadFromData(data, vlt) == sony2fuji::ErrorCode::Success,
+              std::string("makeTestLut3D loadFromData vlt=") + (vlt ? "1" : "0"));
+    return lut;
+}
+
+void testFusedPipelineAndLookParity() {
+    const auto vltLut = makeTestLut3D(true);
+    const auto srgbLut = makeTestLut3D(false);
+
+    auto makeCurveConfig = [](std::initializer_list<sony2fuji::ToneCurvePoint> pts) {
+        sony2fuji::ToneCurveConfig cfg;
+        cfg.mode = sony2fuji::ToneCurveMode::Custom;
+        for (const auto& p : pts) {
+            cfg.points[cfg.count++] = p;
+        }
+        return cfg;
+    };
+    const sony2fuji::ToneCurve customCurve(
+        makeCurveConfig({{0.08, 0.04}, {0.35, 0.41}, {0.72, 0.77}, {0.92, 0.95}}),
+        sony2fuji::ToneCurveEndpoints::Free);
+    const sony2fuji::ToneCurve chCurve(
+        makeCurveConfig({{0.0, 0.02}, {0.5, 0.54}, {1.0, 0.98}}),
+        sony2fuji::ToneCurveEndpoints::FreeY);
+
+    for (const auto& dims : {std::pair<int, int>{131, 97}, {320, 260}}) {
+    const int w = dims.first;
+    const int h = dims.second;
+    const ImageData base = makeRichTestImage(w, h, false);
+
+    auto buildParams = [&](const std::shared_ptr<sony2fuji::LUT3D>& lut, float lutStrength, bool sharpenV2Mode) {
+        sony2fuji::RenderParams params;
+        params.inputType = sony2fuji::RenderInputType::Buffer;
+        params.processingVersion = sony2fuji::ProcessingVersion::C5V2;
+        params.basicV3 = true;
+        params.basicTone = {-0.25f, 0.30f};
+        params.calibration.shadowTint = -15.0f;
+        params.calibration.redHue = 18.0f;
+        params.calibration.redSaturation = 12.0f;
+        params.lut = lut;
+        params.lutStrength = lutStrength;
+        params.toneControls.blackPoint = -0.15f;
+        params.toneControls.whitePoint = 0.22f;
+        params.toneControls.vibrance = 18.0f;
+        params.contrast = 1.08f;
+        params.saturation = 1.12f;
+        params.customCurve = customCurve;
+        params.channelCurves = {chCurve, sony2fuji::ToneCurve{}, sony2fuji::ToneCurve{}};
+        params.parametricCurve = {12.0f, -8.0f, 10.0f, -6.0f, 0.25f, 0.50f, 0.75f};
+        params.hsl.hue[0] = 6.0f;
+        params.hsl.saturation[2] = 15.0f;
+        params.colorGrading.wheels[0] = {210.0f, 18.0f, 4.0f};
+        params.atmosphere.dehaze = 28.0f;
+        params.atmosphere.clarity = 22.0f;
+        params.atmosphere.texture = 26.0f;
+        params.sharpening = 0.65f;
+        params.sharpenV2.luminanceV2 = sharpenV2Mode;
+        params.sharpenV2.radius = 1.4f;
+        params.sharpenV2.detail = 32.0f;
+        params.sharpenV2.masking = 40.0f;
+        params.effects.vignetteAmount = -22.0f;
+        params.effects.vignetteMidpoint = 50.0f;
+        return params;
+    };
+
+    auto runSequentialReference = [&](ImageData img, sony2fuji::RenderParams params, const sony2fuji::CpuStagePass& pass) {
+        const auto basicField = sony2fuji::buildBasicToneV3Field(img, pass.toSrgb, pass.exposureWB, w, h);
+        for (auto& p : img.pixels) {
+            p = sony2fuji::ColorConverter::applyMatrix(p, pass.toSrgb);
+            p.r *= pass.exposureWB.r;
+            p.g *= pass.exposureWB.g;
+            p.b *= pass.exposureWB.b;
+        }
+        sony2fuji::applyCameraCalibration(img, params.calibration);
+        sony2fuji::applyBasicToneV3WithField(img, pass.basicTone, basicField);
+        params.highlights = params.shadows = 0.0f;
+        checkPass(sony2fuji::applyPhotoLook(img, params.lut, params.dcp, params.lutStrength,
+                                            pass.displayInput, pass.lookConfig) == sony2fuji::RenderStatus::Ok,
+                  "sequential ref applyPhotoLook succeeds");
+        const auto dehazeAn = pass.dehaze ? *pass.dehaze
+            : sony2fuji::buildDehazeAnalysis(img, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+        sony2fuji::applyDehazeWithAnalysis(img, params.atmosphere.dehaze, dehazeAn, pass.roiMap);
+        sony2fuji::applyPostLookStages(img, params, params.toneControls, params.hsl, params.colorGrading,
+                                       params.channelCurves, pass.basicV3, !pass.stopBeforeHsl);
+        sony2fuji::applyDetailAdjustments(img, 0.0f, params.sharpening, params.atmosphere.clarity,
+                                          w, h, params.processingVersion, nullptr, {},
+                                          params.atmosphere.texture, params.sharpenV2, w, h);
+        sony2fuji::applyPhotoEffects(img, params.effects);
+        return img;
+    };
+
+    struct CaseSpec {
+        const char* name;
+        std::shared_ptr<sony2fuji::LUT3D> lut;
+        float strength;
+        bool sharpenV2;
+        bool prebuiltDehaze;
+    };
+    const std::array<CaseSpec, 4> cases{{
+        {"VLT(F-Log2) str=0.65 SharpenV2", vltLut, 0.65f, true, false},
+        {"VLT(F-Log2) str=1.00 SharpenV2 prebuiltDehaze", vltLut, 1.00f, true, true},
+        {"sRGB LUT str=0.65 SharpenV2", srgbLut, 0.65f, true, false},
+        {"sRGB LUT str=1.00 Sharpen1", srgbLut, 1.00f, false, true},
+    }};
+
+    for (const auto& tc : cases) {
+        auto paramsFused = buildParams(tc.lut, tc.strength, tc.sharpenV2);
+        auto paramsRef = paramsFused;
+
+        sony2fuji::CpuStagePass pass;
+        pass.kind = sony2fuji::CpuStagePass::Kind::Full;
+        pass.basicV3 = true;
+        pass.basicTone = paramsFused.basicTone;
+        pass.applyMatrix = true;
+        pass.toSrgb = {{{1.06f, -0.04f, -0.02f}, {-0.01f, 1.03f, -0.02f}, {0.01f, -0.03f, 1.02f}}};
+        pass.exposureWB = RGB(1.08f, 1.0f, 0.95f);
+        pass.analysisWidth = w;
+        pass.analysisHeight = h;
+
+        sony2fuji::DehazeAnalysis prebuiltDehaze;
+        if (tc.prebuiltDehaze) {
+            // Prebuild dehaze analysis after look on a copy so both prebuilt and fused paths share exact field
+            ImageData probe = base;
+            const auto bf = sony2fuji::buildBasicToneV3Field(probe, pass.toSrgb, pass.exposureWB, w, h);
+            for (auto& p : probe.pixels) {
+                p = sony2fuji::ColorConverter::applyMatrix(p, pass.toSrgb);
+                p.r *= pass.exposureWB.r; p.g *= pass.exposureWB.g; p.b *= pass.exposureWB.b;
+            }
+            sony2fuji::applyCameraCalibration(probe, paramsFused.calibration);
+            sony2fuji::applyBasicToneV3WithField(probe, pass.basicTone, bf);
+            checkPass(sony2fuji::applyPhotoLook(probe, paramsFused.lut, paramsFused.dcp, paramsFused.lutStrength,
+                                                false, {}) == sony2fuji::RenderStatus::Ok,
+                      std::string("prebuilt dehaze probe look ") + tc.name);
+            prebuiltDehaze = sony2fuji::buildDehazeAnalysis(probe, w, h, paramsFused.processingVersion);
+            pass.dehaze = &prebuiltDehaze;
+        }
+
+        ImageData fused1 = base, fusedMt = base;
+        {
+            ThreadCountGuard g1(1);
+            auto p1 = paramsFused;
+            checkPass(sony2fuji::runCpuStageChain(fused1, p1, pass) == sony2fuji::RenderStatus::Ok,
+                      std::string("runCpuStageChain 1T ") + tc.name);
+        }
+        {
+            ThreadCountGuard gMt(multiThreadCount());
+            auto pMt = paramsFused;
+            checkPass(sony2fuji::runCpuStageChain(fusedMt, pMt, pass) == sony2fuji::RenderStatus::Ok,
+                      std::string("runCpuStageChain MT ") + tc.name);
+        }
+        checkPass(imagesBitEqual(fused1, fusedMt),
+                  std::string("runCpuStageChain 1T vs MT bit-identical: ") + tc.name);
+
+        const ImageData expected = runSequentialReference(base, paramsRef, pass);
+        bool nfOk = true;
+        const float diff = maxChannelDiff(fused1, expected, &nfOk);
+        checkPass(nfOk && diff < 1e-4f,
+                  std::string("runCpuStageChain fused parity vs sequential ") +
+                  std::to_string(w) + "x" + std::to_string(h) + ": " + tc.name +
+                  " (diff=" + std::to_string(diff) + ")");
+    }
+    }
+}
+
 } // namespace
 
 int main() {
     testSimdMicroKernels();
     testOracleParityAcrossSizes();
     testPreLookFusionParity();
+    testFusedPipelineAndLookParity();
     testMultiThreadDeterminism();
     testOverWhiteAndNonFiniteSafety();
     return rawlab::test::exitCode();

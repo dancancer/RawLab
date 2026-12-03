@@ -4,11 +4,40 @@
 namespace eaw {
 constexpr int depth=6, support=126, restoreBorder=12, centerSize=512;
 constexpr float gain=3.5928893089294434f;
+constexpr size_t kMaxRetainedPyramidBytes = 128ULL * 1024 * 1024;
 
 struct Analysis {
     cv::Vec3f guideSigma{};
     std::array<cv::Vec3f,depth> sigma{};
     std::array<cv::Vec3d,depth> energy{};
+};
+
+struct RetainedPyramid {
+    bool active = false;
+    std::array<cv::Mat, depth> detail;
+    cv::Mat coarse;
+
+    static bool fitsBudget(cv::Size size) noexcept {
+        if (size.width <= 0 || size.height <= 0) return false;
+        const uint64_t pixels = static_cast<uint64_t>(size.width) * static_cast<uint64_t>(size.height);
+        const uint64_t bytes = pixels * static_cast<uint64_t>(depth + 1) * sizeof(cv::Vec3f);
+        return bytes <= kMaxRetainedPyramidBytes;
+    }
+
+    void allocate(cv::Size size) {
+        active = true;
+        for (int scale = 0; scale < depth; ++scale) {
+            detail[scale].create(size, CV_32FC3);
+        }
+        coarse.create(size, CV_32FC3);
+    }
+};
+
+struct StagesScratch {
+    cv::Mat normalized;
+    cv::Mat coarse;
+    cv::Mat next;
+    cv::Mat detail;
 };
 
 cv::Rect expanded(cv::Rect rect, int border, cv::Size bounds) {
@@ -54,10 +83,14 @@ cv::Vec3f medianSigma(const std::vector<cv::Vec3f>& estimates) {
 // 每层只计算后续需要的真实邻域；只在整图边缘 clamp，不在分块接缝复制像素。
 template<class Consume>
 cv::Mat stages(const cv::Mat& rgb, const NoiseModel& model, const cv::Vec3f& guideSigma,
-               cv::Rect wanted, Consume consume) {
+               cv::Rect wanted, Consume consume, bool innerParallel = true, StagesScratch* scratch = nullptr) {
     cv::Rect region=expanded(wanted,support,rgb.size());
-    cv::Mat coarse;
-    cv::transform(normalize(rgb(region),model),coarse,opponent());
+    StagesScratch localScratch;
+    StagesScratch& buf = scratch ? *scratch : localScratch;
+
+    normalizeInto(rgb(region), model, buf.normalized, innerParallel);
+    transformOpponent(buf.normalized, buf.coarse, opponent());
+
     const float decay=std::sqrt(70.f)/16;
     int remaining=support;
     for (int scale=0;scale<depth;++scale) {
@@ -65,51 +98,50 @@ cv::Mat stages(const cv::Mat& rgb, const NoiseModel& model, const cv::Vec3f& gui
         remaining-=2*step;
         const auto nextRegion=expanded(wanted,remaining,rgb.size());
         const auto offset=localRect(nextRegion,region).tl();
-        cv::Mat next(nextRegion.size(),CV_32FC3), detail(nextRegion.size(),CV_32FC3);
+        buf.next.create(nextRegion.size(), CV_32FC3);
+        buf.detail.create(nextRegion.size(), CV_32FC3);
         cv::Vec3f inverseVariance;
         for (int c=0;c<3;++c) {
             const float sigma=guideSigma[c]*std::pow(decay,scale);
             inverseVariance[c]=1/(sigma*sigma);
         }
-        cv::parallel_for_(cv::Range(0,next.rows),[&](const cv::Range& range) {
-            constexpr float taps[]={1,4,6,4,1};
-            for (int y=range.start;y<range.end;++y) {
-                const int sy=y+offset.y;
-                const auto* source=coarse.ptr<cv::Vec3f>(sy);
-                auto* output=next.ptr<cv::Vec3f>(y);
-                auto* coefficients=detail.ptr<cv::Vec3f>(y);
-                for (int x=0;x<next.cols;++x) {
-                    const int sx=x+offset.x;
-                    const auto value=source[sx];
-                    cv::Vec3f sum{};
-                    float weightSum=0;
-                    for (int ky=0;ky<5;++ky) {
-                        const auto* row=coarse.ptr<cv::Vec3f>(std::clamp(sy+(ky-2)*step,0,coarse.rows-1));
-                        for (int kx=0;kx<5;++kx) {
-                            const auto neighbor=row[std::clamp(sx+(kx-2)*step,0,coarse.cols-1)];
-                            const auto delta=value-neighbor;
-                            const float distance=delta[0]*delta[0]*inverseVariance[0]+
-                                delta[1]*delta[1]*inverseVariance[1]+delta[2]*delta[2]*inverseVariance[2];
-                            const float weight=taps[ky]*taps[kx]*(1.f/256)*
-                                std::exp2(-std::max(0.f,.02f*distance-9.f));
-                            sum+=neighbor*weight;
-                            weightSum+=weight;
-                        }
-                    }
-                    output[x]=sum/weightSum;
-                    coefficients[x]=value-output[x];
+
+        auto processRows = [&](int firstRow, int lastRow) {
+            const float* coarseRows[5];
+            for (int y = firstRow; y < lastRow; ++y) {
+                const int sy = y + offset.y;
+                for (int ky = 0; ky < 5; ++ky) {
+                    const int ry = std::clamp(sy + (ky - 2) * step, 0, buf.coarse.rows - 1);
+                    coarseRows[ky] = buf.coarse.ptr<float>(ry);
                 }
+                sony2fuji::eaw_hwy::filterScaleRow(
+                    coarseRows,
+                    buf.coarse.ptr<float>(sy),
+                    buf.next.ptr<float>(y),
+                    buf.detail.ptr<float>(y),
+                    buf.next.cols,
+                    buf.coarse.cols,
+                    offset.x,
+                    step,
+                    inverseVariance.val);
             }
-        });
-        consume(scale,detail(localRect(wanted,nextRegion)));
-        coarse=std::move(next);
+        };
+
+        if (innerParallel) {
+            sony2fuji::parallelRowRanges(buf.next.rows, buf.next.cols, processRows);
+        } else {
+            processRows(0, buf.next.rows);
+        }
+
+        consume(scale, buf.detail(localRect(wanted, nextRegion)));
+        std::swap(buf.coarse, buf.next);
         region=nextRegion;
     }
-    return coarse;
+    return buf.coarse.clone();
 }
 
 Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<Sample>& samples,
-                 int tileSize=centerSize) {
+                 int tileSize=centerSize, RetainedPyramid* retained=nullptr) {
     Analysis result;
     const int count=std::min(24,static_cast<int>(samples.size()));
     std::vector<cv::Rect> patches;
@@ -125,20 +157,48 @@ Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<
     result.guideSigma=medianSigma(guides);
     std::array<std::vector<cv::Mat>,depth> measurements;
     for (auto& band:measurements) for (int i=0;i<count;++i) band.emplace_back(64,64,CV_32FC3);
-    // 固定顺序累加全局能量；只保存校准样块，不保存整图系数。
-    for (const auto& center:centers(rgb.size(),tileSize)) {
-        // tile 顶即安全边界：analyze 是调用线程上的顺序循环，检查点只允许出现在 tile 之间
-        // （stages 内部用 cv::parallel_for_ 跑行，OpenCV 工作线程不继承 thread_local 取消上下文）。
-        sony2fuji::checkProcessingCancellation();
-        stages(rgb,model,result.guideSigma,center,[&](int scale,const cv::Mat& detail) {
-            const auto sum=cv::sum(detail.mul(detail));
-            for (int c=0;c<3;++c) result.energy[scale][c]+=sum[c];
-            for (int i=0;i<count;++i) {
-                const auto intersection=center&patches[i];
-                if (!intersection.empty())
-                    detail(localRect(intersection,center)).copyTo(measurements[scale][i](localRect(intersection,patches[i])));
+
+    const auto tiles = centers(rgb.size(), tileSize);
+    std::vector<std::array<cv::Vec3d, depth>> tileEnergies(tiles.size());
+
+    // 外层 tile 并行，每块独立写入自己的 tileEnergies[tileIdx] 与互不相交的样块/保留金字塔区域；
+    // 收敛后严格按 0..N-1 顺序归约全局能量，保证单/多线程逐位一致。
+    runParallelTiles(static_cast<int>(tiles.size()), 8, [&](int tileIdx) {
+        const cv::Rect& center = tiles[static_cast<size_t>(tileIdx)];
+        StagesScratch scratch;
+        const cv::Mat coarse = stages(rgb, model, result.guideSigma, center, [&](int scale, const cv::Mat& detail) {
+            double energySum[3]{0.0, 0.0, 0.0};
+            for (int y = 0; y < detail.rows; ++y) {
+                double rowE[3]{};
+                sony2fuji::eaw_hwy::sumEnergy(detail.ptr<float>(y), static_cast<size_t>(detail.cols), rowE);
+                energySum[0] += rowE[0];
+                energySum[1] += rowE[1];
+                energySum[2] += rowE[2];
             }
-        });
+            for (int c = 0; c < 3; ++c) {
+                tileEnergies[static_cast<size_t>(tileIdx)][scale][c] = energySum[c];
+            }
+            for (int i = 0; i < count; ++i) {
+                const auto intersection = center & patches[i];
+                if (!intersection.empty()) {
+                    detail(localRect(intersection, center)).copyTo(
+                        measurements[scale][i](localRect(intersection, patches[i])));
+                }
+            }
+            if (retained && retained->active) {
+                detail.copyTo(retained->detail[scale](center));
+            }
+        }, /*innerParallel=*/false, &scratch);
+
+        if (retained && retained->active) {
+            coarse.copyTo(retained->coarse(center));
+        }
+    });
+
+    for (size_t t = 0; t < tiles.size(); ++t) {
+        for (int scale = 0; scale < depth; ++scale) {
+            result.energy[scale] += tileEnergies[t][scale];
+        }
     }
     for (int scale=0;scale<depth;++scale) {
         std::vector<cv::Vec3f> estimates;
@@ -157,7 +217,7 @@ float noiseScale(const NoiseModel& model) {
 
 cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& analysis,
                const sony2fuji::WaveletDenoiseOptions& options, float scaleStrength,
-               int tileSize=centerSize) {
+               int tileSize=centerSize, const RetainedPyramid* retained=nullptr) {
     std::array<cv::Vec3f,depth> thresholds;
     for (int scale=0;scale<depth;++scale) for (int c=0;c<3;++c) {
         const int level=scale+1;
@@ -171,27 +231,40 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
         thresholds[scale][c]=threshold*bandGain;
     }
     cv::Mat output(rgb.size(),rgb.type());
-    for (const auto& center:centers(rgb.size(),tileSize)) {
-        // 输出按 tile 写入互不相交的矩形，tile 顶就是安全边界；取消时调用方丢弃整个 output，
-        // 不会留下半成品（C5 路径只在 filter 完整返回后才 copyTo 替换输入）。
-        sony2fuji::checkProcessingCancellation();
+    const auto tiles = centers(rgb.size(), tileSize);
+    runParallelTiles(static_cast<int>(tiles.size()), 8, [&](int tileIdx) {
+        const cv::Rect& center = tiles[static_cast<size_t>(tileIdx)];
         const auto restoredRegion=expanded(center,restoreBorder,rgb.size());
         cv::Mat filtered=cv::Mat::zeros(restoredRegion.size(),CV_32FC3);
-        const auto coarse=stages(rgb,model,analysis.guideSigma,restoredRegion,[&](int scale,const cv::Mat& detail) {
-            cv::parallel_for_(cv::Range(0,detail.rows),[&](const cv::Range& range) {
-                for (int y=range.start;y<range.end;++y) {
-                    const auto* input=detail.ptr<cv::Vec3f>(y);
-                    auto* target=filtered.ptr<cv::Vec3f>(y);
-                    for (int x=0;x<detail.cols;++x) for (int c=0;c<3;++c)
-                        target[x][c]+=std::copysign(std::max(0.f,std::abs(input[x][c])-thresholds[scale][c]),input[x][c]);
+        if (retained && retained->active) {
+            for (int scale = 0; scale < depth; ++scale) {
+                const cv::Mat detailView = retained->detail[scale](restoredRegion);
+                for (int y = 0; y < detailView.rows; ++y) {
+                    sony2fuji::eaw_hwy::accumulateThresholded(
+                        detailView.ptr<float>(y),
+                        filtered.ptr<float>(y),
+                        static_cast<size_t>(detailView.cols),
+                        thresholds[scale].val);
                 }
-            });
-        });
-        filtered+=coarse;
+            }
+            filtered += retained->coarse(restoredRegion);
+        } else {
+            StagesScratch scratch;
+            const auto coarse=stages(rgb,model,analysis.guideSigma,restoredRegion,[&](int scale,const cv::Mat& detail) {
+                for (int y = 0; y < detail.rows; ++y) {
+                    sony2fuji::eaw_hwy::accumulateThresholded(
+                        detail.ptr<float>(y),
+                        filtered.ptr<float>(y),
+                        static_cast<size_t>(detail.cols),
+                        thresholds[scale].val);
+                }
+            }, /*innerParallel=*/false, &scratch);
+            filtered+=coarse;
+        }
         cv::Mat restored=rgb(restoredRegion).clone();
         restore(restored,std::move(filtered),model,options.processingVersion);
         restored(localRect(center,restoredRegion)).copyTo(output(center));
-    }
+    });
     return output;
 }
 } // namespace eaw

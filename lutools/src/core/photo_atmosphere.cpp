@@ -12,17 +12,11 @@ namespace {
 constexpr int analysisLongEdge = 1024;
 float smooth(float x) { x=std::clamp(x,0.f,1.f); return x*x*(3-2*x); }
 float decode(float x) { return x<=.04045f ? x/12.92f : std::pow((x+.055f)/1.055f,2.4f); }
-float encode(float x) { return x<=.0031308f ? 12.92f*x : 1.055f*std::pow(x,1/2.4f)-.055f; }
 float luminance(const RGB& p) { return p.g+.2126f*(p.r-p.g)+.0722f*(p.b-p.g); }
 bool inGamut(const RGB& p) {
     return p.r>=0 && p.r<=1 && p.g>=0 && p.g<=1 && p.b>=0 && p.b<=1;
 }
 bool finite(const RGB& p) { return std::isfinite(p.r) && std::isfinite(p.g) && std::isfinite(p.b); }
-RGB linear(const RGB& p) { return RGB(decode(p.r),decode(p.g),decode(p.b)); }
-RGB encodedExtended(const RGB& p) { return RGB(encode(p.r),encode(p.g),encode(p.b)); }
-RGB encoded(const RGB& p) {
-    return RGB(encode(std::clamp(p.r,0.f,1.f)),encode(std::clamp(p.g,0.f,1.f)),encode(std::clamp(p.b,0.f,1.f)));
-}
 
 // 面积平均先解 sRGB，避免高频纹理混叠进中尺度信号；完整源图只读一次。
 ImageData analysisImage(const RGB* sourcePixels, int srcWidth, int srcHeight, int sourceWidth, int sourceHeight) {
@@ -228,13 +222,6 @@ GuidedField guidedSelf(const std::vector<float>& guide, int width, int height, i
     result.intercept = mean(ip, width, height, radius);
     return result;
 }
-float sample(const std::vector<float>& field,int width,int height,float x,float y) {
-    x=std::clamp(x,0.f,float(width-1)); y=std::clamp(y,0.f,float(height-1));
-    const int x0=int(x),y0=int(y),x1=std::min(x0+1,width-1),y1=std::min(y0+1,height-1);
-    const float dx=x-x0,dy=y-y0;
-    return (1-dy)*((1-dx)*field[size_t(y0)*width+x0]+dx*field[size_t(y0)*width+x1])+
-        dy*((1-dx)*field[size_t(y1)*width+x0]+dx*field[size_t(y1)*width+x1]);
-}
 uint64_t fingerprint(const ImageData& image) {
     const auto* bytes = reinterpret_cast<const uint8_t*>(image.pixels.data());
     const size_t totalBytes = image.pixels.size() * sizeof(RGB);
@@ -395,43 +382,100 @@ ClarityField buildClarityField(const ImageData& image, int sourceWidth, int sour
     return buildClarityField(image.pixels.data(), image.width, image.height, sourceWidth, sourceHeight, version);
 }
 
-void applyClarityWithField(ImageData& image, float amount, const ClarityField& field, const SubRectMap& roiMap) {
-    if (amount == 0 || image.width <= 0 || image.height <= 0 || field.empty()) return;
+void applyClarityRowWithField(const RGB* srcRow, RGB* dstRow, int imgWidth, int y, int imgHeight,
+    float amount, const ClarityField& field, const SubRectMap& roiMap) noexcept {
+    if (amount == 0 || imgWidth <= 0 || imgHeight <= 0 || field.empty()) {
+        if (srcRow != dstRow && imgWidth > 0) std::memcpy(dstRow, srcRow, static_cast<size_t>(imgWidth) * sizeof(RGB));
+        return;
+    }
     const bool basicV3 = field.version == ProcessingVersion::BasicV3;
     const bool hasRoi = roiMap.active();
     const int width = field.width, height = field.height;
-    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t index = first; index < last; ++index) {
-            const int y = static_cast<int>(index / image.width), x = static_cast<int>(index % image.width);
-            auto& encodedPixel = image.at(x, y); if (!finite(encodedPixel)) continue;
-            const bool bounded = inGamut(encodedPixel);
-            const auto p = linear(encodedPixel); const float luma = luminance(p);
-            const float ax = hasRoi
-                ? float(roiMap.sourceX0 + (double(x) + 0.5) * roiMap.sourceSpanX / image.width) * width / roiMap.fullWidth - .5f
-                : (x + .5f) * width / image.width - .5f;
-            const float ay = hasRoi
-                ? float(roiMap.sourceY0 + (double(y) + 0.5) * roiMap.sourceSpanY / image.height) * height / roiMap.fullHeight - .5f
-                : (y + .5f) * height / image.height - .5f;
-            if (basicV3) {
-                if (luma <= 0) continue;
-                const float root = std::sqrt(luma);
-                const float weight = smooth(root / .1f) * (1 - .6f * smooth((root - .85f) / .15f));
-                const float strength = amount > 0 ? 1.36f * amount : -.8f * std::pow(-amount, .75f);
-                const float adjusted = std::max(0.f, root + strength * weight * sample(field.residual, width, height, ax, ay));
-                const float gain = adjusted * adjusted / luma - 1;
-                if (bounded) encodedPixel = encoded(boundedMove(p, RGB(p.r * gain, p.g * gain, p.b * gain)));
-                else if (gain < 0) encodedPixel = encodedExtended(RGB(p.r * (1 + gain), p.g * (1 + gain), p.b * (1 + gain)));
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
+    auto linearFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.decode(p.r), srgbLut.decode(p.g), srgbLut.decode(p.b));
+    };
+    auto encodedFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.encode(std::clamp(p.r, 0.0f, 1.0f)),
+                   srgbLut.encode(std::clamp(p.g, 0.0f, 1.0f)),
+                   srgbLut.encode(std::clamp(p.b, 0.0f, 1.0f)));
+    };
+    auto encodedExtendedFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.encode(p.r), srgbLut.encode(p.g), srgbLut.encode(p.b));
+    };
+
+    float ay = hasRoi
+        ? float(roiMap.sourceY0 + (double(y) + 0.5) * roiMap.sourceSpanY / imgHeight) * height / roiMap.fullHeight - .5f
+        : (y + .5f) * height / imgHeight - .5f;
+    ay = std::clamp(ay, 0.f, float(height - 1));
+    const int y0 = int(ay), y1 = std::min(y0 + 1, height - 1);
+    const float dy = ay - y0;
+    const float oneMinusDy = 1.0f - dy;
+    const float* resRow0 = field.residual.data() + size_t(y0) * width;
+    const float* resRow1 = field.residual.data() + size_t(y1) * width;
+    const float* medRow0 = basicV3 ? nullptr : (field.medium.data() + size_t(y0) * width);
+    const float* medRow1 = basicV3 ? nullptr : (field.medium.data() + size_t(y1) * width);
+    const float strength = basicV3 ? (amount > 0 ? 1.36f * amount : -.8f * std::pow(-amount, .75f)) : 0.f;
+
+    for (int x = 0; x < imgWidth; ++x) {
+        const RGB encodedPixel = srcRow[x];
+        if (!finite(encodedPixel)) {
+            dstRow[x] = encodedPixel;
+            continue;
+        }
+        const bool bounded = inGamut(encodedPixel);
+        const auto p = linearFast(encodedPixel);
+        const float luma = luminance(p);
+        float ax = hasRoi
+            ? float(roiMap.sourceX0 + (double(x) + 0.5) * roiMap.sourceSpanX / imgWidth) * width / roiMap.fullWidth - .5f
+            : (x + .5f) * width / imgWidth - .5f;
+        ax = std::clamp(ax, 0.f, float(width - 1));
+        const int x0 = int(ax), x1 = std::min(x0 + 1, width - 1);
+        const float dx = ax - x0;
+        const float oneMinusDx = 1.0f - dx;
+        const float residualSample = oneMinusDy * (oneMinusDx * resRow0[x0] + dx * resRow0[x1]) +
+            dy * (oneMinusDx * resRow1[x0] + dx * resRow1[x1]);
+
+        if (basicV3) {
+            if (luma <= 0) {
+                dstRow[x] = encodedPixel;
                 continue;
             }
-            const float coarse = sample(field.medium, width, height, ax, ay);
-            const float fineGuard = 1 - smooth(std::abs(luma - coarse) / .08f);
-            const float lightGuard = smooth((luma - .01f) / .12f) * (1 - smooth((luma - .65f) / .3f));
-            const float delta = 1.5f * amount * sample(field.residual, width, height, ax, ay) * fineGuard * lightGuard;
-            if (std::abs(delta) < 1e-8f || luma <= 0) continue;
-            const float gain = std::max(-1.f, delta / luma);
-            if (bounded) encodedPixel = encoded(boundedMove(p, RGB(p.r * gain, p.g * gain, p.b * gain)));
-            // 收缩扩展工作值仍连续；向外扩张在色域边界停止，不能先截断旧 tone/LUT。
-            else if (gain < 0) encodedPixel = encodedExtended(RGB(p.r * (1 + gain), p.g * (1 + gain), p.b * (1 + gain)));
+            const float root = std::sqrt(luma);
+            const float weight = smooth(root / .1f) * (1 - .6f * smooth((root - .85f) / .15f));
+            const float adjusted = std::max(0.f, root + strength * weight * residualSample);
+            const float gain = adjusted * adjusted / luma - 1;
+            if (bounded) dstRow[x] = encodedFast(boundedMove(p, RGB(p.r * gain, p.g * gain, p.b * gain)));
+            else if (gain < 0) dstRow[x] = encodedExtendedFast(RGB(p.r * (1 + gain), p.g * (1 + gain), p.b * (1 + gain)));
+            else dstRow[x] = encodedPixel;
+            continue;
+        }
+
+        const float coarse = oneMinusDy * (oneMinusDx * medRow0[x0] + dx * medRow0[x1]) +
+            dy * (oneMinusDx * medRow1[x0] + dx * medRow1[x1]);
+        const float fineGuard = 1 - smooth(std::abs(luma - coarse) / .08f);
+        const float lightGuard = smooth((luma - .01f) / .12f) * (1 - smooth((luma - .65f) / .3f));
+        const float delta = 1.5f * amount * residualSample * fineGuard * lightGuard;
+        if (std::abs(delta) < 1e-8f || luma <= 0) {
+            dstRow[x] = encodedPixel;
+            continue;
+        }
+        const float gain = std::max(-1.f, delta / luma);
+        if (bounded) dstRow[x] = encodedFast(boundedMove(p, RGB(p.r * gain, p.g * gain, p.b * gain)));
+        // 收缩扩展工作值仍连续；向外扩张在色域边界停止，不能先截断旧 tone/LUT。
+        else if (gain < 0) dstRow[x] = encodedExtendedFast(RGB(p.r * (1 + gain), p.g * (1 + gain), p.b * (1 + gain)));
+        else dstRow[x] = encodedPixel;
+    }
+}
+
+void applyClarityWithField(ImageData& image, float amount, const ClarityField& field, const SubRectMap& roiMap) {
+    if (amount == 0 || image.width <= 0 || image.height <= 0 || field.empty()) return;
+    if (image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) return;
+    const int w = image.width, h = image.height;
+    parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
+        for (int y = firstRow; y < lastRow; ++y) {
+            RGB* row = image.pixels.data() + size_t(y) * w;
+            applyClarityRowWithField(row, row, w, y, h, amount, field, roiMap);
         }
     });
 }
@@ -483,43 +527,89 @@ DehazeAnalysis buildDehazeAnalysis(const ImageData& image, int sourceWidth, int 
     return state;
 }
 
-void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) {
-    if (amount == 0 || image.width <= 0 || image.height <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
+void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imgWidth, int imgHeight,
+    float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) noexcept {
+    if (amount == 0 || count <= 0 || imgWidth <= 0 || imgHeight <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
     const bool basicV3 = state.processingVersion == ProcessingVersion::BasicV3;
     const bool hasRoi = roiMap.active();
     const auto a = state.airlight;
-    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t index = first; index < last; ++index) {
-            const int y = static_cast<int>(index / image.width), x = static_cast<int>(index % image.width);
-            auto& encodedPixel = image.at(x, y); if (!finite(encodedPixel)) continue;
-            const bool bounded = inGamut(encodedPixel);
-            if (amount > 0 && !bounded) continue;
-            const auto p = linear(encodedPixel); const float luma = luminance(p);
-            const float ax = hasRoi
-                ? float(roiMap.sourceX0 + (double(x) + 0.5) * roiMap.sourceSpanX / image.width) * state.width / roiMap.fullWidth - .5f
-                : (x + .5f) * state.width / image.width - .5f;
-            const float ay = hasRoi
-                ? float(roiMap.sourceY0 + (double(y) + 0.5) * roiMap.sourceSpanY / image.height) * state.height / roiMap.fullHeight - .5f
-                : (y + .5f) * state.height / image.height - .5f;
-            const float t = std::clamp(sample(state.slope, state.width, state.height, ax, ay) * luma +
-                sample(state.intercept, state.width, state.height, ax, ay), basicV3 ? .2f : .5f, 1.f);
-            RGB delta;
-            if (amount > 0) {
-                const float variance = sample(state.variance, state.width, state.height, ax, ay);
-                const float flatBright = smooth((luma - .08f) / .22f) * (1 - smooth(variance / .001f));
-                // 有理暗部权重避免 smoothstep 的陡导数在灰阶渐变里造成反转。
-                const float protect = basicV3 ? (luma / (luma + .015f)) * (1 - .4f * smooth((luma - .6f) / .35f)) :
-                    (luma / (luma + .03f)) * (1 - .8f * smooth((luma - .5f) / .4f)) * (1 - .75f * flatBright);
-                const float effective = std::max(basicV3 ? .2f : .5f, 1 - amount * protect * (1 - t));
-                const float gain = 1 / effective - 1;
-                delta = RGB((p.r - a.r) * gain, (p.g - a.g) * gain, (p.b - a.b) * gain);
-            } else {
-                const float haze = basicV3 ? -amount * .6f * (.5f + .5f * (1 - t)) : -amount * .45f * (.25f + .75f * (1 - t));
-                delta = RGB((a.r - p.r) * haze, (a.g - p.g) * haze, (a.b - p.b) * haze);
-            }
-            if (std::max({std::abs(delta.r), std::abs(delta.g), std::abs(delta.b)}) < 1e-8f) continue;
-            encodedPixel = bounded ? encoded(amount > 0 ? softBoundedMove(p, delta) : boundedMove(p, delta)) :
-                encodedExtended(RGB(p.r + delta.r, p.g + delta.g, p.b + delta.b));
+    const int sw = state.width, sh = state.height;
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
+    auto linearFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.decode(p.r), srgbLut.decode(p.g), srgbLut.decode(p.b));
+    };
+    auto encodedFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.encode(std::clamp(p.r, 0.0f, 1.0f)),
+                   srgbLut.encode(std::clamp(p.g, 0.0f, 1.0f)),
+                   srgbLut.encode(std::clamp(p.b, 0.0f, 1.0f)));
+    };
+    auto encodedExtendedFast = [&](const RGB& p) noexcept -> RGB {
+        return RGB(srgbLut.encode(p.r), srgbLut.encode(p.g), srgbLut.encode(p.b));
+    };
+
+    float ay = hasRoi
+        ? float(roiMap.sourceY0 + (double(y) + 0.5) * roiMap.sourceSpanY / imgHeight) * sh / roiMap.fullHeight - .5f
+        : (y + .5f) * sh / imgHeight - .5f;
+    ay = std::clamp(ay, 0.f, float(sh - 1));
+    const int y0 = int(ay), y1 = std::min(y0 + 1, sh - 1);
+    const float dy = ay - y0;
+    const float oneMinusDy = 1.0f - dy;
+    const float* slopeRow0 = state.slope.data() + size_t(y0) * sw;
+    const float* slopeRow1 = state.slope.data() + size_t(y1) * sw;
+    const float* intRow0 = state.intercept.data() + size_t(y0) * sw;
+    const float* intRow1 = state.intercept.data() + size_t(y1) * sw;
+    const float* varRow0 = amount > 0 ? (state.variance.data() + size_t(y0) * sw) : nullptr;
+    const float* varRow1 = amount > 0 ? (state.variance.data() + size_t(y1) * sw) : nullptr;
+
+    for (int i = 0; i < count; ++i) {
+        const int x = xOffset + i;
+        RGB& encodedPixel = row[i];
+        if (!finite(encodedPixel)) continue;
+        const bool bounded = inGamut(encodedPixel);
+        if (amount > 0 && !bounded) continue;
+        const auto p = linearFast(encodedPixel);
+        const float luma = luminance(p);
+        float ax = hasRoi
+            ? float(roiMap.sourceX0 + (double(x) + 0.5) * roiMap.sourceSpanX / imgWidth) * sw / roiMap.fullWidth - .5f
+            : (x + .5f) * sw / imgWidth - .5f;
+        ax = std::clamp(ax, 0.f, float(sw - 1));
+        const int x0 = int(ax), x1 = std::min(x0 + 1, sw - 1);
+        const float dx = ax - x0;
+        const float oneMinusDx = 1.0f - dx;
+        const float slopeSample = oneMinusDy * (oneMinusDx * slopeRow0[x0] + dx * slopeRow0[x1]) +
+            dy * (oneMinusDx * slopeRow1[x0] + dx * slopeRow1[x1]);
+        const float intSample = oneMinusDy * (oneMinusDx * intRow0[x0] + dx * intRow0[x1]) +
+            dy * (oneMinusDx * intRow1[x0] + dx * intRow1[x1]);
+        const float t = std::clamp(slopeSample * luma + intSample, basicV3 ? .2f : .5f, 1.f);
+        RGB delta;
+        if (amount > 0) {
+            const float variance = oneMinusDy * (oneMinusDx * varRow0[x0] + dx * varRow0[x1]) +
+                dy * (oneMinusDx * varRow1[x0] + dx * varRow1[x1]);
+            const float flatBright = smooth((luma - .08f) / .22f) * (1 - smooth(variance / .001f));
+            // 有理暗部权重避免 smoothstep 的陡导数在灰阶渐变里造成反转。
+            const float protect = basicV3 ? (luma / (luma + .015f)) * (1 - .4f * smooth((luma - .6f) / .35f)) :
+                (luma / (luma + .03f)) * (1 - .8f * smooth((luma - .5f) / .4f)) * (1 - .75f * flatBright);
+            const float effective = std::max(basicV3 ? .2f : .5f, 1 - amount * protect * (1 - t));
+            const float gain = 1 / effective - 1;
+            delta = RGB((p.r - a.r) * gain, (p.g - a.g) * gain, (p.b - a.b) * gain);
+        } else {
+            const float haze = basicV3 ? -amount * .6f * (.5f + .5f * (1 - t)) : -amount * .45f * (.25f + .75f * (1 - t));
+            delta = RGB((a.r - p.r) * haze, (a.g - p.g) * haze, (a.b - p.b) * haze);
+        }
+        if (std::max({std::abs(delta.r), std::abs(delta.g), std::abs(delta.b)}) < 1e-8f) continue;
+        encodedPixel = bounded ? encodedFast(amount > 0 ? softBoundedMove(p, delta) : boundedMove(p, delta)) :
+            encodedExtendedFast(RGB(p.r + delta.r, p.g + delta.g, p.b + delta.b));
+    }
+}
+
+void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysis& state, const SubRectMap& roiMap) {
+    if (amount == 0 || image.width <= 0 || image.height <= 0 || state.slope.empty() || state.width <= 0 || state.height <= 0) return;
+    if (image.pixels.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) return;
+    const int w = image.width, h = image.height;
+    parallelRowRanges(h, w, [&](int firstRow, int lastRow) {
+        for (int y = firstRow; y < lastRow; ++y) {
+            RGB* row = image.pixels.data() + size_t(y) * w;
+            applyDehazeRowWithAnalysis(row, w, 0, y, w, h, amount, state, roiMap);
         }
     });
 }

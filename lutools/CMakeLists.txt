@@ -90,9 +90,11 @@ set(CORE_SOURCES
     src/core/lut_compatibility.cpp
     src/core/lut_preview_comparison.cpp
     src/core/lut_applicator.cpp
+    src/core/lut_hwy.cpp
     src/core/dcp_look.cpp
     src/core/dcp_compiler.cpp
     src/core/color_converter.cpp
+    src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
@@ -100,6 +102,8 @@ set(CORE_SOURCES
     src/core/chroma_denoise.cpp
     src/core/noise_aware_sharpen.cpp
     src/core/wavelet_denoise.cpp
+    src/core/eaw_hwy.cpp
+    src/core/simd_hwy.cpp
     src/core/photo_effects.cpp
     src/core/photo_geometry.cpp
     src/core/inspection_overlay.cpp
@@ -731,8 +735,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         endif()
         rawlab_add_test(
             NAME wavelet_diagnostics
-            SOURCES ${WAVELET_DIAGNOSTIC_TEST_SOURCES}
-            LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES}
+            SOURCES ${WAVELET_DIAGNOSTIC_TEST_SOURCES} src/core/eaw_hwy.cpp
+            LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} rawlab_hwy
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
@@ -1382,7 +1386,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             )
         endforeach()
     endif()
-    set(gles_stub_libs Threads::Threads)
+    set(gles_stub_libs Threads::Threads rawlab_hwy)
     if(MINGW)
         list(APPEND gles_stub_libs bcrypt)
     endif()
@@ -1441,7 +1445,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/core/color_converter.cpp src/core/photo_color.cpp src/core/photo_effects.cpp
             src/core/photo_tone_controls.cpp src/core/photo_basic_controls_v3.cpp
             src/core/dcp_look.cpp src/core/pinned_source_file.cpp
-            src/core/photo_atmosphere.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
+            src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
             src/core/photo_film_optics.cpp)
@@ -1651,14 +1655,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
-    set(tone_libs)
+    set(tone_libs rawlab_hwy)
     if(SONY2FUJI_DENOISE_LIBRARIES)
         list(APPEND tone_libs ${SONY2FUJI_DENOISE_LIBRARIES})
     endif()
     rawlab_add_test(
         NAME basic_controls_v3
         SOURCES tests/basic_controls_v3_tests.cpp
-            src/core/photo_basic_controls_v3.cpp src/core/photo_atmosphere.cpp
+            src/core/photo_basic_controls_v3.cpp src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp
         LIBRARIES ${tone_libs}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -1675,7 +1679,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME atmosphere
-        SOURCES tests/atmosphere_tests.cpp src/core/photo_atmosphere.cpp
+        SOURCES tests/atmosphere_tests.cpp src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_ATMOSPHERE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/atmosphere-v1-reference.json"
         LIBRARIES ${tone_libs}
@@ -2171,8 +2175,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME hwy_smoke
         SOURCES tests/hwy_smoke_tests.cpp
-        INCLUDES tests
-        LIBRARIES rawlab_hwy
+        INCLUDES src tests
+        LIBRARIES sony2fuji_core rawlab_hwy
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
