@@ -46,6 +46,11 @@ constexpr bool kD3D11GeometrySupported = true;
 #else
 constexpr bool kD3D11GeometrySupported = false;
 #endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+constexpr bool kGlesGeometrySupported = true;
+#else
+constexpr bool kGlesGeometrySupported = false;
+#endif
 
 GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
     switch (fault) {
@@ -2048,7 +2053,24 @@ RenderStatus Pipeline::processPreviewRoi(
 #elif defined(SONY2FUJI_ENABLE_GLES)
         candidateBackend = RenderBackend::Gles;
         if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
+        auto syncGlesFilterCtx = [&]() {
+            if (!runtime_->filterContext) return;
+            void* dpy = runtime_->glesRenderer->glesDisplayHandle();
+            void* ctx = runtime_->glesRenderer->glesContextHandle();
+            void* surf = runtime_->glesRenderer->glesSurfaceHandle();
+            if (dpy && ctx && surf &&
+                (runtime_->filterContext->nativeDevice != dpy ||
+                 runtime_->filterContext->nativeQueue != ctx ||
+                 runtime_->filterContext->nativeSurface != surf)) {
+                runtime_->filterContext->device.reset();
+                runtime_->filterContext->nativeDevice = dpy;
+                runtime_->filterContext->nativeQueue = ctx;
+                runtime_->filterContext->nativeSurface = surf;
+            }
+        };
+        syncGlesFilterCtx();
         outcome = runtime_->glesRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+        syncGlesFilterCtx();
 #elif defined(SONY2FUJI_ENABLE_D3D11)
         candidateBackend = RenderBackend::D3d11;
         if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
@@ -2113,6 +2135,22 @@ RenderStatus Pipeline::processImpl(
     if (runtime_ && !runtime_->filterContext) {
         runtime_->filterContext = std::make_unique<FilterExecutionContext>();
     }
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (runtime_ && runtime_->filterContext && runtime_->glesRenderer) {
+        void* dpy = runtime_->glesRenderer->glesDisplayHandle();
+        void* ctx = runtime_->glesRenderer->glesContextHandle();
+        void* surf = runtime_->glesRenderer->glesSurfaceHandle();
+        if (dpy && ctx && surf &&
+            (runtime_->filterContext->nativeDevice != dpy ||
+             runtime_->filterContext->nativeQueue != ctx ||
+             runtime_->filterContext->nativeSurface != surf)) {
+            runtime_->filterContext->device.reset();
+            runtime_->filterContext->nativeDevice = dpy;
+            runtime_->filterContext->nativeQueue = ctx;
+            runtime_->filterContext->nativeSurface = surf;
+        }
+    }
+#endif
     ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
     x3fError_.clear();
     unsupportedReason_ = UnsupportedReason::None;
@@ -2210,7 +2248,8 @@ RenderStatus Pipeline::processImpl(
         [](const auto& curve) { return curve.gpuSupported(); });
     admissionFacts.c5Wavelet = c5Wavelet;
     admissionFacts.roiActive = roiActive;
-    admissionFacts.geometryGpuSupported = (kMetalGeometrySupported || kD3D11GeometrySupported) && !roiActive;
+    admissionFacts.geometryGpuSupported =
+        (kMetalGeometrySupported || kD3D11GeometrySupported || kGlesGeometrySupported) && !roiActive;
     GpuAdmission admission = admitGpuBeforeLook(admissionFacts);
     gpuFallbackReason_ = admission.fallbackReason;
     if (admission.unsupported) {
@@ -2720,7 +2759,7 @@ RenderStatus Pipeline::processImpl(
         const float scalarExposure = exposure * wbScale;
         const RGB exposureWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
         const bool fieldAfterCalibration = local.inputType == RenderInputType::DisplayBuffer && cameraCalibration_.active();
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
         const bool gpuBasicOnGpu = gpuPipeline && !fieldAfterCalibration && std::isfinite(scalarExposure) && scalarExposure > 0.0f;
 #else
         const bool gpuBasicOnGpu = false;
@@ -2913,15 +2952,44 @@ RenderStatus Pipeline::processImpl(
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
     if (gpuPipeline) {
-        const auto finished = runGpuBackend(RenderBackend::Gles, false, false,
-            [&](const GpuSourceSpan&, uint32_t width, uint32_t height, ImageData& rendered) {
+        local.geometry = geometry_;
+        local.applyGeometryOnGpu = geometryActive;
+        local.applyOutputSharpeningOnGpu =
+            local.outputFormat != RenderOutputFormat::DNG && local.outputSharpening != OutputSharpening::Off;
+        local.directOutBuffer = (local.outputTarget == RenderOutputTarget::Buffer &&
+                                 local.outputFormat != RenderOutputFormat::DNG &&
+                                 !outImage && !migrationFrame &&
+                                 (local.outputFormat == RenderOutputFormat::RGB8 ||
+                                  local.outputFormat == RenderOutputFormat::RGBA8))
+            ? outBuffer : nullptr;
+        const auto finished = runGpuBackend(RenderBackend::Gles, false, kGlesGeometrySupported,
+            [&](const GpuSourceSpan& source, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
-                const ImageData sourceCopy = gpuSourceIsViewportRaw ? viewportRawCache_.toImageData()
-                    : (gpuSourceIsFullRaw ? rawCache_.toImageData() : image);
-                return runtime_->glesRenderer->renderWithOutcome(sourceCopy, colorSpace, local, width, height,
-                    activeGpuRevision, rendered);
+                auto syncGlesFilterCtx = [&]() {
+                    if (!runtime_->filterContext) return;
+                    void* dpy = runtime_->glesRenderer->glesDisplayHandle();
+                    void* ctx = runtime_->glesRenderer->glesContextHandle();
+                    void* surf = runtime_->glesRenderer->glesSurfaceHandle();
+                    if (dpy && ctx && surf &&
+                        (runtime_->filterContext->nativeDevice != dpy ||
+                         runtime_->filterContext->nativeQueue != ctx ||
+                         runtime_->filterContext->nativeSurface != surf)) {
+                        runtime_->filterContext->device.reset();
+                        runtime_->filterContext->nativeDevice = dpy;
+                        runtime_->filterContext->nativeQueue = ctx;
+                        runtime_->filterContext->nativeSurface = surf;
+                    }
+                };
+                syncGlesFilterCtx();
+                const auto glesOutcome = runtime_->glesRenderer->renderWithOutcome(
+                    source, colorSpace, local, width, height, activeGpuRevision, rendered);
+                syncGlesFilterCtx();
+                return glesOutcome;
             });
         if (finished) return *finished;
+        local.applyGeometryOnGpu = false;
+        local.applyOutputSharpeningOnGpu = false;
+        local.directOutBuffer = nullptr;
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)

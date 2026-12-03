@@ -279,7 +279,7 @@ void gpuTests(bool nativeGpu) {
     setGpu(session.value, SONY2FUJI_GPU_OFF); const auto cpu = render(session.value, request, "perspective CPU");
     setGpu(session.value, SONY2FUJI_GPU_AUTO);
     equal(render(session.value, request, "perspective Auto"), cpu, "perspective CPU/Auto", nativeGpu ? 2 : 0);
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
     if (nativeGpu) {
         require(sony2fuji_session_get_last_backend(session.value) == rawlabtest::nativeBackend,
             "native perspective Auto reports native GPU");
@@ -296,12 +296,6 @@ void gpuTests(bool nativeGpu) {
         status(sony2fuji_process(session.value, &request, &rejected.value), SONY2FUJI_STATUS_UNSUPPORTED, "perspective Force unsupported");
         size(session.value, 0, 0, "Force failure clears query");
     }
-#elif defined(SONY2FUJI_ENABLE_GLES)
-    require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "mixed perspective result reports CPU");
-    size(session.value, cpu.width, cpu.height, "Auto perspective query");
-    setGpu(session.value, SONY2FUJI_GPU_FORCE); Buffer rejected;
-    status(sony2fuji_process(session.value, &request, &rejected.value), SONY2FUJI_STATUS_UNSUPPORTED, "perspective Force unsupported");
-    size(session.value, 0, 0, "Force failure clears query");
 #else
     require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "mixed perspective result reports CPU");
     size(session.value, cpu.width, cpu.height, "Auto perspective query");
@@ -346,11 +340,9 @@ void rawTests(const char* path, bool nativeGpu) {
     equal(render(session.value, request, "RAW FINAL after preview"), native, "RAW cache retains exact combined pixels");
     setGpu(session.value, SONY2FUJI_GPU_AUTO);
     equal(render(session.value, request, "RAW combined Auto"), native, "RAW CPU/Auto perspective", nativeGpu ? 2 : 0);
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
     require(sony2fuji_session_get_last_backend(session.value) == (nativeGpu ? rawlabtest::nativeBackend : SONY2FUJI_BACKEND_CPU),
         "RAW combined Auto reports actual native GPU/CPU backend");
-#elif defined(SONY2FUJI_ENABLE_GLES)
-    require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "RAW combined Auto reports CPU");
 #else
     require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "RAW combined Auto reports CPU");
 #endif

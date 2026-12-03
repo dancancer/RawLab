@@ -1,4 +1,5 @@
 #include "compute_denoise.h"
+#include "gles_program_cache.h"
 #include "gles_recovery.h"
 #include "compute_denoise_shader.h"
 #include "photo_film_optics_shader.h"
@@ -79,6 +80,8 @@ class Device final : public FilterDevice {
     EGLDisplay display = EGL_NO_DISPLAY;
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
+    bool ownsContext = true;
+    bool ownsSurface = true;
     GLuint program = 0, constants = 0;
     FilterBufferPtr dummy;
     FilterBufferPool pool;
@@ -108,29 +111,48 @@ public:
                     program = 0;
                 }
             } catch (...) { }
-            eglDestroyContext(display, context);
+            if (ownsContext) {
+                eglDestroyContext(display, context);
+            }
             context = EGL_NO_CONTEXT;
         }
         if (surface != EGL_NO_SURFACE) {
-            eglDestroySurface(display, surface);
+            if (ownsSurface) {
+                eglDestroySurface(display, surface);
+            }
             surface = EGL_NO_SURFACE;
         }
         // Never terminate Android's process-wide display, shared with HWUI.
     }
-    void initialize() {
-        display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) throw GpuUnavailableError("EGL filter display unavailable");
-        const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
-        EGLConfig config{}; EGLint count = 0;
-        if (!eglChooseConfig(display, attributes, &config, 1, &count) || count == 0) throw GpuUnavailableError("EGL filter config unavailable");
-        const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-        surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
-        const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-        const auto previousApi = eglQueryAPI();
-        if (eglBindAPI(EGL_OPENGL_ES_API)) {
-            context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttributes);
+    void initialize(EGLDisplay nativeDisplay = EGL_NO_DISPLAY, EGLContext nativeContext = EGL_NO_CONTEXT,
+                    EGLSurface nativeSurface = EGL_NO_SURFACE) {
+        if (nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT && nativeSurface != EGL_NO_SURFACE) {
+            display = nativeDisplay;
+            context = nativeContext;
+            surface = nativeSurface;
+            ownsContext = false;
+            ownsSurface = false;
+        } else {
+            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
+                throw GpuUnavailableError("EGL filter display unavailable");
+            }
+            const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
+            EGLConfig config{}; EGLint count = 0;
+            if (!eglChooseConfig(display, attributes, &config, 1, &count) || count == 0) {
+                throw GpuUnavailableError("EGL filter config unavailable");
+            }
+            const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+            surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
+            ownsSurface = true;
+            const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+            const auto previousApi = eglQueryAPI();
+            if (eglBindAPI(EGL_OPENGL_ES_API)) {
+                context = eglCreateContext(display, config, nativeContext, contextAttributes);
+            }
+            if (previousApi != EGL_NONE) eglBindAPI(previousApi);
+            ownsContext = true;
         }
-        if (previousApi != EGL_NONE) eglBindAPI(previousApi);
         auto scope = activate();
         GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0;
         GLint64 bytes = 0;
@@ -146,17 +168,12 @@ public:
         dispatchLimit = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(groups) * groupSize, UINT32_MAX));
         const std::string source = std::string(prefix) + kFilmOpticsSharedShaderBody + filterShaderBody() +
             "\nvoid main() { filterPixel(baseIndex + gl_GlobalInvocationID.x); }\n";
-        const char* text = source.c_str();
-        const auto shader = glCreateShader(GL_COMPUTE_SHADER);
-        glShaderSource(shader, 1, &text, nullptr); glCompileShader(shader);
-        GLint ok = 0; glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            char log[4096]{}; glGetShaderInfoLog(shader, sizeof(log), nullptr, log); glDeleteShader(shader);
-            throw std::runtime_error(std::string("GLES filter shader: ") + log);
+        std::string shaderError;
+        program = gles_detail::compileAndLinkComputeProgramCached("denoise", source.c_str(), nullptr, &shaderError);
+        if (!program) {
+            throw std::runtime_error(shaderError.empty() ? "GLES filter shader compile/link failed"
+                : std::string("GLES filter shader: ") + shaderError);
         }
-        program = glCreateProgram(); glAttachShader(program, shader); glLinkProgram(program); glDeleteShader(shader);
-        glGetProgramiv(program, GL_LINK_STATUS, &ok);
-        if (!ok) throw std::runtime_error("GLES filter shader link failed");
         glGenBuffers(1, &constants); glBindBuffer(GL_UNIFORM_BUFFER, constants);
         glBufferData(GL_UNIFORM_BUFFER, sizeof(FilterParams), nullptr, GL_DYNAMIC_DRAW);
         dummy = createBuffer(1, nullptr);
@@ -224,7 +241,13 @@ public:
     }
 };
 } // namespace
-std::unique_ptr<FilterDevice> createGlesFilterDevice() {
-    auto device = std::make_unique<Device>(); device->initialize(); return device;
+std::unique_ptr<FilterDevice> createGlesFilterDevice(
+    void* nativeDisplay, void* nativeContext, void* nativeSurface) {
+    auto device = std::make_unique<Device>();
+    device->initialize(
+        nativeDisplay ? static_cast<EGLDisplay>(nativeDisplay) : EGL_NO_DISPLAY,
+        nativeContext ? static_cast<EGLContext>(nativeContext) : EGL_NO_CONTEXT,
+        nativeSurface ? static_cast<EGLSurface>(nativeSurface) : EGL_NO_SURFACE);
+    return device;
 }
 } // namespace sony2fuji

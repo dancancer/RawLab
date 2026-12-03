@@ -145,11 +145,11 @@ int main(int argc, char** argv) {
     }
     render(forced, request, true);
     {
-        std::vector<uint8_t> widePixels(400000 * 8 * 3, 100);
+        std::vector<uint8_t> widePixels(400000u * 16u * 3u, 100);
         auto wide = request;
-        wide.input_pixels = widePixels.data(); wide.input_width = 400000; wide.input_height = 8;
+        wide.input_pixels = widePixels.data(); wide.input_width = 400000; wide.input_height = 16;
         wide.target_width = 1; wide.target_height = 3;
-        require(sony2fuji_process(forced.value, &wide, &output) == SONY2FUJI_STATUS_PROCESSING_ERROR,
+        require(sony2fuji_process(forced.value, &wide, &output) == SONY2FUJI_STATUS_UNSUPPORTED,
             "Force rejects a source halo exceeding the tile budget");
         compare(render(cpu, wide, false), render(automatic, wide, false), "oversized source halo Auto fallback");
     }
@@ -253,6 +253,47 @@ int main(int argc, char** argv) {
     compare(combinedCPU, combinedGPU, "combined effects/wavelet/chroma/detail FINAL");
     require(combinedGPU == render(forced, request, true), "combined grain is deterministic");
     compare(combinedCPU, render(automatic, request, true), "combined Auto uses GLES");
+
+    // Wave 3C (F12 + F10): GLES Force/Auto geometry+perspective+crop, odd-width RGB8/RGBA8 TPDF readback, BasicV3 exposure cache
+    {
+        Session gCpu(SONY2FUJI_GPU_OFF), gForced(SONY2FUJI_GPU_FORCE), gAuto(SONY2FUJI_GPU_AUTO);
+        sony2fuji_geometry_config geomCfg{SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(geomCfg),
+            0.08f, 0.12f, 0.80f, 0.75f, 1, 0, 1, 6.5f};
+        sony2fuji_perspective_config perspCfg{SONY2FUJI_PERSPECTIVE_CONFIG_VERSION, sizeof(perspCfg), 0.35f, -0.25f};
+        for (Session* s : {&gCpu, &gForced, &gAuto}) {
+            require(sony2fuji_session_set_processing_version(s->value, SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK, "BasicV3 setter");
+            require(sony2fuji_session_set_geometry(s->value, &geomCfg) == SONY2FUJI_STATUS_OK, "geometry setter");
+            require(sony2fuji_session_set_perspective(s->value, &perspCfg) == SONY2FUJI_STATUS_OK, "perspective setter");
+        }
+        constexpr uint32_t oddW = 67, oddH = 43;
+        std::vector<uint8_t> oddRgb(oddW * oddH * 3u);
+        for (uint32_t y = 0; y < oddH; ++y) {
+            for (uint32_t x = 0; x < oddW; ++x) {
+                const size_t i = (size_t(y) * oddW + x) * 3u;
+                oddRgb[i + 0] = static_cast<uint8_t>(20u + (x * 210u) / oddW);
+                oddRgb[i + 1] = static_cast<uint8_t>(30u + (y * 190u) / oddH);
+                oddRgb[i + 2] = static_cast<uint8_t>(220u - (x * 160u) / oddW);
+            }
+        }
+        auto gReq = request;
+        gReq.input_pixels = oddRgb.data();
+        gReq.input_width = oddW;
+        gReq.input_height = oddH;
+        gReq.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        gReq.size_mode = SONY2FUJI_SIZE_NATIVE;
+        gReq.target_width = 0;
+        gReq.target_height = 0;
+        gReq.exposure_ev = 0.75f;
+        for (auto outFmt : {SONY2FUJI_OUTPUT_RGB8, SONY2FUJI_OUTPUT_RGBA8}) {
+            gReq.output_format = outFmt;
+            const auto cpuGeom = render(gCpu, gReq, false);
+            const auto forceGeom = render(gForced, gReq, true);
+            const auto autoGeom = render(gAuto, gReq, true);
+            const std::string tag = outFmt == SONY2FUJI_OUTPUT_RGBA8 ? "Wave3C geom+persp RGBA8" : "Wave3C geom+persp RGB8";
+            compare(cpuGeom, forceGeom, tag + " Force");
+            compare(cpuGeom, autoGeom, tag + " Auto");
+        }
+    }
 
     if (argc < 3) return 0;
     request = {};

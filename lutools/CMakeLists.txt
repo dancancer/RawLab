@@ -1491,11 +1491,21 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
-            src/core/photo_film_optics.cpp)
+            src/core/photo_film_optics.cpp src/core/photo_geometry.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
             SOURCES tests/gles_photo_pixel_tests.cpp ${gles_photo_sources}
+            INCLUDES tests/gles_stub third_party
+            LIBRARIES ${gles_stub_libs}
+            DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
+            COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        rawlab_add_test(
+            NAME gpu_gles_wave3c
+            TARGET gles_wave3c_gpu_tests
+            SOURCES tests/gles_wave3c_gpu_tests.cpp ${gles_photo_sources}
             INCLUDES tests/gles_stub third_party
             LIBRARIES ${gles_stub_libs}
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"

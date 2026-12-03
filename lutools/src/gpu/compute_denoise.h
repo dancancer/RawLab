@@ -53,6 +53,7 @@ public:
 struct FilterExecutionContext {
     void* nativeDevice = nullptr;
     void* nativeQueue = nullptr;
+    void* nativeSurface = nullptr;
     std::unique_ptr<FilterDevice> device;
 };
 
@@ -68,7 +69,8 @@ private:
 };
 
 std::unique_ptr<FilterDevice> createMetalFilterDevice(void* nativeDevice = nullptr, void* nativeQueue = nullptr);
-std::unique_ptr<FilterDevice> createGlesFilterDevice();
+std::unique_ptr<FilterDevice> createGlesFilterDevice(
+    void* nativeDisplay = nullptr, void* nativeContext = nullptr, void* nativeSurface = nullptr);
 std::unique_ptr<FilterDevice> createD3D11FilterDevice(void* nativeDevice = nullptr, void* nativeContext = nullptr);
 bool computeWaveletFilter(FilterDevice& device, const float* input, int width, int height,
                           const WaveletFilterSettings& settings, float* output);

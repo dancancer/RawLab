@@ -97,7 +97,7 @@ bool compute(Operation operation) {
         bool initializing = !device;
         try {
 #if defined(SONY2FUJI_ENABLE_GLES)
-            if (!device) device = createGlesFilterDevice();
+            if (!device) device = createGlesFilterDevice(scoped->nativeDevice, scoped->nativeQueue, scoped->nativeSurface);
 #else
             if (!device) device = createD3D11FilterDevice(scoped->nativeDevice, scoped->nativeQueue);
 #endif

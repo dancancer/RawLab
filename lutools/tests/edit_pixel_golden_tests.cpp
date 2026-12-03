@@ -427,9 +427,9 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
 
         // On CPU-only recipes, verify GPU_AUTO falls back to identical CPU pixels
         // and GPU_FORCE explicitly rejects instead of silently succeeding on CPU.
-        // Metal Wave 3A & D3D11 Wave 3B support non-ROI geometry on GPU, so geometry recipes run on native GPU.
+        // Metal Wave 3A, D3D11 Wave 3B, and GLES Wave 3C support non-ROI geometry on GPU.
         if (!hasBackend(entry.at("backends"), "metal")) {
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
             const auto& g = recipe.geometry;
             const auto& p = recipe.perspective;
             const bool geometryActive = g.crop_x != 0.0f || g.crop_y != 0.0f ||
@@ -440,7 +440,8 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
                 RenderedImage autoRun;
                 requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
                     name + " GPU geometry Auto succeeds");
-                if (autoRun.backend == SONY2FUJI_BACKEND_METAL || autoRun.backend == SONY2FUJI_BACKEND_D3D11) {
+                if (autoRun.backend == SONY2FUJI_BACKEND_METAL || autoRun.backend == SONY2FUJI_BACKEND_D3D11 ||
+                    autoRun.backend == SONY2FUJI_BACKEND_GLES) {
                     requirePass(autoRun.rgb.size() == run1.rgb.size(), name + " GPU Auto size matches");
                     int maxDiff = 0;
                     for (size_t i = 0; i < autoRun.rgb.size(); ++i) {
@@ -462,17 +463,6 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
                 checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
                     name + " GPU Force rejects CPU-only stage with UNSUPPORTED");
             }
-#elif defined(SONY2FUJI_ENABLE_GLES)
-            RenderedImage autoRun;
-            requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
-                name + " GPU Auto fallback succeeds");
-            checkPass(autoRun.backend == SONY2FUJI_BACKEND_CPU && autoRun.rgb == run1.rgb,
-                name + " GPU Auto falls back to bit-identical CPU output");
-
-            RenderedImage forceRun;
-            const auto forceStatus = executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, forceRun);
-            checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
-                name + " GPU Force rejects CPU-only stage with UNSUPPORTED");
 #else
             RenderedImage autoRun;
             requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,

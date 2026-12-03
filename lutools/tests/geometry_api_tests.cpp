@@ -553,7 +553,7 @@ void gpuTests(bool nativeGpu) {
         setGpu(session.value, SONY2FUJI_GPU_AUTO);
         equal(render(session.value, request, "active geometry Auto"), cpu,
             "geometry CPU/Auto RGB8 parity", nativeGpu ? 2 : 0);
-#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
         if (nativeGpu) {
             require(sony2fuji_session_get_last_backend(session.value) == rawlabtest::nativeBackend,
                 "native Auto runs active geometry on GPU");
@@ -570,13 +570,6 @@ void gpuTests(bool nativeGpu) {
             checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
                 SONY2FUJI_STATUS_UNSUPPORTED, "Force rejects when native GPU unavailable");
         }
-#elif defined(SONY2FUJI_ENABLE_GLES)
-        require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
-            "Auto reports final CPU geometry stage");
-        setGpu(session.value, SONY2FUJI_GPU_FORCE);
-        Buffer rejected;
-        checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
-            SONY2FUJI_STATUS_UNSUPPORTED, "Force rejects CPU-only active geometry");
 #else
         require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
             "Auto reports final CPU geometry stage");
