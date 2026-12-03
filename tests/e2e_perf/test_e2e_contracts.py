@@ -91,15 +91,22 @@ class E2EContractsTests(unittest.TestCase):
                         )
                         self.assertTrue(callable(obj))
 
-    def test_tier1_tier2_catalog_suite_bijection(self) -> None:
+    def test_all_tiers_catalog_suite_bijection(self) -> None:
         suites_dir = E2E_ROOT / "suites"
-        expected_by_fn: dict[str, tuple[str, str, str]] = {}
-        for spec in (*TIER1_CASES, *TIER2_CASES):
+        expected_by_fn: dict[str, tuple[str, int, str, str, str, str | None]] = {}
+        for spec in ALL_CASES:
             fn_name = f"test_{spec.id.lower().replace('-', '_')}"
-            expected_by_fn[fn_name] = (spec.id, spec.suite_file, spec.phase_policy)
+            expected_by_fn[fn_name] = (
+                spec.id,
+                spec.tier,
+                spec.feature,
+                spec.suite_file,
+                spec.phase_policy,
+                spec.hw_device,
+            )
 
         found_fns: dict[str, str] = {}
-        for suite_path in sorted(suites_dir.glob("suite_tier[12]_*.py")):
+        for suite_path in sorted(suites_dir.glob("suite_*.py")):
             tree = ast.parse(suite_path.read_text(encoding="utf-8"), filename=str(suite_path))
             for node in tree.body:
                 if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
@@ -108,14 +115,27 @@ class E2EContractsTests(unittest.TestCase):
                 found_fns[node.name] = suite_path.name
                 self.assertIn(node.name, expected_by_fn, f"Extra suite function {suite_path.name}:{node.name} missing from catalog.py")
 
-                spec_id, expected_file, expected_policy = expected_by_fn[node.name]
+                spec_id, expected_tier, expected_feature, expected_file, expected_policy, expected_hw = expected_by_fn[node.name]
                 self.assertEqual(suite_path.name, expected_file, f"{spec_id} defined in {suite_path.name}, expected {expected_file}")
 
                 marks: set[str] = set()
+                feature_marks: set[str] = set()
+                hw_marks: set[str] = set()
                 for dec in node.decorator_list:
                     if isinstance(dec, ast.Attribute) and isinstance(dec.value, ast.Attribute):
                         if isinstance(dec.value.value, ast.Name) and dec.value.value.id == "pytest" and dec.value.attr == "mark":
                             marks.add(dec.attr)
+                    elif isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and isinstance(dec.func.value, ast.Attribute):
+                        if isinstance(dec.func.value.value, ast.Name) and dec.func.value.value.id == "pytest" and dec.func.value.attr == "mark":
+                            marks.add(dec.func.attr)
+                            if dec.func.attr == "feature" and dec.args and isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
+                                feature_marks.add(dec.args[0].value)
+                            elif dec.func.attr == "hw_device" and dec.args and isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
+                                hw_marks.add(dec.args[0].value)
+
+                self.assertIn(f"tier{expected_tier}", marks, f"{spec_id} missing @pytest.mark.tier{expected_tier}")
+                self.assertIn(expected_feature, feature_marks, f"{spec_id} missing @pytest.mark.feature({expected_feature!r})")
+
                 if expected_policy == PARITY_ALWAYS:
                     self.assertIn("parity_always", marks, f"{spec_id} missing @pytest.mark.parity_always")
                     self.assertNotIn("post_opt_strict", marks, f"{spec_id} must not have @pytest.mark.post_opt_strict")
@@ -129,8 +149,24 @@ class E2EContractsTests(unittest.TestCase):
                                 gate_ids.append(sub.args[0].value)
                     self.assertIn(spec_id, gate_ids, f"{spec_id} POST_OPT_STRICT function missing strict_gate({spec_id!r}, ...)")
 
+                if expected_hw is not None:
+                    self.assertIn(expected_hw, hw_marks, f"{spec_id} missing @pytest.mark.hw_device({expected_hw!r})")
+                    hw_gate_pairs: list[tuple[str, str]] = []
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "require_hw":
+                            if (
+                                len(sub.args) >= 2
+                                and isinstance(sub.args[0], ast.Constant)
+                                and isinstance(sub.args[0].value, str)
+                                and isinstance(sub.args[1], ast.Constant)
+                                and isinstance(sub.args[1].value, str)
+                            ):
+                                hw_gate_pairs.append((sub.args[0].value, sub.args[1].value))
+                    self.assertIn((spec_id, expected_hw), hw_gate_pairs, f"{spec_id} missing require_hw({spec_id!r}, {expected_hw!r}, ...)")
+
         missing = sorted(set(expected_by_fn) - set(found_fns))
-        self.assertEqual(missing, [], f"Catalog cases missing from suite_tier[12]_*.py: {missing}")
+        self.assertEqual(missing, [], f"Catalog cases missing from suite_*.py: {missing}")
+        self.assertEqual(len(found_fns), 236, f"Expected 236 E2E suite cases across Tiers 1-4, found {len(found_fns)}")
 
     def test_no_workstation_paths_in_e2e_perf(self) -> None:
         violations: list[str] = []

@@ -305,7 +305,12 @@ def test_t1_f15_04(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     for i in range(100):
         p = str(photo_0) if i == 0 else str(e2e_tmp / f"win_photo_{i:03d}.dng")
         pascal_records[p] = {
-            "Identity": {"Path": p, "Size": dng_size, "ModifiedTicks": 638000000000000000 + i},
+            "Identity": {
+                "Path": p,
+                "Length": dng_size,
+                "Modified": 638000000000000000 + i,
+                "Created": 638000000000000000 + i,
+            },
             "Settings": {
                 "Values": [90, round(0.01 * i, 3), 5800, 0, 0, 0, 0, 0, 0, 0],
                 "ExposureMode": 1,
