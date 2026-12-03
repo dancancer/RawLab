@@ -10,8 +10,10 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
+from unittest import mock
 import warnings
 
 import pytest
@@ -29,7 +31,8 @@ from tests.e2e_perf.catalog import (
     VALID_CHANNELS,
     VALID_PHASE_POLICIES,
 )
-from tests.e2e_perf.config import resolve_build_repo_root, resolve_config
+import tests.e2e_perf.config as config_mod
+from tests.e2e_perf.config import canonical_mac_path, resolve_build_repo_root, resolve_config
 from tests.e2e_perf.phase import PHASE_BASELINE, PHASE_POST_OPT, PhaseController, TelemetryStore
 from tests.e2e_perf.reporters import build_report_payload, render_markdown_report
 
@@ -232,11 +235,17 @@ class E2EContractsTests(unittest.TestCase):
             os.environ["RAWLAB_E2E_TMP_ROOT"] = str(custom_tmp)
             try:
                 cfg_ext = resolve_config(build_dir=ext_root / "lutools/build-macos")
-                self.assertEqual(cfg_ext.tmp_root, custom_tmp.resolve())
+                expected_tmp = canonical_mac_path(custom_tmp)
+                expected_ext_root = canonical_mac_path(ext_root)
+                self.assertEqual(cfg_ext.tmp_root, expected_tmp)
                 self.assertNotEqual(cfg_ext.bin_dir, cfg.bin_dir)
-                self.assertEqual(cfg_ext.bin_dir.parent, custom_tmp.resolve() / "bin")
-                self.assertEqual(cfg_ext.effective_repo_root, ext_root.resolve())
-                self.assertEqual(resolve_build_repo_root(cfg_ext), ext_root.resolve())
+                self.assertEqual(cfg_ext.bin_dir.parent, expected_tmp / "bin")
+                self.assertEqual(cfg_ext.work_dir, expected_tmp / "work")
+                self.assertEqual(cfg_ext.effective_repo_root, expected_ext_root)
+                self.assertEqual(resolve_build_repo_root(cfg_ext), expected_ext_root)
+                # Absent subdirs in external worktree fall back cleanly to repo_root
+                self.assertEqual(cfg_ext.specs_dir, cfg_ext.repo_root / "Shared/specs")
+                self.assertEqual(cfg_ext.shared_fixtures_dir, cfg_ext.repo_root / "Shared/fixtures")
             finally:
                 if prev_tmp is None:
                     os.environ.pop("RAWLAB_E2E_TMP_ROOT", None)
@@ -264,6 +273,78 @@ class E2EContractsTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["PASS"], 2)
         md = render_markdown_report(payload)
         self.assertIn("T1-F01-01", md)
+
+    def test_canonical_mac_path_and_effective_repo_assets(self) -> None:
+        # Cross-platform unit check of Darwin /private-prefix stripping semantics
+        with mock.patch.object(config_mod.sys, "platform", "darwin"):
+            for raw, expected in (
+                ("/private/var", "/var"),
+                ("/private/var/folders/x/e2e_tmp", "/var/folders/x/e2e_tmp"),
+                ("/private/tmp", "/tmp"),
+                ("/private/tmp/probe_e2e", "/tmp/probe_e2e"),
+                ("/private/etc", "/etc"),
+                ("/private/etc/hosts", "/etc/hosts"),
+                ("/private/var_other/keep", "/private/var_other/keep"),
+                ("/opt/rawtools/build", "/opt/rawtools/build"),
+            ):
+                with mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda p, r=raw: Path(r)):
+                    self.assertEqual(canonical_mac_path(Path(raw)), Path(expected))
+
+        # Live Darwin symlink resolution check (/var, /private/var, /tmp, /private/tmp, /etc)
+        if sys.platform == "darwin":
+            self.assertEqual(canonical_mac_path(Path("/var")), Path("/var"))
+            self.assertEqual(canonical_mac_path(Path("/private/var")), Path("/var"))
+            self.assertEqual(canonical_mac_path(Path("/tmp")), Path("/tmp"))
+            self.assertEqual(canonical_mac_path(Path("/private/tmp")), Path("/tmp"))
+            self.assertEqual(canonical_mac_path(Path("/etc")), Path("/etc"))
+            self.assertEqual(canonical_mac_path(Path("/private/etc")), Path("/etc"))
+
+            prev_tmp = os.environ.get("RAWLAB_E2E_TMP_ROOT")
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    td_var = canonical_mac_path(Path(td))
+                    td_priv = Path("/private") / td_var.relative_to("/")
+                    for cand in (td_var / "e2e_tmp", td_priv / "e2e_tmp"):
+                        os.environ["RAWLAB_E2E_TMP_ROOT"] = str(cand)
+                        cfg_t = resolve_config()
+                        self.assertEqual(cfg_t.tmp_root, td_var / "e2e_tmp")
+                        self.assertEqual(cfg_t.work_dir, td_var / "e2e_tmp/work")
+                        self.assertFalse(str(cfg_t.tmp_root).startswith("/private/"))
+                os.environ["RAWLAB_E2E_TMP_ROOT"] = "/tmp/rawlab_e2e_contract_probe"
+                cfg_tmp = resolve_config()
+                self.assertEqual(cfg_tmp.tmp_root, Path("/tmp/rawlab_e2e_contract_probe"))
+            finally:
+                if prev_tmp is None:
+                    os.environ.pop("RAWLAB_E2E_TMP_ROOT", None)
+                else:
+                    os.environ["RAWLAB_E2E_TMP_ROOT"] = prev_tmp
+
+        # Asset & spec directory resolution prefers effective_repo_root when present
+        with tempfile.TemporaryDirectory() as td:
+            ext_root = canonical_mac_path(Path(td)) / "ext_wt"
+            (ext_root / "lutools/build-macos").mkdir(parents=True)
+            (ext_root / "RawLabMac/tests/lib").mkdir(parents=True)
+            (ext_root / "RawLabMac/tests/lib/compile.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            for rel in (
+                "lutools/tests/fixtures",
+                "Shared/fixtures",
+                "Shared/specs",
+                "lutools/third_party/lensfun/version_1",
+                "Shared/BundledLooks",
+                "lutools/flog-2-new",
+            ):
+                (ext_root / rel).mkdir(parents=True, exist_ok=True)
+
+            cfg_ext = resolve_config(build_dir=ext_root / "lutools/build-macos")
+            self.assertEqual(cfg_ext.effective_repo_root, ext_root)
+            self.assertEqual(cfg_ext.fixtures_dir, ext_root / "lutools/tests/fixtures")
+            self.assertEqual(cfg_ext.shared_fixtures_dir, ext_root / "Shared/fixtures")
+            self.assertEqual(cfg_ext.specs_dir, ext_root / "Shared/specs")
+            self.assertEqual(cfg_ext.lens_db_dir, ext_root / "lutools/third_party/lensfun/version_1")
+            self.assertEqual(cfg_ext.bundled_looks_dir, ext_root / "Shared/BundledLooks")
+            self.assertEqual(cfg_ext.flog2_luts_dir, ext_root / "lutools/flog-2-new")
+            self.assertEqual(cfg_ext.spec("adjustment-fields-v1.json"), ext_root / "Shared/specs/adjustment-fields-v1.json")
+            self.assertEqual(cfg_ext.shared_fixture("abi-layout-v1.json"), ext_root / "Shared/fixtures/abi-layout-v1.json")
 
     def test_infra_doc_present(self) -> None:
         doc_path = E2E_ROOT / "TEST_INFRA.md"

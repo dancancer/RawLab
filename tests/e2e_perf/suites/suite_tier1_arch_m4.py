@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from tests.e2e_perf.config import canonical_mac_path
+
 
 def _write_json(path: Path, obj: Any) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +47,7 @@ def _has_unified_store(data_dir: Path) -> bool:
 
 def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[list[str], int]:
     """Read back migrated records from SQLite or sharded JSON store for opaque-box verification."""
-    needles = {str(photo_path), str(photo_path.resolve()), photo_path.name}
+    needles = {str(photo_path), str(canonical_mac_path(photo_path)), photo_path.name}
     matched_blobs: list[str] = []
     total_rows = 0
 

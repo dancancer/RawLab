@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import pytest
 
+from tests.e2e_perf.config import canonical_mac_path
 from tests.e2e_perf.drivers import image_oracle
 
 
@@ -102,13 +103,13 @@ def test_t2_f15_02(e2e_config, e2e_tmp, phase):
 
     edits_doc = json.loads((data_dir / "Edits/edits.json").read_text(encoding="utf-8"))
     records = edits_doc.get("records") or edits_doc.get("Records") or {}
-    assert str(p1.resolve()) in records or str(p1) in records
-    assert str(p2.resolve()) in records or str(p2) in records
+    assert str(canonical_mac_path(p1)) in records or str(p1) in records
+    assert str(canonical_mac_path(p2)) in records or str(p2) in records
     phase.record_metrics(record_count=len(records))
 
 
 def _read_unified_blobs(data_dir: Path, photo_path: Path) -> list[str]:
-    needles = {str(photo_path), str(photo_path.resolve()), photo_path.name}
+    needles = {str(photo_path), str(canonical_mac_path(photo_path)), photo_path.name}
     blobs: list[str] = []
     for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
         for db_path in sorted(data_dir.rglob(db_pat)):
@@ -150,7 +151,7 @@ def test_t2_f15_03(cabi_driver, e2e_config, e2e_tmp, phase):
     legacy_doc = {
         "version": 1,
         "records": {
-            str(p1.resolve()): {
+            str(canonical_mac_path(p1)): {
                 "state": {
                     "settings": {"exposure": -0.0, "contrast": 1.1, "futureUnknown": {"v": 99}},
                     "hdr": {"exposure": 1.25, "peakLimitEV": 2.0},
@@ -234,7 +235,7 @@ def test_t2_f15_05(cabi_driver, e2e_config, e2e_tmp, phase):
 
     # Seed legacy edits.json + simulate pre-existing unified store marker
     (edits_dir / "edits.json").write_text(
-        json.dumps({"version": 1, "records": {str(p1.resolve()): {"state": {"settings": {"exposure": -1.5}}}}}),
+        json.dumps({"version": 1, "records": {str(canonical_mac_path(p1)): {"state": {"settings": {"exposure": -1.5}}}}}),
         encoding="utf-8",
     )
     res = cabi_driver.run_json_payload(

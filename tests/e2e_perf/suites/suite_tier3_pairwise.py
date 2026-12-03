@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from tests.e2e_perf.config import canonical_mac_path
+
 _AI_PROBE_CACHE: dict[str, Any] = {}
 
 
@@ -76,7 +78,7 @@ def _has_unified_store(data_dir: Path) -> bool:
 
 
 def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[list[str], int]:
-    needles = {str(photo_path), str(photo_path.resolve()), photo_path.name}
+    needles = {str(photo_path), str(canonical_mac_path(photo_path)), photo_path.name}
     matched_blobs: list[str] = []
     total_rows = 0
 

@@ -8,6 +8,22 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import sys
+
+
+def canonical_mac_path(path: Path) -> Path:
+    """Resolve symlinks and strip macOS `/private` prefix on `/var`, `/tmp`, `/etc`.
+
+    Matches `lutools/src/platform/file_lock.cpp` (`readMacFileIdentity`) and
+    Apple Foundation `URL.standardizedFileURL.path`.
+    """
+    resolved = path.resolve()
+    if sys.platform == "darwin":
+        text = str(resolved)
+        for prefix in ("/private/tmp", "/private/var", "/private/etc"):
+            if text == prefix or text.startswith(prefix + "/"):
+                return Path(text[len("/private"):])
+    return resolved
 
 
 def resolve_repo_root() -> Path:
@@ -25,7 +41,7 @@ def resolve_build_repo_root(
     else:
         build_dir = target
         fallback = resolve_repo_root() if fallback_repo_root is None else fallback_repo_root
-    resolved = build_dir.resolve()
+    resolved = canonical_mac_path(build_dir)
     for cand in (resolved, *resolved.parents):
         if (cand / "lutools").is_dir() and (
             (cand / "RawLabMac/tests/lib/compile.sh").is_file()
@@ -38,7 +54,7 @@ def resolve_build_repo_root(
 def resolve_common_root(repo_root: Path) -> Path:
     override = os.environ.get("RAWLAB_E2E_COMMON_ROOT", "").strip()
     if override:
-        return Path(override).expanduser().resolve()
+        return canonical_mac_path(Path(override).expanduser())
     try:
         res = subprocess.run(
             ["git", "-C", str(repo_root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -49,8 +65,8 @@ def resolve_common_root(repo_root: Path) -> Path:
         if res.returncode == 0 and res.stdout.strip():
             common_git = Path(res.stdout.strip())
             if common_git.name == ".git":
-                return common_git.parent.resolve()
-            return common_git.resolve()
+                return canonical_mac_path(common_git.parent)
+            return canonical_mac_path(common_git)
     except OSError:
         pass
     return repo_root
@@ -159,12 +175,12 @@ def resolve_config(
         resolved_build = bpath if bpath.is_absolute() else (repo_root / bpath)
     else:
         resolved_build = repo_root / "lutools/build-macos"
-    resolved_build = resolved_build.resolve()
+    resolved_build = canonical_mac_path(resolved_build)
 
     cli_name = "sony2fuji.exe" if platform.system() == "Windows" else "sony2fuji"
     cli_override = os.environ.get("RAWLAB_E2E_CLI", "").strip()
     if cli_override:
-        cli_bin = Path(cli_override).expanduser().resolve()
+        cli_bin = canonical_mac_path(Path(cli_override).expanduser())
     else:
         cand = resolved_build / cli_name
         if not cand.is_file() and (resolved_build / "bin/Release" / cli_name).is_file():
@@ -180,18 +196,24 @@ def resolve_config(
     raw_tmp = os.environ.get("RAWLAB_E2E_TMP_ROOT", "").strip()
     if raw_tmp:
         tpath = Path(raw_tmp).expanduser()
-        tmp_root = (tpath if tpath.is_absolute() else (repo_root / tpath)).resolve()
+        tmp_root = canonical_mac_path(tpath if tpath.is_absolute() else (repo_root / tpath))
     else:
-        tmp_root = (repo_root / ".cache/tmp/e2e_perf").resolve()
+        tmp_root = canonical_mac_path(repo_root / ".cache/tmp/e2e_perf")
 
     build_tag = hashlib.sha256(str(resolved_build).encode("utf-8")).hexdigest()[:12]
     bin_dir = tmp_root / "bin" / build_tag
 
     if report_dir:
         rpath = Path(report_dir)
-        resolved_reports = rpath if rpath.is_absolute() else (repo_root / rpath)
+        resolved_reports = canonical_mac_path(rpath if rpath.is_absolute() else (repo_root / rpath))
     else:
         resolved_reports = tmp_root / "reports"
+
+    effective_root = resolve_build_repo_root(resolved_build, repo_root)
+
+    def _prefer_effective_dir(rel: str) -> Path:
+        cand = effective_root / rel
+        return cand if cand.is_dir() else (repo_root / rel)
 
     return E2EConfig(
         repo_root=repo_root,
@@ -205,14 +227,14 @@ def resolve_config(
         cache_ai_models_dir=shared_cache_dir / "ai-models",
         cache_hdr_codecs_dir=shared_cache_dir / "hdr-codecs",
         cache_hdr_photos_dir=shared_cache_dir / "hdr-photos",
-        fixtures_dir=repo_root / "lutools/tests/fixtures",
-        shared_fixtures_dir=repo_root / "Shared/fixtures",
-        specs_dir=repo_root / "Shared/specs",
-        lens_db_dir=repo_root / "lutools/third_party/lensfun/version_1",
-        bundled_looks_dir=repo_root / "Shared/BundledLooks",
-        flog2_luts_dir=repo_root / "lutools/flog-2-new",
+        fixtures_dir=_prefer_effective_dir("lutools/tests/fixtures"),
+        shared_fixtures_dir=_prefer_effective_dir("Shared/fixtures"),
+        specs_dir=_prefer_effective_dir("Shared/specs"),
+        lens_db_dir=_prefer_effective_dir("lutools/third_party/lensfun/version_1"),
+        bundled_looks_dir=_prefer_effective_dir("Shared/BundledLooks"),
+        flog2_luts_dir=_prefer_effective_dir("lutools/flog-2-new"),
         tmp_root=tmp_root,
         bin_dir=bin_dir,
-        reports_dir=resolved_reports.resolve(),
+        reports_dir=resolved_reports,
         work_dir=tmp_root / "work",
     )

@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any, Iterator
 
-from tests.e2e_perf.config import E2EConfig
+from tests.e2e_perf.config import E2EConfig, canonical_mac_path
 
 
 _GRADLE_THREAD_LOCK = threading.Lock()
@@ -211,9 +211,10 @@ class ClientRunners:
         )
 
     def _isolated_apple_env(self, work_dir: Path) -> dict[str, str]:
-        tmp_dir = work_dir / "tmp"
-        home_dir = work_dir / "home"
-        appdata_dir = work_dir / "appdata"
+        base = canonical_mac_path(work_dir)
+        tmp_dir = base / "tmp"
+        home_dir = base / "home"
+        appdata_dir = base / "appdata"
         for d in (tmp_dir, home_dir, appdata_dir):
             d.mkdir(parents=True, exist_ok=True)
         return {
