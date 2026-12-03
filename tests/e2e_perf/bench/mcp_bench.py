@@ -189,6 +189,16 @@ def main() -> int:
         if (caps.get("atmosphere") or {}).get("backend") == "cpu":
             print("STRICT FAILURE: MCP capabilities still reports atmosphere.backend == 'cpu'", file=sys.stderr)
             return 1
+        for sample_name, sample_stats in result.get("samples", {}).items():
+            cold_ms = float(sample_stats.get("render_preview_cold_ms") or 0.0)
+            warm_med = float((sample_stats.get("render_preview_repeated") or {}).get("median_ms") or 0.0)
+            if cold_ms <= 0.0 or warm_med > 0.55 * cold_ms:
+                print(
+                    f"STRICT FAILURE: MCP warm preview reuse missing for {sample_name}: "
+                    f"warm_median={warm_med:.2f}ms > 0.55 * cold={cold_ms:.2f}ms",
+                    file=sys.stderr,
+                )
+                return 1
     text = json.dumps(result, indent=2)
     if args.json_out:
         out_path = Path(args.json_out)

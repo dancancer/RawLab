@@ -1,0 +1,164 @@
+"""Pure-Python E2E contract tests (Ubuntu `contracts` CI safe, zero native binaries required)."""
+
+from __future__ import annotations
+
+from collections import Counter
+import importlib
+import inspect
+import json
+from pathlib import Path
+import re
+import unittest
+
+from tests.e2e_perf.catalog import (
+    ALL_CASES,
+    CASE_BY_ID,
+    FEATURES,
+    TIER1_CASES,
+    TIER2_CASES,
+    TIER3_CASES,
+    TIER4_CASES,
+    VALID_CHANNELS,
+    VALID_PHASE_POLICIES,
+)
+from tests.e2e_perf.config import resolve_config
+from tests.e2e_perf.phase import PHASE_BASELINE, PHASE_POST_OPT, PhaseController, TelemetryStore
+from tests.e2e_perf.reporters import build_report_payload, render_markdown_report
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+E2E_ROOT = Path(__file__).resolve().parent
+
+_UNIX_USERS = "/" + "[Uu]sers"
+_UNIX_HOME = "/" + "home"
+_WIN_USERS = r"[A-Za-z]:[/\\]{1,2}[Uu]" + r"sers[/\\]{1,2}"
+_WORKSTATION_PATH_RE = re.compile(
+    rf"(?<![A-Za-z0-9._-])(?:{_UNIX_USERS}|{_UNIX_HOME})/[A-Za-z0-9._-]+"
+    rf"|{_WIN_USERS}[A-Za-z0-9._-]+"
+)
+_CASE_FN_RE = re.compile(r"^test_t[1-4]_(?:f\d{2}_)?\d{2}\b")
+
+
+class E2EContractsTests(unittest.TestCase):
+    def test_catalog_completeness_and_schema(self) -> None:
+        self.assertGreaterEqual(len(TIER1_CASES), 100)
+        self.assertGreaterEqual(len(TIER2_CASES), 100)
+        self.assertGreaterEqual(len(TIER3_CASES), 20)
+        self.assertGreaterEqual(len(TIER4_CASES), 10)
+        self.assertEqual(len(CASE_BY_ID), len(ALL_CASES), "Duplicate test ID in catalog.py")
+
+        t1_counts = Counter(c.feature for c in TIER1_CASES)
+        t2_counts = Counter(c.feature for c in TIER2_CASES)
+        for feat in FEATURES:
+            self.assertGreaterEqual(t1_counts[feat], 5, f"{feat} has <5 Tier 1 cases")
+            self.assertGreaterEqual(t2_counts[feat], 5, f"{feat} has <5 Tier 2 cases")
+
+        for spec in ALL_CASES:
+            self.assertIn(spec.feature, FEATURES, spec.id)
+            self.assertIn(spec.phase_policy, VALID_PHASE_POLICIES, spec.id)
+            self.assertTrue(spec.channels, spec.id)
+            for ch in spec.channels:
+                self.assertIn(ch, VALID_CHANNELS, spec.id)
+            if spec.tier in (1, 2):
+                prefix = f"T{spec.tier}-{spec.feature}-"
+                self.assertTrue(spec.id.startswith(prefix), f"Bad case ID {spec.id}")
+            elif spec.tier == 3:
+                self.assertRegex(spec.id, r"^T3-\d{2}$")
+            elif spec.tier == 4:
+                self.assertRegex(spec.id, r"^T4-\d{2}$")
+
+    def test_existing_suites_importable_and_naming_valid(self) -> None:
+        suites_dir = E2E_ROOT / "suites"
+        self.assertTrue((suites_dir / "__init__.py").is_file())
+        self.assertTrue((suites_dir / "conftest.py").is_file())
+
+        for suite_path in sorted(suites_dir.glob("suite_*.py")):
+            mod_name = f"tests.e2e_perf.suites.{suite_path.stem}"
+            mod = importlib.import_module(mod_name)
+            for name, obj in inspect.getmembers(mod, inspect.isfunction):
+                if name.startswith("test_"):
+                    self.assertRegex(
+                        name,
+                        _CASE_FN_RE,
+                        f"{suite_path.name}:{name} must follow test_t1_fXX_YY / test_t2_fXX_YY / test_t3_YY / test_t4_YY",
+                    )
+                    self.assertTrue(callable(obj))
+
+    def test_no_workstation_paths_in_e2e_perf(self) -> None:
+        violations: list[str] = []
+        for path in sorted(E2E_ROOT.rglob("*")):
+            if not path.is_file():
+                continue
+            if "__pycache__" in path.parts or ".pytest_cache" in path.parts:
+                continue
+            if path.suffix.lower() not in {".py", ".cpp", ".h", ".swift", ".sh", ".md", ".ini", ".json"}:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                m = _WORKSTATION_PATH_RE.search(line)
+                if m:
+                    rel = path.relative_to(REPO_ROOT).as_posix()
+                    violations.append(f"{rel}:{lineno}: {m.group(0)}")
+        self.assertEqual(violations, [], "Workstation path(s) found:\n" + "\n".join(violations))
+
+    def test_adjustment_fields_spec_structural_invariants(self) -> None:
+        spec_path = REPO_ROOT / "Shared/specs/adjustment-fields-v1.json"
+        self.assertTrue(spec_path.is_file(), f"Missing {spec_path}")
+        doc = json.loads(spec_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(doc["spec_version"], 1)
+        policy = doc["divergence_policy"]
+        summary = doc["summary"]
+        fields = doc["fields"]
+
+        self.assertEqual(summary["total_fields"], 118)
+        self.assertEqual(summary["transfer_fields"], 115)
+        self.assertEqual(summary["local_only_fields"], 3)
+        self.assertEqual(len(fields), summary["total_fields"])
+        self.assertEqual(policy["max_divergent_fields"], 60)
+        self.assertTrue(policy["monotonic_non_increasing"])
+        self.assertLessEqual(summary["divergent_fields"], policy["max_divergent_fields"])
+
+        allowed_waves = set(policy["allowed_expiration_milestones"])
+        actual_divergent = 0
+        for field in fields:
+            div = field.get("divergence") or {}
+            if div.get("has_divergence"):
+                actual_divergent += 1
+                self.assertIn(div.get("expires_wave"), allowed_waves, field.get("field_id"))
+        self.assertEqual(actual_divergent, summary["divergent_fields"])
+
+    def test_core_runner_objects_work_without_native_binaries(self) -> None:
+        cfg = resolve_config()
+        self.assertEqual(cfg.repo_root, REPO_ROOT.resolve())
+        self.assertTrue(cfg.specs_dir.is_dir())
+        self.assertTrue(cfg.fixtures_dir.is_dir())
+
+        store = TelemetryStore()
+        ctrl_base = PhaseController(nodeid="suite::test_t1_f01_01", telemetry=store, phase=PHASE_BASELINE, test_id="T1-F01-01")
+        ctrl_post = PhaseController(nodeid="suite::test_t1_f01_03", telemetry=store, phase=PHASE_POST_OPT, test_id="T1-F01-03")
+        ctrl_base.record_metrics(elapsed_ms=12.5)
+        ctrl_post.record_metrics(elapsed_ms=4.2)
+        store.finalize_outcome("suite::test_t1_f01_01", status="PASS", duration_ms=12.5, test_id="T1-F01-01")
+        store.finalize_outcome("suite::test_t1_f01_03", status="PASS", duration_ms=4.2, test_id="T1-F01-03")
+
+        payload = build_report_payload(
+            telemetry=store,
+            repo_root=cfg.repo_root,
+            build_dir=cfg.build_dir,
+            phase=PHASE_BASELINE,
+            fail_on_strict=False,
+            require_all_hw=False,
+            win_profiles=(),
+        )
+        self.assertEqual(payload["summary"]["total"], 2)
+        self.assertEqual(payload["summary"]["PASS"], 2)
+        md = render_markdown_report(payload)
+        self.assertIn("T1-F01-01", md)
+
+    def test_infra_doc_present(self) -> None:
+        doc_path = E2E_ROOT / "TEST_INFRA.md"
+        self.assertTrue(doc_path.is_file(), "tests/e2e_perf/TEST_INFRA.md must exist")
+
+
+if __name__ == "__main__":
+    unittest.main()

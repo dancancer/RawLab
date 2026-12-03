@@ -32,8 +32,14 @@ rawlab_mac_clangxx -std=c++17 -O2 \
     -lc++ -lz -framework AppKit -framework ImageIO -framework Metal -framework MetalKit -framework Foundation \
     -o "$OUT_DIR/denoise_cache_benchmark"
 
+CLIPPING_FLAG=""
+if grep -q 'includeClipping:' "$ROOT/RawLabMac/Sources/Rendering/Engine.swift"; then
+    CLIPPING_FLAG="-DRAWLAB_HAS_CLIPPING_FLAG"
+fi
+
 echo "[build_bench] Compiling MacPerfBench.swift -> $OUT_DIR/mac_perf_bench"
 rawlab_mac_compile_native render-engine "$OUT_DIR/swiftpm" "$OUT_DIR/mac_perf_bench" -- \
+    ${CLIPPING_FLAG:+$CLIPPING_FLAG} \
     "$ROOT/RawLabMac/Sources/Export/BatchExportModel.swift" \
     "$ROOT/RawLabMac/Sources/Library/FileLibrary.swift" \
     "$ROOT/tests/e2e_perf/bench/MacPerfBench.swift"

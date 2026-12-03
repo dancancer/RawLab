@@ -519,15 +519,22 @@ Json runB4Batch(const Args& args) {
 
     std::vector<double> batchSamples;
     std::string lastBackend;
+    std::vector<Json> perPhotoBackends;
 
     for (int r = 0; r < repeats; ++r) {
         SessionGuard sg;
         setGpu(sg.s, gpuMode);
         setLensDbIfExists(sg.s, args.repoRoot);
+        if (r == repeats - 1) {
+            perPhotoBackends.clear();
+        }
         const auto t0 = Clock::now();
         for (size_t idx = 0; idx < args.inputs.size(); ++idx) {
             const std::string& inputPath = args.inputs[idx];
             const std::string x3fMode = detectX3fMode(inputPath, false);
+            std::string extLower = fs::path(inputPath).extension().string();
+            std::transform(extLower.begin(), extLower.end(), extLower.begin(), ::tolower);
+            const bool isX3f = (extLower == ".x3f") || !x3fMode.empty();
             const std::string json = buildSdrJson(
                 inputPath, false, x3fMode, args.lut,
                 0.15f, 6200.0f, -0.20f, 0.20f, 0.0f, 0.0f, 0, false, nullptr, fmtStr, 95
@@ -551,6 +558,13 @@ Json runB4Batch(const Args& args) {
                 throw std::runtime_error("b4_batch failed on " + inputPath + " status=" + std::to_string(st));
             }
             lastBackend = backendName(sony2fuji_session_get_last_backend(sg.s));
+            if (r == repeats - 1) {
+                perPhotoBackends.push_back(Json{
+                    {"input", inputPath},
+                    {"is_x3f", isX3f},
+                    {"backend", lastBackend},
+                });
+            }
             fs::remove(outPath);
         }
         const auto t1 = Clock::now();
@@ -563,6 +577,7 @@ Json runB4Batch(const Args& args) {
         {"format", args.format},
         {"gpu_requested", args.gpu},
         {"backend", lastBackend},
+        {"per_photo_backends", perPhotoBackends},
         {"max_rss_mib", getMaxRssMiB()},
         {"stats", computeStats(batchSamples)}
     };
@@ -1065,9 +1080,24 @@ int main(int argc, char** argv) {
                 std::cerr << "STRICT FAILURE: " << args.scenario << " still running on cpu\n";
                 return 1;
             }
-            if (args.scenario == "b4_batch" && args.gpu != "off" && observedBackend == "cpu") {
-                std::cerr << "STRICT FAILURE: b4_batch still running on cpu\n";
-                return 1;
+            if (args.scenario == "b4_batch" && args.gpu != "off") {
+                bool anyNonX3fCpu = false;
+                if (result.contains("per_photo_backends") && result["per_photo_backends"].is_array()) {
+                    for (const auto& item : result["per_photo_backends"]) {
+                        const bool isX3f = item.value("is_x3f", false);
+                        const std::string b = item.value("backend", "");
+                        if (!isX3f && b == "cpu") {
+                            anyNonX3fCpu = true;
+                            break;
+                        }
+                    }
+                } else if (observedBackend == "cpu") {
+                    anyNonX3fCpu = true;
+                }
+                if (anyNonX3fCpu) {
+                    std::cerr << "STRICT FAILURE: b4_batch ran a non-X3F input on cpu\n";
+                    return 1;
+                }
             }
             if ((args.scenario == "b2_drag_tone" || args.scenario == "b2_drag_atmo" ||
                  args.scenario == "b2_drag_curve" || args.scenario == "b2_roi_pan") &&

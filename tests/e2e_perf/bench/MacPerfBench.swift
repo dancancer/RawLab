@@ -144,11 +144,28 @@ struct MacPerfBench {
                 lensDatabaseURL: validLensDb,
                 statisticsProvider: { buf in
                     let t0 = nowSeconds()
+                    #if RAWLAB_HAS_CLIPPING_FLAG
+                    let res = PreviewStatistics.analyze(&buf, includeClipping: false)
+                    #else
                     let res = PreviewStatistics.analyze(&buf)
+                    #endif
                     lastStatsMs = (nowSeconds() - t0) * 1000.0
                     return res
                 }
             )
+            #if RAWLAB_HAS_CLIPPING_FLAG
+            let engineWithClip = try RenderEngine(
+                gpuMode: SONY2FUJI_GPU_AUTO,
+                lensDatabaseURL: validLensDb,
+                statisticsProvider: { buf in
+                    PreviewStatistics.analyze(&buf, includeClipping: true)
+                }
+            )
+            if let clipImg = try engineWithClip.render(url, settings: settings, lut: nil, edge: 512, includeStatistics: true),
+               clipImg.clipping == nil {
+                throw BenchError.runtime("PreviewStatistics.analyze(..., includeClipping: true) returned nil clipping mask")
+            }
+            #endif
 
             // Warmup 3
             for idx in 0..<3 {
