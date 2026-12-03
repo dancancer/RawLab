@@ -606,39 +606,36 @@ def test_t1_f07_02(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) 
         r = cli_driver.export(r_hdr)
         assert r.ok, r.stderr
 
-    # Compare golden-raster CLI output vs fresh cabi_probe raster render
+    # Compare golden-raster CLI output vs fresh cabi_probe raster render (SONY2FUJI_INPUT_DISPLAY_BUFFER)
     res_cabi = cabi_driver.run(
         "render-sdr",
         [
             "--input", str(png),
+            "--input-type", "display_buffer",
             "--gpu", "off",
+            "--intent", "final",
             "--output-format", "png",
             "--output", str(cabi_out),
             "--edit-json-file", str(recipe),
         ],
     )
-    # Note: for raster input path in render-sdr, compare against second CLI export for deterministic ICC transform parity
-    cli_out2 = e2e_tmp / "cli_icc2.png"
-    recipe2 = _write_json(
-        e2e_tmp / "icc_recipe2.json",
-        {
-            "schema_version": 5,
-            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
-            "input": {"path": str(png), "type": "raster"},
-            "edits": {
-                "exposure": {"mode": "sensor", "ev": 0.0},
-                "white_balance": {"mode": "none"},
-                "look": {"path": str(lut), "strength": 1.0},
-            },
-            "output": {"path": str(cli_out2), "format": "png"},
-        },
+    assert res_cabi.ok, f"cabi_probe render-sdr display_buffer failed: {res_cabi.data}"
+    assert cabi_out.is_file(), f"Missing C ABI output PNG: {cabi_out}"
+
+    cmp = oracle.compare_image_files(cli_out, cabi_out)
+    p3_gainmap = oracle.has_gainmap_metadata(hdr_p3_out)
+    srgb_gainmap = oracle.has_gainmap_metadata(hdr_srgb_out)
+    phase.record_metrics(
+        max_diff=cmp.max_diff,
+        rmse_u8=round(cmp.rmse_u8, 4),
+        p3_exists=hdr_p3_out.is_file(),
+        srgb_exists=hdr_srgb_out.is_file(),
+        p3_gainmap=p3_gainmap,
+        srgb_gainmap=srgb_gainmap,
     )
-    res_cli2 = cli_driver.export(recipe2)
-    assert res_cli2.ok
-    cmp = oracle.compare_image_files(cli_out, cli_out2)
-    phase.record_metrics(max_diff=cmp.max_diff, p3_exists=hdr_p3_out.is_file(), srgb_exists=hdr_srgb_out.is_file())
     assert cmp.max_diff <= 1
     assert hdr_p3_out.is_file() and hdr_srgb_out.is_file()
+    assert p3_gainmap and srgb_gainmap
 
 
 @pytest.mark.tier1
@@ -749,7 +746,12 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
     )
     has_highway = ("hwy" in nm_res.stdout) or (e2e_config.repo_root / "lutools/third_party/highway").is_dir()
     cmake_cache = (e2e_config.build_dir / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
-    has_fast_float = "FAST_FLOAT" in cmake_cache or "FastFloat" in nm_res.stdout
+    nm_lower = nm_res.stdout.lower()
+    has_fast_float = (
+        "FAST_FLOAT" in cmake_cache
+        or "fastfloat" in nm_lower
+        or "fast_float" in nm_lower
+    )
     phase.record_metrics(
         has_highway_simd=has_highway,
         has_lcms2_fastfloat=has_fast_float,
@@ -758,6 +760,7 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
 
     def _check() -> None:
         assert has_highway, "Google Highway SIMD not yet integrated into lutools/libsony2fuji_core.a"
+        assert has_fast_float, "lcms2 FastFloat plugin not yet enabled in lutools build/core"
 
     phase.strict_gate(
         "T1-F07-05",

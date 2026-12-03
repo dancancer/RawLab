@@ -68,6 +68,17 @@ double getMaxRssMiB() {
 #endif
 }
 
+double getCurrentFootprintMiB() {
+#ifdef __APPLE__
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &count) == KERN_SUCCESS) {
+        return static_cast<double>(vm.phys_footprint) / (1024.0 * 1024.0);
+    }
+#endif
+    return getMaxRssMiB();
+}
+
 uint32_t getLiveThreadCount() {
 #ifdef __APPLE__
     thread_act_array_t list = nullptr;
@@ -330,7 +341,8 @@ Json cmdHelp() {
             "capabilities", "gpu-default", "render-sdr", "drag-loop", "analyze-image",
             "diagnose-image", "tone-curve", "inspect-lut", "hdr-probe", "hdr-display",
             "hdr-render", "pyramid", "inspection", "ptpip", "gui-store", "ai-probe",
-            "wavelet-c5", "concurrent-sessions", "binary-params", "unified-session"
+            "wavelet-c5", "concurrent-sessions", "session-cycles", "binary-params",
+            "unified-session"
         }}
     };
 }
@@ -493,17 +505,39 @@ Json cmdRenderSdr(const CliArgs& args) {
     }
 
     std::vector<uint8_t> synth;
+    BufferGuard loadedInput;
+    const void* inPixels = nullptr;
+    uint32_t inWidth = args.width;
+    uint32_t inHeight = args.height;
+    sony2fuji_pixel_format inPixelFormat = SONY2FUJI_PIXEL_RGBA8;
     sony2fuji_input_type inType = SONY2FUJI_INPUT_RAW;
     if (args.inputType == "buffer") inType = SONY2FUJI_INPUT_BUFFER;
     else if (args.inputType == "display_buffer") inType = SONY2FUJI_INPUT_DISPLAY_BUFFER;
 
-    if (inType != SONY2FUJI_INPUT_RAW && args.input.empty()) {
-        synth.resize(static_cast<size_t>(args.width) * args.height * 4);
-        for (size_t i = 0; i < synth.size(); i += 4) {
-            synth[i] = static_cast<uint8_t>(args.fillR);
-            synth[i + 1] = static_cast<uint8_t>(args.fillG);
-            synth[i + 2] = static_cast<uint8_t>(args.fillB);
-            synth[i + 3] = 255;
+    if (inType != SONY2FUJI_INPUT_RAW) {
+        if (!args.input.empty()) {
+            const auto lst = sony2fuji_load_display_image(args.input.c_str(), &loadedInput.buf);
+            if (lst != SONY2FUJI_STATUS_OK) {
+                return Json{
+                    {"ok", false},
+                    {"status", static_cast<int>(lst)},
+                    {"status_message", sony2fuji_status_message(lst)},
+                    {"stage", "load_display_image"},
+                };
+            }
+            inPixels = loadedInput.buf.data;
+            inWidth = loadedInput.buf.width;
+            inHeight = loadedInput.buf.height;
+            inPixelFormat = loadedInput.buf.pixel_format;
+        } else {
+            synth.resize(static_cast<size_t>(args.width) * args.height * 4);
+            for (size_t i = 0; i < synth.size(); i += 4) {
+                synth[i] = static_cast<uint8_t>(args.fillR);
+                synth[i + 1] = static_cast<uint8_t>(args.fillG);
+                synth[i + 2] = static_cast<uint8_t>(args.fillB);
+                synth[i + 3] = 255;
+            }
+            inPixels = synth.data();
         }
     }
 
@@ -549,10 +583,10 @@ Json cmdRenderSdr(const CliArgs& args) {
         req.struct_size = sizeof(req);
         req.input_type = inType;
         req.input_path = args.input.empty() ? nullptr : args.input.c_str();
-        req.input_pixels = synth.empty() ? nullptr : synth.data();
-        req.input_width = args.width;
-        req.input_height = args.height;
-        req.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        req.input_pixels = inPixels;
+        req.input_width = inWidth;
+        req.input_height = inHeight;
+        req.input_pixel_format = inPixelFormat;
         req.input_color_space = SONY2FUJI_COLOR_SRGB;
         req.input_is_linear = 0;
         req.wb_mode = SONY2FUJI_WB_CAMERA;
@@ -580,10 +614,10 @@ Json cmdRenderSdr(const CliArgs& args) {
         opts.struct_size = sizeof(opts);
         opts.input_type = inType;
         opts.input_path = args.input.empty() ? nullptr : args.input.c_str();
-        opts.input_pixels = synth.empty() ? nullptr : synth.data();
-        opts.input_width = args.width;
-        opts.input_height = args.height;
-        opts.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        opts.input_pixels = inPixels;
+        opts.input_width = inWidth;
+        opts.input_height = inHeight;
+        opts.input_pixel_format = inPixelFormat;
         opts.input_color_space = SONY2FUJI_COLOR_SRGB;
         opts.input_is_linear = 0;
         opts.intent = (args.intent == "final") ? SONY2FUJI_INTENT_FINAL : SONY2FUJI_INTENT_PREVIEW;
@@ -1436,12 +1470,33 @@ Json cmdAiProbe(const CliArgs& args) {
     const auto t1 = Clock::now();
     const auto stProc1 = sony2fuji_process(sg.s, &req, &out1.buf);
     const double proc1Ms = elapsedMs(t1, Clock::now());
+    const uint64_t decodesBeforeBlend = sony2fuji_session_get_raw_decode_count(sg.s);
 
+    const auto tSet = Clock::now();
     const auto stBlend = sony2fuji_session_set_ai_denoise_blend(sg.s, 0.5f);
+    const double blendSetMs = elapsedMs(tSet, Clock::now());
+
     BufferGuard out2;
     const auto t2 = Clock::now();
     const auto stProc2 = sony2fuji_process(sg.s, &req, &out2.buf);
     const double proc2Ms = elapsedMs(t2, Clock::now());
+    const uint64_t decodesAfterBlend = sony2fuji_session_get_raw_decode_count(sg.s);
+
+    int blendMaxDiff = 0;
+    double blendMeanAbsDiff = 0.0;
+    if (stProc1 == SONY2FUJI_STATUS_OK && stProc2 == SONY2FUJI_STATUS_OK &&
+        out1.buf.data && out2.buf.data && out1.buf.size_bytes == out2.buf.size_bytes &&
+        out1.buf.size_bytes > 0) {
+        const auto* p1 = static_cast<const uint8_t*>(out1.buf.data);
+        const auto* p2 = static_cast<const uint8_t*>(out2.buf.data);
+        uint64_t absSum = 0;
+        for (size_t k = 0; k < out1.buf.size_bytes; ++k) {
+            const int d = std::abs(static_cast<int>(p1[k]) - static_cast<int>(p2[k]));
+            if (d > blendMaxDiff) blendMaxDiff = d;
+            absSum += static_cast<uint64_t>(d);
+        }
+        blendMeanAbsDiff = static_cast<double>(absSum) / static_cast<double>(out1.buf.size_bytes);
+    }
 
     const char* aiBackend = sony2fuji_session_get_ai_backend(sg.s);
     return Json{
@@ -1451,7 +1506,13 @@ Json cmdAiProbe(const CliArgs& args) {
         {"ai_backend", aiBackend ? std::string(aiBackend) : ""},
         {"prepare_ms", prepMs},
         {"process_ms", proc1Ms},
+        {"blend_set_ms", blendSetMs},
         {"blend_process_ms", proc2Ms},
+        {"blend_raw_decode_delta", decodesAfterBlend - decodesBeforeBlend},
+        {"blend_max_diff", blendMaxDiff},
+        {"blend_mean_abs_diff", blendMeanAbsDiff},
+        {"fnv1a64_blend_1_0", fnv1a64(out1.buf.data, out1.buf.size_bytes)},
+        {"fnv1a64_blend_0_5", fnv1a64(out2.buf.data, out2.buf.size_bytes)},
         {"width", out1.buf.width},
         {"height", out1.buf.height},
     };
@@ -1638,6 +1699,86 @@ Json cmdConcurrentSessions(const CliArgs& args) {
     };
 }
 
+Json cmdSessionCycles(const CliArgs& args) {
+    if (args.input.empty()) throw std::invalid_argument("--input required");
+    const std::string editJson = args.editJsonFile.empty() ? args.editJson : readTextFile(args.editJsonFile);
+    const char* jsonPtr = editJson.empty() ? nullptr : editJson.c_str();
+    const sony2fuji_gpu_mode gpuMode = parseGpuMode(args.gpu);
+    const uint32_t edge = args.longEdge > 0 ? args.longEdge : 1024u;
+    const uint32_t nCycles = std::max(1u, args.cycles);
+
+    auto runOneCycle = [&](uint32_t idx, bool isWarmup) -> Json {
+        const auto t0 = Clock::now();
+        sony2fuji_status st = SONY2FUJI_STATUS_OK;
+        std::string backend = "unknown";
+        uint32_t w = 0, h = 0;
+        {
+            SessionGuard sg;
+            setGpu(sg.s, gpuMode);
+            sony2fuji_render_options_v1 opts{};
+            opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+            opts.struct_size = sizeof(opts);
+            opts.input_type = SONY2FUJI_INPUT_RAW;
+            opts.input_path = args.input.c_str();
+            opts.intent = SONY2FUJI_INTENT_PREVIEW;
+            opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+            opts.long_edge = edge;
+            opts.preview_long_edge = edge;
+            opts.output_target = SONY2FUJI_TARGET_BUFFER;
+            opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+            BufferGuard bg;
+            st = sony2fuji_session_render(sg.s, &opts, jsonPtr, &bg.buf, nullptr);
+            backend = backendName(sony2fuji_session_get_last_backend(sg.s));
+            w = bg.buf.width;
+            h = bg.buf.height;
+        } // sg and bg destroyed here before sampling post-destroy memory
+        const double dt = elapsedMs(t0, Clock::now());
+        return Json{
+            {"cycle", idx},
+            {"warmup", isWarmup},
+            {"status", static_cast<int>(st)},
+            {"backend", backend},
+            {"width", w},
+            {"height", h},
+            {"elapsed_ms", dt},
+            {"footprint_mib", getCurrentFootprintMiB()},
+            {"max_rss_mib", getMaxRssMiB()},
+        };
+    };
+
+    const Json warmup = runOneCycle(0, true);
+    if (warmup.at("status").get<int>() != 0) {
+        return Json{{"ok", false}, {"stage", "warmup"}, {"warmup", warmup}};
+    }
+    const double baseFootprint = warmup.at("footprint_mib").get<double>();
+    const double baseMaxRss = warmup.at("max_rss_mib").get<double>();
+
+    Json steps = Json::array();
+    bool allOk = true;
+    double finalFootprint = baseFootprint;
+    double finalMaxRss = baseMaxRss;
+    for (uint32_t c = 0; c < nCycles; ++c) {
+        Json s = runOneCycle(c, false);
+        if (s.at("status").get<int>() != 0) allOk = false;
+        finalFootprint = s.at("footprint_mib").get<double>();
+        finalMaxRss = s.at("max_rss_mib").get<double>();
+        steps.push_back(std::move(s));
+    }
+
+    return Json{
+        {"ok", allOk},
+        {"cycles", nCycles},
+        {"baseline_footprint_mib", baseFootprint},
+        {"final_footprint_mib", finalFootprint},
+        {"footprint_delta_mib", finalFootprint - baseFootprint},
+        {"baseline_max_rss_mib", baseMaxRss},
+        {"final_max_rss_mib", finalMaxRss},
+        {"max_rss_delta_mib", finalMaxRss - baseMaxRss},
+        {"warmup", warmup},
+        {"steps", steps},
+    };
+}
+
 Json cmdBinaryParams() {
 #ifdef SONY2FUJI_BINARY_PARAMS_V1_VERSION
     return Json{{"ok", true}, {"supported", true}, {"status", 0}};
@@ -1679,6 +1820,7 @@ int main(int argc, char** argv) {
         else if (args.cmd == "ai-probe") out = cmdAiProbe(args);
         else if (args.cmd == "wavelet-c5") out = cmdWaveletC5(args);
         else if (args.cmd == "concurrent-sessions") out = cmdConcurrentSessions(args);
+        else if (args.cmd == "session-cycles") out = cmdSessionCycles(args);
         else if (args.cmd == "binary-params") out = cmdBinaryParams();
         else if (args.cmd == "unified-session") out = cmdUnifiedSession();
         else throw std::invalid_argument("Unknown cabi_probe subcommand: " + args.cmd);

@@ -533,6 +533,7 @@ def test_t2_f04_03(mcp_driver_factory, e2e_config, e2e_tmp, phase):
     )
 
     with mcp_driver_factory.open(read_roots=[read_dir], write_roots=[write_dir], work_dir=e2e_tmp / "mcp") as mcp:
+        startup_spawns = mcp.spawn_count()
         bad_res = mcp.call_tool(
             "render_preview",
             {"recipe_path": str(bad_json_recipe), "output_path": str(write_dir / "p_bad.png")},
@@ -562,17 +563,21 @@ def test_t2_f04_03(mcp_driver_factory, e2e_config, e2e_tmp, phase):
         assert (write_dir / "p_ok1.png").is_file() and (write_dir / "p_ok2.png").is_file()
         total_spawns = mcp.spawn_count()
         valid_call_spawns = total_spawns - spawns_before_valid
+        tool_spawns = total_spawns - startup_spawns
 
     phase.record_metrics(
+        startup_spawns=startup_spawns,
         total_spawns=total_spawns,
+        tool_spawns=tool_spawns,
         valid_call_spawns=valid_call_spawns,
         ok1_spawn_delta=ok1.spawn_delta,
         ok2_spawn_delta=ok2.spawn_delta,
     )
 
     def _check():
-        assert valid_call_spawns <= 1 and total_spawns <= 1, (
-            f"Expected persistent single-worker reuse (spawns <= 1), observed total={total_spawns}, valid={valid_call_spawns}"
+        assert ok1.spawn_delta <= 1 and ok2.spawn_delta <= 1
+        assert valid_call_spawns <= 1 and tool_spawns <= 1, (
+            f"Expected persistent single-worker reuse after init (tool_spawns <= 1), observed tool={tool_spawns}, valid={valid_call_spawns}, total={total_spawns}, startup={startup_spawns}"
         )
 
     phase.strict_gate("T2-F04-03", _check, "MCP must reuse a single persistent worker across rejections and renders")

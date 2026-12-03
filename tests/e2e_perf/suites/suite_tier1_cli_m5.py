@@ -279,52 +279,32 @@ def test_t1_f19_02(e2e_config, client_runners, e2e_tmp, phase) -> None:
 @pytest.mark.post_opt_strict
 def test_t1_f19_03(e2e_config, mac_probe, e2e_tmp, phase) -> None:
     src = e2e_config.sample_dsc06251_arw()
-    in_1 = e2e_tmp / "in_1"
     in_6 = e2e_tmp / "in_6"
-    in_1.mkdir(parents=True, exist_ok=True)
     in_6.mkdir(parents=True, exist_ok=True)
 
-    p1 = in_1 / "single.arw"
-    shutil.copy2(src, p1)
-    # Warmup run to exclude one-time cold-start overhead from single-photo baseline
-    r1_warm, d1_warm = mac_probe.run(
-        "batch-export",
-        ["--input", str(p1), "--out-dir", str(e2e_tmp / "out_1_warm"), "--work-dir", str(e2e_tmp / "w_1_warm"), "--format", "jpeg"],
-    )
-    assert r1_warm.ok and d1_warm.get("ok"), d1_warm
-    r1, d1 = mac_probe.run(
-        "batch-export",
-        ["--input", str(p1), "--out-dir", str(e2e_tmp / "out_1"), "--work-dir", str(e2e_tmp / "w_1"), "--format", "jpeg"],
-    )
-    assert r1.ok and d1.get("ok"), d1
-
-    p2_a = in_6 / "pair_00.arw"
-    p2_b = in_6 / "pair_01.arw"
-    shutil.copy2(src, p2_a)
-    shutil.copy2(src, p2_b)
-    r2, d2 = mac_probe.run(
-        "batch-export",
-        ["--input", str(p2_a), "--input", str(p2_b), "--out-dir", str(e2e_tmp / "out_2"), "--work-dir", str(e2e_tmp / "w_2"), "--format", "jpeg"],
-    )
-    assert r2.ok and d2.get("ok"), d2
-
-    args6 = ["--out-dir", str(e2e_tmp / "out_6"), "--work-dir", str(e2e_tmp / "w_6"), "--format", "jpeg"]
+    input_args: list[str] = []
     for i in range(6):
         pi = in_6 / f"photo_{i:02d}.arw"
         shutil.copy2(src, pi)
-        args6.extend(["--input", str(pi)])
+        input_args.extend(["--input", str(pi)])
 
+    # True in-process serial baseline (1 warmup + 6 sequential 1-photo BatchExportModel runs)
+    args_serial = ["--serial", "--warmup", "--out-dir", str(e2e_tmp / "out_serial"), "--work-dir", str(e2e_tmp / "w_serial"), "--format", "jpeg", *input_args]
+    r_serial, d_serial = mac_probe.run("batch-export", args_serial, timeout=300.0)
+    assert r_serial.ok and d_serial.get("ok"), d_serial
+    assert d_serial.get("batch_succeeded_count") == 6
+
+    # Pipelined 6-photo BatchExportModel run (with matching 1-photo warmup)
+    args6 = ["--warmup", "--out-dir", str(e2e_tmp / "out_6"), "--work-dir", str(e2e_tmp / "w_6"), "--format", "jpeg", *input_args]
     r6, d6 = mac_probe.run("batch-export", args6, timeout=300.0)
     assert r6.ok and d6.get("ok"), d6
+    assert d6.get("batch_succeeded_count") == 6
 
-    single_ms = min(float(d1["elapsed_ms"]), float(d1_warm["elapsed_ms"]))
-    marginal_ms = float(d2["elapsed_ms"]) - single_ms
-    serial_est_ms = (single_ms + 5.0 * marginal_ms) if marginal_ms > 0.0 else (6.0 * single_ms)
+    serial_6_ms = max(1.0, float(d_serial["elapsed_ms"]))
     batch_6_ms = float(d6["elapsed_ms"])
-    ratio = batch_6_ms / max(serial_est_ms, 1e-6)
+    ratio = batch_6_ms / serial_6_ms
     phase.record_metrics(
-        single_ms=round(single_ms, 1),
-        serial_est_ms=round(serial_est_ms, 1),
+        serial_6_ms=round(serial_6_ms, 1),
         batch_6_ms=round(batch_6_ms, 1),
         overlap_ratio=round(ratio, 4),
     )
@@ -377,7 +357,7 @@ def test_t1_f19_05(e2e_config, mac_probe, e2e_tmp, phase) -> None:
 
     p1 = in_1 / "single.arw"
     shutil.copy2(src, p1)
-    # Warmup run to exclude one-time process/filesystem cold-start noise from single-photo baseline
+    # Warmup run to exclude one-time process/filesystem cold-start noise from single-photo RSS baseline
     r1_warm, d1_warm = mac_probe.run(
         "batch-export",
         ["--input", str(p1), "--out-dir", str(e2e_tmp / "rss_out1_warm"), "--work-dir", str(e2e_tmp / "rss_w1_warm"), "--format", "jpeg"],
@@ -389,36 +369,38 @@ def test_t1_f19_05(e2e_config, mac_probe, e2e_tmp, phase) -> None:
     )
     assert r1.ok and d1.get("ok"), d1
 
-    p2_a = in_6 / "pair_00.arw"
-    p2_b = in_6 / "pair_01.arw"
-    shutil.copy2(src, p2_a)
-    shutil.copy2(src, p2_b)
-    r2, d2 = mac_probe.run(
-        "batch-export",
-        ["--input", str(p2_a), "--input", str(p2_b), "--out-dir", str(e2e_tmp / "rss_out2"), "--work-dir", str(e2e_tmp / "rss_w2"), "--format", "jpeg"],
-    )
-    assert r2.ok and d2.get("ok"), d2
-
-    args6 = ["--out-dir", str(e2e_tmp / "rss_out6"), "--work-dir", str(e2e_tmp / "rss_w6"), "--format", "jpeg"]
+    input_args: list[str] = []
     for i in range(6):
         pi = in_6 / f"photo_{i:02d}.arw"
         shutil.copy2(src, pi)
-        args6.extend(["--input", str(pi)])
+        input_args.extend(["--input", str(pi)])
 
-    r6, d6 = mac_probe.run("batch-export", args6, timeout=300.0)
+    r_serial, d_serial = mac_probe.run(
+        "batch-export",
+        ["--serial", "--warmup", "--out-dir", str(e2e_tmp / "rss_out_serial"), "--work-dir", str(e2e_tmp / "rss_w_serial"), "--format", "jpeg", *input_args],
+        timeout=300.0,
+    )
+    assert r_serial.ok and d_serial.get("ok"), d_serial
+
+    r6, d6 = mac_probe.run(
+        "batch-export",
+        ["--warmup", "--out-dir", str(e2e_tmp / "rss_out6"), "--work-dir", str(e2e_tmp / "rss_w6"), "--format", "jpeg", *input_args],
+        timeout=300.0,
+    )
     assert r6.ok and d6.get("ok"), d6
 
     single_rss = float(d1["max_rss_mib"])
     batch_rss = float(d6["max_rss_mib"])
     rss_ratio = batch_rss / max(single_rss, 1e-6)
-    single_ms = min(float(d1["elapsed_ms"]), float(d1_warm["elapsed_ms"]))
-    marginal_ms = float(d2["elapsed_ms"]) - single_ms
-    serial_est_ms = (single_ms + 5.0 * marginal_ms) if marginal_ms > 0.0 else (6.0 * single_ms)
-    overlap_ratio = float(d6["elapsed_ms"]) / max(serial_est_ms, 1e-6)
+    serial_6_ms = max(1.0, float(d_serial["elapsed_ms"]))
+    batch_6_ms = float(d6["elapsed_ms"])
+    overlap_ratio = batch_6_ms / serial_6_ms
     phase.record_metrics(
         single_rss_mib=round(single_rss, 2),
         batch_6_rss_mib=round(batch_rss, 2),
         rss_ratio=round(rss_ratio, 3),
+        serial_6_ms=round(serial_6_ms, 1),
+        batch_6_ms=round(batch_6_ms, 1),
         overlap_ratio=round(overlap_ratio, 3),
     )
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from collections import Counter
 import importlib
 import inspect
@@ -9,11 +10,16 @@ import json
 from pathlib import Path
 import re
 import unittest
+import warnings
+
+import pytest
 
 from tests.e2e_perf.catalog import (
     ALL_CASES,
     CASE_BY_ID,
     FEATURES,
+    PARITY_ALWAYS,
+    POST_OPT_STRICT,
     TIER1_CASES,
     TIER2_CASES,
     TIER3_CASES,
@@ -71,17 +77,60 @@ class E2EContractsTests(unittest.TestCase):
         self.assertTrue((suites_dir / "__init__.py").is_file())
         self.assertTrue((suites_dir / "conftest.py").is_file())
 
-        for suite_path in sorted(suites_dir.glob("suite_*.py")):
-            mod_name = f"tests.e2e_perf.suites.{suite_path.stem}"
-            mod = importlib.import_module(mod_name)
-            for name, obj in inspect.getmembers(mod, inspect.isfunction):
-                if name.startswith("test_"):
-                    self.assertRegex(
-                        name,
-                        _CASE_FN_RE,
-                        f"{suite_path.name}:{name} must follow test_t1_fXX_YY / test_t2_fXX_YY / test_t3_YY / test_t4_YY",
-                    )
-                    self.assertTrue(callable(obj))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", pytest.PytestUnknownMarkWarning)
+            for suite_path in sorted(suites_dir.glob("suite_*.py")):
+                mod_name = f"tests.e2e_perf.suites.{suite_path.stem}"
+                mod = importlib.import_module(mod_name)
+                for name, obj in inspect.getmembers(mod, inspect.isfunction):
+                    if name.startswith("test_"):
+                        self.assertRegex(
+                            name,
+                            _CASE_FN_RE,
+                            f"{suite_path.name}:{name} must follow test_t1_fXX_YY / test_t2_fXX_YY / test_t3_YY / test_t4_YY",
+                        )
+                        self.assertTrue(callable(obj))
+
+    def test_tier1_tier2_catalog_suite_bijection(self) -> None:
+        suites_dir = E2E_ROOT / "suites"
+        expected_by_fn: dict[str, tuple[str, str, str]] = {}
+        for spec in (*TIER1_CASES, *TIER2_CASES):
+            fn_name = f"test_{spec.id.lower().replace('-', '_')}"
+            expected_by_fn[fn_name] = (spec.id, spec.suite_file, spec.phase_policy)
+
+        found_fns: dict[str, str] = {}
+        for suite_path in sorted(suites_dir.glob("suite_tier[12]_*.py")):
+            tree = ast.parse(suite_path.read_text(encoding="utf-8"), filename=str(suite_path))
+            for node in tree.body:
+                if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
+                    continue
+                self.assertNotIn(node.name, found_fns, f"Duplicate function {node.name} in {suite_path.name}")
+                found_fns[node.name] = suite_path.name
+                self.assertIn(node.name, expected_by_fn, f"Extra suite function {suite_path.name}:{node.name} missing from catalog.py")
+
+                spec_id, expected_file, expected_policy = expected_by_fn[node.name]
+                self.assertEqual(suite_path.name, expected_file, f"{spec_id} defined in {suite_path.name}, expected {expected_file}")
+
+                marks: set[str] = set()
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Attribute) and isinstance(dec.value, ast.Attribute):
+                        if isinstance(dec.value.value, ast.Name) and dec.value.value.id == "pytest" and dec.value.attr == "mark":
+                            marks.add(dec.attr)
+                if expected_policy == PARITY_ALWAYS:
+                    self.assertIn("parity_always", marks, f"{spec_id} missing @pytest.mark.parity_always")
+                    self.assertNotIn("post_opt_strict", marks, f"{spec_id} must not have @pytest.mark.post_opt_strict")
+                elif expected_policy == POST_OPT_STRICT:
+                    self.assertIn("post_opt_strict", marks, f"{spec_id} missing @pytest.mark.post_opt_strict")
+                    self.assertNotIn("parity_always", marks, f"{spec_id} must not have @pytest.mark.parity_always")
+                    gate_ids: list[str] = []
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "strict_gate":
+                            if sub.args and isinstance(sub.args[0], ast.Constant) and isinstance(sub.args[0].value, str):
+                                gate_ids.append(sub.args[0].value)
+                    self.assertIn(spec_id, gate_ids, f"{spec_id} POST_OPT_STRICT function missing strict_gate({spec_id!r}, ...)")
+
+        missing = sorted(set(expected_by_fn) - set(found_fns))
+        self.assertEqual(missing, [], f"Catalog cases missing from suite_tier[12]_*.py: {missing}")
 
     def test_no_workstation_paths_in_e2e_perf(self) -> None:
         violations: list[str] = []

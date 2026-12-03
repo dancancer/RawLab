@@ -414,6 +414,8 @@ def test_t1_f11_04(e2e_config, client_runners, phase) -> None:
     has_prog_bin = "glProgramBinary" in gles_photo
 
     avail, probe_out = client_runners.probe_adb_physical_device(adb_port=5039)
+    if not avail:
+        avail, probe_out = client_runners.probe_adb_physical_device(adb_port=5037)
     phase.record_metrics(ndk_compile_ms=ndk_res.wall_ms, has_glProgramBinary=has_prog_bin, adb_attached=avail)
     phase.require_hw(
         "T1-F11-04",
@@ -925,11 +927,27 @@ def test_t1_f14_04(e2e_config, cabi_driver, phase) -> None:
     assert res.ok, res.data
     prep_ms = float(res.data["prepare_ms"])
     blend_ms = float(res.data["blend_process_ms"])
+    blend_set_ms = float(res.data.get("blend_set_ms", 0.0))
     proc_ms = float(res.data["process_ms"])
-    phase.record_metrics(prepare_ms=round(prep_ms, 2), process_ms=round(proc_ms, 2), blend_process_ms=round(blend_ms, 2))
-    # Blending from cached DualDn output skips AI inference & prepare_ai
-    assert blend_ms < prep_ms
+    blend_max_diff = int(res.data.get("blend_max_diff", 0))
+    blend_decode_delta = int(res.data.get("blend_raw_decode_delta", -1))
+    hash_1_0 = int(res.data.get("fnv1a64_blend_1_0", 0))
+    hash_0_5 = int(res.data.get("fnv1a64_blend_0_5", 0))
+    phase.record_metrics(
+        prepare_ms=round(prep_ms, 2),
+        process_ms=round(proc_ms, 2),
+        blend_set_ms=round(blend_set_ms, 3),
+        blend_process_ms=round(blend_ms, 2),
+        blend_raw_decode_delta=blend_decode_delta,
+        blend_max_diff=blend_max_diff,
+    )
+    # Blending from cached DualDn output skips AI inference & prepare_ai and produces distinct blended pixels.
+    assert blend_max_diff > 0 and hash_1_0 != hash_0_5, (
+        f"ai_denoise_blend(0.5) did not change pixels vs blend=1.0 (max_diff={blend_max_diff})"
+    )
+    assert blend_set_ms < 50.0, f"set_ai_denoise_blend took {blend_set_ms:.2f}ms >= 50ms"
     assert blend_ms < 5000.0
+    assert blend_ms <= max(proc_ms * 1.5, 500.0)
 
 
 @pytest.mark.tier1

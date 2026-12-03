@@ -99,6 +99,8 @@ struct MacProbe {
         var format = "jpeg"
         var longEdge = 1280
         var includeClippingFlag = false
+        var serialMode = false
+        var warmupMode = false
 
         var i = 1
         while i < args.count {
@@ -114,6 +116,8 @@ struct MacProbe {
             case "--format": format = nextVal()
             case "--long-edge": longEdge = Int(nextVal()) ?? 1280
             case "--include-clipping": includeClippingFlag = (nextVal() == "true" || nextVal() == "1")
+            case "--serial": serialMode = true
+            case "--warmup": warmupMode = true
             default: break
             }
             i += 1
@@ -293,43 +297,100 @@ struct MacProbe {
             guard !inputPaths.isEmpty, !outDir.isEmpty else {
                 emit(ProbeOutput(ok: false, command: cmd, message: "--input (1+) and --out-dir required"))
             }
-            let t0 = nowMs()
             do {
                 let urls = inputPaths.map { URL(fileURLWithPath: $0) }
                 let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
-                let journalDir = workURL.appendingPathComponent("journal", isDirectory: true)
-                try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
-                try FileManager.default.createDirectory(at: journalDir, withIntermediateDirectories: true)
 
-                let journal = MacBatchJournal(directory: journalDir)
-                var job = MacBatchExportJob(source: urls[0], settings: Adjustments(), look: nil, lookName: "Neutral")
-                job.outputDirectory = outURL
-                job.format = (format == "png") ? .png : .jpeg
-                job.items = try urls.map { u in
-                    var item = try MacBatchExportItem(url: u)
-                    item.selected = true
-                    return item
+                let sharedSerialEngine: RenderEngine? = serialMode ? try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO) : nil
+
+                func runBatch(_ batchURLs: [URL], outSubdir: URL, journalDir: URL) throws -> (succeeded: Int, failed: Int, running: Bool, message: String?) {
+                    try FileManager.default.createDirectory(at: outSubdir, withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(at: journalDir, withIntermediateDirectories: true)
+                    let journal = MacBatchJournal(directory: journalDir)
+                    var job = MacBatchExportJob(source: batchURLs[0], settings: Adjustments(), look: nil, lookName: "Neutral")
+                    job.outputDirectory = outSubdir
+                    job.format = (format == "png") ? .png : .jpeg
+                    job.items = try batchURLs.map { u in
+                        var item = try MacBatchExportItem(url: u)
+                        item.selected = true
+                        return item
+                    }
+                    let model = BatchExportModel(
+                        job: job,
+                        journal: journal,
+                        resolveX3fMode: { try RenderEngine.x3fDefaultMode(for: $0) },
+                        makeEngine: {
+                            if let eng = sharedSerialEngine { return eng }
+                            return try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
+                        }
+                    )
+                    guard model.start() else {
+                        return (0, batchURLs.count, false, "BatchExportModel.start failed: \(model.error ?? "unknown")")
+                    }
+                    let deadline = Date().addingTimeInterval(300)
+                    while model.running && Date() < deadline {
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+                    }
+                    return (model.job.succeededCount, model.job.failedCount, model.running, model.error)
                 }
-                let model = BatchExportModel(
-                    job: job,
-                    journal: journal,
-                    resolveX3fMode: { try RenderEngine.x3fDefaultMode(for: $0) },
-                    makeEngine: { try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO) }
-                )
-                guard model.start() else {
-                    emit(ProbeOutput(ok: false, command: cmd, message: "BatchExportModel.start failed: \(model.error ?? "unknown")"))
+
+                if warmupMode {
+                    let warmRes = try runBatch(
+                        [urls[0]],
+                        outSubdir: workURL.appendingPathComponent("warmup_out", isDirectory: true),
+                        journalDir: workURL.appendingPathComponent("warmup_journal", isDirectory: true)
+                    )
+                    if warmRes.running || warmRes.succeeded != 1 {
+                        emit(ProbeOutput(
+                            ok: false,
+                            command: cmd,
+                            message: "Warmup batch export failed: \(warmRes.message ?? "unknown")",
+                            batch_succeeded_count: warmRes.succeeded,
+                            batch_failed_count: warmRes.failed,
+                            batch_running: warmRes.running
+                        ))
+                    }
                 }
-                let deadline = Date().addingTimeInterval(300)
-                while model.running && Date() < deadline {
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+
+                let t0 = nowMs()
+                var totalSucceeded = 0
+                var totalFailed = 0
+                var anyRunning = false
+                var firstError: String? = nil
+
+                if serialMode {
+                    for (idx, u) in urls.enumerated() {
+                        let res = try runBatch(
+                            [u],
+                            outSubdir: outURL.appendingPathComponent("serial_\(idx)", isDirectory: true),
+                            journalDir: workURL.appendingPathComponent("serial_journal_\(idx)", isDirectory: true)
+                        )
+                        totalSucceeded += res.succeeded
+                        totalFailed += res.failed
+                        anyRunning = anyRunning || res.running
+                        if firstError == nil, let msg = res.message {
+                            firstError = msg
+                        }
+                    }
+                } else {
+                    let res = try runBatch(
+                        urls,
+                        outSubdir: outURL,
+                        journalDir: workURL.appendingPathComponent("journal", isDirectory: true)
+                    )
+                    totalSucceeded = res.succeeded
+                    totalFailed = res.failed
+                    anyRunning = res.running
+                    firstError = res.message
                 }
+
                 emit(ProbeOutput(
-                    ok: !model.running && model.job.succeededCount == urls.count,
+                    ok: !anyRunning && totalSucceeded == urls.count,
                     command: cmd,
-                    message: model.error,
-                    batch_succeeded_count: model.job.succeededCount,
-                    batch_failed_count: model.job.failedCount,
-                    batch_running: model.running,
+                    message: firstError,
+                    batch_succeeded_count: totalSucceeded,
+                    batch_failed_count: totalFailed,
+                    batch_running: anyRunning,
                     elapsed_ms: nowMs() - t0,
                     max_rss_mib: currentMaxRssMiB()
                 ))

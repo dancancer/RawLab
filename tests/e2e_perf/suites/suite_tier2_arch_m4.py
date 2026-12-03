@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import pytest
 
@@ -106,6 +107,35 @@ def test_t2_f15_02(e2e_config, e2e_tmp, phase):
     phase.record_metrics(record_count=len(records))
 
 
+def _read_unified_blobs(data_dir: Path, photo_path: Path) -> list[str]:
+    needles = {str(photo_path), str(photo_path.resolve()), photo_path.name}
+    blobs: list[str] = []
+    for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
+        for db_path in sorted(data_dir.rglob(db_pat)):
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                tables = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                    ).fetchall()
+                ]
+                for tbl in tables:
+                    for row in conn.execute(f'SELECT * FROM "{tbl}"').fetchall():
+                        blob = " ".join(str(col) for col in row if col is not None)
+                        if any(n in blob for n in needles):
+                            blobs.append(blob)
+            finally:
+                conn.close()
+    for json_path in sorted((data_dir / "Edits").rglob("*.json")):
+        if json_path.name == "edits.json" or ".bak" in json_path.name:
+            continue
+        text = json_path.read_text(encoding="utf-8", errors="replace")
+        if any(n in text for n in needles):
+            blobs.append(text)
+    return blobs
+
+
 @pytest.mark.tier2
 @pytest.mark.feature("F15")
 @pytest.mark.post_opt_strict
@@ -147,8 +177,21 @@ def test_t2_f15_03(cabi_driver, e2e_config, e2e_tmp, phase):
         assert any(name.endswith((".sqlite", ".sqlite3", ".db")) for name in unified_artifacts), (
             f"Expected unified M4 SQLite store migration artifact in {edits_dir}, found {[p.name for p in edits_dir.iterdir()]}"
         )
+        rb = cabi_driver.run_json_payload(
+            "gui-store",
+            _sync_req(data_dir, p1, {"contrast": 1.2, "processing_version": 3}),
+            e2e_tmp,
+        )
+        assert rb.ok and (rb.data.get("result") or {}).get("action") == "updated", rb.data
+        blobs = _read_unified_blobs(data_dir, p1)
+        joined = " ".join(blobs)
+        assert blobs, f"No migrated record found in unified store under {data_dir}"
+        assert "futureUnknown" in joined and "futureRecordTag" in joined and "peakLimitEV" in joined, (
+            f"Unknown/dormant HDR keys lost across migration: {blobs}"
+        )
+        assert "0.5" in joined, f"Expected exposure 0.5 preserved across orthogonal update: {blobs}"
 
-    phase.strict_gate("T2-F15-03", _check, "Unified persistence migration store + .bak required")
+    phase.strict_gate("T2-F15-03", _check, "Unified persistence migration store + .bak + field preservation required")
 
 
 @pytest.mark.tier2
@@ -205,6 +248,17 @@ def test_t2_f15_05(cabi_driver, e2e_config, e2e_tmp, phase):
 
     def _check():
         assert unified_files, f"No unified M4 SQLite store created alongside legacy edits.json in {edits_dir}"
+        rb = cabi_driver.run_json_payload(
+            "gui-store",
+            _sync_req(data_dir, p1, {"contrast": 1.15, "processing_version": 3}),
+            e2e_tmp,
+        )
+        assert rb.ok and (rb.data.get("result") or {}).get("action") == "updated", rb.data
+        blobs = _read_unified_blobs(data_dir, p1)
+        joined = " ".join(blobs)
+        assert blobs and "1.25" in joined and "-1.5" not in joined, (
+            f"Re-open clobbered newer exposure=1.25 with stale legacy -1.5: {blobs}"
+        )
 
     phase.strict_gate("T2-F15-05", _check, "Unified persistence store must exist and ignore stale legacy edits on re-open")
 

@@ -251,16 +251,27 @@ def test_t2_f19_04(mac_probe, e2e_config, e2e_tmp, phase):
 def test_t2_f19_05(mac_probe, e2e_config, e2e_tmp, phase):
     """T2-F19-05: Multi-item batch export stays bounded in RSS and demonstrates 3-stage pipeline overlap."""
     in_dir = e2e_tmp / "inputs"
+    out_single_warm = e2e_tmp / "out_1_warm"
     out_single = e2e_tmp / "out_1"
+    out_serial = e2e_tmp / "out_serial"
     out_batch = e2e_tmp / "out_6"
     in_dir.mkdir(parents=True, exist_ok=True)
 
     arw = e2e_config.sample_dsc06251_arw()
     copies = []
+    input_args: list[str] = []
     for idx in range(6):
         dst = in_dir / f"item_{idx}.ARW"
         shutil.copy2(arw, dst)
         copies.append(dst)
+        input_args.extend(["--input", str(dst)])
+
+    r1_warm, d1_warm_raw = mac_probe.run(
+        "batch-export",
+        ["--input", str(copies[0]), "--out-dir", str(out_single_warm), "--work-dir", str(e2e_tmp / "w1_warm")],
+    )
+    d1_warm = _parse_trailing_json(r1_warm.stdout, d1_warm_raw)
+    assert d1_warm.get("batch_succeeded_count") == 1
 
     r1, d1_raw = mac_probe.run(
         "batch-export",
@@ -269,32 +280,31 @@ def test_t2_f19_05(mac_probe, e2e_config, e2e_tmp, phase):
     d1 = _parse_trailing_json(r1.stdout, d1_raw)
     assert d1.get("batch_succeeded_count") == 1
 
-    r2, d2_raw = mac_probe.run(
+    r_serial, d_serial_raw = mac_probe.run(
         "batch-export",
-        ["--input", str(copies[0]), "--input", str(copies[1]), "--out-dir", str(e2e_tmp / "out_2"), "--work-dir", str(e2e_tmp / "w2")],
+        ["--serial", "--warmup", "--out-dir", str(out_serial), "--work-dir", str(e2e_tmp / "w_serial"), *input_args],
+        timeout=300.0,
     )
-    d2 = _parse_trailing_json(r2.stdout, d2_raw)
-    assert d2.get("batch_succeeded_count") == 2
+    d_serial = _parse_trailing_json(r_serial.stdout, d_serial_raw)
+    assert d_serial.get("batch_succeeded_count") == 6
 
-    batch_args = []
-    for c in copies:
-        batch_args.extend(["--input", str(c)])
-    batch_args.extend(["--out-dir", str(out_batch), "--work-dir", str(e2e_tmp / "w6")])
-    r6, d6_raw = mac_probe.run("batch-export", batch_args)
+    r6, d6_raw = mac_probe.run(
+        "batch-export",
+        ["--warmup", "--out-dir", str(out_batch), "--work-dir", str(e2e_tmp / "w6"), *input_args],
+        timeout=300.0,
+    )
     d6 = _parse_trailing_json(r6.stdout, d6_raw)
     assert d6.get("batch_succeeded_count") == 6
 
-    single_ms = max(1.0, float(d1.get("elapsed_ms") or 1.0))
-    marginal_ms = float(d2.get("elapsed_ms") or 0.0) - single_ms
-    serial_est_ms = (single_ms + 5.0 * marginal_ms) if marginal_ms > 0.0 else (6.0 * single_ms)
+    serial_6_ms = max(1.0, float(d_serial.get("elapsed_ms") or 1.0))
     batch_ms = float(d6.get("elapsed_ms") or 0.0)
     single_rss = max(1.0, float(d1.get("max_rss_mib") or 1.0))
     batch_rss = float(d6.get("max_rss_mib") or 0.0)
-    speedup_ratio = batch_ms / max(serial_est_ms, 1.0)
+    speedup_ratio = batch_ms / serial_6_ms
     rss_ratio = batch_rss / single_rss
     phase.record_metrics(
-        single_ms=single_ms,
-        batch_ms=batch_ms,
+        serial_6_ms=round(serial_6_ms, 1),
+        batch_ms=round(batch_ms, 1),
         speedup_ratio=round(speedup_ratio, 3),
         single_rss_mib=single_rss,
         batch_rss_mib=batch_rss,

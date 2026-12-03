@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 from typing import Any
 
@@ -39,6 +41,43 @@ def _has_unified_store(data_dir: Path) -> bool:
         if list(data_dir.rglob(pattern)):
             return True
     return False
+
+
+def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[list[str], int]:
+    """Read back migrated records from SQLite or sharded JSON store for opaque-box verification."""
+    needles = {str(photo_path), str(photo_path.resolve()), photo_path.name}
+    matched_blobs: list[str] = []
+    total_rows = 0
+
+    for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
+        for db_path in sorted(data_dir.rglob(db_pat)):
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                tables = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                    ).fetchall()
+                ]
+                for tbl in tables:
+                    rows = conn.execute(f'SELECT * FROM "{tbl}"').fetchall()
+                    total_rows = max(total_rows, len(rows))
+                    for row in rows:
+                        blob = " ".join(str(col) for col in row if col is not None)
+                        if any(n in blob for n in needles):
+                            matched_blobs.append(blob)
+            finally:
+                conn.close()
+
+    for json_path in sorted((data_dir / "Edits").rglob("*.json")):
+        if json_path.name == "edits.json" or ".bak" in json_path.name:
+            continue
+        text = json_path.read_text(encoding="utf-8", errors="replace")
+        total_rows += 1
+        if any(n in text for n in needles):
+            matched_blobs.append(text)
+
+    return matched_blobs, total_rows
 
 
 # ============================================================================
@@ -180,19 +219,26 @@ def test_t1_f15_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     edits_dir.mkdir(parents=True, exist_ok=True)
 
     photo_0 = e2e_tmp / "photo_000.dng"
+    photo_99 = e2e_tmp / "photo_099.dng"
     shutil.copy2(e2e_config.fixture("linear-uncompressed.dng"), photo_0)
+    shutil.copy2(e2e_config.fixture("linear-uncompressed.dng"), photo_99)
 
     records: dict[str, Any] = {}
     for i in range(100):
-        p = str(photo_0) if i == 0 else str(e2e_tmp / f"photo_{i:03d}.dng")
+        if i == 0:
+            p = str(photo_0)
+        elif i == 99:
+            p = str(photo_99)
+        else:
+            p = str(e2e_tmp / f"photo_{i:03d}.dng")
         records[p] = {
-            "identity": {"path": p, "size": 5058, "modified": 750000000.0 + i, "fileNumber": 1000 + i},
+            "identity": {"path": p, "size": photo_0.stat().st_size, "modified": 750000000.0 + i, "fileNumber": 1000 + i},
             "state": {
-                "filmID": "",
+                "filmID": "provia-legacy" if i == 99 else "",
                 "settings": {"exposure": round(0.01 * i, 3), "processing": {"family": "rawlab", "version": 3, "quality": "standard"}},
             },
         }
-    edits_file = _write_json(edits_dir / "edits.json", {"version": 1, "records": records})
+    _write_json(edits_dir / "edits.json", {"version": 1, "records": records})
 
     req = {
         "data_dir": str(data_dir),
@@ -214,11 +260,33 @@ def test_t1_f15_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     def _check() -> None:
         assert has_unified, "Legacy Mac edits.json was not migrated into a unified M4 store"
         assert has_bak, "Legacy edits.json .bak safety backup missing after migration"
+        rb = cabi_driver.run_json_payload(
+            "gui-store",
+            {
+                "data_dir": str(data_dir),
+                "photo_path": str(photo_99),
+                "is_raster": False,
+                "adjustments": {"contrast": 1.15},
+            },
+            e2e_tmp,
+        )
+        assert rb.ok, rb.data
+        assert (rb.data.get("result") or {}).get("action") == "updated", (
+            f"Migrated sibling record photo_099 not found in unified store: {rb.data}"
+        )
+        blobs_0, total_rows = _inspect_unified_store_records(data_dir, photo_0)
+        blobs_99, _ = _inspect_unified_store_records(data_dir, photo_99)
+        assert total_rows >= 100, f"Expected >= 100 migrated records, found {total_rows}"
+        assert blobs_0 and "0.42" in " ".join(blobs_0), f"photo_000 exposure 0.42 missing in store: {blobs_0}"
+        joined_99 = " ".join(blobs_99)
+        assert blobs_99 and "0.99" in joined_99 and "provia-legacy" in joined_99, (
+            f"photo_099 fields lost during migration: {blobs_99}"
+        )
 
     phase.strict_gate(
         "T1-F15-03",
         _check,
-        "Legacy Mac camelCase edits.json (100 records) must auto-migrate into unified M4 store with .bak",
+        "Legacy Mac camelCase edits.json (100 records) must auto-migrate into unified M4 store with .bak and 0 field loss",
     )
 
 
@@ -231,39 +299,64 @@ def test_t1_f15_04(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     win_edits.mkdir(parents=True, exist_ok=True)
     photo_0 = e2e_tmp / "win_photo_000.dng"
     shutil.copy2(e2e_config.fixture("linear-uncompressed.dng"), photo_0)
+    dng_size = photo_0.stat().st_size
 
     pascal_records: dict[str, Any] = {}
     for i in range(100):
         p = str(photo_0) if i == 0 else str(e2e_tmp / f"win_photo_{i:03d}.dng")
         pascal_records[p] = {
-            "Identity": {"Path": p, "Size": 5058, "ModifiedTicks": 638000000000000000 + i},
-            "State": {"Values": [round(0.01 * i, 3), 0.0, 1.0]},
+            "Identity": {"Path": p, "Size": dng_size, "ModifiedTicks": 638000000000000000 + i},
+            "Settings": {
+                "Values": [90, round(0.01 * i, 3), 5800, 0, 0, 0, 0, 0, 0, 0],
+                "ExposureMode": 1,
+                "CameraWhiteBalance": True,
+            },
+            "Look": "",
         }
     _write_json(win_edits / "edits.json", {"Version": 1, "Records": pascal_records})
 
     and_dir = e2e_tmp / "and_legacy_100"
     and_edits = and_dir / "Edits"
     and_edits.mkdir(parents=True, exist_ok=True)
-    prop_lines = [f"record.{i}.path={e2e_tmp / f'and_{i:03d}.dng'}\nrecord.{i}.exposure={0.01 * i:.3f}\n" for i in range(100)]
-    (and_edits / "edits.properties").write_text("".join(prop_lines), encoding="iso-8859-1")
+    photo_and_0 = e2e_tmp / "and_000.dng"
+    shutil.copy2(e2e_config.fixture("linear-uncompressed.dng"), photo_and_0)
+    prop_lines = ["format.version=1\n"]
+    for i in range(100):
+        p = str(photo_and_0) if i == 0 else str(e2e_tmp / f"and_{i:03d}.dng")
+        enc_id = base64.urlsafe_b64encode(p.encode("utf-8")).decode("ascii").rstrip("=")
+        prop_lines.append(
+            f"record.{enc_id}.values=0.9,{0.01 * i:.3f},-0.18,0.22,0.125,0.0,0.085,1.0,5800.0,4.5,0.25,0.0,0.0,0.0,0.0,0.0,0.0,50.0,0.0,50.0,0.0,0.0,25.0,50.0\n"
+        )
+    (and_edits / "edits.properties").write_text("".join(prop_lines), encoding="utf-8")
 
-    res = cabi_driver.run_json_payload(
+    res_win = cabi_driver.run_json_payload(
         "gui-store",
         {"data_dir": str(win_dir), "photo_path": str(photo_0), "is_raster": False, "adjustments": {"exposure": 0.2}},
+        e2e_tmp,
+    )
+    res_and = cabi_driver.run_json_payload(
+        "gui-store",
+        {"data_dir": str(and_dir), "photo_path": str(photo_and_0), "is_raster": False, "adjustments": {"exposure": 0.35}},
         e2e_tmp,
     )
     has_win_unified = _has_unified_store(win_dir)
     has_and_unified = _has_unified_store(and_dir)
     phase.record_metrics(
-        win_sync_ok=res.ok,
+        win_sync_ok=res_win.ok,
+        and_sync_ok=res_and.ok,
         has_win_unified=has_win_unified,
         has_and_unified=has_and_unified,
     )
 
     def _check() -> None:
-        assert res.ok
+        assert res_win.ok, f"gui-store failed for Windows PascalCase edits.json: {res_win.data}"
+        assert res_and.ok, f"gui-store failed for Android edits.properties: {res_and.data}"
         assert has_win_unified, "Windows PascalCase edits.json did not migrate into unified M4 store"
         assert has_and_unified, "Android edits.properties did not migrate into unified M4 store"
+        win_blobs, win_rows = _inspect_unified_store_records(win_dir, photo_0)
+        and_blobs, and_rows = _inspect_unified_store_records(and_dir, photo_and_0)
+        assert win_rows >= 100 and win_blobs, f"Windows unified store missing migrated records (rows={win_rows})"
+        assert and_rows >= 100 and and_blobs, f"Android unified store missing migrated records (rows={and_rows})"
 
     phase.strict_gate(
         "T1-F15-04",

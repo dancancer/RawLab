@@ -300,17 +300,38 @@ def test_t2_f11_05(cabi_driver, e2e_config, e2e_tmp, phase):
     """T2-F11-05: 100MB DNG (17fea9f7...dng) Metal upload/release cycle x3 leaks 0 memory after session destroy."""
     dng_60mp = e2e_config.sample_60mp_dng()
     assert dng_60mp.is_file(), f"Missing 60MP DNG sample: {dng_60mp}"
-    steps = [{"edit_json": _sdr_recipe(dng_60mp, edits={"exposure": {"mode": "preview", "ev": ev}})} for ev in (0.0, 0.3, -0.3)]
-    res = cabi_driver.run_json_payload(
-        "drag-loop",
-        {"input_path": str(dng_60mp), "gpu": "force", "preview_long_edge": 1024, "steps": steps},
-        e2e_tmp,
+    rec_file = e2e_tmp / "dng_60mp_rec.json"
+    rec_file.write_text(
+        json.dumps(_sdr_recipe(dng_60mp, edits={"exposure": {"mode": "preview", "ev": 0.15}})),
+        encoding="utf-8",
     )
-    assert res.ok
-    assert res.data["raw_decode_delta"] <= 1
-    for st in res.data["steps"]:
-        assert st["status"] == 0 and st["backend"] == "metal"
-    phase.record_metrics(decode_delta=res.data["raw_decode_delta"], step_ms=[s["elapsed_ms"] for s in res.data["steps"]])
+    res = cabi_driver.run(
+        "session-cycles",
+        [
+            "--input", str(dng_60mp),
+            "--gpu", "force",
+            "--long-edge", "1024",
+            "--cycles", "3",
+            "--edit-json-file", str(rec_file),
+        ],
+        timeout=240.0,
+    )
+    assert res.ok, f"session-cycles failed: {res.data}"
+    steps = res.data.get("steps") or []
+    assert len(steps) == 3
+    for st in steps:
+        assert st["status"] == 0 and st["backend"] == "metal", st
+    footprint_delta = float(res.data["footprint_delta_mib"])
+    max_rss_delta = float(res.data["max_rss_delta_mib"])
+    phase.record_metrics(
+        baseline_footprint_mib=round(float(res.data["baseline_footprint_mib"]), 2),
+        final_footprint_mib=round(float(res.data["final_footprint_mib"]), 2),
+        footprint_delta_mib=round(footprint_delta, 2),
+        max_rss_delta_mib=round(max_rss_delta, 2),
+        cycle_ms=[round(float(s["elapsed_ms"]), 1) for s in steps],
+    )
+    assert footprint_delta <= 64.0, f"Metal session destroy leaked {footprint_delta:.1f} MiB footprint across 3x 100MB DNG cycles"
+    assert max_rss_delta <= 128.0, f"Metal session destroy RSS grew {max_rss_delta:.1f} MiB across 3x 100MB DNG cycles"
 
 
 # ---------------------------------------------------------------------------

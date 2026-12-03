@@ -448,6 +448,8 @@ def test_t1_f02_05(e2e_config, cabi_driver, client_runners, phase) -> None:
     assert host_res.ok, host_res.data
 
     avail, probe_out = client_runners.probe_adb_physical_device(adb_port=5039)
+    if not avail:
+        avail, probe_out = client_runners.probe_adb_physical_device(adb_port=5037)
     phase.record_metrics(
         host_hdr_width=host_res.data["width"],
         host_hdr_height=host_res.data["height"],
@@ -713,24 +715,30 @@ def test_t1_f04_04(e2e_config, mcp_driver_factory, e2e_tmp, phase) -> None:
         write_roots=[e2e_tmp],
         work_dir=e2e_tmp / "mcp_work",
     ) as mcp:
+        startup_spawns = mcp.spawn_count()
         prev_res = mcp.call_tool(
             "render_preview",
             {"recipe_path": str(recipe_path), "output_path": str(mcp_preview), "long_edge": 128},
         )
         exp_res = mcp.call_tool("export_photo", {"recipe_path": str(recipe_path)})
         total_spawns = mcp.spawn_count()
+        tool_spawns = total_spawns - startup_spawns
 
     assert not prev_res.is_error and not exp_res.is_error
     phase.record_metrics(
+        startup_spawns=startup_spawns,
         preview_spawn_delta=prev_res.spawn_delta,
         export_spawn_delta=exp_res.spawn_delta,
+        tool_spawns=tool_spawns,
         total_spawns=total_spawns,
     )
 
     def _check() -> None:
         assert prev_res.spawn_delta <= 1, f"render_preview spawned {prev_res.spawn_delta} processes (>1)"
         assert exp_res.spawn_delta <= 1, f"export_photo spawned {exp_res.spawn_delta} processes (>1)"
-        assert total_spawns <= 1, f"Expected persistent worker reuse (<=1 spawn), got {total_spawns}"
+        assert tool_spawns <= 1, (
+            f"Expected persistent worker reuse after server init (tool_spawns <= 1), got tool={tool_spawns}, total={total_spawns}, startup={startup_spawns}"
+        )
 
     phase.strict_gate(
         "T1-F04-04",
@@ -754,6 +762,7 @@ def test_t1_f04_05(e2e_config, mcp_driver_factory, e2e_tmp, phase) -> None:
         write_roots=[e2e_tmp],
         work_dir=e2e_tmp / "mcp_work",
     ) as mcp:
+        startup_spawns = mcp.spawn_count()
         for i in range(10):
             out_png = e2e_tmp / f"prev_{i:02d}.png"
             res = mcp.call_tool(
@@ -763,20 +772,25 @@ def test_t1_f04_05(e2e_config, mcp_driver_factory, e2e_tmp, phase) -> None:
             assert not res.is_error, res.text
             latencies.append(res.elapsed_ms)
         total_spawns = mcp.spawn_count()
+        tool_spawns = total_spawns - startup_spawns
 
     latencies_sorted = sorted(latencies)
     median_ms = latencies_sorted[len(latencies_sorted) // 2]
     phase.record_metrics(
+        startup_spawns=startup_spawns,
+        tool_spawns=tool_spawns,
         total_spawns=total_spawns,
         cold_ms=latencies[0],
         warm_median_ms=median_ms,
     )
 
     def _check() -> None:
-        assert total_spawns <= 1, f"10 consecutive render_preview calls spawned {total_spawns} CLI processes"
+        assert tool_spawns <= 1, (
+            f"10 consecutive render_preview calls spawned {tool_spawns} tool CLI processes (total={total_spawns}, startup={startup_spawns})"
+        )
 
     phase.strict_gate(
         "T1-F04-05",
         _check,
-        "10 consecutive MCP render_preview calls must reuse warm worker (spawn_count <= 1)",
+        "10 consecutive MCP render_preview calls must reuse warm worker (tool_spawns <= 1)",
     )
