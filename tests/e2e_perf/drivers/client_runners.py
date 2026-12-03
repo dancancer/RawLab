@@ -14,11 +14,47 @@ import subprocess
 import threading
 import time
 from typing import Any, Iterator
+import xml.etree.ElementTree as ET
 
 from tests.e2e_perf.config import E2EConfig, canonical_mac_path
 
 
 _GRADLE_THREAD_LOCK = threading.Lock()
+
+# F02 Android HDR / JNI / Native host unit tests (avoids unrelated 1b2a7ca0c
+# SonyLegacyImportSessionTest 5s PTP/IP socket-timeout race, covered by F16).
+F02_ANDROID_UNIT_TEST_FILTERS: tuple[str, ...] = (
+    "--tests",
+    "*HDR*",
+    "--tests",
+    "*Hdr*",
+    "--tests",
+    "*NativeFrameContractTest*",
+    "--tests",
+    "*NativeProcessRequestTest*",
+    "--tests",
+    "*ProguardJniContractTest*",
+    "--tests",
+    "*RgbHistogramTest*",
+    "--tests",
+    "*AbiEnumMirrorTest*",
+)
+
+
+def _count_android_unit_tests(and_dir: Path) -> int:
+    results_dir = and_dir / "app/build/test-results/testDebugUnitTest"
+    if not results_dir.is_dir():
+        return 0
+    executed = 0
+    for xml_path in results_dir.glob("TEST-*.xml"):
+        try:
+            root = ET.parse(xml_path).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        tests = int(root.attrib.get("tests", "0"))
+        skipped = int(root.attrib.get("skipped", "0"))
+        executed += max(0, tests - skipped)
+    return executed
 
 
 @contextmanager
@@ -41,6 +77,7 @@ class RunnerResult:
     stdout: str
     stderr: str
     wall_ms: float
+    tests_executed: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -290,11 +327,20 @@ class ClientRunners:
         if not any(a.startswith("--max-workers") for a in args):
             args.append("--max-workers=1")
         with _android_gradle_lock(self.config):
-            return self._run_cmd(
+            res = self._run_cmd(
                 [str(gradlew), ":app:testDebugUnitTest", "--no-daemon", *args],
                 cwd=and_dir,
                 env=self._android_env(),
                 timeout=timeout,
+            )
+            tests_executed = _count_android_unit_tests(and_dir) if res.ok else 0
+            return RunnerResult(
+                cmd=res.cmd,
+                returncode=res.returncode,
+                stdout=res.stdout,
+                stderr=res.stderr,
+                wall_ms=res.wall_ms,
+                tests_executed=tests_executed,
             )
 
     def run_android_script(

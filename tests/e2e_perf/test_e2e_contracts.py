@@ -33,6 +33,7 @@ from tests.e2e_perf.catalog import (
 )
 import tests.e2e_perf.config as config_mod
 from tests.e2e_perf.config import canonical_mac_path, resolve_build_repo_root, resolve_config
+from tests.e2e_perf.drivers.client_runners import F02_ANDROID_UNIT_TEST_FILTERS, _count_android_unit_tests
 from tests.e2e_perf.phase import PHASE_BASELINE, PHASE_POST_OPT, PhaseController, TelemetryStore
 from tests.e2e_perf.reporters import build_report_payload, render_markdown_report
 
@@ -345,6 +346,27 @@ class E2EContractsTests(unittest.TestCase):
             self.assertEqual(cfg_ext.flog2_luts_dir, ext_root / "lutools/flog-2-new")
             self.assertEqual(cfg_ext.spec("adjustment-fields-v1.json"), ext_root / "Shared/specs/adjustment-fields-v1.json")
             self.assertEqual(cfg_ext.shared_fixture("abi-layout-v1.json"), ext_root / "Shared/fixtures/abi-layout-v1.json")
+
+    def test_android_unit_test_counter_and_f02_filters(self) -> None:
+        self.assertIn("*HDR*", F02_ANDROID_UNIT_TEST_FILTERS)
+        self.assertIn("*NativeFrameContractTest*", F02_ANDROID_UNIT_TEST_FILTERS)
+        self.assertIn("*ProguardJniContractTest*", F02_ANDROID_UNIT_TEST_FILTERS)
+        self.assertNotIn("*SonyLegacyImportSessionTest*", F02_ANDROID_UNIT_TEST_FILTERS)
+
+        with tempfile.TemporaryDirectory() as td:
+            and_dir = Path(td)
+            self.assertEqual(_count_android_unit_tests(and_dir), 0)
+            res_dir = and_dir / "app/build/test-results/testDebugUnitTest"
+            res_dir.mkdir(parents=True)
+            (res_dir / "TEST-HDRDisplayControllerTest.xml").write_text(
+                '<testsuite name="HDRDisplayControllerTest" tests="9" skipped="1" failures="0" errors="0"/>\n',
+                encoding="utf-8",
+            )
+            (res_dir / "TEST-NativeFrameContractTest.xml").write_text(
+                '<testsuite name="NativeFrameContractTest" tests="1" skipped="0" failures="0" errors="0"/>\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(_count_android_unit_tests(and_dir), 9)
 
     def test_infra_doc_present(self) -> None:
         doc_path = E2E_ROOT / "TEST_INFRA.md"

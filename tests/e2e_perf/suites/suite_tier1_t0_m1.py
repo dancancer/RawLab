@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from tests.e2e_perf.drivers.client_runners import F02_ANDROID_UNIT_TEST_FILTERS
+
 
 def _v5_raw_recipe(
     input_path: Path,
@@ -353,15 +355,19 @@ def test_t1_f02_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
 @pytest.mark.feature("F02")
 @pytest.mark.parity_always
 def test_t1_f02_02(client_runners, phase) -> None:
-    gradle_res = client_runners.run_android_unit_tests()
+    gradle_res = client_runners.run_android_unit_tests(list(F02_ANDROID_UNIT_TEST_FILTERS))
     lock_res = client_runners.run_android_script("jni-session-lock.sh")
     phase.record_metrics(
         gradle_rc=gradle_res.returncode,
         gradle_ms=gradle_res.wall_ms,
+        gradle_tests_executed=gradle_res.tests_executed,
         jni_lock_rc=lock_res.returncode,
         jni_lock_ms=lock_res.wall_ms,
     )
     assert gradle_res.ok, f"Gradle failed:\n{gradle_res.stdout[-2000:]}\n{gradle_res.stderr[-2000:]}"
+    assert (gradle_res.tests_executed or 0) > 0, (
+        f"Expected >0 Android F02 HDR/JNI unit tests to execute, got {gradle_res.tests_executed}"
+    )
     assert lock_res.ok, f"jni-session-lock.sh failed:\n{lock_res.stdout}\n{lock_res.stderr}"
 
 

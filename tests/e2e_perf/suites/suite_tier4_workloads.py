@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from tests.e2e_perf.config import canonical_mac_path
+from tests.e2e_perf.drivers.client_runners import F02_ANDROID_UNIT_TEST_FILTERS
 
 
 def _write_json(path: Path, obj: Any) -> Path:
@@ -1095,10 +1096,13 @@ def test_t4_08(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
 @pytest.mark.hw_device("android")
 def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     """T4-09: Android Gradle unit/host-JNI + jni-session-lock + NDK build + HDR native bridge + optional adb device."""
-    gradle_res = client_runners.run_android_unit_tests(["--max-workers=1"])
+    gradle_res = client_runners.run_android_unit_tests(["--max-workers=1", *F02_ANDROID_UNIT_TEST_FILTERS])
     lock_res = client_runners.run_android_script("jni-session-lock.sh")
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert gradle_res.ok, f"Gradle :app:testDebugUnitTest failed:\n{gradle_res.stdout[-2000:]}\n{gradle_res.stderr[-1000:]}"
+    assert (gradle_res.tests_executed or 0) > 0, (
+        f"Expected >0 Android F02 HDR/JNI unit tests to execute, got {gradle_res.tests_executed}"
+    )
     assert lock_res.ok, f"jni-session-lock.sh failed:\n{lock_res.stdout}\n{lock_res.stderr}"
     assert ndk_res.ok, f"ndk-compile.sh failed:\n{ndk_res.stderr[-1500:]}"
 
@@ -1142,6 +1146,7 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
 
     phase.record_metrics(
         gradle_ms=gradle_res.wall_ms,
+        gradle_tests_executed=gradle_res.tests_executed,
         jni_lock_ms=lock_res.wall_ms,
         ndk_compile_ms=ndk_res.wall_ms,
         uses_jvm_array_roundtrip=uses_jvm_arrays,
