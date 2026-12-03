@@ -57,6 +57,7 @@ class SonySshTunnelTest {
         allowPassword: Boolean = true,
         allowKeyboardInteractive: Boolean = true,
         twoStepEmptyChallenge: Boolean = false,
+        trailingEmptyChallengeAfterAuth: Boolean = false,
         authAttempts: AtomicInteger = AtomicInteger(0),
         forwardedHosts: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
         configure: (SshServer) -> Unit = {},
@@ -136,8 +137,22 @@ class SonySshTunnelTest {
                                     session.writePacket(pkt)
                                     return null
                                 }
-                                authAttempts.incrementAndGet()
-                                return username == expectedUser && responses == listOf(expectedPass)
+                                if (stage == 2) {
+                                    authAttempts.incrementAndGet()
+                                    val ok = username == expectedUser && responses == listOf(expectedPass)
+                                    if (!ok || !trailingEmptyChallengeAfterAuth) {
+                                        return ok
+                                    }
+                                    stage = 3
+                                    val trailing = InteractiveChallenge().apply {
+                                        interactionName = "Sony Access Auth"
+                                    }
+                                    val pkt = session.createBuffer(SshConstants.SSH_MSG_USERAUTH_INFO_REQUEST)
+                                    trailing.append(pkt)
+                                    session.writePacket(pkt)
+                                    return null
+                                }
+                                return responses.isEmpty()
                             }
                         }
                 },
@@ -340,7 +355,8 @@ class SonySshTunnelTest {
 
     @Test
     fun wrongPasswordThrowsSshAuthenticationException() {
-        val (server, sshPort, expectedFingerprint) = startTestSshServer()
+        val authAttempts = AtomicInteger(0)
+        val (server, sshPort, expectedFingerprint) = startTestSshServer(authAttempts = authAttempts)
         try {
             try {
                 SonySshTunnel.connect(
@@ -353,10 +369,122 @@ class SonySshTunnelTest {
                 )
                 fail("Expected SshAuthenticationException")
             } catch (_: SshAuthenticationException) {
-                // Expected
+                assertEquals(
+                    "Single connect() with wrong password must not retry and burn PAM lockout counter",
+                    1,
+                    authAttempts.get(),
+                )
             }
         } finally {
             server.stop(true)
+        }
+    }
+
+    @Test
+    fun wrongPasswordSubmitsAtMostOnceAcrossAuthModesAndTrailingPamEmptyChallengeSucceeds() {
+        // 1) PAM keyboard-interactive only (e.g. OpenSSH_8.2p1 + pam_tally2 with PasswordAuthentication no)
+        run {
+            val authAttempts = AtomicInteger(0)
+            val (server, sshPort, fp) = startTestSshServer(
+                allowPassword = false,
+                allowKeyboardInteractive = true,
+                authAttempts = authAttempts,
+            )
+            try {
+                try {
+                    SonySshTunnel.connect(
+                        address = InetAddress.getLoopbackAddress(),
+                        username = "sonyuser",
+                        password = "bad-password",
+                        expectedFingerprint = fp,
+                        port = sshPort,
+                        timeoutMs = 3_000,
+                    )
+                    fail("Expected SshAuthenticationException")
+                } catch (_: SshAuthenticationException) {
+                    assertEquals(1, authAttempts.get())
+                }
+            } finally {
+                server.stop(true)
+            }
+        }
+
+        // 2) password only
+        run {
+            val authAttempts = AtomicInteger(0)
+            val (server, sshPort, fp) = startTestSshServer(
+                allowPassword = true,
+                allowKeyboardInteractive = false,
+                authAttempts = authAttempts,
+            )
+            try {
+                try {
+                    SonySshTunnel.connect(
+                        address = InetAddress.getLoopbackAddress(),
+                        username = "sonyuser",
+                        password = "bad-password",
+                        expectedFingerprint = fp,
+                        port = sshPort,
+                        timeoutMs = 3_000,
+                    )
+                    fail("Expected SshAuthenticationException")
+                } catch (_: SshAuthenticationException) {
+                    assertEquals(1, authAttempts.get())
+                }
+            } finally {
+                server.stop(true)
+            }
+        }
+
+        // 3) Pre-auth + post-auth empty PAM challenges succeed with 1 attempt; wrong password still submits once
+        run {
+            val wrongAttempts = AtomicInteger(0)
+            val (wrongServer, wrongPort, wrongFp) = startTestSshServer(
+                allowPassword = false,
+                allowKeyboardInteractive = false,
+                twoStepEmptyChallenge = true,
+                trailingEmptyChallengeAfterAuth = true,
+                authAttempts = wrongAttempts,
+            )
+            try {
+                try {
+                    SonySshTunnel.connect(
+                        address = InetAddress.getLoopbackAddress(),
+                        username = "sonyuser",
+                        password = "bad-password",
+                        expectedFingerprint = wrongFp,
+                        port = wrongPort,
+                        timeoutMs = 3_000,
+                    )
+                    fail("Expected SshAuthenticationException")
+                } catch (_: SshAuthenticationException) {
+                    assertEquals(1, wrongAttempts.get())
+                }
+            } finally {
+                wrongServer.stop(true)
+            }
+
+            val okAttempts = AtomicInteger(0)
+            val (okServer, okPort, okFp) = startTestSshServer(
+                allowPassword = false,
+                allowKeyboardInteractive = false,
+                twoStepEmptyChallenge = true,
+                trailingEmptyChallengeAfterAuth = true,
+                authAttempts = okAttempts,
+            )
+            try {
+                SonySshTunnel.connect(
+                    address = InetAddress.getLoopbackAddress(),
+                    username = "sonyuser",
+                    password = "pass1234",
+                    expectedFingerprint = okFp,
+                    port = okPort,
+                    timeoutMs = 3_000,
+                ).close()
+                assertEquals(1, okAttempts.get())
+            } finally {
+                okServer.stop(true)
+            }
         }
     }
 
