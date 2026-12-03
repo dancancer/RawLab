@@ -363,6 +363,46 @@ void testModesMoveReuseAndFallback() {
     checkPlaneParity("force_1x1", tinyForce.hdr, tinyCpu.hdr, 1e-6f);
 }
 
+void testOutputSharpeningAllVersionsParity() {
+    HDRImagePair src = makeTestHdrPair(128, 96);
+    src.hdr.at(64, 48) = {6.25f, 1.5f, 0.25f};
+    src.sdr.at(64, 48) = {1.0f, 0.5f, 0.25f};
+
+    for (uint32_t ver : {1u, 3u, 8u, 9u, 10u}) {
+        HDRRenderOptions o;
+        o.processingVersion = ver;
+        o.outputSharpening = OutputSharpening::High;
+        const std::string label = "output_sharpen_high_v" + std::to_string(ver);
+        verifyCase(label.c_str(), src, o, 1e-6f);
+
+        const HDRImagePair cpuOut = renderHDRPair(src, o, GpuMode::Off);
+        const HDRImagePair autoOut = renderHDRPair(src, o, GpuMode::Auto);
+        const float autoHdrRel = checkPlaneParity((label + " Auto HDR").c_str(), autoOut.hdr, cpuOut.hdr, 1e-6f);
+        const float autoSdrRel = checkPlaneParity((label + " Auto SDR").c_str(), autoOut.sdr, cpuOut.sdr, 1e-6f);
+        require(autoHdrRel <= 1e-6f && autoSdrRel <= 1e-6f,
+            label + " Auto parity failed (hdr=" + std::to_string(autoHdrRel) + ", sdr=" + std::to_string(autoSdrRel) + ")");
+    }
+
+    // Verify no jump across the Auto GPU 4096-pixel threshold (63x63 vs 64x64) for processingVersion < 9.
+    for (int edge : {63, 64}) {
+        HDRImagePair edgeSrc = makeTestHdrPair(edge, edge);
+        edgeSrc.hdr.at(32, 32) = {6.25f, 1.5f, 0.25f};
+        edgeSrc.sdr.at(32, 32) = {1.0f, 0.5f, 0.25f};
+        HDRRenderOptions o;
+        o.processingVersion = 3u;
+        o.outputSharpening = OutputSharpening::High;
+        const HDRImagePair cpu = renderHDRPair(edgeSrc, o, GpuMode::Off);
+        const HDRImagePair autoRes = renderHDRPair(edgeSrc, o, GpuMode::Auto);
+        const HDRImagePair forceRes = renderHDRPair(edgeSrc, o, GpuMode::Force);
+        const float autoRel = checkPlaneParity("threshold_auto_hdr", autoRes.hdr, cpu.hdr, 1e-6f);
+        const float forceRel = checkPlaneParity("threshold_force_hdr", forceRes.hdr, cpu.hdr, 1e-6f);
+        const float autoSdrRel = checkPlaneParity("threshold_auto_sdr", autoRes.sdr, cpu.sdr, 1e-6f);
+        const float forceSdrRel = checkPlaneParity("threshold_force_sdr", forceRes.sdr, cpu.sdr, 1e-6f);
+        require(autoRel <= 1e-6f && forceRel <= 1e-6f && autoSdrRel <= 1e-6f && forceSdrRel <= 1e-6f,
+            "Threshold parity failed for edge=" + std::to_string(edge));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -423,6 +463,7 @@ int main() {
         testAllPipelineStagesParity();
         testDisplayMappingAndAnalysisParity();
         testModesMoveReuseAndFallback();
+        testOutputSharpeningAllVersionsParity();
         std::cout << "PASS hdr_gpu" << std::endl;
         return 0;
     } catch (const std::exception& e) {

@@ -2396,6 +2396,7 @@ RenderStatus Pipeline::processImpl(
         bool wbMatrixShortcutUsed = false;
         if (interactivePreview_ && viewportPreview && previewToBuffer &&
             !geometryActive && !waveletActive && !roiActive && !normalX3f && !useAI &&
+            !(atmosphereActive && std::pair{rawCache_.width, rawCache_.height} != rawNativeSize_) &&
             !rawDisplayReferred_ && !rawCache_.empty() && rawCacheWbValid_ && rawProcessor_ &&
             local.wbMode != RenderWhiteBalanceMode::Auto &&
             rawNativeSize_.first > 0 && rawNativeSize_.second > 0) {

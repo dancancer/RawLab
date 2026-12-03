@@ -518,6 +518,15 @@ jint JNICALL mockThrowNew(JNIEnv*, jclass clazz, const char* msg) {
 }
 
 jboolean JNICALL mockExceptionCheck(JNIEnv*) { return gTlsException.active ? JNI_TRUE : JNI_FALSE; }
+jthrowable JNICALL mockExceptionOccurred(JNIEnv*) {
+    if (!gTlsException.active) return nullptr;
+    auto* obj = reinterpret_cast<FakeJObject*>(allocObj(FakeObjKind::Throwable));
+    obj->text = gTlsException.className.empty() ? "java/lang/Throwable" : gTlsException.className;
+    obj->strArg = gTlsException.message;
+    obj->intArg = gTlsException.status;
+    obj->secondIntArg = gTlsException.unsupportedReason;
+    return reinterpret_cast<jthrowable>(obj);
+}
 void JNICALL mockExceptionClear(JNIEnv*) { gTlsException = {}; }
 void JNICALL mockDeleteLocalRef(JNIEnv*, jobject) {}
 
@@ -687,6 +696,7 @@ JNINativeInterface_ makeEnvTable() {
     t.Throw = mockThrow;
     t.ThrowNew = mockThrowNew;
     t.ExceptionCheck = mockExceptionCheck;
+    t.ExceptionOccurred = mockExceptionOccurred;
     t.ExceptionClear = mockExceptionClear;
     t.DeleteLocalRef = mockDeleteLocalRef;
     t.GetMethodID = mockGetMethodID;
@@ -3298,9 +3308,28 @@ void testHdrDisplayDirectBitmapAndRetain() {
     const jboolean cancelOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(
         env.ptr(), nullptr, hdrFloats, sdrFloats, w, h, 2.0f, 2.0f, 0, cancelBmp, runnable);
     ex = consumeException();
-    require(cancelOk == JNI_FALSE && ex.active && gRunnableCallCount == 2 &&
+    require(cancelOk == JNI_FALSE && ex.active &&
+            ex.className == "java/lang/IllegalStateException" && ex.message == "cancelled" &&
+            gRunnableCallCount == 2 &&
             asFake(cancelBmp)->bitmapLockCount == 1 && asFake(cancelBmp)->bitmapUnlockCount == 1,
-        "nativeDisplayFloatBitmap mid-band cancellation stops at band 2 and unlocks bitmap symmetrically");
+        "nativeDisplayFloatBitmap mid-band cancellation stops at band 2, preserves exception, and unlocks bitmap symmetrically");
+
+    // Pair path cancellation also unlocks F16BitmapLock via ExceptionOccurred and preserves pending exception.
+    const jlong pCancel = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(
+        env.ptr(), nullptr, 0, makeJString("hdr-direct.jpg"), 0, -1, nullptr);
+    require(pCancel > 0 && !consumeException().active, "Decode HDR pair for cancellation check");
+    jobject pairCancelBmp = makeFakeF16Bitmap(2, 2, 0);
+    gCancelRunnableCallsRemaining = 1;
+    gRunnableCallCount = 0;
+    const jboolean pairCancelOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
+        env.ptr(), nullptr, pCancel, 2.0f, 2.0f, 0, pairCancelBmp, runnable);
+    ex = consumeException();
+    require(pairCancelOk == JNI_FALSE && ex.active &&
+            ex.className == "java/lang/IllegalStateException" && ex.message == "cancelled" &&
+            gRunnableCallCount == 1 &&
+            asFake(pairCancelBmp)->bitmapLockCount == 1 && asFake(pairCancelBmp)->bitmapUnlockCount == 1,
+        "nativeDisplayPairBitmap cancellation preserves pending exception across F16BitmapLock unlock");
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, pCancel);
 
     // Unrepresentable value (>65504) returns JNI_FALSE without exception; NaN throws IllegalArgumentException.
     jfloatArray overFloats = makeJFloatArray(std::vector<jfloat>(12, 70000.0f));

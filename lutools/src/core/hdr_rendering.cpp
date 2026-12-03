@@ -912,10 +912,10 @@ void validateHDRRenderOptions(const HDRRenderOptions& o) {
         !std::all_of(o.tone.channels.begin(), o.tone.channels.end(),
             [endpoints](const auto& c) { return validToneCurve(c, endpoints); }))
         throw std::invalid_argument("Invalid HDR channel curves");
-    if (o.processingVersion >= kHdrProcessingV2GradingCurveVersion &&
-        (!o.tone.parametric.valid() ||
-         o.outputSharpening < OutputSharpening::Off || o.outputSharpening > OutputSharpening::High))
-        throw std::invalid_argument("Invalid HDR v9 tone parametric or output sharpening settings");
+    if (o.outputSharpening < OutputSharpening::Off || o.outputSharpening > OutputSharpening::High)
+        throw std::invalid_argument("Invalid HDR output sharpening settings");
+    if (o.processingVersion >= kHdrProcessingV2GradingCurveVersion && !o.tone.parametric.valid())
+        throw std::invalid_argument("Invalid HDR v9 tone parametric settings");
     if (o.processingVersion >= kHdrProcessingColorVersion &&
         (!inRange(o.color.vibrance, -100, 100) || !o.color.hsl.valid() || !o.color.grading.valid()))
         throw std::invalid_argument("Invalid HDR color settings");

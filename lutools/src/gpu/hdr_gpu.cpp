@@ -373,9 +373,7 @@ HdrGpuRenderPlan buildHdrGpuRenderPlan(
     plan.hasEdit = hasToneOrColorEditActive(options, isHdr);
     plan.hasDetail = options.hasDetail();
     plan.hasEffects = options.hasPhotoEffects();
-    plan.outputSharpenStrength = (options.processingVersion >= kHdrProcessingV2GradingCurveVersion)
-        ? outputSharpeningStrengthValue(options.outputSharpening)
-        : 0.0f;
+    plan.outputSharpenStrength = outputSharpeningStrengthValue(options.outputSharpening);
     plan.hasOutputSharpening = plan.outputSharpenStrength > 0.0f && plan.outWidth > 1 && plan.outHeight > 1;
     plan.peakLimit = (isHdr && options.processingVersion >= kHdrProcessingRenditionVersion &&
                       options.rendition.peakLimitEV > 0.0f)
