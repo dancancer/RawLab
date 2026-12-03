@@ -7,6 +7,7 @@
 #include "core/hdr_look.h"
 #include "core/hdr_pipeline.h"
 #include "core/hdr_progress.h"
+#include "gpu/hdr_gpu.h"
 #include "core/photo_rendering.h"
 #include "core/proraw_source.h"
 #include "platform/hdr_image.h"
@@ -610,6 +611,7 @@ sony2fuji_status sony2fuji_hdr_render(sony2fuji_session* sessionHandle, const so
         const auto options = parseRenderOptions(request, session, &lookPath);
         const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
         const HdrProgressScope progress(hdrSessionProgress(session));
+        const hdr::ScopedHdrGpuMode gpuScope(hdrSessionGpuMode(session));
         checkProcessingCancellation();
         reportHdrProgress(0, 1000);
         auto rendered = hdr::renderPair(input->pixels, source->owner_token != 0, options);
@@ -1353,6 +1355,7 @@ sony2fuji_status sony2fuji_hdr_render_json(
         const auto options = buildHdrRenderOptionsFromJson(exec_options, edit_state_json, &session, true, &lookPath);
         const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
         const HdrProgressScope progress(hdrSessionProgress(session));
+        const hdr::ScopedHdrGpuMode gpuScope(hdrSessionGpuMode(session));
         checkProcessingCancellation();
         reportHdrProgress(0, 1000);
         auto rendered = hdr::renderPair(input->pixels, source->owner_token != 0, options);

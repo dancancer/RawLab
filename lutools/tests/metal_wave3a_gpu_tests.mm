@@ -391,12 +391,16 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
 
     // Concurrent ScopedFilterContext execution across 2 threads (no global denoise mutex serialization).
     constexpr int w = 64, h = 64;
-    std::vector<float> guide(w * h, 0.5f), srcPlane(w * h, 0.25f);
+    std::vector<float> guide(w * h * 3, 0.5f), srcPlane(w * h * 2, 0.25f);
     for (int i = 0; i < w * h; ++i) {
-        guide[i] = 0.2f + 0.6f * static_cast<float>(i % w) / w;
-        srcPlane[i] = guide[i] + ((i % 3) - 1) * 0.05f;
+        const float base = 0.2f + 0.6f * static_cast<float>(i % w) / w;
+        guide[i * 3 + 0] = base;
+        guide[i * 3 + 1] = base * 0.9f + 0.05f;
+        guide[i * 3 + 2] = 0.85f - 0.5f * base;
+        srcPlane[i * 2 + 0] = base + ((i % 3) - 1) * 0.05f;
+        srcPlane[i * 2 + 1] = base * 0.7f - ((i % 5) - 2) * 0.03f;
     }
-    std::vector<float> outA(w * h, 0.0f), outB(w * h, 0.0f);
+    std::vector<float> outA(w * h * 2, 0.0f), outB(w * h * 2, 0.0f);
     bool okA = false, okB = false;
 
     std::thread t1([&]() {

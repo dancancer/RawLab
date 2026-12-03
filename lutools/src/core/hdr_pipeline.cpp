@@ -13,6 +13,7 @@
 #include "core/proraw_source.h"
 #include "core/rendered_dng.h"
 #include "core/sha256.h"
+#include "gpu/hdr_gpu.h"
 #include "platform/hdr_image.h"
 
 #include <algorithm>
@@ -693,7 +694,8 @@ HDRImagePair renderPair(HDRImagePair& source, bool ownedSource, const HDRRenderO
             uint64_t(size.first) * std::min(size.second, hdrDetailBandHeight + 2 * halo) * sizeof(float);
     }
     admitMemory((ownedSource ? (pixels + editPixels) * 24 : pixels * 24) + extra);
-    return ownedSource ? renderHDRPair(source, options) : renderHDRPair(std::move(source), options);
+    const GpuMode gpuMode = currentHdrGpuMode();
+    return ownedSource ? renderHDRPair(source, options, gpuMode) : renderHDRPair(std::move(source), options, gpuMode);
 }
 
 RoiRenderOutput renderPairROI(HDRImagePair& source, const std::string& lookPath,

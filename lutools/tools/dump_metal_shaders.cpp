@@ -2,6 +2,7 @@
 #include "gpu/metal_eaw_shader.h"
 #include "gpu/metal_dcp_shader.h"
 #include "gpu/metal_effects_shader.h"
+#include "gpu/metal_hdr_shader.h"
 #include "gpu/metal_lut_shader.h"
 #include "gpu/metal_sharpen_shader.h"
 #include "gpu/metal_stats_shader.h"
@@ -71,5 +72,6 @@ kernel void photoEffects(
     writeShader("sharpen", kNoiseAwareSharpenShader);
     writeShader("lut", sony2fuji::kMetalLutShaderSource);
     writeShader("stats", sony2fuji::kMetalStatsShaderSource);
+    writeShader("hdr_pipeline", sony2fuji::hdr::metalHdrShaderSource());
     return 0;
 }

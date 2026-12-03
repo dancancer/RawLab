@@ -2,6 +2,7 @@
 #include "core/hdr_hwy.h"
 #include "core/parallel_pixels.h"
 #include "core/simd_float.h"
+#include "gpu/hdr_gpu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -303,11 +304,38 @@ void renderHDROutputSharpeningRange(OutputSharpening level, int width, int heigh
 } // namespace
 
 void renderHDRDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output) {
+    renderHDRDetail(plan, input, output, hdr::currentHdrGpuMode());
+}
+
+void renderHDRDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output, GpuMode gpuMode) {
+    if (gpuMode != GpuMode::Off) {
+        hdr::HdrGpuOutcome outcome;
+        if (hdr::hdrGpuRenderDetail(plan, input, output, gpuMode, &outcome)) {
+            return;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw std::runtime_error(outcome.message.empty() ? "Forced HDR detail GPU render unavailable" : outcome.message);
+        }
+    }
     renderHDRDetailRange(plan, input, 0, plan.height, output, 0, plan.height);
 }
 
 void renderHDROutputSharpening(OutputSharpening level, int width, int height, double peak,
     const RGB* input, RGB* output) {
+    renderHDROutputSharpening(level, width, height, peak, input, output, hdr::currentHdrGpuMode());
+}
+
+void renderHDROutputSharpening(OutputSharpening level, int width, int height, double peak,
+    const RGB* input, RGB* output, GpuMode gpuMode) {
+    if (gpuMode != GpuMode::Off && level != OutputSharpening::Off && width > 1 && height > 1) {
+        hdr::HdrGpuOutcome outcome;
+        if (hdr::hdrGpuRenderOutputSharpening(level, width, height, peak, input, output, gpuMode, &outcome)) {
+            return;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw std::runtime_error(outcome.message.empty() ? "Forced HDR output sharpening GPU unavailable" : outcome.message);
+        }
+    }
     renderHDROutputSharpeningRange(level, width, height, peak, input, 0, height, output, 0, height);
 }
 

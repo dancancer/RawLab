@@ -3,6 +3,7 @@
 #include "core/hdr_progress.h"
 #include "core/processing_cancellation.h"
 #include "sony2fuji/common.h"
+#include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lens_correction.h"
 #include <memory>
 #include <string>
@@ -32,6 +33,7 @@ private:
 
 // HDR 不继承旧会话的 RAW/外观状态；以下私有入口限定会话访问。
 bool hdrSessionForcesGPU(const SessionLease& session);
+sony2fuji::GpuMode hdrSessionGpuMode(const SessionLease& session);
 bool hdrSessionUsesLegacySonyCrop(const SessionLease& session);
 void hdrSessionDidRenderCPU(const SessionLease& session);
 sony2fuji::ProcessingCancellation hdrSessionCancellation(const SessionLease& session);

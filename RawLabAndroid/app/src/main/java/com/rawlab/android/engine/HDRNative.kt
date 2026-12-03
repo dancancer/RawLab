@@ -1,6 +1,7 @@
 package com.rawlab.android.engine
 
 import android.graphics.Bitmap
+import android.hardware.HardwareBuffer
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.photo.HDRSourceInfo
@@ -195,6 +196,15 @@ internal object NativeHDRBridge {
         checkCancellation: Runnable? = null,
     ): Boolean = nativeDisplayPairBitmap(pairHandle, displayHeadroom, contentHeadroom, flags, bitmap, checkCancellation)
 
+    /** 直接把持有中的原生 HDR/SDR 对写入 R16G16B16A16_FLOAT HardwareBuffer；不可用或超出半精度范围时返回 null。 */
+    fun displayPairHardwareBuffer(
+        pairHandle: Long,
+        displayHeadroom: Float,
+        contentHeadroom: Float,
+        flags: Int,
+        checkCancellation: Runnable? = null,
+    ): HardwareBuffer? = nativeDisplayPairHardwareBuffer(pairHandle, displayHeadroom, contentHeadroom, flags, checkCancellation)
+
     /** 把合成浮点平面直接写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
     fun displayFloatBitmap(
         hdr: FloatArray,
@@ -300,6 +310,9 @@ internal object NativeHDRBridge {
     @JvmStatic
     private external fun nativeDisplayPairBitmap(pair: Long, displayHeadroom: Float, contentHeadroom: Float,
         flags: Int, bitmap: Bitmap, cancelCallback: Runnable?): Boolean
+    @JvmStatic
+    private external fun nativeDisplayPairHardwareBuffer(pair: Long, displayHeadroom: Float, contentHeadroom: Float,
+        flags: Int, cancelCallback: Runnable?): HardwareBuffer?
     @JvmStatic
     private external fun nativeDisplayFloatBitmap(hdr: FloatArray, sdr: FloatArray, width: Int, height: Int,
         displayHeadroom: Float, contentHeadroom: Float, flags: Int, bitmap: Bitmap, cancelCallback: Runnable?): Boolean

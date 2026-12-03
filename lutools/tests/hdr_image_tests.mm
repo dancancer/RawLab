@@ -264,8 +264,19 @@ void tiledExports(NSURL* directory) API_AVAILABLE(macos(15.0), ios(18.0)) {
         require(maxPrevDiff <= 2 && prevMae <= 1e-3,
                 "Tiled DNG JPEG preview exceeded Core Image #693 parity tolerance");
     }
-    // Deterministic in-memory stream source bypasses Core Image non-determinism (#693) for byte-exact DNG parity.
+    // Deterministic in-memory stream source bypasses Core Image and GPU/CPU float rounding differences for byte-exact DNG parity.
     {
+        sony2fuji_session* cpuSession = nullptr;
+        require(sony2fuji_session_create(&cpuSession) == SONY2FUJI_STATUS_OK, "Deterministic CPU reference session failed");
+        struct CpuSessionGuard {
+            sony2fuji_session* s;
+            ~CpuSessionGuard() { sony2fuji_session_destroy(s); }
+        } cpuSessionGuard{cpuSession};
+        auto cpuGpu = init<sony2fuji_gpu_config>();
+        cpuGpu.mode = SONY2FUJI_GPU_OFF;
+        require(sony2fuji_session_set_gpu_config(cpuSession, &cpuGpu) == SONY2FUJI_STATUS_OK,
+            "Deterministic CPU reference GPU_OFF failed");
+
         auto memPair = init<sony2fuji_hdr_image_pair_v1>();
         auto bindPlane = [&](const ImageData& plane, float headroom, uint32_t kind) {
             auto b = init<sony2fuji_hdr_buffer_v1>();
@@ -290,7 +301,7 @@ void tiledExports(NSURL* directory) API_AVAILABLE(macos(15.0), ios(18.0)) {
         memPair.source_headroom_kind = SONY2FUJI_HDR_HEADROOM_DECLARED;
 
         auto memRendered = init<sony2fuji_hdr_image_pair_v1>();
-        require(sony2fuji_hdr_render(session, &memPair, &request, &memRendered, &diagnostic) == SONY2FUJI_STATUS_OK,
+        require(sony2fuji_hdr_render(cpuSession, &memPair, &request, &memRendered, &diagnostic) == SONY2FUJI_STATUS_OK,
             "Deterministic in-memory HDR render failed");
         struct MemPairGuard {
             sony2fuji_hdr_image_pair_v1& p;
@@ -326,7 +337,7 @@ void tiledExports(NSURL* directory) API_AVAILABLE(macos(15.0), ios(18.0)) {
         auto memConfig = config;
         memConfig.base_color = SONY2FUJI_HDR_COLOR_SRGB;
         auto memResult = init<sony2fuji_hdr_stream_result_v1>();
-        require(sony2fuji_hdr_export_tiled(session, nullptr, &memStream, original.c_str(), &request, &memConfig,
+        require(sony2fuji_hdr_export_tiled(cpuSession, nullptr, &memStream, original.c_str(), &request, &memConfig,
             SONY2FUJI_HDR_TILED_SDR_DNG, scratch.c_str(), memDngTiled.c_str(), &memResult, &diagnostic) == SONY2FUJI_STATUS_OK,
             "Deterministic stream tiled DNG export failed");
         require(read(memDngTiled) == read(memDngRef),

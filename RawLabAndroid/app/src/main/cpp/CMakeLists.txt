@@ -35,7 +35,7 @@ foreach(denoise_target wavelib opencv_core opencv_imgproc)
 endforeach()
 add_library(rawlab-jni SHARED jni_sdr.cpp jni_hdr.cpp jni_hdr_display.cpp jni_lens_lut.cpp jni_inspection.cpp jni_viewport.cpp jni_camera_protocol.cpp jni_camera_focus.cpp)
 target_include_directories(rawlab-jni PRIVATE "${REPO}/lutools/include")
-target_link_libraries(rawlab-jni PRIVATE sony2fuji_core jnigraphics)
+target_link_libraries(rawlab-jni PRIVATE sony2fuji_core jnigraphics android)
 target_link_options(rawlab-jni PRIVATE "-Wl,-z,max-page-size=16384")
 set(x3f_packaged_notices "${CMAKE_CURRENT_LIST_DIR}/../../../build/generated/x3fNotices/${CMAKE_BUILD_TYPE}/licenses/x3f/${ANDROID_ABI}")
 add_custom_target(rawlab_android_x3f_notices

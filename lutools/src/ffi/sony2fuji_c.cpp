@@ -276,6 +276,11 @@ bool hdrSessionForcesGPU(const SessionLease& session) {
     return raw && raw->pipeline.gpuMode() == sony2fuji::GpuMode::Force;
 }
 
+sony2fuji::GpuMode hdrSessionGpuMode(const SessionLease& session) {
+    const auto* raw = session.constRaw();
+    return raw ? raw->pipeline.gpuMode() : sony2fuji::GpuMode::Auto;
+}
+
 bool hdrSessionUsesLegacySonyCrop(const SessionLease& session) {
     const auto* raw = session.constRaw();
     return raw ? raw->pipeline.usesLegacySonyCrop() : true;

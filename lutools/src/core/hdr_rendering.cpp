@@ -6,6 +6,7 @@
 #include "core/hdr_resample.h"
 #include "core/parallel_pixels.h"
 #include "core/photo_tone_curve.h"
+#include "gpu/hdr_gpu.h"
 
 #include <algorithm>
 #include <array>
@@ -359,7 +360,7 @@ void finishDetail(ImageData& image, const HDRRenderOptions& options, bool hdr) {
     const auto plan = planHDRDetail(image.width, image.height, options.detail, peak,
         [&](int x, int y) { return image.at(x, y); });
     ImageData output(image.width, image.height);
-    renderHDRDetail(plan, image.pixels.data(), output.pixels.data());
+    renderHDRDetail(plan, image.pixels.data(), output.pixels.data(), GpuMode::Off);
     image = std::move(output);
 }
 
@@ -369,7 +370,7 @@ void finishOutputSharpening(ImageData& image, const HDRRenderOptions& options, b
     const double peak = hdr && options.rendition.peakLimitEV > 0 ? std::exp2(double(options.rendition.peakLimitEV)) : 0;
     ImageData output(image.width, image.height);
     renderHDROutputSharpening(options.outputSharpening, image.width, image.height, peak,
-        image.pixels.data(), output.pixels.data());
+        image.pixels.data(), output.pixels.data(), GpuMode::Off);
     image = std::move(output);
 }
 
@@ -447,7 +448,22 @@ HDRImagePair renderHDRPairOwned(HDRImagePair source, const HDRRenderOptions& o) 
 } // namespace
 
 HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o) {
+    return renderHDRPair(source, o, hdr::hasScopedHdrGpuMode() ? hdr::currentHdrGpuMode() : GpuMode::Off);
+}
+
+HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o, GpuMode gpuMode) {
     validateRenderInput(source, o);
+    if (gpuMode != GpuMode::Off) {
+        HDRImagePair gpuOut;
+        hdr::HdrGpuOutcome outcome;
+        if (hdr::hdrGpuRenderPair(source, nullptr, o, gpuMode, gpuOut, &outcome)) {
+            reportHdrProgress(1000, 1000);
+            return gpuOut;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw std::runtime_error(outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message);
+        }
+    }
     HDRImagePair result;
     result.nativeWidth = source.nativeWidth;
     result.nativeHeight = source.nativeHeight;
@@ -513,7 +529,22 @@ HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o
 }
 
 HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& o) {
+    return renderHDRPair(std::move(source), o, hdr::hasScopedHdrGpuMode() ? hdr::currentHdrGpuMode() : GpuMode::Off);
+}
+
+HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& o, GpuMode gpuMode) {
     validateRenderInput(source, o);
+    if (gpuMode != GpuMode::Off) {
+        HDRImagePair gpuOut;
+        hdr::HdrGpuOutcome outcome;
+        if (hdr::hdrGpuRenderPair(source, &source, o, gpuMode, gpuOut, &outcome)) {
+            reportHdrProgress(1000, 1000);
+            return gpuOut;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw std::runtime_error(outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message);
+        }
+    }
     return renderHDRPairOwned(std::move(source), o);
 }
 

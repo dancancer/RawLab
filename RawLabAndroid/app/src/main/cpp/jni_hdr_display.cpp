@@ -1,5 +1,10 @@
 #include "jni_internal.h"
 
+#if defined(__ANDROID__)
+#include <android/hardware_buffer.h>
+#include <android/hardware_buffer_jni.h>
+#endif
+
 #include <algorithm>
 #include <cstdint>
 #include <new>
@@ -46,10 +51,51 @@ struct F16BitmapLock {
         }
     }
 
-    ~F16BitmapLock() { if (locked) AndroidBitmap_unlockPixels(env, bitmap); }
+    void unlock() {
+        if (locked) {
+            jthrowable pending = env->ExceptionCheck() ? env->ExceptionOccurred() : nullptr;
+            if (pending) env->ExceptionClear();
+            AndroidBitmap_unlockPixels(env, bitmap);
+            locked = nullptr;
+            if (pending) {
+                env->Throw(pending);
+                env->DeleteLocalRef(pending);
+            }
+        }
+    }
+    ~F16BitmapLock() { unlock(); }
     F16BitmapLock(const F16BitmapLock&) = delete;
     F16BitmapLock& operator=(const F16BitmapLock&) = delete;
 };
+
+#if defined(__ANDROID__)
+struct HardwareBufferGuard {
+    AHardwareBuffer* buf = nullptr;
+    HardwareBufferGuard() = default;
+    ~HardwareBufferGuard() { if (buf) AHardwareBuffer_release(buf); }
+    HardwareBufferGuard(const HardwareBufferGuard&) = delete;
+    HardwareBufferGuard& operator=(const HardwareBufferGuard&) = delete;
+};
+
+struct HardwareBufferLock {
+    AHardwareBuffer* buf = nullptr;
+    void* locked = nullptr;
+    HardwareBufferLock(AHardwareBuffer* buffer, uint64_t usage) : buf(buffer) {
+        if (buf && AHardwareBuffer_lock(buf, usage, -1, nullptr, &locked) != 0) {
+            locked = nullptr;
+        }
+    }
+    bool unlock() {
+        if (!locked) return true;
+        const int rc = AHardwareBuffer_unlock(buf, nullptr);
+        locked = nullptr;
+        return rc == 0;
+    }
+    ~HardwareBufferLock() { unlock(); }
+    HardwareBufferLock(const HardwareBufferLock&) = delete;
+    HardwareBufferLock& operator=(const HardwareBufferLock&) = delete;
+};
+#endif
 
 sony2fuji_hdr_buffer_v1 floatPlane(void* data, uint64_t floats, uint32_t width, uint32_t height, uint64_t strideFloats) {
     sony2fuji_hdr_buffer_v1 plane{};
@@ -210,6 +256,7 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(JNIEnv* e
                 if (status != SONY2FUJI_STATUS_OK) break;
             }
         }
+        lock.unlock();
         if (status == SONY2FUJI_STATUS_OK) return JNI_TRUE;
         if (status == SONY2FUJI_STATUS_PROCESSING_ERROR) return JNI_FALSE;
         throwDisplayStatus(env, status);
@@ -260,9 +307,81 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(JNIEnv* 
             }
             if (status != SONY2FUJI_STATUS_OK) break;
         }
+        lock.unlock();
         if (status == SONY2FUJI_STATUS_OK) return JNI_TRUE;
         if (status == SONY2FUJI_STATUS_PROCESSING_ERROR) return JNI_FALSE;
         throwDisplayStatus(env, status);
     } catch (...) { handleDisplayException(env); }
     return JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairHardwareBuffer(JNIEnv* env, jclass, jlong pairId,
+    jfloat displayHeadroom, jfloat contentHeadroom, jint flags, jobject cancelCallback) {
+#if !defined(__ANDROID__)
+    (void)env; (void)pairId; (void)displayHeadroom; (void)contentHeadroom; (void)flags; (void)cancelCallback;
+    return nullptr;
+#else
+    try {
+        const auto pairOwner = acquireHdrPair(pairId);
+        const auto& hdr = pairOwner->value.hdr;
+        const auto& sdr = pairOwner->value.sdr;
+        if (!validHdrFloatPlane(hdr) || !validHdrFloatPlane(sdr) ||
+            sdr.width != hdr.width || sdr.height != hdr.height) {
+            throw std::invalid_argument("Invalid HDR display pair");
+        }
+        AHardwareBuffer_Desc request{};
+        request.width = hdr.width;
+        request.height = hdr.height;
+        request.layers = 1u;
+        request.format = AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT;
+        request.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+        HardwareBufferGuard hwBuffer;
+        if (AHardwareBuffer_allocate(&request, &hwBuffer.buf) != 0 || !hwBuffer.buf) {
+            return nullptr;
+        }
+        AHardwareBuffer_Desc actual{};
+        AHardwareBuffer_describe(hwBuffer.buf, &actual);
+        if (actual.format != AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT ||
+            actual.width != hdr.width || actual.height != hdr.height || actual.stride < hdr.width) {
+            return nullptr;
+        }
+        const uint64_t strideBytes = static_cast<uint64_t>(actual.stride) * 8u;
+        HardwareBufferLock lock(hwBuffer.buf, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN);
+        if (!lock.locked) return nullptr;
+        sony2fuji_status status = SONY2FUJI_STATUS_OK;
+        if (!cancelCallback) {
+            const uint64_t dstSize = static_cast<uint64_t>(hdr.height - 1u) * strideBytes +
+                static_cast<uint64_t>(hdr.width) * 8u;
+            status = sony2fuji_hdr_display_into(&hdr, &sdr, displayHeadroom, contentHeadroom,
+                static_cast<uint32_t>(flags), lock.locked, dstSize, strideBytes);
+        } else {
+            LocalRef runnableClass(env, nullptr);
+            jmethodID runMethod = resolveCancelRunMethod(env, cancelCallback, runnableClass);
+            if (env->ExceptionCheck()) return nullptr;
+            for (uint32_t firstRow = 0; firstRow < hdr.height; firstRow += kDisplayRowBand) {
+                env->CallVoidMethod(cancelCallback, runMethod);
+                if (env->ExceptionCheck()) return nullptr;
+                const uint32_t rows = std::min(kDisplayRowBand, hdr.height - firstRow);
+                const auto hdrSlice = rowSlice(hdr, firstRow, rows);
+                const auto sdrSlice = rowSlice(sdr, firstRow, rows);
+                uint8_t* dstSlice = static_cast<uint8_t*>(lock.locked) + static_cast<uint64_t>(firstRow) * strideBytes;
+                const uint64_t dstSize = static_cast<uint64_t>(rows - 1u) * strideBytes +
+                    static_cast<uint64_t>(hdr.width) * 8u;
+                status = sony2fuji_hdr_display_into(&hdrSlice, &sdrSlice, displayHeadroom, contentHeadroom,
+                    static_cast<uint32_t>(flags), dstSlice, dstSize, strideBytes);
+                if (status != SONY2FUJI_STATUS_OK) break;
+            }
+        }
+        if (!lock.unlock()) return nullptr;
+        if (status == SONY2FUJI_STATUS_OK) {
+            jobject javaBuffer = AHardwareBuffer_toHardwareBuffer(env, hwBuffer.buf);
+            if (!javaBuffer && env->ExceptionCheck()) return nullptr;
+            return javaBuffer;
+        }
+        if (status == SONY2FUJI_STATUS_PROCESSING_ERROR) return nullptr;
+        throwDisplayStatus(env, status);
+    } catch (...) { handleDisplayException(env); }
+    return nullptr;
+#endif
 }

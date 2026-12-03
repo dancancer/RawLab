@@ -165,6 +165,7 @@ set(CORE_SOURCES
     src/gpu/denoise.cpp
     src/gpu/compute_denoise.cpp
     src/gpu/eaw_gpu.cpp
+    src/gpu/hdr_gpu.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
@@ -190,7 +191,7 @@ list(APPEND CORE_SOURCES src/core/jpeg_mpf.cpp src/core/hdr_jpeg.cpp
 
 if(SONY2FUJI_ENABLE_GPU)
     if(WIN32)
-        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp)
+        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp src/gpu/d3d11_hdr.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_D3D11)
     endif()
     if(APPLE)
@@ -226,6 +227,8 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_sharpen_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_lut_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_stats_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_hdr_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/hdr_gpu_shader_common.h"
             COMMENT "Generating Metal shader library blob (or runtime fallback stub)"
             VERBATIM
         )
@@ -235,13 +238,14 @@ if(SONY2FUJI_ENABLE_GPU)
             src/gpu/metal_stats.mm
             src/gpu/metal_denoise.mm
             src/gpu/metal_sharpen.mm
+            src/gpu/metal_hdr.mm
             "${SONY2FUJI_METAL_EMBEDDED_CPP}"
         )
         add_compile_definitions(SONY2FUJI_ENABLE_METAL)
-        set_source_files_properties(src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        set_source_files_properties(src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm src/gpu/metal_hdr.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     endif()
     if(ANDROID)
-        list(APPEND CORE_SOURCES src/gpu/gles_lut.cpp src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp)
+        list(APPEND CORE_SOURCES src/gpu/gles_lut.cpp src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/gles_hdr.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_GLES)
     endif()
 endif()
@@ -885,6 +889,23 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS hdr ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    if(APPLE)
+        set(hdr_gpu_labels gpu hdr metal ci_macos_arm64 ci_macos_x86_64)
+    elseif(WIN32)
+        set(hdr_gpu_labels gpu hdr d3d11 ci_windows)
+    else()
+        set(hdr_gpu_labels gpu hdr)
+    endif()
+    rawlab_add_test(
+        NAME hdr_gpu
+        SOURCES tests/hdr_gpu_tests.cpp
+        INCLUDES src
+        DEFINES SONY2FUJI_HDR_LOOK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hdr-look-linear.cube"
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        SKIP_RETURN_CODE 77
+        LABELS ${hdr_gpu_labels}
+    )
     if(APPLE OR WIN32 OR ANDROID)
         rawlab_add_test(
             NAME hdr_stream
@@ -1521,6 +1542,17 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
             COMPILE_OPTIONS ${gles_photo_opts}
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        rawlab_add_test(
+            NAME gpu_gles_hdr
+            TARGET gles_hdr_gpu_tests
+            SOURCES tests/gles_hdr_gpu_tests.cpp src/gpu/gles_hdr.cpp
+            INCLUDES tests/gles_stub src third_party
+            LIBRARIES sony2fuji_core ${gles_stub_libs}
+            DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
+                SONY2FUJI_HDR_LOOK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hdr-look-linear.cube"
+            COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader hdr ci_macos_arm64 ci_macos_x86_64
         )
         # 未接真实硬件适配器前的占位探针：所有平台统一返回 77 SKIP，避免空壳绿灯。
         rawlab_add_test(
