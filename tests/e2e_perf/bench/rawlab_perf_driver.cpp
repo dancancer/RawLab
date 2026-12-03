@@ -288,6 +288,9 @@ Args parseArgs(int argc, char** argv) {
         else throw std::invalid_argument("Unknown flag: " + k);
     }
     if (a.scenario.empty()) throw std::invalid_argument("--scenario is required");
+    if (a.mode != "baseline" && a.mode != "strict") {
+        throw std::invalid_argument("Invalid --mode: " + a.mode + " (expected baseline or strict)");
+    }
     return a;
 }
 
@@ -1054,6 +1057,25 @@ int main(int argc, char** argv) {
         else throw std::invalid_argument("Unsupported --scenario: " + args.scenario);
 
         result["mode"] = args.mode;
+        if (args.mode == "strict") {
+            const std::string observedBackend = result.value("backend", "");
+            if ((args.scenario == "b6_hdr_proraw" || args.scenario == "b6_hdr_camraw" ||
+                 args.scenario == "b6_hdr_proraw_drag") &&
+                args.gpu != "off" && observedBackend == "cpu") {
+                std::cerr << "STRICT FAILURE: " << args.scenario << " still running on cpu\n";
+                return 1;
+            }
+            if (args.scenario == "b4_batch" && args.gpu != "off" && observedBackend == "cpu") {
+                std::cerr << "STRICT FAILURE: b4_batch still running on cpu\n";
+                return 1;
+            }
+            if ((args.scenario == "b2_drag_tone" || args.scenario == "b2_drag_atmo" ||
+                 args.scenario == "b2_drag_curve" || args.scenario == "b2_roi_pan") &&
+                result.value("raw_decode_count_during_drag", uint64_t{0}) > 0) {
+                std::cerr << "STRICT FAILURE: " << args.scenario << " re-decoded RAW during slider drag\n";
+                return 1;
+            }
+        }
         const std::string outText = result.dump(2);
         if (!args.jsonOut.empty()) {
             fs::create_directories(fs::path(args.jsonOut).parent_path());

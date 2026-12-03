@@ -84,12 +84,13 @@ def build_markdown(combined: dict) -> str:
     a("```bash")
     a("# Inside worktree <repo_root>:")
     a("export RAWLAB_DUALDN=1")
-    a("export RAWLAB_ONNXRUNTIME_ROOT=\"<shared_cache>/onnxruntime/onnxruntime-osx-arm64-1.22.0\"")
+    a("export RAWLAB_ONNXRUNTIME_ROOT=\"<shared_cache>/onnxruntime/1.23.2/onnxruntime-osx-arm64-1.23.2\"")
     a("export RAWLAB_DUALDN_MODEL_DIR=\"<shared_cache>/ai-models/dualdn-v1-9bd36c18-640-release-20261026/complete\"")
-    a("export RAWLAB_HDR_SOURCE_CACHE=\"<shared_cache>/proraw-hdr\"")
+    a("export RAWLAB_HDR_SOURCE_CACHE=\"<shared_cache>/hdr-codecs\"")
     a("bash RawLabMac/build.sh")
     a("cmake --build lutools/build-macos --target render_benchmark raw_decode_benchmark geometry_benchmark dualdn_probe sony2fuji_cli -j 14")
     a("ctest --test-dir lutools/build-macos --output-on-failure -j 8")
+    a("bash tests/e2e_perf/bench/build_bench.sh")
     a("python3 tests/e2e_perf/bench/run_mac_baseline.py --mode baseline --json-out .cache/tmp/mac_baseline_1b2a7ca0c.json")
     a("python3 tests/e2e_perf/bench/run_windows_baseline.py --profiles 207 125 --workspace C:/RawLabBuild/e2e-perf-baseline/rawtools --mode baseline --json-out .cache/tmp/windows_baseline_1b2a7ca0c.json")
     a("bash tests/e2e_perf/bench/run_mobile_baseline.sh --json-out .cache/tmp/mobile_baseline_1b2a7ca0c.json")
@@ -287,64 +288,75 @@ def build_markdown(combined: dict) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mac-json", required=True)
-    parser.add_argument("--windows-json", required=True)
-    parser.add_argument("--mobile-json", required=True)
-    parser.add_argument("--json-out", required=True)
+    parser.add_argument("--mac-json")
+    parser.add_argument("--windows-json")
+    parser.add_argument("--mobile-json")
+    parser.add_argument("--reformat-existing", help="Regenerate Markdown from an existing combined baseline JSON without modifying it")
+    parser.add_argument("--json-out")
     parser.add_argument("--md-out", required=True)
     parser.add_argument("--orch-md-out", default="")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[3]
-    mac = sanitize_obj(json.loads(Path(args.mac_json).read_text(encoding="utf-8")), repo_root)
-    win = sanitize_obj(json.loads(Path(args.windows_json).read_text(encoding="utf-8")), repo_root)
-    mob = sanitize_obj(json.loads(Path(args.mobile_json).read_text(encoding="utf-8")), repo_root)
+    if args.reformat_existing:
+        raw_text = Path(args.reformat_existing).read_text(encoding="utf-8")
+        combined = sanitize_obj(json.loads(raw_text), repo_root)
+        json_text = json.dumps(combined, indent=2, sort_keys=True) + "\n"
+    else:
+        if not (args.mac_json and args.windows_json and args.mobile_json and args.json_out):
+            parser.error("--mac-json, --windows-json, --mobile-json, and --json-out are required unless --reformat-existing is given")
+        mac = sanitize_obj(json.loads(Path(args.mac_json).read_text(encoding="utf-8")), repo_root)
+        win = sanitize_obj(json.loads(Path(args.windows_json).read_text(encoding="utf-8")), repo_root)
+        mob = sanitize_obj(json.loads(Path(args.mobile_json).read_text(encoding="utf-8")), repo_root)
 
-    combined = {
-        "schema_version": 1,
-        "baseline_commit": mac.get("git_sha", "1b2a7ca0c555f549b7626749c33886335948b074"),
-        "captured_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "mode": mac.get("mode", "baseline"),
-        "mac": mac,
-        "windows": win,
-        "mobile": mob,
-        "verification_runs": {
-            "mac_ctest": {
-                "command": "ctest --test-dir lutools/build-macos --output-on-failure -j 8",
-                "total": 230,
-                "passed": 202,
-                "skipped": 28,
-                "failed": 0,
-                "summary": "100% tests passed, 0 tests failed out of 230 (202 ran, 28 skipped for external SONY2FUJI_TEST_RAW / dualdn_onnx_skip)",
+        combined = {
+            "schema_version": 1,
+            "baseline_commit": mac.get("git_sha", "1b2a7ca0c555f549b7626749c33886335948b074"),
+            "captured_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "mode": mac.get("mode", "baseline"),
+            "mac": mac,
+            "windows": win,
+            "mobile": mob,
+            "verification_runs": {
+                "mac_ctest": {
+                    "command": "ctest --test-dir lutools/build-macos --output-on-failure -j 8",
+                    "total": 230,
+                    "passed": 202,
+                    "skipped": 28,
+                    "failed": 0,
+                    "summary": "100% tests passed, 0 tests failed out of 230 (202 ran, 28 skipped for external SONY2FUJI_TEST_RAW / dualdn_onnx_skip)",
+                },
+                "windows_207_verify": {
+                    "command": "python3 RawLabWindows/build-remote.py --profile 207 --workspace C:/RawLabBuild/e2e-perf-baseline/rawtools --verify --models --ctest-filter '^(d3d11_shader|d3d11_shader_cache|core_tests|color_contracts|processing_session|canonical_edit_state|gui_store|wavelet_denoise|chroma_denoise|lens_correction)$'",
+                    "status": "PARTIAL_FAIL_AT_BASELINE",
+                    "summary": "--models & build & BuildScriptChecks & Suite=updates passed; ctest 8/9 passed (121 - d3d11_shader_cache failed: Concurrent disk reads fallbackCompiles=1, brokenDiskReads=1/400); separate d3d11 WARP ctest passed 8/8",
+                },
+                "windows_125_verify": {
+                    "command": "python3 RawLabWindows/build-remote.py --profile 125 --workspace C:/RawLabBuild/e2e-perf-baseline/rawtools --verify --env RAWLAB_AI_SHARED_CACHE=C:/RawLabBuild/verify/rawtools/.cache/shared --ai-denoise --raw <arw> --ctest-filter '^(d3d11_shader|gpu_photo|acceleration_DSC06251|acceleration_DJI_20250602164503_0444_D)$'",
+                    "status": "PARTIAL_FAIL_AT_BASELINE",
+                    "summary": "build passed; ctest 2/4 passed (d3d11_shader, acceleration_DJI passed; 123 - gpu_photo failed: Tone curve v2 inactive bypass preserves <0 and >1 residuals on GPU; 126 - acceleration_DSC06251 skipped)",
+                },
             },
-            "windows_207_verify": {
-                "command": "python3 RawLabWindows/build-remote.py --profile 207 --workspace C:/RawLabBuild/e2e-perf-baseline/rawtools --verify --models --ctest-filter '^(d3d11_shader|d3d11_shader_cache|core_tests|color_contracts|processing_session|canonical_edit_state|gui_store|wavelet_denoise|chroma_denoise|lens_correction)$'",
-                "status": "PARTIAL_FAIL_AT_BASELINE",
-                "summary": "--models & build & BuildScriptChecks & Suite=updates passed; ctest 8/9 passed (121 - d3d11_shader_cache failed: Concurrent disk reads fallbackCompiles=1, brokenDiskReads=1/400); separate d3d11 WARP ctest passed 8/8",
-            },
-            "windows_125_verify": {
-                "command": "python3 RawLabWindows/build-remote.py --profile 125 --workspace C:/RawLabBuild/e2e-perf-baseline/rawtools --verify --env RAWLAB_AI_SHARED_CACHE=C:/RawLabBuild/verify/rawtools/.cache/shared --ai-denoise --raw <arw> --ctest-filter '^(d3d11_shader|gpu_photo|acceleration_DSC06251|acceleration_DJI_20250602164503_0444_D)$'",
-                "status": "PARTIAL_FAIL_AT_BASELINE",
-                "summary": "build passed; ctest 2/4 passed (d3d11_shader, acceleration_DJI passed; 123 - gpu_photo failed: Tone curve v2 inactive bypass preserves <0 and >1 residuals on GPU; 126 - acceleration_DSC06251 skipped)",
-            },
-        },
-    }
+        }
+        json_text = json.dumps(combined, indent=2, sort_keys=True) + "\n"
 
-    json_text = json.dumps(combined, indent=2, sort_keys=True) + "\n"
-    md_text = build_markdown(combined)
+    # Normalize dictionary key ordering to match sort_keys=True JSON so Markdown generation is byte-deterministic.
+    md_text = build_markdown(json.loads(json_text))
 
     for label, text in (("json", json_text), ("md", md_text)):
         m = WORKSTATION_PATH_RE.search(text)
         if m:
             raise RuntimeError(f"Workstation path leaked into {label}: {m.group(0)}")
 
-    Path(args.json_out).write_text(json_text, encoding="utf-8")
+    if args.json_out and not args.reformat_existing:
+        Path(args.json_out).write_text(json_text, encoding="utf-8")
     Path(args.md_out).write_text(md_text, encoding="utf-8")
     if args.orch_md_out:
         out_p = Path(args.orch_md_out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(md_text, encoding="utf-8")
-    print(f"[DONE] Wrote {args.json_out}, {args.md_out}" + (f", {args.orch_md_out}" if args.orch_md_out else ""))
+    written = [p for p in (args.json_out if not args.reformat_existing else None, args.md_out, args.orch_md_out or None) if p]
+    print("[DONE] Wrote " + ", ".join(written))
     return 0
 
 

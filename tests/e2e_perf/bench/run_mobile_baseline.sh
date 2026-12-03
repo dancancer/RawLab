@@ -126,13 +126,13 @@ if [[ "$RUN_ANDROID" == "1" ]]; then
             "$ANDROID_HOME/platform-tools/adb" -P "$PRIV_ADB_PORT" -s "$ANDROID_SERIAL" push "$ROOT/lutools/flog-2-new/FLog2_to_PROVIA_65grid_V.1.00.cube" "$REMOTE_TMP/"
             if [[ -n "${GPU_BIN:-}" ]]; then
                 t0=$(ms_now)
-                "$ANDROID_HOME/platform-tools/adb" -P "$PRIV_ADB_PORT" -s "$ANDROID_SERIAL" shell "cd '$REMOTE_TMP' && LD_LIBRARY_PATH=. ./rawlab_gpu_tests" > "$RESULT_DIR/android_gpu_tests.log" 2>&1 || echo "FAILED" > "$RESULT_DIR/android_gpu_tests_status"
+                "$ANDROID_HOME/platform-tools/adb" -P "$PRIV_ADB_PORT" -s "$ANDROID_SERIAL" shell "cd '$REMOTE_TMP' && LD_LIBRARY_PATH=. ./rawlab_gpu_tests" > "$RESULT_DIR/android_gpu_tests.log" 2>&1 && echo "PASS" > "$RESULT_DIR/android_gpu_tests_status" || echo "FAILED" > "$RESULT_DIR/android_gpu_tests_status"
                 t1=$(ms_now)
                 echo "$((t1 - t0))" > "$RESULT_DIR/android_gpu_tests_ms"
             fi
             if [[ -n "${LARGE_BIN:-}" ]]; then
                 t0=$(ms_now)
-                "$ANDROID_HOME/platform-tools/adb" -P "$PRIV_ADB_PORT" -s "$ANDROID_SERIAL" shell "cd '$REMOTE_TMP' && LD_LIBRARY_PATH=. ./rawlab_large_image_tests scene FLog2_to_PROVIA_65grid_V.1.00.cube 8000x5000" > "$RESULT_DIR/android_large_tests.log" 2>&1 || echo "FAILED" > "$RESULT_DIR/android_large_tests_status"
+                "$ANDROID_HOME/platform-tools/adb" -P "$PRIV_ADB_PORT" -s "$ANDROID_SERIAL" shell "cd '$REMOTE_TMP' && LD_LIBRARY_PATH=. ./rawlab_large_image_tests scene FLog2_to_PROVIA_65grid_V.1.00.cube 8000x5000" > "$RESULT_DIR/android_large_tests.log" 2>&1 && echo "PASS" > "$RESULT_DIR/android_large_tests_status" || echo "FAILED" > "$RESULT_DIR/android_large_tests_status"
                 t1=$(ms_now)
                 echo "$((t1 - t0))" > "$RESULT_DIR/android_large_tests_ms"
             fi
@@ -314,10 +314,10 @@ data = {
         "avd_swiftshader_gles_lut_status": read_text("android_gles_lut_status"),
         "avd_swiftshader_gles_lut_log_tail": "\n".join((read_text("android_gles_lut.log") or "").splitlines()[-20:]),
         "avd_swiftshader_gpu_tests_ms": read_int("android_gpu_tests_ms"),
-        "avd_swiftshader_gpu_tests_status": read_text("android_gpu_tests_status") or "PASS",
+        "avd_swiftshader_gpu_tests_status": read_text("android_gpu_tests_status"),
         "avd_swiftshader_gpu_tests_log": read_text("android_gpu_tests.log"),
         "avd_swiftshader_large_tests_ms": read_int("android_large_tests_ms"),
-        "avd_swiftshader_large_tests_status": read_text("android_large_tests_status") or "PASS",
+        "avd_swiftshader_large_tests_status": read_text("android_large_tests_status"),
         "avd_swiftshader_large_tests_log": read_text("android_large_tests.log"),
         "pending_hardware": [
             "Physical Android device (Adreno/Mali hardware GLES 3.1 compute & AHardwareBuffer HDR display)"

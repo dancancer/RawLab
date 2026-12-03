@@ -181,6 +181,14 @@ def main() -> int:
     args = parser.parse_args()
 
     result = asyncio.run(run_bench(Path(args.repo_root).resolve(), Path(args.cli).resolve(), args.mode))
+    if args.mode == "strict":
+        caps = result.get("capabilities_summary", {})
+        if (caps.get("hdr") or {}).get("backend") == "cpu":
+            print("STRICT FAILURE: MCP capabilities still reports hdr.backend == 'cpu'", file=sys.stderr)
+            return 1
+        if (caps.get("atmosphere") or {}).get("backend") == "cpu":
+            print("STRICT FAILURE: MCP capabilities still reports atmosphere.backend == 'cpu'", file=sys.stderr)
+            return 1
     text = json.dumps(result, indent=2)
     if args.json_out:
         out_path = Path(args.json_out)
