@@ -3,8 +3,11 @@
 #include "directml_device.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 #ifdef SONY2FUJI_ENABLE_DIRECTML
@@ -26,6 +29,15 @@ Ort::Env& environment() {
 
 size_t elements(const std::vector<int64_t>& shape) {
     return std::accumulate(shape.begin(), shape.end(), size_t(1), std::multiplies<size_t>());
+}
+bool allFiniteFloats(const float* data, size_t count) noexcept {
+    uint32_t bad = 0;
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, data + i, sizeof(bits));
+        bad |= ((bits & 0x7f800000u) == 0x7f800000u) ? 1u : 0u;
+    }
+    return bad == 0;
 }
 void ORT_API_CALL logRuntime(void* context, OrtLoggingLevel severity, const char* category,
                             const char*, const char*, const char* message) {
@@ -56,18 +68,34 @@ GraphSignature graphSignature(GraphKind kind, int size) {
 }
 
 struct OnnxGraph::Impl {
+    struct Slot {
+        bool initialized = false;
+        std::vector<std::vector<float>> inputBuffers;
+        std::vector<float> outputBuffer;
+        std::vector<Ort::Value> inputTensors;
+        Ort::Value outputTensor{nullptr};
+        Ort::IoBinding ioBinding{nullptr};
+    };
+
     Ort::Session session{nullptr};
+    Ort::MemoryInfo cpuMemory{nullptr};
     std::vector<std::string> inputNames;
     std::string outputName;
     std::string backend;
     std::vector<std::vector<int64_t>> inputShapes;
     std::vector<int64_t> outputShape;
+    std::vector<size_t> inputCounts;
+    size_t outputCount = 0;
+    std::array<Slot, OnnxGraph::kRingSlots> slots;
+    std::mutex slotMutex;
+    std::mutex runMutex;
     AIDiagnostics* diagnostics = nullptr;
     GraphKind kind;
     uint64_t runs = 0;
 
     Impl(const std::string& path, GraphKind graphKind, int size, Backend requested, AIExecution execution)
-        : diagnostics(execution.diagnostics), kind(graphKind) {
+        : cpuMemory(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
+          diagnostics(execution.diagnostics), kind(graphKind) {
         if (requested == Backend::Cpu && kind != GraphKind::ISP)
             throw std::invalid_argument("CPU neural inference is not supported");
         if (requested != Backend::Cpu && requested != Backend::DirectML)
@@ -75,6 +103,8 @@ struct OnnxGraph::Impl {
         const auto signature = graphSignature(kind, size);
         inputNames = signature.inputNames; outputName = signature.outputName;
         inputShapes = signature.inputShapes; outputShape = signature.outputShape;
+        for (const auto& shape : inputShapes) inputCounts.push_back(elements(shape));
+        outputCount = elements(outputShape);
         Ort::SessionOptions options;
         if (diagnostics) {
             diagnostics->field("graph_kind",graphName(kind)); diagnostics->field("stage","create_session");
@@ -129,6 +159,30 @@ struct OnnxGraph::Impl {
                 throw ModelContractError("DualDn graph tensor contract mismatch");
         }
     }
+
+    Slot& ensureSlot(int slotIndex) {
+        if (slotIndex < 0 || slotIndex >= OnnxGraph::kRingSlots) {
+            throw std::invalid_argument("DualDn ORT ring slot index out of range");
+        }
+        std::lock_guard<std::mutex> lock(slotMutex);
+        Slot& slot = slots[static_cast<size_t>(slotIndex)];
+        if (slot.initialized) return slot;
+        slot.inputBuffers.resize(inputShapes.size());
+        slot.inputTensors.reserve(inputShapes.size());
+        slot.outputBuffer.resize(outputCount);
+        slot.ioBinding = Ort::IoBinding(session);
+        for (size_t i = 0; i < inputShapes.size(); ++i) {
+            slot.inputBuffers[i].resize(inputCounts[i]);
+            slot.inputTensors.push_back(Ort::Value::CreateTensor<float>(
+                cpuMemory, slot.inputBuffers[i].data(), slot.inputBuffers[i].size(),
+                inputShapes[i].data(), inputShapes[i].size()));
+        }
+        slot.outputTensor = Ort::Value::CreateTensor<float>(
+            cpuMemory, slot.outputBuffer.data(), slot.outputBuffer.size(),
+            outputShape.data(), outputShape.size());
+        slot.initialized = true;
+        return slot;
+    }
 };
 
 OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend backend, AIExecution execution)
@@ -136,44 +190,78 @@ OnnxGraph::OnnxGraph(const std::string& path, GraphKind kind, int size, Backend 
 OnnxGraph::~OnnxGraph() = default;
 std::string OnnxGraph::backend() const { return impl_->backend; }
 std::string OnnxGraph::runtimeVersion() { return OrtGetApiBase()->GetVersionString(); }
+size_t OnnxGraph::outputElementCount() const noexcept { return impl_->outputCount; }
 
-std::vector<float> OnnxGraph::run(const std::vector<std::vector<float>>& inputs) {
-    if (inputs.size() != impl_->inputShapes.size())
-        throw std::invalid_argument("DualDn input count mismatch");
-    auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    std::vector<Ort::Value> tensors;
-    std::vector<const char*> names;
-    for (size_t i = 0; i < inputs.size(); ++i) {
-        const auto& input = inputs[i]; const auto& shape = impl_->inputShapes[i];
-        if (input.size() != elements(shape) ||
-            !std::all_of(input.begin(), input.end(), [](float x) { return std::isfinite(x); }))
-            throw std::invalid_argument("DualDn input is nonfinite or has the wrong shape");
-        // ORT 的张量视图接口接受可写指针，模型图只读这些输入。
-        tensors.push_back(Ort::Value::CreateTensor<float>(memory, const_cast<float*>(input.data()),
-                          input.size(), shape.data(), shape.size()));
-        names.push_back(impl_->inputNames[i].c_str());
+float* OnnxGraph::inputSlotData(int slotIndex, size_t inputIndex) {
+    auto& slot = impl_->ensureSlot(slotIndex);
+    if (inputIndex >= slot.inputBuffers.size()) {
+        throw std::invalid_argument("DualDn input index out of range");
     }
-    const char* outputName = impl_->outputName.c_str();
-    std::vector<Ort::Value> result;
+    return slot.inputBuffers[inputIndex].data();
+}
+
+const float* OnnxGraph::runSlot(int slotIndex, const std::vector<const float*>& externalInputs) {
+    auto& slot = impl_->ensureSlot(slotIndex);
+    if (!externalInputs.empty()) {
+        if (externalInputs.size() != impl_->inputCounts.size()) {
+            throw std::invalid_argument("DualDn input count mismatch");
+        }
+        for (size_t i = 0; i < externalInputs.size(); ++i) {
+            if (!externalInputs[i]) {
+                throw std::invalid_argument("DualDn input pointer is null");
+            }
+            if (externalInputs[i] != slot.inputBuffers[i].data()) {
+                std::memcpy(slot.inputBuffers[i].data(), externalInputs[i], impl_->inputCounts[i] * sizeof(float));
+            }
+        }
+    }
+    for (size_t i = 0; i < slot.inputBuffers.size(); ++i) {
+        if (!allFiniteFloats(slot.inputBuffers[i].data(), impl_->inputCounts[i])) {
+            throw std::invalid_argument("DualDn input is nonfinite or has the wrong shape");
+        }
+    }
+    std::lock_guard<std::mutex> runLock(impl_->runMutex);
     if (impl_->diagnostics) {
         impl_->diagnostics->field("graph_kind",graphName(impl_->kind));
         impl_->diagnostics->field("stage","run"); impl_->diagnostics->field("graph_run",++impl_->runs);
     }
     try {
-        result = impl_->session.Run(Ort::RunOptions{nullptr}, names.data(), tensors.data(),
-                                    tensors.size(), &outputName, 1);
+        slot.ioBinding.ClearBoundInputs();
+        slot.ioBinding.ClearBoundOutputs();
+        for (size_t i = 0; i < impl_->inputNames.size(); ++i) {
+            slot.ioBinding.BindInput(impl_->inputNames[i].c_str(), slot.inputTensors[i]);
+        }
+        slot.ioBinding.BindOutput(impl_->outputName.c_str(), slot.outputTensor);
+        slot.ioBinding.SynchronizeInputs();
+        impl_->session.Run(Ort::RunOptions{nullptr}, slot.ioBinding);
+        slot.ioBinding.SynchronizeOutputs();
     } catch (const Ort::Exception& error) {
         if (impl_->diagnostics) impl_->diagnostics->field("ort_error_code",static_cast<uint64_t>(error.GetOrtErrorCode()));
         throw std::runtime_error(std::string("DualDn inference failed: ") + nativeErrorText(error.what()));
     }
-    const auto info = result[0].GetTensorTypeAndShapeInfo();
-    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-        info.GetShape() != impl_->outputShape)
-        throw ModelContractError("DualDn output changed shape or type");
-    const float* values = result[0].GetTensorData<float>();
-    const size_t count = elements(impl_->outputShape);
-    if (!std::all_of(values, values + count, [](float x) { return std::isfinite(x); }))
+    if (!allFiniteFloats(slot.outputBuffer.data(), impl_->outputCount))
         throw ModelContractError("DualDn returned nonfinite pixels");
-    return {values, values + count};
+    return slot.outputBuffer.data();
+}
+
+void OnnxGraph::runInto(const std::vector<const float*>& externalInputs, float* output, int slotIndex) {
+    if (!output) throw std::invalid_argument("DualDn output pointer is null");
+    const float* outPtr = runSlot(slotIndex, externalInputs);
+    if (outPtr != output) {
+        std::memcpy(output, outPtr, impl_->outputCount * sizeof(float));
+    }
+}
+
+std::vector<float> OnnxGraph::run(const std::vector<std::vector<float>>& inputs) {
+    if (inputs.size() != impl_->inputCounts.size())
+        throw std::invalid_argument("DualDn input count mismatch");
+    std::vector<const float*> ptrs(inputs.size());
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        if (inputs[i].size() != impl_->inputCounts[i])
+            throw std::invalid_argument("DualDn input is nonfinite or has the wrong shape");
+        ptrs[i] = inputs[i].data();
+    }
+    const float* outPtr = runSlot(0, ptrs);
+    return {outPtr, outPtr + impl_->outputCount};
 }
 } // namespace sony2fuji::ai

@@ -2,7 +2,7 @@
 #include "../core/parallel_pixels.h"
 #include <algorithm>
 #include <cmath>
-#include <deque>
+#include <cstring>
 
 namespace sony2fuji::ai {
 namespace {
@@ -37,18 +37,126 @@ bool stableMatrix(const Matrix& input) {
     return std::abs(det) > 1e-6*norm*norm*norm;
 }
 
-void maximumLine(const std::vector<float>& input, std::vector<float>& output,
-                 size_t offset, size_t stride, int count, int radius) {
-    std::deque<int> indices;
-    for (int right = 0; right < count + radius; ++right) {
-        if (right < count) {
-            while (!indices.empty() && input[offset + size_t(indices.back()) * stride] <= input[offset + size_t(right) * stride])
-                indices.pop_back();
-            indices.push_back(right);
+// Allocation-free O(1)-per-pixel van Herk-Gil-Werman horizontal max filter.
+void maximumHorizontalRow(const float* input, float* output, int count, int radius,
+                          float* prefix, float* suffix) noexcept {
+    const int block = 2 * radius + 1;
+    for (int base = 0; base < count; base += block) {
+        const int end = std::min(count, base + block);
+        float runMax = input[base];
+        prefix[base] = runMax;
+        for (int x = base + 1; x < end; ++x) {
+            runMax = std::max(runMax, input[x]);
+            prefix[x] = runMax;
         }
-        while (!indices.empty() && indices.front() < right - 2 * radius) indices.pop_front();
-        if (right >= radius) output[offset + size_t(right - radius) * stride] = input[offset + size_t(indices.front()) * stride];
+        runMax = input[end - 1];
+        suffix[end - 1] = runMax;
+        for (int x = end - 2; x >= base; --x) {
+            runMax = std::max(runMax, input[x]);
+            suffix[x] = runMax;
+        }
     }
+    for (int x = 0; x < count; ++x) {
+        const int L = std::max(0, x - radius);
+        const int R = std::min(count - 1, x + radius);
+        const int bL = L / block;
+        const int bR = R / block;
+        output[x] = (bL == bR) ? ((L == bL * block) ? prefix[R] : suffix[L])
+                               : std::max(suffix[L], prefix[R]);
+    }
+}
+
+void dilateMaxRadius8(const float* input, float* horizontal, float* output,
+                      int width, int height, int rowStart, int rowEnd,
+                      BridgeScratch& scratch) {
+    constexpr int kRadius = 8;
+    constexpr int kBlock = 2 * kRadius + 1;
+    const size_t pixels = size_t(width) * height;
+    if (scratch.vPrefix.size() < pixels) scratch.vPrefix.resize(pixels);
+    if (scratch.vSuffix.size() < pixels) scratch.vSuffix.resize(pixels);
+    const bool useParallel = pixels >= 65536 && !CpuExecutor::inWorker();
+
+    auto runHoriz = [&](int firstRow, int lastRow, float* hPre, float* hSuf) {
+        for (int y = firstRow; y < lastRow; ++y) {
+            maximumHorizontalRow(input + size_t(y) * width, horizontal + size_t(y) * width,
+                                 width, kRadius, hPre, hSuf);
+        }
+    };
+    if (useParallel) {
+        parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
+            std::vector<float> hPre(width), hSuf(width);
+            runHoriz(firstRow, lastRow, hPre.data(), hSuf.data());
+        });
+    } else {
+        if (scratch.hPrefix.size() < size_t(width)) scratch.hPrefix.resize(width);
+        if (scratch.hSuffix.size() < size_t(width)) scratch.hSuffix.resize(width);
+        runHoriz(0, height, scratch.hPrefix.data(), scratch.hSuffix.data());
+    }
+
+    const int blockCount = (height + kBlock - 1) / kBlock;
+    auto runVertBlocks = [&](size_t firstBlock, size_t lastBlock) {
+        for (size_t b = firstBlock; b < lastBlock; ++b) {
+            const int base = int(b) * kBlock;
+            const int end = std::min(height, base + kBlock);
+            std::copy_n(horizontal + size_t(base) * width, width, scratch.vPrefix.data() + size_t(base) * width);
+            for (int y = base + 1; y < end; ++y) {
+                const float* prev = scratch.vPrefix.data() + size_t(y - 1) * width;
+                const float* src = horizontal + size_t(y) * width;
+                float* dst = scratch.vPrefix.data() + size_t(y) * width;
+                for (int x = 0; x < width; ++x) dst[x] = std::max(prev[x], src[x]);
+            }
+            std::copy_n(horizontal + size_t(end - 1) * width, width, scratch.vSuffix.data() + size_t(end - 1) * width);
+            for (int y = end - 2; y >= base; --y) {
+                const float* next = scratch.vSuffix.data() + size_t(y + 1) * width;
+                const float* src = horizontal + size_t(y) * width;
+                float* dst = scratch.vSuffix.data() + size_t(y) * width;
+                for (int x = 0; x < width; ++x) dst[x] = std::max(next[x], src[x]);
+            }
+        }
+    };
+    if (useParallel && blockCount >= 4) {
+        CpuExecutor::parallelForRanges(static_cast<size_t>(blockCount), 1,
+            [&](size_t firstBlock, size_t lastBlock) { runVertBlocks(firstBlock, lastBlock); });
+    } else {
+        runVertBlocks(0, static_cast<size_t>(blockCount));
+    }
+
+    auto combineRows = [&](int firstRow, int lastRow) {
+        for (int y = firstRow; y < lastRow; ++y) {
+            const int L = std::max(0, y - kRadius);
+            const int R = std::min(height - 1, y + kRadius);
+            const int bL = L / kBlock;
+            const int bR = R / kBlock;
+            float* dst = output + size_t(y) * width;
+            if (bL == bR) {
+                const float* src = (L == bL * kBlock)
+                    ? (scratch.vPrefix.data() + size_t(R) * width)
+                    : (scratch.vSuffix.data() + size_t(L) * width);
+                std::copy_n(src, width, dst);
+            } else {
+                const float* sL = scratch.vSuffix.data() + size_t(L) * width;
+                const float* pR = scratch.vPrefix.data() + size_t(R) * width;
+                for (int x = 0; x < width; ++x) dst[x] = std::max(sL[x], pR[x]);
+            }
+        }
+    };
+    if (useParallel && (rowEnd - rowStart) >= 64) {
+        parallelRowRanges(rowEnd - rowStart, width, [&](int firstRel, int lastRel) {
+            combineRows(rowStart + firstRel, rowStart + lastRel);
+        });
+    } else {
+        combineRows(rowStart, rowEnd);
+    }
+}
+
+inline bool allFiniteFloats(const float* data, size_t count) noexcept {
+    uint32_t bad = 0;
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, data + i, sizeof(bits));
+        bad |= ((bits & 0x7f800000u) == 0x7f800000u) ? 1u : 0u;
+    }
+    return bad == 0;
 }
 }
 
@@ -97,32 +205,29 @@ Tensor rgbCameraCorrection(const Tensor& mosaic, const Tensor& noisy, const Tens
     const float minimum = *std::min_element(wb.begin(), wb.end());
     const float nativeScale = minimum / wb[1];
     const auto transform = ColorConverter::invertMatrix(ColorConverter::multiplyMatrices(xyzToRgb(), cameraToXYZ));
-    std::vector<float> peak(pixels), horizontal(pixels);
+    BridgeScratch scratch;
+    scratch.peak.resize(pixels);
+    scratch.horizontal.resize(pixels);
     constexpr int identities[] = {0, 1, 3, 2};
     parallelRowRanges(mosaic.height, mosaic.width, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
+            const float s0 = wb[identities[(y % 2) * 2 + 0]] / minimum;
+            const float s1 = wb[identities[(y % 2) * 2 + 1]] / minimum;
+            const float* mRow = mosaic.values.data() + size_t(y) * mosaic.width;
+            const float* nRow = noisy.values.data() + size_t(y) * mosaic.width;
+            float* pRow = scratch.peak.data() + size_t(y) * mosaic.width;
             for (int x = 0; x < mosaic.width; ++x) {
-                const size_t index = size_t(y) * mosaic.width + x;
-                peak[index] = std::max(mosaic.values[index], noisy.values[index]) *
-                    (wb[identities[(y % 2) * 2 + x % 2]] / minimum);
+                pRow[x] = std::max(mRow[x], nRow[x]) * ((x & 1) ? s1 : s0);
             }
         }
     });
     // 保护整个邻域，避免 AHD/网络跨越已裁切像素向附近传播不可信的 RGB 修正。
-    parallelRowRanges(mosaic.height, mosaic.width, [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            maximumLine(peak, horizontal, size_t(y) * mosaic.width, 1, mosaic.width, 8);
-        }
-    });
-    parallelRowRanges(mosaic.width, mosaic.height, [&](int firstCol, int lastCol) {
-        for (int x = firstCol; x < lastCol; ++x) {
-            maximumLine(horizontal, peak, size_t(x), size_t(mosaic.width), mosaic.height, 8);
-        }
-    });
+    dilateMaxRadius8(scratch.peak.data(), scratch.horizontal.data(), scratch.peak.data(),
+                     mosaic.width, mosaic.height, 0, mosaic.height, scratch);
     Tensor output{mosaic.width, mosaic.height, 3, std::vector<float>(pixels * 3)};
     parallelPixelRanges(pixels, [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
-            const float t = std::clamp((1 - peak[i]) / .15f, 0.f, 1.f);
+            const float t = std::clamp((1 - scratch.peak[i]) / .15f, 0.f, 1.f);
             if (t == 0) continue;
             const float weight = t * t * (3 - 2 * t) * nativeScale;
             const RGB delta(inverseRec709(result.values[i]) - inverseRec709(skip.values[i]),
@@ -136,5 +241,86 @@ Tensor rgbCameraCorrection(const Tensor& mosaic, const Tensor& noisy, const Tens
     });
     validateTensor(output);
     return output;
+}
+
+void rgbCameraCorrectionScatter(
+    const float* denoisedMosaic, const float* noisyMosaic,
+    const float* skip, const float* result,
+    int tileSide, int halo,
+    const std::array<float, 4>& wb, const Matrix& cameraToXYZ,
+    float* outPlanes, int outWidth, int outHeight,
+    int canonicalTop, int canonicalLeft, int offsetX, int offsetY,
+    BridgeScratch& scratch) {
+    if (!denoisedMosaic || !noisyMosaic || !skip || !result || !outPlanes ||
+        tileSide <= 2 * halo || halo < 0 ||
+        !std::all_of(wb.begin(), wb.end(), [](float x) { return std::isfinite(x) && x > 0; }) ||
+        std::abs(wb[1] - wb[3]) > 1e-5f * std::max(wb[1], wb[3]))
+        throw std::invalid_argument("unsupported DualDn bridge geometry or white balance");
+    const size_t tilePixels = size_t(tileSide) * tileSide;
+    if (!allFiniteFloats(denoisedMosaic, tilePixels) || !allFiniteFloats(noisyMosaic, tilePixels) ||
+        !allFiniteFloats(skip, tilePixels * 3) || !allFiniteFloats(result, tilePixels * 3))
+        throw ModelContractError("DualDn bridge received nonfinite tensor values");
+
+    const int core = tileSide - 2 * halo;
+    const int yStart = std::max(0, offsetY - canonicalTop);
+    const int yEnd = std::min(core, offsetY + outHeight - canonicalTop);
+    const int xStart = std::max(0, offsetX - canonicalLeft);
+    const int xEnd = std::min(core, offsetX + outWidth - canonicalLeft);
+    if (yStart >= yEnd || xStart >= xEnd) return;
+
+    const float minimum = *std::min_element(wb.begin(), wb.end());
+    const float nativeScale = minimum / wb[1];
+    const auto transform = ColorConverter::invertMatrix(ColorConverter::multiplyMatrices(xyzToRgb(), cameraToXYZ));
+    if (scratch.peak.size() < tilePixels) scratch.peak.resize(tilePixels);
+    if (scratch.horizontal.size() < tilePixels) scratch.horizontal.resize(tilePixels);
+
+    constexpr int identities[] = {0, 1, 3, 2};
+    for (int y = 0; y < tileSide; ++y) {
+        const float s0 = wb[identities[(y % 2) * 2 + 0]] / minimum;
+        const float s1 = wb[identities[(y % 2) * 2 + 1]] / minimum;
+        const float* mRow = denoisedMosaic + size_t(y) * tileSide;
+        const float* nRow = noisyMosaic + size_t(y) * tileSide;
+        float* pRow = scratch.peak.data() + size_t(y) * tileSide;
+        for (int x = 0; x < tileSide; ++x) {
+            pRow[x] = std::max(mRow[x], nRow[x]) * ((x & 1) ? s1 : s0);
+        }
+    }
+    const int rowBegin = halo + yStart;
+    const int rowEnd = halo + yEnd;
+    dilateMaxRadius8(scratch.peak.data(), scratch.horizontal.data(), scratch.peak.data(),
+                     tileSide, tileSide, rowBegin, rowEnd, scratch);
+
+    const size_t outPlane = size_t(outWidth) * outHeight;
+    for (int cy = yStart; cy < yEnd; ++cy) {
+        const int ty = halo + cy;
+        const int dstY = canonicalTop + cy - offsetY;
+        const size_t srcRow = size_t(ty) * tileSide + halo;
+        const size_t dstRow = size_t(dstY) * outWidth + (canonicalLeft - offsetX);
+        for (int cx = xStart; cx < xEnd; ++cx) {
+            const size_t src = srcRow + cx;
+            const float t = std::clamp((1.f - scratch.peak[src]) / .15f, 0.f, 1.f);
+            const size_t dst = dstRow + cx;
+            if (t == 0.f) {
+                outPlanes[dst] = 0.f;
+                outPlanes[outPlane + dst] = 0.f;
+                outPlanes[2 * outPlane + dst] = 0.f;
+                continue;
+            }
+            const float weight = t * t * (3.f - 2.f * t) * nativeScale;
+            const RGB delta(
+                inverseRec709(result[src]) - inverseRec709(skip[src]),
+                inverseRec709(result[tilePixels + src]) - inverseRec709(skip[tilePixels + src]),
+                inverseRec709(result[2 * tilePixels + src]) - inverseRec709(skip[2 * tilePixels + src]));
+            const auto camera = ColorConverter::applyMatrix(delta, transform);
+            const float rOut = weight * camera.r;
+            const float gOut = weight * camera.g;
+            const float bOut = weight * camera.b;
+            if (!std::isfinite(rOut) || !std::isfinite(gOut) || !std::isfinite(bOut))
+                throw ModelContractError("DualDn bridge produced nonfinite values");
+            outPlanes[dst] = rOut;
+            outPlanes[outPlane + dst] = gOut;
+            outPlanes[2 * outPlane + dst] = bOut;
+        }
+    }
 }
 } // namespace sony2fuji::ai

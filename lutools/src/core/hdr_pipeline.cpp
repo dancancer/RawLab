@@ -11,6 +11,7 @@
 #include "core/photo_rendering.h"
 #include "core/processing_cancellation.h"
 #include "core/proraw_source.h"
+#include "core/raw_processor_roi.h"
 #include "core/rendered_dng.h"
 #include "core/sha256.h"
 #include "gpu/hdr_gpu.h"
@@ -76,35 +77,6 @@ void cameraRawStatus(ErrorCode code) {
 
 float cameraLuminance(const RGB& pixel) {
     return 0.2126f * pixel.r + 0.7152f * pixel.g + 0.0722f * pixel.b;
-}
-
-void protectCameraAIHighlights(const ImageData& reference, ImageData& denoised) {
-    if (denoised.width != reference.width || denoised.height != reference.height) {
-        cameraRawStatus(ErrorCode::InvalidFormat);
-    }
-    parallelPixelRanges(reference.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            const auto& original = reference.pixels[i];
-            auto& pixel = denoised.pixels[i];
-            const float peak = std::max({original.r, original.g, original.b});
-            if (peak >= 1.0f) {
-                pixel = original;
-                continue;
-            }
-            // 白平衡、基准曝光和矩阵转换都可能将像素推过参考白。
-            const float t = std::clamp((peak - 0.5f) * 2.0f, 0.0f, 1.0f);
-            float amount = 1.0f - t * t * (3.0f - 2.0f * t);
-            const float denoisedPeak = std::max({pixel.r, pixel.g, pixel.b});
-            if (denoisedPeak > 1.0f) {
-                amount = std::min(amount, (1.0f - peak) / (denoisedPeak - peak));
-            }
-            pixel = {
-                original.r + (pixel.r - original.r) * amount,
-                original.g + (pixel.g - original.g) * amount,
-                original.b + (pixel.b - original.b) * amount,
-            };
-        }
-    });
 }
 
 RGB cameraSDR(const RGB& pixel) {
@@ -538,10 +510,10 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
             : uint64_t(width) * height;
         // The mosaic still unpacks at sensor size. LibRaw's working RGBA16
         // and the float RGB development are smaller in half-size mode.
-        // HDR AI also holds the reference development, mosaic and sensor backup.
+        // HDR AI holds the mosaic, sensor backup, and on-demand highlight-ROI reference.
         const uint64_t xTransSourceCopy = !raw.halfSize && !processor.supportsNoiseReduction()
             ? developedPixels * 8 : 0;
-        admitMemory(before.size + sensorPixels * 4 + developedPixels * (spec.useAi ? 42 : 24) + xTransSourceCopy);
+        admitMemory(before.size + sensorPixels * 4 + developedPixels * (spec.useAi ? 30 : 24) + xTransSourceCopy);
         cameraRawStatus(processor.unpackInspectedCameraHDR());
         if (raw.useTemperatureWhiteBalance && !profile) {
             float temperature = 0.0f;
@@ -562,11 +534,10 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
                 cameraRawStatus(ErrorCode::InvalidFormat);
             }
             const auto replacement = spec.loadAiOverride(aiKey, bayer);
-            ImageData reference;
-            cameraRawStatus(processor.process(raw, reference));
             raw.bayerOverride = &replacement;
             cameraRawStatus(processor.process(raw, pair.hdr));
-            protectCameraAIHighlights(reference, pair.hdr);
+            cameraRawStatus(sony2fuji::detail::applyCameraAIHighlightProtectionROI(
+                processor, raw, pair.hdr, [](uint64_t bytes) { admitMemory(bytes); }));
         } else {
             cameraRawStatus(processor.process(raw, pair.hdr));
         }

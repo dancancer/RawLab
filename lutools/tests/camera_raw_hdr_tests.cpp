@@ -1,4 +1,6 @@
 #include "test_harness.h"
+#include "core/hdr_pipeline.h"
+#include "core/raw_processor_roi.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"
 
@@ -419,6 +421,225 @@ static void unavailableDirectML(const char* model) {
     std::cout << "PASS HDR DirectML unavailable, no HDR AI output/cache, ordinary CPU decode passed\n";
 }
 
+static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path& path, int width, int height,
+                                                    bool withHighlightSpot) {
+    struct IfdEntry {
+        uint16_t tag;
+        uint16_t type;
+        uint32_t count;
+        uint32_t valueOrOffset;
+        std::vector<uint8_t> extra;
+    };
+    auto appendU16 = [](std::vector<uint8_t>& buf, uint16_t v) {
+        buf.push_back(uint8_t(v & 0xff));
+        buf.push_back(uint8_t((v >> 8) & 0xff));
+    };
+    auto appendU32 = [](std::vector<uint8_t>& buf, uint32_t v) {
+        for (int i = 0; i < 4; ++i) buf.push_back(uint8_t((v >> (i * 8)) & 0xff));
+    };
+    auto appendI32 = [&](std::vector<uint8_t>& buf, int32_t v) {
+        appendU32(buf, static_cast<uint32_t>(v));
+    };
+    auto packBytes4 = [](uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
+        return uint32_t(a) | (uint32_t(b) << 8) | (uint32_t(c) << 16) | (uint32_t(d) << 24);
+    };
+    auto makeAscii = [](const char* s) {
+        std::vector<uint8_t> out(s, s + std::strlen(s) + 1);
+        while (out.size() < 4) out.push_back(0);
+        return out;
+    };
+
+    const uint32_t stripBytes = uint32_t(width) * uint32_t(height) * 2u;
+    std::vector<uint16_t> pixels(size_t(width) * height, 550);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const uint16_t grad = uint16_t(540 + ((x * 3 + y * 5) % 50));
+            pixels[size_t(y) * width + x] = grad;
+        }
+    }
+    if (withHighlightSpot) {
+        // Localized highlight patch in [300..396, 180..276] peaking near saturation (16383).
+        for (int y = 180; y < 276; ++y) {
+            for (int x = 300; x < 396; ++x) {
+                const int dy = std::abs(y - 228);
+                const int dx = std::abs(x - 348);
+                const float r = std::sqrt(float(dx * dx + dy * dy)) / 48.0f;
+                const uint16_t val = uint16_t(std::clamp(16383.0f - r * 14000.0f, 900.0f, 16383.0f));
+                pixels[size_t(y) * width + x] = std::max(pixels[size_t(y) * width + x], val);
+            }
+        }
+    }
+
+    std::vector<uint8_t> cmBytes;
+    // Identity-like XYZ->camera 3x3 matrix * 10000 as SRATIONAL
+    const int32_t cm[9] = {10000, 0, 0, 0, 10000, 0, 0, 0, 10000};
+    for (int i = 0; i < 9; ++i) {
+        appendI32(cmBytes, cm[i]);
+        appendI32(cmBytes, 10000);
+    }
+    std::vector<uint8_t> wbBytes;
+    const uint32_t wbRat[6] = {500, 1000, 1000, 1000, 700, 1000}; // AsShotNeutral -> WB ~ {2.0, 1.0, 1.43}
+    for (uint32_t v : wbRat) appendU32(wbBytes, v);
+
+    std::vector<IfdEntry> entries{
+        {254, 4, 1, 0, {}},
+        {256, 4, 1, uint32_t(width), {}},
+        {257, 4, 1, uint32_t(height), {}},
+        {258, 3, 1, 16, {}},
+        {259, 3, 1, 1, {}},
+        {262, 3, 1, 32803, {}},
+        {271, 2, 5, 0, makeAscii("Test")},
+        {272, 2, 10, 0, makeAscii("TestBayer")},
+        {273, 4, 1, 0, {}}, // StripOffsets patched below
+        {277, 3, 1, 1, {}},
+        {278, 4, 1, uint32_t(height), {}},
+        {279, 4, 1, stripBytes, {}},
+        {284, 3, 1, 1, {}},
+        {33421, 3, 2, uint32_t(2) | (uint32_t(2) << 16), {}},
+        {33422, 1, 4, packBytes4(0, 1, 1, 2), {}},
+        {50706, 1, 4, packBytes4(1, 4, 0, 0), {}},
+        {50714, 3, 1, 512, {}},
+        {50717, 4, 1, 16383, {}},
+        {50721, 10, 9, 0, std::move(cmBytes)},
+        {50728, 5, 3, 0, std::move(wbBytes)},
+        {50778, 3, 1, 21, {}},
+    };
+
+    const uint32_t ifdOffset = 8;
+    const uint32_t ifdSize = 2 + uint32_t(entries.size()) * 12 + 4;
+    uint32_t cursor = ifdOffset + ifdSize;
+    for (auto& e : entries) {
+        if (!e.extra.empty()) {
+            e.valueOrOffset = cursor;
+            cursor += uint32_t(e.extra.size());
+        }
+    }
+    const uint32_t pixelOffset = cursor;
+    for (auto& e : entries) {
+        if (e.tag == 273) e.valueOrOffset = pixelOffset;
+    }
+
+    std::vector<uint8_t> out;
+    out.reserve(pixelOffset + stripBytes);
+    out.push_back('I');
+    out.push_back('I');
+    appendU16(out, 42);
+    appendU32(out, ifdOffset);
+    appendU16(out, uint16_t(entries.size()));
+    for (const auto& e : entries) {
+        appendU16(out, e.tag);
+        appendU16(out, e.type);
+        appendU32(out, e.count);
+        appendU32(out, e.valueOrOffset);
+    }
+    appendU32(out, 0);
+    for (const auto& e : entries) {
+        out.insert(out.end(), e.extra.begin(), e.extra.end());
+    }
+    for (uint16_t px : pixels) appendU16(out, px);
+
+    std::ofstream stream(path, std::ios::binary);
+    stream.write(reinterpret_cast<const char*>(out.data()), out.size());
+    require(bool(stream), "failed to write synthetic Bayer DNG");
+    return pixels;
+}
+
+static void singleDemosaicHighlightRoiRegression() {
+    TemporaryDirectory dir;
+    const auto darkPath = dir.path / "synthetic-dark.dng";
+    const auto highlightPath = dir.path / "synthetic-highlight.dng";
+    constexpr int kWidth = 512, kHeight = 384;
+    const auto darkPixels = writeSyntheticBayerDng(darkPath, kWidth, kHeight, false);
+    const auto hlPixels = writeSyntheticBayerDng(highlightPath, kWidth, kHeight, true);
+
+    auto makeOverrideFn = [](const std::vector<uint16_t>& pixels) {
+        return [&pixels](const std::string&, const sony2fuji::RAWBayerSource& src) {
+            sony2fuji::RAWBayerOverride ov;
+            ov.width = src.width;
+            ov.height = src.height;
+            ov.protectSensorHighlights = true;
+            ov.blend = 1.0f;
+            ov.normalizedMosaic.resize(size_t(src.width) * src.height);
+            for (int y = 0; y < src.height; ++y) {
+                for (int x = 0; x < src.width; ++x) {
+                    const int color = src.pattern[(y % 2) * 2 + (x % 2)];
+                    const float black = src.black[color];
+                    const float norm = std::max((float(pixels[size_t(y) * src.width + x]) - black) /
+                                                    (src.white - black),
+                                                1e-8f);
+                    // Mild synthetic denoising: perturb dark/mid values slightly so override measurably modifies non-highlights.
+                    ov.normalizedMosaic[size_t(y) * src.width + x] = norm * 0.92f;
+                }
+            }
+            return ov;
+        };
+    };
+
+    // 1. All-dark frame: conservative raw upper bound is below 0.5f, so reference demosaic MUST be skipped entirely.
+    {
+        sony2fuji::hdr::CameraRawDevelopmentSpec aiSpec;
+        aiSpec.useAi = true;
+        aiSpec.aiKeyForFile = [](const char*) { return std::string("dark-key"); };
+        aiSpec.loadAiOverride = makeOverrideFn(darkPixels);
+        const auto darkResult = sony2fuji::hdr::decodeCameraRaw(darkPath.u8string().c_str(), aiSpec);
+        require(darkResult.pixels.hdr.width == kWidth && darkResult.pixels.hdr.height == kHeight,
+                "synthetic dark HDR decode geometry mismatch");
+        const auto stats = sony2fuji::detail::lastCameraAIHighlightProtectionStats();
+        require(!stats.ranReference && stats.activeBlocks == 0 && stats.roiPixels == 0,
+                "dark frame unexpectedly ran a reference demosaic");
+    }
+
+    // 2. Localized highlight frame: ROI reference demosaic runs on sub-frame highlight block ONLY and yields exact parity.
+    {
+        sony2fuji::hdr::CameraRawDevelopmentSpec ordSpec;
+        const auto ordinary = sony2fuji::hdr::decodeCameraRaw(highlightPath.u8string().c_str(), ordSpec);
+
+        sony2fuji::hdr::CameraRawDevelopmentSpec aiSpec;
+        aiSpec.useAi = true;
+        aiSpec.aiKeyForFile = [](const char*) { return std::string("hl-key"); };
+        aiSpec.loadAiOverride = makeOverrideFn(hlPixels);
+        const auto ai = sony2fuji::hdr::decodeCameraRaw(highlightPath.u8string().c_str(), aiSpec);
+        const auto stats = sony2fuji::detail::lastCameraAIHighlightProtectionStats();
+        require(stats.ranReference && stats.activeBlocks > 0 && stats.activeBlocks < stats.totalBlocks,
+                "localized highlight frame did not take ROI-scoped reference demosaic path");
+        require(stats.roiPixels > 0 && stats.roiPixels < uint64_t(kWidth) * kHeight,
+                "localized highlight ROI demosaiced the full frame");
+
+        std::vector<double> highlightDelta;
+        size_t superWhiteChecked = 0, darkChanged = 0;
+        require(ordinary.pixels.hdr.width == kWidth && ordinary.pixels.hdr.height == kHeight &&
+                    ai.pixels.hdr.width == kWidth && ai.pixels.hdr.height == kHeight &&
+                    ordinary.pixels.hdr.pixels.size() == ai.pixels.hdr.pixels.size(),
+                "synthetic highlight output shape mismatch");
+        for (int y = 0; y < kHeight; ++y) {
+            for (int x = 0; x < kWidth; ++x) {
+                const size_t idx = size_t(y) * kWidth + x;
+                const auto& a = ordinary.pixels.hdr.pixels[idx];
+                const auto& b = ai.pixels.hdr.pixels[idx];
+                const float peak = std::max({a.r, a.g, a.b});
+                if (peak >= 1.0f) {
+                    require(std::memcmp(&a, &b, sizeof(sony2fuji::RGB)) == 0,
+                            "single-demosaic ROI highlight protection diverged on peak >= 1.0f pixel");
+                    ++superWhiteChecked;
+                }
+                const double la = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b;
+                const double lb = 0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b;
+                if (std::abs(lb - la) > 1e-4) ++darkChanged;
+                if (la >= 1.0) highlightDelta.push_back(std::abs(std::log2(std::max(1e-6, lb) / la)));
+            }
+        }
+        require(superWhiteChecked > 100 && darkChanged > 1000 && highlightDelta.size() > 100,
+                "synthetic highlight fixture did not exercise both super-white and dark pixels");
+        auto p95 = highlightDelta.begin() + highlightDelta.size() * 95 / 100;
+        std::nth_element(highlightDelta.begin(), p95, highlightDelta.end());
+        require(*p95 == 0.0, "single-demosaic ROI highlight protection non-zero P95 delta");
+        std::cout << "PASS Camera RAW HDR single-demosaic highlight ROI: activeBlocks="
+                  << stats.activeBlocks << '/' << stats.totalBlocks
+                  << " roiPixels=" << stats.roiPixels << '/' << (uint64_t(kWidth) * kHeight)
+                  << " superWhiteChecked=" << superWhiteChecked << '\n';
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc == 5 && std::string(argv[1]) == "--calibrated") {
@@ -435,6 +656,7 @@ int main(int argc, char** argv) {
         }
         const auto fixture = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
         unavailableTemperatureWB(fixture);
+        singleDemosaicHighlightRoiRegression();
         const auto* external = std::getenv("RAWLAB_TEST_CAMERA_HDR");
         const auto* input = external ? external : fixture.c_str();
         auto info = init<sony2fuji_hdr_source_info_v1>();

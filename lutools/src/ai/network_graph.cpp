@@ -1,5 +1,6 @@
 #include "network_graph.h"
 #include "directml_device.h"
+#include <cstring>
 #include <stdexcept>
 
 namespace sony2fuji::ai {
@@ -33,6 +34,21 @@ NetworkGraph::NetworkGraph(const ModelPackage& package, GraphKind kind, Backend 
 }
 std::vector<float> NetworkGraph::run(const std::vector<std::vector<float>>& inputs) {
     return native_ ? native_->run(inputs) : onnx_->run(inputs);
+}
+float* NetworkGraph::inputSlotData(int slot, size_t inputIndex) {
+    return native_ ? native_->inputSlotData(slot, inputIndex) : onnx_->inputSlotData(slot, inputIndex);
+}
+const float* NetworkGraph::runSlot(int slot, const std::vector<const float*>& externalInputs) {
+    return native_ ? native_->runSlot(slot, externalInputs) : onnx_->runSlot(slot, externalInputs);
+}
+void NetworkGraph::runInto(const std::vector<const float*>& externalInputs, float* output, int slot) {
+    if (native_) {
+        const float* result = native_->runSlot(slot, externalInputs);
+        const size_t count = native_->outputElementCount();
+        if (result != output) std::memcpy(output, result, count * sizeof(float));
+    } else {
+        onnx_->runInto(externalInputs, output, slot);
+    }
 }
 std::string NetworkGraph::runtimeVersion(Backend requested, const DirectMLAdapter* device) {
     return "gpu-only-v1:" + OnnxGraph::runtimeVersion() + (requested == Backend::Cpu ? std::string() :

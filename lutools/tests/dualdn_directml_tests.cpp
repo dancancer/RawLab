@@ -3,6 +3,7 @@
 #include "ai/model_package.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -44,8 +45,29 @@ int main(int argc, char** argv) {
                     require(std::isfinite(actual[i]), "DirectML returned nonfinite output");
                     const double delta = std::abs(double(actual[i]) - expected[i]); maximum = std::max(maximum, delta); sum += delta;
                 }
+                std::cout << name << " max_abs=" << maximum << " mean_abs=" << sum / actual.size()
+                          << " actual0=" << actual[0] << " expected0=" << expected[0] << '\n';
                 require(maximum <= 3e-4 && sum / actual.size() <= 2e-5, "DirectML parity exceeded fixed gate");
-                std::cout << name << " max_abs=" << maximum << " mean_abs=" << sum / actual.size() << '\n';
+
+                // Persistent Ort::IoBinding ring-slot check across all 4 ring slots.
+                for (int slot = 0; slot < NetworkGraph::kRingSlots; ++slot) {
+                    for (size_t idx = 0; idx < inputs.size(); ++idx) {
+                        float* dst = force.inputSlotData(slot, idx);
+                        require(dst != nullptr, "DirectML ring slot input null");
+                        std::memcpy(dst, inputs[idx].data(), inputs[idx].size() * sizeof(float));
+                    }
+                    const float* slotOut = force.runSlot(slot);
+                    require(slotOut != nullptr, "DirectML runSlot returned null");
+                    double slotMax = 0, slotSum = 0;
+                    for (size_t i = 0; i < expected.size(); ++i) {
+                        require(std::isfinite(slotOut[i]), "DirectML ring slot output nonfinite");
+                        const double d = std::abs(double(slotOut[i]) - expected[i]);
+                        slotMax = std::max(slotMax, d);
+                        slotSum += d;
+                    }
+                    require(slotMax <= 3e-4 && slotSum / expected.size() <= 2e-5,
+                            "DirectML IoBinding ring slot parity exceeded fixed gate");
+                }
             } catch (const std::runtime_error&) { if (hardware) throw; rejected = true; }
             require(hardware || rejected, "Force accepted missing DirectML hardware");
 #ifdef _WIN32
@@ -58,7 +80,8 @@ int main(int argc, char** argv) {
         }
         NetworkGraph isp(package, GraphKind::ISP, Backend::DirectML);
         require(isp.backend() == "CPU", "ISP left CPU");
-        std::cout << (hardware ? "PASS hardware DirectML parity" : "PASS DirectML unavailable/Force rejection; hardware inference NOT REACHED") << '\n';
+        std::cout << (hardware ? "PASS hardware DirectML IoBinding ring-slot parity"
+                               : "PASS DirectML unavailable/Force rejection; hardware inference NOT REACHED") << '\n';
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
