@@ -7,8 +7,10 @@ from collections import Counter
 import importlib
 import inspect
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 import unittest
 import warnings
 
@@ -27,7 +29,7 @@ from tests.e2e_perf.catalog import (
     VALID_CHANNELS,
     VALID_PHASE_POLICIES,
 )
-from tests.e2e_perf.config import resolve_config
+from tests.e2e_perf.config import resolve_build_repo_root, resolve_config
 from tests.e2e_perf.phase import PHASE_BASELINE, PHASE_POST_OPT, PhaseController, TelemetryStore
 from tests.e2e_perf.reporters import build_report_payload, render_markdown_report
 
@@ -215,8 +217,31 @@ class E2EContractsTests(unittest.TestCase):
     def test_core_runner_objects_work_without_native_binaries(self) -> None:
         cfg = resolve_config()
         self.assertEqual(cfg.repo_root, REPO_ROOT.resolve())
+        self.assertEqual(cfg.effective_repo_root, REPO_ROOT.resolve())
         self.assertTrue(cfg.specs_dir.is_dir())
         self.assertTrue(cfg.fixtures_dir.is_dir())
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ext_root = td_path / "ext_wt"
+            (ext_root / "lutools/build-macos").mkdir(parents=True)
+            (ext_root / "RawLabMac/tests/lib").mkdir(parents=True)
+            (ext_root / "RawLabMac/tests/lib/compile.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            custom_tmp = td_path / "custom_tmp"
+            prev_tmp = os.environ.get("RAWLAB_E2E_TMP_ROOT")
+            os.environ["RAWLAB_E2E_TMP_ROOT"] = str(custom_tmp)
+            try:
+                cfg_ext = resolve_config(build_dir=ext_root / "lutools/build-macos")
+                self.assertEqual(cfg_ext.tmp_root, custom_tmp.resolve())
+                self.assertNotEqual(cfg_ext.bin_dir, cfg.bin_dir)
+                self.assertEqual(cfg_ext.bin_dir.parent, custom_tmp.resolve() / "bin")
+                self.assertEqual(cfg_ext.effective_repo_root, ext_root.resolve())
+                self.assertEqual(resolve_build_repo_root(cfg_ext), ext_root.resolve())
+            finally:
+                if prev_tmp is None:
+                    os.environ.pop("RAWLAB_E2E_TMP_ROOT", None)
+                else:
+                    os.environ["RAWLAB_E2E_TMP_ROOT"] = prev_tmp
 
         store = TelemetryStore()
         ctrl_base = PhaseController(nodeid="suite::test_t1_f01_01", telemetry=store, phase=PHASE_BASELINE, test_id="T1-F01-01")

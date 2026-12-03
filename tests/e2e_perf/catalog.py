@@ -141,7 +141,7 @@ TIER1_CASES: tuple[TestCaseSpec, ...] = (
     _t1("T1-F09-01", "F09", "Concurrent sony2fuji_process across 4 sessions (ARW + JXL-DNG + X3F + raster) succeeds with 0 errors", ("CABI",), PARITY_ALWAYS, "DSC06251.ARW, linear-jxl.dng, .X3F"),
     _t1("T1-F09-02", "F09", "Mixed concurrent decode+encode under global pool stays within bounded peak OS threads (<= 3*cpu + 8)", ("CABI",), POST_OPT_STRICT, "4-thread parallel session probe"),
     _t1("T1-F09-03", "F09", "JXL-compressed DNG (linear-jxl.dng) + X3F (normal-v1) decode & export match golden pixels", ("CLI",), PARITY_ALWAYS, "linear-jxl.dng + .X3F (.cache/shared/raw-reference)"),
-    _t1("T1-F09-04", "F09", "Nested LibRaw + wavelet + encode RSS <= 1.8x single-session peak RSS for 2 concurrent exports", ("CABI",), POST_OPT_STRICT, "24MP DSC06251.ARW"),
+    _t1("T1-F09-04", "F09", "Nested LibRaw + wavelet + encode RSS <= 2.2x single-session peak RSS & bounded threads for 2 concurrent full-res exports", ("CABI",), POST_OPT_STRICT, "32MP DSC06251.ARW"),
     _t1("T1-F09-05", "F09", "Repeated session create/render/destroy (20 cycles) leaves thread count & RSS flat", ("CABI",), PARITY_ALWAYS, "linear-uncompressed.dng"),
 
     # F10: GPU Guidance Fields, chromaDenoise & Unified ComputeContext

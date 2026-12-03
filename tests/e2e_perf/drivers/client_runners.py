@@ -58,7 +58,7 @@ class MacProbeDriver:
         self._compiled = False
 
     def _has_clipping_flag(self) -> bool:
-        engine_swift = self.config.repo_root / "RawLabMac/Sources/Rendering/Engine.swift"
+        engine_swift = self.config.effective_repo_root / "RawLabMac/Sources/Rendering/Engine.swift"
         if not engine_swift.is_file():
             return False
         return "includeClipping:" in engine_swift.read_text(encoding="utf-8", errors="replace")
@@ -66,12 +66,16 @@ class MacProbeDriver:
     def _needs_rebuild(self) -> bool:
         if not self.bin_path.is_file():
             return True
+        stamp_path = self.bin_path.with_suffix(".build_dir")
+        if not stamp_path.is_file() or stamp_path.read_text(encoding="utf-8").strip() != str(self.config.build_dir):
+            return True
         bin_mtime = self.bin_path.stat().st_mtime
+        build_root = self.config.effective_repo_root
         deps = [
             self.source_path,
-            self.config.repo_root / "RawLabMac/Sources/Rendering/Engine.swift",
-            self.config.repo_root / "RawLabMac/Sources/Editor/Model/EditorModel.swift",
-            self.config.repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift",
+            build_root / "RawLabMac/Sources/Rendering/Engine.swift",
+            build_root / "RawLabMac/Sources/Editor/Model/EditorModel.swift",
+            build_root / "RawLabMac/Sources/Export/BatchExportModel.swift",
             self.config.build_dir / "libsony2fuji_core.a",
         ]
         for dep in deps:
@@ -90,10 +94,11 @@ class MacProbeDriver:
             self._compiled = True
             return self.bin_path
 
+        build_root = self.config.effective_repo_root
         extra_flags = "-DRAWLAB_HAS_CLIPPING_FLAG" if self._has_clipping_flag() else ""
         script = f'''
 set -euo pipefail
-ROOT="{self.config.repo_root}"
+ROOT="{build_root}"
 export RAWLAB_BUILD_DIR="{self.config.build_dir}"
 export RAWLAB_LUTOOLS_BUILD_DIR="{self.config.build_dir}"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
@@ -101,7 +106,7 @@ rawlab_mac_compile_native editor-model "{self.swiftpm_dir}" "{self.bin_path}" --
 '''
         proc = subprocess.run(
             ["bash", "-c", script],
-            cwd=str(self.config.repo_root),
+            cwd=str(build_root),
             capture_output=True,
             text=True,
             check=False,
@@ -111,6 +116,7 @@ rawlab_mac_compile_native editor-model "{self.swiftpm_dir}" "{self.bin_path}" --
                 f"Failed compiling mac_probe.swift ({proc.returncode}):\n"
                 f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
             )
+        self.bin_path.with_suffix(".build_dir").write_text(str(self.config.build_dir), encoding="utf-8")
         self._compiled = True
         return self.bin_path
 
@@ -127,7 +133,7 @@ rawlab_mac_compile_native editor-model "{self.swiftpm_dir}" "{self.bin_path}" --
         t0 = time.perf_counter()
         proc = subprocess.run(
             cmd,
-            cwd=str(self.config.repo_root),
+            cwd=str(self.config.effective_repo_root),
             env=env,
             capture_output=True,
             text=True,
@@ -189,7 +195,7 @@ class ClientRunners:
         t0 = time.perf_counter()
         proc = subprocess.run(
             cmd,
-            cwd=str(cwd or self.config.repo_root),
+            cwd=str(cwd or self.config.effective_repo_root),
             env=run_env,
             capture_output=True,
             text=True,
@@ -220,38 +226,41 @@ class ClientRunners:
     # ---- macOS & iOS ----
 
     def run_mac_script(self, script_name: str, args: list[str] | None = None, *, work_dir: Path, timeout: float = 600.0) -> RunnerResult:
-        script_path = self.config.repo_root / "RawLabMac/tests" / script_name
+        target_root = self.config.effective_repo_root
+        script_path = target_root / "RawLabMac/tests" / script_name
         if not script_path.is_file():
             raise FileNotFoundError(f"Mac test script not found: {script_path}")
         return self._run_cmd(
             ["bash", str(script_path), *(args or ())],
-            cwd=self.config.repo_root,
+            cwd=target_root,
             env=self._isolated_apple_env(work_dir),
             timeout=timeout,
         )
 
     def run_ios_script(self, script_name: str, args: list[str] | None = None, *, work_dir: Path, timeout: float = 600.0) -> RunnerResult:
-        script_path = self.config.repo_root / "RawLab/tests" / script_name
+        target_root = self.config.effective_repo_root
+        script_path = target_root / "RawLab/tests" / script_name
         if not script_path.is_file():
             raise FileNotFoundError(f"iOS test script not found: {script_path}")
         return self._run_cmd(
             ["bash", str(script_path), *(args or ())],
-            cwd=self.config.repo_root,
+            cwd=target_root,
             env=self._isolated_apple_env(work_dir),
             timeout=timeout,
         )
 
     def run_swift_test(self, *, package_dir: Path | None = None, filter_expr: str | None = None, timeout: float = 600.0) -> RunnerResult:
-        pkg = package_dir or self.config.repo_root
+        pkg = package_dir or self.config.effective_repo_root
         cmd = ["swift", "test", "--package-path", str(pkg)]
         if filter_expr:
             cmd.extend(["--filter", filter_expr])
         return self._run_cmd(cmd, cwd=pkg, timeout=timeout)
 
     def run_apple_models(self, target: str = "macos", *, work_dir: Path, timeout: float = 900.0) -> RunnerResult:
+        target_root = self.config.effective_repo_root
         return self._run_cmd(
-            ["bash", str(self.config.repo_root / "scripts/ci/apple-models.sh"), target],
-            cwd=self.config.repo_root,
+            ["bash", str(target_root / "scripts/ci/apple-models.sh"), target],
+            cwd=target_root,
             env=self._isolated_apple_env(work_dir),
             timeout=timeout,
         )
@@ -274,7 +283,7 @@ class ClientRunners:
         return env
 
     def run_android_unit_tests(self, extra_args: list[str] | None = None, *, timeout: float = 900.0) -> RunnerResult:
-        and_dir = self.config.repo_root / "RawLabAndroid"
+        and_dir = self.config.effective_repo_root / "RawLabAndroid"
         gradlew = and_dir / "gradlew"
         args = list(extra_args or ())
         if not any(a.startswith("--max-workers") for a in args):
@@ -295,7 +304,8 @@ class ClientRunners:
         adb_port: int = 5039,
         timeout: float = 600.0,
     ) -> RunnerResult:
-        script_path = self.config.repo_root / "RawLabAndroid/tests" / script_name
+        target_root = self.config.effective_repo_root
+        script_path = target_root / "RawLabAndroid/tests" / script_name
         if not script_path.is_file():
             raise FileNotFoundError(f"Android test script not found: {script_path}")
         env = {
@@ -305,7 +315,7 @@ class ClientRunners:
         }
         return self._run_cmd(
             ["bash", str(script_path), *(args or ())],
-            cwd=self.config.repo_root,
+            cwd=target_root,
             env=env,
             timeout=timeout,
         )
@@ -344,9 +354,10 @@ class ClientRunners:
         models: bool = False,
         timeout: float = 1800.0,
     ) -> RunnerResult:
+        target_root = self.config.effective_repo_root
         cmd = [
             "python3",
-            str(self.config.repo_root / "RawLabWindows/build-remote.py"),
+            str(target_root / "RawLabWindows/build-remote.py"),
             "--profile",
             profile,
             "--workspace",
@@ -358,20 +369,22 @@ class ClientRunners:
             cmd.append("--models")
         if verify_args:
             cmd.extend(verify_args)
-        return self._run_cmd(cmd, cwd=self.config.repo_root, timeout=timeout)
+        return self._run_cmd(cmd, cwd=target_root, timeout=timeout)
 
     # ---- Specs & CI ----
 
     def run_spec_check(self) -> RunnerResult:
+        target_root = self.config.effective_repo_root
         return self._run_cmd(
-            ["python3", str(self.config.repo_root / "scripts/specs/generate.py"), "--check"],
-            cwd=self.config.repo_root,
+            ["python3", str(target_root / "scripts/specs/generate.py"), "--check"],
+            cwd=target_root,
             timeout=60.0,
         )
 
     def run_ci_pytest(self, rel_paths: list[str]) -> RunnerResult:
+        target_root = self.config.effective_repo_root
         return self._run_cmd(
             ["python3", "-m", "pytest", "-v", *rel_paths],
-            cwd=self.config.repo_root,
+            cwd=target_root,
             timeout=180.0,
         )

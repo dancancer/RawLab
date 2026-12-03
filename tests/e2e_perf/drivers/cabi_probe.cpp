@@ -254,6 +254,7 @@ struct CliArgs {
     bool checkFastGpu = false;
     bool useAi = false;
     bool hasRoi = false;
+    bool hasLongEdge = false;
     double roiX0 = 0.0, roiY0 = 0.0, roiX1 = 1.0, roiY1 = 1.0;
     uint32_t roiEdge = 1024;
     int fillR = 128, fillG = 128, fillB = 128;
@@ -291,7 +292,7 @@ CliArgs parseCliArgs(int argc, char** argv) {
         else if (k == "--kind") a.kind = needVal();
         else if (k == "--switch-gpu") a.switchGpu = needVal();
         else if (k == "--path") a.paths.push_back(needVal());
-        else if (k == "--long-edge") a.longEdge = static_cast<uint32_t>(std::stoul(needVal()));
+        else if (k == "--long-edge") { a.longEdge = static_cast<uint32_t>(std::stoul(needVal())); a.hasLongEdge = true; }
         else if (k == "--preview-edge") a.previewEdge = static_cast<uint32_t>(std::stoul(needVal()));
         else if (k == "--width") a.width = static_cast<uint32_t>(std::stoul(needVal()));
         else if (k == "--height") a.height = static_cast<uint32_t>(std::stoul(needVal()));
@@ -1607,6 +1608,8 @@ Json cmdConcurrentSessions(const CliArgs& args) {
 
     const auto t0 = Clock::now();
     std::vector<int> statuses;
+    std::vector<uint32_t> widths;
+    std::vector<uint32_t> heights;
     std::mutex mu;
     bool allOk = true;
 
@@ -1651,6 +1654,18 @@ Json cmdConcurrentSessions(const CliArgs& args) {
         if (inputs.empty() && !args.input.empty()) inputs.push_back(args.input);
         std::vector<std::thread> workers;
         statuses.resize(inputs.size(), -1);
+        widths.resize(inputs.size(), 0);
+        heights.resize(inputs.size(), 0);
+        const bool requestNative =
+            (args.hasLongEdge && args.longEdge == 0) ||
+            (args.intent == "final" && args.longEdge == 0);
+        const uint32_t edge = requestNative ? 0u : (args.longEdge > 0 ? args.longEdge : 512u);
+        const sony2fuji_intent intent =
+            (requestNative || args.intent == "final")
+                ? SONY2FUJI_INTENT_FINAL
+                : SONY2FUJI_INTENT_PREVIEW;
+        const sony2fuji_size_mode sizeMode =
+            requestNative ? SONY2FUJI_SIZE_NATIVE : SONY2FUJI_SIZE_FIT_LONG_EDGE;
         for (size_t idx = 0; idx < inputs.size(); ++idx) {
             workers.emplace_back([&, idx]() {
                 SessionGuard sg;
@@ -1663,15 +1678,17 @@ Json cmdConcurrentSessions(const CliArgs& args) {
                 opts.struct_size = sizeof(opts);
                 opts.input_type = SONY2FUJI_INPUT_RAW;
                 opts.input_path = inputs[idx].c_str();
-                opts.intent = SONY2FUJI_INTENT_PREVIEW;
-                opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
-                opts.long_edge = args.longEdge > 0 ? args.longEdge : 512;
-                opts.preview_long_edge = opts.long_edge;
+                opts.intent = intent;
+                opts.size_mode = sizeMode;
+                opts.long_edge = edge;
+                opts.preview_long_edge = requestNative ? args.previewEdge : edge;
                 opts.output_target = SONY2FUJI_TARGET_BUFFER;
                 opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
                 BufferGuard bg;
                 const auto st = sony2fuji_session_render(sg.s, &opts, nullptr, &bg.buf, nullptr);
                 statuses[idx] = static_cast<int>(st);
+                widths[idx] = bg.buf.width;
+                heights[idx] = bg.buf.height;
                 if (args.mode == "cancel_one") {
                     if (idx == 0 && st != SONY2FUJI_STATUS_CANCELLED) allOk = false;
                     if (idx != 0 && st != SONY2FUJI_STATUS_OK) allOk = false;
@@ -1691,6 +1708,8 @@ Json cmdConcurrentSessions(const CliArgs& args) {
     return Json{
         {"ok", allOk},
         {"statuses", statuses},
+        {"widths", widths},
+        {"heights", heights},
         {"elapsed_ms", ms},
         {"base_threads", baseThreads},
         {"peak_live_threads", peakThreads.load()},

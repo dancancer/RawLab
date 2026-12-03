@@ -432,9 +432,9 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert ndk_res.ok, f"ndk-compile.sh failed:\n{ndk_res.stderr[-1500:]}"
 
-    jni_cpp = (e2e_config.repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
-    hdr_native_kt = (e2e_config.repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(encoding="utf-8")
-    hdr_render_cpp = (e2e_config.repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8")
+    jni_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
+    hdr_native_kt = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(encoding="utf-8")
+    hdr_render_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8")
 
     has_direct_native = (
         ("AndroidBitmap_lockPixels" in jni_cpp or "AHardwareBuffer_lock" in jni_cpp)
@@ -444,7 +444,7 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
         "fun displayRows(hdr: FloatArray" in hdr_native_kt and "fun hdrPlane(): FloatArray" in hdr_native_kt
     )
     has_gles_hdr = ("gles" in hdr_render_cpp.lower() and "gpu" in hdr_render_cpp.lower()) or bool(
-        list((e2e_config.repo_root / "lutools/src/gpu").glob("*hdr*"))
+        list((e2e_config.effective_repo_root / "lutools/src/gpu").glob("*hdr*"))
     )
 
     phase.record_metrics(
@@ -670,7 +670,7 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     peak_def = int(conc_def.data["peak_live_threads"])
     peak_cap = int(conc_cap.data["peak_live_threads"])
     has_pool = any(
-        (e2e_config.repo_root / rel).is_file()
+        (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
             "lutools/src/core/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
@@ -1021,14 +1021,14 @@ def test_t3_12(e2e_config, cli_driver, cabi_driver, e2e_tmp, phase) -> None:
     peak_def = int(conc_def.data["peak_live_threads"])
     peak_cap = int(conc_cap.data["peak_live_threads"])
     has_pool = any(
-        (e2e_config.repo_root / rel).is_file()
+        (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
             "lutools/src/core/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
     )
-    bsh_cpp = (e2e_config.repo_root / "lutools/src/core/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
+    bsh_cpp = (e2e_config.effective_repo_root / "lutools/src/core/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
     bsh_parallel = "parallel" in bsh_cpp.lower() or "thread" in bsh_cpp.lower()
 
     phase.record_metrics(
@@ -1080,8 +1080,8 @@ def test_t3_13(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     assert res.data["source_immutability_ok"] is True
 
     decode_cnt = int(res.data.get("raw_decode_count", 0))
-    ai_net_cpp = (e2e_config.repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
-    hdr_rend_cpp = (e2e_config.repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
+    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
+    hdr_rend_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
     has_double_buf_ai = "double_buffer" in ai_net_cpp.lower() or "iobinding" in ai_net_cpp.lower()
     hdr_mutex_count = hdr_rend_cpp.count("std::mutex")
 
@@ -1137,7 +1137,7 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         "render-sdr",
         ["--input", str(arw), "--width", "4672", "--height", "7008", "--gpu", "force", "--chroma-mode", "2", "--check-fast-gpu", "--edit-json-file", str(rec_path)],
     )
-    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
     metal_mm = (gpu_dir / "metal_photo.mm").read_text(encoding="utf-8", errors="replace")
     metal_gpu_text = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
@@ -1216,7 +1216,7 @@ def test_t3_15(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
 
     r_force = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--preview-edge", "512", "--edit-json-file", str(recipe)])
     fast_q = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--check-fast-gpu", "--edit-json-file", str(recipe)])
-    metal_mm = (e2e_config.repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
     fast_supported = bool(fast_q.data.get("fast_full_res_gpu_supported"))
 
@@ -1258,9 +1258,9 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     assert float(data.get("histogram_sum", 0.0)) > 0.0
     assert data.get("clipping_present_when_enabled") is True
 
-    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    cabi_hdr = (e2e_config.repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
-    metal_mm = (e2e_config.repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    cabi_hdr = (e2e_config.effective_repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
 
     has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources)
     has_gpu_hist = ("sony2fuji_session_render_iosurface" in cabi_hdr) or ("metal_stats" in mac_sources)
@@ -1324,7 +1324,7 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         "render-sdr",
         ["--input", str(dng), "--gpu", "force", "--roi", "0.2,0.2,0.7,0.7,512", "--edit-json-file", str(geo_recipe)],
     )
-    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     uses_tile_cache = "ViewportTileCache" in mac_sources and "sony2fuji_pyramid_tiles" in mac_sources
 
     phase.record_metrics(
@@ -1440,7 +1440,7 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     assert r_bat.ok and d_bat.get("ok") and d_bat.get("batch_succeeded_count") == 4
 
     overlap_ratio = float(d_bat["elapsed_ms"]) / max(1.0, float(d_ser["elapsed_ms"]))
-    ai_net_cpp = (e2e_config.repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
+    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
     has_double_buf = "double_buffer" in ai_net_cpp.lower() or "iobinding" in ai_net_cpp.lower()
 
     phase.record_metrics(
@@ -1640,7 +1640,7 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
 
     p95_ms = float(r_store.data["stats"]["p95_ms"])
     has_unified = _has_unified_store(data_dir)
-    batch_src = (e2e_config.repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(encoding="utf-8", errors="replace")
+    batch_src = (e2e_config.effective_repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(encoding="utf-8", errors="replace")
     has_pipeline_stages = ("TaskGroup" in batch_src) or ("withThrowingTaskGroup" in batch_src)
 
     phase.record_metrics(
@@ -1718,8 +1718,8 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     assert obs_res.ok and obs_data.get("ok"), obs_data
     assert ren_res.ok and float(ren_data.get("histogram_sum", 0.0)) > 0.0
 
-    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    cabi_hdr = (e2e_config.repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    cabi_hdr = (e2e_config.effective_repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
     has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources)
     has_gpu_hist = ("sony2fuji_session_render_iosurface" in cabi_hdr) or ("metal_stats" in mac_sources)
 
@@ -1757,7 +1757,7 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
 @pytest.mark.post_opt_strict
 @pytest.mark.remote_win
 def test_t3_24(e2e_config, client_runners, phase) -> None:
-    mw_partials = sorted((e2e_config.repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
+    mw_partials = sorted((e2e_config.effective_repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
     phase.record_metrics(mainwindow_partial_count=len(mw_partials))
 
     has_win = bool(client_runners.win_profiles)

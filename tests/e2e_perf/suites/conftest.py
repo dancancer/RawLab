@@ -237,7 +237,7 @@ def e2e_telemetry(pytestconfig: pytest.Config) -> TelemetryStore:
 
 @pytest.fixture(scope="session")
 def cli_driver(e2e_config: E2EConfig) -> CliDriver:
-    return CliDriver(cli_path=e2e_config.cli_bin, cwd=e2e_config.repo_root)
+    return CliDriver(cli_path=e2e_config.cli_bin, cwd=e2e_config.effective_repo_root)
 
 
 @pytest.fixture(scope="session")

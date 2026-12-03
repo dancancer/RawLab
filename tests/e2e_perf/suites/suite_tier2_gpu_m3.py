@@ -222,7 +222,7 @@ def test_t2_f11_02(cabi_driver, e2e_config, e2e_tmp, phase):
         os.chmod(ro_cache, 0o755)
 
     metallibs = list(e2e_config.build_dir.rglob("*.metallib*"))
-    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
     gpu_src = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
         for pat in ("metal*.mm", "metal*.h", "metal*.cpp")

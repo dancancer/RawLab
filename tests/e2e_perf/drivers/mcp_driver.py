@@ -77,7 +77,7 @@ class McpSession:
             if data_dir is not None:
                 args.extend(["--data-dir", str(data_dir)])
 
-        mcp_src = str(self.config.repo_root / "tools/mcp/src")
+        mcp_src = str(self.config.effective_repo_root / "tools/mcp/src")
         prev_pp = os.environ.get("PYTHONPATH", "")
         pythonpath = f"{mcp_src}{os.pathsep}{prev_pp}" if prev_pp else mcp_src
         env = {
@@ -86,7 +86,7 @@ class McpSession:
             "RAWLAB_E2E_REAL_CLI": str(self.config.cli_bin),
             "RAWLAB_E2E_SPAWN_LOG": str(self.spawn_log_path),
         }
-        venv_py = self.config.repo_root / "tools/mcp/.venv/bin/python"
+        venv_py = self.config.effective_repo_root / "tools/mcp/.venv/bin/python"
         server_python = str(venv_py) if venv_py.is_file() else sys.executable
         self._server_params = StdioServerParameters(
             command=server_python,

@@ -200,7 +200,7 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
     mac_obs_res, mac_obs = mac_probe.run("observation")
     assert mac_stats_res.ok and mac_obs_res.ok
 
-    mac_sources = list((e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
     has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac)
 
@@ -511,7 +511,7 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
     assert ai_res.ok, ai_res.data
     ai_backend = str(ai_res.data.get("ai_backend", ""))
     cam_decode_count = int(cam_res.data.get("raw_decode_count", 0))
-    ai_net_cpp = (e2e_config.repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
+    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
     has_double_buf_ai = "double_buffer" in ai_net_cpp.lower() or "IoBinding" in ai_net_cpp
 
     phase.record_metrics(
@@ -633,7 +633,7 @@ def test_t4_04(e2e_config, mac_probe, client_runners, oracle, e2e_tmp, phase) ->
     batch_rss = float(d_bat["max_rss_mib"])
     rss_ratio = batch_rss / single_rss
 
-    batch_src = (e2e_config.repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(
+    batch_src = (e2e_config.effective_repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(
         encoding="utf-8", errors="replace"
     )
     has_pipeline_stages = (
@@ -989,7 +989,7 @@ def test_t4_07(e2e_config, cabi_driver, mac_probe, client_runners, e2e_tmp, phas
     )
     assert insp_script.ok, f"mac-inspection-suite.sh failed:\n{insp_script.stderr[-1500:]}"
 
-    mac_sources = list((e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
     has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac)
     uses_tile_cache = ("ViewportTileCache" in joined_mac) and ("sony2fuji_pyramid_tiles" in joined_mac)
@@ -1038,14 +1038,14 @@ def test_t4_08(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
 
     ct = subprocess.run(
         ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^d3d11_shader_cache$"],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         capture_output=True,
         text=True,
         check=False,
     )
     assert ct.returncode == 0
 
-    mw_partials = sorted((e2e_config.repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
+    mw_partials = sorted((e2e_config.effective_repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
     phase.record_metrics(
         host_ref_fnv=host_ref.data["fnv1a64"],
         d3d11_cache_ctest_rc=ct.returncode,
@@ -1115,13 +1115,13 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     )
     assert disp_res.ok and disp_res.data["display_status"] == 0
 
-    hdr_native_kt = (e2e_config.repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(
+    hdr_native_kt = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(
         encoding="utf-8"
     )
-    jni_hdr_cpp = (e2e_config.repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(
+    jni_hdr_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(
         encoding="utf-8"
     )
-    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
     gles_txt = "\n".join(
         (gpu_dir / fname).read_text(encoding="utf-8", errors="replace")
         for fname in ("gles_photo.cpp", "gles_program_cache.h")
@@ -1207,7 +1207,7 @@ def test_t4_10(e2e_config, client_runners, e2e_tmp, phase) -> None:
     derived_dir = e2e_tmp / "ios_derived"
     xb_cmd = [
         "xcodebuild",
-        "-project", str(e2e_config.repo_root / "RawLab/RawLab.xcodeproj"),
+        "-project", str(e2e_config.effective_repo_root / "RawLab/RawLab.xcodeproj"),
         "-scheme", "RawLab",
         "-configuration", "Debug",
         "-sdk", "iphonesimulator",
@@ -1218,18 +1218,18 @@ def test_t4_10(e2e_config, client_runners, e2e_tmp, phase) -> None:
         "CODE_SIGNING_ALLOWED=NO",
         "build-for-testing",
     ]
-    xb_res = subprocess.run(xb_cmd, cwd=str(e2e_config.repo_root), capture_output=True, text=True, timeout=900.0, check=False)
+    xb_res = subprocess.run(xb_cmd, cwd=str(e2e_config.effective_repo_root), capture_output=True, text=True, timeout=900.0, check=False)
     assert xb_res.returncode == 0, f"xcodebuild build-for-testing failed:\n{xb_res.stdout[-1500:]}\n{xb_res.stderr[-1500:]}"
 
-    vp_engine = (e2e_config.repo_root / "RawLab/RawLab/Core/ViewModel/ViewportRenderEngine.swift").read_text(
+    vp_engine = (e2e_config.effective_repo_root / "RawLab/RawLab/Core/ViewModel/ViewportRenderEngine.swift").read_text(
         encoding="utf-8", errors="replace"
     )
     pins_parent_cg = "fullCG.cropping(to:" in vp_engine
 
-    ios_coord = (e2e_config.repo_root / "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift").read_text(
+    ios_coord = (e2e_config.effective_repo_root / "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift").read_text(
         encoding="utf-8", errors="replace"
     )
-    ios_vms = list((e2e_config.repo_root / "RawLab/RawLab").rglob("*ViewModel*.swift"))
+    ios_vms = list((e2e_config.effective_repo_root / "RawLab/RawLab").rglob("*ViewModel*.swift"))
     ios_published = ios_coord.count("@Published") + sum(
         p.read_text(encoding="utf-8", errors="replace").count("@Published") for p in ios_vms
     )
@@ -1353,7 +1353,7 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     peak_def = int(res_def.data["peak_live_threads"])
     peak_cap = int(res_cap.data["peak_live_threads"])
     has_global_pool = any(
-        (e2e_config.repo_root / rel).is_file()
+        (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
             "lutools/src/core/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
@@ -1394,7 +1394,7 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
 @pytest.mark.parity_always
 def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
     """T4-12: Full structural CI contract & generator gate (non-recursive; safe inside pytest)."""
-    repo = e2e_config.repo_root
+    repo = e2e_config.effective_repo_root
 
     # 1. Spec, localization, version, and catalog --check gates
     gen_checks = [

@@ -498,7 +498,7 @@ def test_t1_f16_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> N
 
     ct = subprocess.run(
         ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^sony_ptpip$"],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         capture_output=True,
         text=True,
         check=False,
@@ -547,7 +547,7 @@ def test_t1_f17_01(e2e_config, client_runners, e2e_tmp, phase) -> None:
     env = {**os.environ, "ABI_LAYOUT_OUT": str(gen_out)}
     proc = subprocess.run(
         ["bash", str(e2e_config.shared_fixture("generate-abi-layout.sh"))],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         env=env,
         capture_output=True,
         text=True,
@@ -665,7 +665,7 @@ def test_t1_f17_04(cabi_driver, phase) -> None:
 @pytest.mark.feature("F17")
 @pytest.mark.post_opt_strict
 def test_t1_f17_05(e2e_config, phase) -> None:
-    core_dir = e2e_config.repo_root / "lutools/src/core"
+    core_dir = e2e_config.effective_repo_root / "lutools/src/core"
     pipeline_cpp = core_dir / "pipeline.cpp"
     pipeline_loc = len(pipeline_cpp.read_text(encoding="utf-8").splitlines())
     pipeline_files = sorted(core_dir.glob("pipeline*.cpp"))
@@ -674,7 +674,7 @@ def test_t1_f17_05(e2e_config, phase) -> None:
 
     ct = subprocess.run(
         ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^core_tests$"],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         capture_output=True,
         text=True,
         check=False,

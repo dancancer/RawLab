@@ -372,7 +372,7 @@ def test_t1_f02_03(e2e_config, client_runners, phase) -> None:
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert ndk_res.ok, f"ndk-compile.sh failed:\n{ndk_res.stderr[-2000:]}"
 
-    jni_cpp = (e2e_config.repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
+    jni_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
     has_direct_bitmap_or_hwbuf = (
         ("AndroidBitmap_lockPixels" in jni_cpp or "AHardwareBuffer_lock" in jni_cpp)
         and "sony2fuji_hdr_display_into" in jni_cpp
@@ -415,7 +415,7 @@ def test_t1_f02_04(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     disp_res = cabi_driver.run_json_payload("hdr-display", disp_payload, e2e_tmp)
     assert disp_res.ok, disp_res.data
 
-    hdr_native_kt = (e2e_config.repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(encoding="utf-8")
+    hdr_native_kt = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(encoding="utf-8")
     uses_jvm_float_short_roundtrip = (
         "fun displayRows(hdr: FloatArray" in hdr_native_kt and "fun hdrPlane(): FloatArray" in hdr_native_kt
     )
@@ -464,7 +464,7 @@ def test_t1_f02_05(e2e_config, cabi_driver, client_runners, phase) -> None:
     )
 
     def _check() -> None:
-        jni_cpp = (e2e_config.repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
+        jni_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
         assert "AHardwareBuffer" in jni_cpp or "AndroidBitmap_lockPixels" in jni_cpp
 
     phase.strict_gate(

@@ -57,7 +57,7 @@ def test_t2_f18_02(mac_probe, e2e_config, phase):
     res_tile, data_tile = mac_probe.run("tile-cache")
     assert res_tile.ok and data_tile.get("ok"), f"tile-cache failed: {res_tile.stderr} {data_tile}"
 
-    mac_sources = list((e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     has_iosurface = any("IOSurface" in p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
     phase.record_metrics(
         tile_cache_total_bytes=data_tile.get("tile_cache_total_bytes"),
@@ -79,7 +79,7 @@ def test_t2_f18_03(mac_probe, e2e_config, phase):
     res, data = mac_probe.run("tile-cache")
     assert res.ok and data.get("ok"), f"tile-cache failed: {res.stderr} {data}"
 
-    mac_sources = list((e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     wired_in_mac = any("ViewportTileCache" in p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
     phase.record_metrics(
         tile_cache_total_bytes=data.get("tile_cache_total_bytes"),
@@ -102,7 +102,7 @@ def test_t2_f18_04(client_runners, e2e_config, e2e_tmp, phase):
     ios_res = client_runners.run_ios_script("viewing-state.sh", work_dir=e2e_tmp)
     assert ios_res.ok, f"viewing-state.sh failed:\n{ios_res.stdout}\n{ios_res.stderr}"
 
-    engine_file = e2e_config.repo_root / "RawLab/RawLab/Core/ViewModel/ViewportRenderEngine.swift"
+    engine_file = e2e_config.effective_repo_root / "RawLab/RawLab/Core/ViewModel/ViewportRenderEngine.swift"
     src_text = engine_file.read_text(encoding="utf-8", errors="replace")
     pins_parent_cg = "fullCG.cropping(to:" in src_text
     phase.record_metrics(ios_viewing_ms=ios_res.wall_ms, pins_parent_cg=pins_parent_cg)
@@ -231,7 +231,7 @@ def test_t2_f19_04(mac_probe, e2e_config, e2e_tmp, phase):
     assert data.get("batch_succeeded_count") == 0
     assert data.get("batch_failed_count") == 2 or bool(data.get("message"))
 
-    batch_src = (e2e_config.repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(encoding="utf-8", errors="replace")
+    batch_src = (e2e_config.effective_repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(encoding="utf-8", errors="replace")
     has_pipeline_stages = ("TaskGroup" in batch_src) or ("withThrowingTaskGroup" in batch_src) or ("pipeline" in batch_src.lower() and "decode" in batch_src.lower())
     phase.record_metrics(
         failed_count=data.get("batch_failed_count"),

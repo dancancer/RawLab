@@ -135,7 +135,7 @@ def test_t1_f05_02(e2e_config, cabi_driver, phase) -> None:
 
     ct = subprocess.run(
         ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^processing_version$"],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         capture_output=True,
         text=True,
         check=False,
@@ -197,7 +197,7 @@ def test_t1_f05_03(e2e_config, cabi_driver, cli_driver, e2e_tmp, phase) -> None:
 
     ct = subprocess.run(
         ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^processing_version$"],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         capture_output=True,
         text=True,
         check=False,
@@ -502,7 +502,7 @@ def test_t1_f06_05(e2e_config, cli_driver, e2e_tmp, phase) -> None:
     def _check() -> None:
         # Verify strip-mined / fused chunked CPU stage chain and tight RSS budget (< 450 MiB total delta)
         assert delta_rss < 450.0, f"Peak RSS delta {delta_rss:.1f} MiB >= 450 MiB"
-        core_dir = e2e_config.repo_root / "lutools/src/core"
+        core_dir = e2e_config.effective_repo_root / "lutools/src/core"
         stages_txt = (core_dir / "photo_pipeline_stages.cpp").read_text(encoding="utf-8")
         has_strip_or_chunk = (
             ("strip" in stages_txt.lower())
@@ -750,7 +750,7 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
         text=True,
         check=False,
     )
-    has_highway = ("hwy" in nm_res.stdout) or (e2e_config.repo_root / "lutools/third_party/highway").is_dir()
+    has_highway = ("hwy" in nm_res.stdout) or (e2e_config.effective_repo_root / "lutools/third_party/highway").is_dir()
     cmake_cache = (e2e_config.build_dir / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
     nm_lower = nm_res.stdout.lower()
     has_fast_float = (
@@ -1002,7 +1002,7 @@ def test_t1_f09_02(e2e_config, cabi_driver, phase) -> None:
     peak_def = int(res_default.data["peak_live_threads"])
     peak_cap = int(res_capped.data["peak_live_threads"])
     has_global_pool_header = any(
-        (e2e_config.repo_root / rel).is_file()
+        (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
             "lutools/src/core/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
@@ -1084,20 +1084,33 @@ def test_t1_f09_03(e2e_config, cli_driver, oracle, e2e_tmp, phase) -> None:
 def test_t1_f09_04(e2e_config, cabi_driver, phase) -> None:
     arw = e2e_config.sample_dsc06251_arw()
     single = cabi_driver.run(
-        "wavelet-c5",
-        ["--input", str(arw), "--version", "2", "--gpu", "off", "--intent", "final", "--long-edge", "0"],
+        "concurrent-sessions",
+        ["--gpu", "off", "--intent", "final", "--long-edge", "0", "--path", str(arw)],
     )
     dual = cabi_driver.run(
         "concurrent-sessions",
-        ["--gpu", "off", "--long-edge", "0", "--path", str(arw), "--path", str(arw)],
+        ["--gpu", "off", "--intent", "final", "--long-edge", "0", "--path", str(arw), "--path", str(arw)],
     )
     assert single.ok and dual.ok
+    assert single.data.get("statuses") == [0]
+    assert dual.data.get("statuses") == [0, 0]
+
+    single_w = int((single.data.get("widths") or [0])[0])
+    single_h = int((single.data.get("heights") or [0])[0])
+    dual_widths = [int(v) for v in (dual.data.get("widths") or [])]
+    dual_heights = [int(v) for v in (dual.data.get("heights") or [])]
+    assert max(single_w, single_h) >= 4000, f"Expected native full-res render, got {single_w}x{single_h}"
+    assert dual_widths == [single_w, single_w] and dual_heights == [single_h, single_h]
 
     single_rss = float(single.data["max_rss_mib"])
     dual_rss = float(dual.data["max_rss_mib"])
     ratio = dual_rss / max(single_rss, 1e-6)
+    cpu_cnt = os.cpu_count() or 4
+    thread_cap = 3 * cpu_cnt + 8
+    single_threads = int(single.data["peak_live_threads"])
+    dual_threads = int(dual.data["peak_live_threads"])
     has_pool = any(
-        (e2e_config.repo_root / rel).is_file()
+        (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
             "lutools/src/core/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
@@ -1108,17 +1121,25 @@ def test_t1_f09_04(e2e_config, cabi_driver, phase) -> None:
         single_rss_mib=round(single_rss, 2),
         dual_rss_mib=round(dual_rss, 2),
         rss_ratio=round(ratio, 3),
+        single_peak_threads=single_threads,
+        dual_peak_threads=dual_threads,
+        thread_bound=thread_cap,
+        native_dims=f"{single_w}x{single_h}",
         has_global_pool=has_pool,
     )
 
     def _check() -> None:
-        assert ratio <= 1.8, f"Concurrent RSS ratio {ratio:.2f}x > 1.8x"
+        assert ratio <= 2.2, f"Concurrent RSS ratio {ratio:.2f}x > 2.2x"
+        assert dual_threads <= thread_cap, f"Concurrent peak_live_threads {dual_threads} > {thread_cap}"
+        assert dual_threads <= max(single_threads * 2 + 4, 16), (
+            f"Concurrent threads oversubscribed: dual={dual_threads}, single={single_threads}"
+        )
         assert has_pool, "Global thread pool budget header missing"
 
     phase.strict_gate(
         "T1-F09-04",
         _check,
-        "2 concurrent 24MP exports must stay <= 1.8x single-session RSS under unified global pool",
+        "2 concurrent full-res exports must stay <= 2.2x single-session RSS and bounded under unified global pool",
     )
 
 

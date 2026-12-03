@@ -314,7 +314,7 @@ def test_t2_f02_05(client_runners, e2e_config, phase):
     """T2-F02-05: Rapid 20-frame HDR slider drag on Android native bridge leaks 0 HardwareBuffer/Bitmap refs."""
     host_res = client_runners.run_android_unit_tests(["--tests", "com.rawlab.android.engine.HDRNativeRequestTest"])
     assert host_res.ok, f"Host HDRNativeRequestTest failed: {host_res.stderr}"
-    jni_cpp = (e2e_config.repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
+    jni_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
     has_direct_bitmap = "AndroidBitmap_lockPixels" in jni_cpp or "AHardwareBuffer" in jni_cpp
     phase.record_metrics(host_gradle_ms=host_res.wall_ms, has_direct_native_hdr_output=has_direct_bitmap)
 

@@ -45,11 +45,12 @@ class CabiDriver:
         if not stamp_path.is_file() or stamp_path.read_text(encoding="utf-8").strip() != str(self.config.build_dir):
             return True
         bin_mtime = self.bin_path.stat().st_mtime
+        build_root = self.config.effective_repo_root
         deps = [
             self.source_path,
-            self.config.repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h",
-            self.config.repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_hdr.h",
-            self.config.repo_root / "lutools/include/sony2fuji/gui_store.h",
+            build_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h",
+            build_root / "lutools/include/sony2fuji/ffi/sony2fuji_hdr.h",
+            build_root / "lutools/include/sony2fuji/gui_store.h",
             self.config.build_dir / "libsony2fuji_core.a",
         ]
         for dep in deps:
@@ -71,11 +72,7 @@ class CabiDriver:
                 "compile cabi_probe.cpp against build_dir or pass prebuilt binary."
             )
 
-        build_root = self.config.repo_root
-        if len(self.config.build_dir.parents) >= 2:
-            cand_root = self.config.build_dir.parents[1]
-            if (cand_root / "RawLabMac/tests/lib/compile.sh").is_file():
-                build_root = cand_root
+        build_root = self.config.effective_repo_root
         root_q = str(build_root)
         out_q = str(self.bin_path)
         src_q = str(self.source_path)
@@ -106,7 +103,7 @@ rawlab_mac_clangxx -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \\
 '''
         proc = subprocess.run(
             ["bash", "-c", script],
-            cwd=str(self.config.repo_root),
+            cwd=str(build_root),
             capture_output=True,
             text=True,
             check=False,
@@ -136,7 +133,7 @@ rawlab_mac_clangxx -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \\
         t0 = time.perf_counter()
         proc = subprocess.run(
             cmd,
-            cwd=str(self.config.repo_root),
+            cwd=str(self.config.effective_repo_root),
             env=run_env,
             capture_output=True,
             text=True,

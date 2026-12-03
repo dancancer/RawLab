@@ -48,11 +48,11 @@ def test_t1_f18_01(e2e_config, mac_probe, cabi_driver, phase) -> None:
     res, data = mac_probe.run("render-stats", ["--input", str(arw), "--long-edge", "1280"])
     assert res.ok, data
 
-    mac_sources = list((e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
     has_iosurface_layer = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac)
 
-    cabi_hdr = (e2e_config.repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+    cabi_hdr = (e2e_config.effective_repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
     has_gpu_histogram_abi = "sony2fuji_session_render_iosurface" in cabi_hdr or "metal_stats" in joined_mac
 
     phase.record_metrics(
@@ -91,7 +91,7 @@ def test_t1_f18_02(e2e_config, mac_probe, client_runners, e2e_tmp, phase) -> Non
     )
     assert vp_res.ok, f"viewport-preview.sh failed:\n{vp_res.stderr[-1500:]}"
 
-    mac_sources = list((e2e_config.repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
     inspection_uses_tile_cache = "ViewportTileCache" in joined_mac and "sony2fuji_pyramid_tiles" in joined_mac
     phase.record_metrics(
@@ -125,7 +125,7 @@ def test_t1_f18_03(e2e_config, client_runners, e2e_tmp, phase) -> None:
     )
     assert vs_res.ok, f"RawLab/tests/viewing-state.sh failed:\n{vs_res.stderr[-1500:]}"
 
-    ios_files = list((e2e_config.repo_root / "RawLab/RawLab").rglob("*.swift"))
+    ios_files = list((e2e_config.effective_repo_root / "RawLab/RawLab").rglob("*.swift"))
     cropping_unowned = False
     for p in ios_files:
         txt = p.read_text(encoding="utf-8", errors="replace")
@@ -159,11 +159,11 @@ def test_t1_f18_04(e2e_config, client_runners, phase) -> None:
 
     and_cpp = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
-        for p in (e2e_config.repo_root / "RawLabAndroid/app/src/main").rglob("*.cpp")
+        for p in (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main").rglob("*.cpp")
     )
     win_cs = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
-        for p in (e2e_config.repo_root / "RawLabWindows").rglob("*.cs")
+        for p in (e2e_config.effective_repo_root / "RawLabWindows").rglob("*.cs")
     )
     has_and_hwbuf_display = "AHardwareBuffer" in and_cpp and "display" in and_cpp.lower()
     has_win_dxgi = "D3DImage" in win_cs or "IDXGISurface" in win_cs
@@ -490,8 +490,8 @@ def test_t1_f20_03(e2e_config, mac_probe, phase) -> None:
     res, data = mac_probe.run("observation")
     assert res.ok and data.get("ok"), data
 
-    ios_coord = (e2e_config.repo_root / "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift").read_text(encoding="utf-8")
-    ios_vm_candidates = list((e2e_config.repo_root / "RawLab/RawLab").rglob("*ViewModel*.swift"))
+    ios_coord = (e2e_config.effective_repo_root / "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift").read_text(encoding="utf-8")
+    ios_vm_candidates = list((e2e_config.effective_repo_root / "RawLab/RawLab").rglob("*ViewModel*.swift"))
     ios_published = ios_coord.count("@Published") + sum(
         p.read_text(encoding="utf-8", errors="replace").count("@Published") for p in ios_vm_candidates
     )
@@ -543,7 +543,7 @@ def test_t1_f20_04(mac_probe, phase) -> None:
 @pytest.mark.post_opt_strict
 @pytest.mark.remote_win
 def test_t1_f20_05(e2e_config, client_runners, phase) -> None:
-    mw_partials = sorted((e2e_config.repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
+    mw_partials = sorted((e2e_config.effective_repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
     phase.record_metrics(mainwindow_partial_count=len(mw_partials))
 
     has_win = bool(client_runners.win_profiles)

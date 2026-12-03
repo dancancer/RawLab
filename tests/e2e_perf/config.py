@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -11,6 +12,27 @@ import subprocess
 
 def resolve_repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def resolve_build_repo_root(
+    target: "E2EConfig | Path",
+    fallback_repo_root: Path | None = None,
+) -> Path:
+    """Derive the repository root owning `build_dir` when it lives in an external worktree."""
+    if isinstance(target, E2EConfig):
+        build_dir = target.build_dir
+        fallback = target.repo_root if fallback_repo_root is None else fallback_repo_root
+    else:
+        build_dir = target
+        fallback = resolve_repo_root() if fallback_repo_root is None else fallback_repo_root
+    resolved = build_dir.resolve()
+    for cand in (resolved, *resolved.parents):
+        if (cand / "lutools").is_dir() and (
+            (cand / "RawLabMac/tests/lib/compile.sh").is_file()
+            or (cand / "RawLabMac").is_dir()
+        ):
+            return cand
+    return fallback
 
 
 def resolve_common_root(repo_root: Path) -> Path:
@@ -57,6 +79,10 @@ class E2EConfig:
     bin_dir: Path
     reports_dir: Path
     work_dir: Path
+
+    @property
+    def effective_repo_root(self) -> Path:
+        return resolve_build_repo_root(self.build_dir, self.repo_root)
 
     @property
     def is_windows(self) -> bool:
@@ -151,7 +177,16 @@ def resolve_config(
         if fallback_cache.is_dir():
             shared_cache_dir = fallback_cache
 
-    tmp_root = repo_root / ".cache/tmp/e2e_perf"
+    raw_tmp = os.environ.get("RAWLAB_E2E_TMP_ROOT", "").strip()
+    if raw_tmp:
+        tpath = Path(raw_tmp).expanduser()
+        tmp_root = (tpath if tpath.is_absolute() else (repo_root / tpath)).resolve()
+    else:
+        tmp_root = (repo_root / ".cache/tmp/e2e_perf").resolve()
+
+    build_tag = hashlib.sha256(str(resolved_build).encode("utf-8")).hexdigest()[:12]
+    bin_dir = tmp_root / "bin" / build_tag
+
     if report_dir:
         rpath = Path(report_dir)
         resolved_reports = rpath if rpath.is_absolute() else (repo_root / rpath)
@@ -177,7 +212,7 @@ def resolve_config(
         bundled_looks_dir=repo_root / "Shared/BundledLooks",
         flog2_luts_dir=repo_root / "lutools/flog-2-new",
         tmp_root=tmp_root,
-        bin_dir=tmp_root / "bin",
+        bin_dir=bin_dir,
         reports_dir=resolved_reports.resolve(),
         work_dir=tmp_root / "work",
     )

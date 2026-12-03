@@ -352,7 +352,7 @@ def test_t1_f11_02(e2e_config, cabi_driver, phase) -> None:
         ["--input", str(dng), "--gpu", "force", "--preview-edge", "128"],
     )
     assert res.ok, res.data
-    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
     metal_gpu_text = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
         for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
@@ -390,7 +390,7 @@ def test_t1_f11_03(e2e_config, cabi_driver, phase) -> None:
     res_gpu = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--intent", "final", "--long-edge", "0"])
     assert res_cpu.ok and res_gpu.ok
     rss_delta = float(res_gpu.data["max_rss_mib"]) - float(res_cpu.data["max_rss_mib"])
-    metal_mm = (e2e_config.repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8")
+    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8")
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
     phase.record_metrics(
         cpu_rss_mib=round(res_cpu.data["max_rss_mib"], 2),
@@ -417,7 +417,7 @@ def test_t1_f11_03(e2e_config, cabi_driver, phase) -> None:
 def test_t1_f11_04(e2e_config, client_runners, phase) -> None:
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert ndk_res.ok, ndk_res.stderr
-    gpu_dir = e2e_config.repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
     gles_txt = "\n".join(
         (gpu_dir / fname).read_text(encoding="utf-8", errors="replace")
         for fname in ("gles_photo.cpp", "gles_program_cache.h")
@@ -454,7 +454,7 @@ def test_t1_f11_04(e2e_config, client_runners, phase) -> None:
 def test_t1_f11_05(e2e_config, client_runners, phase) -> None:
     ct = subprocess.run(
         ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^d3d11_shader_cache$"],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         capture_output=True,
         text=True,
         check=False,
@@ -593,7 +593,7 @@ def test_t1_f12_03(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     assert r_off.ok
     gpu_srcs = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
-        for p in sorted((e2e_config.repo_root / "lutools/src/gpu").glob("metal_photo*"))
+        for p in sorted((e2e_config.effective_repo_root / "lutools/src/gpu").glob("metal_photo*"))
     ).lower()
     gpu_has_dither_sharpen = ("dither" in gpu_srcs) and ("outputsharpening" in gpu_srcs or "output_sharpen" in gpu_srcs)
     phase.record_metrics(
@@ -909,8 +909,8 @@ def test_t1_f14_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
     assert res.ok, res.data
     decode_cnt = int(res.data.get("raw_decode_count", 0))
-    hdr_cam_cpp = (e2e_config.repo_root / "lutools/src/core/hdr_pipeline.cpp").read_text(encoding="utf-8", errors="replace")
-    ai_net_cpp = (e2e_config.repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
+    hdr_cam_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_pipeline.cpp").read_text(encoding="utf-8", errors="replace")
+    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
     has_single_demosaic_ai = "double_buffer" in ai_net_cpp.lower() or "IoBinding" in ai_net_cpp
     phase.record_metrics(
         raw_decode_count=decode_cnt,
@@ -982,7 +982,7 @@ def test_t1_f14_05(e2e_config, client_runners, phase) -> None:
             "-R", "^(ai_session_memory|dualdn_native|dualdn_api)$",
             "--output-on-failure",
         ],
-        cwd=str(e2e_config.repo_root),
+        cwd=str(e2e_config.effective_repo_root),
         env=merged_env,
         capture_output=True,
         text=True,
