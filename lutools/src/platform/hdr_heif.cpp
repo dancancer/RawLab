@@ -1,4 +1,5 @@
 #include "platform/hdr_heif.h"
+#include "core/cpu_executor.h"
 #include "core/parallel_pixels.h"
 #include "platform/hdr_metadata.h"
 #include "platform/hdr_heif_color.h"
@@ -49,7 +50,7 @@ Context contextFromMemory(const void* data,size_t size) {
     if (!context) throw std::bad_alloc();
     auto* limits=heif_context_get_security_limits(context.get());
     limits->max_image_size_pixels=128000000;
-    heif_context_set_max_decoding_threads(context.get(),int(std::min(6u,std::max(1u,std::thread::hardware_concurrency()))));
+    heif_context_set_max_decoding_threads(context.get(), CpuExecutor::subBudget());
     checked(heif_context_read_from_memory_without_copy(context.get(),data,size,nullptr));
     return context;
 }

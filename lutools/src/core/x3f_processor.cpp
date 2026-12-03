@@ -1,5 +1,6 @@
 #include "x3f_processor.h"
 #include "sony2fuji/color_converter.h"
+#include "cpu_executor.h"
 #include "processing_cancellation.h"
 #include "parallel_pixels.h"
 #include <algorithm>
@@ -117,6 +118,7 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
         if (flip < 0 || flip > 7) { error_ = "Invalid X3F orientation"; return ErrorCode::InvalidFormat; }
         rawlab_x3f_image decoded{};
         auto* handle = static_cast<rawlab_x3f_handle*>(handle_);
+        rawlab_x3f_set_max_threads(static_cast<uint32_t>(CpuExecutor::subBudget()));
         checkProcessingCancellation();
         X3fCancellation cancellation;
         const auto result = rawlab_x3f_decode(handle, path.c_str(), *pipeline, orientations[flip], cancellation.get(), &decoded);

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <exception>
 #include <mutex>
+#include "cpu_executor.h"
 #include "processing_cancellation.h"
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 #include <opencv2/core/utility.hpp>
@@ -69,8 +70,13 @@ void runParallelStepRanges(Index count, Index block, Index cancelStep, bool para
         }
     };
 
+    int threadCap = 0;
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
     if (parallelEligible) {
+        threadCap = cv::getNumThreads();
+    }
+#endif
+    if (parallelEligible && CpuExecutor::effectiveThreads(threadCap) > 1 && !CpuExecutor::inWorker()) {
         struct WorkerCancellationGuard {
             ProcessingCancellation previous;
             explicit WorkerCancellationGuard(const ProcessingCancellation& active)
@@ -79,21 +85,14 @@ void runParallelStepRanges(Index count, Index block, Index cancelStep, bool para
             }
             ~WorkerCancellationGuard() { processingCancellation = previous; }
         };
-        const int blockCount = static_cast<int>((size_t(count) + size_t(block) - 1) / size_t(block));
-        cv::parallel_for_(cv::Range(0, blockCount), [&](const cv::Range& range) {
-            const WorkerCancellationGuard workerGuard(cancellation);
-            const Index first = static_cast<Index>(size_t(range.start) * size_t(block));
-            const Index last = static_cast<Index>(std::min<size_t>(size_t(count), size_t(range.end) * size_t(block)));
-            invokeBounded(first, last);
-        });
+        CpuExecutor::parallelForRangesWithCap(static_cast<size_t>(count), static_cast<size_t>(block), threadCap,
+            [&](size_t first, size_t last) {
+                const WorkerCancellationGuard workerGuard(cancellation);
+                invokeBounded(static_cast<Index>(first), static_cast<Index>(last));
+            });
     } else {
         invokeBounded(Index(0), count);
     }
-#else
-    (void)block;
-    (void)parallelEligible;
-    invokeBounded(Index(0), count);
-#endif
 
     if (workerError) {
         std::rethrow_exception(workerError);

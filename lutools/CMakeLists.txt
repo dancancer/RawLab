@@ -57,6 +57,12 @@ if(NOT COMMAND _rawlab_add_test)
                 get_target_property(_rawlab_tgt_type "${_rawlab_tgt}" TYPE)
                 if(_rawlab_tgt_type STREQUAL "EXECUTABLE")
                     set_property(GLOBAL APPEND PROPERTY RAWLAB_REGISTERED_TEST_TARGETS "${_rawlab_tgt}")
+                    if(_RAWLAB_ARG_SOURCES AND TARGET rawlab_cpu_executor
+                            AND NOT "sony2fuji_core" IN_LIST _RAWLAB_ARG_LIBRARIES
+                            AND NOT "rawlab_cpu_executor" IN_LIST _RAWLAB_ARG_LIBRARIES
+                            AND _RAWLAB_ARG_SOURCES MATCHES "src/(core|gpu|platform|ai)/")
+                        target_link_libraries("${_rawlab_tgt}" PRIVATE rawlab_cpu_executor)
+                    endif()
                 endif()
             endif()
         endforeach()
@@ -68,6 +74,15 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${LIBRAW_INCLUDE_DIRS}
 )
+
+add_library(rawlab_cpu_executor STATIC src/core/cpu_executor.cpp)
+target_compile_features(rawlab_cpu_executor PUBLIC cxx_std_17)
+if(MSVC)
+    target_compile_options(rawlab_cpu_executor PRIVATE /W4 /O2 /utf-8)
+    target_compile_definitions(rawlab_cpu_executor PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(rawlab_cpu_executor PRIVATE -Wall -Wextra -O3)
+endif()
 
 # 核心库源文件
 set(CORE_SOURCES
@@ -188,7 +203,7 @@ add_library(sony2fuji_core_objects OBJECT ${CORE_SOURCES})
 set_target_properties(sony2fuji_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(SONY2FUJI_CORE_LINK_LIBRARIES
-    uhdr rawlab_jpeg rawlab_spng
+    uhdr rawlab_jpeg rawlab_spng rawlab_cpu_executor rawlab_hwy
     ${LIBRAW_LIBRARY}
     ${SONY2FUJI_TIFF_TARGET}
 )
@@ -960,9 +975,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     )
     add_executable(geometry_benchmark EXCLUDE_FROM_ALL
         tests/geometry_benchmark.cpp src/core/photo_geometry.cpp)
-    if(geometry_libs)
-        target_link_libraries(geometry_benchmark ${geometry_libs})
-    endif()
+    target_link_libraries(geometry_benchmark ${geometry_libs} rawlab_cpu_executor)
     rawlab_add_test(
         NAME perspective
         SOURCES tests/perspective_tests.cpp src/core/photo_geometry.cpp
@@ -2148,6 +2161,27 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LABELS lens ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
     endif()
+    rawlab_add_test(
+        NAME cpu_executor
+        SOURCES tests/cpu_executor_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME hwy_smoke
+        SOURCES tests/hwy_smoke_tests.cpp
+        INCLUDES tests
+        LIBRARIES rawlab_hwy
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME libraw_mobile_parallel
+        SOURCES tests/libraw_mobile_parallel_tests.cpp
+        INCLUDES src ${LIBRAW_INCLUDE_DIRS}
+        LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
 endif()
 
 include(cmake/ai-denoise.cmake)

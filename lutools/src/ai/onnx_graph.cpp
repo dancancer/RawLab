@@ -1,4 +1,5 @@
 #include "onnx_graph.h"
+#include "core/cpu_executor.h"
 #include "directml_device.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
@@ -13,7 +14,13 @@
 namespace sony2fuji::ai {
 namespace {
 Ort::Env& environment() {
-    static Ort::Env value{ORT_LOGGING_LEVEL_WARNING, "rawlab-dualdn"};
+    static Ort::Env value = []() {
+        Ort::ThreadingOptions threadingOptions;
+        const int threads = CpuExecutor::aiIntraOpThreads();
+        threadingOptions.SetGlobalIntraOpNumThreads(threads);
+        threadingOptions.SetGlobalInterOpNumThreads(1);
+        return Ort::Env{threadingOptions, ORT_LOGGING_LEVEL_WARNING, "rawlab-dualdn"};
+    }();
     return value;
 }
 
@@ -74,7 +81,8 @@ struct OnnxGraph::Impl {
             diagnostics->field("tile_size",static_cast<uint64_t>(size));
             Ort::ThrowOnError(Ort::GetApi().SetUserLoggingFunction(options,logRuntime,diagnostics));
         }
-        options.SetIntraOpNumThreads(6).SetInterOpNumThreads(1);
+        options.DisablePerSessionThreads();
+        options.SetIntraOpNumThreads(CpuExecutor::aiIntraOpThreads()).SetInterOpNumThreads(1);
         options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
         backend = requested == Backend::DirectML ? "DirectML" : "CPU";
         try {

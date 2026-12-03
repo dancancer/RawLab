@@ -305,6 +305,7 @@ def main():
     lens = sources / specs["lensfun"]["directory"]
     extract(archives["lensfun"], lens)
     lens_build = base / "lensfun"
+    sse_flag = "ON" if args.arch in ("x86_64", "amd64") else "OFF"
     configure = [args.cmake, *cmake_fresh_args(args.platform), "-S", lens, "-B", lens_build, "-G", "Ninja",
         "-DCMAKE_MAKE_PROGRAM=" + str(ninja), "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         "-DCMAKE_INSTALL_PREFIX=" + str(prefix), "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
@@ -313,8 +314,8 @@ def main():
         "-DGLIB2_INCLUDE_DIRS=" + str(glib_prefix / "include/glib-2.0"),
         "-DGLIB2_GLIB2CONFIG_INCLUDE_PATH=" + str(glib_prefix / "lib/glib-2.0/include"),
         "-DGLIB2_LIBRARIES=" + libraries["glib-2.0"], "-DBUILD_WITH_MSVC_STATIC_RUNTIME=OFF",
-        "-DBUILD_TESTS=OFF", "-DBUILD_LENSTOOL=OFF", "-DBUILD_DOC=OFF", "-DBUILD_FOR_SSE=OFF",
-        "-DBUILD_FOR_SSE2=OFF", "-DPYTHON=OFF", "-DINSTALL_PYTHON_MODULE=OFF", "-DINSTALL_HELPER_SCRIPTS=OFF"]
+        "-DBUILD_TESTS=OFF", "-DBUILD_LENSTOOL=OFF", "-DBUILD_DOC=OFF", f"-DBUILD_FOR_SSE={sse_flag}",
+        f"-DBUILD_FOR_SSE2={sse_flag}", "-DPYTHON=OFF", "-DINSTALL_PYTHON_MODULE=OFF", "-DINSTALL_HELPER_SCRIPTS=OFF"]
     if args.platform == "macos":
         configure += [
             "-DCMAKE_OSX_ARCHITECTURES=" + args.arch,

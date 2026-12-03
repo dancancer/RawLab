@@ -13,6 +13,7 @@ cmake_install.cmake
 cmake-build-*/
 *.cmake
 !cmake/ThirdPartyDeps.cmake
+!cmake/highway.cmake
 !cmake/hdr-portable.cmake
 !cmake/hdr-codec.cmake
 !cmake/x3f.cmake

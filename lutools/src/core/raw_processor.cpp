@@ -8,6 +8,7 @@
 #include "file_path.h"
 #include "atomic_output_transaction.h"
 #include "parallel_pixels.h"
+#include "cpu_executor.h"
 #include <libraw/libraw.h>
 #include "x3f_processor.h"
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <cstring>
 #include <cstddef>
 #include <cstdio>
@@ -172,6 +174,23 @@ LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
 }
 }
 
+#ifdef SONY2FUJI_ENABLE_DNGSDK
+class BoundedDngHost final : public dng_host {
+public:
+    uint32 PerformAreaTaskThreads() override {
+        return static_cast<uint32>(CpuExecutor::subBudget());
+    }
+};
+#endif
+
+void configureLibRawConcurrency() {
+    static std::once_flag hookOnce;
+    std::call_once(hookOnce, []() {
+        rawlab_libraw_set_parallel_for(&CpuExecutor::parallelForC);
+    });
+    rawlab_libraw_set_max_threads(CpuExecutor::budget());
+}
+
 // ============================================================================
 // RAWProcessor::Impl - pImpl pattern
 // ============================================================================
@@ -179,6 +198,7 @@ LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false) {
 class RAWProcessor::Impl {
 public:
     explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<LibRaw>()) {
+        configureLibRawConcurrency();
         if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
     }
 
@@ -891,7 +911,7 @@ private:
             rawProcessor_->imgdata.rawparams.options |= dngOptions;
             const int jxlOpenResult = openRawFile(*rawProcessor_, filepath_);
             if (jxlOpenResult != LIBRAW_SUCCESS) return jxlOpenResult;
-            if (!dngHost_) dngHost_ = std::make_unique<dng_host>();
+            if (!dngHost_) dngHost_ = std::make_unique<BoundedDngHost>();
             rawProcessor_->set_dng_host(dngHost_.get());
         }
 #endif
