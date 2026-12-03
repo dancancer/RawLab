@@ -6,6 +6,7 @@
 #include "sony2fuji/raw_processor.h"
 #include "core/edit_recipe_params.h"
 #include "core/hsl_probe.h"
+#include "core/pipeline_runtime.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_basic_controls_v3.h"
 #include "core/photo_bw_mixer.h"
@@ -236,10 +237,13 @@ public:
     const std::string& gpuError() const noexcept { return gpuErrorDetail_; }
     uint64_t rawDecodeCount() const noexcept { return rawDecodeCount_; }
     uint64_t dehazeAnalysisBuilds() const noexcept { return dehazeAnalysis_.builds; }
+    uint64_t clarityFieldBuilds() const noexcept { return clarityField_.builds; }
     uint64_t viewportResizeBuilds() const noexcept { return viewportResizeBuilds_; }
     uint64_t metalSourceUploads() const noexcept;
     uint64_t metalCommandBuffers() const noexcept;
     bool metalLastRenderResident() const noexcept;
+    bool metalLastSourceZeroCopy() const noexcept;
+    bool metalLastUsedPrecompiledLibrary() const noexcept;
     size_t metalSourceCacheBytes() const noexcept;
     size_t metalWorkspaceBytes() const noexcept;
 
@@ -461,6 +465,7 @@ private:
     static RenderStatus loadBufferImageDownsampled(const RenderParams& params, uint32_t maxLongEdge,
         ImageData& image, ColorSpace* space, bool* isLinear);
     static ImageData extractImageSubRect(const ImageData& source, const RoiSubRect& rect);
+    static ImageData extractImageSubRect(const RGB* pixels, int width, int height, const RoiSubRect& rect);
     RenderStatus processPreviewRoi(
         const RenderParams& params,
         OwnedPixelBuffer* outBuffer,
@@ -485,7 +490,10 @@ private:
         uint32_t nativeWidth,
         uint32_t nativeHeight,
         MigrationFrame* migrationFrame = nullptr,
-        ImageData* outImage = nullptr
+        ImageData* outImage = nullptr,
+        bool gpuAppliedGeometry = false,
+        bool gpuAppliedOutputSharpening = false,
+        bool gpuWroteDirectBuffer = false
     );
 
     // pipeline_ai.cpp
@@ -497,7 +505,7 @@ private:
     ProcessingCancellation cancellation_{};
     HdrProgress hdrProgress_{};
     GpuConfig gpuConfig_{};
-    ImageData rawCache_{};
+    PageAlignedRgbBuffer rawCache_{};
     std::pair<int, int> rawNativeSize_{};
     std::string rawKey_;
     std::string probedHeaderKey_;
@@ -517,6 +525,7 @@ private:
     ToneControlsOptions toneControls_{};
     AtmosphereOptions atmosphere_{};
     DehazeAnalysis dehazeAnalysis_{};
+    ClarityField clarityField_{};
     ColorGradingOptions colorGrading_{};
     CameraCalibrationOptions cameraCalibration_{};
     PointColorOptions pointColor_{};
@@ -595,7 +604,7 @@ private:
     };
     BasicToneFieldCacheEntry basicToneFieldCache_{};
     uint64_t basicToneFieldBuildCount_ = 0;
-    ImageData viewportRawCache_;
+    PageAlignedRgbBuffer viewportRawCache_;
     uint64_t viewportRawSourceRev_ = 0;
     uint64_t viewportRawRevision_ = 0;
     uint64_t viewportResizeBuilds_ = 0;

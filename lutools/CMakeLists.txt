@@ -193,7 +193,48 @@ if(SONY2FUJI_ENABLE_GPU)
         add_compile_definitions(SONY2FUJI_ENABLE_D3D11)
     endif()
     if(APPLE)
-        list(APPEND CORE_SOURCES src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm)
+        set(SONY2FUJI_METAL_SDK "macosx")
+        if(IOS)
+            if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+                set(SONY2FUJI_METAL_SDK "iphonesimulator")
+            else()
+                set(SONY2FUJI_METAL_SDK "iphoneos")
+            endif()
+        endif()
+        set(SONY2FUJI_METAL_EMBEDDED_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/metal_embedded_libraries.cpp")
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_custom_command(
+            OUTPUT "${SONY2FUJI_METAL_EMBEDDED_CPP}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
+                    --source-dir "${CMAKE_CURRENT_SOURCE_DIR}"
+                    --output-cpp "${SONY2FUJI_METAL_EMBEDDED_CPP}"
+                    --sdk "${SONY2FUJI_METAL_SDK}"
+                    --deployment-target "${CMAKE_OSX_DEPLOYMENT_TARGET}"
+            DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/dump_metal_shaders.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_metal_shaders.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_spatial_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_film_optics_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_denoise_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_dcp_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_effects_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_sharpen_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_lut_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_stats_shader.h"
+            COMMENT "Generating Metal shader library blob (or runtime fallback stub)"
+            VERBATIM
+        )
+        list(APPEND CORE_SOURCES
+            src/gpu/metal_lut.mm
+            src/gpu/metal_photo.mm
+            src/gpu/metal_stats.mm
+            src/gpu/metal_denoise.mm
+            src/gpu/metal_sharpen.mm
+            "${SONY2FUJI_METAL_EMBEDDED_CPP}"
+        )
         add_compile_definitions(SONY2FUJI_ENABLE_METAL)
         set_source_files_properties(src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     endif()
@@ -662,6 +703,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
                 NAME noise_aware_sharpen_metal_failure
                 SOURCES tests/noise_aware_sharpen_metal_failure_tests.mm
                     src/core/noise_aware_sharpen.cpp src/gpu/metal_sharpen.mm
+                    "${SONY2FUJI_METAL_EMBEDDED_CPP}"
                 LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} "-framework Metal" "-framework Foundation"
                 COMPILE_OPTIONS -UNDEBUG
                 DEFINES SONY2FUJI_TEST_P3_READBACK
@@ -1519,6 +1561,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             TARGET metal_lut_init_retry_tests
             SOURCES tests/metal_lut_init_retry_tests.mm
                 src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+                "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
             LABELS gpu metal lut ci_macos_arm64 ci_macos_x86_64
@@ -1528,6 +1571,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             TARGET metal_lut_bounds_tests
             SOURCES tests/metal_lut_bounds_tests.mm
                 src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+                "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
             LABELS gpu metal lut ci_macos_arm64 ci_macos_x86_64
@@ -2062,6 +2106,26 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME clarity_field_cache
+        SOURCES tests/clarity_field_cache_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(SONY2FUJI_ENABLE_GPU AND APPLE)
+        rawlab_add_test(
+            NAME metal_wave3a_gpu
+            SOURCES tests/metal_wave3a_gpu_tests.mm
+            INCLUDES src tests
+            DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+            LIBRARIES sony2fuji_core "-framework Metal" "-framework Foundation"
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
+            SKIP_RETURN_CODE 77
+            LABELS gpu metal ci_macos_arm64 ci_macos_x86_64
+        )
+    endif()
     add_executable(raw_smoke tests/raw_smoke.cpp)
     target_link_libraries(raw_smoke sony2fuji_core)
     if(SONY2FUJI_ENABLE_DNGSDK)

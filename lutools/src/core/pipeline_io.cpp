@@ -198,9 +198,9 @@ RenderStatus Pipeline::loadBufferImageDownsampled(
     return RenderStatus::Ok;
 }
 
-ImageData Pipeline::extractImageSubRect(const ImageData& source, const RoiSubRect& rect) {
-    if (source.width <= 0 || source.height <= 0 || rect.empty() ||
-        rect.x0 < 0 || rect.y0 < 0 || rect.x1 > source.width || rect.y1 > source.height) {
+ImageData Pipeline::extractImageSubRect(const RGB* pixels, int width, int height, const RoiSubRect& rect) {
+    if (!pixels || width <= 0 || height <= 0 || rect.empty() ||
+        rect.x0 < 0 || rect.y0 < 0 || rect.x1 > width || rect.y1 > height) {
         return {};
     }
     const int rw = rect.width();
@@ -208,12 +208,20 @@ ImageData Pipeline::extractImageSubRect(const ImageData& source, const RoiSubRec
     ImageData out(rw, rh);
     parallelRowRanges(rh, rw, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
-            const RGB* src = source.pixels.data() + static_cast<size_t>(rect.y0 + y) * source.width + rect.x0;
+            const RGB* src = pixels + static_cast<size_t>(rect.y0 + y) * width + rect.x0;
             RGB* dst = out.pixels.data() + static_cast<size_t>(y) * rw;
             std::copy_n(src, rw, dst);
         }
     });
     return out;
+}
+
+ImageData Pipeline::extractImageSubRect(const ImageData& source, const RoiSubRect& rect) {
+    if (source.width <= 0 || source.height <= 0 ||
+        source.pixels.size() < static_cast<size_t>(source.width) * static_cast<size_t>(source.height)) {
+        return {};
+    }
+    return extractImageSubRect(source.pixels.data(), source.width, source.height, rect);
 }
 
 RenderStatus Pipeline::writeOutputFile(const RenderParams& params, const ImageData& image) {
@@ -288,14 +296,17 @@ RenderStatus Pipeline::finishOutput(
     uint32_t nativeWidth,
     uint32_t nativeHeight,
     MigrationFrame* migrationFrame,
-    ImageData* outImage
+    ImageData* outImage,
+    bool gpuAppliedGeometry,
+    bool gpuAppliedOutputSharpening,
+    bool gpuWroteDirectBuffer
 ) {
     // 预览保留唯一 RAW 缓存供连续调整复用；导出/非预览路径同步释放视口与 GPU 驻留缓存和大工作区。
     if (params.intent != RenderIntent::Preview || params.outputTarget != RenderOutputTarget::Buffer) {
         roiGuideCache_ = {};
         clearViewportRawCache();
-        if (rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget) {
-            rawCache_ = {};
+        if (rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
+            rawCache_.reset();
             rawProcessor_.reset();
             processorKey_.clear();
             rawCacheWbValid_ = false;
@@ -306,20 +317,27 @@ RenderStatus Pipeline::finishOutput(
             runtime_->releaseGpuWorkspaces();
         }
     }
-    const auto status = finishGeometry(params, image, nativeWidth, nativeHeight);
-    if (status != RenderStatus::Ok) return status;
-    if (geometry_.active()) lastBackend_ = RenderBackend::Cpu;
+    if (!gpuAppliedGeometry && !gpuWroteDirectBuffer) {
+        const auto status = finishGeometry(params, image, nativeWidth, nativeHeight);
+        if (status != RenderStatus::Ok) return status;
+        if (geometry_.active()) lastBackend_ = RenderBackend::Cpu;
+    }
     if (migrationFrame) {
         *migrationFrame = captureMigrationFrame(image, migrationFrame->retainNativePixels, migrationFrame->validationReference);
         return RenderStatus::Ok;
     }
-    if (params.outputFormat != RenderOutputFormat::DNG) {
+    if (!gpuAppliedOutputSharpening && !gpuWroteDirectBuffer && params.outputFormat != RenderOutputFormat::DNG) {
         applyOutputSharpening(image, params.outputSharpening);
     }
     if (outImage) {
         *outImage = image;
     }
     if (params.outputTarget == RenderOutputTarget::Buffer && !outBuffer && outImage) {
+        geometryWidth_ = nativeWidth;
+        geometryHeight_ = nativeHeight;
+        return RenderStatus::Ok;
+    }
+    if (gpuWroteDirectBuffer) {
         geometryWidth_ = nativeWidth;
         geometryHeight_ = nativeHeight;
         return RenderStatus::Ok;

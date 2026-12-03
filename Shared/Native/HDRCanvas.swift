@@ -2,6 +2,9 @@ import RawLabKit
 import SwiftUI
 import MetalKit
 import Combine
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if os(macOS)
 import AppKit
 #else
@@ -211,6 +214,35 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
     private static var _compiledPipelineBuildCount = 0
 
+    private static func archiveURL(for device: MTLDevice) -> URL? {
+        let envDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
+        let baseDir: URL
+        if let envDir, !envDir.isEmpty {
+            baseDir = URL(fileURLWithPath: envDir, isDirectory: true)
+        } else if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            baseDir = caches
+                .appendingPathComponent("RawLab", isDirectory: true)
+                .appendingPathComponent("MetalArchives", isDirectory: true)
+        } else {
+            return nil
+        }
+        try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        let fingerprint = "hdr_canvas\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)"
+        let key: String
+        #if canImport(CryptoKit)
+        let digest = SHA256.hash(data: Data(fingerprint.utf8))
+        key = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        #else
+        var hash: UInt64 = 14695981039346656037
+        for byte in fingerprint.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        key = String(format: "%016llx", hash)
+        #endif
+        return baseDir.appendingPathComponent("hdr_canvas_\(key).metallibarchive")
+    }
+
     private static func pipelines(for device: MTLDevice) throws -> CachedMetalPipelines {
         let key = device.registryID
         pipelineCacheLock.lock()
@@ -220,18 +252,61 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         }
         pipelineCacheLock.unlock()
 
-        let library = try device.makeLibrary(source: Self.metalSource, options: nil)
-        guard let computeFunction = library.makeFunction(name: "hdr_tonemap"),
-              let vertexFunction = library.makeFunction(name: "hdr_vertex"),
-              let fragmentFunction = library.makeFunction(name: "hdr_fragment") else {
+        var library: MTLLibrary?
+        if let libURL = Bundle.main.url(forResource: "HDRCanvas", withExtension: "metallib") {
+            library = try? device.makeLibrary(URL: libURL)
+        }
+        let resolvedLibrary = try library ?? device.makeLibrary(source: Self.metalSource, options: nil)
+        guard let computeFunction = resolvedLibrary.makeFunction(name: "hdr_tonemap"),
+              let vertexFunction = resolvedLibrary.makeFunction(name: "hdr_vertex"),
+              let fragmentFunction = resolvedLibrary.makeFunction(name: "hdr_fragment") else {
             throw HDRDisplayFailure.invalidBuffer
         }
-        let compute = try device.makeComputePipelineState(function: computeFunction)
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertexFunction
-        descriptor.fragmentFunction = fragmentFunction
-        descriptor.colorAttachments[0].pixelFormat = .rgba16Float
-        let render = try device.makeRenderPipelineState(descriptor: descriptor)
+
+        let computeDescriptor = MTLComputePipelineDescriptor()
+        computeDescriptor.computeFunction = computeFunction
+        let renderDescriptor = MTLRenderPipelineDescriptor()
+        renderDescriptor.vertexFunction = vertexFunction
+        renderDescriptor.fragmentFunction = fragmentFunction
+        renderDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
+
+        var archive: MTLBinaryArchive?
+        var archiveFileURL: URL?
+        var archiveFromDisk = false
+        let shaderValidation = ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] == "1"
+        if !shaderValidation,
+           #available(macOS 11.0, iOS 14.0, *),
+           let url = archiveURL(for: device) {
+            archiveFileURL = url
+            let desc = MTLBinaryArchiveDescriptor()
+            if FileManager.default.fileExists(atPath: url.path) {
+                desc.url = url
+                if let loaded = try? device.makeBinaryArchive(descriptor: desc) {
+                    archive = loaded
+                    archiveFromDisk = true
+                }
+            }
+            if archive == nil {
+                desc.url = nil
+                archive = try? device.makeBinaryArchive(descriptor: desc)
+            }
+            if let archive {
+                computeDescriptor.binaryArchives = [archive]
+                renderDescriptor.binaryArchives = [archive]
+            }
+        }
+
+        let compute = try device.makeComputePipelineState(
+            descriptor: computeDescriptor, options: [], reflection: nil)
+        let render = try device.makeRenderPipelineState(descriptor: renderDescriptor)
+
+        if #available(macOS 11.0, iOS 14.0, *),
+           let archive, let url = archiveFileURL, !archiveFromDisk {
+            _ = try? archive.addComputePipelineFunctions(descriptor: computeDescriptor)
+            _ = try? archive.addRenderPipelineFunctions(descriptor: renderDescriptor)
+            _ = try? archive.serialize(to: url)
+        }
+
         let built = CachedMetalPipelines(compute: compute, render: render)
 
         pipelineCacheLock.lock()

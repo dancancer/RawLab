@@ -1168,23 +1168,21 @@ RGB sampleBilinear(const ImageData& image, double x, double y) {
 }
 
 ImageData resizeBilinear(
-    const ImageData& source,
+    const RGB* srcPixels,
+    int srcW,
+    int srcH,
     uint32_t targetWidth,
     uint32_t targetHeight
 ) {
     ImageData output(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
 
-    if (source.width <= 0 || source.height <= 0 || output.width <= 0 || output.height <= 0) {
+    if (!srcPixels || srcW <= 0 || srcH <= 0 || output.width <= 0 || output.height <= 0) {
         return output;
     }
-    const size_t srcWidth = static_cast<size_t>(source.width);
-    const size_t srcHeight = static_cast<size_t>(source.height);
-    if (source.pixels.size() < srcWidth * srcHeight) {
-        return output;
-    }
+    const size_t srcWidth = static_cast<size_t>(srcW);
 
-    const int maxSrcX = source.width - 1;
-    const int maxSrcY = source.height - 1;
+    const int maxSrcX = srcW - 1;
+    const int maxSrcY = srcH - 1;
     const double maxSrcXd = static_cast<double>(maxSrcX);
     const double maxSrcYd = static_cast<double>(maxSrcY);
     const double scaleX = (targetWidth == 1)
@@ -1211,7 +1209,6 @@ ImageData resizeBilinear(
         }
     }
 
-    const RGB* const srcPixels = source.pixels.data();
     parallelRowRanges(static_cast<int>(targetHeight), static_cast<int>(targetWidth),
         [&](int firstRow, int lastRow) {
             for (int y = firstRow; y < lastRow; ++y) {
@@ -1246,6 +1243,18 @@ ImageData resizeBilinear(
         });
 
     return output;
+}
+
+ImageData resizeBilinear(
+    const ImageData& source,
+    uint32_t targetWidth,
+    uint32_t targetHeight
+) {
+    if (source.width <= 0 || source.height <= 0 ||
+        source.pixels.size() < static_cast<size_t>(source.width) * static_cast<size_t>(source.height)) {
+        return ImageData(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
+    }
+    return resizeBilinear(source.pixels.data(), source.width, source.height, targetWidth, targetHeight);
 }
 
 void applyPostLookStages(
@@ -1628,8 +1637,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (tile && pass.clarity && !pass.clarity->empty() && pass.roiMap.active()) {
             activeClarity = pass.clarity;
         } else {
-            localClarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
-            activeClarity = &localClarity;
+            activeClarity = &resolveClarityField(
+                image, pass.clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localClarity);
         }
     }
     if (filmOptics) {

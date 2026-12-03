@@ -18,6 +18,7 @@
 
 namespace sony2fuji {
 namespace {
+
 #if defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
 inline DeviceRetry::Clock::time_point filterRetryNow() {
 #if defined(SONY2FUJI_ENABLE_GLES)
@@ -51,6 +52,25 @@ struct ComputeContext {
 };
 ComputeContext& computeContext() { static ComputeContext context; return context; }
 #endif
+
+template<class Operation>
+bool runWithDevice(FilterDevice& device, Operation operation) {
+    lastGpuFilterOutcome() = {};
+    auto scope = device.activate();
+    const bool ok = operation(device);
+    device.trimPool();
+    if (ok) {
+        lastGpuFilterOutcome() = {};
+    } else if (lastGpuFilterOutcome().failure == GpuFailureKind::None) {
+        lastGpuFilterOutcome() = {
+            GpuFailureKind::ProcessingError,
+            GpuBackendFault::FilterError,
+            "GPU filter rejected input or produced invalid output"
+        };
+    }
+    return ok;
+}
+
 template<class Operation>
 bool compute(Operation operation) {
     lastGpuFilterOutcome() = {};
@@ -62,9 +82,6 @@ bool compute(Operation operation) {
         OutputDebugStringA(message);
 #endif
     };
-    auto& context = computeContext();
-    auto& device = context.device;
-    std::lock_guard<std::mutex> lock(context.mutex);
 #if defined(SONY2FUJI_ENABLE_D3D11)
     if (GetEnvironmentVariableW(L"RAWLAB_DISABLE_D3D11", nullptr, 0) > 0) {
         lastGpuFilterOutcome() = {
@@ -75,6 +92,62 @@ bool compute(Operation operation) {
         return false;
     }
 #endif
+    if (auto* scoped = ScopedFilterContext::current()) {
+        std::unique_ptr<FilterDevice>& device = scoped->device;
+        bool initializing = !device;
+        try {
+#if defined(SONY2FUJI_ENABLE_GLES)
+            if (!device) device = createGlesFilterDevice();
+#else
+            if (!device) device = createD3D11FilterDevice();
+#endif
+            initializing = false;
+            return runWithDevice(*device, operation);
+        } catch (const ProcessingCancelled&) {
+            if (device) device->clearErrors();
+            throw;
+        } catch (const std::bad_alloc&) {
+            if (device) device->clearErrors();
+            throw;
+        } catch (const GpuUnavailableError& error) {
+            device.reset();
+            lastGpuFilterOutcome() = {
+                GpuFailureKind::Unsupported,
+                GpuBackendFault::NoAdapter,
+                error.what()
+            };
+            logError(error.what());
+            return false;
+        } catch (const GpuCapabilityLimitError& error) {
+            if (device) device->clearErrors();
+            lastGpuFilterOutcome() = {
+                GpuFailureKind::Unsupported,
+                GpuBackendFault::UnsupportedCapability,
+                error.what()
+            };
+            logError(error.what());
+            return false;
+        } catch (const std::exception& error) {
+#if defined(SONY2FUJI_ENABLE_D3D11)
+            const bool lost = initializing || d3d11LostDevice(error) || (device && device->deviceLost());
+#else
+            const bool lost = initializing || glesLostDevice(error);
+#endif
+            if (lost) device.reset();
+            else if (device) device->clearErrors();
+            lastGpuFilterOutcome() = {
+                GpuFailureKind::ProcessingError,
+                GpuBackendFault::FilterError,
+                error.what()
+            };
+            logError(error.what());
+            return false;
+        }
+    }
+
+    auto& context = computeContext();
+    auto& device = context.device;
+    std::lock_guard<std::mutex> lock(context.mutex);
     if (!device && !context.retry.ready(filterRetryNow())) {
         if (context.initUnavailable) {
             lastGpuFilterOutcome() = {
@@ -99,20 +172,11 @@ bool compute(Operation operation) {
         if (!device) device = createD3D11FilterDevice();
 #endif
         initializing = false;
-        auto scope = device->activate();
-        const bool ok = operation(*device);
-        device->trimPool();
+        const bool ok = runWithDevice(*device, operation);
         if (ok) {
             context.retry.succeeded();
             context.initUnavailable = false;
             context.lastInitError.clear();
-            lastGpuFilterOutcome() = {};
-        } else if (lastGpuFilterOutcome().failure == GpuFailureKind::None) {
-            lastGpuFilterOutcome() = {
-                GpuFailureKind::ProcessingError,
-                GpuBackendFault::FilterError,
-                "GPU filter rejected input or produced invalid output"
-            };
         }
         return ok;
     } catch (const ProcessingCancelled&) {
@@ -175,6 +239,48 @@ bool compute(Operation operation) {
 #endif
 }
 } // namespace
+
+bool gpuWaveletFilter(FilterDevice& device, const float* input, int width, int height,
+                      const WaveletFilterSettings& settings, float* output) {
+    lastGpuFilterOutcome() = {};
+    if (!validProcessingVersion(settings.processingVersion)) return false;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return tryRunMetalWaveletFilter(device, input, width, height, settings, output);
+#else
+    return runWithDevice(device, [&](FilterDevice& active) {
+        return computeWaveletFilter(active, input, width, height, settings, output);
+    });
+#endif
+}
+bool gpuGuidedFilter(FilterDevice& device, const float* guide, const float* input, int width, int height,
+                     int radius, float epsilon, float* output) {
+    lastGpuFilterOutcome() = {};
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return tryRunMetalGuidedFilter(device, guide, input, width, height, radius, epsilon, output);
+#else
+    return runWithDevice(device, [&](FilterDevice& active) {
+        return computeGuidedFilter(active, guide, input, width, height, radius, epsilon, output);
+    });
+#endif
+}
+bool gpuPhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings,
+                     const SubRectMap& roiMap) {
+    return runWithDevice(device, [&](FilterDevice& active) {
+        return computePhotoEffects(active, image, settings, roiMap);
+    });
+}
+bool gpuDetailFilter(FilterDevice& device, ImageData& image, float noiseReduction, float sharpening) {
+    return runWithDevice(device, [&](FilterDevice& active) {
+        return computeDetailFilter(active, image, noiseReduction, sharpening);
+    });
+}
+bool gpuFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
+                   const FilmOpticsField* precomputedField, const SubRectMap& roiMap) {
+    return runWithDevice(device, [&](FilterDevice& active) {
+        return computeFilmOptics(active, image, options, precomputedField, roiMap);
+    });
+}
+
 bool gpuWaveletFilter(const float* input, int width, int height, const WaveletFilterSettings& settings, float* output) {
     lastGpuFilterOutcome() = {};
     if (!validProcessingVersion(settings.processingVersion)) return false;

@@ -215,6 +215,21 @@ cp "$ROOT/RawLabMac/Info.plist" "$APP/Contents/Info.plist"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/macos_config.py" configure "$APP/Contents/Info.plist" "$ARCH"
 fi
+if "$PYTHON_EXECUTABLE" - "$ROOT/Shared/Native/HDRCanvas.swift" "$BUILD/HDRCanvas.metal" <<'PYEOF'
+import re, sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text()
+m = re.search(r'private static let metalSource = """\n(.*?)\n\s*"""', src, re.S)
+if not m:
+    sys.exit(1)
+Path(sys.argv[2]).write_text(m.group(1) + "\n")
+PYEOF
+then
+    if xcrun --sdk macosx metal -c "$BUILD/HDRCanvas.metal" -mmacosx-version-min="$DEPLOYMENT_TARGET" -o "$BUILD/HDRCanvas.air" 2>/dev/null && \
+       xcrun --sdk macosx metallib "$BUILD/HDRCanvas.air" -o "$APP/Contents/Resources/HDRCanvas.metallib" 2>/dev/null; then
+        echo "Compiled HDRCanvas.metallib"
+    fi
+fi
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 cp "$(dirname "$(dirname "$(dirname "$SPARKLE_FRAMEWORK")")")/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle-LICENSE.txt"
 cp "$ROOT/Shared/master-recipes.json" "$APP/Contents/Resources/master-recipes.json"

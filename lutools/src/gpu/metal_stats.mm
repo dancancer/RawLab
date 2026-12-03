@@ -1,5 +1,7 @@
 #include "gpu/image_stats.h"
 #include "core/processing_cancellation.h"
+#include "gpu/metal_library_loader.h"
+#include "gpu/metal_stats_shader.h"
 
 #import <Metal/Metal.h>
 
@@ -84,53 +86,6 @@ struct MetalContext {
     bool ready = false;
 };
 
-static NSString* kShaderSource =
-    @"#include <metal_stdlib>\n"
-     "using namespace metal;\n"
-     "constant uint kHistogramBins = 768;\n"
-     "constant uint kCounterCount = 770;\n"
-     "struct StatsParams { uint width; uint height; uint stride_bytes; uint channels; uint pixel_count; };\n"
-     "kernel void image_stats(device const uchar* pixels [[buffer(0)]],\n"
-     "                        device atomic_uint* totals [[buffer(1)]],\n"
-     "                        device uchar* clipping [[buffer(2)]],\n"
-     "                        constant StatsParams& params [[buffer(3)]],\n"
-     "                        uint gid [[thread_position_in_grid]],\n"
-     "                        uint tid [[thread_position_in_threadgroup]],\n"
-     "                        uint threads [[threads_per_threadgroup]]) {\n"
-     "    threadgroup atomic_uint local_totals[kCounterCount];\n"
-     "    for (uint index = tid; index < kCounterCount; index += threads) {\n"
-     "        atomic_store_explicit(&local_totals[index], 0u, memory_order_relaxed);\n"
-     "    }\n"
-     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-     "    if (gid < params.pixel_count) {\n"
-     "        uint y = gid / params.width;\n"
-     "        uint x = gid - y * params.width;\n"
-     "        device const uchar* pixel = pixels + y * params.stride_bytes + x * params.channels;\n"
-     "        uchar r = pixel[0];\n"
-     "        uchar g = pixel[1];\n"
-     "        uchar b = pixel[2];\n"
-     "        atomic_fetch_add_explicit(&local_totals[r], 1u, memory_order_relaxed);\n"
-     "        atomic_fetch_add_explicit(&local_totals[256u + g], 1u, memory_order_relaxed);\n"
-     "        atomic_fetch_add_explicit(&local_totals[512u + b], 1u, memory_order_relaxed);\n"
-     "        device uchar* mask = clipping + gid * 4u;\n"
-     "        mask[0] = 0; mask[1] = 0; mask[2] = 0; mask[3] = 0;\n"
-     "        if (r == 255 || g == 255 || b == 255) {\n"
-     "            atomic_fetch_add_explicit(&local_totals[769], 1u, memory_order_relaxed);\n"
-     "            mask[0] = 255; mask[3] = 160;\n"
-     "        } else if (r == 0 && g == 0 && b == 0) {\n"
-     "            atomic_fetch_add_explicit(&local_totals[768], 1u, memory_order_relaxed);\n"
-     "            mask[1] = 130; mask[2] = 255; mask[3] = 160;\n"
-     "        }\n"
-     "    }\n"
-     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-     "    for (uint index = tid; index < kCounterCount; index += threads) {\n"
-     "        uint value = atomic_load_explicit(&local_totals[index], memory_order_relaxed);\n"
-     "        if (value != 0u) {\n"
-     "            atomic_fetch_add_explicit(&totals[index], value, memory_order_relaxed);\n"
-     "        }\n"
-     "    }\n"
-     "}\n";
-
 MetalContext* getMetalContext() {
     static MetalContext context;
     static std::once_flag once;
@@ -145,18 +100,13 @@ MetalContext* getMetalContext() {
                 return;
             }
             NSError* error = nil;
-            id<MTLLibrary> library = [context.device newLibraryWithSource:kShaderSource
-                                                                    options:nil
-                                                                      error:&error];
-            if (!library) {
+            NSString* source = [NSString stringWithUTF8String:sony2fuji::kMetalStatsShaderSource];
+            auto loaded = sony2fuji::loadMetalLibraryForName(context.device, "stats", source, nil, &error);
+            if (!loaded.library) {
                 return;
             }
-            id<MTLFunction> function = [library newFunctionWithName:@"image_stats"];
-            if (!function) {
-                return;
-            }
-            context.pipeline = [context.device newComputePipelineStateWithFunction:function
-                                                                                 error:&error];
+            context.pipeline = sony2fuji::makeMetalComputePipeline(context.device, loaded, @"image_stats", &error);
+            sony2fuji::commitMetalBinaryArchive(loaded);
             context.ready = context.pipeline != nil;
         }
     });

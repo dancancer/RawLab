@@ -60,24 +60,21 @@ std::vector<float> boxMean(const std::vector<float>& input, int width, int heigh
 }
 
 template <typename LumFn>
-BasicToneV3Field buildBasicToneV3FieldImpl(const ImageData& image, LumFn&& pixelLuminance,
+BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH, LumFn&& pixelLuminance,
     int sourceWidth, int sourceHeight) {
     BasicToneV3Field field;
-    if (image.width <= 0 || image.height <= 0 ||
-        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+    if (!pixels || imgW <= 0 || imgH <= 0) {
         return field;
     }
     if (sourceWidth <= 0 || sourceHeight <= 0) {
-        sourceWidth = image.width;
-        sourceHeight = image.height;
+        sourceWidth = imgW;
+        sourceHeight = imgH;
     }
     const double scale = std::min(1., 768. / std::max(sourceWidth, sourceHeight));
-    const int width = std::max(1, std::min(image.width, int(std::lround(sourceWidth * scale))));
-    const int height = std::max(1, std::min(image.height, int(std::lround(sourceHeight * scale))));
-    const double sx = double(image.width) / width, sy = double(image.height) / height;
+    const int width = std::max(1, std::min(imgW, int(std::lround(sourceWidth * scale))));
+    const int height = std::max(1, std::min(imgH, int(std::lround(sourceHeight * scale))));
+    const double sx = double(imgW) / width, sy = double(imgH) / height;
     const double invArea = 1.0 / (sx * sy);
-    const RGB* pixels = image.pixels.data();
-    const int imgW = image.width, imgH = image.height;
     std::vector<float> guide(size_t(width) * height);
     parallelPixelRanges(guide.size(), [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
@@ -134,16 +131,16 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const ImageData& image, LumFn&& pixel
 
 } // namespace
 
-BasicToneV3Field buildBasicToneV3Field(const ImageData& image, int sourceWidth, int sourceHeight) {
-    return buildBasicToneV3FieldImpl(image, [](const RGB& pixel) {
+BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight) {
+    return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [](const RGB& pixel) {
         return luminance(pixel);
     }, sourceWidth, sourceHeight);
 }
 
-BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
+BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     int sourceWidth, int sourceHeight) {
-    return buildBasicToneV3FieldImpl(image, [&](const RGB& raw) {
+    return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [&](const RGB& raw) {
         const float r = (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r;
         const float g = (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g;
         const float b = (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b;
@@ -151,20 +148,51 @@ BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     }, sourceWidth, sourceHeight);
 }
 
-BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
+BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,
     int sourceWidth, int sourceHeight) {
     if (!postTransform) {
-        return buildBasicToneV3Field(image, toSrgb, exposureWB, sourceWidth, sourceHeight);
+        return buildBasicToneV3Field(pixels, imgWidth, imgHeight, toSrgb, exposureWB, sourceWidth, sourceHeight);
     }
-    return buildBasicToneV3FieldImpl(image, [&](const RGB& raw) {
+    return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [&](const RGB& raw) {
         const RGB linear(
             (toSrgb[0][0] * raw.r + toSrgb[0][1] * raw.g + toSrgb[0][2] * raw.b) * exposureWB.r,
             (toSrgb[1][0] * raw.r + toSrgb[1][1] * raw.g + toSrgb[1][2] * raw.b) * exposureWB.g,
             (toSrgb[2][0] * raw.r + toSrgb[2][1] * raw.g + toSrgb[2][2] * raw.b) * exposureWB.b);
         return luminance(postTransform(linear, postTransformCtx));
     }, sourceWidth, sourceHeight);
+}
+
+BasicToneV3Field buildBasicToneV3Field(const ImageData& image, int sourceWidth, int sourceHeight) {
+    if (image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        return {};
+    }
+    return buildBasicToneV3Field(image.pixels.data(), image.width, image.height, sourceWidth, sourceHeight);
+}
+
+BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    int sourceWidth, int sourceHeight) {
+    if (image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        return {};
+    }
+    return buildBasicToneV3Field(image.pixels.data(), image.width, image.height,
+        toSrgb, exposureWB, sourceWidth, sourceHeight);
+}
+
+BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    BasicTonePixelTransform postTransform, const void* postTransformCtx,
+    int sourceWidth, int sourceHeight) {
+    if (image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        return {};
+    }
+    return buildBasicToneV3Field(image.pixels.data(), image.width, image.height,
+        toSrgb, exposureWB, postTransform, postTransformCtx, sourceWidth, sourceHeight);
 }
 
 void applyBasicToneV3WithField(ImageData& image, const BasicToneV3& options,

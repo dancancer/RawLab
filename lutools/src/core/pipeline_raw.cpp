@@ -122,12 +122,12 @@ RenderStatus Pipeline::loadRawImage(
     // A full-quality cache can serve a proxy, but never the reverse. Non-WB
     // sliders should not trigger another demosaic just because dragging began.
     const std::string exactKey = key + ":exact";
-    const bool halfSize = interactive && (rawCache_.pixels.empty() || rawKey_ != exactKey);
+    const bool halfSize = interactive && (rawCache_.empty() || rawKey_ != exactKey);
     previewExposureKey += halfSize ? ":half" : ":full";
     key += halfSize ? ":interactive" : ":exact";
-    if (rawKey_ != key || rawCache_.pixels.empty()) {
+    if (rawKey_ != key || rawCache_.empty()) {
         // 失效的整图缓存必须在下一次解码之前释放，WB/照片切换不能叠加两张 RAW。
-        rawCache_ = {};
+        rawCache_.reset();
         clearViewportRawCache();
         if (runtime_) runtime_->releaseGpuSourceCaches();
         rawKey_.clear();
@@ -237,7 +237,10 @@ RenderStatus Pipeline::loadRawImage(
             probedHeaderWidth_ = static_cast<uint32_t>(rawNativeSize_.first);
             probedHeaderHeight_ = static_cast<uint32_t>(rawNativeSize_.second);
         }
-        rawCache_ = std::move(decoded);
+        if (!rawCache_.assignCopy(decoded)) {
+            return RenderStatus::OutOfMemory;
+        }
+        decoded = {};
         ++rawDecodeCount_;
         rawDisplayReferred_ = processor.isDisplayReferred();
         rawLensReport_ = processor.getLensCorrectionReport();
@@ -303,15 +306,15 @@ RenderStatus Pipeline::loadRawImage(
 #endif
     const bool keepMosaic = params.intent == RenderIntent::Preview &&
         params.outputTarget == RenderOutputTarget::Buffer &&
-        rawCache_.pixels.size() * sizeof(uint16_t) <= kMosaicRetainBudget;
-    if (!keepMosaic && rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget) {
+        rawCache_.size() * sizeof(uint16_t) <= kMosaicRetainBudget;
+    if (!keepMosaic && rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
         rawProcessor_.reset();
         processorKey_.clear();
         rawCacheWbValid_ = false;
         rawCacheAnchoredPreview_ = false;
     }
     lensReport_ = rawLensReport_;
-    if (copyImage) image = rawCache_;
+    if (copyImage) image = rawCache_.toImageData();
     else {
         image.width = rawCache_.width;
         image.height = rawCache_.height;

@@ -15,6 +15,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/x3f_processor.h"
+#include "gpu/compute_denoise.h"
 #include "gpu/denoise.h"
 #include "gpu/photo_gpu.h"
 
@@ -35,6 +36,11 @@ constexpr bool kGpuBackendCompiled = true;
 #else
 constexpr bool kGpuBackendCompiled = false;
 #endif
+#if defined(SONY2FUJI_ENABLE_METAL)
+constexpr bool kMetalGeometrySupported = true;
+#else
+constexpr bool kMetalGeometrySupported = false;
+#endif
 
 GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
     switch (fault) {
@@ -50,6 +56,30 @@ GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
     }
 }
 } // namespace
+
+void PipelineRuntimeState::releaseGpuSourceCaches() noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (metalRenderer) metalRenderer->releaseSourceCache();
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (glesRenderer) glesRenderer->releaseSourceCache();
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+    if (d3dRenderer) d3dRenderer->releaseSourceCache();
+#endif
+}
+
+void PipelineRuntimeState::releaseGpuWorkspaces() noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (metalRenderer) metalRenderer->releaseWorkspace();
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (glesRenderer) glesRenderer->releaseWorkspace();
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+    if (d3dRenderer) d3dRenderer->releaseWorkspace();
+#endif
+}
 
 Pipeline::Pipeline()
     : gpuConfig_(defaultGpuConfig()),
@@ -242,7 +272,7 @@ void Pipeline::setGpuConfig(GpuMode mode) {
 }
 
 void Pipeline::clearViewportRawCache() noexcept {
-    viewportRawCache_ = {};
+    viewportRawCache_.reset();
     viewportRawSourceRev_ = 0;
     viewportRawRevision_ = 0;
 }
@@ -271,6 +301,22 @@ bool Pipeline::metalLastRenderResident() const noexcept {
 #endif
 }
 
+bool Pipeline::metalLastSourceZeroCopy() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return runtime_ && runtime_->metalRenderer && runtime_->metalRenderer->lastSourceZeroCopy();
+#else
+    return false;
+#endif
+}
+
+bool Pipeline::metalLastUsedPrecompiledLibrary() const noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL)
+    return runtime_ && runtime_->metalRenderer && runtime_->metalRenderer->lastUsedPrecompiledLibrary();
+#else
+    return false;
+#endif
+}
+
 size_t Pipeline::metalSourceCacheBytes() const noexcept {
 #if defined(SONY2FUJI_ENABLE_METAL)
     return (runtime_ && runtime_->metalRenderer) ? runtime_->metalRenderer->sourceCacheBytes() : 0;
@@ -289,7 +335,10 @@ size_t Pipeline::metalWorkspaceBytes() const noexcept {
 
 RenderStatus Pipeline::setProcessingVersion(ProcessingVersion version) {
     if (!validProcessingVersion(version)) return RenderStatus::InvalidArgument;
-    if (processingVersion_ != version) dehazeAnalysis_ = {};
+    if (processingVersion_ != version) {
+        dehazeAnalysis_ = {};
+        clarityField_ = {};
+    }
     processingVersion_ = version;
     waveletDenoise_.processingVersion = version;
     return RenderStatus::Ok;
@@ -775,6 +824,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         // All validations passed; commit atomically without touching runtime/hardware/metadata config.
         if (processingVersion_ != state.processingVersion) {
             dehazeAnalysis_ = {};
+            clarityField_ = {};
         }
         processingVersion_ = state.processingVersion;
         x3fMode_ = state.x3fMode;
@@ -1309,7 +1359,10 @@ RenderStatus Pipeline::estimateAutoExposure(const RenderParams& params, float& o
             wb.b *= local.wbMul[2] / local.wbMul[1];
         }
         float ev = 0.0f;
-        if (!sony2fuji::estimateAutoExposure(raw ? rawCache_ : image, space, wb, ev)) {
+        const bool ok = raw
+            ? sony2fuji::estimateAutoExposure(rawCache_.data(), rawCache_.width, rawCache_.height, space, wb, ev)
+            : sony2fuji::estimateAutoExposure(image, space, wb, ev);
+        if (!ok) {
             return RenderStatus::Unsupported;
         }
         outExposureEv = ev;
@@ -1517,7 +1570,7 @@ RenderStatus Pipeline::sampleWbProbe(
             if (loadStatus != RenderStatus::Ok) {
                 return loadStatus;
             }
-            if (!hasCachedRawWb_ || !cachedRawWb_.available() || rawCache_.pixels.empty()) {
+            if (!hasCachedRawWb_ || !cachedRawWb_.available() || rawCache_.empty()) {
                 outResult.availability = WbProbeAvailability::Unavailable;
                 return RenderStatus::Ok;
             }
@@ -1717,7 +1770,7 @@ RenderStatus Pipeline::processPreviewRoi(
     if (local.inputType == RenderInputType::Raw) {
         RenderStatus status = loadRawImage(local, image, &colorSpace, &isLinear, false, true, true);
         if (status != RenderStatus::Ok) return status;
-        if (rawCache_.width <= 0 || rawCache_.height <= 0 || rawCache_.pixels.empty()) {
+        if (rawCache_.width <= 0 || rawCache_.height <= 0 || rawCache_.empty()) {
             return RenderStatus::ProcessingError;
         }
         canvasW = rawCache_.width;
@@ -1765,7 +1818,7 @@ RenderStatus Pipeline::processPreviewRoi(
         hasDisplayLensMetadata_ && lensCorrection_.active();
 
     if (local.inputType == RenderInputType::Raw) {
-        image = extractImageSubRect(rawCache_, srcRect);
+        image = extractImageSubRect(rawCache_.data(), rawCache_.width, rawCache_.height, srcRect);
         if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     } else if (needsFullDisplayLens) {
         RenderStatus status = loadBufferImage(local, image, &colorSpace, &isLinear);
@@ -1832,6 +1885,7 @@ RenderStatus Pipeline::processPreviewRoi(
     local.filmOptics = filmOptics_;
     local.atmosphere = atmosphere_;
     local.dehazeCache = &dehazeAnalysis_;
+    local.clarityCache = &clarityField_;
     local.chromaDenoise = chromaMode;
     local.preserveSourceResolution = waveletActive || geometry_.active();
     local.hsl = hsl_;
@@ -1881,11 +1935,11 @@ RenderStatus Pipeline::processPreviewRoi(
                 const int longest = std::max(canvasW, canvasH);
                 if (longest > 1024) {
                     const double gs = 1024.0 / double(longest);
-                    roiGuideCache_.linearSrgb = resizeBilinear(rawCache_,
+                    roiGuideCache_.linearSrgb = resizeBilinear(rawCache_.data(), rawCache_.width, rawCache_.height,
                         std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))),
                         std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
                 } else {
-                    roiGuideCache_.linearSrgb = rawCache_;
+                    roiGuideCache_.linearSrgb = rawCache_.toImageData();
                 }
                 ColorSpace gSpace = rawColorSpace;
                 bool gLinear = rawIsLinear;
@@ -1924,12 +1978,16 @@ RenderStatus Pipeline::processPreviewRoi(
     };
 
     if (waveletActive) {
+        ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
         checkProcessingCancellation();
         ColorConverter converter;
         converter.convertImage(image, colorSpace, ColorSpace::sRGB);
         WaveletDenoiseDiagnostics diagnostics;
-        const ImageData* noiseSource = (local.inputType == RenderInputType::Raw && !rawCache_.pixels.empty())
-            ? &rawCache_ : nullptr;
+        ImageData rawNoiseCopy;
+        if (local.inputType == RenderInputType::Raw && !rawCache_.empty()) {
+            rawNoiseCopy = rawCache_.toImageData();
+        }
+        const ImageData* noiseSource = !rawNoiseCopy.pixels.empty() ? &rawNoiseCopy : nullptr;
         const bool cpuC5 = c5Wavelet && gpuConfig_.mode != GpuMode::Force;
         const auto mode = (gpuPipeline && !cpuC5) ? GpuMode::Force : GpuMode::Off;
         lastGpuFilterOutcome() = {};
@@ -2047,6 +2105,10 @@ RenderStatus Pipeline::processImpl(
     MigrationFrame* migrationFrame,
     ImageData* outImage
 ) {
+    if (runtime_ && !runtime_->filterContext) {
+        runtime_->filterContext = std::make_unique<FilterExecutionContext>();
+    }
+    ScopedFilterContext filterScope(runtime_ ? runtime_->filterContext.get() : nullptr);
     x3fError_.clear();
     unsupportedReason_ = UnsupportedReason::None;
     gpuFallbackReason_ = GpuFallbackReason::None;
@@ -2143,6 +2205,7 @@ RenderStatus Pipeline::processImpl(
         [](const auto& curve) { return curve.gpuSupported(); });
     admissionFacts.c5Wavelet = c5Wavelet;
     admissionFacts.roiActive = roiActive;
+    admissionFacts.geometryGpuSupported = kMetalGeometrySupported && !roiActive;
     GpuAdmission admission = admitGpuBeforeLook(admissionFacts);
     gpuFallbackReason_ = admission.fallbackReason;
     if (admission.unsupported) {
@@ -2243,7 +2306,7 @@ RenderStatus Pipeline::processImpl(
         bool wbMatrixShortcutUsed = false;
         if (interactivePreview_ && viewportPreview && previewToBuffer &&
             !geometryActive && !waveletActive && !roiActive && !normalX3f && !useAI &&
-            !rawDisplayReferred_ && !rawCache_.pixels.empty() && rawCacheWbValid_ && rawProcessor_ &&
+            !rawDisplayReferred_ && !rawCache_.empty() && rawCacheWbValid_ && rawProcessor_ &&
             local.wbMode != RenderWhiteBalanceMode::Auto &&
             rawNativeSize_.first > 0 && rawNativeSize_.second > 0) {
             std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
@@ -2349,22 +2412,23 @@ RenderStatus Pipeline::processImpl(
                 }
             }
             if (status == RenderStatus::Ok && !viewportPreview && (!gpuPipeline || waveletActive)) {
-                const bool large = rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget;
+                const bool large = rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget;
                 // C5 失败不会破坏工作图；Legacy 的 GPU 重试仍需要原始 RAW。
                 const bool reloadableWavelet = waveletActive &&
                     !usesC5Denoise(waveletDenoise_.processingVersion);
                 if (large && !previewToBuffer && !reloadableWavelet && !preHsl) {
-                    image = std::move(rawCache_);
+                    image = rawCache_.toImageData();
+                    rawCache_.reset();
                     clearViewportRawCache();
                     if (runtime_) runtime_->releaseGpuSourceCaches();
                 } else {
-                    image = rawCache_;
+                    image = rawCache_.toImageData();
                 }
             }
         }
     } else {
-        if (!rawCache_.pixels.empty() || !viewportRawCache_.pixels.empty() || !rawKey_.empty()) {
-            rawCache_ = {};
+        if (!rawCache_.empty() || !viewportRawCache_.empty() || !rawKey_.empty()) {
+            rawCache_.reset();
             rawProcessor_.reset();
             rawKey_.clear();
             processorKey_.clear();
@@ -2410,6 +2474,7 @@ RenderStatus Pipeline::processImpl(
     if (status != RenderStatus::Ok) return status;
 
     ImageData viewportNoiseSource;
+    ImageData waveletRawNoiseCopy;
     const ImageData* waveletNoiseSource = nullptr;
     bool gpuSourceIsViewportRaw = false;
     bool gpuSourceIsFullRaw = false;
@@ -2422,16 +2487,17 @@ RenderStatus Pipeline::processImpl(
                 if (gpuPipeline && !waveletActive) {
                     gpuSourceIsFullRaw = true;
                 } else {
-                    image = rawCache_;
+                    image = rawCache_.toImageData();
                 }
             }
         } else {
-            const auto& source = local.inputType == RenderInputType::Raw ? rawCache_ : image;
+            const int srcWidth = local.inputType == RenderInputType::Raw ? rawCache_.width : image.width;
+            const int srcHeight = local.inputType == RenderInputType::Raw ? rawCache_.height : image.height;
             std::pair<int, int> sourceSize;
             if (geometryActive) {
-                sourceSize = geometryViewportSourceSize(source.width, source.height, geometry_, width, height);
+                sourceSize = geometryViewportSourceSize(srcWidth, srcHeight, geometry_, width, height);
             } else {
-                const double scale = std::min({1.0, double(source.width) / width, double(source.height) / height});
+                const double scale = std::min({1.0, double(srcWidth) / width, double(srcHeight) / height});
                 width = std::max(1u, static_cast<uint32_t>(std::lround(width * scale)));
                 height = std::max(1u, static_cast<uint32_t>(std::lround(height * scale)));
                 sourceSize = {static_cast<int>(width), static_cast<int>(height)};
@@ -2443,29 +2509,35 @@ RenderStatus Pipeline::processImpl(
             local.targetHeight = height;
             // RAW 缓存保持不变，直接读取源像素，避免先拷贝完整大图；
             // 同 rawRevision 与同尺寸的视口降采样结果跨滑杆复用，消除每帧整幅 resizeBilinear 与 GPU 上传。
-            if (sourceSize.first != source.width || sourceSize.second != source.height) {
+            if (sourceSize.first != srcWidth || sourceSize.second != srcHeight) {
                 if (local.inputType == RenderInputType::Raw) {
                     const uint64_t curRawRev = runtime_ ? runtime_->rawRevision : 0;
                     if (curRawRev == 0 || viewportRawSourceRev_ != curRawRev ||
                         viewportRawCache_.width != sourceSize.first || viewportRawCache_.height != sourceSize.second ||
-                        viewportRawCache_.pixels.empty()) {
-                        viewportRawCache_ = resizeBilinear(rawCache_,
+                        viewportRawCache_.empty()) {
+                        const ImageData resized = resizeBilinear(rawCache_.data(), rawCache_.width, rawCache_.height,
                             static_cast<uint32_t>(sourceSize.first), static_cast<uint32_t>(sourceSize.second));
+                        if (!viewportRawCache_.assignCopy(resized)) {
+                            return RenderStatus::OutOfMemory;
+                        }
                         ++viewportResizeBuilds_;
                         viewportRawSourceRev_ = curRawRev;
                         viewportRawRevision_ = runtime_ ? ++runtime_->gpuRevision : 0;
                     }
-                    if (c5Wavelet) waveletNoiseSource = &rawCache_;
+                    if (c5Wavelet && !rawCache_.empty()) {
+                        waveletRawNoiseCopy = rawCache_.toImageData();
+                        waveletNoiseSource = &waveletRawNoiseCopy;
+                    }
                     if (gpuPipeline && !waveletActive) {
                         image.width = viewportRawCache_.width;
                         image.height = viewportRawCache_.height;
                         image.pixels.clear();
                         gpuSourceIsViewportRaw = true;
                     } else {
-                        image = viewportRawCache_;
+                        image = viewportRawCache_.toImageData();
                     }
                 } else {
-                    auto reduced = resizeBilinear(source, static_cast<uint32_t>(sourceSize.first),
+                    auto reduced = resizeBilinear(image, static_cast<uint32_t>(sourceSize.first),
                         static_cast<uint32_t>(sourceSize.second));
                     if (c5Wavelet) {
                         viewportNoiseSource = std::move(image);
@@ -2480,7 +2552,7 @@ RenderStatus Pipeline::processImpl(
                     image.pixels.clear();
                     gpuSourceIsFullRaw = true;
                 } else {
-                    image = source;
+                    image = rawCache_.toImageData();
                 }
             }
         }
@@ -2531,9 +2603,7 @@ RenderStatus Pipeline::processImpl(
             auto filter = [&](GpuMode backend) {
                 ++waveletCache_.diagnostics.filterRuns;
                 const auto result = applyWaveletDenoise(image, waveletDenoise_, &diagnostics,
-                    backend, entry ? &entry->analysis : nullptr, waveletKey,
-                    local.inputType == RenderInputType::Raw && !viewportPreview && !fastWavelet &&
-                        !rawCache_.pixels.empty() ? &rawCache_ : nullptr,
+                    backend, entry ? &entry->analysis : nullptr, waveletKey, nullptr,
                     colorSpace, waveletNoiseSource);
                 if (result == ErrorCode::Success && diagnostics.applied)
                     ++waveletCache_.diagnostics.appliedRuns;
@@ -2541,6 +2611,11 @@ RenderStatus Pipeline::processImpl(
                 return result;
             };
             lastGpuFilterOutcome() = {};
+            if (local.inputType == RenderInputType::Raw && !rawCache_.empty() &&
+                !viewportPreview && !fastWavelet) {
+                waveletRawNoiseCopy = rawCache_.toImageData();
+                waveletNoiseSource = &waveletRawNoiseCopy;
+            }
             auto result = filter(mode);
             checkProcessingCancellation();
             if (result != ErrorCode::Success && mode == GpuMode::Force && !cpuAnalysis &&
@@ -2577,8 +2652,8 @@ RenderStatus Pipeline::processImpl(
         }
         // 小波及其重试已完成；视口与预览工作缓冲仍需缓存 RAW 供下一次滑杆调整复用，导出才释放。
         if (!viewportPreview && !previewToBuffer && !preHsl &&
-            rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget) {
-            rawCache_ = {};
+            rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
+            rawCache_.reset();
             clearViewportRawCache();
             if (runtime_) runtime_->releaseGpuSourceCaches();
         }
@@ -2614,16 +2689,24 @@ RenderStatus Pipeline::processImpl(
     local.basicV3 = basicV3;
     local.basicTone = basicV3 ? basicTone : BasicToneV3{};
     local.dehazeCache = &dehazeAnalysis_;
+    local.clarityCache = &clarityField_;
     local.displayInput = displayInput;
 
     int basicFieldSourceWidth = 0;
     int basicFieldSourceHeight = 0;
     if (basicToneActive && (gpuPipeline || (local.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
-        const auto& fieldSource = gpuSourceIsViewportRaw ? viewportRawCache_ :
-            (((gpuSourceIsFullRaw || (local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview)) &&
-              !rawCache_.pixels.empty()) ? rawCache_ : image);
-        basicFieldSourceWidth = fieldSource.width;
-        basicFieldSourceHeight = fieldSource.height;
+        const bool useViewportSrc = gpuSourceIsViewportRaw;
+        const bool useFullRawSrc = !useViewportSrc &&
+            (gpuSourceIsFullRaw || (local.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview)) &&
+            !rawCache_.empty();
+        const RGB* fieldPixels = useViewportSrc ? viewportRawCache_.data()
+            : (useFullRawSrc ? rawCache_.data() : image.pixels.data());
+        const int fieldW = useViewportSrc ? viewportRawCache_.width
+            : (useFullRawSrc ? rawCache_.width : image.width);
+        const int fieldH = useViewportSrc ? viewportRawCache_.height
+            : (useFullRawSrc ? rawCache_.height : image.height);
+        basicFieldSourceWidth = fieldW;
+        basicFieldSourceHeight = fieldH;
         const auto fieldToSrgb = local.hasCustomToSrgb
             ? local.customToSrgb
             : ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
@@ -2632,116 +2715,133 @@ RenderStatus Pipeline::processImpl(
         const float scalarExposure = exposure * wbScale;
         const RGB exposureWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
         const bool fieldAfterCalibration = local.inputType == RenderInputType::DisplayBuffer && cameraCalibration_.active();
-        const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
-        const bool cacheBasicField = local.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
-        std::string fieldKey;
-        if (cacheBasicField) {
-            auto appendFloatBits = [&](float value) {
-                uint32_t bits = 0;
-                std::memcpy(&bits, &value, sizeof(bits));
-                fieldKey.push_back(':');
-                fieldKey += std::to_string(bits);
-            };
-            fieldKey = rawKey_ + ":dec:" + std::to_string(rawDecodeCount_) +
-                ":src:" + std::to_string(fieldSource.width) + "x" + std::to_string(fieldSource.height) +
-                ":atm:" + std::to_string(atmosphereSourceWidth) + "x" + std::to_string(atmosphereSourceHeight);
-            for (const auto& row : fieldToSrgb)
-                for (float v : row) appendFloatBits(v);
-            appendFloatBits(unitWB.r);
-            appendFloatBits(unitWB.g);
-            appendFloatBits(unitWB.b);
-        }
-        auto resolveDerivedExposure = [&](const std::shared_ptr<const BasicToneV3Field>& baseField) -> std::shared_ptr<const BasicToneV3Field> {
-            if (std::abs(scalarExposure - 1.0f) <= 1e-7f) {
-                return baseField;
-            }
-            const float clampedExposure = std::max(scalarExposure, 1e-7f);
-            const float log2Exposure = std::log2(clampedExposure);
-            if (std::abs(log2Exposure) <= 1e-7f) {
-                return baseField;
-            }
-            uint32_t exposureBits = 0;
-            std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
-            if (basicToneFieldCache_.hasDerivedExposure &&
-                basicToneFieldCache_.derivedField &&
-                basicToneFieldCache_.derivedExposureBits == exposureBits) {
-                return basicToneFieldCache_.derivedField;
-            }
-            auto derived = std::make_shared<BasicToneV3Field>();
-            derived->width = baseField->width;
-            derived->height = baseField->height;
-            derived->slope = baseField->slope;
-            derived->intercept.resize(baseField->intercept.size());
-            const size_t count = baseField->intercept.size();
-            const float* baseIntercept = baseField->intercept.data();
-            const float* baseSlope = baseField->slope.data();
-            float* dstIntercept = derived->intercept.data();
-            for (size_t i = 0; i < count; ++i) {
-                dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
-            }
-            basicToneFieldCache_.hasDerivedExposure = true;
-            basicToneFieldCache_.derivedExposureBits = exposureBits;
-            basicToneFieldCache_.derivedField = derived;
-            return derived;
-        };
-        if (cacheBasicField && basicToneFieldCache_.baseField && basicToneFieldCache_.baseKey == fieldKey) {
-            local.basicToneField = resolveDerivedExposure(basicToneFieldCache_.baseField);
+#if defined(SONY2FUJI_ENABLE_METAL)
+        const bool metalBasicOnGpu = gpuPipeline && !fieldAfterCalibration && std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+#else
+        const bool metalBasicOnGpu = false;
+#endif
+        if (metalBasicOnGpu) {
+            local.computeBasicToneFieldOnGpu = true;
+            local.basicToneGpuUnitWB = unitWB;
+            local.basicToneGpuScalarExposure = scalarExposure;
+            local.basicToneFieldBuildCounter = &basicToneFieldBuildCount_;
+            local.basicToneField.reset();
         } else {
-            std::shared_ptr<BasicToneV3Field> computed;
-            const RGB buildWb = cacheBasicField ? unitWB : exposureWB;
-            if (fieldAfterCalibration) {
-                const PreparedCameraCalibration prepCal = prepareCameraCalibration(cameraCalibration_);
-                auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-                    return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
-                };
-                computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                    fieldSource, fieldToSrgb, buildWb,
-                    prepCal.active ? +applyCal : nullptr, &prepCal,
-                    atmosphereSourceWidth, atmosphereSourceHeight));
-            } else {
-                computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                    fieldSource, fieldToSrgb, buildWb,
-                    atmosphereSourceWidth, atmosphereSourceHeight));
-            }
-            ++basicToneFieldBuildCount_;
+            const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+            const bool cacheBasicField = local.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
+            std::string fieldKey;
             if (cacheBasicField) {
-                basicToneFieldCache_.baseKey = std::move(fieldKey);
-                basicToneFieldCache_.baseField = computed;
-                basicToneFieldCache_.hasDerivedExposure = false;
-                basicToneFieldCache_.derivedExposureBits = 0;
-                basicToneFieldCache_.derivedField.reset();
+                auto appendFloatBits = [&](float value) {
+                    uint32_t bits = 0;
+                    std::memcpy(&bits, &value, sizeof(bits));
+                    fieldKey.push_back(':');
+                    fieldKey += std::to_string(bits);
+                };
+                fieldKey = rawKey_ + ":dec:" + std::to_string(rawDecodeCount_) +
+                    ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
+                    ":atm:" + std::to_string(atmosphereSourceWidth) + "x" + std::to_string(atmosphereSourceHeight);
+                for (const auto& row : fieldToSrgb)
+                    for (float v : row) appendFloatBits(v);
+                appendFloatBits(unitWB.r);
+                appendFloatBits(unitWB.g);
+                appendFloatBits(unitWB.b);
+            }
+            auto resolveDerivedExposure = [&](const std::shared_ptr<const BasicToneV3Field>& baseField) -> std::shared_ptr<const BasicToneV3Field> {
+                if (std::abs(scalarExposure - 1.0f) <= 1e-7f) {
+                    return baseField;
+                }
+                const float clampedExposure = std::max(scalarExposure, 1e-7f);
+                const float log2Exposure = std::log2(clampedExposure);
+                if (std::abs(log2Exposure) <= 1e-7f) {
+                    return baseField;
+                }
+                uint32_t exposureBits = 0;
+                std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
+                if (basicToneFieldCache_.hasDerivedExposure &&
+                    basicToneFieldCache_.derivedField &&
+                    basicToneFieldCache_.derivedExposureBits == exposureBits) {
+                    return basicToneFieldCache_.derivedField;
+                }
+                auto derived = std::make_shared<BasicToneV3Field>();
+                derived->width = baseField->width;
+                derived->height = baseField->height;
+                derived->slope = baseField->slope;
+                derived->intercept.resize(baseField->intercept.size());
+                const size_t count = baseField->intercept.size();
+                const float* baseIntercept = baseField->intercept.data();
+                const float* baseSlope = baseField->slope.data();
+                float* dstIntercept = derived->intercept.data();
+                for (size_t i = 0; i < count; ++i) {
+                    dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
+                }
+                basicToneFieldCache_.hasDerivedExposure = true;
+                basicToneFieldCache_.derivedExposureBits = exposureBits;
+                basicToneFieldCache_.derivedField = derived;
+                return derived;
+            };
+            if (cacheBasicField && basicToneFieldCache_.baseField && basicToneFieldCache_.baseKey == fieldKey) {
                 local.basicToneField = resolveDerivedExposure(basicToneFieldCache_.baseField);
             } else {
-                local.basicToneField = std::move(computed);
+                std::shared_ptr<BasicToneV3Field> computed;
+                const RGB buildWb = cacheBasicField ? unitWB : exposureWB;
+                if (fieldAfterCalibration) {
+                    const PreparedCameraCalibration prepCal = prepareCameraCalibration(cameraCalibration_);
+                    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+                        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+                    };
+                    computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+                        fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
+                        prepCal.active ? +applyCal : nullptr, &prepCal,
+                        atmosphereSourceWidth, atmosphereSourceHeight));
+                } else {
+                    computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+                        fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
+                        atmosphereSourceWidth, atmosphereSourceHeight));
+                }
+                ++basicToneFieldBuildCount_;
+                if (cacheBasicField) {
+                    basicToneFieldCache_.baseKey = std::move(fieldKey);
+                    basicToneFieldCache_.baseField = computed;
+                    basicToneFieldCache_.hasDerivedExposure = false;
+                    basicToneFieldCache_.derivedExposureBits = 0;
+                    basicToneFieldCache_.derivedField.reset();
+                    local.basicToneField = resolveDerivedExposure(basicToneFieldCache_.baseField);
+                } else {
+                    local.basicToneField = std::move(computed);
+                }
             }
         }
     }
 
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     // 后端直接读取 RAW 或视口 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
-    const ImageData& activeGpuSource = gpuSourceIsViewportRaw ? viewportRawCache_
-        : (gpuSourceIsFullRaw ? rawCache_ : image);
+    const GpuSourceSpan activeGpuSourceSpan = gpuSourceIsViewportRaw ? viewportRawCache_.sourceSpan()
+        : (gpuSourceIsFullRaw ? rawCache_.sourceSpan() : GpuSourceSpan::fromImageData(image));
     const uint64_t activeGpuRevision = !previewToBuffer ? 0
         : (gpuSourceIsViewportRaw ? viewportRawRevision_
             : (gpuSourceIsFullRaw && runtime_ ? runtime_->rawRevision : 0));
     // 运行一个编译进来的 GPU 后端并统一处理结果：成功即出图；显存不足直接失败；Force 不伪装成功；
     // Auto 恢复 CPU 工作图后返回 nullopt，继续走 CPU 链。
-    auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, auto&& render)
+    auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, bool handlesGeometry, auto&& render)
         -> std::optional<RenderStatus> {
         checkProcessingCancellation();
-        uint32_t width = static_cast<uint32_t>(activeGpuSource.width);
-        uint32_t height = static_cast<uint32_t>(activeGpuSource.height);
-        if (!geometryActive) {
+        uint32_t width = static_cast<uint32_t>(activeGpuSourceSpan.width);
+        uint32_t height = static_cast<uint32_t>(activeGpuSourceSpan.height);
+        if (handlesGeometry && geometryActive) {
+            status = computeTargetSize(local, nativeWidth, nativeHeight, &width, &height);
+            if (status != RenderStatus::Ok) return status;
+        } else if (!geometryActive) {
             status = computeTargetSize(local, width, height, &width, &height);
             if (status != RenderStatus::Ok) return status;
         }
         ImageData rendered;
-        const GpuRenderOutcome outcome = render(activeGpuSource, width, height, rendered);
+        const GpuRenderOutcome outcome = render(activeGpuSourceSpan, width, height, rendered);
         if (outcome.succeeded()) {
             lastBackend_ = backend;
             gpuFallbackReason_ = GpuFallbackReason::None;
             gpuErrorDetail_.clear();
-            return finishOutput(local, rendered, outBuffer, nativeWidth, nativeHeight, migrationFrame, outImage);
+            return finishOutput(local, rendered, outBuffer, nativeWidth, nativeHeight, migrationFrame, outImage,
+                outcome.appliedGeometry, outcome.appliedOutputSharpening, outcome.wroteDirectBuffer);
         }
         gpuFallbackReason_ = fallbackReasonFromFault(outcome.fault);
         gpuErrorDetail_ = outcome.message;
@@ -2760,18 +2860,19 @@ RenderStatus Pipeline::processImpl(
             return RenderStatus::ProcessingError;
         }
         if (gpuSourceIsViewportRaw) {
-            image = viewportRawCache_;
+            image = viewportRawCache_.toImageData();
         } else if (gpuSourceIsFullRaw) {
             if (moveLargeRawCache &&
-                rawCache_.pixels.size() * sizeof(RGB) > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer) {
-                image = std::move(rawCache_);
+                rawCache_.byteSize() > WaveletRenderCache::defaultPreviewBudget && !previewToBuffer) {
+                image = rawCache_.toImageData();
+                rawCache_.reset();
                 clearViewportRawCache();
                 if (runtime_) {
                     runtime_->releaseGpuSourceCaches();
                     runtime_->releaseGpuWorkspaces();
                 }
             } else {
-                image = rawCache_;
+                image = rawCache_.toImageData();
             }
         }
         return std::nullopt;
@@ -2779,21 +2880,40 @@ RenderStatus Pipeline::processImpl(
 #endif
 #if defined(SONY2FUJI_ENABLE_METAL)
     if (gpuPipeline) {
-        const auto finished = runGpuBackend(RenderBackend::Metal, true,
-            [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
+        local.geometry = geometry_;
+        local.applyGeometryOnGpu = geometryActive;
+        local.applyOutputSharpeningOnGpu =
+            local.outputFormat != RenderOutputFormat::DNG && local.outputSharpening != OutputSharpening::Off;
+        local.directOutBuffer = (local.outputTarget == RenderOutputTarget::Buffer &&
+                                 local.outputFormat != RenderOutputFormat::DNG &&
+                                 !outImage && !migrationFrame &&
+                                 (local.outputFormat == RenderOutputFormat::RGB8 ||
+                                  local.outputFormat == RenderOutputFormat::RGBA8))
+            ? outBuffer : nullptr;
+        const auto finished = runGpuBackend(RenderBackend::Metal, true, true,
+            [&](const GpuSourceSpan& source, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->metalRenderer) runtime_->metalRenderer = std::make_unique<MetalPhotoRenderer>();
+                if (runtime_->filterContext) {
+                    runtime_->filterContext->nativeDevice = runtime_->metalRenderer->metalDeviceHandle();
+                    runtime_->filterContext->nativeQueue = runtime_->metalRenderer->metalCommandQueueHandle();
+                }
                 return runtime_->metalRenderer->renderWithOutcome(source, colorSpace, local, width, height,
                     activeGpuRevision, rendered);
             });
         if (finished) return *finished;
+        local.applyGeometryOnGpu = false;
+        local.applyOutputSharpeningOnGpu = false;
+        local.directOutBuffer = nullptr;
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
     if (gpuPipeline) {
-        const auto finished = runGpuBackend(RenderBackend::Gles, false,
-            [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
+        const auto finished = runGpuBackend(RenderBackend::Gles, false, false,
+            [&](const GpuSourceSpan&, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
-                return runtime_->glesRenderer->renderWithOutcome(source, colorSpace, local, width, height,
+                const ImageData sourceCopy = gpuSourceIsViewportRaw ? viewportRawCache_.toImageData()
+                    : (gpuSourceIsFullRaw ? rawCache_.toImageData() : image);
+                return runtime_->glesRenderer->renderWithOutcome(sourceCopy, colorSpace, local, width, height,
                     activeGpuRevision, rendered);
             });
         if (finished) return *finished;
@@ -2801,10 +2921,12 @@ RenderStatus Pipeline::processImpl(
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
     if (gpuPipeline) {
-        const auto finished = runGpuBackend(RenderBackend::D3d11, false,
-            [&](const ImageData& source, uint32_t width, uint32_t height, ImageData& rendered) {
+        const auto finished = runGpuBackend(RenderBackend::D3d11, false, false,
+            [&](const GpuSourceSpan&, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
-                return runtime_->d3dRenderer->renderWithOutcome(source, colorSpace, local, width, height,
+                const ImageData sourceCopy = gpuSourceIsViewportRaw ? viewportRawCache_.toImageData()
+                    : (gpuSourceIsFullRaw ? rawCache_.toImageData() : image);
+                return runtime_->d3dRenderer->renderWithOutcome(sourceCopy, colorSpace, local, width, height,
                     activeGpuRevision, rendered);
             });
         if (finished) return *finished;
@@ -2842,6 +2964,7 @@ RenderStatus Pipeline::processImpl(
     pass.analysisHeight = atmosphereSourceHeight;
     pass.stopBeforeHsl = preHsl != nullptr;
     pass.dehaze = &dehazeAnalysis_;
+    pass.clarity = &clarityField_;
     if (local.basicToneField && !local.basicToneField->empty() &&
         image.width == basicFieldSourceWidth && image.height == basicFieldSourceHeight) {
         pass.basicField = local.basicToneField.get();

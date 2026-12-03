@@ -335,18 +335,7 @@ RGB softBoundedMove(const RGB& p,const RGB& delta) {
     const float scale=1/(1+pressure);
     return RGB(p.r+scale*delta.r,p.g+scale*delta.g,p.b+scale*delta.b);
 }
-} // namespace
-
-bool AtmosphereOptions::valid() const {
-    return std::isfinite(clarity) && std::abs(clarity)<=1 &&
-           std::isfinite(dehaze) && std::abs(dehaze)<=1 &&
-           std::isfinite(texture) && std::abs(texture)<=1;
-}
-ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight, ProcessingVersion version) {
-    ClarityField field;
-    if (!pixels || imgWidth <= 0 || imgHeight <= 0) return field;
-    if (sourceWidth <= 0 || sourceHeight <= 0) { sourceWidth = imgWidth; sourceHeight = imgHeight; }
-    const auto analysis = analysisImage(pixels, imgWidth, imgHeight, sourceWidth, sourceHeight);
+void analyzeClarity(const ImageData& analysis, ClarityField& result, ProcessingVersion version) {
     const int width = analysis.width, height = analysis.height;
     const int radius = std::max(1, int(std::lround(std::max(width, height) * .01)));
     const bool basicV3 = version == ProcessingVersion::BasicV3;
@@ -367,11 +356,59 @@ ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, i
                 std::clamp(difference, -.08f, .08f) * edge * edge * smooth(std::abs(difference) / .001f);
         }
     });
-    field.version = version;
-    field.width = width;
-    field.height = height;
-    field.medium = std::move(medium);
-    field.residual = std::move(residual);
+    result.version = version;
+    result.width = width;
+    result.height = height;
+    result.medium = std::move(medium);
+    result.residual = std::move(residual);
+    ++result.builds;
+}
+} // namespace
+
+bool AtmosphereOptions::valid() const {
+    return std::isfinite(clarity) && std::abs(clarity)<=1 &&
+           std::isfinite(dehaze) && std::abs(dehaze)<=1 &&
+           std::isfinite(texture) && std::abs(texture)<=1;
+}
+
+const ClarityField& resolveClarityField(const RGB* pixels, int imgWidth, int imgHeight, ClarityField* cache,
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch) {
+    auto& state = cache ? *cache : scratch;
+    if (!pixels || imgWidth <= 0 || imgHeight <= 0) {
+        if (!cache) scratch = {};
+        return state;
+    }
+    if (sourceWidth <= 0 || sourceHeight <= 0) { sourceWidth = imgWidth; sourceHeight = imgHeight; }
+    const auto analysis = analysisImage(pixels, imgWidth, imgHeight, sourceWidth, sourceHeight);
+    const auto key = fingerprint(analysis);
+    if (state.residual.empty() || state.version != version || state.fingerprint != key ||
+        state.sourceWidth != sourceWidth || state.sourceHeight != sourceHeight ||
+        state.workingWidth != imgWidth || state.workingHeight != imgHeight) {
+        analyzeClarity(analysis, state, version);
+        state.fingerprint = key;
+        state.version = version;
+        state.sourceWidth = sourceWidth;
+        state.sourceHeight = sourceHeight;
+        state.workingWidth = imgWidth;
+        state.workingHeight = imgHeight;
+    }
+    return state;
+}
+
+const ClarityField& resolveClarityField(const ImageData& image, ClarityField* cache,
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch) {
+    if (image.width <= 0 || image.height <= 0 || image.pixels.size() < size_t(image.width) * image.height) {
+        scratch = {};
+        return scratch;
+    }
+    return resolveClarityField(image.pixels.data(), image.width, image.height, cache,
+        sourceWidth, sourceHeight, version, scratch);
+}
+
+ClarityField buildClarityField(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight, ProcessingVersion version) {
+    ClarityField field;
+    if (!pixels || imgWidth <= 0 || imgHeight <= 0) return field;
+    resolveClarityField(pixels, imgWidth, imgHeight, &field, sourceWidth, sourceHeight, version, field);
     return field;
 }
 

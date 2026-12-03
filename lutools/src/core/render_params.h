@@ -141,9 +141,19 @@ struct RenderParams {
     bool basicV3 = false;
     BasicToneV3 basicTone{};
     std::shared_ptr<const BasicToneV3Field> basicToneField;
+    bool computeBasicToneFieldOnGpu = false;
+    bool basicToneGpuAfterCalibration = false;
+    RGB basicToneGpuUnitWB{1.0f, 1.0f, 1.0f};
+    float basicToneGpuScalarExposure = 1.0f;
+    uint64_t* basicToneFieldBuildCounter = nullptr;
     DehazeAnalysis* dehazeCache = nullptr;
+    ClarityField* clarityCache = nullptr;
     bool displayInput = false;
     SubRectMap roiMap{};
+    GeometryOptions geometry{};
+    bool applyGeometryOnGpu = false;
+    bool applyOutputSharpeningOnGpu = false;
+    OwnedPixelBuffer* directOutBuffer = nullptr;
     std::shared_ptr<const DehazeAnalysis> precomputedDehaze;
     std::shared_ptr<const ClarityField> precomputedClarity;
     std::shared_ptr<const FilmOpticsField> precomputedFilmOptics;
@@ -177,13 +187,37 @@ struct RenderParams {
     }
 
     bool validForGpu() const noexcept {
-        if (basicTone.active()) {
+        if (basicTone.active() && !computeBasicToneFieldOnGpu) {
             if (!std::isfinite(basicTone.highlights) || !std::isfinite(basicTone.shadows) ||
                 !basicToneField || basicToneField->empty()) {
                 return false;
             }
             const size_t fieldCount = static_cast<size_t>(basicToneField->width) * basicToneField->height;
             if (basicToneField->slope.size() != fieldCount || basicToneField->intercept.size() != fieldCount) {
+                return false;
+            }
+        } else if (basicTone.active() && computeBasicToneFieldOnGpu) {
+            if (!std::isfinite(basicTone.highlights) || !std::isfinite(basicTone.shadows) ||
+                !std::isfinite(basicToneGpuScalarExposure) || basicToneGpuScalarExposure <= 0.0f ||
+                !std::isfinite(basicToneGpuUnitWB.r) || !std::isfinite(basicToneGpuUnitWB.g) ||
+                !std::isfinite(basicToneGpuUnitWB.b)) {
+                return false;
+            }
+        }
+        if (applyGeometryOnGpu) {
+            const auto& g = geometry;
+            if (!std::isfinite(g.crop_x) || !std::isfinite(g.crop_y) ||
+                !std::isfinite(g.crop_width) || !std::isfinite(g.crop_height) ||
+                !std::isfinite(g.straighten_degrees) ||
+                !std::isfinite(g.perspective_horizontal) || !std::isfinite(g.perspective_vertical) ||
+                g.crop_x < 0.0f || g.crop_y < 0.0f || g.crop_x >= 1.0f || g.crop_y >= 1.0f ||
+                g.crop_width <= 0.0f || g.crop_height <= 0.0f ||
+                double(g.crop_x) + g.crop_width > 1.000001 ||
+                double(g.crop_y) + g.crop_height > 1.000001 ||
+                g.quarter_turns < 0 || g.quarter_turns > 3 ||
+                g.straighten_degrees < -45.0f || g.straighten_degrees > 45.0f ||
+                g.perspective_horizontal < -1.0f || g.perspective_horizontal > 1.0f ||
+                g.perspective_vertical < -1.0f || g.perspective_vertical > 1.0f) {
                 return false;
             }
         }

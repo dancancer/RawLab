@@ -29,6 +29,10 @@ struct DehazeAnalysis {
 
 struct ClarityField {
     ProcessingVersion version = ProcessingVersion::Legacy;
+    uint64_t fingerprint = 0;
+    uint64_t builds = 0;
+    int sourceWidth = 0, sourceHeight = 0;
+    int workingWidth = 0, workingHeight = 0;
     int width = 0, height = 0;
     std::vector<float> medium, residual;
     bool empty() const { return width <= 0 || height <= 0 || residual.empty(); }
@@ -44,6 +48,10 @@ void applyDehazeWithAnalysis(ImageData& image, float amount, const DehazeAnalysi
     const SubRectMap& roiMap = {});
 void applyDehazeRowWithAnalysis(RGB* row, int count, int xOffset, int y, int imageWidth, int imageHeight,
     float amount, const DehazeAnalysis& state, const SubRectMap& roiMap = {}) noexcept;
+const ClarityField& resolveClarityField(const RGB* pixels, int width, int height, ClarityField* cache,
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch);
+const ClarityField& resolveClarityField(const ImageData& image, ClarityField* cache,
+    int sourceWidth, int sourceHeight, ProcessingVersion version, ClarityField& scratch);
 ClarityField buildClarityField(const RGB* pixels, int width, int height, int sourceWidth = 0, int sourceHeight = 0,
     ProcessingVersion version = ProcessingVersion::Legacy);
 ClarityField buildClarityField(const ImageData& image, int sourceWidth = 0, int sourceHeight = 0,

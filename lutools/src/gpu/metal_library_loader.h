@@ -1,0 +1,229 @@
+#pragma once
+
+#include "gpu/metal_embedded_libraries.h"
+
+#include <CommonCrypto/CommonDigest.h>
+#include <Foundation/Foundation.h>
+#include <Metal/Metal.h>
+#include <dispatch/dispatch.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace sony2fuji {
+
+inline MTLCompileOptions* createSafeMetalCompileOptions(bool strictMath) {
+    MTLCompileOptions* options = [MTLCompileOptions new];
+    if (!strictMath) {
+        return options;
+    }
+    if (@available(macOS 15.0, iOS 18.0, *)) {
+        options.mathMode = MTLMathModeSafe;
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        options.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+    }
+    return options;
+}
+
+inline std::string computeMetalArchiveKey(const char* libraryName, const char* sourceUtf8, id<MTLDevice> device) {
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    if (libraryName) {
+        CC_SHA256_Update(&ctx, libraryName, static_cast<CC_LONG>(std::strlen(libraryName)));
+    }
+    CC_SHA256_Update(&ctx, "\n", 1);
+    if (sourceUtf8) {
+        CC_SHA256_Update(&ctx, sourceUtf8, static_cast<CC_LONG>(std::strlen(sourceUtf8)));
+    }
+    CC_SHA256_Update(&ctx, "\n", 1);
+    const char* devName = (device && [device respondsToSelector:@selector(name)] && device.name)
+        ? [device.name UTF8String]
+        : "";
+    if (devName) {
+        CC_SHA256_Update(&ctx, devName, static_cast<CC_LONG>(std::strlen(devName)));
+    }
+    CC_SHA256_Update(&ctx, "\n", 1);
+    const char* osVer = [[NSProcessInfo processInfo].operatingSystemVersionString UTF8String];
+    if (osVer) {
+        CC_SHA256_Update(&ctx, osVer, static_cast<CC_LONG>(std::strlen(osVer)));
+    }
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH]{};
+    CC_SHA256_Final(digest, &ctx);
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(32);
+    for (int i = 0; i < 16; ++i) {
+        out.push_back(kHex[(digest[i] >> 4) & 0xF]);
+        out.push_back(kHex[digest[i] & 0xF]);
+    }
+    return out;
+}
+
+inline NSURL* resolveMetalArchiveURL(const char* libraryName, const std::string& digestHex) {
+    if (!libraryName || digestHex.empty()) return nil;
+    NSString* baseDir = nil;
+    if (const char* overrideDir = std::getenv("RAWLAB_METAL_ARCHIVE_DIR")) {
+        if (*overrideDir) {
+            baseDir = [NSString stringWithUTF8String:overrideDir];
+        }
+    }
+    if (!baseDir) {
+        NSArray<NSString*>* caches =
+            NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+        NSString* root = caches.firstObject ? caches.firstObject : NSTemporaryDirectory();
+        baseDir = [[root stringByAppendingPathComponent:@"RawLab"]
+            stringByAppendingPathComponent:@"MetalArchives"];
+    }
+    if (!baseDir) return nil;
+    [[NSFileManager defaultManager] createDirectoryAtPath:baseDir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    NSString* filename = [NSString stringWithFormat:@"%s_%s.metallibarchive",
+                                                    libraryName, digestHex.c_str()];
+    return [NSURL fileURLWithPath:[baseDir stringByAppendingPathComponent:filename]];
+}
+
+struct MetalLibraryLoadResult {
+    id<MTLLibrary> library = nil;
+    id<MTLBinaryArchive> binaryArchive = nil;
+    NSURL* archiveURL = nil;
+    bool usedPrecompiled = false;
+    bool archiveLoadedFromDisk = false;
+    bool archiveDirty = false;
+};
+
+inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
+    id<MTLDevice> device,
+    const char* libraryName,
+    const uint8_t* embeddedBytes,
+    size_t embeddedSize,
+    NSString* fallbackSource,
+    MTLCompileOptions* compileOptions,
+    NSError** outError = nullptr
+) {
+    MetalLibraryLoadResult result;
+    if (!device) return result;
+    if (embeddedBytes && embeddedSize > 0) {
+        dispatch_data_t data = dispatch_data_create(
+            embeddedBytes, embeddedSize, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
+            DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        if (data) {
+            NSError* preErr = nil;
+            id<MTLLibrary> lib = [device newLibraryWithData:data error:&preErr];
+            if (lib && !preErr) {
+                result.library = lib;
+                result.usedPrecompiled = true;
+            }
+        }
+    }
+    if (!result.library && fallbackSource) {
+        NSError* srcErr = nil;
+        result.library = [device newLibraryWithSource:fallbackSource options:compileOptions error:&srcErr];
+        if (outError && srcErr) *outError = srcErr;
+    }
+    if (!result.library) return result;
+
+    const char* shaderVal = std::getenv("MTL_SHADER_VALIDATION");
+    const bool shaderValidationActive = shaderVal && shaderVal[0] == '1';
+    const bool deviceSupportsArchive =
+        [device respondsToSelector:@selector(newBinaryArchiveWithDescriptor:error:)] &&
+        [device respondsToSelector:@selector(newComputePipelineStateWithDescriptor:options:reflection:error:)];
+    if (!shaderValidationActive && deviceSupportsArchive) {
+        if (@available(macOS 11.0, iOS 14.0, *)) {
+            const char* sourceUtf8 = fallbackSource ? [fallbackSource UTF8String] : "";
+            const std::string key = computeMetalArchiveKey(libraryName, sourceUtf8, device);
+            result.archiveURL = resolveMetalArchiveURL(libraryName, key);
+            if (result.archiveURL) {
+                const bool exists = [[NSFileManager defaultManager] fileExistsAtPath:result.archiveURL.path];
+                MTLBinaryArchiveDescriptor* desc = [MTLBinaryArchiveDescriptor new];
+                if (exists) {
+                    desc.url = result.archiveURL;
+                    NSError* loadErr = nil;
+                    result.binaryArchive = [device newBinaryArchiveWithDescriptor:desc error:&loadErr];
+                    if (result.binaryArchive && !loadErr) {
+                        result.archiveLoadedFromDisk = true;
+                    } else {
+                        result.binaryArchive = nil;
+                    }
+                }
+                if (!result.binaryArchive) {
+                    desc.url = nil;
+                    NSError* createErr = nil;
+                    result.binaryArchive = [device newBinaryArchiveWithDescriptor:desc error:&createErr];
+                    if (!result.binaryArchive || createErr) {
+                        result.binaryArchive = nil;
+                    }
+                }
+            }
+        }
+    }
+    return result;
+}
+
+inline MetalLibraryLoadResult loadMetalLibraryForName(
+    id<MTLDevice> device,
+    const char* libraryName,
+    NSString* fallbackSource,
+    MTLCompileOptions* compileOptions,
+    NSError** outError = nullptr
+) {
+    size_t size = 0;
+    const uint8_t* data = embeddedMetalLibraryData(libraryName, size);
+    return loadMetalLibraryWithFallback(device, libraryName, data, size, fallbackSource, compileOptions, outError);
+}
+
+inline id<MTLComputePipelineState> makeMetalComputePipeline(
+    id<MTLDevice> device,
+    MetalLibraryLoadResult& loaded,
+    NSString* functionName,
+    NSError** outError = nullptr
+) {
+    if (!device || !loaded.library || !functionName) return nil;
+    id<MTLFunction> function = [loaded.library newFunctionWithName:functionName];
+    if (!function) return nil;
+    if (@available(macOS 11.0, iOS 14.0, *)) {
+        if (loaded.binaryArchive) {
+            MTLComputePipelineDescriptor* desc = [MTLComputePipelineDescriptor new];
+            desc.computeFunction = function;
+            desc.binaryArchives = @[loaded.binaryArchive];
+            NSError* err = nil;
+            id<MTLComputePipelineState> pipeline =
+                [device newComputePipelineStateWithDescriptor:desc
+                                                      options:MTLPipelineOptionNone
+                                                   reflection:nil
+                                                        error:&err];
+            if (!loaded.archiveLoadedFromDisk) {
+                NSError* addErr = nil;
+                if ([loaded.binaryArchive addComputePipelineFunctionsWithDescriptor:desc error:&addErr] && !addErr) {
+                    loaded.archiveDirty = true;
+                }
+            }
+            if (pipeline && !err) return pipeline;
+            if (outError && err) *outError = err;
+        }
+    }
+    return [device newComputePipelineStateWithFunction:function error:outError];
+}
+
+inline bool commitMetalBinaryArchive(MetalLibraryLoadResult& loaded) {
+    if (@available(macOS 11.0, iOS 14.0, *)) {
+        if (!loaded.binaryArchive || !loaded.archiveURL || !loaded.archiveDirty) {
+            return false;
+        }
+        NSError* err = nil;
+        const bool ok = [loaded.binaryArchive serializeToURL:loaded.archiveURL error:&err] && !err;
+        if (ok) {
+            loaded.archiveDirty = false;
+            loaded.archiveLoadedFromDisk = true;
+        }
+        return ok;
+    }
+    return false;
+}
+
+} // namespace sony2fuji

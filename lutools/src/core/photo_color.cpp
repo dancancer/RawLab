@@ -101,19 +101,19 @@ void applyHsl(ImageData& image, const HslOptions& options) {
     });
 }
 
-bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& whiteBalance, float& ev,
+bool estimateAutoExposure(const RGB* pixels, int imgWidth, int imgHeight, ColorSpace space, const RGB& whiteBalance, float& ev,
     bool preserveBrightHighlights) {
-    if (image.width <= 0 || image.height <= 0 || image.pixels.empty()) return false;
-    const int columns = std::min(256, image.width), rows = std::min(256, image.height);
+    if (!pixels || imgWidth <= 0 || imgHeight <= 0) return false;
+    const int columns = std::min(256, imgWidth), rows = std::min(256, imgHeight);
     std::vector<float> samples;
     samples.reserve(static_cast<size_t>(columns)*rows);
     ColorConverter converter;
     const auto matrix = ColorConverter::getConversionMatrix(space, ColorSpace::sRGB);
     for (int y=0; y<rows; ++y) {
-        const int sy = static_cast<int>((int64_t(2*y+1)*image.height)/(2*rows));
+        const int sy = static_cast<int>((int64_t(2*y+1)*imgHeight)/(2*rows));
         for (int x=0; x<columns; ++x) {
-            const int sx = static_cast<int>((int64_t(2*x+1)*image.width)/(2*columns));
-            const auto pixel = converter.applyMatrix(image.pixels[static_cast<size_t>(sy)*image.width+sx], matrix);
+            const int sx = static_cast<int>((int64_t(2*x+1)*imgWidth)/(2*columns));
+            const auto pixel = converter.applyMatrix(pixels[static_cast<size_t>(sy)*imgWidth+sx], matrix);
             const float luminance = .2126f*pixel.r*whiteBalance.r + .7152f*pixel.g*whiteBalance.g + .0722f*pixel.b*whiteBalance.b;
             if (std::isfinite(luminance)) samples.push_back(std::max(0.0f,luminance));
         }
@@ -130,6 +130,16 @@ bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& w
     }
     ev = std::clamp(result,-4.0f,4.0f);
     return true;
+}
+
+bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& whiteBalance, float& ev,
+    bool preserveBrightHighlights) {
+    if (image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() < static_cast<size_t>(image.width) * static_cast<size_t>(image.height)) {
+        return false;
+    }
+    return estimateAutoExposure(image.pixels.data(), image.width, image.height, space, whiteBalance, ev,
+        preserveBrightHighlights);
 }
 
 } // namespace sony2fuji

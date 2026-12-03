@@ -50,6 +50,24 @@ public:
     virtual void clearErrors() {}
 };
 
+struct FilterExecutionContext {
+    void* nativeDevice = nullptr;
+    void* nativeQueue = nullptr;
+    std::unique_ptr<FilterDevice> device;
+};
+
+class ScopedFilterContext {
+public:
+    explicit ScopedFilterContext(FilterExecutionContext* ctx) noexcept;
+    ~ScopedFilterContext();
+    ScopedFilterContext(const ScopedFilterContext&) = delete;
+    ScopedFilterContext& operator=(const ScopedFilterContext&) = delete;
+    static FilterExecutionContext* current() noexcept;
+private:
+    FilterExecutionContext* previous_ = nullptr;
+};
+
+std::unique_ptr<FilterDevice> createMetalFilterDevice(void* nativeDevice = nullptr, void* nativeQueue = nullptr);
 std::unique_ptr<FilterDevice> createGlesFilterDevice();
 std::unique_ptr<FilterDevice> createD3D11FilterDevice();
 bool computeWaveletFilter(FilterDevice& device, const float* input, int width, int height,
@@ -62,5 +80,16 @@ bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseRedu
 bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
                        const FilmOpticsField* precomputedField = nullptr,
                        const SubRectMap& roiMap = {});
+
+bool gpuWaveletFilter(FilterDevice& device, const float* input, int width, int height,
+                      const WaveletFilterSettings& settings, float* output);
+bool gpuGuidedFilter(FilterDevice& device, const float* guide, const float* input, int width, int height,
+                     int radius, float epsilon, float* output);
+bool gpuPhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings,
+                     const SubRectMap& roiMap = {});
+bool gpuDetailFilter(FilterDevice& device, ImageData& image, float noiseReduction, float sharpening);
+bool gpuFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
+                   const FilmOpticsField* precomputedField = nullptr,
+                   const SubRectMap& roiMap = {});
 
 } // namespace sony2fuji

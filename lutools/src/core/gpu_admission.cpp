@@ -44,7 +44,7 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
             admission.fallbackReason = GpuFallbackReason::DisplayInput;
         }
     }
-    if (f.geometry && force) {
+    if (f.geometry && !facts.geometryGpuSupported && force) {
         admission.fallbackReason = GpuFallbackReason::Geometry;
         return rejectForceGpu(admission);
     }

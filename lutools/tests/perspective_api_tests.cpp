@@ -279,11 +279,36 @@ void gpuTests(bool nativeGpu) {
     setGpu(session.value, SONY2FUJI_GPU_OFF); const auto cpu = render(session.value, request, "perspective CPU");
     setGpu(session.value, SONY2FUJI_GPU_AUTO);
     equal(render(session.value, request, "perspective Auto"), cpu, "perspective CPU/Auto", nativeGpu ? 2 : 0);
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (nativeGpu) {
+        require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_METAL,
+            "Metal perspective Auto reports Metal GPU");
+        size(session.value, cpu.width, cpu.height, "Auto perspective query");
+        setGpu(session.value, SONY2FUJI_GPU_FORCE);
+        equal(render(session.value, request, "perspective Force"), cpu, "perspective CPU/Force", 2);
+        require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_METAL,
+            "Metal perspective Force reports Metal GPU");
+    } else {
+        require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
+            "perspective reports CPU when Metal unavailable");
+        size(session.value, cpu.width, cpu.height, "Auto perspective query");
+        setGpu(session.value, SONY2FUJI_GPU_FORCE); Buffer rejected;
+        status(sony2fuji_process(session.value, &request, &rejected.value), SONY2FUJI_STATUS_UNSUPPORTED, "perspective Force unsupported");
+        size(session.value, 0, 0, "Force failure clears query");
+    }
+#elif defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
     require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "mixed perspective result reports CPU");
     size(session.value, cpu.width, cpu.height, "Auto perspective query");
     setGpu(session.value, SONY2FUJI_GPU_FORCE); Buffer rejected;
     status(sony2fuji_process(session.value, &request, &rejected.value), SONY2FUJI_STATUS_UNSUPPORTED, "perspective Force unsupported");
     size(session.value, 0, 0, "Force failure clears query");
+#else
+    require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "mixed perspective result reports CPU");
+    size(session.value, cpu.width, cpu.height, "Auto perspective query");
+    setGpu(session.value, SONY2FUJI_GPU_FORCE); Buffer rejected;
+    status(sony2fuji_process(session.value, &request, &rejected.value), SONY2FUJI_STATUS_UNSUPPORTED, "perspective Force unsupported");
+    size(session.value, 0, 0, "Force failure clears query");
+#endif
     setPerspective(session.value, perspective()); setGpu(session.value, SONY2FUJI_GPU_AUTO);
     equal(render(session.value, request, "zero perspective Auto"), automatic, "zero perspective restores Auto pixels");
     require(sony2fuji_session_get_last_backend(session.value) == backend, "zero perspective restores backend");
@@ -321,7 +346,14 @@ void rawTests(const char* path, bool nativeGpu) {
     equal(render(session.value, request, "RAW FINAL after preview"), native, "RAW cache retains exact combined pixels");
     setGpu(session.value, SONY2FUJI_GPU_AUTO);
     equal(render(session.value, request, "RAW combined Auto"), native, "RAW CPU/Auto perspective", nativeGpu ? 2 : 0);
+#if defined(SONY2FUJI_ENABLE_METAL)
+    require(sony2fuji_session_get_last_backend(session.value) == (nativeGpu ? SONY2FUJI_BACKEND_METAL : SONY2FUJI_BACKEND_CPU),
+        "RAW combined Auto reports actual Metal/CPU backend");
+#elif defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
     require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "RAW combined Auto reports CPU");
+#else
+    require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU, "RAW combined Auto reports CPU");
+#endif
     size(session.value, d.first, d.second, "RAW Auto native query");
     setGpu(session.value, SONY2FUJI_GPU_OFF); setPerspective(session.value, perspective());
     equal(render(session.value, request, "RAW perspective reset"), geometryOnly, "RAW perspective reset retains geometry/cache");

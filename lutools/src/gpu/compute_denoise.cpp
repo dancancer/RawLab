@@ -8,6 +8,7 @@
 
 namespace sony2fuji {
 namespace {
+thread_local FilterExecutionContext* gCurrentFilterContext = nullptr;
 bool finiteOutput(FilterDevice& device, FilterBuffer& buffer, size_t count, float* output,
                   std::vector<float>& scratch) {
     scratch.resize(count);
@@ -378,4 +379,18 @@ bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsO
     image = std::move(result);
     return true;
 }
+
+ScopedFilterContext::ScopedFilterContext(FilterExecutionContext* ctx) noexcept
+    : previous_(gCurrentFilterContext) {
+    gCurrentFilterContext = ctx;
+}
+
+ScopedFilterContext::~ScopedFilterContext() {
+    gCurrentFilterContext = previous_;
+}
+
+FilterExecutionContext* ScopedFilterContext::current() noexcept {
+    return gCurrentFilterContext;
+}
+
 } // namespace sony2fuji

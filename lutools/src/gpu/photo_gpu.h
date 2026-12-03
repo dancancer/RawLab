@@ -34,8 +34,35 @@ struct GpuRenderOutcome {
     GpuFailureKind failure = GpuFailureKind::None;
     GpuBackendFault fault = GpuBackendFault::None;
     std::string message;
+    bool appliedGeometry = false;
+    bool appliedOutputSharpening = false;
+    bool wroteDirectBuffer = false;
 
     bool succeeded() const noexcept { return failure == GpuFailureKind::None; }
+};
+
+struct GpuSourceSpan {
+    const RGB* pixels = nullptr;
+    int width = 0;
+    int height = 0;
+    size_t pixelCount = 0;
+    size_t alignedBytes = 0;
+    size_t pageSize = 0;
+    std::shared_ptr<const void> owner;
+
+    bool valid() const noexcept {
+        return pixels != nullptr && width > 0 && height > 0 &&
+               pixelCount >= static_cast<size_t>(width) * static_cast<size_t>(height);
+    }
+
+    static GpuSourceSpan fromImageData(const ImageData& image) noexcept {
+        GpuSourceSpan span;
+        span.pixels = image.pixels.data();
+        span.width = image.width;
+        span.height = image.height;
+        span.pixelCount = image.pixels.size();
+        return span;
+    }
 };
 
 class GpuUnavailableError : public std::runtime_error {
@@ -84,13 +111,27 @@ public:
         uint64_t sourceRevision,
         ImageData& output
     );
+    GpuRenderOutcome renderWithOutcome(
+        const GpuSourceSpan& input,
+        ColorSpace inputSpace,
+        const RenderParams& params,
+        uint32_t targetWidth,
+        uint32_t targetHeight,
+        uint64_t sourceRevision,
+        ImageData& output
+    );
     void releaseSourceCache() noexcept;
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
     uint64_t commandBufferCount() const noexcept;
     bool lastRenderResident() const noexcept;
+    bool lastSourceZeroCopy() const noexcept;
+    bool lastUsedPrecompiledLibrary() const noexcept;
+    bool hasPrecompiledLibrary() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
+    void* metalDeviceHandle() const noexcept;
+    void* metalCommandQueueHandle() const noexcept;
 
 private:
     struct Impl;
