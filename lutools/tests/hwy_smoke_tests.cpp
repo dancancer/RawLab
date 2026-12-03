@@ -168,6 +168,54 @@ void testWave2BSdrHighwayKernels() {
             checkPass(nfOk && maxErr < 1e-6f,
                       std::string("lut_hwy parity tet=") + (tet ? "1" : "0"));
         }
+
+        // Chunk-size bit-identity (131-px row chunks vs 4096/419-px flat chunks) for trilinear/tetrahedral & VLT/non-VLT
+        constexpr size_t kTotal = 131u * 97u;
+        std::vector<RGB> chunkSrc(kTotal);
+        for (size_t i = 0; i < kTotal; ++i) {
+            chunkSrc[i] = RGB(
+                -0.02f + 1.05f * static_cast<float>(i % 131) / 130.0f,
+                -0.01f + 1.02f * static_cast<float>((i * 7) % 97) / 96.0f,
+                0.0f + 1.0f * static_cast<float>((i * 13) % 89) / 88.0f);
+        }
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        chunkSrc[0] = RGB(qnan, 0.5f, 0.25f);
+        chunkSrc[130] = RGB(0.4f, qnan, -inf);
+        chunkSrc[131 * 96 + 130] = RGB(inf, -inf, -qnan);
+        chunkSrc[4096 + 418] = RGB(0.8f, 0.9f, qnan);
+
+        for (bool isVlt : {false, true}) {
+            const RGB domLo = isVlt ? RGB(0.0f, 0.0f, 0.0f) : low;
+            const RGB domHi = isVlt ? RGB(1.0f, 1.0f, 1.0f) : high;
+            for (bool tet : {false, true}) {
+                std::vector<RGB> rowOut(kTotal), flatOut(kTotal), inPlaceOut = chunkSrc;
+                for (size_t off = 0; off < kTotal; off += 131) {
+                    const size_t n = std::min<size_t>(131, kTotal - off);
+                    sony2fuji::lut_hwy::applyLutBuffer(
+                        table.data(), N, domLo, domHi, isVlt, tet,
+                        chunkSrc.data() + off, rowOut.data() + off, n);
+                    sony2fuji::lut_hwy::applyLutBuffer(
+                        table.data(), N, domLo, domHi, isVlt, tet,
+                        inPlaceOut.data() + off, inPlaceOut.data() + off, n);
+                }
+                for (size_t off = 0; off < kTotal; off += 4096) {
+                    const size_t n = std::min<size_t>(4096, kTotal - off);
+                    sony2fuji::lut_hwy::applyLutBuffer(
+                        table.data(), N, domLo, domHi, isVlt, tet,
+                        chunkSrc.data() + off, flatOut.data() + off, n);
+                }
+                checkPass(std::memcmp(rowOut.data(), flatOut.data(), kTotal * sizeof(RGB)) == 0 &&
+                          std::memcmp(rowOut.data(), inPlaceOut.data(), kTotal * sizeof(RGB)) == 0,
+                          std::string("lut_hwy 131-px vs 4096/419-px bit-identical vlt=") +
+                          (isVlt ? "1" : "0") + " tet=" + (tet ? "1" : "0"));
+                checkPass(std::isnan(rowOut[0].r) && std::isnan(rowOut[0].g) && std::isnan(rowOut[0].b) &&
+                          std::isnan(rowOut[130].g) && std::isnan(rowOut[131 * 96 + 130].r) &&
+                          std::isnan(rowOut[4096 + 418].b),
+                          std::string("lut_hwy tail NaN propagation vlt=") +
+                          (isVlt ? "1" : "0") + " tet=" + (tet ? "1" : "0"));
+            }
+        }
     }
 
     // 3. photo_color_hwy chunk-length invariance + parity vs scalar formulas
@@ -217,6 +265,59 @@ void testWave2BSdrHighwayKernels() {
             }
         }
         checkPass(allFlogFinite, "photo_color_hwy F-Log2 encode/decode finite");
+
+        // Unaligned lengths (7, 17, 1023) NaN / +/-Inf propagation regression checks
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        const float nonZeroMat[9] = {1.f, 0.05f, 0.05f, 0.05f, 1.f, 0.05f, 0.05f, 0.05f, 1.f};
+        auto nearOne = [](float v) { return std::isfinite(v) && std::abs(v - 1.0f) <= 1e-6f; };
+        for (size_t len : {size_t(7), size_t(17), size_t(1023)}) {
+            std::vector<RGB> nfSrc(len, RGB(0.1845f, 0.5f, 0.9f));
+            nfSrc[0] = RGB(qnan, inf, -inf);
+            nfSrc[len / 2] = RGB(-inf, -qnan, inf);
+            nfSrc[len - 2] = RGB(1e20f, qnan, -0.25f);
+            nfSrc[len - 1] = RGB(qnan, inf, -inf);
+
+            std::vector<RGB> nfDst(len);
+            sony2fuji::photo_color_hwy::applyNeutralDisplay(nfSrc.data(), nfDst.data(), len);
+            const bool ndOk =
+                std::isnan(nfDst[0].r) && nearOne(nfDst[0].g) && nfDst[0].b == 0.0f &&
+                nfDst[len / 2].r == 0.0f && std::isnan(nfDst[len / 2].g) && nearOne(nfDst[len / 2].b) &&
+                nearOne(nfDst[len - 2].r) && std::isnan(nfDst[len - 2].g) && nfDst[len - 2].b == 0.0f &&
+                std::isnan(nfDst[len - 1].r) && nearOne(nfDst[len - 1].g) && nfDst[len - 1].b == 0.0f;
+            checkPass(ndOk, "photo_color_hwy::applyNeutralDisplay NaN/+Inf/-Inf on len=" + std::to_string(len));
+
+            // Use non-zero matrix entries so 0 * Inf cross-terms do not turn uniform +/-Inf into NaN.
+            std::vector<RGB> logSrc(len, RGB(0.1845f, 0.5f, 0.9f));
+            logSrc[0] = RGB(qnan, 0.25f, 0.5f);
+            logSrc[1] = RGB(inf, inf, inf);
+            logSrc[len / 2] = RGB(-inf, -inf, -inf);
+            logSrc[len - 2] = RGB(1e20f, 0.5f, -0.25f);
+            logSrc[len - 1] = RGB(-qnan, 0.3f, 0.7f);
+
+            for (bool isFLog : {false, true}) {
+                std::vector<RGB> logEnc(len), logDec(len);
+                sony2fuji::photo_color_hwy::applyMatrixAndLogEncode(logSrc.data(), logEnc.data(), len, nonZeroMat, isFLog);
+                const bool encOk =
+                    std::isnan(logEnc[0].r) &&
+                    logEnc[1].r == 1.0f && logEnc[1].g == 1.0f && logEnc[1].b == 1.0f &&
+                    logEnc[len / 2].r == 0.0f && logEnc[len / 2].g == 0.0f && logEnc[len / 2].b == 0.0f &&
+                    logEnc[len - 2].r == 1.0f && logEnc[len - 2].g == 1.0f && logEnc[len - 2].b == 1.0f &&
+                    std::isnan(logEnc[len - 1].r);
+                checkPass(encOk, std::string("photo_color_hwy::applyMatrixAndLogEncode NaN/Inf isFLog=") +
+                          (isFLog ? "1" : "0") + " len=" + std::to_string(len));
+
+                logDec = nfSrc;
+                sony2fuji::photo_color_hwy::applyLogDecodeAndNeutralDisplay(logDec.data(), len, isFLog);
+                const bool decOk =
+                    std::isnan(logDec[0].r) && nearOne(logDec[0].g) && logDec[0].b == 0.0f &&
+                    logDec[len / 2].r == 0.0f && std::isnan(logDec[len / 2].g) && nearOne(logDec[len / 2].b) &&
+                    nearOne(logDec[len - 2].r) && std::isnan(logDec[len - 2].g) && logDec[len - 2].b == 0.0f &&
+                    std::isnan(logDec[len - 1].r) && nearOne(logDec[len - 1].g) && logDec[len - 1].b == 0.0f;
+                checkPass(decOk, std::string("photo_color_hwy::applyLogDecodeAndNeutralDisplay NaN/Inf isFLog=") +
+                          (isFLog ? "1" : "0") + " len=" + std::to_string(len));
+            }
+        }
     }
 
     // 4. eaw_hwy direct smoke test (filterScaleRow, accumulateThresholded, sumEnergy)

@@ -1,10 +1,13 @@
 #include "test_harness.h"
+#include "core/lut_hwy.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_basic_controls_v3.h"
 #include "core/photo_calibration.h"
+#include "core/photo_color_hwy.h"
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_pipeline_stages.h"
+#include "core/photo_rendering.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/simd_float.h"
 
@@ -1102,6 +1105,125 @@ void testFusedPipelineAndLookParity() {
     }
 }
 
+void testNonFiniteAndLutChunkInvariance() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const auto vltLut = makeTestLut3D(true);
+    const auto srgbLut = makeTestLut3D(false);
+
+    // 1. applyNeutralDisplay and applyPhotoLook preserve NaN and map +Inf -> 1.0f, -Inf -> 0.0f on unaligned lengths
+    auto nearOne = [](float v) { return std::isfinite(v) && std::abs(v - 1.0f) <= 1e-6f; };
+    for (int len : {7, 17, 1023}) {
+        ImageData src(len, 1);
+        for (int i = 0; i < len; ++i) {
+            src.pixels[static_cast<size_t>(i)] = RGB(0.1845f, 0.25f, 0.7f);
+        }
+        src.pixels[0] = RGB(qnan, inf, -inf);
+        src.pixels[static_cast<size_t>(len / 2)] = RGB(-inf, -qnan, inf);
+        src.pixels[static_cast<size_t>(len - 1)] = RGB(qnan, inf, -inf);
+
+        std::vector<RGB> ndOut(static_cast<size_t>(len));
+        sony2fuji::photo_color_hwy::applyNeutralDisplay(src.pixels.data(), ndOut.data(), static_cast<size_t>(len));
+        checkPass(std::isnan(ndOut[0].r) && nearOne(ndOut[0].g) && ndOut[0].b == 0.0f &&
+                  ndOut[static_cast<size_t>(len / 2)].r == 0.0f && std::isnan(ndOut[static_cast<size_t>(len / 2)].g) &&
+                  nearOne(ndOut[static_cast<size_t>(len / 2)].b) &&
+                  std::isnan(ndOut[static_cast<size_t>(len - 1)].r) &&
+                  nearOne(ndOut[static_cast<size_t>(len - 1)].g) &&
+                  ndOut[static_cast<size_t>(len - 1)].b == 0.0f,
+                  "photo_color_hwy::applyNeutralDisplay NaN/+Inf/-Inf len=" + std::to_string(len));
+
+        ImageData neutralLook = src;
+        checkPass(sony2fuji::applyPhotoLook(neutralLook, nullptr, nullptr, 1.0f, false, {}) == sony2fuji::RenderStatus::Ok,
+                  "applyPhotoLook(neutral) succeeds len=" + std::to_string(len));
+        checkPass(std::isnan(neutralLook.pixels[0].r) && nearOne(neutralLook.pixels[0].g) && neutralLook.pixels[0].b == 0.0f &&
+                  neutralLook.pixels[static_cast<size_t>(len / 2)].r == 0.0f &&
+                  std::isnan(neutralLook.pixels[static_cast<size_t>(len / 2)].g) &&
+                  nearOne(neutralLook.pixels[static_cast<size_t>(len / 2)].b) &&
+                  std::isnan(neutralLook.pixels[static_cast<size_t>(len - 1)].r) &&
+                  nearOne(neutralLook.pixels[static_cast<size_t>(len - 1)].g) &&
+                  neutralLook.pixels[static_cast<size_t>(len - 1)].b == 0.0f,
+                  "applyPhotoLook(neutral) NaN/+Inf/-Inf len=" + std::to_string(len));
+
+        ImageData srgbLookImg = src;
+        checkPass(sony2fuji::applyPhotoLook(srgbLookImg, srgbLut, nullptr, 0.65f, false, {}) == sony2fuji::RenderStatus::Ok,
+                  "applyPhotoLook(sRGB) succeeds len=" + std::to_string(len));
+        {
+            const auto& p0 = srgbLookImg.pixels[0];
+            const auto& pm = srgbLookImg.pixels[static_cast<size_t>(len / 2)];
+            const auto& pt = srgbLookImg.pixels[static_cast<size_t>(len - 1)];
+            checkPass(std::isnan(p0.r) && std::isnan(p0.g) && std::isnan(p0.b) &&
+                      std::isnan(pm.r) && std::isnan(pm.g) && std::isnan(pm.b) &&
+                      std::isnan(pt.r) && std::isnan(pt.g) && std::isnan(pt.b),
+                      "applyPhotoLook(sRGB) NaN propagation across LUT len=" + std::to_string(len));
+        }
+
+        ImageData vltLookImg = src;
+        vltLookImg.pixels[1] = RGB(inf, inf, inf);
+        vltLookImg.pixels[static_cast<size_t>(len - 2)] = RGB(-inf, -inf, -inf);
+        checkPass(sony2fuji::applyPhotoLook(vltLookImg, vltLut, nullptr, 0.65f, false, {}) == sony2fuji::RenderStatus::Ok,
+                  "applyPhotoLook(VLT) succeeds len=" + std::to_string(len));
+        {
+            const auto& p0 = vltLookImg.pixels[0];
+            const auto& p1 = vltLookImg.pixels[1];
+            const auto& pm = vltLookImg.pixels[static_cast<size_t>(len / 2)];
+            const auto& p2 = vltLookImg.pixels[static_cast<size_t>(len - 2)];
+            const auto& pt = vltLookImg.pixels[static_cast<size_t>(len - 1)];
+            checkPass(std::isnan(p0.r) && std::isnan(pm.g) && std::isnan(pt.r) &&
+                      isFiniteRgb(p1) && isFiniteRgb(p2),
+                      "applyPhotoLook(VLT) NaN/Inf propagation len=" + std::to_string(len));
+        }
+    }
+
+    // 2. lut_hwy::applyLutBuffer produces bit-identical output across 131-px vs 4096/419-px chunks
+    constexpr int N = 5;
+    std::vector<RGB> table(static_cast<size_t>(N * N * N));
+    for (int b = 0; b < N; ++b) {
+        for (int g = 0; g < N; ++g) {
+            for (int r = 0; r < N; ++r) {
+                const float fr = static_cast<float>(r) / static_cast<float>(N - 1);
+                const float fg = static_cast<float>(g) / static_cast<float>(N - 1);
+                const float fb = static_cast<float>(b) / static_cast<float>(N - 1);
+                table[static_cast<size_t>((b * N + g) * N + r)] = RGB(
+                    0.92f * fr + 0.06f * fg + 0.01f,
+                    0.04f * fr + 0.91f * fg + 0.03f * fb,
+                    0.02f + 0.95f * fb);
+            }
+        }
+    }
+    constexpr size_t kTotal = 131u * 97u;
+    std::vector<RGB> buf(kTotal);
+    for (size_t i = 0; i < kTotal; ++i) {
+        buf[i] = RGB(
+            -0.02f + 1.05f * static_cast<float>(i % 131) / 130.0f,
+            0.0f + 1.0f * static_cast<float>((i * 5) % 97) / 96.0f,
+            -0.01f + 1.03f * static_cast<float>((i * 11) % 89) / 88.0f);
+    }
+    buf[130] = RGB(qnan, 0.5f, inf);
+    buf[4096 + 418] = RGB(-inf, qnan, 0.25f);
+    buf[kTotal - 1] = RGB(inf, -inf, -qnan);
+
+    for (bool isVlt : {false, true}) {
+        const RGB low = isVlt ? RGB(0.0f, 0.0f, 0.0f) : RGB(0.05f, 0.05f, 0.05f);
+        const RGB high = isVlt ? RGB(1.0f, 1.0f, 1.0f) : RGB(0.95f, 0.95f, 0.95f);
+        for (bool tet : {false, true}) {
+            std::vector<RGB> rowChunk(kTotal), flatChunk(kTotal);
+            for (size_t off = 0; off < kTotal; off += 131) {
+                const size_t n = std::min<size_t>(131, kTotal - off);
+                sony2fuji::lut_hwy::applyLutBuffer(
+                    table.data(), N, low, high, isVlt, tet, buf.data() + off, rowChunk.data() + off, n);
+            }
+            for (size_t off = 0; off < kTotal; off += 4096) {
+                const size_t n = std::min<size_t>(4096, kTotal - off);
+                sony2fuji::lut_hwy::applyLutBuffer(
+                    table.data(), N, low, high, isVlt, tet, buf.data() + off, flatChunk.data() + off, n);
+            }
+            checkPass(std::memcmp(rowChunk.data(), flatChunk.data(), kTotal * sizeof(RGB)) == 0,
+                      std::string("lut_hwy::applyLutBuffer 131-px vs 4096/419-px bit-identical vlt=") +
+                      (isVlt ? "1" : "0") + " tet=" + (tet ? "1" : "0"));
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1111,5 +1233,6 @@ int main() {
     testFusedPipelineAndLookParity();
     testMultiThreadDeterminism();
     testOverWhiteAndNonFiniteSafety();
+    testNonFiniteAndLutChunkInvariance();
     return rawlab::test::exitCode();
 }

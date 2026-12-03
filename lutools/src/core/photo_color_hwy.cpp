@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 HWY_BEFORE_NAMESPACE();
 namespace sony2fuji::photo_color_hwy::HWY_NAMESPACE {
@@ -42,12 +43,18 @@ HWY_INLINE VF srgbDecodeVec(DF d, VF encoded) {
     const auto v0055 = hn::Set(d, 0.055f);
     const auto v24 = hn::Set(d, 2.4f);
     const auto vMinSafe = hn::Set(d, 1e-12f);
+    const auto vMaxExpArg = hn::Set(d, 127.0f);
+    const auto vOverflowExp = hn::Set(d, 128.0f);
+    const auto vInf = hn::Set(d, std::numeric_limits<float>::infinity());
 
     const auto low = hn::Mul(encoded, vInv1292);
     const auto base = hn::Mul(hn::Add(encoded, v0055), vInv1055);
     const auto isHigh = hn::And(hn::Gt(encoded, vKnee), hn::IsFinite(encoded));
     const auto safeBase = hn::IfThenElse(isHigh, base, vMinSafe);
-    const auto high = hwy::HWY_NAMESPACE::Exp2(d, hn::Mul(hwy::HWY_NAMESPACE::Log2(d, safeBase), v24));
+    const auto expArg = hn::Mul(hwy::HWY_NAMESPACE::Log2(d, safeBase), v24);
+    const auto safeExpArg = hn::Min(expArg, vMaxExpArg);
+    const auto powVal = hwy::HWY_NAMESPACE::Exp2(d, safeExpArg);
+    const auto high = hn::IfThenElse(hn::Ge(expArg, vOverflowExp), vInf, powVal);
     const auto decoded = hn::IfThenElse(hn::Le(encoded, vKnee), low, high);
     return hn::IfThenElse(hn::IsFinite(encoded), decoded, encoded);
 }
@@ -70,7 +77,8 @@ HWY_INLINE VF neutralDisplayVec(DF d, VF linear) {
         hn::Le(linear, vZero),
         vZero,
         hn::Div(vOne, hn::Add(vOne, shoulder)));
-    return srgbEncodeVec(d, linDisp);
+    const auto result = srgbEncodeVec(d, linDisp);
+    return hn::IfThenElse(hn::IsNaN(linear), linear, result);
 }
 
 void applyNeutralDisplayImpl(const RGB* src, RGB* dst, size_t count) {
@@ -206,10 +214,13 @@ void applyMatrixAndLogEncodeImpl(
     auto encodeLogVec = [&](auto x) {
         const auto low = hn::MulAdd(vLinScale, x, vLinOff);
         const auto arg = hn::MulAdd(vA, x, vB);
-        const auto safeArg = hn::IfThenElse(hn::Ge(x, vCut), arg, vMinSafe);
+        const auto safeArg = hn::IfThenElse(hn::And(hn::Ge(x, vCut), hn::IsFinite(arg)), arg, vMinSafe);
         const auto high = hn::MulAdd(vC, hwy::HWY_NAMESPACE::Log10(d, safeArg), vD);
         const auto raw = hn::IfThenElse(hn::Lt(x, vCut), low, high);
-        return hn::Min(vOne, hn::Max(vZero, raw));
+        const auto clamped = hn::Min(vOne, hn::Max(vZero, raw));
+        const auto nonFiniteOrOverflow = hn::IfThenElse(
+            hn::IsNaN(x), x, hn::IfThenElse(hn::Gt(x, vZero), vOne, vZero));
+        return hn::IfThenElse(hn::And(hn::IsFinite(x), hn::IsFinite(arg)), clamped, nonFiniteOrOverflow);
     };
 
     size_t i = 0;
@@ -241,6 +252,7 @@ void applyMatrixAndLogEncodeImpl(
                 const float mg = matrix[3] * p.r + matrix[4] * p.g + matrix[5] * p.b;
                 const float mb = matrix[6] * p.r + matrix[7] * p.g + matrix[8] * p.b;
                 auto encScalar = [&](float v) {
+                    if (std::isnan(v)) return v;
                     if (isFLog) {
                         const float rv = v < 0.00089f ? 8.735631f * v + 0.092864f
                             : 0.344676f * std::log10(0.555556f * v + 0.009468f) + 0.790453f;
@@ -267,13 +279,19 @@ void applyLogDecodeAndNeutralDisplayImpl(RGB* pixels, size_t count, bool isFLog)
     const auto vInvC = hn::Set(d, 1.0f / (isFLog ? 0.344676f : 0.245281f));
     const auto vD = hn::Set(d, isFLog ? 0.790453f : 0.384316f);
     const auto vLog2Of10 = hn::Set(d, 3.3219280948873623f);
+    const auto vMaxExpArg = hn::Set(d, 127.0f);
 
     auto decodeLogVec = [&](auto e) {
         const auto low = hn::Mul(hn::Sub(e, vLinOff), vInvLinScale);
         const auto expArg = hn::Mul(hn::Mul(hn::Sub(e, vD), vInvC), vLog2Of10);
-        const auto pow10 = hwy::HWY_NAMESPACE::Exp2(d, expArg);
+        const auto safeExpArg = hn::IfThenElse(
+            hn::And(hn::IsFinite(expArg), hn::Le(expArg, vMaxExpArg)),
+            expArg,
+            vMaxExpArg);
+        const auto pow10 = hwy::HWY_NAMESPACE::Exp2(d, safeExpArg);
         const auto high = hn::Mul(hn::Sub(pow10, vB), vInvA);
-        return hn::IfThenElse(hn::Lt(e, vCut), low, high);
+        const auto decoded = hn::IfThenElse(hn::Lt(e, vCut), low, high);
+        return hn::IfThenElse(hn::IsNaN(e), e, decoded);
     };
 
     size_t i = 0;
