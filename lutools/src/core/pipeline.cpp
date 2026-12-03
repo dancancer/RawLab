@@ -41,6 +41,11 @@ constexpr bool kMetalGeometrySupported = true;
 #else
 constexpr bool kMetalGeometrySupported = false;
 #endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+constexpr bool kD3D11GeometrySupported = true;
+#else
+constexpr bool kD3D11GeometrySupported = false;
+#endif
 
 GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
     switch (fault) {
@@ -2205,7 +2210,7 @@ RenderStatus Pipeline::processImpl(
         [](const auto& curve) { return curve.gpuSupported(); });
     admissionFacts.c5Wavelet = c5Wavelet;
     admissionFacts.roiActive = roiActive;
-    admissionFacts.geometryGpuSupported = kMetalGeometrySupported && !roiActive;
+    admissionFacts.geometryGpuSupported = (kMetalGeometrySupported || kD3D11GeometrySupported) && !roiActive;
     GpuAdmission admission = admitGpuBeforeLook(admissionFacts);
     gpuFallbackReason_ = admission.fallbackReason;
     if (admission.unsupported) {
@@ -2715,12 +2720,12 @@ RenderStatus Pipeline::processImpl(
         const float scalarExposure = exposure * wbScale;
         const RGB exposureWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
         const bool fieldAfterCalibration = local.inputType == RenderInputType::DisplayBuffer && cameraCalibration_.active();
-#if defined(SONY2FUJI_ENABLE_METAL)
-        const bool metalBasicOnGpu = gpuPipeline && !fieldAfterCalibration && std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+        const bool gpuBasicOnGpu = gpuPipeline && !fieldAfterCalibration && std::isfinite(scalarExposure) && scalarExposure > 0.0f;
 #else
-        const bool metalBasicOnGpu = false;
+        const bool gpuBasicOnGpu = false;
 #endif
-        if (metalBasicOnGpu) {
+        if (gpuBasicOnGpu) {
             local.computeBasicToneFieldOnGpu = true;
             local.basicToneGpuUnitWB = unitWB;
             local.basicToneGpuScalarExposure = scalarExposure;
@@ -2921,15 +2926,45 @@ RenderStatus Pipeline::processImpl(
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
     if (gpuPipeline) {
-        const auto finished = runGpuBackend(RenderBackend::D3d11, false, false,
-            [&](const GpuSourceSpan&, uint32_t width, uint32_t height, ImageData& rendered) {
+        local.geometry = geometry_;
+        local.applyGeometryOnGpu = geometryActive;
+        local.applyOutputSharpeningOnGpu =
+            local.outputFormat != RenderOutputFormat::DNG && local.outputSharpening != OutputSharpening::Off;
+        local.directOutBuffer = (local.outputTarget == RenderOutputTarget::Buffer &&
+                                 local.outputFormat != RenderOutputFormat::DNG &&
+                                 !outImage && !migrationFrame &&
+                                 (local.outputFormat == RenderOutputFormat::RGB8 ||
+                                  local.outputFormat == RenderOutputFormat::RGBA8))
+            ? outBuffer : nullptr;
+        const auto finished = runGpuBackend(RenderBackend::D3d11, true, true,
+            [&](const GpuSourceSpan& source, uint32_t width, uint32_t height, ImageData& rendered) {
                 if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
-                const ImageData sourceCopy = gpuSourceIsViewportRaw ? viewportRawCache_.toImageData()
-                    : (gpuSourceIsFullRaw ? rawCache_.toImageData() : image);
-                return runtime_->d3dRenderer->renderWithOutcome(sourceCopy, colorSpace, local, width, height,
-                    activeGpuRevision, rendered);
+                if (runtime_->filterContext) {
+                    void* dev = runtime_->d3dRenderer->d3d11DeviceHandle();
+                    void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
+                    if (runtime_->filterContext->nativeDevice != dev || runtime_->filterContext->nativeQueue != ctx) {
+                        runtime_->filterContext->device.reset();
+                        runtime_->filterContext->nativeDevice = dev;
+                        runtime_->filterContext->nativeQueue = ctx;
+                    }
+                }
+                const GpuRenderOutcome res = runtime_->d3dRenderer->renderWithOutcome(
+                    source, colorSpace, local, width, height, activeGpuRevision, rendered);
+                if (runtime_->filterContext) {
+                    void* dev = runtime_->d3dRenderer->d3d11DeviceHandle();
+                    void* ctx = runtime_->d3dRenderer->d3d11ContextHandle();
+                    if (runtime_->filterContext->nativeDevice != dev || runtime_->filterContext->nativeQueue != ctx) {
+                        runtime_->filterContext->device.reset();
+                        runtime_->filterContext->nativeDevice = dev;
+                        runtime_->filterContext->nativeQueue = ctx;
+                    }
+                }
+                return res;
             });
         if (finished) return *finished;
+        local.applyGeometryOnGpu = false;
+        local.applyOutputSharpeningOnGpu = false;
+        local.directOutBuffer = nullptr;
     }
 #endif
 

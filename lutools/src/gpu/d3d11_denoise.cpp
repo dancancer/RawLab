@@ -91,30 +91,35 @@ class Device final : public FilterDevice {
         }
     };
 public:
-    void initialize() {
+    void initialize(void* nativeDevice = nullptr, void* nativeContext = nullptr) {
         if (GetEnvironmentVariableW(L"RAWLAB_DISABLE_D3D11", nullptr, 0) > 0) throw GpuUnavailableError("D3D11 filters disabled");
+        if (nativeDevice && nativeContext) {
+            device = static_cast<ID3D11Device*>(nativeDevice);
+            context = static_cast<ID3D11DeviceContext*>(nativeContext);
+        } else {
 #if defined(RAWLAB_D3D11_TESTING)
-        d3d11_test::createDevice(device, context, true);
+            d3d11_test::createDevice(device, context, true);
 #else
-        ComPtr<IDXGIFactory1> factory; checked(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())));
-        std::vector<ComPtr<IDXGIAdapter1>> adapters;
-        for (UINT i = 0;; ++i) {
-            ComPtr<IDXGIAdapter1> adapter;
-            const auto result = factory->EnumAdapters1(i, &adapter);
-            if (result == DXGI_ERROR_NOT_FOUND) break;
-            checked(result);
-            DXGI_ADAPTER_DESC1 desc{}; checked(adapter->GetDesc1(&desc));
-            if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) adapters.push_back(adapter);
-        }
-        std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
-            DXGI_ADAPTER_DESC1 x{}, y{}; a->GetDesc1(&x); b->GetDesc1(&y);
-            return x.DedicatedVideoMemory > y.DedicatedVideoMemory;
-        });
-        const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-        for (const auto& adapter : adapters) if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN,
-            nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) break;
-        if (!device) throw GpuUnavailableError("No D3D11 hardware filter adapter");
+            ComPtr<IDXGIFactory1> factory; checked(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())));
+            std::vector<ComPtr<IDXGIAdapter1>> adapters;
+            for (UINT i = 0;; ++i) {
+                ComPtr<IDXGIAdapter1> adapter;
+                const auto result = factory->EnumAdapters1(i, &adapter);
+                if (result == DXGI_ERROR_NOT_FOUND) break;
+                checked(result);
+                DXGI_ADAPTER_DESC1 desc{}; checked(adapter->GetDesc1(&desc));
+                if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) adapters.push_back(adapter);
+            }
+            std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
+                DXGI_ADAPTER_DESC1 x{}, y{}; a->GetDesc1(&x); b->GetDesc1(&y);
+                return x.DedicatedVideoMemory > y.DedicatedVideoMemory;
+            });
+            const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+            for (const auto& adapter : adapters) if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN,
+                nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) break;
+            if (!device) throw GpuUnavailableError("No D3D11 hardware filter adapter");
 #endif
+        }
         const std::string source = std::string(prefix) + kFilmOpticsSharedShaderBody + filterShaderBody() +
             "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
         const auto bytecode = compileD3D11Shader(
@@ -191,7 +196,9 @@ public:
     }
 };
 } // namespace
-std::unique_ptr<FilterDevice> createD3D11FilterDevice() {
-    auto device = std::make_unique<Device>(); device->initialize(); return device;
+std::unique_ptr<FilterDevice> createD3D11FilterDevice(void* nativeDevice, void* nativeContext) {
+    auto device = std::make_unique<Device>();
+    device->initialize(nativeDevice, nativeContext);
+    return device;
 }
 } // namespace sony2fuji

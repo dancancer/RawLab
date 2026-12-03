@@ -427,9 +427,9 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
 
         // On CPU-only recipes, verify GPU_AUTO falls back to identical CPU pixels
         // and GPU_FORCE explicitly rejects instead of silently succeeding on CPU.
-        // Metal Wave 3A supports non-ROI geometry on GPU, so geometry recipes run on Metal.
+        // Metal Wave 3A & D3D11 Wave 3B support non-ROI geometry on GPU, so geometry recipes run on native GPU.
         if (!hasBackend(entry.at("backends"), "metal")) {
-#if defined(SONY2FUJI_ENABLE_METAL)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
             const auto& g = recipe.geometry;
             const auto& p = recipe.perspective;
             const bool geometryActive = g.crop_x != 0.0f || g.crop_y != 0.0f ||
@@ -439,14 +439,14 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
             if (geometryActive) {
                 RenderedImage autoRun;
                 requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
-                    name + " Metal geometry Auto succeeds");
-                if (autoRun.backend == SONY2FUJI_BACKEND_METAL) {
-                    requirePass(autoRun.rgb.size() == run1.rgb.size(), name + " Metal Auto size matches");
+                    name + " GPU geometry Auto succeeds");
+                if (autoRun.backend == SONY2FUJI_BACKEND_METAL || autoRun.backend == SONY2FUJI_BACKEND_D3D11) {
+                    requirePass(autoRun.rgb.size() == run1.rgb.size(), name + " GPU Auto size matches");
                     int maxDiff = 0;
                     for (size_t i = 0; i < autoRun.rgb.size(); ++i) {
                         maxDiff = std::max(maxDiff, std::abs(int(autoRun.rgb[i]) - int(run1.rgb[i])));
                     }
-                    checkPass(maxDiff <= 2, name + " Metal Auto matches CPU within 2 DN");
+                    checkPass(maxDiff <= 2, name + " GPU Auto matches CPU within 2 DN");
                 } else {
                     checkPass(autoRun.rgb == run1.rgb, name + " GPU Auto fallback matches CPU");
                 }
@@ -462,7 +462,7 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
                 checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
                     name + " GPU Force rejects CPU-only stage with UNSUPPORTED");
             }
-#elif defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+#elif defined(SONY2FUJI_ENABLE_GLES)
             RenderedImage autoRun;
             requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
                 name + " GPU Auto fallback succeeds");

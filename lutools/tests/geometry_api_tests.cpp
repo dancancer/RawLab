@@ -430,10 +430,10 @@ void geometrySizeTests() {
     render(session.value, request, "size recovery after invalid request");
     geometrySize(session.value, dimensions.first, dimensions.second, "successful render restores dimensions");
     setGpu(session.value, SONY2FUJI_GPU_FORCE);
-#if defined(SONY2FUJI_ENABLE_METAL)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
     if (rawlabtest::nativeGpuAvailable()) {
-        render(session.value, request, "Metal active geometry Force succeeds");
-        geometrySize(session.value, dimensions.first, dimensions.second, "Metal Force render preserves dimensions");
+        render(session.value, request, "native active geometry Force succeeds");
+        geometrySize(session.value, dimensions.first, dimensions.second, "native Force render preserves dimensions");
         checkStatus(sony2fuji_session_set_processing_version(session.value, SONY2FUJI_PROCESSING_C5_V2),
             SONY2FUJI_STATUS_OK, "set C5_V2 for Force rejection");
         sony2fuji_wavelet_denoise_config c5{SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION, sizeof(c5), 1, 50.f, 0.f, 0.f};
@@ -445,10 +445,10 @@ void geometrySizeTests() {
         checkStatus(sony2fuji_session_set_wavelet_denoise(session.value, &c5), SONY2FUJI_STATUS_OK, "disable C5 wavelet");
     } else {
         checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
-            SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected when native Metal unavailable");
+            SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected when native GPU unavailable");
         geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
     }
-#elif defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+#elif defined(SONY2FUJI_ENABLE_GLES)
     checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
         SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected after successful render");
     geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
@@ -553,24 +553,24 @@ void gpuTests(bool nativeGpu) {
         setGpu(session.value, SONY2FUJI_GPU_AUTO);
         equal(render(session.value, request, "active geometry Auto"), cpu,
             "geometry CPU/Auto RGB8 parity", nativeGpu ? 2 : 0);
-#if defined(SONY2FUJI_ENABLE_METAL)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
         if (nativeGpu) {
-            require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_METAL,
-                "Metal Auto runs active geometry on GPU");
+            require(sony2fuji_session_get_last_backend(session.value) == rawlabtest::nativeBackend,
+                "native Auto runs active geometry on GPU");
             setGpu(session.value, SONY2FUJI_GPU_FORCE);
             equal(render(session.value, request, "active geometry Force"), cpu,
                 "geometry CPU/Force RGB8 parity", 2);
-            require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_METAL,
-                "Metal Force runs active geometry on GPU");
+            require(sony2fuji_session_get_last_backend(session.value) == rawlabtest::nativeBackend,
+                "native Force runs active geometry on GPU");
         } else {
             require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
-                "Auto reports CPU when Metal GPU unavailable");
+                "Auto reports CPU when native GPU unavailable");
             setGpu(session.value, SONY2FUJI_GPU_FORCE);
             Buffer rejected;
             checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
-                SONY2FUJI_STATUS_UNSUPPORTED, "Force rejects when Metal GPU unavailable");
+                SONY2FUJI_STATUS_UNSUPPORTED, "Force rejects when native GPU unavailable");
         }
-#elif defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+#elif defined(SONY2FUJI_ENABLE_GLES)
         require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
             "Auto reports final CPU geometry stage");
         setGpu(session.value, SONY2FUJI_GPU_FORCE);

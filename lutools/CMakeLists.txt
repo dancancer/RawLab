@@ -2126,6 +2126,18 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LABELS gpu metal ci_macos_arm64 ci_macos_x86_64
         )
     endif()
+    if(SONY2FUJI_ENABLE_GPU AND (APPLE OR WIN32))
+        rawlab_add_test(
+            NAME d3d11_wave3b_gpu
+            SOURCES tests/d3d11_wave3b_gpu_tests.cpp
+            INCLUDES src tests
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+            ENVIRONMENT "SONY2FUJI_TEST_GPU=1"
+            SKIP_RETURN_CODE 77
+            LABELS gpu d3d11 hw_gpu
+        )
+    endif()
     add_executable(raw_smoke tests/raw_smoke.cpp)
     target_link_libraries(raw_smoke sony2fuji_core)
     if(SONY2FUJI_ENABLE_DNGSDK)

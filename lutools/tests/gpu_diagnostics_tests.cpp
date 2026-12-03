@@ -267,7 +267,7 @@ int main() {
         }
     }
 
-    // 6. Active geometry: Metal supports non-ROI geometry on Force GPU; D3D11/GLES/no-GPU reject with GEOMETRY.
+    // 6. Active geometry: Metal/D3D11 support non-ROI geometry on Force GPU; GLES/no-GPU reject with GEOMETRY.
     resetAllSessionControls(session);
     {
         sony2fuji_geometry_config geom{};
@@ -279,11 +279,11 @@ int main() {
         assert(sony2fuji_session_set_geometry(session, &geom) == SONY2FUJI_STATUS_OK);
         setGpuMode(session, SONY2FUJI_GPU_FORCE);
         sony2fuji_buffer out{};
-#if defined(SONY2FUJI_ENABLE_METAL)
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
         if (rawlabtest::nativeGpuAvailable()) {
             assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
             sony2fuji_release_buffer(&out);
-            assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_METAL);
+            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
             assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
             assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
         } else {
@@ -292,7 +292,7 @@ int main() {
             assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
             assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_GEOMETRY);
         }
-#elif defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+#elif defined(SONY2FUJI_ENABLE_GLES)
         assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_UNSUPPORTED);
         sony2fuji_release_buffer(&out);
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
