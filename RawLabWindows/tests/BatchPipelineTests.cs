@@ -256,6 +256,7 @@ public sealed class BatchPipelineTests
         try
         {
             var (job, _, outputDir) = CreateTestJob(root, 3);
+            job.Items[1] = job.Items[1] with { Status = BatchStatus.Running };
             var publishedPath = Path.Combine(outputDir, "photo_0-Neutral.jpg");
             File.WriteAllText(publishedPath, "jpg-content");
             var completedIdentity = OriginalIdentity.Read(publishedPath);
@@ -274,7 +275,7 @@ public sealed class BatchPipelineTests
                 rows = new object[]
                 {
                     new { id = job.Items[0].Id.ToString("D"), status = "succeeded", output_uri = publishedPath, error = (string?)null, awaiting_target_settings = false },
-                    new { id = job.Items[1].Id.ToString("D"), status = "publishing", output_uri = Path.Combine(outputDir, "photo_1-Neutral.jpg"), error = (string?)null, awaiting_target_settings = false },
+                    new { id = job.Items[1].Id.ToString("D"), status = "needs_confirmation", output_uri = Path.Combine(outputDir, "photo_1-Neutral.jpg"), error = (string?)null, awaiting_target_settings = false },
                     new { id = job.Items[2].Id.ToString("D"), status = "failed", output_uri = (string?)null, error = "decode failed", awaiting_target_settings = false }
                 }
             });
@@ -286,6 +287,7 @@ public sealed class BatchPipelineTests
             Assert.Equal(publishedPath, job.Items[0].Output);
             Assert.Equal(completedIdentity, job.Items[0].CompletedIdentity);
             Assert.Equal(BatchStatus.Publishing, job.Items[1].Status);
+            Assert.Equal(Path.Combine(outputDir, "photo_1-Neutral.jpg"), job.Items[1].Output);
             Assert.Equal(BatchStatus.Failed, job.Items[2].Status);
             Assert.Equal("decode failed", job.Items[2].Error);
         }
@@ -319,6 +321,235 @@ public sealed class BatchPipelineTests
             var loaded = journal.Load();
             Assert.NotNull(loaded);
             Assert.Equal(job.Id, loaded!.Id);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BatchRunner_Stage2RunningSnapshot_CannotRegressStage3SucceededOnDisk()
+    {
+        static int StatusRank(BatchStatus status) => status switch
+        {
+            BatchStatus.Waiting => 0,
+            BatchStatus.Running => 1,
+            BatchStatus.Publishing => 2,
+            BatchStatus.Failed => 3,
+            BatchStatus.Succeeded => 3,
+            _ => 0
+        };
+
+        var root = CreateTempDirectory();
+        try
+        {
+            const int count = 12;
+            var (job, journalDir, _) = CreateTestJob(root, count);
+            var journal = new BatchJournal(journalDir);
+            var jobJsonPath = Path.Combine(journalDir, "job.json");
+            var sampleLock = new object();
+            var maxDiskRanks = new int[count];
+            var regressions = new List<string>();
+
+            void SampleDisk()
+            {
+                lock (sampleLock)
+                {
+                    if (!File.Exists(jobJsonPath)) return;
+                    var disk = AtomicJson.Read<BatchJob>(jobJsonPath);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var rank = StatusRank(disk.Items[i].Status);
+                        if (rank < maxDiskRanks[i])
+                        {
+                            regressions.Add($"item[{i}] regressed from rank {maxDiskRanks[i]} to {rank} ({disk.Items[i].Status})");
+                        }
+                        if (rank > maxDiskRanks[i])
+                        {
+                            maxDiskRanks[i] = rank;
+                        }
+                    }
+                }
+            }
+
+            using var stopPoller = new CancellationTokenSource();
+            var poller = Task.Run(() =>
+            {
+                while (!stopPoller.IsCancellationRequested)
+                {
+                    SampleDisk();
+                    Thread.Sleep(1);
+                }
+            });
+
+            try
+            {
+                await Task.Run(() => BatchRunner.Run(
+                    job,
+                    journal,
+                    failuresOnly: false,
+                    CancellationToken.None,
+                    (snapshot, _) =>
+                    {
+                        SampleDisk();
+                        lock (sampleLock)
+                        {
+                            var disk = AtomicJson.Read<BatchJob>(jobJsonPath);
+                            for (var i = 0; i < count; i++)
+                            {
+                                if (snapshot.Items[i].Status == BatchStatus.Succeeded &&
+                                    disk.Items[i].Status != BatchStatus.Succeeded)
+                                {
+                                    regressions.Add($"item[{i}] callback saw Succeeded but disk had {disk.Items[i].Status}");
+                                }
+                            }
+                        }
+                    },
+                    (input, _, _, destination, _, _) =>
+                    {
+                        SampleDisk();
+                        File.WriteAllText(destination, "rendered:" + Path.GetFileName(input));
+                    },
+                    resolveX3fMode: null,
+                    prepareStage1: (_, _, _) => Thread.Sleep(1),
+                    decodeConcurrencyOverride: 4,
+                    encodeConcurrencyOverride: 4));
+            }
+            finally
+            {
+                stopPoller.Cancel();
+                await poller;
+            }
+
+            Assert.Empty(regressions);
+            var loaded = journal.Load();
+            Assert.NotNull(loaded);
+            Assert.All(loaded!.Items, item => Assert.Equal(BatchStatus.Succeeded, item.Status));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+}
+
+[Trait("Category", "Native")]
+[Trait("Suite", "default")]
+public sealed class BatchJournalNativeTests
+{
+    private static string CreateTempDirectory()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "rawlab-batch-native-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    [Fact]
+    public void BatchJournal_NativeRoundTrip_AppendsRbj3AndRecoversNeedsConfirmation()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be available for BatchJournalNativeTests.");
+
+        var root = CreateTempDirectory();
+        try
+        {
+            var inputDir = Path.Combine(root, "in");
+            var outputDir = Path.Combine(root, "out");
+            var journalDir = Path.Combine(root, "journal");
+            Directory.CreateDirectory(inputDir);
+            Directory.CreateDirectory(outputDir);
+            Directory.CreateDirectory(journalDir);
+
+            var job = BatchJob.Create(Path.Combine(inputDir, "source.arw"), new Adjustments().Capture(), null, "Neutral");
+            job.OutputDirectory = outputDir;
+            job.OutputFormat = ExportFormat.Jpeg;
+            job.Started = true;
+            for (var i = 0; i < 3; i++)
+            {
+                var p = Path.Combine(inputDir, $"photo_{i}.arw");
+                File.WriteAllText(p, $"raw-{i}");
+                job.Items.Add(BatchItem.Create(p) with { Selected = true });
+            }
+
+            var out0 = Path.Combine(outputDir, "photo_0-Neutral.jpg");
+            var out1 = Path.Combine(outputDir, "photo_1-Neutral.jpg");
+            var out2 = Path.Combine(outputDir, "photo_2-Neutral.jpg"); // deliberately absent on disk
+            File.WriteAllText(out0, "published-0");
+            File.WriteAllText(out1, "published-1");
+            var id0 = OriginalIdentity.Read(out0);
+            var id1 = OriginalIdentity.Read(out1);
+            // CompletedIdentity is stored in native source.items_extra during Save before row transitions.
+            job.Items[1] = job.Items[1] with { CompletedIdentity = id1 };
+
+            var journal = new BatchJournal(journalDir);
+            journal.Save(job);
+
+            var nativeSnapPath = Path.Combine(journalDir, $"{job.Id:D}.json");
+            var nativeRowsPath = Path.Combine(journalDir, $"{job.Id:D}.rows");
+            Assert.True(File.Exists(nativeSnapPath));
+            Assert.True(File.Exists(nativeRowsPath));
+
+            string ReadNativeGeneration()
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(nativeSnapPath));
+                return doc.RootElement.GetProperty("generation").GetString() ?? "";
+            }
+
+            var initialGeneration = ReadNativeGeneration();
+            Assert.False(string.IsNullOrEmpty(initialGeneration));
+            var len0 = new FileInfo(nativeRowsPath).Length;
+            Assert.True(len0 >= 4);
+
+            // Row 0 -> Succeeded; Row 1 -> Publishing (file already moved); Row 2 -> Publishing (file missing)
+            job.Items[0] = job.Items[0] with { Status = BatchStatus.Succeeded, Output = out0, CompletedIdentity = id0 };
+            journal.RecordRow(job, 0);
+            var len1 = new FileInfo(nativeRowsPath).Length;
+            Assert.True(len1 > len0, "RecordRow(0) must append an RBJ3 frame instead of resetting.");
+            Assert.Equal(initialGeneration, ReadNativeGeneration());
+
+            job.Items[1] = job.Items[1] with { Status = BatchStatus.Publishing, Output = out1, CompletedIdentity = id1 };
+            journal.RecordRow(job, 1);
+            var len2 = new FileInfo(nativeRowsPath).Length;
+            Assert.True(len2 > len1, "RecordRow(1) must append an RBJ3 frame instead of resetting.");
+            Assert.Equal(initialGeneration, ReadNativeGeneration());
+
+            job.Items[2] = job.Items[2] with { Status = BatchStatus.Publishing, Output = out2, CompletedIdentity = id1 };
+            journal.RecordRow(job, 2);
+            var len3 = new FileInfo(nativeRowsPath).Length;
+            Assert.True(len3 > len2, "RecordRow(2) must append an RBJ3 frame instead of resetting.");
+            Assert.Equal(initialGeneration, ReadNativeGeneration());
+
+            // Native snapshot JSON must still retain its original pending rows because updates live in RBJ3 .rows frames.
+            using (var snapDoc = JsonDocument.Parse(File.ReadAllText(nativeSnapPath)))
+            {
+                var statuses = snapDoc.RootElement.GetProperty("rows").EnumerateArray()
+                    .Select(r => r.GetProperty("status").GetString()).ToArray();
+                Assert.Equal(new[] { "pending", "pending", "pending" }, statuses);
+            }
+
+            // Simulate job.json having stale Running status on rows 1 & 2 (rank 1 < Publishing rank 2)
+            // so MergeNativeRowUpdates must map native "needs_confirmation" -> Publishing.
+            var staleJob = job.Copy();
+            staleJob.Items[0] = staleJob.Items[0] with { Status = BatchStatus.Running, Output = null, CompletedIdentity = null };
+            staleJob.Items[1] = staleJob.Items[1] with { Status = BatchStatus.Running, Output = null, CompletedIdentity = null };
+            staleJob.Items[2] = staleJob.Items[2] with { Status = BatchStatus.Running, Output = null, CompletedIdentity = null };
+            AtomicJson.Write(Path.Combine(journalDir, "job.json"), staleJob);
+
+            var recovered = new BatchJournal(journalDir).Load();
+            Assert.NotNull(recovered);
+            Assert.True(recovered!.Interrupted);
+            Assert.Equal(BatchStatus.Succeeded, recovered.Items[0].Status);
+            Assert.Equal(BatchStatus.Succeeded, recovered.Items[1].Status);
+            Assert.Equal(BatchStatus.Waiting, recovered.Items[2].Status);
+
+            // Also verify ReadNativePendingJobFallback -> ParseNativeJobJson when job.json is absent.
+            File.Delete(Path.Combine(journalDir, "job.json"));
+            var fallback = new BatchJournal(journalDir).Load();
+            Assert.NotNull(fallback);
+            Assert.True(fallback!.Interrupted);
+            Assert.Equal(BatchStatus.Succeeded, fallback.Items[0].Status);
+            Assert.Equal(BatchStatus.Succeeded, fallback.Items[1].Status);
+            Assert.Equal(BatchStatus.Waiting, fallback.Items[2].Status);
         }
         finally
         {

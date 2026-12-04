@@ -242,4 +242,61 @@ final class BatchPipelineTests: XCTestCase {
         XCTAssertEqual(data[outOffset + 2], 32)
         XCTAssertEqual(data[outOffset + 3], 255)
     }
+
+    func testBatchExportRunnerOnlyIDsCancellationDoesNotOverwriteUnrelatedTargets() throws {
+        let inputs = try makeInputFiles(count: 3)
+        let source = BatchSourceSnapshot(
+            identity: PhotoIdentity(resourceIdentifier: "src"),
+            sourceFile: .externallyManaged(inputs[0]),
+            displayName: inputs[0].lastPathComponent,
+            sourceKind: .raw,
+            settings: RawSettings.default,
+            lookName: "Neutral"
+        )
+        let targets = [
+            BatchTarget(
+                identity: PhotoIdentity(resourceIdentifier: "t-0"),
+                sourceURL: inputs[0],
+                displayName: inputs[0].lastPathComponent,
+                status: .pending,
+                outputName: "out-0.jpg"
+            ),
+            BatchTarget(
+                identity: PhotoIdentity(resourceIdentifier: "t-1"),
+                sourceURL: inputs[1],
+                displayName: inputs[1].lastPathComponent,
+                status: .succeeded,
+                outputName: "out-1.jpg"
+            ),
+            BatchTarget(
+                identity: PhotoIdentity(resourceIdentifier: "t-2"),
+                sourceURL: inputs[2],
+                displayName: inputs[2].lastPathComponent,
+                status: .failed,
+                errorMessage: "prior failure",
+                outputName: "out-2.jpg"
+            )
+        ]
+        let job = BatchExportJob(source: source, targets: targets)
+
+        let result = try BatchExportRunner.run(
+            job: job,
+            journalStore: nil,
+            render: { target, _ in
+                XCTFail("Cancelled run must not render \(target.id)")
+                return Data()
+            },
+            write: { _, _, _, _ in
+                XCTFail("Cancelled run must not write")
+            },
+            shouldCancel: { true },
+            onlyIDs: Set([targets[0].id])
+        )
+
+        XCTAssertEqual(result.status, .cancelled)
+        XCTAssertEqual(result.targets[0].status, .cancelled)
+        XCTAssertEqual(result.targets[1].status, .succeeded)
+        XCTAssertEqual(result.targets[2].status, .failed)
+        XCTAssertEqual(result.targets[2].errorMessage, "prior failure")
+    }
 }

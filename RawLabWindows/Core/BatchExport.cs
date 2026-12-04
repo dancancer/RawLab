@@ -177,6 +177,7 @@ public sealed class BatchJournal
     // 上次写出后的 stat 快照；仅当卷带 USN 变更记录时才能证明磁盘上仍是本进程写出的那份。
     private WindowsStatSnapshot? writtenStat;
     private readonly object journalLock = new();
+    private readonly Dictionary<Guid, string> nativeGenerations = new();
     // Save() 实际执行整读盘校验的次数（测试锚点：跳过逻辑必须真的跳过）。
     public int DiskReloads { get; private set; }
     public BatchJournal(string directory) => DirectoryPath = directory;
@@ -217,12 +218,23 @@ public sealed class BatchJournal
                 throw new IOException("Cannot open native batch journal.");
             try
             {
-                var jobJson = BuildNativeJobJson(job);
+                nativeGenerations.TryGetValue(job.Id, out var gen);
+                var jobJson = BuildNativeJobJson(job, gen);
                 var st = Native.sony2fuji_batch_journal_record_row_json(journal, jobJson, checked((nuint)rowIndex));
                 if (st != 0)
                 {
                     var err = Marshal.PtrToStringUTF8(Native.sony2fuji_batch_journal_last_error(journal)) ?? "Failed to record batch row.";
                     throw new IOException(err);
+                }
+                if (string.IsNullOrEmpty(gen))
+                {
+                    Native.DcpBlob outBlob = default;
+                    var loadSt = Native.sony2fuji_batch_journal_load_json(journal, job.Id.ToString("D"), ref outBlob, out var found);
+                    var loadedJson = Native.ConsumeBlobUtf8(ref outBlob);
+                    if (loadSt == 0 && found != 0 && !string.IsNullOrWhiteSpace(loadedJson))
+                    {
+                        CaptureNativeGeneration(job.Id, loadedJson);
+                    }
                 }
             }
             finally { Native.sony2fuji_batch_journal_close(journal); }
@@ -235,17 +247,40 @@ public sealed class BatchJournal
             throw new IOException("Cannot open native batch journal.");
         try
         {
-            var jobJson = BuildNativeJobJson(job);
+            nativeGenerations.TryGetValue(job.Id, out var currentGen);
+            var jobJson = BuildNativeJobJson(job, currentGen);
             Native.DcpBlob genBlob = default;
             var st = Native.sony2fuji_batch_journal_save_json(journal, jobJson, ref genBlob);
-            _ = Native.ConsumeBlobUtf8(ref genBlob);
+            var newGen = Native.ConsumeBlobUtf8(ref genBlob);
             if (st != 0)
             {
                 var err = Marshal.PtrToStringUTF8(Native.sony2fuji_batch_journal_last_error(journal)) ?? "Failed to save batch job.";
                 throw new IOException(err);
             }
+            if (!string.IsNullOrEmpty(newGen))
+            {
+                nativeGenerations[job.Id] = newGen;
+            }
         }
         finally { Native.sony2fuji_batch_journal_close(journal); }
+    }
+
+    private void CaptureNativeGeneration(Guid jobId, string nativeJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(nativeJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("generation", out var genEl) &&
+                genEl.ValueKind == JsonValueKind.String &&
+                genEl.GetString() is { Length: > 0 } gen)
+            {
+                nativeGenerations[jobId] = gen;
+            }
+        }
+        catch (JsonException)
+        {
+        }
     }
 
     internal static uint ComputeCrc32(byte[] data) =>
@@ -286,7 +321,7 @@ public sealed class BatchJournal
         return node;
     }
 
-    private static string BuildNativeJobJson(BatchJob job)
+    private static string BuildNativeJobJson(BatchJob job, string? generation = null)
     {
         var itemsExtra = job.Items.ToDictionary(
             x => x.Id.ToString("D"),
@@ -305,7 +340,7 @@ public sealed class BatchJournal
             ["version"] = job.Version,
             ["settings_mode"] = job.Mode,
             ["id"] = job.Id.ToString("D"),
-            ["generation"] = "",
+            ["generation"] = generation ?? "",
             ["source"] = new
             {
                 path = job.Source,
@@ -432,6 +467,7 @@ public sealed class BatchJournal
             candidate = Path.Combine(DirectoryPath, $"{baseName}-{suffix++}");
         }
         File.Move(PathName, candidate);
+        nativeGenerations.Clear();
         LastQuarantinedPath = candidate;
         return candidate;
     }
@@ -572,6 +608,7 @@ public sealed class BatchJournal
                         var nativeJson = Native.ConsumeBlobUtf8(ref outBlob);
                         if (st == 0 && found != 0 && !string.IsNullOrWhiteSpace(nativeJson))
                         {
+                            CaptureNativeGeneration(job.Id, nativeJson);
                             MergeNativeRowUpdates(job, nativeJson);
                         }
                     }
@@ -690,7 +727,7 @@ public sealed class BatchJournal
     private static BatchStatus ParseNativeRowStatus(string? value) => value switch
     {
         "processing" => BatchStatus.Running,
-        "publishing" => BatchStatus.Publishing,
+        "publishing" or "needs_confirmation" => BatchStatus.Publishing,
         "succeeded" => BatchStatus.Succeeded,
         "failed" => BatchStatus.Failed,
         _ => BatchStatus.Waiting
@@ -731,7 +768,9 @@ public sealed class BatchJournal
             var st = Native.sony2fuji_batch_journal_load_json(journal, firstId, ref jobBlob, out var found);
             var jobJson = Native.ConsumeBlobUtf8(ref jobBlob);
             if (st != 0 || found == 0 || string.IsNullOrWhiteSpace(jobJson)) return null;
-            return ParseNativeJobJson(jobJson);
+            var parsed = ParseNativeJobJson(jobJson);
+            CaptureNativeGeneration(parsed.Id, jobJson);
+            return parsed;
         }
         catch (Exception)
         {
@@ -825,14 +864,7 @@ public sealed class BatchJournal
                 job.Items.Add(new BatchItem(Guid.Parse(idStr), input, identity)
                 {
                     Selected = extra.ValueKind != JsonValueKind.Object || !extra.TryGetProperty("selected", out var sel) || sel.ValueKind == JsonValueKind.True,
-                    Status = rEl.TryGetProperty("status", out var rst) ? rst.GetString() switch
-                    {
-                        "processing" => BatchStatus.Running,
-                        "publishing" => BatchStatus.Publishing,
-                        "succeeded" => BatchStatus.Succeeded,
-                        "failed" => BatchStatus.Failed,
-                        _ => BatchStatus.Waiting
-                    } : BatchStatus.Waiting,
+                    Status = rEl.TryGetProperty("status", out var rst) ? ParseNativeRowStatus(rst.GetString()) : BatchStatus.Waiting,
                     Output = rEl.TryGetProperty("output_uri", out var ou) ? ou.GetString() : null,
                     CompletedIdentity = extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty("completed_identity", out var ci) && ci.ValueKind == JsonValueKind.Object
                         ? ci.Deserialize<OriginalIdentity>()
@@ -886,6 +918,7 @@ public sealed class BatchJournal
                 }
             }
             if (File.Exists(PathName)) File.Delete(PathName);
+            nativeGenerations.Remove(job.Id);
             writtenStat = null;
             ReleaseResources(job);
         }
@@ -1119,14 +1152,12 @@ public static class BatchRunner
                             CompletedIdentity = OriginalIdentity.Read(temporary)
                         };
 
-                        BatchJob publishingSnapshot;
                         lock (jobStateLock)
                         {
                             job.Items[work.Index] = item;
-                            publishingSnapshot = job.Copy();
+                            if (Native.IsNativeLibraryAvailable()) journal.RecordRow(job, work.Index);
+                            journal.Save(job);
                         }
-                        if (Native.IsNativeLibraryAvailable()) journal.RecordRow(publishingSnapshot, work.Index);
-                        journal.Save(publishingSnapshot);
 
                         try
                         {
@@ -1142,11 +1173,11 @@ public static class BatchRunner
                         lock (jobStateLock)
                         {
                             job.Items[work.Index] = item with { Status = BatchStatus.Succeeded, Error = null };
+                            if (Native.IsNativeLibraryAvailable()) journal.RecordRow(job, work.Index);
+                            journal.Save(job);
                             succeededSnapshot = job.Copy();
                         }
-                        if (Native.IsNativeLibraryAvailable()) journal.RecordRow(succeededSnapshot, work.Index);
-                        journal.Save(succeededSnapshot);
-                        NotifyChanged(succeededSnapshot.Copy(), null);
+                        NotifyChanged(succeededSnapshot, null);
                     }
                     catch (Exception error)
                     {
@@ -1154,16 +1185,16 @@ public static class BatchRunner
                         lock (jobStateLock)
                         {
                             job.Items[work.Index] = item with { Status = BatchStatus.Failed, Error = error.Message };
+                            try
+                            {
+                                if (Native.IsNativeLibraryAvailable()) journal.RecordRow(job, work.Index);
+                                journal.Save(job);
+                            }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
                             failedSnapshot = job.Copy();
                         }
-                        try
-                        {
-                            if (Native.IsNativeLibraryAvailable()) journal.RecordRow(failedSnapshot, work.Index);
-                            journal.Save(failedSnapshot);
-                        }
-                        catch (IOException) { }
-                        catch (UnauthorizedAccessException) { }
-                        NotifyChanged(failedSnapshot.Copy(), null);
+                        NotifyChanged(failedSnapshot, null);
 
                         if (IsStorageFailure(error))
                         {
@@ -1220,10 +1251,10 @@ public static class BatchRunner
                         lock (jobStateLock)
                         {
                             job.Items[decoded.Index] = item with { Status = BatchStatus.Running, Error = null };
+                            journal.Save(job);
                             runningSnapshot = job.Copy();
                         }
-                        journal.Save(runningSnapshot);
-                        NotifyChanged(runningSnapshot.Copy(), null);
+                        NotifyChanged(runningSnapshot, null);
 
                         var temporary = job.TemporaryPath(item);
                         try
@@ -1237,14 +1268,12 @@ public static class BatchRunner
                         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
                         {
                             try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                            BatchJob cancelledSnapshot;
                             lock (jobStateLock)
                             {
                                 job.Items[decoded.Index] = item with { Status = BatchStatus.Waiting, Error = null };
                                 job.Cancelled = true;
-                                cancelledSnapshot = job.Copy();
+                                journal.Save(job);
                             }
-                            journal.Save(cancelledSnapshot);
                             pipelineAbortCts.Cancel();
                             break;
                         }
@@ -1255,10 +1284,10 @@ public static class BatchRunner
                             lock (jobStateLock)
                             {
                                 job.Items[decoded.Index] = item with { Status = BatchStatus.Failed, Error = error.Message };
+                                journal.Save(job);
                                 failedSnapshot = job.Copy();
                             }
-                            journal.Save(failedSnapshot);
-                            NotifyChanged(failedSnapshot.Copy(), null);
+                            NotifyChanged(failedSnapshot, null);
                             if (IsStorageFailure(error))
                             {
                                 RecordFatal(error);
@@ -1295,10 +1324,10 @@ public static class BatchRunner
             {
                 job.Interrupted = true;
                 job.Error = error.Message;
+                try { journal.Save(job); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 interruptedSnapshot = job.Copy();
             }
-            try { journal.Save(interruptedSnapshot); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            NotifyChanged(interruptedSnapshot.Copy(), error.Message);
+            NotifyChanged(interruptedSnapshot, error.Message);
             throw;
         }
 
@@ -1306,10 +1335,10 @@ public static class BatchRunner
         lock (jobStateLock)
         {
             if (cancellation.IsCancellationRequested) job.Cancelled = true;
+            journal.Save(job);
             finalSnapshot = job.Copy();
         }
-        journal.Save(finalSnapshot);
-        NotifyChanged(finalSnapshot.Copy(), null);
+        NotifyChanged(finalSnapshot, null);
     }
 
     public static string UniqueOutput(string directory, string name, string suffix)

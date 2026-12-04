@@ -668,7 +668,7 @@ public struct BatchExportRunner {
                     if shouldCancel() {
                         stopScheduling = true
                         terminalStatus = .cancelled
-                        markRemainingCancelled(&job, from: idx)
+                        markRemainingCancelled(&job, eligibleIndices: eligibleIndices, fromPosition: pos)
                         return true
                     }
                     return false
@@ -681,7 +681,7 @@ public struct BatchExportRunner {
                     if shouldCancel() {
                         stopScheduling = true
                         terminalStatus = .cancelled
-                        markRemainingCancelled(&job, from: idx)
+                        markRemainingCancelled(&job, eligibleIndices: eligibleIndices, fromPosition: pos)
                         return true
                     }
                     return false
@@ -917,8 +917,13 @@ public struct BatchExportRunner {
         retry.status = .draft
         return try run(job: retry, journalStore: journalStore, render: render, write: write, cleanup: cleanup, shouldCancel: shouldCancel, didUpdate: didUpdate, onlyIDs: failedIDs, resolveX3fMode: resolveX3fMode)
     }
-    private static func markRemainingCancelled(_ job: inout BatchExportJob, from index: Int) {
-        for r in index..<job.targets.count where [.pending, .processing, .failed, .cancelled].contains(job.targets[r].status) { job.targets[r].status = .cancelled }
+    private static func markRemainingCancelled(_ job: inout BatchExportJob, eligibleIndices: [Int], fromPosition position: Int) {
+        for pos in position..<eligibleIndices.count {
+            let r = eligibleIndices[pos]
+            if [.pending, .processing, .failed, .cancelled].contains(job.targets[r].status) {
+                job.targets[r].status = .cancelled
+            }
+        }
     }
 }
 
