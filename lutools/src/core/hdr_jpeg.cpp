@@ -18,8 +18,17 @@
 #include <ultrahdr/jpegr.h>
 #include <ultrahdr/jpegdecoderhelper.h>
 #include <ultrahdr/icc.h>
+#include <image_io/xml/xml_reader.h>
+#include <image_io/xml/xml_handler.h>
+#include <image_io/xml/xml_element_rules.h>
+#include <cctype>
 #include <cfloat>
 #include <cstring>
+#include <limits>
+#include <locale>
+#include <map>
+#include <sstream>
+#include <string>
 
 namespace sony2fuji::hdr {
 namespace {
@@ -84,25 +93,169 @@ std::vector<uint8_t> stream(uhdr_codec_private_t* enc) {
 }
 
 void validateDualMetadata(const void* bytes,size_t size,const uhdr_gainmap_metadata_t& iso) {
+    using namespace photos_editing_formats::image_io;
     const std::string isoName="urn:iso:std:iso:ts:21496:-1",xmpName="http://ns.adobe.com/hdr-gain-map/1.0/";
     const auto* begin=static_cast<const uint8_t*>(bytes); const auto* end=begin+size;
     if (std::search(begin,end,isoName.begin(),isoName.end())==end ||
         std::search(begin,end,xmpName.begin(),xmpName.end())==end) return;
-    // 上游优先 ISO；隐藏同长 namespace 才能独立解析 XMP，保留 JPEG/MPF 字节偏移。
-    std::vector<uint8_t> xmpOnly(begin,end);
-    for (auto found=std::search(xmpOnly.begin(),xmpOnly.end(),isoName.begin(),isoName.end());found!=xmpOnly.end();
-         found=std::search(found+isoName.size(),xmpOnly.end(),isoName.begin(),isoName.end()))
-        std::fill_n(found,isoName.size(),'x');
-    auto forced=decoder(xmpOnly.data(),xmpOnly.size(),false);
-    const auto* xmp=uhdr_dec_get_gainmap_metadata(forced.get());
-    auto same=[](float a,float b) { return std::isfinite(a) && std::isfinite(b) && std::abs(a-b)<=1e-4f*std::max({1.0f,std::abs(a),std::abs(b)}); };
-    bool consistent=xmp && xmp->use_base_cg==iso.use_base_cg && same(xmp->hdr_capacity_min,iso.hdr_capacity_min) &&
-        same(xmp->hdr_capacity_max,iso.hdr_capacity_max);
-    for (int c=0;xmp && c<3;++c)
-        consistent &= same(xmp->min_content_boost[c],iso.min_content_boost[c]) && same(xmp->max_content_boost[c],iso.max_content_boost[c]) &&
-            same(xmp->gamma[c],iso.gamma[c]) && same(xmp->offset_sdr[c],iso.offset_sdr[c]) && same(xmp->offset_hdr[c],iso.offset_hdr[c]);
-    if (!consistent) throw Error(RenderStatus::ProcessingError, kHdrReasonMalformedAux,
-        kHdrFieldSource, "Conflicting ISO and XMP gain-map descriptions");
+    auto bad=[]() {
+        throw Error(RenderStatus::ProcessingError, kHdrReasonMalformedAux,
+            kHdrFieldSource, "Conflicting ISO and XMP gain-map descriptions");
+    };
+    const auto parts=jpegParts(bytes,size);
+    ultrahdr::JpegDecoderHelper parser;
+    checked(parser.parseImage(parts.gain.data(),parts.gain.size()));
+    const auto* xmpBytes=static_cast<const uint8_t*>(parser.getXMPPtr());
+    size_t xmpSize=parser.getXMPSize();
+    const char prefix[]="http://ns.adobe.com/xap/1.0/";
+    if (!xmpBytes || xmpSize<sizeof(prefix) || std::memcmp(xmpBytes,prefix,sizeof(prefix))!=0) return;
+    xmpBytes+=sizeof(prefix); xmpSize-=sizeof(prefix);
+    if (!xmpSize || std::search(xmpBytes,xmpBytes+xmpSize,xmpName.begin(),xmpName.end())==xmpBytes+xmpSize) return;
+    if (xmpSize>1024*1024) bad();
+
+    struct Handler : XmlHandler {
+        struct Frame {
+            std::string name,attribute,text;
+            std::map<std::string,std::string> namespaces,attributes;
+            std::vector<std::string> seqItems;
+            bool children=false,hasSeq=false;
+        };
+        std::vector<Frame> frames;
+        std::map<std::string,std::vector<std::string>> fields;
+        bool invalidXml=false;
+        static std::string token(const XmlTokenContext& c) { std::string v; c.BuildTokenValue(&v); return v; }
+        static bool resolveNs(const Frame& f,const std::string& qname,bool isAttr,std::string& uri,std::string& local) {
+            const auto colon=qname.find(':');
+            if (colon==std::string::npos && isAttr) return false;
+            const auto pfx=colon==std::string::npos ? std::string{} : qname.substr(0,colon);
+            local=colon==std::string::npos ? qname : qname.substr(colon+1);
+            const auto it=f.namespaces.find(pfx);
+            if (it==f.namespaces.end()) return false;
+            uri=it->second; return true;
+        }
+        DataMatchResult StartElement(const XmlTokenContext& c) override {
+            if (frames.size()>=64) { invalidXml=true; return c.GetResult(); }
+            Frame next; next.name=token(c);
+            if (!frames.empty()) { next.namespaces=frames.back().namespaces; frames.back().children=true; }
+            frames.push_back(std::move(next)); return c.GetResult();
+        }
+        DataMatchResult AttributeName(const XmlTokenContext& c) override {
+            if (frames.empty()) { invalidXml=true; return c.GetResult(); }
+            frames.back().attribute=token(c); return c.GetResult();
+        }
+        DataMatchResult AttributeValue(const XmlTokenContext& c) override {
+            if (frames.empty()) { invalidXml=true; return c.GetResult(); }
+            auto& f=frames.back(); auto v=token(c);
+            if (v.size()<2) { invalidXml=true; return c.GetResult(); }
+            v=v.substr(1,v.size()-2);
+            if (!f.attributes.emplace(f.attribute,v).second || f.attributes.size()>64) invalidXml=true;
+            if (f.attribute=="xmlns") f.namespaces[""]=v;
+            else if (f.attribute.rfind("xmlns:",0)==0) f.namespaces[f.attribute.substr(6)]=v;
+            return c.GetResult();
+        }
+        DataMatchResult ElementContent(const XmlTokenContext& c) override {
+            if (!frames.empty()) frames.back().text+=token(c);
+            return c.GetResult();
+        }
+        DataMatchResult FinishElement(const XmlTokenContext& c) override {
+            if (frames.empty()) { invalidXml=true; return c.GetResult(); }
+            const auto frame=std::move(frames.back()); frames.pop_back();
+            const auto endName=token(c);
+            if (!endName.empty() && endName!=frame.name) { invalidXml=true; return c.GetResult(); }
+            std::string uri,local;
+            for (const auto& [aname,aval]:frame.attributes) {
+                if (resolveNs(frame,aname,true,uri,local) && uri=="http://ns.adobe.com/hdr-gain-map/1.0/") {
+                    if (!fields.emplace(local,std::vector<std::string>{aval}).second) invalidXml=true;
+                }
+            }
+            if (resolveNs(frame,frame.name,false,uri,local)) {
+                if (uri=="http://www.w3.org/1999/02/22-rdf-syntax-ns#") {
+                    if (local=="li" && !frame.children && !frames.empty()) frames.back().seqItems.push_back(frame.text);
+                    else if (local=="Seq" && !frames.empty()) { frames.back().seqItems=frame.seqItems; frames.back().hasSeq=true; }
+                } else if (uri=="http://ns.adobe.com/hdr-gain-map/1.0/") {
+                    if (frame.hasSeq) {
+                        if (!fields.emplace(local,frame.seqItems).second) invalidXml=true;
+                    } else if (!frame.children) {
+                        if (!fields.emplace(local,std::vector<std::string>{frame.text}).second) invalidXml=true;
+                    }
+                }
+            }
+            return c.GetResult();
+        }
+    } handler;
+
+    std::string xml(reinterpret_cast<const char*>(xmpBytes),xmpSize);
+    size_t start=0,limit=xml.size();
+    while (start<limit && (xml[start]=='\0' || std::isspace(static_cast<unsigned char>(xml[start])))) ++start;
+    while (start+2<=limit && xml.compare(start,2,"<?")==0) {
+        const auto close=xml.find("?>",start+2); if (close==std::string::npos) bad(); start=close+2;
+        while (start<limit && std::isspace(static_cast<unsigned char>(xml[start]))) ++start;
+    }
+    while (limit>start && (xml[limit-1]=='\0' || std::isspace(static_cast<unsigned char>(xml[limit-1])))) --limit;
+    while (limit>=start+2 && xml.compare(limit-2,2,"?>")==0) {
+        const auto open=xml.rfind("<?",limit-2); if (open==std::string::npos || open<start) bad(); limit=open;
+        while (limit>start && std::isspace(static_cast<unsigned char>(xml[limit-1]))) --limit;
+    }
+    if (start>=limit) bad();
+    MessageHandler messages; XmlReader reader(&handler,&messages);
+    reader.StartParse(std::make_unique<XmlElementRule>());
+    reader.Parse(xml.substr(start,limit-start));
+    reader.FinishParse();
+    if (reader.HasErrors() || handler.invalidXml || !handler.frames.empty()) bad();
+    if (handler.fields.empty()) return;
+
+    auto parseNumber=[&](const std::string& text) {
+        std::istringstream in(text); in.imbue(std::locale::classic()); double v=0;
+        if (!(in>>v) || !(in>>std::ws).eof() || !std::isfinite(v)) bad();
+        return v;
+    };
+    auto toLinear=[&](double v,bool log2Scale) {
+        const double out=log2Scale ? std::exp2(v) : v;
+        if (!std::isfinite(out) || out>std::numeric_limits<float>::max()) bad();
+        return float(out);
+    };
+    const auto verIt=handler.fields.find("Version");
+    if (verIt==handler.fields.end() || verIt->second.size()!=1 || parseNumber(verIt->second[0])!=1.0) bad();
+    if (!handler.fields.count("HDRCapacityMax") && !handler.fields.count("GainMapMax")) return;
+    if (!handler.fields.count("HDRCapacityMax") || !handler.fields.count("GainMapMax")) bad();
+    if (const auto baseIt=handler.fields.find("BaseRenditionIsHDR"); baseIt!=handler.fields.end()) {
+        if (baseIt->second.size()!=1 || (baseIt->second[0]!="False" && baseIt->second[0]!="false" && baseIt->second[0]!="0")) bad();
+    }
+
+    auto same=[](float a,float b) {
+        return std::isfinite(a) && std::isfinite(b) && std::abs(a-b)<=5e-4f*std::max({1.0f,std::abs(a),std::abs(b)});
+    };
+    auto scalarField=[&](const char* key,bool required,double defRaw,bool log2Scale) {
+        const auto it=handler.fields.find(key);
+        if (it==handler.fields.end()) { if (required) bad(); return toLinear(defRaw,log2Scale); }
+        if (it->second.size()!=1) bad();
+        return toLinear(parseNumber(it->second[0]),log2Scale);
+    };
+    // 支持 Adobe 标量属性与 <rdf:Seq><rdf:li> 三通道元素两种合法写法；
+    // libultrahdr 编码 RGB 增益图时 XMP 只写第 0 通道标量，单值写法只核对第 0 通道，
+    // 且 XMP 1.0 不含 use_base_cg 字段，不拿固定默认值反否 ISO 的 alternate gamut。
+    auto checkChannels=[&](const char* key,bool required,double defRaw,bool log2Scale,const float isoVals[3],bool positive,bool nonNegative) {
+        const auto it=handler.fields.find(key);
+        if (it==handler.fields.end()) {
+            if (required) bad();
+            const float v=toLinear(defRaw,log2Scale);
+            if (!same(v,isoVals[0])) bad();
+            return;
+        }
+        if (it->second.size()!=1 && it->second.size()!=3) bad();
+        for (size_t i=0;i<it->second.size();++i) {
+            const float v=toLinear(parseNumber(it->second[i]),log2Scale);
+            if ((positive && v<=0) || (nonNegative && v<0) || !same(v,isoVals[i])) bad();
+        }
+    };
+    const float capMin=scalarField("HDRCapacityMin",false,0.0,true);
+    const float capMax=scalarField("HDRCapacityMax",true,0.0,true);
+    if (!same(capMin,iso.hdr_capacity_min) || !same(capMax,iso.hdr_capacity_max)) bad();
+    checkChannels("GainMapMin",false,0.0,true,iso.min_content_boost,true,false);
+    checkChannels("GainMapMax",true,0.0,true,iso.max_content_boost,true,false);
+    checkChannels("Gamma",false,1.0,false,iso.gamma,true,false);
+    checkChannels("OffsetSDR",false,1.0/64.0,false,iso.offset_sdr,false,true);
+    checkChannels("OffsetHDR",false,1.0/64.0,false,iso.offset_hdr,false,true);
 }
 struct JPEGError { jpeg_error_mgr manager{}; std::jmp_buf jump; };
 struct ScaledJPEG {

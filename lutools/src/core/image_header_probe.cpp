@@ -34,11 +34,11 @@ uint32_t parseExifOrientation(const uint8_t* tiff, size_t size) {
     if (!reader.header(ifdOffset) || !reader.directory(ifdOffset, dir)) return 1;
     uint32_t orientation = 1;
     reader.entries(dir, [&](const tiff::Entry& entry) {
-        if (entry.tag == 274 && entry.type == 3 && entry.count == 1) {
+        if (entry.tag == 274 && (entry.type == 1 || entry.type == 3 || entry.type == 4) && entry.count == 1) {
             tiff::Payload payload;
             uint64_t val = 0;
             if (reader.payload(entry, payload) && reader.integer(payload.offset, payload.width, val)) {
-                orientation = static_cast<uint32_t>(val);
+                orientation = (val >= 1 && val <= 8) ? static_cast<uint32_t>(val) : 1u;
             }
             return false;
         }

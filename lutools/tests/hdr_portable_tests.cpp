@@ -164,53 +164,62 @@ void metadataCompatibility(const std::filesystem::path& root) {
             for (size_t i = 0; i < width; ++i)
                 bytes.at(at + i) = uint8_t(value >> (8 * (little ? i : width - 1 - i)));
         };
-        const auto rejected = [&] {
-            try { sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()); }
-            catch (const sony2fuji::hdr::Error& error) {
-                require(error.reason == SONY2FUJI_HDR_REASON_MALFORMED_AUX, "EXIF malformed diagnostic changed");
-                return;
-            }
-            require(false, "malformed EXIF was accepted");
-        };
         bytes[0] = bytes[1] = little ? 'I' : 'M';
         put(2, 42, 2); put(4, 8, 4); put(8, 1, 2);
         put(10, 0x0112, 2); put(12, 3, 2); put(14, 1, 4); put(18, 6, 2);
-        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 6, "EXIF inline orientation byte order changed");
-        put(22, 8, 4); rejected();
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 6, "EXIF inline SHORT orientation byte order changed");
+        put(18, 0, 4);
+        put(12, 4, 2); put(18, 6, 4);
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 6, "EXIF LONG orientation must be honored");
+        put(18, 0, 4);
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1, "EXIF orientation 0 (UNDEFINED) must normalize to 1");
+        put(18, 99, 4);
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1, "out-of-range EXIF orientation must fall back to 1");
+        put(12, 1, 2); put(18, 0, 4); bytes[18] = 8;
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 8, "EXIF BYTE orientation must be honored");
+
+        // 无关缩略图链（ifd.next）、损坏子目录、重复标签与私有标签不得拦截主图。
+        put(12, 3, 2); put(18, 0, 4); put(18, 3, 2);
+        put(22, 8, 4);
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 3, "cyclic next IFD must be ignored without rejecting primary orientation");
+        put(22, 0xffffffffu, 4);
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 3, "dangling thumbnail next IFD must be ignored");
         put(22, 0, 4);
-        put(10, 0x8769, 2); put(12, 4, 2); put(18, 8, 4); rejected();
+        put(10, 0x8769, 2); put(12, 4, 2); put(18, 8, 4);
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1, "cyclic ExifIFD pointer must be skipped safely");
         put(18, 0, 4);
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1, "EXIF null child remains tolerated");
         put(10, 0x1000, 2); put(12, 13, 2);
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1, "EXIF retains type-13 support");
         put(12, 7, 2); put(14, 0, 4);
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1, "EXIF zero-count unknown tag remains tolerated");
-        bytes.resize(38, 0); put(8, 2, 2);
-        std::copy_n(bytes.begin() + 10, 12, bytes.begin() + 22);
-        rejected();
 
-        // RAW 不读取 next IFD，也不验证未选中的像素/私有标签。
+        bytes.resize(38, 0); put(8, 2, 2);
         put(10, 0x010f, 2); put(12, 2, 2); put(14, 4, 4);
         bytes[18] = 'C'; bytes[19] = 'a'; bytes[20] = 'm'; bytes[21] = 0;
         put(22, 0x1000, 2); put(24, 0, 2); put(26, 0xffffffff, 4); put(30, 0xffffffff, 4);
         put(34, 8, 4);
-        rejected();
+        require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 1,
+              "unrelated malformed entries and next IFD must not reject JPEG/HEIF EXIF");
         const auto path = root / (little ? "capture-le.dng" : "capture-be.dng");
         write(path, bytes);
         const auto sanitized = sony2fuji::hdr::sanitizedDNGExif(path, 640, 480);
         require(!sanitized.empty() && sony2fuji::hdr::exifOrientation(sanitized.data(), sanitized.size()) == 1,
               "RAW ignores unrelated malformed entries and its next offset");
-        put(22, 0x010f, 2); put(24, 2, 2); put(26, 4, 4); put(30, 0, 4);
+        put(22, 0x010f, 2); put(24, 2, 2); put(26, 4, 4);
+        bytes[30] = 'A'; bytes[31] = 'l'; bytes[32] = 't'; bytes[33] = 0;
         write(path, bytes);
-        try { sony2fuji::hdr::sanitizedDNGExif(path, 640, 480); require(false, "RAW duplicate capture tag admitted"); }
-        catch (const sony2fuji::hdr::Error& error) {
-            require(error.reason == SONY2FUJI_HDR_REASON_MALFORMED_AUX, "RAW duplicate tag diagnostic changed");
-        }
+        const auto deduped = sony2fuji::hdr::sanitizedDNGExif(path, 640, 480);
+        const std::string cam = "Cam";
+        require(std::search(deduped.begin(), deduped.end(), cam.begin(), cam.end()) != deduped.end(),
+              "duplicate capture tags must retain the first valid entry instead of failing export");
         std::filesystem::remove(path);
     }
     require(sony2fuji::hdr::exifOrientation(nullptr, 0) == 1, "empty EXIF retains default orientation");
     const uint8_t noDirectory[] = {'I', 'I', 42, 0, 0, 0, 0, 0};
     require(sony2fuji::hdr::exifOrientation(noDirectory, sizeof(noDirectory)) == 1, "EXIF null first IFD remains tolerated");
+    const uint8_t truncatedExif[] = {'B', 'A', 'D'};
+    require(sony2fuji::hdr::exifOrientation(truncatedExif, sizeof(truncatedExif)) == 1, "corrupt non-RAW EXIF falls back to orientation 1");
 }
 }
 
@@ -222,12 +231,11 @@ int main(int argc, const char* argv[]) {
         metadataCompatibility(root);
         sdrNclxColors();
         {
-            // 一条值覆盖整块（例如计数偏大的 MakerNote）仍在预算余量内。
+            // 一条值覆盖整块（例如计数偏大的 MakerNote）仍在预算余量内；恶意放大块保持有界跳过，不爆内存。
             const auto single=amplifiedExif(1);
             require(sony2fuji::hdr::exifOrientation(single.data(),single.size())==1,"a single whole-block EXIF value stays within the budget");
             const auto amplified=amplifiedExif(3*4096);
-            try { sony2fuji::hdr::exifOrientation(amplified.data(),amplified.size()); require(false,"amplified EXIF admitted"); }
-            catch (const sony2fuji::hdr::Error& error) { require(error.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,"amplified EXIF has wrong diagnostic"); }
+            require(sony2fuji::hdr::exifOrientation(amplified.data(),amplified.size())==1,"amplified EXIF must remain bounded without crashing");
         }
         const std::string xmp="<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" xmlns:g=\"http://ns.apple.com/HDRGainMap/1.0/\"><g:HDRGainMapVersion>65536</g:HDRGainMapVersion></x:xmpmeta>";
         require(sony2fuji::hdr::appleXMPHeadroom(xmp.data(),xmp.size())==0,"valid Apple gain-map metadata rejected");
@@ -305,6 +313,86 @@ int main(int argc, const char* argv[]) {
             require(read(std::filesystem::u8path(destination)).size()>100,"SDR export is empty");
         }
         sony2fuji_hdr_release_pair(&pair);
+        {
+            // 真实手机/微信回归锚点：三通道彩色高光（ISO 3 通道 vs XMP 单标量）、EXIF Orientation=0 (LONG)、
+            // ExifVersion(0x9000) 标为无 '\0' 的 ASCII、OffsetTime(0x9010) 缺 '\0'、ExifIFD 重复 0xa001、
+            // 损坏缩略图链 next=1 与双 APP1 Exif 段，导入、解码与保留元数据导出均须通过。
+            sony2fuji::HDRImagePair colored;
+            colored.hdr=sony2fuji::ImageData(64,32); colored.sdr=sony2fuji::ImageData(64,32);
+            for (int y=0;y<32;++y) for (int x=0;x<64;++x) {
+                colored.sdr.at(x,y)={.25f,.35f,.45f};
+                colored.hdr.at(x,y)={.25f*(1.0f+3.0f*float(x)/63.0f),.35f*(1.0f+1.1f*float(x)/63.0f),.45f*1.05f};
+            }
+            const auto rawColored=sony2fuji::hdr::encodeJPEG(colored,95,SONY2FUJI_HDR_COLOR_DISPLAY_P3);
+            std::vector<uint8_t> quirkyTiff(160,0);
+            auto putBE16=[&](size_t at,uint16_t v){ quirkyTiff[at]=uint8_t(v>>8); quirkyTiff[at+1]=uint8_t(v); };
+            auto putBE32=[&](size_t at,uint32_t v){
+                quirkyTiff[at]=uint8_t(v>>24); quirkyTiff[at+1]=uint8_t(v>>16);
+                quirkyTiff[at+2]=uint8_t(v>>8); quirkyTiff[at+3]=uint8_t(v);
+            };
+            quirkyTiff[0]=quirkyTiff[1]='M'; putBE16(2,42); putBE32(4,8);
+            putBE16(8,4);
+            putBE16(10,0x010f); putBE16(12,2); putBE32(14,7); putBE32(18,130); // Make = "Xiaomi\0" at 130
+            putBE16(22,0x0112); putBE16(24,4); putBE32(26,1); putBE32(30,0);   // LONG Orientation = 0
+            putBE16(34,0x8769); putBE16(36,4); putBE32(38,1); putBE32(42,64);  // ExifIFD at 64
+            putBE16(46,0x9999); putBE16(48,0); putBE32(50,0xffffffffu); putBE32(54,0xffffffffu); // private junk
+            putBE32(58,1); // dangling IFD1 next
+            putBE16(64,4);
+            putBE16(66,0x9000); putBE16(68,2); putBE32(70,4);
+            quirkyTiff[74]='0'; quirkyTiff[75]='2'; quirkyTiff[76]='3'; quirkyTiff[77]='0'; // ASCII "0230" without NUL
+            putBE16(78,0x9010); putBE16(80,2); putBE32(82,6); putBE32(86,140); // ASCII "+08:00" without NUL at 140
+            putBE16(90,0xa001); putBE16(92,3); putBE32(94,1); putBE16(98,65535);
+            putBE16(102,0xa001); putBE16(104,3); putBE32(106,1); putBE16(110,65535); // duplicate 0xa001
+            putBE32(114,1); // dangling ExifIFD next
+            std::memcpy(quirkyTiff.data()+130,"Xiaomi",7);
+            std::memcpy(quirkyTiff.data()+140,"+08:00",6);
+
+            const auto baseNoExif=sony2fuji::hdr::jpegBase(rawColored.data(),rawColored.size());
+            auto baseWithExif=sony2fuji::hdr::withJPEGExif(baseNoExif.data(),baseNoExif.size(),quirkyTiff.data(),quirkyTiff.size());
+            const std::vector<uint8_t> extraApp1{0xff,0xe1,0x00,0x08,'E','x','i','f',0x00,0x00};
+            baseWithExif.insert(baseWithExif.begin()+2+2+(size_t(quirkyTiff.size())+8),extraApp1.begin(),extraApp1.end());
+            const auto phoneBytes=sony2fuji::hdr::replaceJPEGBase(rawColored.data(),rawColored.size(),baseWithExif.data(),baseWithExif.size());
+            const auto phoneFile=root/"phone-quirks.jpg";
+            write(phoneFile,phoneBytes);
+
+            auto phoneInfo=init<sony2fuji_hdr_source_info_v1>();
+            require(sony2fuji_hdr_probe(phoneFile.u8string().c_str(),&phoneInfo,&diagnostic)==SONY2FUJI_STATUS_OK &&
+                phoneInfo.orientation==1 && phoneInfo.color_description==SONY2FUJI_HDR_COLOR_DISPLAY_P3,
+                "quirky phone HDR JPEG probe failed");
+            auto phonePair=init<sony2fuji_hdr_image_pair_v1>();
+            options.intent=SONY2FUJI_INTENT_FINAL; options.long_edge=0;
+            require(sony2fuji_hdr_decode(phoneFile.u8string().c_str(),&options,&phonePair,&diagnostic)==SONY2FUJI_STATUS_OK,
+                "quirky phone HDR JPEG decode failed");
+            auto phoneExportCfg=init<sony2fuji_hdr_export_config_v1>();
+            phoneExportCfg.jpeg_quality=92;
+            phoneExportCfg.base_color=SONY2FUJI_HDR_COLOR_DISPLAY_P3;
+            phoneExportCfg.metadata_policy=SONY2FUJI_HDR_METADATA_ISO_XMP;
+            const auto phonePathStr=phoneFile.u8string();
+            phoneExportCfg.metadata_source_path=phonePathStr.c_str();
+            std::copy_n(phoneInfo.source_sha256,32,phoneExportCfg.source_sha256);
+            const auto phoneHdrOut=root/"phone-quirks-out-hdr.jpg";
+            require(sony2fuji_hdr_export_jpeg(&phonePair,&phoneExportCfg,phoneHdrOut.u8string().c_str(),&diagnostic)==SONY2FUJI_STATUS_OK,
+                "quirky phone HDR JPEG export with metadata failed");
+            const auto exportedHdrBytes=read(phoneHdrOut);
+            const auto exportedExif=sony2fuji::hdr::jpegExif(exportedHdrBytes.data(),exportedHdrBytes.size());
+            const std::string tzNull("+08:00",7);
+            const std::string verBytes="0230";
+            require(std::search(exportedExif.begin(),exportedExif.end(),verBytes.begin(),verBytes.end())!=exportedExif.end() &&
+                std::search(exportedExif.begin(),exportedExif.end(),tzNull.begin(),tzNull.end())!=exportedExif.end(),
+                "sanitized EXIF lost ExifVersion or NUL-terminated OffsetTime");
+            auto reProbed=init<sony2fuji_hdr_source_info_v1>();
+            require(sony2fuji_hdr_probe(phoneHdrOut.u8string().c_str(),&reProbed,&diagnostic)==SONY2FUJI_STATUS_OK,
+                "colored-highlight exported HDR JPEG could not be re-probed");
+
+            auto phoneSdrCfg=init<sony2fuji_hdr_sdr_export_config_v1>();
+            phoneSdrCfg.output_format=SONY2FUJI_OUTPUT_JPEG; phoneSdrCfg.quality=92;
+            phoneSdrCfg.metadata_source_path=phonePathStr.c_str();
+            std::copy_n(phoneInfo.source_sha256,32,phoneSdrCfg.source_sha256);
+            const auto phoneSdrOut=root/"phone-quirks-out-sdr.jpg";
+            require(sony2fuji_hdr_export_sdr(&phonePair,&phoneSdrCfg,phoneSdrOut.u8string().c_str(),&diagnostic)==SONY2FUJI_STATUS_OK,
+                "quirky phone SDR export with metadata failed");
+            sony2fuji_hdr_release_pair(&phonePair);
+        }
         const auto camera=(std::filesystem::path(TEST_FIXTURE_DIR)/"bayer-demosaic.dng").u8string();
         const auto cameraOutput=(root/"camera-hdr.jpg").u8string();
         pair=init<sony2fuji_hdr_image_pair_v1>();
