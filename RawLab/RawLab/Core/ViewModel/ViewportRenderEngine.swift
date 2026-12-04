@@ -111,12 +111,14 @@ final class ViewportRenderEngine {
         histogramInput: Sony2FujiProcessor.Buffer? = nil
     ) {
         guard let vm = viewModel else { return }
-        guard key.quality == .final, vm.previewImage != nil, vm.comparisonReferenceKey == key.referenceKey,
+        guard key.quality == .final, (vm.previewSurface != nil || vm.previewImage != nil), vm.comparisonReferenceKey == key.referenceKey,
               !key.settings.isHDREditing || key.settings.hdr?.missingResourceMessage == nil else { return }
         let entry = RawEditorViewModel.CompletedPreview(
             key: key,
-            previewImage: vm.previewImage,
-            basePreviewImage: vm.basePreviewImage,
+            previewImage: vm.previewSurface == nil ? vm.previewImage : nil,
+            previewSurface: vm.previewSurface,
+            basePreviewImage: vm.basePreviewSurface == nil ? vm.basePreviewImage : nil,
+            basePreviewSurface: vm.basePreviewSurface,
             histogram: key.includeHistogram ? vm.histogram : nil,
             histogramInput: histogramInput,
             baseHistogram: vm.baseHistogram,
@@ -835,7 +837,9 @@ final class ViewportRenderEngine {
                     let px1 = max(px0 + 1, min(fullCG.width, rx1))
                     let py1 = max(py0 + 1, min(fullCG.height, ry1))
                     let cropRect = CGRect(x: px0, y: py0, width: px1 - px0, height: py1 - py0)
-                    guard let tileCG = fullCG.cropping(to: cropRect) else { continue }
+                    guard let tileCG = autoreleasepool(invoking: {
+                        ViewportTileCache.makeCompactTileImage(from: fullCG, cropRect: cropRect)
+                    }) else { continue }
                     slices.append(PhotoDetailOverlay(
                         cgImage: tileCG,
                         beforeCGImage: reuseNeutralAsBefore ? tileCG : nil,

@@ -102,6 +102,8 @@ public:
     size_t workspaceBytes() const noexcept;
     void* d3d11DeviceHandle() const noexcept;
     void* d3d11ContextHandle() const noexcept;
+    bool adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept;
+    bool isHardwareAdapter() const noexcept;
     static bool disabledByEnvironment() noexcept;
 private:
     bool renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
@@ -113,4 +115,6 @@ private:
     bool initUnavailable_ = false;
     std::string lastInitError_;
 };
+
+bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noexcept;
 }

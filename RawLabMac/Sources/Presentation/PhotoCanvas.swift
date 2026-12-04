@@ -34,6 +34,8 @@ struct PhotoCanvas: View {
     var onInspectionHover: ((CGPoint?) -> Void)? = nil
     var onInspectionPin: ((CGPoint) -> Void)? = nil
     var sharpenMaskOverlay: CGImage? = nil
+    var detailTiles: [PhotoDetailOverlay] = []
+    var onDetailRequest: ((PhotoDetailRequest?) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var dragOrigin: CGPoint?
     @State private var labelRects: [CGRect] = []
@@ -41,9 +43,9 @@ struct PhotoCanvas: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let rendered = CGSize(width: frame.image.width, height: frame.image.height)
+            let rendered = CGSize(width: frame.pixelWidth, height: frame.pixelHeight)
             let native = CGSize(width: CGFloat(sourceWidth), height: sourceHeight.map(CGFloat.init) ??
-                CGFloat(sourceWidth) * rendered.height / rendered.width)
+                CGFloat(sourceWidth) * rendered.height / max(1, rendered.width))
             let displayedGeometry = cropSettings ?? pendingGeometry
             let straighten = MacStraightenPreview(source: native, degrees: displayedGeometry?.straightenDegrees ?? 0)
             let safeRendered = straighten.safeRenderedSize(rendered)
@@ -56,11 +58,11 @@ struct PhotoCanvas: View {
             let fit = max(0.001, min((geometry.size.width - 2 * margin) / fitted.width,
                                      (geometry.size.height - 2 * margin) / fitted.height))
             let factor = viewport.factor(fit: fit, displayScale: displayScale,
-                                         sourceWidth: CGFloat(sourceWidth), renderedWidth: CGFloat(frame.image.width))
+                                         sourceWidth: CGFloat(sourceWidth), renderedWidth: CGFloat(frame.pixelWidth))
             let actualToFitRatio = viewport.pixelMode ? (factor / max(0.0001, viewport.magnification)) / fit : 1
             let previewEdge = viewport.previewLongEdge(canvas: geometry.size, displayScale: displayScale,
                 source: CGSize(width: CGFloat(sourceWidth), height: sourceHeight.map(CGFloat.init) ??
-                    CGFloat(sourceWidth) * CGFloat(frame.image.height) / CGFloat(frame.image.width)), margin: margin)
+                    CGFloat(sourceWidth) * CGFloat(frame.pixelHeight) / CGFloat(max(1, frame.pixelWidth))), margin: margin)
             let displayedSize = CGSize(width: safeRendered.width * factor, height: safeRendered.height * factor)
             let pan = viewport.pan(displayed: displayedSize)
             let displayPan = CGSize(width: pan.width + (safeRendered.width / 2 - (selection?.midX ?? safeRendered.width / 2)) * factor,
@@ -70,10 +72,39 @@ struct PhotoCanvas: View {
             let sourceBounds = MacCropInteraction.imageBounds(canvasSize: geometry.size,
                 renderedSize: rendered, factor: factor, pan: displayPan)
             let visibleImage = sourceBounds.intersection(CGRect(origin: .zero, size: geometry.size))
+            let detailRequest = computeDetailRequest(
+                viewport: viewport,
+                factor: factor,
+                fit: fit,
+                sourceBounds: sourceBounds,
+                visibleImage: visibleImage,
+                canvasSize: geometry.size,
+                displayScale: displayScale
+            )
             ZStack {
                 Color.clear
                 photo(frame)
-                    .frame(width: CGFloat(frame.image.width) * factor, height: CGFloat(frame.image.height) * factor)
+                    .overlay {
+                        if !detailTiles.isEmpty && frame.hdr == nil && inspectionOverlay == .none && sharpenMaskOverlay == nil {
+                            ForEach(Array(detailTiles.enumerated()), id: \.offset) { _, tile in
+                                if let cg = tile.cgImage {
+                                    Image(decorative: cg, scale: 1)
+                                        .resizable()
+                                        .interpolation(viewport.pixelMode ? .none : .high)
+                                        .frame(
+                                            width: tile.normalizedRect.width * CGFloat(frame.pixelWidth) * factor,
+                                            height: tile.normalizedRect.height * CGFloat(frame.pixelHeight) * factor
+                                        )
+                                        .position(
+                                            x: tile.normalizedRect.midX * CGFloat(frame.pixelWidth) * factor,
+                                            y: tile.normalizedRect.midY * CGFloat(frame.pixelHeight) * factor
+                                        )
+                                }
+                            }
+                            .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(width: CGFloat(frame.pixelWidth) * factor, height: CGFloat(frame.pixelHeight) * factor)
                     .overlay(alignment: .leading) {
                         if let beforeFrame, let split {
                             photo(beforeFrame)
@@ -86,7 +117,7 @@ struct PhotoCanvas: View {
                     }.rotationEffect(.degrees(straighten.angle)).offset(x: displayPan.width, y: displayPan.height)
                 if let cropSettings {
                     MacCropOverlay(settings: cropSettings, imageBounds: imageBounds, canvasSize: straighten.safeCanvas,
-                        previewIdentity: ObjectIdentifier(frame.image), aspectRatio: cropAspectRatio, showsGrid: cropGrid,
+                        previewIdentity: ObjectIdentifier(frame.storageIdentity), aspectRatio: cropAspectRatio, showsGrid: cropGrid,
                         imageOutline: straighten.outline(in: sourceBounds),
                         onChange: onCropChange, onEditingChanged: onCropEditingChanged,
                         prepareInteraction: prepareCropInteraction)
@@ -234,8 +265,53 @@ struct PhotoCanvas: View {
                 .onChange(of: viewport) { _, _ in hslTarget?.cancel() }
                 .onChange(of: previewEdge, initial: true) { _, edge in onPreviewSizeChange?(edge) }
                 .onChange(of: actualToFitRatio, initial: true) { _, ratio in onActualToFitRatioChange?(ratio) }
+                .onChange(of: detailRequest, initial: true) { _, req in onDetailRequest?(req) }
         }
     }
+
+    private func computeDetailRequest(
+        viewport: PhotoViewport,
+        factor: CGFloat,
+        fit: CGFloat,
+        sourceBounds: CGRect,
+        visibleImage: CGRect,
+        canvasSize: CGSize,
+        displayScale: CGFloat
+    ) -> PhotoDetailRequest? {
+        let nativeLong = max(frame.nativeWidth ?? frame.pixelWidth, frame.nativeHeight ?? frame.pixelHeight)
+        let baseLong = max(frame.pixelWidth, frame.pixelHeight)
+        guard nativeLong > baseLong, baseLong > 0 else { return nil }
+        let baseScale = CGFloat(baseLong) / CGFloat(nativeLong)
+        let backingZoomScale = factor * max(1, displayScale) * baseScale
+        let effectiveZoomScale = viewport.pixelMode ? max(1.0, backingZoomScale) : backingZoomScale
+        guard (viewport.pixelMode || min(1.0, effectiveZoomScale) > baseScale * 1.05),
+              frame.hdr == nil,
+              cropSettings == nil,
+              inspectionOverlay == .none,
+              sharpenMaskOverlay == nil,
+              sourceBounds.width > 0, sourceBounds.height > 0,
+              !visibleImage.isNull, visibleImage.width > 0, visibleImage.height > 0 else {
+            return nil
+        }
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let normVisible = CGRect(
+            x: (visibleImage.minX - sourceBounds.minX) / sourceBounds.width,
+            y: (visibleImage.minY - sourceBounds.minY) / sourceBounds.height,
+            width: visibleImage.width / sourceBounds.width,
+            height: visibleImage.height / sourceBounds.height
+        ).intersection(unit)
+        guard !normVisible.isNull, normVisible.width > 0, normVisible.height > 0 else { return nil }
+        let overscan = normVisible.insetBy(dx: -normVisible.width * 0.25, dy: -normVisible.height * 0.25).intersection(unit)
+        let maxEdge = min(2048, max(512, Int(ceil(max(canvasSize.width, canvasSize.height) * max(1, displayScale)))))
+        return PhotoDetailRequest(
+            visibleRect: normVisible,
+            overscanRect: overscan.isNull ? normVisible : overscan,
+            zoomScale: effectiveZoomScale,
+            baseScale: baseScale,
+            maxOutputLongEdge: maxEdge
+        )
+    }
+
     @ViewBuilder private func photo(_ frame: RenderedImage) -> some View {
         if inspectionOverlay == .neutralGray50 {
             Color(red: 128.0 / 255.0, green: 128.0 / 255.0, blue: 128.0 / 255.0)
@@ -243,6 +319,8 @@ struct PhotoCanvas: View {
             InspectionOverlayPhotoView(base: frame.hdr?.sdrImage ?? frame.image, mode: inspectionOverlay)
         } else if let presentation = frame.hdr, let hdrDisplay {
             HDRCanvas(presentation: presentation, state: hdrDisplay)
+        } else if let surface = frame.gpuSurface {
+            SDRSurfaceCanvas(surface: surface, fallbackImage: { frame.image })
         } else {
             Image(decorative: frame.image, scale: 1).resizable().interpolation(.high)
         }

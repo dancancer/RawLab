@@ -4,6 +4,7 @@ import RawLabNativeTypes
 import AppKit
 import ImageIO
 import Foundation
+import IOSurface
 import UniformTypeIdentifiers
 
 extension ExportFormat {
@@ -25,7 +26,70 @@ extension ExportFormat {
 
 
 struct RenderedImage {
-    let image: CGImage
+    private final class ImageBox {
+        private let lock = NSLock()
+        private var materialized: CGImage?
+        let surface: IOSurfaceFrame?
+        let width: Int
+        let height: Int
+
+        init(image: CGImage) {
+            self.materialized = image
+            self.surface = nil
+            self.width = image.width
+            self.height = image.height
+        }
+
+        init(surface: IOSurfaceFrame) {
+            self.materialized = nil
+            self.surface = surface
+            self.width = surface.width
+            self.height = surface.height
+        }
+
+        var hasMaterializedCGImage: Bool {
+            lock.withLock { materialized != nil }
+        }
+
+        var estimatedByteCount: Int {
+            if let surface { return surface.byteCount }
+            return lock.withLock {
+                if let img = materialized { return img.bytesPerRow * img.height }
+                return width * height * 4
+            }
+        }
+
+        func resolvedCGImage() -> CGImage {
+            lock.withLock {
+                if let materialized { return materialized }
+                if let surface, let made = IOSurfaceDisplaySupport.makeCGImage(from: surface) {
+                    materialized = made
+                    return made
+                }
+                let space = CGColorSpace(name: CGColorSpace.sRGB)!
+                let fallback = CGContext(
+                    data: nil,
+                    width: 1,
+                    height: 1,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 4,
+                    space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )!.makeImage()!
+                materialized = fallback
+                return fallback
+            }
+        }
+    }
+
+    private let imageBox: ImageBox
+    var image: CGImage { imageBox.resolvedCGImage() }
+    var gpuSurface: IOSurfaceFrame? { imageBox.surface }
+    var pixelWidth: Int { imageBox.width }
+    var pixelHeight: Int { imageBox.height }
+    var storageIdentity: AnyObject { imageBox }
+    var estimatedByteCount: Int { imageBox.estimatedByteCount }
+    var hasMaterializedCGImage: Bool { imageBox.hasMaterializedCGImage }
     let isFullResolution: Bool
     let clipping: CGImage?
     let histogram: [[Double]]
@@ -39,6 +103,70 @@ struct RenderedImage {
     var nativeWidth: Int? = nil
     var nativeHeight: Int? = nil
     var hdr: HDRPresentation? = nil
+
+    init(
+        image: CGImage,
+        isFullResolution: Bool,
+        clipping: CGImage?,
+        histogram: [[Double]],
+        shadows: Double?,
+        highlights: Double?,
+        baselineEV: Double,
+        metadataEV: Double,
+        asShotWhiteBalance: WhiteBalance?,
+        supportsRawNoiseReduction: Bool,
+        lensInfo: LensInfo? = nil,
+        nativeWidth: Int? = nil,
+        nativeHeight: Int? = nil,
+        hdr: HDRPresentation? = nil
+    ) {
+        self.imageBox = ImageBox(image: image)
+        self.isFullResolution = isFullResolution
+        self.clipping = clipping
+        self.histogram = histogram
+        self.shadows = shadows
+        self.highlights = highlights
+        self.baselineEV = baselineEV
+        self.metadataEV = metadataEV
+        self.asShotWhiteBalance = asShotWhiteBalance
+        self.supportsRawNoiseReduction = supportsRawNoiseReduction
+        self.lensInfo = lensInfo
+        self.nativeWidth = nativeWidth
+        self.nativeHeight = nativeHeight
+        self.hdr = hdr
+    }
+
+    init(
+        gpuSurface: IOSurfaceFrame,
+        isFullResolution: Bool,
+        clipping: CGImage?,
+        histogram: [[Double]],
+        shadows: Double?,
+        highlights: Double?,
+        baselineEV: Double,
+        metadataEV: Double,
+        asShotWhiteBalance: WhiteBalance?,
+        supportsRawNoiseReduction: Bool,
+        lensInfo: LensInfo? = nil,
+        nativeWidth: Int? = nil,
+        nativeHeight: Int? = nil,
+        hdr: HDRPresentation? = nil
+    ) {
+        self.imageBox = ImageBox(surface: gpuSurface)
+        self.isFullResolution = isFullResolution
+        self.clipping = clipping
+        self.histogram = histogram
+        self.shadows = shadows
+        self.highlights = highlights
+        self.baselineEV = baselineEV
+        self.metadataEV = metadataEV
+        self.asShotWhiteBalance = asShotWhiteBalance
+        self.supportsRawNoiseReduction = supportsRawNoiseReduction
+        self.lensInfo = lensInfo
+        self.nativeWidth = nativeWidth
+        self.nativeHeight = nativeHeight
+        self.hdr = hdr
+    }
 }
 
 struct PreviewStatistics {
@@ -46,6 +174,52 @@ struct PreviewStatistics {
     let clipping: CGImage?
     let shadows: Double
     let highlights: Double
+
+    private static func wrapClippingMask(_ mask: inout sony2fuji_buffer, width: Int, height: Int) -> CGImage? {
+        guard let pixels = mask.data else { return nil }
+        let maskSize = mask.size_bytes
+        let maskStride = Int(mask.stride_bytes)
+        let boxedMask = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
+        boxedMask.initialize(to: mask)
+        mask = sony2fuji_buffer()
+        let data = Data(bytesNoCopy: pixels, count: maskSize, deallocator: .custom { _, _ in
+            sony2fuji_release_buffer(boxedMask)
+            boxedMask.deallocate()
+        })
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: data as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: maskStride, space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
+                decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return image
+    }
+
+    static func from(nativeStats stats: inout sony2fuji_image_stats_result_v1, includeClipping: Bool) -> PreviewStatistics? {
+        defer { sony2fuji_release_buffer(&stats.clipping_mask) }
+        let width = Int(stats.width), height = Int(stats.height), count = Double(width * height)
+        guard width > 0, height > 0, count > 0 else { return nil }
+        let histogram: [[Double]] = withUnsafeBytes(of: &stats.bins) { raw in
+            let u32 = raw.bindMemory(to: UInt32.self)
+            return (0..<3).map { channel in
+                (0..<256).map { Double(u32[channel * 256 + $0]) }
+            }
+        }
+        guard histogram.allSatisfy({ $0.reduce(0, +) == count }) else { return nil }
+        var clippingImage: CGImage?
+        if includeClipping {
+            guard stats.clipping_computed != 0,
+                  let wrapped = wrapClippingMask(&stats.clipping_mask, width: width, height: height) else {
+                return nil
+            }
+            clippingImage = wrapped
+        }
+        return PreviewStatistics(
+            histogram: histogram,
+            clipping: clippingImage,
+            shadows: Double(stats.shadows) / count,
+            highlights: Double(stats.highlights) / count
+        )
+    }
 
     static func analyze(_ buffer: inout sony2fuji_buffer, includeClipping: Bool = true) -> PreviewStatistics? {
         var bins = [UInt32](repeating: 0, count: 768)
@@ -65,22 +239,8 @@ struct PreviewStatistics {
         guard count > 0, histogram.allSatisfy({ $0.reduce(0, +) == count }) else { return nil }
         var clippingImage: CGImage?
         if includeClipping {
-            guard let pixels = mask.data else { return nil }
-            let maskSize = mask.size_bytes
-            let maskStride = Int(mask.stride_bytes)
-            let boxedMask = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
-            boxedMask.initialize(to: mask)
-            mask = sony2fuji_buffer()
-            let data = Data(bytesNoCopy: pixels, count: maskSize, deallocator: .custom { _, _ in
-                sony2fuji_release_buffer(boxedMask)
-                boxedMask.deallocate()
-            })
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: data as CFData),
-                  let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                    bytesPerRow: maskStride, space: space,
-                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider,
-                    decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-            clippingImage = image
+            guard let wrapped = wrapClippingMask(&mask, width: width, height: height) else { return nil }
+            clippingImage = wrapped
         }
         return PreviewStatistics(histogram: histogram, clipping: clippingImage,
             shadows: Double(black) / count, highlights: Double(white) / count)
@@ -222,8 +382,29 @@ final class RenderEngine {
         aiModelStore.resolveModelDirectory(override: resolvedAIModelOverride, bundled: bundledAIModel)
     }
     static var resolvedAIModelDirectory: URL? { resolvedAIModelSource?.url }
+    private struct SurfaceDimensionKey: Hashable {
+        let path: String
+        let modified: Date?
+        let size: UInt64?
+        let fileNumber: UInt64
+        let geometrySignature: String
+        let edge: Int?
+        let referenceLongEdge: Int?
+        let viewportPreview: Bool
+    }
+    private struct NativeGeometryKey: Hashable {
+        let path: String
+        let modified: Date?
+        let size: UInt64?
+        let fileNumber: UInt64
+        let geometrySignature: String
+    }
+
     private let gpuMode: sony2fuji_gpu_mode
     private let statisticsProvider: (inout sony2fuji_buffer, Bool) -> PreviewStatistics?
+    private let usesDefaultStatisticsProvider: Bool
+    private var surfaceSizeCache: [SurfaceDimensionKey: (width: Int, height: Int)] = [:]
+    private var nativeGeometrySizeCache: [NativeGeometryKey: (width: Int, height: Int)] = [:]
     static var x3fAvailable: Bool { sony2fuji_x3f_available() != 0 }
     static func isX3fInput(_ url: URL?) -> Bool { url?.pathExtension.lowercased() == "x3f" }
     static func isNormalX3f(_ url: URL, settings: Adjustments) -> Bool {
@@ -285,14 +466,20 @@ final class RenderEngine {
         try ExportMetadata.preserve(from: source, in: destination, fallbackSourceProperties: fallback)
     }
     init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, lensDatabaseURL: URL? = nil,
-         statisticsProviderWithClipping: @escaping (inout sony2fuji_buffer, Bool) -> PreviewStatistics? = { buffer, includeClipping in
-             PreviewStatistics.analyze(&buffer, includeClipping: includeClipping)
-         },
+         statisticsProviderWithClipping: ((inout sony2fuji_buffer, Bool) -> PreviewStatistics?)? = nil,
          aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory, aiCacheDirectory: URL? = nil,
          aiBackend: sony2fuji_ai_backend = SONY2FUJI_AI_AUTO) throws {
         RawLabNativeBootstrap.registerAll()
         self.gpuMode = gpuMode
-        self.statisticsProvider = statisticsProviderWithClipping
+        if let customProvider = statisticsProviderWithClipping {
+            self.usesDefaultStatisticsProvider = false
+            self.statisticsProvider = customProvider
+        } else {
+            self.usesDefaultStatisticsProvider = true
+            self.statisticsProvider = { buffer, includeClipping in
+                PreviewStatistics.analyze(&buffer, includeClipping: includeClipping)
+            }
+        }
         self.lensDatabaseURL = lensDatabaseURL
         self.aiModelDirectory = aiModelDirectory
         self.aiBackend = aiBackend
@@ -312,7 +499,15 @@ final class RenderEngine {
     }
 
     func recreateSession() throws {
+        releaseSurfaceCaches()
         try resetSession()
+    }
+
+    func releaseSurfaceCaches() {
+        surfaceSizeCache.removeAll()
+        nativeGeometrySizeCache.removeAll()
+        displayCache = nil
+        hdrSources.clear()
     }
 
     private func resetSession() throws {
@@ -853,6 +1048,112 @@ final class RenderEngine {
         return ProcessingMigrationOutcome(native)
     }
 
+    private static func metalIOSurfaceSupported(gpuMode: sony2fuji_gpu_mode) -> Bool {
+        guard gpuMode != SONY2FUJI_GPU_OFF else { return false }
+        var caps = sony2fuji_gpu_surface_caps_v1()
+        caps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION
+        caps.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_surface_caps_v1>.size)
+        guard sony2fuji_gpu_query_surface_caps(UInt32(gpuMode.rawValue), &caps) == SONY2FUJI_STATUS_OK else {
+            return false
+        }
+        return (caps.supported_surface_kinds & (1 << SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE.rawValue)) != 0
+    }
+
+    private static func scaleEdgeHalfUp(_ src: Int, num: Int, den: Int) -> Int? {
+        guard src > 0, num > 0, den > 0 else { return nil }
+        let scaled = (UInt64(src) * UInt64(num) + UInt64(den / 2)) / UInt64(den)
+        guard scaled <= UInt64(Int.max) else { return nil }
+        return max(1, Int(scaled))
+    }
+
+    private func dimensionKeys(for url: URL, settings: Adjustments, edge: Int?, referenceLongEdge: Int?, viewportPreview: Bool) -> (dim: SurfaceDimensionKey, native: NativeGeometryKey)? {
+        guard let fileKey = try? RawWhiteBalanceCacheKey(url) else { return nil }
+        let geomSig = "\(settings.geometrySettings)|\(settings.lensSettings)|\(settings.x3fMode)"
+        let dim = SurfaceDimensionKey(
+            path: fileKey.file.path,
+            modified: fileKey.modified,
+            size: fileKey.size,
+            fileNumber: fileKey.fileNumber,
+            geometrySignature: geomSig,
+            edge: edge,
+            referenceLongEdge: referenceLongEdge,
+            viewportPreview: viewportPreview
+        )
+        let native = NativeGeometryKey(
+            path: fileKey.file.path,
+            modified: fileKey.modified,
+            size: fileKey.size,
+            fileNumber: fileKey.fileNumber,
+            geometrySignature: geomSig
+        )
+        return (dim, native)
+    }
+
+    private func predictedSurfaceSize(dimKey: SurfaceDimensionKey, nativeKey: NativeGeometryKey, isRaster: Bool, edge: Int?, referenceLongEdge: Int?) -> (width: Int, height: Int)? {
+        if let exact = surfaceSizeCache[dimKey] {
+            return exact
+        }
+        guard !isRaster, let native = nativeGeometrySizeCache[nativeKey] else {
+            return nil
+        }
+        let maxEdge = max(native.width, native.height)
+        guard maxEdge > 0 else { return nil }
+        if let edge {
+            guard let w = Self.scaleEdgeHalfUp(native.width, num: edge, den: maxEdge),
+                  let h = Self.scaleEdgeHalfUp(native.height, num: edge, den: maxEdge) else {
+                return nil
+            }
+            return (w, h)
+        }
+        if let ref = referenceLongEdge {
+            if ref >= maxEdge { return native }
+            guard let w = Self.scaleEdgeHalfUp(native.width, num: ref, den: maxEdge),
+                  let h = Self.scaleEdgeHalfUp(native.height, num: ref, den: maxEdge) else {
+                return nil
+            }
+            return (w, h)
+        }
+        return native
+    }
+
+    private func makeProcessingError(_ status: sony2fuji_status, url: URL, settings: Adjustments, lut: URL?, output: URL?) -> Error {
+        let x3fError = String(cString: sony2fuji_session_x3f_error(session))
+        if !x3fError.isEmpty {
+            return RenderError.failed(L10n.format("无法正常显影 X3F：%@", x3fError))
+        }
+        if status == SONY2FUJI_STATUS_AI_NOT_READY ||
+            (settings.aiDenoiseEnabled && sony2fuji_session_get_ai_error(session).pointee != 0) {
+            return aiError(status)
+        }
+        if !Self.isRasterInput(url) && settings.masterRecipe != nil && status == SONY2FUJI_STATUS_UNSUPPORTED &&
+            sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE {
+            return RenderError.failed(L10n.text("此 RAW 无法解析拍摄白平衡，不能应用配方色调。"))
+        }
+        return RenderError.processing(status, input: url, look: lut, output: output, session: session)
+    }
+
+    private static func wrapRGBABuffer(_ buffer: inout sony2fuji_buffer) throws -> CGImage {
+        guard let pointer = buffer.data else { throw RenderError.failed(L10n.text("处理结果为空")) }
+        let width = Int(buffer.width), height = Int(buffer.height)
+        let bufferSize = buffer.size_bytes
+        let strideBytes = Int(buffer.stride_bytes)
+        let boxedBuffer = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
+        boxedBuffer.initialize(to: buffer)
+        buffer = sony2fuji_buffer()
+        let data = Data(bytesNoCopy: pointer, count: bufferSize, deallocator: .custom { _, _ in
+            sony2fuji_release_buffer(boxedBuffer)
+            boxedBuffer.deallocate()
+        })
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let bitmap = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8,
+                bitsPerPixel: 32, bytesPerRow: strideBytes, space: space,
+                bitmapInfo: bitmap, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { throw RenderError.failed(L10n.text("无法显示处理结果")) }
+        return image
+    }
+
     /// `referenceLongEdge` 仅用于 `edge == nil` 的中性基准帧：FINAL 质量路径加
     /// 「只降不放大」的长边封顶（Q8）；`edge != nil` 的按需预览不受影响。
     func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
@@ -896,6 +1197,105 @@ final class RenderEngine {
                                         aiDenoiseBlend: plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0,
                                         outputSharpening: effectiveSharpening)
             : nil
+        let raster = Self.isRasterInput(url)
+        let dimKeys = output == nil ? dimensionKeys(for: url, settings: plan.settings, edge: edge, referenceLongEdge: referenceLongEdge, viewportPreview: viewportPreview) : nil
+
+        if output == nil,
+           usesDefaultStatisticsProvider,
+           let dimKeys,
+           Self.metalIOSurfaceSupported(gpuMode: gpuMode),
+           let targetSize = predictedSurfaceSize(dimKey: dimKeys.dim, nativeKey: dimKeys.native, isRaster: raster, edge: edge, referenceLongEdge: referenceLongEdge),
+           let surfaceFrame = IOSurfaceDisplaySupport.makeSurfaceFrame(
+               width: targetSize.width,
+               height: targetSize.height,
+               pixelFormatCode: IOSurfaceDisplaySupport.bgra8PixelFormatCode,
+               corePixelFormat: SONY2FUJI_PIXEL_BGRA8.rawValue
+           ) {
+            var surfaceOptions = options
+            surfaceOptions.output_target = SONY2FUJI_TARGET_GPU_SURFACE
+            var surfaceDesc = sony2fuji_gpu_surface_desc_v1()
+            surfaceDesc.version = UInt32(SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION)
+            surfaceDesc.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_surface_desc_v1>.size)
+            surfaceDesc.surface_kind = UInt32(SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE.rawValue)
+            surfaceDesc.pixel_format = SONY2FUJI_PIXEL_BGRA8.rawValue
+            surfaceDesc.width = UInt32(surfaceFrame.width)
+            surfaceDesc.height = UInt32(surfaceFrame.height)
+            surfaceDesc.stride_bytes = UInt32(surfaceFrame.bytesPerRow)
+            surfaceDesc.native_handle = Unmanaged.passUnretained(surfaceFrame.surface).toOpaque()
+
+            var nativeStats = sony2fuji_image_stats_result_v1()
+            nativeStats.version = UInt32(SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION)
+            nativeStats.struct_size = UInt32(MemoryLayout<sony2fuji_image_stats_result_v1>.size)
+            nativeStats.flags = UInt32(SONY2FUJI_STATS_HISTOGRAM.rawValue) |
+                (includeClipping ? UInt32(SONY2FUJI_STATS_CLIPPING.rawValue) : 0)
+            defer { sony2fuji_release_buffer(&nativeStats.clipping_mask) }
+
+            let surfaceStatus = try withInput(url, options: &surfaceOptions) { inputOptions in
+                if let binarySnapshot, let session {
+                    let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                        sony2fuji_apply_params_binary(session, ptr, count)
+                    }
+                    guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                    if includeStatistics {
+                        return sony2fuji_session_render_surface_committed(session, &inputOptions, &surfaceDesc, &nativeStats, nil)
+                    }
+                    return sony2fuji_session_render_surface_committed(session, &inputOptions, &surfaceDesc, nil, nil)
+                }
+                paramChannel.invalidate()
+                return plan.editStateJSON.withCString { json in
+                    if includeStatistics {
+                        return sony2fuji_session_render_surface(session, &inputOptions, json, &surfaceDesc, &nativeStats, nil)
+                    }
+                    return sony2fuji_session_render_surface(session, &inputOptions, json, &surfaceDesc, nil, nil)
+                }
+            }
+            if surfaceStatus == SONY2FUJI_STATUS_OK {
+                var baseline: Float = 0, metadata: Float = 0
+                guard raster || sony2fuji_session_get_raw_exposure(session, &baseline, &metadata) == SONY2FUJI_STATUS_OK else {
+                    throw RenderError.failed(L10n.text("无法读取基础曝光"))
+                }
+                var temperature: Float = 0, tint: Float = 0
+                let calibrated = !raster && sony2fuji_session_get_effective_raw_white_balance(session, &temperature, &tint) == SONY2FUJI_STATUS_OK
+                var noiseReductionSupported: Int32 = 0
+                if !raster { _ = sony2fuji_session_get_raw_noise_reduction_support(session, &noiseReductionSupported) }
+                let cameraWhiteBalance = calibrated ? WhiteBalance(temperature: Double(temperature), tint: Double(tint)) : nil
+                var nativeWidth: UInt32 = 0, nativeHeight: UInt32 = 0
+                guard sony2fuji_session_get_geometry_size(session, &nativeWidth, &nativeHeight) == SONY2FUJI_STATUS_OK else {
+                    throw RenderError.failed(L10n.text("无效的几何参数"))
+                }
+                if raster, let cached = displayCache?.image, cached.isProxy, let sourceSize = cached.nativeSize {
+                    let native = try hdrNativeGeometrySize(sourceSize, geometry: settings.geometrySettings)
+                    nativeWidth = UInt32(native.width); nativeHeight = UInt32(native.height)
+                }
+                let statistics = includeStatistics ? PreviewStatistics.from(nativeStats: &nativeStats, includeClipping: includeClipping) : nil
+                if !includeStatistics || statistics != nil {
+                    surfaceSizeCache[dimKeys.dim] = (width: surfaceFrame.width, height: surfaceFrame.height)
+                    let nativeLongEdge = max(Int(nativeWidth), Int(nativeHeight))
+                    let referenceDownsampled = edge == nil && referenceLongEdge.map { nativeLongEdge > $0 } == true
+                    return RenderedImage(
+                        gpuSurface: surfaceFrame,
+                        isFullResolution: edge == nil && !referenceDownsampled,
+                        clipping: statistics?.clipping,
+                        histogram: statistics?.histogram ?? [],
+                        shadows: statistics?.shadows,
+                        highlights: statistics?.highlights,
+                        baselineEV: Double(baseline),
+                        metadataEV: Double(metadata),
+                        asShotWhiteBalance: cameraWhiteBalance,
+                        supportsRawNoiseReduction: noiseReductionSupported == 1,
+                        lensInfo: raster ? nil : lensInfo(for: url),
+                        nativeWidth: Int(nativeWidth),
+                        nativeHeight: Int(nativeHeight)
+                    )
+                }
+            } else if surfaceStatus == SONY2FUJI_STATUS_UNSUPPORTED {
+                surfaceSizeCache.removeValue(forKey: dimKeys.dim)
+                paramChannel.invalidate()
+            } else {
+                throw makeProcessingError(surfaceStatus, url: url, settings: plan.settings, lut: lut, output: output)
+            }
+        }
+
         let status = try withInput(url, options: &options) { inputOptions in
             (destinationURL?.path ?? "").withCString { destination in
                 inputOptions.output_path = destinationURL == nil ? nil : destination
@@ -913,19 +1313,7 @@ final class RenderEngine {
             }
         }
         guard status == SONY2FUJI_STATUS_OK else {
-            let x3fError = String(cString: sony2fuji_session_x3f_error(session))
-            if !x3fError.isEmpty {
-                throw RenderError.failed(L10n.format("无法正常显影 X3F：%@", x3fError))
-            }
-            if status == SONY2FUJI_STATUS_AI_NOT_READY ||
-                (plan.settings.aiDenoiseEnabled && sony2fuji_session_get_ai_error(session).pointee != 0) {
-                throw aiError(status)
-            }
-            if !Self.isRasterInput(url) && plan.settings.masterRecipe != nil && status == SONY2FUJI_STATUS_UNSUPPORTED &&
-                sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE {
-                throw RenderError.failed(L10n.text("此 RAW 无法解析拍摄白平衡，不能应用配方色调。"))
-            }
-            throw RenderError.processing(status, input: url, look: lut, output: output, session: session)
+            throw makeProcessingError(status, url: url, settings: plan.settings, lut: lut, output: output)
         }
         if let output {
             let targetURL = destinationURL ?? output
@@ -943,11 +1331,9 @@ final class RenderEngine {
             return nil
         }
         var baseline: Float = 0, metadata: Float = 0
-        let raster = Self.isRasterInput(url)
         guard raster || sony2fuji_session_get_raw_exposure(session, &baseline, &metadata) == SONY2FUJI_STATUS_OK else {
             throw RenderError.failed(L10n.text("无法读取基础曝光"))
         }
-        guard let pointer = buffer.data else { throw RenderError.failed(L10n.text("处理结果为空")) }
         var temperature: Float = 0, tint: Float = 0
         let calibrated = !raster && sony2fuji_session_get_effective_raw_white_balance(session, &temperature, &tint) == SONY2FUJI_STATUS_OK
         var noiseReductionSupported: Int32 = 0
@@ -958,27 +1344,20 @@ final class RenderEngine {
         guard sony2fuji_session_get_geometry_size(session, &nativeWidth, &nativeHeight) == SONY2FUJI_STATUS_OK else {
             throw RenderError.failed(L10n.text("无效的几何参数"))
         }
-        if raster,let cached=displayCache?.image,cached.isProxy,let sourceSize=cached.nativeSize {
-            let native=try hdrNativeGeometrySize(sourceSize,geometry:settings.geometrySettings)
-            nativeWidth=UInt32(native.width); nativeHeight=UInt32(native.height)
+        if raster, let cached = displayCache?.image, cached.isProxy, let sourceSize = cached.nativeSize {
+            let native = try hdrNativeGeometrySize(sourceSize, geometry: settings.geometrySettings)
+            nativeWidth = UInt32(native.width); nativeHeight = UInt32(native.height)
+        }
+        if let dimKeys {
+            if surfaceSizeCache.count >= 64 { surfaceSizeCache.removeAll(keepingCapacity: true) }
+            surfaceSizeCache[dimKeys.dim] = (width: width, height: height)
+            if !raster && nativeWidth > 0 && nativeHeight > 0 {
+                if nativeGeometrySizeCache.count >= 64 { nativeGeometrySizeCache.removeAll(keepingCapacity: true) }
+                nativeGeometrySizeCache[dimKeys.native] = (width: Int(nativeWidth), height: Int(nativeHeight))
+            }
         }
         let statistics = includeStatistics ? statisticsProvider(&buffer, includeClipping) : nil
-        let bufferSize = buffer.size_bytes
-        let strideBytes = Int(buffer.stride_bytes)
-        let boxedBuffer = UnsafeMutablePointer<sony2fuji_buffer>.allocate(capacity: 1)
-        boxedBuffer.initialize(to: buffer)
-        buffer = sony2fuji_buffer()
-        let data = Data(bytesNoCopy: pointer, count: bufferSize, deallocator: .custom { _, _ in
-            sony2fuji_release_buffer(boxedBuffer)
-            boxedBuffer.deallocate()
-        })
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let bitmap = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
-        guard let provider = CGDataProvider(data: data as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8,
-                bitsPerPixel: 32, bytesPerRow: strideBytes, space: space,
-                bitmapInfo: bitmap, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-        else { throw RenderError.failed(L10n.text("无法显示处理结果")) }
+        let image = try Self.wrapRGBABuffer(&buffer)
         // Q8：被长边上限降过样的参考帧如实标记为非原生帧；参考缓存的键不含面板
         // 尺寸（见 EditorModel+Rendering），面板变化直接命中封顶基准，不靠此标志兜底。
         let nativeLongEdge = max(Int(nativeWidth), Int(nativeHeight))
@@ -988,6 +1367,54 @@ final class RenderEngine {
             baselineEV: Double(baseline), metadataEV: Double(metadata), asShotWhiteBalance: cameraWhiteBalance,
             supportsRawNoiseReduction: noiseReductionSupported == 1, lensInfo: raster ? nil : lensInfo(for: url),
             nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
+    }
+
+    func renderViewportTile(_ url: URL, settings: Adjustments, lut: URL?, normalizedRect: CGRect, maxOutputLongEdge: Int) throws -> (image: CGImage, normalizedRect: CGRect, fullNativeSize: CGSize) {
+        let clampedEdge = max(64, maxOutputLongEdge)
+        let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: clampedEdge, output: nil,
+            interactive: false, exportLongEdge: nil, viewportPreview: true)
+        var options = plan.options
+        var roi = sony2fuji_viewport_roi()
+        roi.struct_size = UInt32(MemoryLayout<sony2fuji_viewport_roi>.size)
+        roi.enabled = 1
+        roi.norm_x0 = Double(max(0, min(1, normalizedRect.minX)))
+        roi.norm_y0 = Double(max(0, min(1, normalizedRect.minY)))
+        roi.norm_x1 = Double(max(0, min(1, normalizedRect.maxX)))
+        roi.norm_y1 = Double(max(0, min(1, normalizedRect.maxY)))
+        roi.max_output_long_edge = UInt32(clampedEdge)
+
+        var outRoi = sony2fuji_viewport_roi_result()
+        outRoi.struct_size = UInt32(MemoryLayout<sony2fuji_viewport_roi_result>.size)
+        var buffer = sony2fuji_buffer()
+        defer { sony2fuji_release_buffer(&buffer) }
+
+        let status = try withInput(url, options: &options) { inputOptions in
+            paramChannel.invalidate()
+            return withUnsafePointer(to: &roi) { roiPtr in
+                inputOptions.viewport_roi = roiPtr
+                return plan.editStateJSON.withCString { json in
+                    sony2fuji_session_render(session, &inputOptions, json, &buffer, &outRoi)
+                }
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else {
+            throw makeProcessingError(status, url: url, settings: plan.settings, lut: lut, output: nil)
+        }
+        guard outRoi.active != 0,
+              outRoi.full_native_width > 0, outRoi.full_native_height > 0,
+              outRoi.native_x1 > outRoi.native_x0, outRoi.native_y1 > outRoi.native_y0 else {
+            throw RenderError.failed(L10n.text("无法显示处理结果"))
+        }
+        let image = try Self.wrapRGBABuffer(&buffer)
+        let fullW = CGFloat(outRoi.full_native_width)
+        let fullH = CGFloat(outRoi.full_native_height)
+        let actualNorm = CGRect(
+            x: CGFloat(outRoi.native_x0) / fullW,
+            y: CGFloat(outRoi.native_y0) / fullH,
+            width: CGFloat(outRoi.native_x1 - outRoi.native_x0) / fullW,
+            height: CGFloat(outRoi.native_y1 - outRoi.native_y0) / fullH
+        )
+        return (image, actualNorm, CGSize(width: fullW, height: fullH))
     }
 
     private func renderHDR(_ url: URL,settings: Adjustments,edge: Int?,output: URL?,longEdge: Int?,format: ExportFormat?,outputSharpening: OutputSharpening = .off, interactive: Bool = false) throws -> RenderedImage? {

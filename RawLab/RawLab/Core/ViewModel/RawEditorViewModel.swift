@@ -3,16 +3,143 @@ import RawLabNative
 import CoreGraphics
 import Foundation
 import ImageIO
+import Observation
 import UIKit
 
-final class RawEditorViewModel: ObservableObject {
+@Observable
+final class RawEditorViewModel {
+    @Observable
+    final class CanvasState {
+        var storedPreviewImage: UIImage?
+        var previewSurface: IOSurfaceFrame?
+        var storedBasePreviewImage: UIImage?
+        var basePreviewSurface: IOSurfaceFrame?
+        var sharpenMaskPreviewActive = false
+        var sharpenMaskOverlay: UIImage?
+        var detailOverlay: PhotoDetailOverlay?
+        var detailTiles: [PhotoDetailOverlay] = []
+        var detailBacking: PhotoDetailBacking?
+        var hdrPresentation: HDRPresentation?
+        var hdrReference: HDRPresentation?
+        var nativeImageSize: CGSize?
+        var sourceNativeSize: CGSize?
+        var hasImage = false
+        var previewRendering = false
+        var previewResizePending = false
+        var previewFailed = false
+    }
+
+    @Observable
+    final class SettingsState {
+        var unreadableLooks: [LookLibrary.UnreadableLook] = []
+        var availableLUTs: [LUTOption] = []
+        var lookBrowser = LookBrowserState()
+        var recentLooks = RecentLooks()
+        var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
+        var lensInfo: LensInfo?
+    }
+
+    @Observable
+    final class ToolState {
+        var histogram: Sony2FujiProcessor.RGBHistogram? = nil
+        var baseHistogram: Sony2FujiProcessor.RGBHistogram? = nil
+        var adjustmentInteractionRejected = false
+        var adjustmentHistoryRevision = UUID()
+        var adjustmentRestoredSettings: RawSettings?
+        var adjustmentHistoryResults: [IOSAdjustmentTransferOutcome] = []
+        var adjustmentPreparing = false
+    }
+
+    @Observable
+    final class DocumentState {
+        var sourceIsHDR = false
+        var rawHDRSource: HDRSourceInfo?
+        var cameraHDRPreflight = false
+        var sourceFile: PhotoSourceFile?
+        var sourceRevision = UUID()
+        var importedPhotoRevision = UUID()
+        var sourceDisplayName: String?
+        var processingMigrationReceipt: ProcessingMigrationReceipt<PhotoEditState>?
+        var matchingProcessing = false
+        var quickPresetsVisible = false
+        var quickPresetState = IOSQuickPresetState.idle
+    }
+
+    @Observable
+    final class ExportState {
+        var isExportingHDR = false
+        var hdrExportProgress: Double? = nil
+        var isStoppingHDRExport = false
+        var collectionExportPreparing = false
+        var collectionExportFreezing = false
+        var collectionExportReview: IOSCollectionExportReview?
+        var collectionExportError: String?
+    }
+
+    @Observable
+    final class StatusState {
+        var statusMessage: String?
+        var transferResultNotices: [String] = []
+        var statusHasDiagnostics = false
+        var retryLegacyX3fImport: ((@escaping (RawSettings) -> Void) -> Void)?
+        var resetUnusableImportRecord: ((((RawSettings) -> Void)?) -> Void)?
+        var isBusy = false
+        var isLoadingLUTs = false
+        var isImportingLooks = false
+        var isUpdatingLooks = false
+        var editSaveState: EditSaveState = .idle
+    }
+
+    let canvasState = CanvasState()
+    let settingsState = SettingsState()
+    let toolState = ToolState()
+    let documentState = DocumentState()
+    let exportState = ExportState()
+    let statusState = StatusState()
+
     enum PreviewQuality: Equatable {
         case interactive
         case final
     }
 
-    @Published var previewImage: UIImage? {
-        didSet {
+    var previewSurface: IOSurfaceFrame? {
+        get { canvasState.previewSurface }
+        set { canvasState.previewSurface = newValue }
+    }
+
+    var basePreviewSurface: IOSurfaceFrame? {
+        get { canvasState.basePreviewSurface }
+        set { canvasState.basePreviewSurface = newValue }
+    }
+
+    func setPreviewSurfaceFrame(_ surface: IOSurfaceFrame?) {
+        canvasState.previewSurface = surface
+        canvasState.storedPreviewImage = nil
+        if sharpenMaskPreviewActive {
+            updateSharpenMaskPreviewIfNeeded(
+                radius: currentPreviewSettings.sharpenV2Settings.radius,
+                masking: currentPreviewSettings.sharpenV2Settings.masking
+            )
+        }
+    }
+
+    func setBasePreviewSurfaceFrame(_ surface: IOSurfaceFrame?) {
+        canvasState.basePreviewSurface = surface
+        canvasState.storedBasePreviewImage = nil
+    }
+
+    var previewImage: UIImage? {
+        get {
+            if let existing = canvasState.storedPreviewImage { return existing }
+            guard let surface = canvasState.previewSurface,
+                  let cg = IOSurfaceDisplaySupport.makeCGImage(from: surface) else { return nil }
+            let image = UIImage(cgImage: cg, scale: 1, orientation: .up)
+            canvasState.storedPreviewImage = image
+            return image
+        }
+        set {
+            canvasState.storedPreviewImage = newValue
+            canvasState.previewSurface = nil
             if sharpenMaskPreviewActive {
                 updateSharpenMaskPreviewIfNeeded(
                     radius: currentPreviewSettings.sharpenV2Settings.radius,
@@ -21,45 +148,123 @@ final class RawEditorViewModel: ObservableObject {
             }
         }
     }
-    @Published var sharpenMaskPreviewActive = false
-    @Published var sharpenMaskOverlay: UIImage?
+    var sharpenMaskPreviewActive: Bool {
+        get { canvasState.sharpenMaskPreviewActive }
+        set { canvasState.sharpenMaskPreviewActive = newValue }
+    }
+    var sharpenMaskOverlay: UIImage? {
+        get { canvasState.sharpenMaskOverlay }
+        set { canvasState.sharpenMaskOverlay = newValue }
+    }
     private let sharpenMaskQueue = DispatchQueue(label: "com.rawlab.sharpen-mask", qos: .userInitiated)
-    private var sharpenMaskRequestEpoch: UInt64 = 0
-    private var cachedMaskSourceFrameID: ObjectIdentifier?
-    private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
-    private var cachedMaskSourceData: Data?
-    @Published var detailOverlay: PhotoDetailOverlay?
-    @Published var detailTiles: [PhotoDetailOverlay] = []
-    @Published var detailBacking: PhotoDetailBacking?
-    @Published var hdrPresentation: HDRPresentation?
-    @Published var hdrReference: HDRPresentation?
-    @Published var sourceIsHDR=false
-    @Published var rawHDRSource: HDRSourceInfo?
+    @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
+    @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
+    @ObservationIgnored private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
+    @ObservationIgnored private var cachedMaskSourceData: Data?
+    var detailOverlay: PhotoDetailOverlay? {
+        get { canvasState.detailOverlay }
+        set { canvasState.detailOverlay = newValue }
+    }
+    var detailTiles: [PhotoDetailOverlay] {
+        get { canvasState.detailTiles }
+        set { canvasState.detailTiles = newValue }
+    }
+    var detailBacking: PhotoDetailBacking? {
+        get { canvasState.detailBacking }
+        set { canvasState.detailBacking = newValue }
+    }
+    var hdrPresentation: HDRPresentation? {
+        get { canvasState.hdrPresentation }
+        set { canvasState.hdrPresentation = newValue }
+    }
+    var hdrReference: HDRPresentation? {
+        get { canvasState.hdrReference }
+        set { canvasState.hdrReference = newValue }
+    }
+    var sourceIsHDR: Bool {
+        get { documentState.sourceIsHDR }
+        set { documentState.sourceIsHDR = newValue }
+    }
+    var rawHDRSource: HDRSourceInfo? {
+        get { documentState.rawHDRSource }
+        set { documentState.rawHDRSource = newValue }
+    }
     var sourceSupportsCameraHDR: Bool { rawHDRSource != nil }
     var sourceIsProRAW: Bool { rawHDRSource?.isProRAW == true }
-    @Published var cameraHDRPreflight=false
-    var importPreviousRevision: UUID?
-    @Published var nativeImageSize: CGSize?
-    @Published var sourceNativeSize: CGSize?
-    @Published var basePreviewImage: UIImage?
-    @Published var hasImage = false
-    @Published var statusMessage: String? {
-        didSet {
+    var cameraHDRPreflight: Bool {
+        get { documentState.cameraHDRPreflight }
+        set { documentState.cameraHDRPreflight = newValue }
+    }
+    @ObservationIgnored var importPreviousRevision: UUID?
+    var nativeImageSize: CGSize? {
+        get { canvasState.nativeImageSize }
+        set { canvasState.nativeImageSize = newValue }
+    }
+    var sourceNativeSize: CGSize? {
+        get { canvasState.sourceNativeSize }
+        set { canvasState.sourceNativeSize = newValue }
+    }
+    var basePreviewImage: UIImage? {
+        get {
+            if let existing = canvasState.storedBasePreviewImage { return existing }
+            guard let surface = canvasState.basePreviewSurface,
+                  let cg = IOSurfaceDisplaySupport.makeCGImage(from: surface) else { return nil }
+            let image = UIImage(cgImage: cg, scale: 1, orientation: .up)
+            canvasState.storedBasePreviewImage = image
+            return image
+        }
+        set {
+            canvasState.storedBasePreviewImage = newValue
+            canvasState.basePreviewSurface = nil
+        }
+    }
+    var hasImage: Bool {
+        get { canvasState.hasImage }
+        set { canvasState.hasImage = newValue }
+    }
+    var statusMessage: String? {
+        get { statusState.statusMessage }
+        set {
+            statusState.statusMessage = newValue
             statusHasDiagnostics = false
             retryLegacyX3fImport = nil
             resetUnusableImportRecord = nil
         }
     }
     // Q3/Q4：粘贴提示（已翻译文案）。非阻塞：粘贴 Sheet 打开时由 Sheet 展示，否则由根视图横幅展示。
-    @Published var transferResultNotices: [String] = []
-    var hdrResourceNotice = HDRResourceNotice()
-    @Published var statusHasDiagnostics = false
-    @Published var retryLegacyX3fImport: ((@escaping (RawSettings) -> Void) -> Void)?
-    @Published var resetUnusableImportRecord: ((((RawSettings) -> Void)?) -> Void)?
-    @Published var isBusy = false
-    @Published var isExportingHDR = false
-    @Published var hdrExportProgress: Double? = nil
-    @Published var isStoppingHDRExport = false
+    var transferResultNotices: [String] {
+        get { statusState.transferResultNotices }
+        set { statusState.transferResultNotices = newValue }
+    }
+    @ObservationIgnored var hdrResourceNotice = HDRResourceNotice()
+    var statusHasDiagnostics: Bool {
+        get { statusState.statusHasDiagnostics }
+        set { statusState.statusHasDiagnostics = newValue }
+    }
+    var retryLegacyX3fImport: ((@escaping (RawSettings) -> Void) -> Void)? {
+        get { statusState.retryLegacyX3fImport }
+        set { statusState.retryLegacyX3fImport = newValue }
+    }
+    var resetUnusableImportRecord: ((((RawSettings) -> Void)?) -> Void)? {
+        get { statusState.resetUnusableImportRecord }
+        set { statusState.resetUnusableImportRecord = newValue }
+    }
+    var isBusy: Bool {
+        get { statusState.isBusy }
+        set { statusState.isBusy = newValue }
+    }
+    var isExportingHDR: Bool {
+        get { exportState.isExportingHDR }
+        set { exportState.isExportingHDR = newValue }
+    }
+    var hdrExportProgress: Double? {
+        get { exportState.hdrExportProgress }
+        set { exportState.hdrExportProgress = newValue }
+    }
+    var isStoppingHDRExport: Bool {
+        get { exportState.isStoppingHDRExport }
+        set { exportState.isStoppingHDRExport = newValue }
+    }
     final class ExportCancellation {
         private let lock = NSLock()
         private var cancelled = false
@@ -79,15 +284,24 @@ final class RawEditorViewModel: ObservableObject {
         var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
         func cancel() { lock.lock(); cancelled = true; lock.unlock() }
     }
-    var activeImportCancellation: ImportCancellation?
-    @Published var previewRendering = false
-    @Published var previewResizePending = false
-    @Published var previewFailed = false
-    var hslSourceRevision: UInt64 = 1
-    var hslFrameRevision: UInt64 = 0
-    var acceptedPreviewRequest: PreviewRequest?
-    var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
-    var committedPreviewSettings: RawSettings?
+    @ObservationIgnored var activeImportCancellation: ImportCancellation?
+    var previewRendering: Bool {
+        get { canvasState.previewRendering }
+        set { canvasState.previewRendering = newValue }
+    }
+    var previewResizePending: Bool {
+        get { canvasState.previewResizePending }
+        set { canvasState.previewResizePending = newValue }
+    }
+    var previewFailed: Bool {
+        get { canvasState.previewFailed }
+        set { canvasState.previewFailed = newValue }
+    }
+    @ObservationIgnored var hslSourceRevision: UInt64 = 1
+    @ObservationIgnored var hslFrameRevision: UInt64 = 0
+    @ObservationIgnored var acceptedPreviewRequest: PreviewRequest?
+    @ObservationIgnored var acceptedPreviewFrameID: UUID? { didSet { if oldValue != acceptedPreviewFrameID { hslFrameRevision &+= 1 } } }
+    @ObservationIgnored var committedPreviewSettings: RawSettings?
 
     struct ComparisonReferenceKey: Equatable {
         let sourceRevision: UUID
@@ -102,22 +316,58 @@ final class RawEditorViewModel: ObservableObject {
         let hdrMode: HDRSettings.Mode?
         let hdrCamera: HDRCameraDevelopmentSettings?
     }
-    var comparisonReferenceKey: ComparisonReferenceKey?
-    var basePreviewLens = LensCorrectionSettings()
-    @Published var histogram: Sony2FujiProcessor.RGBHistogram? = nil
-    @Published var baseHistogram: Sony2FujiProcessor.RGBHistogram? = nil
-    @Published var unreadableLooks: [LookLibrary.UnreadableLook] = []
-    @Published var availableLUTs: [LUTOption] = []
-    @Published var lookBrowser = LookBrowserState()
-    @Published var recentLooks = RecentLooks()
-    var recentLooksURL: URL?
-    @Published var isLoadingLUTs = false
-    @Published var isImportingLooks = false
-    @Published var isUpdatingLooks = false
+    @ObservationIgnored var comparisonReferenceKey: ComparisonReferenceKey?
+    @ObservationIgnored var basePreviewLens = LensCorrectionSettings()
+    var histogram: Sony2FujiProcessor.RGBHistogram? {
+        get { toolState.histogram }
+        set { toolState.histogram = newValue }
+    }
+    var baseHistogram: Sony2FujiProcessor.RGBHistogram? {
+        get { toolState.baseHistogram }
+        set { toolState.baseHistogram = newValue }
+    }
+    var unreadableLooks: [LookLibrary.UnreadableLook] {
+        get { settingsState.unreadableLooks }
+        set { settingsState.unreadableLooks = newValue }
+    }
+    var availableLUTs: [LUTOption] {
+        get { settingsState.availableLUTs }
+        set { settingsState.availableLUTs = newValue }
+    }
+    var lookBrowser: LookBrowserState {
+        get { settingsState.lookBrowser }
+        set { settingsState.lookBrowser = newValue }
+    }
+    var recentLooks: RecentLooks {
+        get { settingsState.recentLooks }
+        set { settingsState.recentLooks = newValue }
+    }
+    @ObservationIgnored var recentLooksURL: URL?
+    var isLoadingLUTs: Bool {
+        get { statusState.isLoadingLUTs }
+        set { statusState.isLoadingLUTs = newValue }
+    }
+    var isImportingLooks: Bool {
+        get { statusState.isImportingLooks }
+        set { statusState.isImportingLooks = newValue }
+    }
+    var isUpdatingLooks: Bool {
+        get { statusState.isUpdatingLooks }
+        set { statusState.isUpdatingLooks = newValue }
+    }
     var isLookLibraryBusy: Bool { isImportingLooks || isUpdatingLooks }
-    @Published var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?
-    @Published var lensInfo: LensInfo?
-    @Published var editSaveState: EditSaveState = .idle
+    var rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance? {
+        get { settingsState.rawWhiteBalance }
+        set { settingsState.rawWhiteBalance = newValue }
+    }
+    var lensInfo: LensInfo? {
+        get { settingsState.lensInfo }
+        set { settingsState.lensInfo = newValue }
+    }
+    var editSaveState: EditSaveState {
+        get { statusState.editSaveState }
+        set { statusState.editSaveState = newValue }
+    }
 
     enum EditSaveState: Equatable {
         case idle
@@ -153,7 +403,9 @@ final class RawEditorViewModel: ObservableObject {
     struct CompletedPreview {
         let key: PreviewCacheKey
         let previewImage: UIImage?
+        let previewSurface: IOSurfaceFrame?
         let basePreviewImage: UIImage?
+        let basePreviewSurface: IOSurfaceFrame?
         var histogram: Sony2FujiProcessor.RGBHistogram?
         // CGImage retains the same pixel data; keep its buffer metadata until analysis finishes.
         var histogramInput: Sony2FujiProcessor.Buffer?
@@ -169,14 +421,55 @@ final class RawEditorViewModel: ObservableObject {
         let lensInfo: LensInfo?
         let sourceOrientation: CGImagePropertyOrientation?
 
+        init(
+            key: PreviewCacheKey,
+            previewImage: UIImage?,
+            previewSurface: IOSurfaceFrame? = nil,
+            basePreviewImage: UIImage?,
+            basePreviewSurface: IOSurfaceFrame? = nil,
+            histogram: Sony2FujiProcessor.RGBHistogram?,
+            histogramInput: Sony2FujiProcessor.Buffer?,
+            baseHistogram: Sony2FujiProcessor.RGBHistogram?,
+            nativeImageSize: CGSize?,
+            hdrPresentation: HDRPresentation?,
+            hdrReference: HDRPresentation?,
+            basePreviewGeometry: GeometrySettings,
+            basePreviewProcessing: ProcessingIdentity,
+            basePreviewLens: LensCorrectionSettings,
+            comparisonReferenceKey: ComparisonReferenceKey?,
+            rawWhiteBalance: Sony2FujiProcessor.RawWhiteBalance?,
+            lensInfo: LensInfo?,
+            sourceOrientation: CGImagePropertyOrientation?
+        ) {
+            self.key = key
+            self.previewImage = previewImage
+            self.previewSurface = previewSurface
+            self.basePreviewImage = basePreviewImage
+            self.basePreviewSurface = basePreviewSurface
+            self.histogram = histogram
+            self.histogramInput = histogramInput
+            self.baseHistogram = baseHistogram
+            self.nativeImageSize = nativeImageSize
+            self.hdrPresentation = hdrPresentation
+            self.hdrReference = hdrReference
+            self.basePreviewGeometry = basePreviewGeometry
+            self.basePreviewProcessing = basePreviewProcessing
+            self.basePreviewLens = basePreviewLens
+            self.comparisonReferenceKey = comparisonReferenceKey
+            self.rawWhiteBalance = rawWhiteBalance
+            self.lensInfo = lensInfo
+            self.sourceOrientation = sourceOrientation
+        }
+
         var estimatedMemoryBytes: Int {
             var total = 0
             func add(_ bytes: Int) {
                 total = bytes > Int.max - total ? Int.max : total + bytes
             }
-            for image in [previewImage, basePreviewImage] {
-                if let cgImage = image?.cgImage { add(cgImage.bytesPerRow * cgImage.height) }
-            }
+            if let previewSurface { add(previewSurface.byteCount) }
+            else if let cgImage = previewImage?.cgImage { add(cgImage.bytesPerRow * cgImage.height) }
+            if let basePreviewSurface { add(basePreviewSurface.byteCount) }
+            else if let cgImage = basePreviewImage?.cgImage { add(cgImage.bytesPerRow * cgImage.height) }
             if let hdrPresentation { add(hdrPresentation.image.byteCount) }
             if let hdrReference { add(hdrReference.image.byteCount) }
             return total
@@ -186,15 +479,24 @@ final class RawEditorViewModel: ObservableObject {
     let processor = Sony2FujiProcessor()
     let renderQueue = DispatchQueue(label: "com.rawlab.preview", qos: .userInitiated)
     let renderStateLock = NSLock()
-    @Published var sourceFile: PhotoSourceFile?
-    @Published var sourceRevision = UUID() {
-        didSet {
+    var sourceFile: PhotoSourceFile? {
+        get { documentState.sourceFile }
+        set { documentState.sourceFile = newValue }
+    }
+    var sourceRevision: UUID {
+        get { documentState.sourceRevision }
+        set {
+            documentState.sourceRevision = newValue
             cancelProcessingMigration()
             processingMigrationReceipt = nil
             pendingResetMigrationClear = nil
             hslSourceRevision &+= 1
             acceptedPreviewRequest = nil
             viewportEngine.sourceDidChange()
+            canvasState.previewSurface = nil
+            canvasState.basePreviewSurface = nil
+            let proc = processor
+            renderQueue.async { proc.clearSurfaceCaches() }
             sourceNativeSize = nil
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
@@ -209,45 +511,93 @@ final class RawEditorViewModel: ObservableObject {
             sourceDisplayName.map { URL(fileURLWithPath: $0).pathExtension.lowercased() == "x3f" } == true
         )
     }
-    var sourceIdentity: PhotoIdentity?
-    @Published var importedPhotoRevision = UUID()
-    @Published var sourceDisplayName: String?
-    var restoredSettings: RawSettings?
-    var pendingSettings: RawSettings?
-    var editSaveWork: DispatchWorkItem?
-    var settingsSaveRevision = UUID()
-    var editRecordMetadata: EditorRecordMetadata?
-    var persistedEditorSettings: PersistedEditorSettings?
-    var failedDraftSource: EditorEditSource?
-    var loadedEditRecord: PhotoEditRecord?
-    @Published var processingMigrationReceipt: ProcessingMigrationReceipt<PhotoEditState>?
-    @Published var matchingProcessing = false
-    var processingMigrationCancellation: ProcessingMigrationCancellation?
-    var processingMigrationAttemptSource: UUID?
-    var pendingResetMigrationClear: (source: EditorEditSource, state: PhotoEditState, queued: Bool)?
+    @ObservationIgnored var sourceIdentity: PhotoIdentity?
+    var importedPhotoRevision: UUID {
+        get { documentState.importedPhotoRevision }
+        set { documentState.importedPhotoRevision = newValue }
+    }
+    var sourceDisplayName: String? {
+        get { documentState.sourceDisplayName }
+        set { documentState.sourceDisplayName = newValue }
+    }
+    @ObservationIgnored var restoredSettings: RawSettings?
+    @ObservationIgnored var pendingSettings: RawSettings?
+    @ObservationIgnored var editSaveWork: DispatchWorkItem?
+    @ObservationIgnored var settingsSaveRevision = UUID()
+    @ObservationIgnored var editRecordMetadata: EditorRecordMetadata?
+    @ObservationIgnored var persistedEditorSettings: PersistedEditorSettings?
+    @ObservationIgnored var failedDraftSource: EditorEditSource?
+    @ObservationIgnored var loadedEditRecord: PhotoEditRecord?
+    var processingMigrationReceipt: ProcessingMigrationReceipt<PhotoEditState>? {
+        get { documentState.processingMigrationReceipt }
+        set { documentState.processingMigrationReceipt = newValue }
+    }
+    var matchingProcessing: Bool {
+        get { documentState.matchingProcessing }
+        set { documentState.matchingProcessing = newValue }
+    }
+    @ObservationIgnored var processingMigrationCancellation: ProcessingMigrationCancellation?
+    @ObservationIgnored var processingMigrationAttemptSource: UUID?
+    @ObservationIgnored var pendingResetMigrationClear: (source: EditorEditSource, state: PhotoEditState, queued: Bool)?
     static let processingMigrationQueue = DispatchQueue(label: "com.rawlab.processing-migration", qos: .utility)
     let batchSelection = IOSBatchSelection()
-    @Published var collectionExportPreparing = false
-    @Published var collectionExportFreezing = false
-    @Published var collectionExportReview: IOSCollectionExportReview?
-    @Published var collectionExportError: String?
-    var collectionExportGeneration = UUID()
-    var makeCollectionJournal: () throws -> BatchJournalStore = BatchJournalStore.appStore
-    var adjustmentSession: IOSAdjustmentTransferSession?
-    var adjustmentInteraction: IOSAdjustmentInteraction?
-    var adjustmentSourceValidator: (() throws -> Void)?
-    var hasAdjustmentDraft = false { didSet { if hasAdjustmentDraft && quickPresetState.isPreparing { cancelQuickPreset() } } }
-    @Published var adjustmentInteractionRejected = false
-    @Published var adjustmentHistoryRevision = UUID()
-    @Published var adjustmentRestoredSettings: RawSettings?
-    @Published var adjustmentHistoryResults: [IOSAdjustmentTransferOutcome] = []
-    var adjustmentHistoryRequest: IOSAdjustmentHistoryRequest?
+    var collectionExportPreparing: Bool {
+        get { exportState.collectionExportPreparing }
+        set { exportState.collectionExportPreparing = newValue }
+    }
+    var collectionExportFreezing: Bool {
+        get { exportState.collectionExportFreezing }
+        set { exportState.collectionExportFreezing = newValue }
+    }
+    var collectionExportReview: IOSCollectionExportReview? {
+        get { exportState.collectionExportReview }
+        set { exportState.collectionExportReview = newValue }
+    }
+    var collectionExportError: String? {
+        get { exportState.collectionExportError }
+        set { exportState.collectionExportError = newValue }
+    }
+    @ObservationIgnored var collectionExportGeneration = UUID()
+    @ObservationIgnored var makeCollectionJournal: () throws -> BatchJournalStore = BatchJournalStore.appStore
+    @ObservationIgnored var adjustmentSession: IOSAdjustmentTransferSession?
+    @ObservationIgnored var adjustmentInteraction: IOSAdjustmentInteraction?
+    @ObservationIgnored var adjustmentSourceValidator: (() throws -> Void)?
+    @ObservationIgnored var hasAdjustmentDraft = false { didSet { if hasAdjustmentDraft && quickPresetState.isPreparing { cancelQuickPreset() } } }
+    var adjustmentInteractionRejected: Bool {
+        get { toolState.adjustmentInteractionRejected }
+        set { toolState.adjustmentInteractionRejected = newValue }
+    }
+    var adjustmentHistoryRevision: UUID {
+        get { toolState.adjustmentHistoryRevision }
+        set { toolState.adjustmentHistoryRevision = newValue }
+    }
+    var adjustmentRestoredSettings: RawSettings? {
+        get { toolState.adjustmentRestoredSettings }
+        set { toolState.adjustmentRestoredSettings = newValue }
+    }
+    var adjustmentHistoryResults: [IOSAdjustmentTransferOutcome] {
+        get { toolState.adjustmentHistoryResults }
+        set { toolState.adjustmentHistoryResults = newValue }
+    }
+    @ObservationIgnored var adjustmentHistoryRequest: IOSAdjustmentHistoryRequest?
     let adjustmentQueue = DispatchQueue(label: "com.rawlab.adjustment-transfer", qos: .userInitiated)
-    @Published var adjustmentPreparing = false
-    var adjustmentPreparationID = UUID()
-    var adjustmentClipboardSourceName: String?
-    @Published var quickPresetsVisible = false { didSet { if !quickPresetsVisible { cancelQuickPreset() } } }
-    @Published var quickPresetState = IOSQuickPresetState.idle
+    var adjustmentPreparing: Bool {
+        get { toolState.adjustmentPreparing }
+        set { toolState.adjustmentPreparing = newValue }
+    }
+    @ObservationIgnored var adjustmentPreparationID = UUID()
+    @ObservationIgnored var adjustmentClipboardSourceName: String?
+    var quickPresetsVisible: Bool {
+        get { documentState.quickPresetsVisible }
+        set {
+            documentState.quickPresetsVisible = newValue
+            if !newValue { cancelQuickPreset() }
+        }
+    }
+    var quickPresetState: IOSQuickPresetState {
+        get { documentState.quickPresetState }
+        set { documentState.quickPresetState = newValue }
+    }
     var quickPresetGeneration = UUID()
     var editNoticeID = UUID()
     var basePreviewGeometry = GeometrySettings()
@@ -347,6 +697,7 @@ final class RawEditorViewModel: ObservableObject {
             self.clearSharpenMaskPreviewCache()
             self.renderQueue.async { [weak self] in
                 self?.processor.clearHDRSessionCache()
+                self?.processor.clearSurfaceCaches()
             }
         }
     }

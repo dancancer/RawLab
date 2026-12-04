@@ -89,7 +89,10 @@ internal object HDRBitmapAdapter {
         val colorSpace = ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB)
         val cancelRunnable = Runnable { checkCancellation() }
         val nativePair = frame.nativePair
-        if (shouldAttemptHardwareBuffer(Build.VERSION.SDK_INT, preferHardwareBuffer, nativePair != null) && nativePair != null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            shouldAttemptHardwareBuffer(Build.VERSION.SDK_INT, preferHardwareBuffer, nativePair != null) &&
+            nativePair != null
+        ) {
             val hwBuffer: HardwareBuffer? = nativePair.withHandle { handle ->
                 NativeHDRBridge.displayPairHardwareBuffer(
                     handle, parameters.safeHeadroom, frame.contentHeadroom, flags, cancelRunnable,

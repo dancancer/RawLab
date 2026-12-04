@@ -22,6 +22,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(RAWLAB_D3D11_TESTING)
@@ -63,6 +64,9 @@ struct D3D11HdrContext {
     ComPtr<ID3D11ComputeShader> outSharpenShader;
     ComPtr<ID3D11ComputeShader> analyzeShader;
     ComPtr<ID3D11ComputeShader> displayShader;
+    ComPtr<ID3D11VertexShader> displaySurfaceVs;
+    ComPtr<ID3D11PixelShader> displaySurfacePs;
+    ComPtr<ID3D11RasterizerState> displaySurfaceRasterizer;
 
     ComPtr<ID3D11Buffer> cbEdit;
     ComPtr<ID3D11Buffer> cbCurve;
@@ -73,6 +77,9 @@ struct D3D11HdrContext {
     ComPtr<ID3D11Buffer> cbDisplay;
     ComPtr<ID3D11Buffer> cbDispatch;
 
+    LUID adapterLuid{};
+    bool hasAdapterLuid = false;
+    bool isSoftwareAdapter = false;
     bool initialized = false;
     std::string initError;
 
@@ -88,6 +95,9 @@ struct D3D11HdrContext {
         outSharpenShader.Reset();
         analyzeShader.Reset();
         displayShader.Reset();
+        displaySurfaceVs.Reset();
+        displaySurfacePs.Reset();
+        displaySurfaceRasterizer.Reset();
         cbEdit.Reset();
         cbCurve.Reset();
         cbGeom.Reset();
@@ -98,6 +108,9 @@ struct D3D11HdrContext {
         cbDispatch.Reset();
         context.Reset();
         device.Reset();
+        adapterLuid = {};
+        hasAdapterLuid = false;
+        isSoftwareAdapter = false;
         initialized = false;
     }
 
@@ -133,7 +146,7 @@ struct D3D11HdrContext {
             const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
             for (const auto& adapter : adapters) {
                 if (SUCCEEDED(D3D11CreateDevice(
-                        adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
+                        adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                         levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
                     break;
                 }
@@ -145,6 +158,22 @@ struct D3D11HdrContext {
                 return false;
             }
 #endif
+            adapterLuid = {};
+            hasAdapterLuid = false;
+            isSoftwareAdapter = false;
+            ComPtr<IDXGIDevice> dxgiDevice;
+            if (device && SUCCEEDED(device.As(&dxgiDevice))) {
+                ComPtr<IDXGIAdapter> adapter;
+                if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && adapter) {
+                    ComPtr<IDXGIAdapter1> adapter1;
+                    DXGI_ADAPTER_DESC1 adesc{};
+                    if (SUCCEEDED(adapter.As(&adapter1)) && adapter1 && SUCCEEDED(adapter1->GetDesc1(&adesc))) {
+                        adapterLuid = adesc.AdapterLuid;
+                        hasAdapterLuid = true;
+                        isSoftwareAdapter = (adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                    }
+                }
+            }
             auto compileEntry = [&](const char* entry, ComPtr<ID3D11ComputeShader>& outShader) {
                 const auto bc = compileD3D11Shader(
                     "RawLab HDR shader", d3d11HdrShaderSource(), entry, "cs_5_0",
@@ -766,12 +795,254 @@ bool d3d11HdrMapDisplay(
 }
 
 bool d3d11HdrMapDisplaySurface(
-    const RGB*, const RGB*, uint32_t, uint32_t,
-    float, float, uint32_t,
-    const sony2fuji::GpuSurfaceDesc&, DisplayResult& outResult, HdrGpuOutcome& outcome) {
+    const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
+    float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome) {
     outResult = DisplayResult::Ok;
-    outcome = {false, false, HdrGpuBackend::D3D11, "D3D11 HDR display surface not yet implemented"};
-    return false;
+    if (!packedHdr || !packedSdr || width == 0u || height == 0u ||
+        surface.kind != sony2fuji::GpuSurfaceKind::D3D11SharedHandle ||
+        !surface.nativeHandle || surface.width != width || surface.height != height) {
+        outcome = {false, false, HdrGpuBackend::D3D11, "Unsupported target surface for D3D11 HDR display"};
+        return false;
+    }
+    const bool bgra8 = (flags & kDisplayBgra8Srgb) != 0u;
+    DXGI_FORMAT expectedFormat = DXGI_FORMAT_UNKNOWN;
+    if (bgra8) {
+        if (surface.pixelFormat == 3u) {
+            expectedFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+        } else if (surface.pixelFormat == 1u) {
+            expectedFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+        } else {
+            outcome = {false, false, HdrGpuBackend::D3D11, "Unsupported 8-bit HDR display surface pixel format"};
+            return false;
+        }
+    } else {
+        if (surface.pixelFormat == 2u) {
+            expectedFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        } else {
+            outcome = {false, false, HdrGpuBackend::D3D11, "Unsupported float16 HDR display surface pixel format"};
+            return false;
+        }
+    }
+
+    auto& ctx = sharedD3D11Context();
+    std::string err;
+    if (!ctx.ensureReady(&err)) {
+        outcome = {false, false, HdrGpuBackend::D3D11, err};
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(ctx.mutex);
+    try {
+        if (ctx.isSoftwareAdapter) {
+            outcome = {false, false, HdrGpuBackend::D3D11, "D3D11 WARP/software adapter cannot share DXGI surfaces"};
+            return false;
+        }
+        if ((surface.adapterLuidLow != 0u || surface.adapterLuidHigh != 0) && ctx.hasAdapterLuid &&
+            (surface.adapterLuidLow != static_cast<uint32_t>(ctx.adapterLuid.LowPart) ||
+             surface.adapterLuidHigh != static_cast<int32_t>(ctx.adapterLuid.HighPart))) {
+            outcome = {false, false, HdrGpuBackend::D3D11, "D3D11 HDR surface adapter LUID mismatch"};
+            return false;
+        }
+
+        ComPtr<ID3D11Texture2D> sharedTex;
+        const HRESULT openHr = ctx.device->OpenSharedResource(
+            static_cast<HANDLE>(surface.nativeHandle), IID_PPV_ARGS(sharedTex.GetAddressOf()));
+        if (FAILED(openHr) || !sharedTex) {
+            outcome = {false, false, HdrGpuBackend::D3D11, "Failed to open DXGI shared HDR surface"};
+            return false;
+        }
+        D3D11_TEXTURE2D_DESC texDesc{};
+        sharedTex->GetDesc(&texDesc);
+        if (texDesc.Width != width || texDesc.Height != height || texDesc.Format != expectedFormat) {
+            outcome = {false, false, HdrGpuBackend::D3D11, "DXGI shared HDR surface layout mismatch"};
+            return false;
+        }
+
+        if (!ctx.displaySurfaceVs || !ctx.displaySurfacePs || !ctx.displaySurfaceRasterizer) {
+            static const std::string surfShader = std::string(R"hlsl(
+#define HDR_F2 float2
+#define HDR_F3 float3
+#define HDR_F4 float4
+#define HDR_U2 uint2
+#define HDR_U3 uint3
+#define HDR_U4 uint4
+#define HDR_I2 int2
+#define HDR_F2_C(x, y) float2((x), (y))
+#define HDR_F3_C(x, y, z) float3((x), (y), (z))
+#define HDR_F4_C(x, y, z, w) float4((x), (y), (z), (w))
+#define HDR_U3_C(x, y, z) uint3((x), (y), (z))
+#define HDR_U4_C(x, y, z, w) uint4((x), (y), (z), (w))
+#define HDR_I2_C(x, y) int2((x), (y))
+#define HDR_MIX(a, b, t) lerp((a), (b), (t))
+#define HDR_MOD(x, y) fmod((x), (y))
+#define HDR_F2U(x) asuint(x)
+#define HDR_U2F(x) asfloat(x)
+#define HDR_CURVE_RANGES(idx) float4(0.0, 0.0, 0.0, 0.0)
+#define HDR_CURVE_TANGENTS(idx) float4(0.0, 0.0, 0.0, 0.0)
+#define HDR_CURVE_CTX_DECL
+#define HDR_CURVE_CTX_ARG
+#define HDR_LUT_SIZE 0u
+#define HDR_LUT_SAMPLE(idx) float3(0.0, 0.0, 0.0)
+#define HDR_LUT_CTX_DECL
+#define HDR_LUT_CTX_ARG
+#define HDR_SPATIAL_CTX_DECL
+#define HDR_SPATIAL_CTX_ARG
+cbuffer DisplayParamsCb : register(b0) {
+    uint4 dispDims;
+    uint4 dispStrides;
+    float4 dispHeadroom;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+StructuredBuffer<float3> auxRgb : register(t1);
+RWStructuredBuffer<uint> outFlags : register(u2);
+)hlsl") + hdrCommonMathShaderBody() + R"hlsl(
+void hdr_map_display_surface_vs(uint id : SV_VertexID, out float4 pos : SV_POSITION) {
+    float2 uv = float2((id << 1) & 2u, id & 2u);
+    pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+float4 hdr_map_display_surface_ps(float4 pos : SV_POSITION) : SV_TARGET {
+    uint w = dispDims.x;
+    uint h = dispDims.y;
+    uint x = min(uint(pos.x), w - 1u);
+    uint y = min(uint(pos.y), h - 1u);
+    uint gid = y * w + x;
+    float3 hdrPx = srcRgb[gid];
+    float3 sdrPx = auxRgb[gid];
+    if (!hdrIsFinite3(hdrPx) || !hdrIsFinite3(sdrPx)) {
+        InterlockedMin(outFlags[0], gid);
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    float3 c = hdrMapDisplayColor(hdrPx, sdrPx, dispDims.w, dispHeadroom.x, dispHeadroom.y, dispHeadroom.z);
+    if ((dispDims.w & 16u) != 0u) {
+        float r = float(hdrLinearToSrgbUint8(c.x)) / 255.0;
+        float g = float(hdrLinearToSrgbUint8(c.y)) / 255.0;
+        float b = float(hdrLinearToSrgbUint8(c.z)) / 255.0;
+        return float4(r, g, b, 1.0);
+    }
+    if (abs(c.x) > 65504.0 || abs(c.y) > 65504.0 || abs(c.z) > 65504.0) {
+        InterlockedMin(outFlags[1], gid);
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    return float4(c.x, c.y, c.z, 1.0);
+}
+)hlsl";
+            if (!ctx.displaySurfaceVs) {
+                const auto vsBc = compileD3D11Shader(
+                    "RawLab HDR surface vs", surfShader, "hdr_map_display_surface_vs", "vs_5_0",
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+                checked(ctx.device->CreateVertexShader(vsBc.data(), vsBc.size(), nullptr, &ctx.displaySurfaceVs));
+            }
+            if (!ctx.displaySurfacePs) {
+                const auto psBc = compileD3D11Shader(
+                    "RawLab HDR surface ps", surfShader, "hdr_map_display_surface_ps", "ps_5_0",
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+                checked(ctx.device->CreatePixelShader(psBc.data(), psBc.size(), nullptr, &ctx.displaySurfacePs));
+            }
+            if (!ctx.displaySurfaceRasterizer) {
+                D3D11_RASTERIZER_DESC rd{};
+                rd.FillMode = D3D11_FILL_SOLID;
+                rd.CullMode = D3D11_CULL_NONE;
+                rd.DepthClipEnable = TRUE;
+                checked(ctx.device->CreateRasterizerState(&rd, &ctx.displaySurfaceRasterizer));
+            }
+        }
+
+        ComPtr<ID3D11Texture2D> drawTex = sharedTex;
+        bool needCopyToShared = false;
+        if (!(texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)) {
+            D3D11_TEXTURE2D_DESC rtDesc{};
+            rtDesc.Width = width;
+            rtDesc.Height = height;
+            rtDesc.MipLevels = 1u;
+            rtDesc.ArraySize = 1u;
+            rtDesc.Format = expectedFormat;
+            rtDesc.SampleDesc.Count = 1u;
+            rtDesc.Usage = D3D11_USAGE_DEFAULT;
+            rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            checked(ctx.device->CreateTexture2D(&rtDesc, nullptr, &drawTex));
+            needCopyToShared = true;
+        }
+
+        ComPtr<ID3D11RenderTargetView> rtv;
+        checked(ctx.device->CreateRenderTargetView(drawTex.Get(), nullptr, &rtv));
+
+        const size_t count = static_cast<size_t>(width) * height;
+        const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
+        D3D11Buffer hdrBuf = allocStructured(ctx.device.Get(), count, sizeof(RGB), false, packedHdr);
+        D3D11Buffer sdrBuf = allocStructured(ctx.device.Get(), count, sizeof(RGB), false, packedSdr);
+        D3D11Buffer errBuf = allocStructured(ctx.device.Get(), 4u, sizeof(uint32_t), true, initFlags);
+
+        const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
+            static_cast<int>(width), static_cast<int>(height),
+            displayHeadroom, contentHeadroom, flags, texDesc.Width * (bgra8 ? 4u : 8u));
+        ctx.context->UpdateSubresource(ctx.cbDisplay.Get(), 0, nullptr, &dp, 0, 0);
+
+        ID3D11Buffer* cb = ctx.cbDisplay.Get();
+        ID3D11ShaderResourceView* srvs[2]{hdrBuf.srv.Get(), sdrBuf.srv.Get()};
+        ID3D11RenderTargetView* rtvs[1]{rtv.Get()};
+        ID3D11UnorderedAccessView* uavs[1]{errBuf.uav.Get()};
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+        ctx.context->IASetInputLayout(nullptr);
+        ctx.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx.context->VSSetShader(ctx.displaySurfaceVs.Get(), nullptr, 0);
+        ctx.context->PSSetShader(ctx.displaySurfacePs.Get(), nullptr, 0);
+        ctx.context->PSSetConstantBuffers(0u, 1u, &cb);
+        ctx.context->PSSetShaderResources(0u, 2u, srvs);
+        ctx.context->RSSetViewports(1u, &vp);
+        ctx.context->RSSetState(ctx.displaySurfaceRasterizer.Get());
+        ctx.context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        ctx.context->OMSetDepthStencilState(nullptr, 0u);
+        ctx.context->OMSetRenderTargetsAndUnorderedAccessViews(1u, rtvs, nullptr, 2u, 1u, uavs, nullptr);
+        ctx.context->Draw(3u, 0u);
+
+        ctx.context->OMSetRenderTargetsAndUnorderedAccessViews(0u, nullptr, nullptr, 0u, 0u, nullptr, nullptr);
+        ID3D11ShaderResourceView* nullSrvs[2]{nullptr, nullptr};
+        ctx.context->PSSetShaderResources(0u, 2u, nullSrvs);
+        if (needCopyToShared) {
+            ctx.context->CopyResource(sharedTex.Get(), drawTex.Get());
+        }
+
+        D3D11_QUERY_DESC qd{};
+        qd.Query = D3D11_QUERY_EVENT;
+        ComPtr<ID3D11Query> fence;
+        checked(ctx.device->CreateQuery(&qd, &fence));
+        ctx.context->End(fence.Get());
+        ctx.context->Flush();
+        BOOL done = FALSE;
+        for (;;) {
+            const HRESULT hr = ctx.context->GetData(fence.Get(), &done, sizeof(done), 0);
+            if (hr == S_OK && done) break;
+            if (hr != S_FALSE) checked(hr);
+            checkProcessingCancellation();
+            std::this_thread::yield();
+        }
+        checked(d3d11DeviceStatus(*ctx.device.Get()));
+
+        uint32_t hostFlags[4]{};
+        readbackBuffer(ctx.device.Get(), ctx.context.Get(), errBuf.buf.Get(), sizeof(hostFlags), hostFlags);
+        if (hostFlags[0] != 0xFFFFFFFFu || hostFlags[1] != 0xFFFFFFFFu) {
+            if (hostFlags[1] < hostFlags[0]) {
+                outResult = DisplayResult::Unrepresentable;
+                outcome = {true, true, HdrGpuBackend::D3D11, "Half-float overflow"};
+            } else {
+                outResult = DisplayResult::NonFinite;
+                outcome = {true, true, HdrGpuBackend::D3D11, "Nonfinite HDR display input"};
+            }
+            return true;
+        }
+        outcome = {true, true, HdrGpuBackend::D3D11, {}};
+        return true;
+    } catch (const D3D11Failure& f) {
+        if (f.deviceLost()) {
+            ctx.resetDeviceState();
+            ctx.retry.failed(DeviceRetry::Clock::now());
+        }
+        outcome = {false, true, HdrGpuBackend::D3D11, f.what()};
+        return false;
+    } catch (const std::exception& e) {
+        outcome = {false, true, HdrGpuBackend::D3D11, e.what()};
+        return false;
+    }
 }
 
 } // namespace sony2fuji::hdr::detail

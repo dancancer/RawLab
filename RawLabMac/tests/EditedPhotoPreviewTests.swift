@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 
 @main struct EditedPhotoPreviewTests {
     static func check(_ value: Bool, _ message: String = "", line: UInt = #line) {
@@ -533,16 +534,33 @@ import Combine
         let model = EditorModel(lookDirectory: looksDir, editDirectory: editsDir, batchDirectory: batchDir)
 
         // Mirror EditorView's bindings between EditorModel and MacEditedPhotoPreviews.
-        var cancellables = Set<AnyCancellable>()
+        var observing = true
         previews.films = model.films
-        model.$films.dropFirst().sink { [weak previews] films in
-            previews?.films = films
-            previews?.refresh()
-        }.store(in: &cancellables)
-        model.$completedEditPreview.sink { [weak previews] preview in
-            guard let preview else { return }
-            previews?.accept(record: preview.record, image: preview.image)
-        }.store(in: &cancellables)
+        var lastCompletedID: ObjectIdentifier?
+        func observeModel() {
+            withObservationTracking {
+                _ = model.films
+                _ = model.completedEditPreview
+            } onChange: { [weak previews] in
+                DispatchQueue.main.async {
+                    guard observing else { return }
+                    if previews?.films != model.films {
+                        previews?.films = model.films
+                        previews?.refresh()
+                    }
+                    if let preview = model.completedEditPreview {
+                        let id = ObjectIdentifier(preview.image)
+                        if id != lastCompletedID {
+                            lastCompletedID = id
+                            previews?.accept(record: preview.record, image: preview.image)
+                        }
+                    }
+                    observeModel()
+                }
+            }
+        }
+        observeModel()
+        defer { observing = false }
 
         // 1. Open photo in EditorModel and prime unedited tile.
         model.open(photo)
@@ -718,7 +736,7 @@ import Combine
             manifestSha256: manifestSha,
             unpackedBytes: UInt64(manifestBytes.count),
             entries: [
-                AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifestBytes.count), sha256: String(repeating: "c", count: 64)),
+                AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifestBytes.count), sha256: manifestSha),
             ]
         )
         let isolatedStore = AIModelPackageStore(storageRoot: storageRoot, descriptor: descriptor)

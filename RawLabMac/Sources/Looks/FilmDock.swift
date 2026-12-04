@@ -4,7 +4,7 @@ import SwiftUI
 
 struct FilmDock: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @State private var unreadableExpanded = true
     @State private var deletingUnreadable: LookLibrary.UnreadableLook?
     var body: some View {

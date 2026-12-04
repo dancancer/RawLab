@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 
 @main struct MacViewingModelTests {
     static var count = 0
@@ -230,6 +231,46 @@ import Combine
         model.schedule()
         try wait("restored RAW retry accepts current exact pair") { !model.busy && model.error == nil && !model.previewOutdated }
         #endif
+        try checkObservableSliceIsolationAndLifetime(output: output)
         print("PASS: \(count) Mac view/reference model checks")
+    }
+
+    static func checkObservableSliceIsolationAndLifetime(output: URL) throws {
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let settingsInvalidated = Counter()
+        let canvasInvalidated = Counter()
+        weak var weakModel: EditorModel?
+        try autoreleasepool {
+            let scoped = EditorModel(
+                lookDirectory: output.appendingPathComponent("obs-looks"),
+                editDirectory: output.appendingPathComponent("obs-edits"),
+                batchDirectory: output.appendingPathComponent("obs-batch")
+            )
+            weakModel = scoped
+            withObservationTracking {
+                _ = scoped.settingsState.settings
+            } onChange: {
+                settingsInvalidated.value += 1
+            }
+            withObservationTracking {
+                _ = scoped.canvasState.result
+            } onChange: {
+                canvasInvalidated.value += 1
+            }
+            // Mutate unrelated slices (statusStateSlice, toolState) -> must NOT invalidate settings or canvas.
+            scoped.busy = true
+            scoped.error = "transient"
+            scoped.inspection.pinModeEnabled = true
+            scoped.wbProbeSampling = true
+            try check(settingsInvalidated.value == 0, "unrelated slice mutations do not invalidate EditorModel.settingsState")
+            try check(canvasInvalidated.value == 0, "unrelated slice mutations do not invalidate EditorModel.canvasState")
+            // Mutate settings -> invalidates settingsState ONLY, not canvasState.
+            scoped.settings.exposure = 0.4
+            try check(settingsInvalidated.value == 1, "settingsState mutation notifies settingsState tracker")
+            try check(canvasInvalidated.value == 0, "settingsState mutation does not spuriously invalidate canvasState")
+            scoped.reclaimPreviewCaches()
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        try check(weakModel == nil, "EditorModel deallocates cleanly without retain cycles")
     }
 }

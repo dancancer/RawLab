@@ -31,6 +31,7 @@ struct RenderSchedulingTests {
         rfb1AtmosphereScaling()
         #if RAWLAB_NATIVE_RENDER_SCHEDULING
         rfb1AtmosphereNativeRoundTrip()
+        gpuSurfaceStatsAndF3ClippingParity()
         #endif
     }
 
@@ -269,6 +270,67 @@ struct RenderSchedulingTests {
               "RenderEngine renders baseline, interactive RFB1, and exact JSON paths")
         check(interactive == exact && interactive != baseline,
               "RFB1 interactive atmosphere render matches canonical JSON pixels and differs from neutral")
+    }
+
+    private static func gpuSurfaceStatsAndF3ClippingParity() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("surface-f3-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let width = 64, height = 64
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                if x == 0 && y == 0 {
+                    pixels.append(contentsOf: [255, 255, 255, 255])
+                } else if x == 1 && y == 0 {
+                    pixels.append(contentsOf: [0, 0, 0, 255])
+                } else {
+                    pixels.append(UInt8((40 + x * 2) % 240))
+                    pixels.append(UInt8((50 + y * 2) % 240))
+                    pixels.append(UInt8((60 + x + y) % 240))
+                    pixels.append(255)
+                }
+            }
+        }
+        let url = dir.appendingPathComponent("surface.png")
+        let cgImg = CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: CGDataProvider(data: Data(pixels) as CFData)!,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        check(CGImageDestinationFinalize(dest), "synthetic surface PNG saved")
+
+        guard let autoEngine = try? RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO),
+              let cpuEngine = try? RenderEngine(gpuMode: SONY2FUJI_GPU_OFF) else {
+            fatalError("FAIL: RenderEngine creation failed")
+        }
+        var settings = Adjustments()
+        settings.exposure = 0.25
+
+        // Warm dimension cache on first render, then verify zero-copy IOSurface + GPU stats + F3 clipping
+        _ = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: false)
+        settings.exposure = 0.5
+        guard let noClipFrame = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: false),
+              let cpuFrame = try? cpuEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: true) else {
+            fatalError("FAIL: RenderEngine surface/cpu render failed")
+        }
+        if noClipFrame.gpuSurface != nil {
+            check(!noClipFrame.hasMaterializedCGImage, "IOSurface preview render avoids eager CPU CGImage readback")
+        }
+        check(noClipFrame.clipping == nil, "F3 invariant: includeClipping == false omits clipping mask on surface path")
+        check(noClipFrame.histogram == cpuFrame.histogram, "GPU surface histogram matches CPU reference")
+
+        guard let withClipFrame = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: true) else {
+            fatalError("FAIL: RenderEngine surface render with clipping failed")
+        }
+        check(withClipFrame.clipping != nil, "includeClipping == true produces clipping mask on surface path")
+        check(withClipFrame.histogram == cpuFrame.histogram, "GPU surface histogram with clipping matches CPU reference")
     }
     #endif
 }

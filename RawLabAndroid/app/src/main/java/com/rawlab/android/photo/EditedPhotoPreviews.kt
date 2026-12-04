@@ -3,6 +3,7 @@ package com.rawlab.android.photo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Process
 import com.rawlab.android.BuildConfig
 import com.rawlab.android.editor.render.EditorRenderer
@@ -138,14 +139,22 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
             resources(record.settings ?: throw AdjustmentOperationExpiredException()) != resources) throw AdjustmentOperationExpiredException()
     }
     private fun encode(image: Bitmap): ByteArray {
-        val scale = minOf(1f, EditedPhotoPreviewKey.EDGE.toFloat() / maxOf(image.width, image.height))
-        val small = if (scale < 1) Bitmap.createScaledBitmap(image, (image.width * scale).toInt().coerceAtLeast(1),
-            (image.height * scale).toInt().coerceAtLeast(1), true) else image
+        val readable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && image.config == Bitmap.Config.HARDWARE) {
+            image.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            image
+        }
+        val scale = minOf(1f, EditedPhotoPreviewKey.EDGE.toFloat() / maxOf(readable.width, readable.height))
+        val small = if (scale < 1) Bitmap.createScaledBitmap(readable, (readable.width * scale).toInt().coerceAtLeast(1),
+            (readable.height * scale).toInt().coerceAtLeast(1), true) else readable
         try {
             return ByteArrayOutputStream().use { output ->
                 check(small.compress(Bitmap.CompressFormat.JPEG, 88, output)); output.toByteArray()
             }
-        } finally { if (small !== image) small.recycle() }
+        } finally {
+            if (small !== readable) small.recycle()
+            if (readable !== image) readable.recycle()
+        }
     }
     private suspend fun <T> work(action: (RenderCancellation) -> T): T = suspendCancellableCoroutine { continuation ->
         val cancellation = RenderCancellation()
@@ -181,7 +190,7 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
     companion object {
         internal fun thumbnailPreviewWork(photo: ImportedPhoto, settings: EditSettings): Work.Preview =
             Work.Preview(photo, settings, false, NativeProcessor.AUTO,
-                edge = EditedPhotoPreviewKey.EDGE, includeNeutral = false)
+                edge = EditedPhotoPreviewKey.EDGE, includeNeutral = false, preferHardwareBuffer = false)
 
         private val completed = MutableSharedFlow<PhotoIdentity>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val ready = completed.asSharedFlow()

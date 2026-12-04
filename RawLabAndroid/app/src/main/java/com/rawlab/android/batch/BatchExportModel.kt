@@ -132,6 +132,7 @@ class BatchExportModel(
     private val resolver = context.contentResolver
     private val cancelRequested = BatchCancellation()
     private val activeProcessor = AtomicReference<NativeProcessor?>(null)
+    private val activePublisher = AtomicReference<BatchOutputPublisher?>(null)
     @Volatile private var running: Job? = null
     private var discardCompletion: CompletableDeferred<Unit>? = null
     private val journalRoot = File(context.filesDir, "RawLab/BatchJobs")
@@ -293,15 +294,46 @@ class BatchExportModel(
                 activeProcessor.set(processor)
                 if (cancelRequested.get()) processor.cancelPreview()
                 val result = try {
-                    val output = BatchOutputPublisher(context, storage, processor, materialized, destination, gpuMode, cancellationGeneration)
-                    mutable.update { it.copy(phase = BatchPhase.RUNNING) }
-                    BatchRunner.run(materialized, output::render, { _, _, _ -> }, cancelRequested::get, journal,
-                        didUpdate = {
-                            attempted.addAll(it.rows.filter { row -> row.status == BatchRowStatus.PROCESSING }.map { row -> row.id })
-                            mutable.update { current -> current.copy(job = it) }
-                        }, dispose = { it.delete() }, publish = { rendered, name, _, checkpoint -> output.publish(rendered, name, checkpoint) },
-                        onlyIDs = if (retry) materialized.rows.filter { it.status == BatchRowStatus.FAILED }.map { it.id }.toSet() else null,
-                        resolveX3fMode = x3fModeResolver())
+                    val output = BatchOutputPublisher(
+                        context = context,
+                        storage = storage,
+                        processor = processor,
+                        job = materialized,
+                        destination = destination,
+                        gpuMode = gpuMode,
+                        cancellationGeneration = cancellationGeneration,
+                        decodeProcessorFactory = { processorFactory(NativeProcessor.CPU, storage.lensDatabase()) },
+                    )
+                    output.use { publisher ->
+                        activePublisher.set(publisher)
+                        if (cancelRequested.get()) publisher.cancelDecode()
+                        mutable.update { it.copy(phase = BatchPhase.RUNNING) }
+                        try {
+                            BatchRunner.run(
+                                materialized,
+                                publisher::render,
+                                { _, _, _ -> },
+                                cancelRequested::get,
+                                journal,
+                                didUpdate = {
+                                    attempted.addAll(it.rows.filter { row -> row.status == BatchRowStatus.PROCESSING }.map { row -> row.id })
+                                    mutable.update { current -> current.copy(job = it) }
+                                },
+                                dispose = { it.delete() },
+                                publish = { rendered, name, _, checkpoint -> publisher.publish(rendered, name, checkpoint) },
+                                onlyIDs = if (retry) materialized.rows.filter { it.status == BatchRowStatus.FAILED }.map { it.id }.toSet() else null,
+                                resolveX3fMode = x3fModeResolver(),
+                                stage1Concurrency = NativeProcessor.recommendedBatchConcurrency(1),
+                                stage2Concurrency = NativeProcessor.recommendedBatchConcurrency(2).coerceAtMost(1),
+                                stage3Concurrency = NativeProcessor.recommendedBatchConcurrency(3),
+                                prepare = publisher::prepare,
+                                renderPrepared = publisher::renderPrepared,
+                                disposePrepared = publisher::disposePrepared,
+                            )
+                        } finally {
+                            activePublisher.compareAndSet(publisher, null)
+                        }
+                    }
                 } finally { activeProcessor.compareAndSet(processor, null); processor.close() }
                 mutable.value = BatchExportState(result,
                     phase = when {
@@ -338,6 +370,7 @@ class BatchExportModel(
 
     fun cancel(forBackground: Boolean = false) {
         cancelRequested.request(interrupted = forBackground)
+        activePublisher.get()?.cancelDecode()
         activeProcessor.get()?.cancelPreview()
         mutable.update {
             if (it.phase in setOf(BatchPhase.RUNNING, BatchPhase.PREPARING)) it.copy(stopping = true) else it

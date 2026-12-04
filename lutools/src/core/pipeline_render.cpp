@@ -1123,7 +1123,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-    if (gpuPipeline_ && local_.outputTarget != RenderOutputTarget::GpuSurface) {
+    if (gpuPipeline_) {
         local_.geometry = state.geometry;
         local_.applyGeometryOnGpu = geometryActive;
         local_.applyOutputSharpeningOnGpu =
@@ -1153,8 +1153,19 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                     }
                 };
                 syncGlesFilterCtx();
-                const auto glesOutcome = runtime->glesRenderer->renderWithOutcome(
-                    source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                GpuRenderOutcome glesOutcome;
+                if (local_.outputTarget == RenderOutputTarget::GpuSurface && local_.gpuSurface != nullptr) {
+                    if (width != local_.gpuSurface->width || height != local_.gpuSurface->height) {
+                        glesOutcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                            "Target GPU surface dimensions do not match render target size"};
+                    } else {
+                        glesOutcome = runtime->glesRenderer->renderToSurface(
+                            source, colorSpace_, local_, *local_.gpuSurface, local_.gpuStats, activeGpuRevision);
+                    }
+                } else {
+                    glesOutcome = runtime->glesRenderer->renderWithOutcome(
+                        source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                }
                 syncGlesFilterCtx();
                 return glesOutcome;
             });
@@ -1165,7 +1176,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
-    if (gpuPipeline_ && local_.outputTarget != RenderOutputTarget::GpuSurface) {
+    if (gpuPipeline_) {
         local_.geometry = state.geometry;
         local_.applyGeometryOnGpu = geometryActive;
         local_.applyOutputSharpeningOnGpu =
@@ -1189,8 +1200,19 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                         runtime->filterContext->nativeQueue = ctx;
                     }
                 }
-                const GpuRenderOutcome res = runtime->d3dRenderer->renderWithOutcome(
-                    source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                GpuRenderOutcome res;
+                if (local_.outputTarget == RenderOutputTarget::GpuSurface && local_.gpuSurface != nullptr) {
+                    if (width != local_.gpuSurface->width || height != local_.gpuSurface->height) {
+                        res = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                            "Target GPU surface dimensions do not match render target size"};
+                    } else {
+                        res = runtime->d3dRenderer->renderToSurface(
+                            source, colorSpace_, local_, *local_.gpuSurface, local_.gpuStats, activeGpuRevision);
+                    }
+                } else {
+                    res = runtime->d3dRenderer->renderWithOutcome(
+                        source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                }
                 if (runtime->filterContext) {
                     void* dev = runtime->d3dRenderer->d3d11DeviceHandle();
                     void* ctx = runtime->d3dRenderer->d3d11ContextHandle();

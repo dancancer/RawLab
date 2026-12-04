@@ -220,8 +220,11 @@ extension ContentView {
         return GeometryReader { geometry in
             ZStack {
                 Color(white: 0.12)
-                if let image = currentPreviewImage {
-                    editorPhotoCanvas(image, size: geometry.size,
+                if let frameSize = currentPreviewPixelSize {
+                    editorPhotoCanvas(image: currentPreviewSurface == nil ? currentPreviewImage : nil,
+                                      surface: currentPreviewSurface,
+                                      frameSize: frameSize,
+                                      size: geometry.size,
                                       onPreviewSizeChange: { edge in
                         let apply = { viewModel.updatePreviewSize(edge, settings: draftPreviewSettings) }
                         if let hook = testHooks.onPreviewSizeChange { hook(edge, apply) } else { apply() }
@@ -367,13 +370,14 @@ extension ContentView {
         }
     }
 
-    @ViewBuilder private func editorPhotoCanvas(_ image: UIImage, size: CGSize,
+    @ViewBuilder private func editorPhotoCanvas(image: UIImage?, surface: IOSurfaceFrame?,
+                                                frameSize: CGSize, size: CGSize,
                                                 onPreviewSizeChange: @escaping (Int) -> Void) -> some View {
-        if let projection = geometryProjection(for: image) {
+        if let projection = geometryProjection(forSize: frameSize) {
             let margin = photoViewing.photoMargin ? PhotoZoomGeometry.defaultMargin : 0
             let inset = PhotoZoomGeometry.marginInset(viewport: size, margin: margin)
             let layout = projection.layout(in: size, margin: inset, editing: geometrySelected)
-            let photo = GeometryDraftImage(image: image, hdr: viewModel.hdrPresentation, hdrDisplay: hdrDisplay, layout: layout)
+            let photo = GeometryDraftImage(image: image, surface: surface, hdr: viewModel.hdrPresentation, hdrDisplay: hdrDisplay, layout: layout)
             if geometrySelected {
                 let sizing = PhotoZoomGeometry(pixels: projection.source, viewport: size, displayScale: displayScale, margin: margin)
                 let edge = sizing.previewLongEdge(scale: sizing.fitScale, limit: viewModel.viewportPreviewLimit)
@@ -392,7 +396,12 @@ extension ContentView {
             }
         } else {
             let maskOverlay = geometrySelected ? nil : viewModel.sharpenMaskOverlay
-            ZoomablePhoto(image: maskOverlay ?? image, referenceImage: viewModel.basePreviewImage,
+            let resolvedPreviewSurface = (maskOverlay == nil && viewModel.hdrPresentation == nil) ? (viewModel.previewSurface ?? viewModel.basePreviewSurface) : nil
+            let resolvedPreviewImage = maskOverlay ?? (resolvedPreviewSurface == nil ? (image ?? viewModel.previewImage ?? viewModel.basePreviewImage) : nil)
+            let resolvedBaseSurface = viewModel.hdrReference == nil ? viewModel.basePreviewSurface : nil
+            let resolvedBaseImage = resolvedBaseSurface == nil ? viewModel.basePreviewImage : nil
+            ZoomablePhoto(image: resolvedPreviewImage, surface: resolvedPreviewSurface,
+                          referenceImage: resolvedBaseImage, referenceSurface: resolvedBaseSurface,
                           label: L10n.text("调整后"), viewing: $coordinator.photoViewing, viewport: $coordinator.photoViewport,
                           isDraft: geometrySelected,
                           interactionEnabled: !editorBusy && !draftExitPresented && !resetConfirmationPresented && !coordinator.showingDocumentImporter,

@@ -416,4 +416,24 @@ internal static class HDRNative
         if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
         return result;
     }
+
+    internal static bool TryDisplaySurface(
+        ref Native.HDRBuffer hdrPlane,
+        IntPtr sdrPlane,
+        float displayHeadroom,
+        float contentHeadroom,
+        uint flags,
+        ref Native.GpuSurfaceDesc targetSurface)
+    {
+        if (!Native.IsNativeLibraryAvailable()) return false;
+        try
+        {
+            var status = Native.sony2fuji_hdr_display_surface(
+                ref hdrPlane, sdrPlane, displayHeadroom, contentHeadroom, flags, ref targetSurface);
+            return status == StatusOk;
+        }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (BadImageFormatException) { return false; }
+    }
 }

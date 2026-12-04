@@ -1077,6 +1077,7 @@ struct MetalPhotoSession {
     uint64_t commandBuffers = 0;
     bool lastResident = false;
     bool lastSourceZeroCopy = false;
+    bool sourceBufferIsZeroCopy = false;
 
     void releaseSourceCache() noexcept {
         sourceBuffer = nil;
@@ -1085,6 +1086,7 @@ struct MetalPhotoSession {
         sourceHeight = 0;
         sourceHostPtr = nullptr;
         lastSourceZeroCopy = false;
+        sourceBufferIsZeroCopy = false;
     }
 
     void releaseWorkspace() noexcept {
@@ -1654,6 +1656,11 @@ bool renderPhotoMetalImpl(
             if (!srcBuf) {
                 if (session) {
                     session->sourceRevision = 0;
+                    if (session->sourceBufferIsZeroCopy) {
+                        session->sourceBuffer = nil;
+                        session->sourceHostPtr = nullptr;
+                        session->sourceBufferIsZeroCopy = false;
+                    }
                     srcBuf = acquireMetalBuffer(context.device, session->sourceBuffer, inputBytes, budget);
                 } else {
                     srcBuf = makeBuffer(context.device, inputBytes);
@@ -1668,6 +1675,7 @@ bool renderPhotoMetalImpl(
             if (session) {
                 session->sourceBuffer = srcBuf;
                 session->lastSourceZeroCopy = usedZeroCopy;
+                session->sourceBufferIsZeroCopy = usedZeroCopy;
                 session->sourceHostPtr = usedZeroCopy ? inputSpan.pixels : nullptr;
                 ++session->sourceUploads;
                 if (sourceRevision != 0) {

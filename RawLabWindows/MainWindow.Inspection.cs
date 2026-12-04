@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -9,11 +10,6 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private readonly InspectionSessionState inspection = new();
-    private bool inspectionBodyCollapsed;
-    private (int Width, int Height)? sourceNativeSize;
-    private readonly InspectionOverlayCache inspectionOverlayCache = new(maxEntries: 4);
-
     private void InitializeInspection()
     {
         bool PointAllowed(PhotoCanvas canvas, Point point) => new FrameworkElement[]
@@ -30,109 +26,51 @@ public partial class MainWindow
         RefreshInspection();
     }
 
-    private (int Width, int Height)? EffectiveInspectionSourceSize()
-    {
-        if (sourceNativeSize is { } size) return size;
-        if (result is { } r)
-        {
-            var w = r.NativeWidth > 0 ? r.NativeWidth : r.Image.PixelWidth;
-            var h = r.NativeHeight > 0 ? r.NativeHeight : r.Image.PixelHeight;
-            return GeometryCoordinateMapper.InferSourceSize(w, h, settings.Geometry);
-        }
-        return null;
-    }
+    private (int Width, int Height)? EffectiveInspectionSourceSize() =>
+        canvasController.EffectiveInspectionSourceSize(previewController.Result, documentController.Settings);
 
     private void UpdateInspectionHover(Point? normPoint)
     {
-        (double X, double Y)? next = normPoint is { } p ? (p.X, p.Y) : null;
-        if (inspection.LiveOutputPoint == next) return;
-        inspection.LiveOutputPoint = next;
-        RefreshInspectionReadoutAndCursor();
+        if (canvasController.UpdateInspectionHover(normPoint))
+            RefreshInspectionReadoutAndCursor();
     }
 
     private void PinInspectionAnchor(double outX, double outY)
     {
         if (EffectiveInspectionSourceSize() is not { } srcSize) return;
-        var src = GeometryCoordinateMapper.OutputNormToSourceNorm(outX, outY, srcSize.Width, srcSize.Height, settings.Geometry);
+        var src = GeometryCoordinateMapper.OutputNormToSourceNorm(outX, outY, srcSize.Width, srcSize.Height, documentController.Settings.Geometry);
         if (src is not { } s) return;
-        if (inspection.PinAnchor(s.X, s.Y) != null)
+        if (canvasController.Inspection.PinAnchor(s.X, s.Y) != null)
         {
-            inspectionBodyCollapsed = false;
+            canvasController.InspectionBodyCollapsed = false;
             var hadReference = ReferenceCurrent;
             RefreshInspection();
             if (!hadReference) Schedule();
         }
     }
 
-    private (double X, double Y)? InspectionDisplayPoint(InspectionAnchor anchor)
-    {
-        if (EffectiveInspectionSourceSize() is not { } srcSize) return null;
-        return GeometryCoordinateMapper.SourceNormToOutputNorm(anchor.SourceX, anchor.SourceY, srcSize.Width, srcSize.Height, settings.Geometry);
-    }
+    private (double X, double Y)? InspectionDisplayPoint(InspectionAnchor anchor) =>
+        canvasController.InspectionDisplayPoint(anchor, previewController.Result, documentController.Settings);
 
-    private InspectionColorSample? SampleInspectionLive(bool showingBefore)
-    {
-        if (transform.Active && transform.Tool == TransformTool.Geometry) return null;
-        var reference = ReferenceCurrent ? neutralResult : null;
-        var targetImage = showingBefore ? reference?.Image : result?.Image;
-        if (targetImage == null) return null;
+    private InspectionColorSample? SampleInspectionLive(bool showingBefore) =>
+        canvasController.SampleInspectionLive(
+            showingBefore,
+            ReferenceCurrent ? previewController.NeutralResult : null,
+            previewController.Result,
+            documentController.Settings);
 
-        if (inspection.LiveOutputPoint is { } live)
-            return InspectionOverlayRenderer.SampleBitmap(targetImage, live.X, live.Y);
-
-        if (inspection.SelectedAnchorId is { } selectedId)
-        {
-            var anchor = inspection.Anchors.FirstOrDefault(a => a.Id == selectedId);
-            if (anchor.Id == selectedId && InspectionDisplayPoint(anchor) is { } outPt)
-                return InspectionOverlayRenderer.SampleBitmap(targetImage, outPt.X, outPt.Y);
-        }
-        return null;
-    }
-
-    private BitmapSource? EnsureInspectionOverlayBitmap(BitmapSource? baseBitmap)
-    {
-        if (baseBitmap == null || inspection.Overlay == InspectionOverlayMode.None || (transform.Active && transform.Tool == TransformTool.Geometry))
-            return baseBitmap;
-        var mode = inspection.Overlay;
-        if (mode == InspectionOverlayMode.NeutralGray50)
-            return InspectionOverlayRenderer.CreateOverlayBitmap(baseBitmap, InspectionOverlayMode.NeutralGray50);
-
-        if (inspectionOverlayCache.TryGet(baseBitmap, mode, out var cached))
-            return cached;
-
-        if (inspectionOverlayCache.TryBeginRender(baseBitmap, mode))
-        {
-            var capturedRevision = openRevision;
-            _ = Task.Run(() => InspectionOverlayRenderer.CreateOverlayBitmap(baseBitmap, mode))
-                .ContinueWith(task => Dispatcher.BeginInvoke(() =>
-                {
-                    if (!closing && openRevision == capturedRevision && task.IsCompletedSuccessfully)
-                    {
-                        inspectionOverlayCache.CompleteRender(baseBitmap, mode, task.Result);
-                        RefreshViewingFrames();
-                    }
-                    else
-                    {
-                        inspectionOverlayCache.CancelRender(baseBitmap, mode);
-                    }
-                }), TaskScheduler.Default);
-        }
-        return baseBitmap;
-    }
-
-    private static string OverlayModeTitle(InspectionOverlayMode mode) => mode switch
-    {
-        InspectionOverlayMode.SketchLuminance => Loc.Text("素描明度"),
-        InspectionOverlayMode.WarmCoolBW => Loc.Text("冷暖反差黑白"),
-        InspectionOverlayMode.OversaturationHeatmap => Loc.Text("过饱和熔断热力图"),
-        InspectionOverlayMode.SkinHueAmplification => Loc.Text("肤色色相放大"),
-        InspectionOverlayMode.NeutralGray50 => Loc.Text("50% 中性灰"),
-        _ => Loc.Text("关闭观察层"),
-    };
+    private BitmapSource? EnsureInspectionOverlayBitmap(BitmapSource? baseBitmap) =>
+        canvasController.EnsureInspectionOverlayBitmap(
+            baseBitmap,
+            documentController.OpenRevision,
+            () => documentController.OpenRevision,
+            () => documentController.Closing,
+            action => Dispatcher.BeginInvoke(action),
+            RefreshViewingFrames);
 
     private void RefreshInspectionReadoutAndCursor()
     {
-        var showingBefore = view.HoldingBefore && ReferenceCurrent;
+        var showingBefore = previewController.View.HoldingBefore && ReferenceCurrent;
         var live = SampleInspectionLive(showingBefore);
         Histogram.SetLuminanceCursor(live?.Luminance);
         if (live is { } s)
@@ -152,8 +90,9 @@ public partial class MainWindow
     private void RefreshInspection()
     {
         if (!IsLoaded && InspectionHud == null) return;
-        var hasResult = result != null && file != null;
-        var geometryEditing = transform.Active && transform.Tool == TransformTool.Geometry;
+        var inspection = canvasController.Inspection;
+        var hasResult = previewController.Result != null && documentController.File != null;
+        var geometryEditing = canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry;
 
         ResultCanvas.InspectionMonitorEnabled = inspection.MonitorEnabled && hasResult && !geometryEditing;
         NeutralCanvas.InspectionMonitorEnabled = inspection.MonitorEnabled && hasResult && !geometryEditing;
@@ -198,7 +137,7 @@ public partial class MainWindow
         if (hasResult && !geometryEditing && overlay.IsActive())
         {
             InspectionOverlayChip.Visibility = Visibility.Visible;
-            InspectionOverlayLabel.Text = OverlayModeTitle(overlay);
+            InspectionOverlayLabel.Text = CanvasInteractionController.OverlayModeTitle(overlay);
         }
         else
         {
@@ -206,14 +145,14 @@ public partial class MainWindow
         }
 
         InspectionAnchorsPanel.Children.Clear();
-        var reference = ReferenceCurrent ? neutralResult : null;
+        var reference = ReferenceCurrent ? previewController.NeutralResult : null;
         for (var i = 0; i < inspection.Anchors.Count; i++)
         {
             var anchor = inspection.Anchors[i];
             var isSelected = inspection.SelectedAnchorId == anchor.Id;
             var pt = InspectionDisplayPoint(anchor);
             var before = pt is { } bp && reference?.Image is { } bi ? InspectionOverlayRenderer.SampleBitmap(bi, bp.X, bp.Y) : null;
-            var after = pt is { } ap && result?.Image is { } ai ? InspectionOverlayRenderer.SampleBitmap(ai, ap.X, ap.Y) : null;
+            var after = pt is { } ap && previewController.Result?.Image is { } ai ? InspectionOverlayRenderer.SampleBitmap(ai, ap.X, ap.Y) : null;
 
             var card = new Border
             {
@@ -258,7 +197,7 @@ public partial class MainWindow
             var textStack = new StackPanel
             {
                 Background = Brushes.Transparent,
-                Cursor = System.Windows.Input.Cursors.Hand,
+                Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             var beforeLine = new TextBlock
@@ -296,8 +235,8 @@ public partial class MainWindow
 
         var docked = ShowsInspector;
         if (inspection.Anchors.Count == 0)
-            inspectionBodyCollapsed = false;
-        var bodyVisible = !inspectionBodyCollapsed && (inspection.MonitorEnabled || inspection.Anchors.Count > 0);
+            canvasController.InspectionBodyCollapsed = false;
+        var bodyVisible = !canvasController.InspectionBodyCollapsed && (inspection.MonitorEnabled || inspection.Anchors.Count > 0);
         if (docked && !ReferenceEquals(InspectionContent.Parent, InspectionInlineHost))
         {
             if (InspectionHud.Child == InspectionContent) InspectionHud.Child = null;
@@ -318,25 +257,26 @@ public partial class MainWindow
             ? $"{inspection.Anchors.Count.ToString(CultureInfo.InvariantCulture)}/{InspectionAnchor.MaxCount.ToString(CultureInfo.InvariantCulture)}"
             : "";
 
-        InspectionHud.Margin = (compare || view.HoldingBefore) ? new Thickness(14, 14, 14, 48) : new Thickness(14);
+        InspectionHud.Margin = (previewController.Compare || previewController.View.HoldingBefore) ? new Thickness(14, 14, 14, 48) : new Thickness(14);
         InspectionHud.Visibility = !docked && hasResult && !geometryEditing && bodyVisible ? Visibility.Visible : Visibility.Collapsed;
         RefreshHDRPresentation();
     }
 
     private void InspectionMonitorClicked(object sender, RoutedEventArgs e)
     {
+        var inspection = canvasController.Inspection;
         if (ReferenceEquals(sender, InspectionInlineButton))
         {
-            var expanded = !inspectionBodyCollapsed && (inspection.MonitorEnabled || inspection.Anchors.Count > 0);
+            var expanded = !canvasController.InspectionBodyCollapsed && (inspection.MonitorEnabled || inspection.Anchors.Count > 0);
             if (expanded)
             {
                 inspection.MonitorEnabled = false;
                 inspection.PinModeEnabled = false;
-                inspectionBodyCollapsed = true;
+                canvasController.InspectionBodyCollapsed = true;
             }
             else
             {
-                inspectionBodyCollapsed = false;
+                canvasController.InspectionBodyCollapsed = false;
                 inspection.MonitorEnabled = true;
             }
         }
@@ -345,13 +285,13 @@ public partial class MainWindow
             inspection.MonitorEnabled = !inspection.MonitorEnabled;
             if (inspection.MonitorEnabled)
             {
-                inspectionBodyCollapsed = false;
+                canvasController.InspectionBodyCollapsed = false;
             }
             else
             {
                 inspection.PinModeEnabled = false;
                 if (inspection.Anchors.Count > 0)
-                    inspectionBodyCollapsed = true;
+                    canvasController.InspectionBodyCollapsed = true;
             }
         }
         var hadReference = ReferenceCurrent;
@@ -361,18 +301,18 @@ public partial class MainWindow
 
     private void InspectionPinModeClicked(object sender, RoutedEventArgs e)
     {
-        inspectionBodyCollapsed = false;
-        inspection.MonitorEnabled = true;
-        inspection.PinModeEnabled = !inspection.PinModeEnabled;
-        if (inspection.PinModeEnabled)
+        canvasController.InspectionBodyCollapsed = false;
+        canvasController.Inspection.MonitorEnabled = true;
+        canvasController.Inspection.PinModeEnabled = !canvasController.Inspection.PinModeEnabled;
+        if (canvasController.Inspection.PinModeEnabled)
             CancelAllCanvasProbes();
         RefreshInspection();
     }
 
     private void InspectionClearAnchorsClicked(object sender, RoutedEventArgs e)
     {
-        inspectionBodyCollapsed = false;
-        inspection.ClearAnchors();
+        canvasController.InspectionBodyCollapsed = false;
+        canvasController.Inspection.ClearAnchors();
         RefreshInspection();
     }
 
@@ -381,25 +321,25 @@ public partial class MainWindow
 
     private void InspectionOverlayItemClicked(object sender, RoutedEventArgs e)
     {
-        if (result == null || (transform.Active && transform.Tool == TransformTool.Geometry)) return;
+        if (previewController.Result == null || (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry)) return;
         if (sender is MenuItem { Tag: string tag } && Enum.TryParse<InspectionOverlayMode>(tag, out var mode))
         {
-            inspection.SelectOverlay(mode);
+            canvasController.Inspection.SelectOverlay(mode);
             RefreshViewingFrames();
         }
     }
 
     private void ToggleGray50Clicked(object sender, RoutedEventArgs e)
     {
-        if (result == null || (transform.Active && transform.Tool == TransformTool.Geometry)) return;
-        inspection.ToggleNeutralGray50();
+        if (previewController.Result == null || (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry)) return;
+        canvasController.Inspection.ToggleNeutralGray50();
         RefreshViewingFrames();
     }
 
     private void InspectionOverlayClearClicked(object sender, RoutedEventArgs e)
     {
-        if (transform.Active && transform.Tool == TransformTool.Geometry) return;
-        inspection.SelectOverlay(InspectionOverlayMode.None);
+        if (canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry) return;
+        canvasController.Inspection.SelectOverlay(InspectionOverlayMode.None);
         RefreshViewingFrames();
     }
 }

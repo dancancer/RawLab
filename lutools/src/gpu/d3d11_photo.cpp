@@ -1,5 +1,6 @@
 #include "gpu/d3d11_photo.h"
 #include "gpu/d3d11_photo_shader.h"
+#include "gpu/image_stats.h"
 #include "gpu/photo_color_science_shader.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_basic_controls_v3.h"
@@ -31,6 +32,7 @@
 #include <memory>
 #include <new>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <vector>
 #if defined(RAWLAB_D3D11_TESTING)
@@ -173,6 +175,101 @@ struct Buffer {
     size_t bytes = 0;
     size_t stride = 0;
 };
+struct alignas(16) D3DSurfaceParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t includeClipping;
+    uint32_t dispatchGroupsX;
+};
+static_assert(sizeof(D3DSurfaceParams) == 16);
+inline const char* kD3DSurfaceShaderSource = R"hlsl(
+cbuffer SurfaceCb : register(b0) {
+    uint surfWidth;
+    uint surfHeight;
+    uint surfIncludeClipping;
+    uint surfDispatchGroupsX;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+RWStructuredBuffer<uint> dstTotals : register(u0);
+RWByteAddressBuffer dstClipping : register(u1);
+
+uint surfaceQuantizeTpdfChannel(float value, uint x, uint y) {
+    if (!(value > 0.0)) return 0u;
+    if (value >= 1.0) return 255u;
+    uint h = x * 0x9E3779B1u ^ y * 0x85EBCA77u;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    float u1 = float(h & 0xFFFFu) * (1.0 / 65536.0);
+    float u2 = float(h >> 16) * (1.0 / 65536.0);
+    float dither = (u1 - u2) * 0.498;
+    int q = int(value * 255.0 + dither + 0.5);
+    return uint(clamp(q, 0, 255));
+}
+
+void surfaceVs(uint id : SV_VertexID, out float4 pos : SV_POSITION) {
+    float2 uv = float2((id << 1) & 2u, id & 2u);
+    pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+float4 surfacePs(float4 pos : SV_POSITION) : SV_TARGET {
+    uint x = min(uint(pos.x), surfWidth - 1u);
+    uint y = min(uint(pos.y), surfHeight - 1u);
+    float3 px = srcRgb[y * surfWidth + x];
+    float r = float(surfaceQuantizeTpdfChannel(px.x, x, y)) / 255.0;
+    float g = float(surfaceQuantizeTpdfChannel(px.y, x, y)) / 255.0;
+    float b = float(surfaceQuantizeTpdfChannel(px.z, x, y)) / 255.0;
+    return float4(r, g, b, 1.0);
+}
+
+groupshared uint gsTotals[770];
+
+[numthreads(256, 1, 1)]
+void surfaceStatsCs(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID) {
+    uint tid = gtId.x;
+    for (uint i = tid; i < 770u; i += 256u) {
+        gsTotals[i] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint totalPixels = surfWidth * surfHeight;
+    uint gid = (groupId.y * surfDispatchGroupsX + groupId.x) * 256u + tid;
+    if (gid < totalPixels) {
+        uint x = gid % surfWidth;
+        uint y = gid / surfWidth;
+        float3 px = srcRgb[gid];
+        uint r = surfaceQuantizeTpdfChannel(px.x, x, y);
+        uint g = surfaceQuantizeTpdfChannel(px.y, x, y);
+        uint b = surfaceQuantizeTpdfChannel(px.z, x, y);
+        uint dummy = 0u;
+        InterlockedAdd(gsTotals[r], 1u, dummy);
+        InterlockedAdd(gsTotals[256u + g], 1u, dummy);
+        InterlockedAdd(gsTotals[512u + b], 1u, dummy);
+        uint packedMask = 0u;
+        if (r == 255u || g == 255u || b == 255u) {
+            InterlockedAdd(gsTotals[769], 1u, dummy);
+            packedMask = 255u | (160u << 24u);
+        } else if (r == 0u && g == 0u && b == 0u) {
+            InterlockedAdd(gsTotals[768], 1u, dummy);
+            packedMask = (130u << 8u) | (255u << 16u) | (160u << 24u);
+        }
+        if (surfIncludeClipping != 0u) {
+            dstClipping.Store(gid * 4u, packedMask);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint j = tid; j < 770u; j += 256u) {
+        uint v = gsTotals[j];
+        if (v != 0u) {
+            uint dummy = 0u;
+            InterlockedAdd(dstTotals[j], v, dummy);
+        }
+    }
+}
+)hlsl";
 }
 struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11Device> device;
@@ -191,8 +288,13 @@ struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11ComputeShader> chromaGaussHShader, chromaGaussVSubShader, chromaHighPassShader;
     ComPtr<ID3D11ComputeShader> chromaFineUpdateShader, chromaCoarseDsShader, chromaCoarseUsShader;
     ComPtr<ID3D11ComputeShader> chromaCoarseFinalizeShader;
+    ComPtr<ID3D11VertexShader> surfaceVs;
+    ComPtr<ID3D11PixelShader> surfacePs;
+    ComPtr<ID3D11ComputeShader> surfaceStatsCs;
+    ComPtr<ID3D11RasterizerState> surfaceRasterizer;
     ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, filterConstants;
     ComPtr<ID3D11Buffer> basicFieldConstants, atmoConstants, chromaConstants, geometryConstants, outputPostConstants;
+    ComPtr<ID3D11Buffer> surfaceConstants;
     ComPtr<ID3D11Buffer> staging;
     Buffer source, tileSource, processing[2], resized, geomOut, uint8Out, film, basicField;
     Buffer basicBaseField, basicTmpField, basicScratchField;
@@ -202,6 +304,10 @@ struct D3D11PhotoRenderer::Impl {
     Buffer atmoHist, atmoState, atmoPartials, dehazeField, clarityField;
     Buffer chromaLab, chromaAb, chromaDelta, chromaCand, chromaTmp2, chromaTmp3;
     Buffer chromaScA, chromaScB, chromaGuidedA, chromaGuidedB, chromaPatchWork, chromaTileNoise, chromaProfile;
+    Buffer surfaceStatsTotals, surfaceStatsClipDummy, surfaceStatsClipOut;
+    LUID adapterLuid{};
+    bool hasAdapterLuid = false;
+    bool isSoftwareAdapter = false;
     uint64_t revision = 0;
     int sourceWidth = 0, sourceHeight = 0;
     size_t stagingBytes = 0;
@@ -241,8 +347,8 @@ struct D3D11PhotoRenderer::Impl {
         const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
         for (const auto& adapter : adapters) {
             // Hardware adapters only. WARP is never reported as GPU acceleration.
-            if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
-                levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
+            if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
                 DXGI_ADAPTER_DESC1 chosenDesc{};
                 if (SUCCEEDED(adapter->GetDesc1(&chosenDesc))) {
                     const size_t vram = chosenDesc.DedicatedVideoMemory > 0
@@ -255,6 +361,22 @@ struct D3D11PhotoRenderer::Impl {
         }
         if (!device) throw GpuUnavailableError("No Direct3D 11 hardware adapter");
 #endif
+        adapterLuid = {};
+        hasAdapterLuid = false;
+        isSoftwareAdapter = false;
+        ComPtr<IDXGIDevice> dxgiDevice;
+        if (device && SUCCEEDED(device.As(&dxgiDevice))) {
+            ComPtr<IDXGIAdapter> adapter;
+            if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && adapter) {
+                ComPtr<IDXGIAdapter1> adapter1;
+                DXGI_ADAPTER_DESC1 adesc{};
+                if (SUCCEEDED(adapter.As(&adapter1)) && adapter1 && SUCCEEDED(adapter1->GetDesc1(&adesc))) {
+                    adapterLuid = adesc.AdapterLuid;
+                    hasAdapterLuid = true;
+                    isSoftwareAdapter = (adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                }
+            }
+        }
         ownedFilterCtx.nativeDevice = device.Get();
         ownedFilterCtx.nativeQueue = context.Get();
         const auto bytecode = compileD3D11Shader(
@@ -1529,6 +1651,164 @@ struct D3D11PhotoRenderer::Impl {
         outBuf.format = (channels == 4u) ? PixelBufferFormat::RGBA8 : PixelBufferFormat::RGB8;
     }
 
+    void ensureSurfaceShaders() {
+        createCbBuffer(sizeof(D3DSurfaceParams), surfaceConstants);
+        if (!surfaceVs) {
+            const auto vsBc = compileD3D11Shader(
+                "RawLab surface vs", kD3DSurfaceShaderSource, "surfaceVs", "vs_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreateVertexShader(vsBc.data(), vsBc.size(), nullptr, &surfaceVs));
+        }
+        if (!surfacePs) {
+            const auto psBc = compileD3D11Shader(
+                "RawLab surface ps", kD3DSurfaceShaderSource, "surfacePs", "ps_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreatePixelShader(psBc.data(), psBc.size(), nullptr, &surfacePs));
+        }
+        if (!surfaceStatsCs) {
+            const auto csBc = compileD3D11Shader(
+                "RawLab surface stats cs", kD3DSurfaceShaderSource, "surfaceStatsCs", "cs_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreateComputeShader(csBc.data(), csBc.size(), nullptr, &surfaceStatsCs));
+        }
+        if (!surfaceRasterizer) {
+            D3D11_RASTERIZER_DESC rd{};
+            rd.FillMode = D3D11_FILL_SOLID;
+            rd.CullMode = D3D11_CULL_NONE;
+            rd.DepthClipEnable = TRUE;
+            checked(device->CreateRasterizerState(&rd, &surfaceRasterizer));
+        }
+    }
+
+    void flushAndWait() {
+        D3D11_QUERY_DESC qd{};
+        qd.Query = D3D11_QUERY_EVENT;
+        ComPtr<ID3D11Query> fence;
+        checked(device->CreateQuery(&qd, &fence));
+        context->End(fence.Get());
+        context->Flush();
+        BOOL done = FALSE;
+        for (;;) {
+            const HRESULT hr = context->GetData(fence.Get(), &done, sizeof(done), 0);
+            if (hr == S_OK && done) break;
+            if (hr != S_FALSE) checked(hr);
+            checkProcessingCancellation();
+            std::this_thread::yield();
+        }
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+
+    void writeGpuSurfaceAndStats(
+        Buffer& srcBuf, uint32_t w, uint32_t h,
+        ID3D11Texture2D* sharedTex, const D3D11_TEXTURE2D_DESC& texDesc,
+        GpuRenderStatsRequest* stats) {
+        ensureSurfaceShaders();
+        const uint64_t totalPixels = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
+        const uint64_t groups = (totalPixels + 255u) / 256u;
+        const uint32_t gx = static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(groups, 1u), 32768u));
+        const uint32_t gy = static_cast<uint32_t>((groups + gx - 1u) / gx);
+        const bool wantStats = stats && stats->output && (stats->computeHistogram || stats->computeClipping);
+        const bool wantClip = wantStats && stats->computeClipping;
+
+        ComPtr<ID3D11Texture2D> drawTex = sharedTex;
+        bool needCopyToShared = false;
+        if (!(texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)) {
+            D3D11_TEXTURE2D_DESC rtDesc{};
+            rtDesc.Width = w;
+            rtDesc.Height = h;
+            rtDesc.MipLevels = 1u;
+            rtDesc.ArraySize = 1u;
+            rtDesc.Format = texDesc.Format;
+            rtDesc.SampleDesc.Count = 1u;
+            rtDesc.Usage = D3D11_USAGE_DEFAULT;
+            rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            checked(device->CreateTexture2D(&rtDesc, nullptr, &drawTex));
+            needCopyToShared = true;
+        }
+
+        ComPtr<ID3D11RenderTargetView> rtv;
+        checked(device->CreateRenderTargetView(drawTex.Get(), nullptr, &rtv));
+
+        D3DSurfaceParams sp{};
+        sp.width = w;
+        sp.height = h;
+        sp.includeClipping = wantClip ? 1u : 0u;
+        sp.dispatchGroupsX = gx;
+        context->UpdateSubresource(surfaceConstants.Get(), 0, nullptr, &sp, 0, 0);
+
+        ID3D11Buffer* cb = surfaceConstants.Get();
+        ID3D11ShaderResourceView* srv = srcBuf.srv.Get();
+        ID3D11RenderTargetView* rtvs[1]{rtv.Get()};
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(surfaceVs.Get(), nullptr, 0);
+        context->PSSetShader(surfacePs.Get(), nullptr, 0);
+        context->PSSetConstantBuffers(0, 1, &cb);
+        context->PSSetShaderResources(0, 1, &srv);
+        context->RSSetViewports(1, &vp);
+        context->RSSetState(surfaceRasterizer.Get());
+        context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        context->OMSetDepthStencilState(nullptr, 0u);
+        context->OMSetRenderTargets(1, rtvs, nullptr);
+        context->Draw(3u, 0u);
+
+        ID3D11RenderTargetView* nullRtvs[1]{nullptr};
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        context->OMSetRenderTargets(1, nullRtvs, nullptr);
+        context->PSSetShaderResources(0, 1, &nullSrv);
+        if (needCopyToShared) {
+            context->CopyResource(sharedTex, drawTex.Get());
+        }
+
+        if (wantStats) {
+            constexpr size_t kCounterCount = 770u;
+            const uint32_t zeroCounters[kCounterCount]{};
+            allocateTyped(surfaceStatsTotals, kCounterCount, sizeof(uint32_t), true);
+            writeBytes(surfaceStatsTotals, zeroCounters, sizeof(zeroCounters));
+            if (wantClip) {
+                allocateRawBytes(surfaceStatsClipOut, static_cast<size_t>(totalPixels) * 4u);
+            } else if (surfaceStatsClipDummy.bytes == 0) {
+                allocateRawBytes(surfaceStatsClipDummy, 4u);
+            }
+            Buffer& clipBuf = wantClip ? surfaceStatsClipOut : surfaceStatsClipDummy;
+
+            context->CSSetShader(surfaceStatsCs.Get(), nullptr, 0);
+            context->CSSetConstantBuffers(0, 1, &cb);
+            context->CSSetShaderResources(0, 1, &srv);
+            ID3D11UnorderedAccessView* uavs[2]{surfaceStatsTotals.uav.Get(), clipBuf.uav.Get()};
+            context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+            context->Dispatch(gx, gy, 1u);
+
+            ID3D11UnorderedAccessView* nullUavs[2]{nullptr, nullptr};
+            context->CSSetShaderResources(0, 1, &nullSrv);
+            context->CSSetUnorderedAccessViews(0, 2, nullUavs, nullptr);
+
+            uint32_t hostTotals[kCounterCount]{};
+            withMappedRead(surfaceStatsTotals, sizeof(hostTotals), [&](const void* ptr) {
+                std::memcpy(hostTotals, ptr, sizeof(hostTotals));
+            });
+            for (size_t i = 0; i < 768u; ++i) {
+                stats->output->histogram[i] = hostTotals[i];
+            }
+            stats->output->shadows = hostTotals[768];
+            stats->output->highlights = hostTotals[769];
+            if (wantClip) {
+                const size_t clipBytes = static_cast<size_t>(totalPixels) * 4u;
+                stats->output->clipping.resize(clipBytes);
+                withMappedRead(surfaceStatsClipOut, clipBytes, [&](const void* ptr) {
+                    std::memcpy(stats->output->clipping.data(), ptr, clipBytes);
+                });
+            } else {
+                stats->output->clipping.clear();
+            }
+            stats->computed = true;
+            stats->clippingComputed = wantClip;
+        }
+
+        flushAndWait();
+    }
+
     size_t workspaceBytes() const noexcept {
         return tileSource.bytes + processing[0].bytes + processing[1].bytes + resized.bytes +
             geomOut.bytes + uint8Out.bytes + film.bytes + basicField.bytes +
@@ -1542,7 +1822,8 @@ struct D3D11PhotoRenderer::Impl {
             chromaLab.bytes + chromaAb.bytes + chromaDelta.bytes + chromaCand.bytes +
             chromaTmp2.bytes + chromaTmp3.bytes + chromaScA.bytes + chromaScB.bytes +
             chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
-            chromaTileNoise.bytes + chromaProfile.bytes;
+            chromaTileNoise.bytes + chromaProfile.bytes +
+            surfaceStatsTotals.bytes + surfaceStatsClipDummy.bytes + surfaceStatsClipOut.bytes;
     }
 
     void releaseSourceCache() noexcept {
@@ -1607,6 +1888,9 @@ struct D3D11PhotoRenderer::Impl {
         chromaPatchWork = {};
         chromaTileNoise = {};
         chromaProfile = {};
+        surfaceStatsTotals = {};
+        surfaceStatsClipDummy = {};
+        surfaceStatsClipOut = {};
         staging.Reset();
         stagingBytes = 0;
     }
@@ -1619,10 +1903,6 @@ GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const ImageData& input, C
 }
 GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
-    if (params.gpuSurface != nullptr) {
-        return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-                "D3D11 direct GPU surface rendering not yet implemented"};
-    }
     GpuRenderOutcome outcome;
     try {
         (void)renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
@@ -1632,10 +1912,16 @@ GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const GpuSourceSpan& inpu
     }
     return outcome;
 }
-GpuRenderOutcome D3D11PhotoRenderer::renderToSurface(const GpuSourceSpan&, ColorSpace,
-    const RenderParams&, const GpuSurfaceDesc&, GpuRenderStatsRequest*, uint64_t) {
-    return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-            "D3D11 direct GPU surface rendering not yet implemented"};
+GpuRenderOutcome D3D11PhotoRenderer::renderToSurface(const GpuSourceSpan& input, ColorSpace inputSpace,
+    const RenderParams& params, const GpuSurfaceDesc& surface, GpuRenderStatsRequest* stats, uint64_t revision) {
+    RenderParams copy = params;
+    copy.outputTarget = RenderOutputTarget::GpuSurface;
+    copy.outputFormat = RenderOutputFormat::RGBA8;
+    copy.directOutBuffer = nullptr;
+    copy.gpuSurface = &surface;
+    copy.gpuStats = stats;
+    ImageData unusedOutput;
+    return renderWithOutcome(input, inputSpace, copy, surface.width, surface.height, revision, unusedOutput);
 }
 bool D3D11PhotoRenderer::render(const ImageData& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
@@ -1694,10 +1980,30 @@ void* D3D11PhotoRenderer::d3d11ContextHandle() const noexcept {
     return impl_ ? impl_->context.Get() : nullptr;
 }
 
+bool D3D11PhotoRenderer::adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept {
+    if (!impl_ || !impl_->hasAdapterLuid) {
+        outLow = 0u;
+        outHigh = 0;
+        return false;
+    }
+    outLow = static_cast<uint32_t>(impl_->adapterLuid.LowPart);
+    outHigh = static_cast<int32_t>(impl_->adapterLuid.HighPart);
+    return true;
+}
+
+bool D3D11PhotoRenderer::isHardwareAdapter() const noexcept {
+    return impl_ && impl_->device && !impl_->isSoftwareAdapter;
+}
+
 bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     outcome = {};
+    if (params.outputTarget == RenderOutputTarget::GpuSurface && params.gpuSurface == nullptr) {
+        outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            "Missing GPU surface descriptor"};
+        return false;
+    }
     if (params.lut && params.lut->requiresCPU()) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, "LUT requires CPU evaluation"};
         return false;
@@ -1752,6 +2058,46 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         if (!impl_) { impl_=std::make_unique<Impl>();impl_->initialize(); }
         initializing = false;
         auto& c=*impl_;
+        ComPtr<ID3D11Texture2D> sharedTex;
+        D3D11_TEXTURE2D_DESC sharedTexDesc{};
+        if (params.gpuSurface != nullptr) {
+            const GpuSurfaceDesc* gs = params.gpuSurface;
+            if (gs->kind != GpuSurfaceKind::D3D11SharedHandle || gs->nativeHandle == nullptr ||
+                gs->width != width || gs->height != height ||
+                (gs->pixelFormat != 3u && gs->pixelFormat != 1u)) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "Unsupported target surface descriptor for Direct3D 11"};
+                return false;
+            }
+            if (c.isSoftwareAdapter) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::NoAdapter,
+                    "Direct3D 11 software/WARP adapter cannot share DXGI surfaces"};
+                return false;
+            }
+            if ((gs->adapterLuidLow != 0u || gs->adapterLuidHigh != 0) && c.hasAdapterLuid &&
+                (gs->adapterLuidLow != static_cast<uint32_t>(c.adapterLuid.LowPart) ||
+                 gs->adapterLuidHigh != static_cast<int32_t>(c.adapterLuid.HighPart))) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "DXGI shared surface adapter LUID mismatch"};
+                return false;
+            }
+            const HRESULT openHr = c.device->OpenSharedResource(
+                static_cast<HANDLE>(gs->nativeHandle), IID_PPV_ARGS(sharedTex.GetAddressOf()));
+            if (FAILED(openHr) || !sharedTex) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "Failed to open DXGI shared D3D11 surface handle"};
+                return false;
+            }
+            sharedTex->GetDesc(&sharedTexDesc);
+            const DXGI_FORMAT expectedFmt = (gs->pixelFormat == 3u)
+                ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+            if (sharedTexDesc.Width != width || sharedTexDesc.Height != height ||
+                sharedTexDesc.Format != expectedFmt) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "DXGI shared surface dimensions or pixel format mismatch"};
+                return false;
+            }
+        }
         std::unique_ptr<ScopedFilterContext> localFilterScope;
         if (auto* extCtx = ScopedFilterContext::current()) {
             if (extCtx->nativeDevice != c.device.Get() || extCtx->nativeQueue != c.context.Get()) {
@@ -1928,6 +2274,12 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         const bool fullResident = srcBytes <= c.residentBudget && workBytes <= c.residentBudget &&
             geomBytes <= c.residentBudget && dstBytes <= c.residentBudget &&
             directUint8Bytes <= c.residentBudget && chromaPatchBytes <= c.residentBudget;
+
+        if (params.gpuSurface != nullptr && !fullResident) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Image exceeds Direct3D 11 resident surface budget"};
+            return false;
+        }
 
         if (fullResident) {
             if (input.width > 65535 || input.height > 65535) {
@@ -2313,7 +2665,12 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     });
                 }
             }
-            if (params.directOutBuffer != nullptr) {
+            if (params.gpuSurface != nullptr) {
+                c.writeGpuSurfaceAndStats(*cur, width, height, sharedTex.Get(), sharedTexDesc, params.gpuStats);
+                outcome.appliedGeometry = doGeom || params.applyGeometryOnGpu;
+                outcome.appliedOutputSharpening = params.applyOutputSharpeningOnGpu;
+                outcome.wroteDirectBuffer = true;
+            } else if (params.directOutBuffer != nullptr) {
                 c.runQuantizeTpdfResident(*cur, width, height, directChannels, *params.directOutBuffer);
                 outcome.appliedGeometry = doGeom || params.applyGeometryOnGpu;
                 outcome.appliedOutputSharpening = params.applyOutputSharpeningOnGpu;
@@ -2568,5 +2925,64 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
         return false;
     }
+}
+
+bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noexcept {
+    outLuidLow = 0u;
+    outLuidHigh = 0;
+    if (D3D11PhotoRenderer::disabledByEnvironment()) {
+        return false;
+    }
+#if defined(RAWLAB_D3D11_TESTING)
+    return false;
+#else
+    try {
+        ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))) || !factory) {
+            return false;
+        }
+        std::vector<ComPtr<IDXGIAdapter1>> adapters;
+        for (UINT i = 0;; ++i) {
+            ComPtr<IDXGIAdapter1> adapter;
+            if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                adapters.push_back(adapter);
+            }
+        }
+        std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
+            DXGI_ADAPTER_DESC1 x{}, y{};
+            a->GetDesc1(&x);
+            b->GetDesc1(&y);
+            return x.DedicatedVideoMemory > y.DedicatedVideoMemory;
+        });
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+        for (const auto& adapter : adapters) {
+            ComPtr<ID3D11Device> device;
+            ComPtr<ID3D11DeviceContext> context;
+            if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context)) &&
+                device) {
+                ComPtr<IDXGIDevice> dxgiDevice;
+                ComPtr<IDXGIAdapter> chosenAdapter;
+                ComPtr<IDXGIAdapter1> chosenAdapter1;
+                DXGI_ADAPTER_DESC1 adesc{};
+                if (SUCCEEDED(device.As(&dxgiDevice)) && dxgiDevice &&
+                    SUCCEEDED(dxgiDevice->GetAdapter(&chosenAdapter)) && chosenAdapter &&
+                    SUCCEEDED(chosenAdapter.As(&chosenAdapter1)) && chosenAdapter1 &&
+                    SUCCEEDED(chosenAdapter1->GetDesc1(&adesc)) &&
+                    !(adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                    outLuidLow = static_cast<uint32_t>(adesc.AdapterLuid.LowPart);
+                    outLuidHigh = static_cast<int32_t>(adesc.AdapterLuid.HighPart);
+                    return true;
+                }
+            }
+        }
+    } catch (...) {
+        outLuidLow = 0u;
+        outLuidHigh = 0;
+    }
+    return false;
+#endif
 }
 }

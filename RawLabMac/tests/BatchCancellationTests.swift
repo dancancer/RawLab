@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 
 @main
 enum BatchCancellationTests {
@@ -114,8 +115,21 @@ enum BatchCancellationTests {
                 }
                 throw RenderError.aiCancelled
             })
-        var staleWrites = 0
-        let subscription = model.$error.sink { if $0 == "stale-preview" { staleWrites += 1 } }
+        final class StaleBox: @unchecked Sendable { var writes = 0; var active = true }
+        let staleBox = StaleBox()
+        func observeError() {
+            guard staleBox.active else { return }
+            withObservationTracking {
+                _ = model.error
+            } onChange: {
+                DispatchQueue.main.async {
+                    guard staleBox.active else { return }
+                    if model.error == "stale-preview" { staleBox.writes += 1 }
+                    observeError()
+                }
+            }
+        }
+        observeError()
         model.inspect(job.items[0])
         try wait(entered, "\(action): AI preview entered preparation")
         if action == "start" { try check(model.start(), "start accepts export during AI preview") }
@@ -135,7 +149,7 @@ enum BatchCancellationTests {
         try check(returned == [0], "\(action): cancelled AI callback returns stop (reports=\(returned))")
         try check(observed == ["preview-enter", "preview-exit", "next-enter"],
             "\(action): cancelled AI preview drains before the next operation (events=\(observed))")
-        try check(staleWrites == 0, "\(action): late AI failure cannot write to the next generation (writes=\(staleWrites))")
-        withExtendedLifetime(subscription) {}
+        staleBox.active = false
+        try check(staleBox.writes == 0, "\(action): late AI failure cannot write to the next generation (writes=\(staleBox.writes))")
     }
 }

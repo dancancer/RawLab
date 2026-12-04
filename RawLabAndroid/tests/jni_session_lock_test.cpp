@@ -88,6 +88,15 @@ jboolean JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nati
     JNIEnv*, jclass, jobject, jobject, jint);
 jboolean JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsFastFullResGpu(
     JNIEnv*, jobject, jlong, jint, jint, jint, jint, jstring, jstring);
+jboolean JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsHardwareBufferDisplay(
+    JNIEnv*, jclass);
+jint JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRecommendedBatchConcurrency(
+    JNIEnv*, jclass, jint);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
+    JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jint,
+    jboolean, jboolean, jint, jint, jboolean, jintArray, jfloatArray, jintArray, jintArray, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderHdrHardwareBuffer(
+    JNIEnv*, jclass, jlong, jfloat, jfloat, jint, jobject);
 jint JNICALL Java_com_rawlab_android_editor_canvas_ViewportNative_nativePyramidLevel(
     JNIEnv*, jclass, jdouble, jdouble);
 jdoubleArray JNICALL Java_com_rawlab_android_editor_canvas_ViewportNative_nativePyramidTiles(
@@ -1702,6 +1711,36 @@ sony2fuji_status sony2fuji_apply_params_binary(sony2fuji_session* s, const void*
 sony2fuji_status sony2fuji_session_render_committed(sony2fuji_session* s,
     const sony2fuji_render_options_v1* options, sony2fuji_buffer* out, sony2fuji_viewport_roi_result* roi) {
     return sony2fuji_session_render(s, options, "{\"committed\":true}", out, roi);
+}
+sony2fuji_status sony2fuji_gpu_query_surface_caps(uint32_t, sony2fuji_gpu_surface_caps_v1* out_caps) {
+    if (!out_caps) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    out_caps->supported_surface_kinds = 0u;
+    return SONY2FUJI_STATUS_OK;
+}
+uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind) {
+    if (stage_kind == SONY2FUJI_EXECUTOR_STAGE_DEVELOP) return 1u;
+    return 2u;
+}
+sony2fuji_status sony2fuji_session_render_surface(sony2fuji_session* s,
+    const sony2fuji_render_options_v1* options, const char* edit_state_json,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1*, sony2fuji_viewport_roi_result*) {
+    SessionCallScope scope(s);
+    if (!options || !target_surface || !edit_state_json || !*edit_state_json) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+sony2fuji_status sony2fuji_session_render_surface_committed(sony2fuji_session* s,
+    const sony2fuji_render_options_v1* options,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats, sony2fuji_viewport_roi_result* out_roi) {
+    return sony2fuji_session_render_surface(s, options, "{\"committed\":true}", target_surface, out_stats, out_roi);
+}
+sony2fuji_status sony2fuji_hdr_display_surface(
+    const sony2fuji_hdr_buffer_v1*, const sony2fuji_hdr_buffer_v1*,
+    float, float, uint32_t, const sony2fuji_gpu_surface_desc_v1*) {
+    return SONY2FUJI_STATUS_UNSUPPORTED;
 }
 sony2fuji_status sony2fuji_session_create_hsl_probe_committed(sony2fuji_session* s,
     const sony2fuji_render_options_v1*, uint64_t, uint64_t, sony2fuji_hsl_probe** out) {
@@ -3514,6 +3553,48 @@ void testParamsCommittedJniRoundTrip() {
     std::cout << "PASS: testParamsCommittedJniRoundTrip" << std::endl;
 }
 
+void testSdrDisplayHardwareBufferAndConcurrencyJni() {
+    LocalEnv env;
+    require(Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsHardwareBufferDisplay(env.ptr(), nullptr) == JNI_FALSE,
+        "Host non-Android nativeSupportsHardwareBufferDisplay returns false");
+    require(Java_com_rawlab_android_engine_NativeProcessor_nativeRecommendedBatchConcurrency(
+        env.ptr(), nullptr, SONY2FUJI_EXECUTOR_STAGE_DECODE) == 2,
+        "Decode stage recommended concurrency forwarded");
+    require(Java_com_rawlab_android_engine_NativeProcessor_nativeRecommendedBatchConcurrency(
+        env.ptr(), nullptr, SONY2FUJI_EXECUTOR_STAGE_DEVELOP) == 1,
+        "Develop stage recommended concurrency forwarded");
+
+    const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 1);
+    jintArray statusArr = env.ptr()->NewIntArray(1);
+    const jint initStatus = -1;
+    env.ptr()->SetIntArrayRegion(statusArr, 0, 1, &initStatus);
+
+    jobject buf = Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
+        env.ptr(), nullptr, s, nullptr, makeJString("/tmp/sdr.arw"), nullptr, 0, 0, 0,
+        400, 0, JNI_FALSE, JNI_FALSE, 400, 300, JNI_TRUE, nullptr, nullptr, nullptr, statusArr, -1L);
+    auto ex = consumeException();
+    require(buf == nullptr && !ex.active, "Host Auto UNSUPPORTED falls back cleanly without throwing");
+    require(asFake(statusArr)->ints[0] == SONY2FUJI_STATUS_UNSUPPORTED, "statusOut populated with UNSUPPORTED");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeCancelPreview(env.ptr(), nullptr, s);
+    buf = Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
+        env.ptr(), nullptr, s, nullptr, makeJString("/tmp/sdr.arw"), nullptr, 0, 0, 0,
+        400, 0, JNI_FALSE, JNI_FALSE, 400, 300, JNI_FALSE, nullptr, nullptr, nullptr, statusArr, 0L);
+    ex = consumeException();
+    require(buf == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/NativeProcessingException" &&
+            ex.status == SONY2FUJI_STATUS_CANCELLED,
+        "Stale cancellationGeneration aborts nativeRenderSdrHardwareBuffer with NativeProcessingException(CANCELLED)");
+
+    jobject hdrBuf = Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderHdrHardwareBuffer(
+        env.ptr(), nullptr, 0L, 4.0f, 4.0f, 0, nullptr);
+    ex = consumeException();
+    require(hdrBuf == nullptr && !ex.active, "Host non-Android nativeRenderHdrHardwareBuffer returns null cleanly");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(env.ptr(), nullptr, s);
+    std::cout << "PASS: testSdrDisplayHardwareBufferAndConcurrencyJni" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -3547,6 +3628,7 @@ int main() {
         {"testSharpenMaskPreviewJniRoundTrip", testSharpenMaskPreviewJniRoundTrip},
         {"testHdrDisplayDirectBitmapAndRetain", testHdrDisplayDirectBitmapAndRetain},
         {"testParamsCommittedJniRoundTrip", testParamsCommittedJniRoundTrip},
+        {"testSdrDisplayHardwareBufferAndConcurrencyJni", testSdrDisplayHardwareBufferAndConcurrencyJni},
     };
     int failures = 0;
     for (const auto& c : cases) {

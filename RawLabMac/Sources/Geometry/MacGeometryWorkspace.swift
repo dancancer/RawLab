@@ -4,7 +4,7 @@ import SwiftUI
 
 struct MacGeometryWorkspace: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
 
     var body: some View {
         let _ = localizationLocale
@@ -75,7 +75,7 @@ struct MacGeometryWorkspace: View {
 }
 
 struct MacGeometryDeparturePrompt: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {

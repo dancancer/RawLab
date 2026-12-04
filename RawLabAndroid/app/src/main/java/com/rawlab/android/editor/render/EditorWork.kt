@@ -120,7 +120,7 @@ internal sealed interface Work {
         val gpuMode: Int, val importing: Boolean = false, val restored: Boolean = false,
         val edge: Int = 1600, val draft: Boolean = false, val importedRecord: PhotoEditState? = null,
         val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false,
-        val includeNeutral: Boolean = true) : Work
+        val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true) : Work
     data class DetailPreview(val photo: ImportedPhoto, val edits: EditSettings, val roi: ViewportRoiRequest,
         val gpuMode: Int, val sourceRevision: Long, val editRevision: Long,
         val baseResultHeadroom: Float = 0f, val baseNeutralHeadroom: Float = 0f,

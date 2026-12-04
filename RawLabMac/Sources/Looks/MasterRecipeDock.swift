@@ -3,7 +3,7 @@ import SwiftUI
 
 struct MasterRecipeDock: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
 
     var body: some View {
         let _ = localizationLocale

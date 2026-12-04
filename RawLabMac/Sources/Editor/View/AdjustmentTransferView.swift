@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct AdjustmentTransferView: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let kind: AdjustmentSheetKind
     var preset: AdjustmentPreset? = nil
     var onClose: (() -> Void)? = nil

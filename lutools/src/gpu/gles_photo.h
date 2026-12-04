@@ -55,4 +55,6 @@ private:
     std::string lastInitError_;
 };
 
+bool glesSupportsHardwareBufferSurface() noexcept;
+
 }

@@ -252,7 +252,7 @@ internal object NativeHDRBridge {
         contentHeadroom: Float,
         flags: Int,
         checkCancellation: Runnable? = null,
-    ): HardwareBuffer? = nativeDisplayPairHardwareBuffer(pairHandle, displayHeadroom, contentHeadroom, flags, checkCancellation)
+    ): HardwareBuffer? = nativeRenderHdrHardwareBuffer(pairHandle, displayHeadroom, contentHeadroom, flags, checkCancellation)
 
     /** 把合成浮点平面直接写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
     fun displayFloatBitmap(
@@ -395,6 +395,9 @@ internal object NativeHDRBridge {
         flags: Int, bitmap: Bitmap, cancelCallback: Runnable?): Boolean
     @JvmStatic
     private external fun nativeDisplayPairHardwareBuffer(pair: Long, displayHeadroom: Float, contentHeadroom: Float,
+        flags: Int, cancelCallback: Runnable?): HardwareBuffer?
+    @JvmStatic
+    private external fun nativeRenderHdrHardwareBuffer(pair: Long, displayHeadroom: Float, contentHeadroom: Float,
         flags: Int, cancelCallback: Runnable?): HardwareBuffer?
     @JvmStatic
     private external fun nativeDisplayFloatBitmap(hdr: FloatArray, sdr: FloatArray, width: Int, height: Int,

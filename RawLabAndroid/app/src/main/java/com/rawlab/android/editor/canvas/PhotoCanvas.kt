@@ -131,14 +131,17 @@ private fun DetailOverlayTiles(
     overlayMode: InspectionOverlayMode = InspectionOverlayMode.NONE,
 ) {
     if (tiles.isEmpty() || fullImage.width <= 0f || fullImage.height <= 0f) return
+    val preferHwBuffer = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+        androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated &&
+        !overlayMode.isActive
     val resolved = ArrayList<Pair<PreviewDetailOverlay, androidx.compose.ui.graphics.ImageBitmap>>(tiles.size)
     for (tile in tiles) {
         key(tile.tileKey ?: tile.normalizedRect) {
             val tileResetKey = tile.tileKey ?: tile.normalizedRect
             val rawBitmap = if (useNeutral) {
-                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrNeutral, hdrParameters, fp16Enabled, resetKey = tileResetKey)) ?: tile.neutral
+                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrNeutral, hdrParameters, fp16Enabled, resetKey = tileResetKey, preferHardwareBuffer = preferHwBuffer)) ?: tile.neutral
             } else {
-                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrResult, hdrParameters, fp16Enabled, resetKey = tileResetKey)) ?: tile.result
+                (if (overlayMode.isActive) null else HDRBitmapAdapter.rememberBitmap(tile.hdrResult, hdrParameters, fp16Enabled, resetKey = tileResetKey, preferHardwareBuffer = preferHwBuffer)) ?: tile.result
             }
             if (rawBitmap != null) {
                 val displayBitmap = InspectionBitmap.rememberBitmap(rawBitmap, overlayMode)
@@ -264,9 +267,12 @@ internal fun PhotoCanvas(
                 }
                 val wipe = compare && mode == ComparisonMode.WIPE
                 val overlayActive = inspection.overlay.isActive
+                val preferHwBuffer = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+                    androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated &&
+                    !overlayActive
                 val activeMaskBitmap = if (!neutralOnly && !before) sharpenMaskBitmap else null
                 val hdrBitmap = if (overlayActive || activeMaskBitmap != null) null else if (neutralOnly || before)
-                    HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey)
+                    HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey, preferHardwareBuffer = preferHwBuffer)
                 else hdrPreview.bitmap
                 val rawShownBitmap = hdrBitmap ?: if (neutralOnly || before) pair.neutral else pair.result
                 val shownBitmap = activeMaskBitmap ?: InspectionBitmap.rememberBitmap(rawShownBitmap, inspection.overlay)
@@ -288,7 +294,7 @@ internal fun PhotoCanvas(
                             clipRect(image.left, image.top, x, image.bottom) { this@drawWithContent.drawContent() }
                             drawLine(Color.White, Offset(x, image.top), Offset(x, image.bottom), 1.dp.toPx())
                         }) {
-                            val neutralBase = if (overlayActive) null else HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey)
+                            val neutralBase = if (overlayActive) null else HDRBitmapAdapter.rememberBitmap(pair.hdr?.neutral, hdrParameters, hdrPreview.fp16Enabled, resetKey = hdrResetKey, preferHardwareBuffer = preferHwBuffer)
                             val neutralShown = InspectionBitmap.rememberBitmap(neutralBase ?: pair.neutral, inspection.overlay)
                             Image(neutralShown.asImageBitmap(), null, transform, contentScale = ContentScale.Fit)
                             DetailOverlayTiles(activeTiles, useNeutral = true, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)

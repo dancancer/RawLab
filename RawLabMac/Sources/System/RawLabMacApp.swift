@@ -72,10 +72,10 @@ struct RawLabMacApp: App {
                             UpdateAvailabilityBanner(updates: updates) { showUpdateWindow("update-prompt") }
                             EditorView(model: model, viewCommands: viewCommands)
                                 .disabled(updates.blocksEditing)
-                                .onReceive(model.$exporting.removeDuplicates()) { if !$0 { retrySystemOpen() } }
-                                .onReceive(model.$importing.removeDuplicates()) { if !$0 { retrySystemOpen() } }
-                                .onReceive(model.$geometryDraftDeparturePending.removeDuplicates()) { if !$0 { retrySystemOpen() } }
-                                .onReceive(model.$saveError.removeDuplicates()) { if $0 == nil { retrySystemOpen() } }
+                                .onChange(of: model.exporting, initial: true) { _, exporting in if !exporting { retrySystemOpen() } }
+                                .onChange(of: model.importing, initial: true) { _, importing in if !importing { retrySystemOpen() } }
+                                .onChange(of: model.geometryDraftDeparturePending, initial: true) { _, pending in if !pending { retrySystemOpen() } }
+                                .onChange(of: model.saveError, initial: true) { _, saveError in if saveError == nil { retrySystemOpen() } }
                         }
                         if updates.blocksEditing {
                             Color.black.opacity(0.45)

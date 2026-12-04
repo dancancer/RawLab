@@ -315,13 +315,16 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(JNIEnv* 
     return JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairHardwareBuffer(JNIEnv* env, jclass, jlong pairId,
-    jfloat displayHeadroom, jfloat contentHeadroom, jint flags, jobject cancelCallback) {
-#if !defined(__ANDROID__)
-    (void)env; (void)pairId; (void)displayHeadroom; (void)contentHeadroom; (void)flags; (void)cancelCallback;
-    return nullptr;
-#else
+#if defined(__ANDROID__)
+jobject renderHdrPairToHardwareBuffer(
+    JNIEnv* env,
+    jlong pairId,
+    jfloat displayHeadroom,
+    jfloat contentHeadroom,
+    jint flags,
+    jobject cancelCallback,
+    bool preferGpuSurface
+) {
     try {
         const auto pairOwner = acquireHdrPair(pairId);
         const auto& hdr = pairOwner->value.hdr;
@@ -335,7 +338,9 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairHardwareBuffer(J
         request.height = hdr.height;
         request.layers = 1u;
         request.format = AHARDWAREBUFFER_FORMAT_R16G16B16A16_FLOAT;
-        request.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+        request.usage = AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN |
+            AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+            AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
         HardwareBufferGuard hwBuffer;
         if (AHardwareBuffer_allocate(&request, &hwBuffer.buf) != 0 || !hwBuffer.buf) {
             return nullptr;
@@ -347,6 +352,41 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairHardwareBuffer(J
             return nullptr;
         }
         const uint64_t strideBytes = static_cast<uint64_t>(actual.stride) * 8u;
+
+        if (preferGpuSurface) {
+            if (cancelCallback) {
+                LocalRef runnableClass(env, nullptr);
+                jmethodID runMethod = resolveCancelRunMethod(env, cancelCallback, runnableClass);
+                if (env->ExceptionCheck()) return nullptr;
+                env->CallVoidMethod(cancelCallback, runMethod);
+                if (env->ExceptionCheck()) return nullptr;
+            }
+            sony2fuji_gpu_surface_desc_v1 surf{};
+            surf.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION;
+            surf.struct_size = sizeof(surf);
+            surf.surface_kind = SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER;
+            surf.pixel_format = SONY2FUJI_PIXEL_RGBA16;
+            surf.width = actual.width;
+            surf.height = actual.height;
+            surf.stride_bytes = static_cast<uint32_t>(strideBytes);
+            surf.usage_flags = static_cast<uint32_t>(actual.usage);
+            surf.native_handle = hwBuffer.buf;
+
+            const sony2fuji_status gpuStatus = sony2fuji_hdr_display_surface(
+                &hdr, &sdr, displayHeadroom, contentHeadroom, static_cast<uint32_t>(flags), &surf);
+            if (gpuStatus == SONY2FUJI_STATUS_OK) {
+                jobject javaBuffer = AHardwareBuffer_toHardwareBuffer(env, hwBuffer.buf);
+                if (!javaBuffer && env->ExceptionCheck()) return nullptr;
+                return javaBuffer;
+            }
+            if (gpuStatus == SONY2FUJI_STATUS_INVALID_ARGUMENT) {
+                throwDisplayStatus(env, gpuStatus);
+                return nullptr;
+            }
+            // Fall back deterministically to CPU AHardwareBuffer_lock when GLES surface is unsupported
+            // or half-float mapping encounters driver fallback.
+        }
+
         HardwareBufferLock lock(hwBuffer.buf, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN);
         if (!lock.locked) return nullptr;
         sony2fuji_status status = SONY2FUJI_STATUS_OK;
@@ -383,5 +423,27 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairHardwareBuffer(J
         throwDisplayStatus(env, status);
     } catch (...) { handleDisplayException(env); }
     return nullptr;
+}
+#endif
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairHardwareBuffer(JNIEnv* env, jclass, jlong pairId,
+    jfloat displayHeadroom, jfloat contentHeadroom, jint flags, jobject cancelCallback) {
+#if !defined(__ANDROID__)
+    (void)env; (void)pairId; (void)displayHeadroom; (void)contentHeadroom; (void)flags; (void)cancelCallback;
+    return nullptr;
+#else
+    return renderHdrPairToHardwareBuffer(env, pairId, displayHeadroom, contentHeadroom, flags, cancelCallback, true);
+#endif
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderHdrHardwareBuffer(JNIEnv* env, jclass, jlong pairId,
+    jfloat displayHeadroom, jfloat contentHeadroom, jint flags, jobject cancelCallback) {
+#if !defined(__ANDROID__)
+    (void)env; (void)pairId; (void)displayHeadroom; (void)contentHeadroom; (void)flags; (void)cancelCallback;
+    return nullptr;
+#else
+    return renderHdrPairToHardwareBuffer(env, pairId, displayHeadroom, contentHeadroom, flags, cancelCallback, true);
 #endif
 }

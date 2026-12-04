@@ -2,7 +2,7 @@ import RawLabKit
 import SwiftUI
 
 struct AdjustmentPresetView: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     var startSaving = false
     let onApplyCurrent: (AdjustmentPreset) -> Void
     @Environment(\.dismiss) private var dismiss

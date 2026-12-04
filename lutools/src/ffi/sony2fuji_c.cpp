@@ -12,6 +12,12 @@
 #include "core/render_params.h"
 #include "gpu/image_stats.h"
 #include "gpu/photo_gpu.h"
+#if defined(SONY2FUJI_ENABLE_GLES)
+#include "gpu/gles_photo.h"
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+#include "gpu/d3d11_photo.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -1742,6 +1748,20 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
     const auto caps = sony2fuji::queryMetalPhotoCapabilities(1u, 1u);
     if (caps.compiled && caps.ready) {
         out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE);
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+    uint32_t luidLow = 0;
+    int32_t luidHigh = 0;
+    if (sony2fuji::d3d11SupportsSharedSurface(luidLow, luidHigh)) {
+        out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE);
+        out_caps->adapter_luid_low = luidLow;
+        out_caps->adapter_luid_high = luidHigh;
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (sony2fuji::glesSupportsHardwareBufferSurface()) {
+        out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER);
     }
 #endif
     return SONY2FUJI_STATUS_OK;
