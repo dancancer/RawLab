@@ -4,7 +4,7 @@ import com.rawlab.android.io.replaceFileAtomically
 import android.util.Log
 import com.rawlab.android.batch.BatchJob
 import com.rawlab.android.batch.BatchRowStatus
-import com.rawlab.android.settings.ProcessingIdentity
+import com.rawlab.android.engine.DomainNative
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -23,8 +23,6 @@ import java.util.Locale
 import java.util.Properties
 import java.util.TimeZone
 import java.util.UUID
-import java.util.zip.CRC32
-import org.json.JSONObject
 
 // ============================================================================
 //  批量任务日志：快照、增量记录与恢复
@@ -63,60 +61,21 @@ class BatchJournal internal constructor(
     fun contains(id: String): Boolean = synchronized(rootLock) { journalFile(id).isFile }
 
     private fun isUnsupportedFuture(snapshotBytes: ByteArray): Boolean {
-        return try {
-            val properties = Properties().also { it.load(snapshotBytes.inputStream()) }
-            val version = properties.getProperty("journal.version")?.toIntOrNull()
-            if (version != null && version > JournalCodec.VERSION) return true
-            // 已处理版本与冻结设置里的未来版本同样是「可识别但更新」，不得当坏文件隔离。
-            if (isFutureSettings(properties.getProperty("source.settings"))) return true
-            val count = properties.getProperty("row.count")?.toIntOrNull()?.coerceAtMost(10_000) ?: 0
-            (0 until count).any { index ->
-                val prefix = "row.$index."
-                (properties.getProperty(prefix + "frozen.version")?.toIntOrNull() ?: 0) > 1 ||
-                    (properties.getProperty(prefix + "frozen.settingsVersion")?.toIntOrNull() ?: 0) > 1 ||
-                    isFutureSettings(properties.getProperty(prefix + "frozen.settings"))
-            }
-        } catch (_: Exception) {
-            false
+        val rawStr = snapshotBytes.toString(Charsets.ISO_8859_1)
+        if (rawStr.trimStart().startsWith("{")) {
+            return DomainNative.nativeBatchJournalIsFutureBytes(snapshotBytes, JournalCodec.VERSION)
         }
-    }
-
-    /** 「读得到但认识不了」与「版本比本端新」的区分：只在版本号高于本端当前值时判定为未来版本。 */
-    private fun isFutureSettings(value: String?): Boolean {
-        if (value == null) return false
-        val prefixMatch = Regex("^v(\\d+):").find(value)
-        if (prefixMatch != null) {
-            val prefixVersion = prefixMatch.groupValues[1].toIntOrNull()
-            val body = value.substring(prefixMatch.range.last + 1)
-            if (body.trimStart().startsWith("{")) {
-                try {
-                    val root = JSONObject(body)
-                    if ((prefixVersion != null && prefixVersion > 3) || root.optInt("version", prefixVersion ?: 3) > 3) return true
-                    val settings = root.optJSONObject("settings") ?: return false
-                    val processing = settings.optJSONObject("processing")
-                    if (processing != null && processing.optString("family") == "rawlab" &&
-                        processing.optInt("version") > ProcessingIdentity.CURRENT.version) return true
-                    if (settings.optInt("masterRecipeSettingsVersion", 3) > 4) return true
-                    val hdr = settings.optJSONObject("hdr")
-                    return hdr != null && (hdr.optInt("hdr_processing_version") > 10 || hdr.optInt("record_version") > 11 ||
-                        (hdr.optJSONObject("camera_development")?.optInt("version") ?: 0) > 1)
-                } catch (_: Exception) {
-                    // Not valid JSON (e.g. legacy film ID like "v2:{custom-look}|..." or corrupt JSON).
+        val normalizedBytes = try {
+            val props = Properties().also { it.load(snapshotBytes.inputStream()) }
+            buildString {
+                for (key in props.stringPropertyNames()) {
+                    append(key).append('=').append(props.getProperty(key)).append('\n')
                 }
-            }
-            val fields = value.split('|')
-            if (fields.size in listOf(12, 16, 25, 50, 51, 52, 53, 54)) {
-                val parts = fields.getOrNull(53)?.split(',') ?: return false
-                val version = parts.getOrNull(1)?.toIntOrNull() ?: return false
-                return parts.getOrNull(0) == "rawlab" && version > ProcessingIdentity.CURRENT.version
-            }
-            return prefixVersion != null && prefixVersion > 3
+            }.toByteArray(Charsets.UTF_8)
+        } catch (_: Exception) {
+            snapshotBytes
         }
-        // 旧管道格式：processing 标识是第 54 字段；解析不出数字的按损坏处理。
-        val fields = value.split('|')
-        val parts = fields.getOrNull(53)?.split(',') ?: return false
-        val version = parts.getOrNull(1)?.toIntOrNull() ?: return false
-        return parts.getOrNull(0) == "rawlab" && version > ProcessingIdentity.CURRENT.version
+        return DomainNative.nativeBatchJournalIsFutureBytes(normalizedBytes, JournalCodec.VERSION)
     }
 
     fun save(job: BatchJob) = synchronized(rootLock) {
@@ -160,7 +119,7 @@ class BatchJournal internal constructor(
             DataOutputStream(bytes).apply {
                 writeInt(payload.size)
                 write(payload)
-                writeInt(CRC32().apply { update(payload) }.value.toInt())
+                writeInt(DomainNative.nativeBatchJournalCrc32(payload).toInt())
             }
             bytes.toByteArray()
         }
@@ -214,7 +173,7 @@ class BatchJournal internal constructor(
             val size = log.readInt()
             if (size <= 0 || size > log.remaining - 4) break
             val payload = log.readBytes(size)
-            if (log.readInt() != CRC32().apply { update(payload) }.value.toInt()) break
+            if (log.readInt() != DomainNative.nativeBatchJournalCrc32(payload).toInt()) break
             try {
                 val properties = Properties().also { it.load(payload.inputStream()) }
                 val index = properties.getProperty("row.index")?.toIntOrNull() ?: break

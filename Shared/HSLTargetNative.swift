@@ -13,6 +13,15 @@ extension HSLTargetSample {
         }
     }
 
+    static func captureCommitted(session: OpaquePointer, options: inout sony2fuji_render_options_v1,
+                                 revision: HSLTargetRevision, x: Double, y: Double) -> HSLTargetSample {
+        capture(revision: revision, x: x, y: y) { probe in
+            withUnsafePointer(to: &options) { optPtr in
+                sony2fuji_session_create_hsl_probe_committed(session, optPtr, revision.source, revision.request, &probe)
+            }
+        }
+    }
+
     static func capture(session: OpaquePointer, pair: UnsafePointer<sony2fuji_hdr_image_pair_v1>,
                         options: inout sony2fuji_hdr_render_options_v1, editStateJSON: String,
                         revision: HSLTargetRevision, x: Double, y: Double) -> HSLTargetSample {
@@ -21,6 +30,16 @@ extension HSLTargetSample {
                 editStateJSON.withCString { json in
                     sony2fuji_hdr_create_hsl_probe_json(session, pair, optPtr, json, revision.source, revision.request, &probe, nil)
                 }
+            }
+        }
+    }
+
+    static func captureCommitted(session: OpaquePointer, pair: UnsafePointer<sony2fuji_hdr_image_pair_v1>,
+                                 options: inout sony2fuji_hdr_render_options_v1,
+                                 revision: HSLTargetRevision, x: Double, y: Double) -> HSLTargetSample {
+        capture(revision: revision, x: x, y: y) { probe in
+            withUnsafePointer(to: &options) { optPtr in
+                sony2fuji_hdr_create_hsl_probe_committed(session, pair, optPtr, revision.source, revision.request, &probe, nil)
             }
         }
     }

@@ -298,12 +298,13 @@ final class RawEditorViewModel: ObservableObject {
     let presetStore: AdjustmentPresetStore
 
     init(editPersistence: EditPersistence? = nil,
-         presetStore: AdjustmentPresetStore = AdjustmentPresetStore(),
+         presetStore: AdjustmentPresetStore? = nil,
          lookImportCoordinator: LookImportCoordinator = LookImportCoordinator(),
          exportQueue: DispatchQueue = .global(qos: .userInitiated),
          importQueue: DispatchQueue = .global(qos: .userInitiated),
          resultDelivery: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
-        self.presetStore = presetStore
+        RawLabNativeBootstrap.registerAll()
+        self.presetStore = presetStore ?? AdjustmentPresetStore()
         self.lookImportCoordinator = lookImportCoordinator
         self.resultDelivery = resultDelivery
         self.exportQueue = exportQueue

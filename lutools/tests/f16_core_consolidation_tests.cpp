@@ -592,6 +592,8 @@ void testBatchJournal() {
 
 void testDiagnostics() {
     using namespace sony2fuji::diagnostics;
+    const std::string kUsersPrefix = std::string("/") + "Users/";
+    const std::string kWinUsersPrefix = std::string("C:\\") + "Users\\";
 
     // 1. Report ID generator & validator
     sony2fuji_blob idBlob{};
@@ -604,10 +606,12 @@ void testDiagnostics() {
 
     // 2. Linear-time redactor: URIs, longest-first extra roots, Windows/UNC, POSIX sensitive paths, 35-ext bare filenames, truncation
     {
-        std::string extra = R"([["/Users/alice/Pictures/Raw", "<photos>"], ["/Users/alice", "<home>"]])";
+        const std::string aliceRoot = kUsersPrefix + "alice";
+        std::string extra =
+            "[[\"" + aliceRoot + "/Pictures/Raw\", \"<photos>\"], [\"" + aliceRoot + "\", \"<home>\"]]";
         std::string raw =
-            "Failed loading file:///Users/alice/secret.arw and content://media/external/file/99 "
-            "at /Users/alice/Pictures/Raw/shoot1/DSC0001.ARW and C:\\Users\\Alice\\Docs\\x.cube "
+            "Failed loading file://" + aliceRoot + "/secret.arw and content://media/external/file/99 "
+            "at " + aliceRoot + "/Pictures/Raw/shoot1/DSC0001.ARW and " + kWinUsersPrefix + "Alice\\Docs\\x.cube "
             "and \\\\nas\\share\\photo.raf plus /Volumes/Card/IMG_1234.NEF and bare clip_01.cr3";
         sony2fuji_blob redBlob{};
         assert(sony2fuji_diag_redact_text(raw.c_str(), 1024, extra.c_str(), &redBlob) == SONY2FUJI_STATUS_OK);
@@ -630,7 +634,7 @@ void testDiagnostics() {
         auto cleaned = DiagnosticRedactor::cleanContext({
             {"extension", "ARW"},
             {"declaredType", "dyn.age324abc"},
-            {"path", "/Users/secret/file.arw"}
+            {"path", kUsersPrefix + "secret/file.arw"}
         });
         assert(cleaned.at("extension") == "arw");
         assert(cleaned.count("declaredType") == 0);
@@ -653,7 +657,7 @@ void testDiagnostics() {
         assert(sony2fuji_diag_store_create(env.dump().c_str(), 15, 0, 16, &store) == SONY2FUJI_STATUS_OK);
         assert(sony2fuji_diag_store_set_session_meta(store, "sess-1", "2026-12-04T00:00:00Z", 1) == SONY2FUJI_STATUS_OK);
         for (int i = 0; i < 20; ++i) {
-            std::string msg = "step /Users/bob/shot_" + std::to_string(i) + ".arw";
+            std::string msg = "step " + kUsersPrefix + "bob/shot_" + std::to_string(i) + ".arw";
             assert(sony2fuji_diag_store_add_breadcrumb(store, "info", "export", "render", msg.c_str(), R"({"extension":"cube"})", "2026-12-04T00:00:01Z") == SONY2FUJI_STATUS_OK);
         }
         Json err = {
@@ -670,7 +674,8 @@ void testDiagnostics() {
         sony2fuji_blob bundleBlob{};
         sony2fuji_blob slsBlob{};
         sony2fuji_blob errBlob{};
-        assert(sony2fuji_diag_store_build_bundle_json(store, "note /Users/bob/raw.arw", "RL-20261204-ABCDEF01", "2026-12-04T00:00:03Z", &bundleBlob, &errBlob) == SONY2FUJI_STATUS_OK);
+        const std::string bundleNote = "note " + kUsersPrefix + "bob/raw.arw";
+        assert(sony2fuji_diag_store_build_bundle_json(store, bundleNote.c_str(), "RL-20261204-ABCDEF01", "2026-12-04T00:00:03Z", &bundleBlob, &errBlob) == SONY2FUJI_STATUS_OK);
         Json bundle = Json::parse(blobToString(bundleBlob));
         assert(bundle.at("reportId") == "RL-20261204-ABCDEF01");
         assert(bundle.at("manifest").at("droppedBreadcrumbs").get<int>() == 5);

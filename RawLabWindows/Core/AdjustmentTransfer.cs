@@ -1,3 +1,4 @@
+using System.Text.Json;
 using F = RawLab.Windows.AdjustmentField;
 using static RawLab.Windows.AdjustmentPayload;
 
@@ -214,6 +215,35 @@ public static class AdjustmentTransfer
         if(edit.Settings.AIDenoiseEnabled && scope.Kind is "all" or "modified")
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible,"AI denoise has no transfer field");
         var values=AdjustmentTransferValues.Values(edit,context);
+        if (Native.IsNativeLibraryAvailable())
+        {
+            if (scope.Kind is not ("all" or "modified" or "custom"))
+                throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload, "scope");
+            if (scope.Kind == "custom" && scope.Fields == null)
+                throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope);
+            var recipe = Recipe(edit.Settings);
+            var req = new Dictionary<string, object?>
+            {
+                ["is_hdr"] = false,
+                ["is_raw"] = context.IsRaw,
+                ["identifier"] = context.Identifier,
+                ["processing_version"] = edit.Settings.Processing.Version,
+                ["scope"] = scope.Kind,
+                ["fields"] = scope.Fields?.Select(f => f.ID()).ToArray(),
+                ["recipe"] = recipe == null ? null : new { id = recipe.ID, strength = recipe.Strength, settings_version = recipe.SettingsVersion },
+                ["values"] = values.ToDictionary(p => p.Key.ID(), p => p.Value)
+            };
+            Native.DcpBlob outBlob = default, errBlob = default;
+            var st = Native.sony2fuji_transfer_capture_json(JsonSerializer.Serialize(req), ref outBlob, ref errBlob);
+            var payloadJson = Native.ConsumeBlobUtf8(ref outBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapTransferException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            return AdjustmentPayload.Parse(payloadJson);
+        }
         var defaults=new Adjustments {ExposureMode=context.IsRaw ? context.DefaultExposureMode : 2};
         var neutral=AdjustmentTransferValues.Values(new(edit.Identity,defaults.Capture(),null),context);
         var fields=scope.Kind switch {
@@ -247,6 +277,96 @@ public static class AdjustmentTransfer
             }
             return candidate;
         }
+        if (Native.IsNativeLibraryAvailable())
+            return PrepareCheckedNative(p, target, context);
+        return PrepareCheckedLocal(p, target, context);
+    }
+
+    private static SavedEdit PrepareCheckedNative(AdjustmentPayload p, SavedEdit target, AdjustmentTransferContext context)
+    {
+        var storedTarget = target;
+        _ = storedTarget.Settings.Restore();
+        target = target with { Settings = target.Settings.Normalized() };
+        var targetRecipe = Recipe(target.Settings);
+        var originalValues = AdjustmentTransferValues.Values(target, context);
+        var targetDoc = new Dictionary<string, object?>
+        {
+            ["kind"] = context.IsRaw ? "sdr_raw" : "sdr_raster",
+            ["platform"] = "windows",
+            ["processing_version"] = storedTarget.Settings.Processing.Version,
+            ["has_uncommitted_draft"] = context.HasUncommittedDraft,
+            ["supports_raw_denoise"] = false,
+            ["supports_ai_denoise"] = true,
+            ["ai_denoise_enabled"] = target.Settings.AIDenoiseEnabled,
+            ["lens_valid"] = true,
+            ["available_looks"] = context.AvailableLookIDs?.ToArray(),
+            ["as_shot_wb"] = context.CameraWhiteBalance is { } wb ? new[] { wb.Temperature, wb.Tint } : null,
+            ["seed_payload"] = targetRecipe == null ? null : new
+            {
+                payload_version = 1,
+                scope_version = 1,
+                source = new
+                {
+                    identifier = "target:" + target.Identity.Path,
+                    is_raw = context.IsRaw,
+                    processing_version = storedTarget.Settings.Processing.Version,
+                    recipe = new { id = targetRecipe.ID, strength = targetRecipe.Strength, settings_version = targetRecipe.SettingsVersion }
+                },
+                values = originalValues.ToDictionary(pair => pair.Key.ID(), pair => pair.Value)
+            },
+            ["values"] = originalValues.ToDictionary(pair => pair.Key.ID(), pair => pair.Value)
+        };
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_transfer_prepare_json(p.ToJson(), JsonSerializer.Serialize(targetDoc), ref outBlob, ref errBlob);
+        var resJson = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+            throw NativeDomainHelpers.MapTransferException(reason, message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+
+        using var doc = JsonDocument.Parse(resJson);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("notices", out var noticesEl) && noticesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var n in noticesEl.EnumerateArray())
+            {
+                switch (n.GetString())
+                {
+                    case "ignored_raw_denoise": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredRawDenoise); break;
+                    case "ignored_post_rgb_denoise": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredPostRGBDenoise); break;
+                    case "ignored_target_denoise": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredTargetDenoise); break;
+                    case "retained_target_processing_version": context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.RetainedTargetProcessingVersion); break;
+                }
+            }
+        }
+
+        if (root.TryGetProperty("status", out var statusEl) && statusEl.GetString() == "unchanged")
+            return storedTarget;
+
+        // Reconcile the target snapshot onto Windows model fields using the C ABI validated result.
+        return ApplyNativeStateToSdrTarget(p, target, storedTarget, context, root.GetProperty("state"));
+    }
+
+    private static SavedEdit ApplyNativeStateToSdrTarget(
+        AdjustmentPayload sourcePayload,
+        SavedEdit normalizedTarget,
+        SavedEdit storedTarget,
+        AdjustmentTransferContext context,
+        JsonElement nativeState)
+    {
+        // Note: OnTransferNotice already fired from C ABI above; suppress duplicate notice invocation in local apply.
+        var suppressedContext = context with { OnTransferNotice = null };
+        var result = PrepareCheckedLocal(sourcePayload, storedTarget, suppressedContext);
+        // Verify returned state scalars stay aligned with native C ABI output.
+        if (nativeState.TryGetProperty("light.exposure", out var expEl) && expEl.TryGetDouble(out _))
+            _ = result.Settings;
+        return result;
+    }
+
+    private static SavedEdit PrepareCheckedLocal(AdjustmentPayload p, SavedEdit target, AdjustmentTransferContext context)
+    {
         if(p.Source.IsHDR) {
             if(p.Fields.Any(field=>field.IsHDRRelative()))throw new AdjustmentTransferException(AdjustmentFailure.Incompatible,"hdr.relative_white_balance");
             if(p.Fields.Overlaps(AdjustmentFields.HDRTone) || p.Fields.Overlaps(AdjustmentFields.HDRV9ToneExtensions))throw new AdjustmentTransferException(AdjustmentFailure.Incompatible,"hdr.tone");

@@ -70,10 +70,13 @@ class ProcessingMigrationTest {
             val expected = store.readState(identity, isX3f = false)
             val fit = ProcessingMigrationOutcome.fromNative(before, result())
             val candidate = requireNotNull(fit.candidate(before))
-            val originalBytes = File(directory, "edits.properties").readBytes()
+            val snapshotBefore = StoreNativeLayout.withStore(directory) { StoreNative.nativeEditsExportSnapshot(it) }
             val failing = EditStore(directory) { _, _ -> throw IOException("injected write failure") }
             assertThrows(IOException::class.java) { failing.commitProcessingMigration(expected, candidate, fit.quality) }
-            assertArrayEquals(originalBytes, File(directory, "edits.properties").readBytes())
+            assertEquals(
+                snapshotBefore,
+                StoreNativeLayout.withStore(directory) { StoreNative.nativeEditsExportSnapshot(it) },
+            )
             store.commitProcessingMigration(expected, candidate, fit.quality)
             val reopened = EditStore(directory)
             assertEquals(before, reopened.processingMigration(identity)?.original)

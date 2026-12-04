@@ -194,7 +194,8 @@ extension RawEditorViewModel {
                     do {
                         let cancelled = { !self.isLatestRenderID(renderID) }
                         let edited=try self.processor.processHDR(url:url,settings:hdr.previewSettings(),previewLongEdge:maxDimension,
-                            processing:settings.processing,proRAWDecodeVersion:settings.proRAWDecodeVersion,cancelled:cancelled)
+                            processing:settings.processing,proRAWDecodeVersion:settings.proRAWDecodeVersion,
+                            interactive: quality == .interactive, cancelled:cancelled)
                         let neutral = hdr.neutralGeometrySettings
                         let reference = try existingHDRReference ?? HDRPresentation(self.processor.processHDR(
                             url:url,settings:neutral,previewLongEdge:maxDimension,

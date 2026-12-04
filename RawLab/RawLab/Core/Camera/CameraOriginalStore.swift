@@ -414,9 +414,13 @@ final class CameraOriginalStore {
     private func adjustedURL(_ item: UUID) -> URL { partialURL(item).deletingPathExtension().appendingPathExtension("jpeg-partial") }
     static let sampleSegmentBytes = 64 << 10
     static func sampleOffsets(forSize size: UInt64) -> [UInt64]? {
-        let chunk = UInt64(sampleSegmentBytes)
-        guard size >= chunk * 3 else { return nil }
-        return [0, (size - chunk) / 2, size - chunk]
+        var offsets = [UInt64](repeating: 0, count: 3)
+        var eligible: Int32 = 0
+        let status = offsets.withUnsafeMutableBufferPointer { buf in
+            sony2fuji_sony_import_sample_offsets(size, buf.baseAddress, &eligible)
+        }
+        guard status == SONY2FUJI_STATUS_OK, eligible != 0 else { return nil }
+        return offsets
     }
     /// 整文件哈希账目挂在真实入口（直连 `Self.hash` 与恢复/复用等所有调用方都计数）；
     /// 与 FileDigestCache.digestComputeCount 一起构成「完整原片算了几次」的可观察账。

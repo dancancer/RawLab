@@ -493,6 +493,7 @@ final class EditorModel: ObservableObject {
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
+        RawLabNativeBootstrap.registerAll()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
         aiModelPackageState = aiModelManager.state

@@ -572,6 +572,8 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(raw_unreadable, raw_presets_text)
                 presets_doc = json.loads(raw_presets_text)
                 self.assertEqual(presets_doc["retired_ids"], ["11111111-2222-4333-8444-555555555555"])
+                self.assertTrue((presets_dir / "presets.db").is_file())
+                self.assertTrue((presets_dir / ".presets.notify").is_file())
 
                 # 2. HDR v1..v9 validation
                 bad_hdr = await client.call_tool("save_preset", {
@@ -609,6 +611,8 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(sync_first.is_error, str(sync_first))
                 photo_key = sync_first.structured_content["result"]["photo_path"]
                 edits_path = data_dir / "Edits" / "edits.json"
+                self.assertTrue((data_dir / "Edits" / "edits.db").is_file())
+                self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
                 edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
 
                 # Inject unknown field, sibling raw slice, and migration receipt, then update processing_version -> 3

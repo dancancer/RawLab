@@ -15,20 +15,9 @@ std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id) {
     return found->second;
 }
 
-} // namespace rawlab::jni
-
-using namespace rawlab::jni;
-
 namespace {
 
 jlong nextHdrPairId = 1;
-
-struct HDRStatusError : std::runtime_error {
-    sony2fuji_status status;
-    sony2fuji_hdr_diagnostic_v1 diagnostic;
-    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail)
-        : std::runtime_error("HDR processing failed"), status(value), diagnostic(detail) {}
-};
 
 void throwHDRFailure(JNIEnv* env, const std::exception& error) {
     const auto* detail = dynamic_cast<const HDRStatusError*>(&error);
@@ -47,6 +36,8 @@ void throwHDRFailure(JNIEnv* env, const std::exception& error) {
         throwJava(env, "java/io/IOException", error.what());
     }
 }
+
+} // namespace
 
 void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept {
     try {
@@ -89,31 +80,6 @@ void releaseHdrPair(jlong id) {
         }
     }
 }
-
-struct ProgressScope {
-    sony2fuji_session* session;
-    JNIEnv* env;
-    jobject listener;
-    jmethodID method;
-
-    static void onProgress(void* context, uint32_t completed, uint32_t total) {
-        auto& self = *static_cast<ProgressScope*>(context);
-        if (!self.env || !self.listener || !self.method || total == 0) return;
-        const auto permille = static_cast<jint>(std::min<uint64_t>(1000, (uint64_t(completed) * 1000) / total));
-        self.env->CallVoidMethod(self.listener, self.method, permille);
-        if (self.env->ExceptionCheck()) self.env->ExceptionClear();
-    }
-
-    ProgressScope(sony2fuji_session* owner, JNIEnv* e, jobject l)
-        : session(owner), env(e), listener(l),
-          method(l ? jniCache(e).hdrProgressListener.onProgress : nullptr) {
-        if (session && listener && method) sony2fuji_session_set_hdr_progress_callback(session, onProgress, this);
-    }
-
-    ~ProgressScope() {
-        if (session && listener && method) sony2fuji_session_set_hdr_progress_callback(session, nullptr, nullptr);
-    }
-};
 
 struct OptionalHdrSessionScopes {
     std::unique_ptr<SessionGuard> guard;
@@ -201,7 +167,9 @@ jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
     return retainHdrPair(result);
 }
 
-} // namespace
+} // namespace rawlab::jni
+
+using namespace rawlab::jni;
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(JNIEnv* env, jclass, jstring path) {

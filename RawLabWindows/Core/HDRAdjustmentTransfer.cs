@@ -42,6 +42,31 @@ internal static class HDRAdjustmentTransfer
             fields.Overlaps(AdjustmentFields.HDREffects) ? 5 : fields.Overlaps(AdjustmentFields.HDRRendition) ? 4 :
             fields.Overlaps(AdjustmentFields.HDRColor) ? 3 : fields.Overlaps(AdjustmentFields.HDRTone) ? 2 : 1;
         var version = Math.Max(requiredVersion, settings.ProcessingVersion);
+        if (Native.IsNativeLibraryAvailable())
+        {
+            var req = new Dictionary<string, object?>
+            {
+                ["is_hdr"] = true,
+                ["is_raw"] = false,
+                ["camera_raw"] = context.SupportsHDRCameraDevelopment,
+                ["identifier"] = context.Identifier,
+                ["processing_version"] = edit.Settings.Processing.Version,
+                ["hdr_processing_version"] = version,
+                ["scope"] = "custom",
+                ["fields"] = fields.Select(f => f.ID()).ToArray(),
+                ["values"] = values.ToDictionary(p => p.Key.ID(), p => p.Value)
+            };
+            Native.DcpBlob outBlob = default, errBlob = default;
+            var st = Native.sony2fuji_transfer_capture_json(JsonSerializer.Serialize(req), ref outBlob, ref errBlob);
+            var payloadJson = Native.ConsumeBlobUtf8(ref outBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapTransferException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            return AdjustmentPayload.Parse(payloadJson);
+        }
         return new(new(context.Identifier, false, edit.Settings.Processing.Version, null, version),
             values.Where(pair => fields.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value), 2, 2);
     }
@@ -64,11 +89,73 @@ internal static class HDRAdjustmentTransfer
             HDRCameraAIEnabled = target.Settings.HDRCameraAIEnabled && hdr.CameraSettings.AllowsAI } };
     }
 
+    internal static AdjustmentPayload CaptureBatchPayload(
+        string identifier,
+        HDRSettings settings,
+        int processingVersion,
+        bool targetIsHdr)
+    {
+        var req = new Dictionary<string, object?>
+        {
+            ["is_hdr"] = true,
+            ["scope"] = "batch",
+            ["target_is_hdr"] = targetIsHdr,
+            ["identifier"] = identifier,
+            ["processing_version"] = processingVersion,
+            ["hdr_processing_version"] = settings.ProcessingVersion,
+            ["values"] = Values(settings).ToDictionary(p => p.Key.ID(), p => p.Value)
+        };
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_transfer_hdr_capture_json(JsonSerializer.Serialize(req), ref outBlob, ref errBlob);
+        var payloadJson = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+            throw NativeDomainHelpers.MapTransferException(reason, message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+        return AdjustmentPayload.Parse(payloadJson);
+    }
+
+    internal static AdjustmentPayload ConvertToLegacyPayload(AdjustmentPayload payload)
+    {
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_transfer_hdr_legacy_payload_json(payload.ToJson(), ref outBlob, ref errBlob);
+        var legacyJson = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+            throw NativeDomainHelpers.MapTransferException(reason, message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+        return AdjustmentPayload.Parse(legacyJson);
+    }
+
     internal static HDRSettings PrepareSettings(AdjustmentPayload payload, HDRSettings current, bool cameraRaw = false, string? hdrLooksDirectory = null)
     {
         payload.Validate();
         if (current.Mode != HDRMode.Hdr || !current.IsValid)
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "hdr.target");
+        if (Native.IsNativeLibraryAvailable())
+        {
+            var targetDoc = new Dictionary<string, object?>
+            {
+                ["kind"] = "hdr",
+                ["platform"] = "windows",
+                ["hdr_processing_version"] = current.ProcessingVersion,
+                ["camera_raw"] = cameraRaw,
+                ["values"] = Values(current).ToDictionary(p => p.Key.ID(), p => p.Value)
+            };
+            Native.DcpBlob outBlob = default, errBlob = default;
+            var st = Native.sony2fuji_transfer_hdr_prepare_json(payload.ToJson(), JsonSerializer.Serialize(targetDoc), cameraRaw ? 1 : 0, ref outBlob, ref errBlob);
+            _ = Native.ConsumeBlobUtf8(ref outBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapTransferException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+        }
         if (!payload.Fields.IsSubsetOf(AdjustmentFields.HDRTransferFields(cameraRaw)))
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "hdr.fields");
         if (!payload.Source.IsHDR && (payload.Fields.Overlaps(AdjustmentFields.HDRTone) || payload.Fields.Overlaps(AdjustmentFields.HDRV9ToneExtensions)))

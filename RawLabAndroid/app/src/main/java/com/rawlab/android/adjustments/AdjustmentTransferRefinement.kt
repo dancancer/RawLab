@@ -152,4 +152,13 @@ internal object AdjustmentTransferRefinement {
                 first.points.zip(second.points).all { abs(it.first.x - it.second.x) <= 1e-12 && abs(it.first.y - it.second.y) <= 1e-12 })
         }
     private fun unrepresentable(field: AdjustmentField): Nothing = throw AdjustmentTransferException(AdjustmentFailure.UNREPRESENTABLE, field.id)
+
+    fun scaleRefinementValue(field: AdjustmentField, value: AdjustmentValue, strength: Double): String {
+        val valueJson = DomainTransferNative.jsonFromValue(value).let {
+            if (it === org.json.JSONObject.NULL) "null"
+            else if (it is String) org.json.JSONObject.quote(it)
+            else it.toString()
+        }
+        return DomainTransferNative.scaleRefinementJson(field.id, valueJson, strength)
+    }
 }

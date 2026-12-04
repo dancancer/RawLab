@@ -11,6 +11,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rawlab.android.BuildConfig
 import com.rawlab.android.R
+import com.rawlab.android.engine.DomainNative
+import com.rawlab.android.engine.DomainNativeException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -148,33 +150,23 @@ object DiagnosticRedactor {
     )
     private val identifierAllowed = Regex("""[^A-Za-z0-9._-]""")
 
-    fun cleanText(input: String?, maxLength: Int = 512, extraPaths: List<Pair<String, String>> = emptyList()): String {
-        if (input == null || input.isEmpty()) return ""
-        var text: String = fileUrlRegex.replace(input, "<uri>")
-        val defaults = listOfNotNull(
-            System.getProperty("user.home")?.let { it to "<user>" },
-            System.getProperty("java.io.tmpdir")?.let { it to "<temp>" },
-        )
-        for ((rawPrefix, token) in (defaults + extraPaths).sortedByDescending { it.first.length }) {
-            val trimmed = rawPrefix.trim('/', '\\')
-            if (trimmed.length > 1) {
-                buildPrefixRegex(trimmed)?.let { regex ->
-                    text = regex.replace(text, token)
-                }
-            }
+    internal fun encodeExtraPathsJson(extraPaths: List<Pair<String, String>>): String? {
+        val all = buildList {
+            System.getProperty("user.home")?.let { add(it to "<user>") }
+            System.getProperty("java.io.tmpdir")?.let { add(it to "<temp>") }
+            addAll(extraPaths)
         }
-        text = windowsPathRegex.replace(text, "<path>")
-        text = posixPathRegex.replace(text, "<path>")
-        text = bareMediaFilenameRegex.replace(text, "<file>.$1")
-        return if (text.length > maxLength) text.take(maxLength) + " [truncated]" else text
+        if (all.isEmpty()) return null
+        val arr = JSONArray()
+        for ((prefix, token) in all) {
+            arr.put(JSONObject().put("prefix", prefix).put("replacement", token))
+        }
+        return arr.toString()
     }
 
-    private fun buildPrefixRegex(trimmedPrefix: String): Regex? {
-        val leadingSlash = trimmedPrefix.startsWith('/') || trimmedPrefix.startsWith('\\')
-        val parts = trimmedPrefix.split('/', '\\').filter { it.isNotEmpty() }.map(Regex::escape)
-        if (parts.isEmpty()) return null
-        val pattern = (if (leadingSlash) """[\\/]""" else "") + parts.joinToString("""[\\/]""") + PATH_TAIL_PATTERN
-        return runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+    fun cleanText(input: String?, maxLength: Int = 512, extraPaths: List<Pair<String, String>> = emptyList()): String {
+        if (input == null || input.isEmpty()) return ""
+        return DomainNative.nativeDiagRedactText(input, maxLength.coerceAtLeast(0), encodeExtraPathsJson(extraPaths))
     }
 
     fun cleanUserNote(note: String?, extraPaths: List<Pair<String, String>> = emptyList()): String? {
@@ -207,17 +199,11 @@ object DiagnosticRedactor {
 }
 
 object DiagnosticReportIds {
-    private val validPattern = Regex("""^RL-\d{8}-[0-9A-F]{8}$""")
+    fun generate(nowMs: Long = System.currentTimeMillis()): String =
+        DomainNative.nativeDiagGenerateReportId(nowMs / 1000L)
 
-    fun generate(nowMs: Long = System.currentTimeMillis()): String {
-        val fmt = SimpleDateFormat("yyyyMMdd", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val hex = UUID.randomUUID().toString().replace("-", "").take(8).uppercase(Locale.US)
-        return "RL-${fmt.format(Date(nowMs))}-$hex"
-    }
-
-    fun isValid(id: String?): Boolean = id != null && validPattern.matches(id)
+    fun isValid(id: String?): Boolean =
+        id != null && DomainNative.nativeDiagIsValidReportId(id)
 }
 
 object SLSDiagnosticWebTracking {
@@ -225,32 +211,11 @@ object SLSDiagnosticWebTracking {
         "https://proj-xtrace-42c95262f4613e908c825603fb2a93e-cn-shanghai.cn-shanghai.log.aliyuncs.com/logstores/logstore-diagnostics/track"
     private const val MAX_CHUNK_BYTES = 200_000
     private const val MAX_BODY_BYTES = 950_000
-    private val logstoreNameRegex = Regex("""^[a-z0-9][a-z0-9_-]{1,62}$""")
 
-    fun validateEndpoint(raw: String, allowLoopback: Boolean = false): String {
-        val uri = try {
-            URI(raw)
-        } catch (_: Exception) {
-            throw DiagnosticUploadException(DiagnosticUploadFailure.UNAVAILABLE)
-        }
-        if (uri.userInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
-            throw DiagnosticUploadException(DiagnosticUploadFailure.UNAVAILABLE)
-        }
-        val host = uri.host?.lowercase(Locale.US)
-            ?: throw DiagnosticUploadException(DiagnosticUploadFailure.UNAVAILABLE)
-        val parts = (uri.path ?: "").split('/').filter { it.isNotEmpty() }
-        if (parts.size != 3 || parts[0] != "logstores" || parts[2] != "track" || !logstoreNameRegex.matches(parts[1])) {
-            throw DiagnosticUploadException(DiagnosticUploadFailure.UNAVAILABLE)
-        }
-        if (allowLoopback && uri.scheme == "http" && (host == "127.0.0.1" || host == "localhost")) {
-            return uri.toString()
-        }
-        if (uri.scheme != "https" || (uri.port != -1 && uri.port != 443) ||
-            !host.endsWith(".log.aliyuncs.com") || host.length <= ".log.aliyuncs.com".length
-        ) {
-            throw DiagnosticUploadException(DiagnosticUploadFailure.UNAVAILABLE)
-        }
-        return uri.toString()
+    fun validateEndpoint(raw: String, allowLoopback: Boolean = false): String = try {
+        DomainNative.nativeDiagValidateSlsEndpoint(raw, allowLoopback)
+    } catch (_: DomainNativeException) {
+        throw DiagnosticUploadException(DiagnosticUploadFailure.UNAVAILABLE)
     }
 
     fun buildPayload(report: DiagnosticReportPackage, environment: DiagnosticEnvironmentInfo): ByteArray {
@@ -616,48 +581,64 @@ class DiagnosticSessionStore(
                 persistMetaOnlyLocked()
             }
             val cleanedNote = DiagnosticRedactor.cleanUserNote(userNote, extraRedactedPaths)
-            val manifest = JSONObject().apply {
-                put("schemaVersion", 1)
-                put("reportID", reportID)
-                sessionID?.let { put("sessionID", it) }
-                put("createdAt", formatIso(now))
-                put("environment", JSONObject().apply {
-                    put("platform", environment.platform)
-                    put("appVersion", environment.appVersion)
-                    put("build", environment.build)
-                    put("osVersion", environment.osVersion)
-                    put("deviceModel", environment.deviceModel)
-                })
-                put("recordingActive", expiresAtMs != null)
-                startedAtMs?.let { put("sessionStartedAt", formatIso(it)) }
-                put("breadcrumbCount", breadcrumbs.size)
-                put("droppedBreadcrumbs", droppedBreadcrumbs)
-                put("recentErrorCount", recentErrors.size)
-                if (!cleanedNote.isNullOrEmpty()) put("userNote", cleanedNote)
+            val envJson = JSONObject().apply {
+                put("platform", environment.platform)
+                put("appVersion", environment.appVersion)
+                put("build", environment.build)
+                put("osVersion", environment.osVersion)
+                put("deviceModel", environment.deviceModel)
+            }.toString()
+            val nativeStore = DomainNative.nativeDiagStoreCreate(envJson, MAX_BREADCRUMBS, MAX_BREADCRUMB_BYTES, MAX_RECENT_ERRORS)
+            try {
+                DomainNative.nativeDiagStoreSetExtraPathsJson(nativeStore, DiagnosticRedactor.encodeExtraPathsJson(extraRedactedPaths))
+                DomainNative.nativeDiagStoreSetSessionMeta(
+                    nativeStore,
+                    sessionID ?: reportID,
+                    formatIso(startedAtMs ?: now),
+                    expiresAtMs != null,
+                )
+                for (bc in breadcrumbs) {
+                    DomainNative.nativeDiagStoreAddBreadcrumb(
+                        nativeStore,
+                        bc.level,
+                        bc.category,
+                        bc.stage,
+                        bc.message,
+                        JSONObject(bc.context).toString(),
+                        bc.timestamp,
+                    )
+                }
+                for (err in recentErrors) {
+                    val errJson = JSONObject().apply {
+                        put("operation", err.operation)
+                        put("stage", err.stage)
+                        put("domain", err.errorType)
+                        put("code", 1L)
+                        put("timestamp", err.timestamp)
+                        put("context", JSONObject(err.context))
+                    }.toString()
+                    DomainNative.nativeDiagStoreRecordError(nativeStore, errJson)
+                }
+                val bundleObj = JSONObject(
+                    DomainNative.nativeDiagStoreBuildBundleJson(nativeStore, userNote, reportID, formatIso(now)),
+                )
+                val manifestJson = bundleObj.getString("manifestJson")
+                val breadcrumbsJsonl = bundleObj.getString("breadcrumbsJsonl")
+                val readme = bundleObj.getString("readmeText")
+                val recentErrorsJson = encodeErrorsLocked().toString(2)
+                DiagnosticReportPackage(
+                    reportID = bundleObj.optString("reportId", reportID),
+                    manifestJSON = manifestJson,
+                    breadcrumbsJSONL = breadcrumbsJsonl,
+                    recentErrorsJSON = recentErrorsJson,
+                    readmeText = readme,
+                    breadcrumbCount = breadcrumbs.size,
+                    droppedBreadcrumbs = droppedBreadcrumbs,
+                    userNote = cleanedNote,
+                )
+            } finally {
+                DomainNative.nativeDiagStoreDestroy(nativeStore)
             }
-            val recentErrorsJson = encodeErrorsLocked().toString(2)
-            val breadcrumbsJsonl = encodeBreadcrumbsLocked()
-            val readme = """
-                RawLab Diagnostic Package ($reportID)
-                ========================================
-                Contents:
-                - manifest.json: App/OS/device environment summary and report metadata.
-                - breadcrumbs.jsonl: Redacted step-by-step runtime events recorded while diagnostic logging was enabled.
-                - recent-errors.json: Bounded recent error codes and stages.
-
-                Privacy Notice:
-                Photo pixels, thumbnails, original file names, personal folder paths, EXIF GPS/serials, and AI prompts/keys are excluded.
-            """.trimIndent() + "\n"
-            DiagnosticReportPackage(
-                reportID = reportID,
-                manifestJSON = manifest.toString(2),
-                breadcrumbsJSONL = breadcrumbsJsonl,
-                recentErrorsJSON = recentErrorsJson,
-                readmeText = readme,
-                breadcrumbCount = breadcrumbs.size,
-                droppedBreadcrumbs = droppedBreadcrumbs,
-                userNote = cleanedNote,
-            )
         }
     }
 

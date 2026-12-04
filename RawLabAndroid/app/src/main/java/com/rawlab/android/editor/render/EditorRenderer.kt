@@ -175,6 +175,16 @@ internal class EditorRenderer(
             progress: HDRProgressListener?,
             outputSharpening: OutputSharpening,
         ): HdrImageHandle = renderHDR(source, settings, edge, cancellationGeneration, lookDirectory, progress)
+        fun renderHDR(
+            source: HdrImageHandle,
+            settings: HDRSettings,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            interactive: Boolean,
+        ): HdrImageHandle = renderHDR(source, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
         fun renderHDRRoi(
             source: HdrImageHandle,
             settings: HDRSettings,
@@ -434,8 +444,18 @@ internal class EditorRenderer(
             lookDirectory: File?,
             progress: HDRProgressListener?,
             outputSharpening: OutputSharpening,
+        ): HdrImageHandle = renderHDR(source, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening, false)
+        override fun renderHDR(
+            source: HdrImageHandle,
+            settings: HDRSettings,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            interactive: Boolean,
         ): HdrImageHandle = NativeHdrImageHandle(
-            native.renderHDR((source as NativeHdrImageHandle).underlying, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
+            native.renderHDR((source as NativeHdrImageHandle).underlying, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening, interactive),
         )
         override fun renderHDRRoi(
             source: HdrImageHandle,
@@ -953,7 +973,7 @@ internal class EditorRenderer(
         val originalAspect = if (info.orientation >= 5) info.height.toFloat() / info.width else info.width.toFloat() / info.height
         if (!work.includeNeutral) {
             val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings)
-            native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory).use { result ->
+            native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
                 val resultBitmap = result.sdrBitmap()
                 val dimensions = comparisonDimensions(result.outputNativeWidth, result.outputNativeHeight)
                 return PreviewPair(
@@ -971,7 +991,7 @@ internal class EditorRenderer(
             }
         }
         val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings)
-        native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory).use { result ->
+        native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
             val resultFrame = result.snapshot()
             val resultBitmap = result.sdrBitmap()
             val dimensions = comparisonDimensions(resultFrame.nativeWidth, resultFrame.nativeHeight)

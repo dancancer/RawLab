@@ -114,12 +114,60 @@ internal sealed class ExternalReloadBannerState
 
 internal sealed class ExternalStoreWatcher : IDisposable
 {
+    private sealed record StoreTargetStamp(
+        PathStatStamp JsonStamp,
+        PathStatStamp DbStamp,
+        PathStatStamp WalStamp,
+        PathStatStamp NotifyStamp,
+        ulong? NotifySeq)
+    {
+        internal static StoreTargetStamp Capture(string targetJsonPath)
+        {
+            var dir = Path.GetDirectoryName(targetJsonPath) ?? string.Empty;
+            var fileName = Path.GetFileName(targetJsonPath);
+            var isPresets = string.Equals(fileName, "presets.json", StringComparison.OrdinalIgnoreCase);
+            var dbName = isPresets ? "presets.db" : "edits.db";
+            var notifyName = isPresets ? ".presets.notify" : ".edits.notify";
+            var dbPath = Path.Combine(dir, dbName);
+            var walPath = dbPath + "-wal";
+            var notifyPath = Path.Combine(dir, notifyName);
+            ulong? seq = null;
+            if (File.Exists(dbPath) && Native.IsNativeLibraryAvailable())
+            {
+                var leaf = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                var expectedLeaf = isPresets ? "Presets" : "Edits";
+                if (string.Equals(leaf, expectedLeaf, StringComparison.OrdinalIgnoreCase))
+                {
+                    var dataDir = Path.GetDirectoryName(dir);
+                    if (!string.IsNullOrEmpty(dataDir) &&
+                        Native.sony2fuji_store_open(dataDir, Native.StorePlatformWindows, out var store) == 0 &&
+                        store != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            var domain = isPresets ? Native.StoreNotifyDomainPresets : Native.StoreNotifyDomainEdits;
+                            if (Native.sony2fuji_store_notify_sequence(store, domain, out var s) == 0)
+                                seq = s;
+                        }
+                        finally { Native.sony2fuji_store_close(store); }
+                    }
+                }
+            }
+            return new StoreTargetStamp(
+                PathStatStamp.Capture(targetJsonPath),
+                PathStatStamp.Capture(dbPath),
+                PathStatStamp.Capture(walPath),
+                PathStatStamp.Capture(notifyPath),
+                seq);
+        }
+    }
+
     private readonly object gate = new();
     private readonly string[] targetPaths;
     private readonly int debounceMs;
     private readonly Action<string> onChanged;
     private readonly Dictionary<string, FileSystemWatcher> watchers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, PathStatStamp> lastStamps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, StoreTargetStamp> lastStamps = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> dirtyTargets = new(StringComparer.OrdinalIgnoreCase);
     private Timer? debounceTimer;
     private bool disposed;
@@ -139,7 +187,7 @@ internal sealed class ExternalStoreWatcher : IDisposable
         lock (gate)
         {
             foreach (var target in targetPaths)
-                lastStamps[target] = PathStatStamp.Capture(target);
+                lastStamps[target] = StoreTargetStamp.Capture(target);
             RefreshWatchersLocked();
         }
     }
@@ -255,8 +303,7 @@ internal sealed class ExternalStoreWatcher : IDisposable
                 var normalized = Path.GetFullPath(changedPath);
                 foreach (var target in targetPaths)
                 {
-                    if (StringComparer.OrdinalIgnoreCase.Equals(normalized, target) ||
-                        normalized.StartsWith(target + ".", StringComparison.OrdinalIgnoreCase) ||
+                    if (MatchesTargetOrCompanion(normalized, target) ||
                         IsAncestorDirectory(normalized, target))
                     {
                         dirtyTargets.Add(target);
@@ -269,6 +316,24 @@ internal sealed class ExternalStoreWatcher : IDisposable
             try { debounceTimer.Change(debounceMs, Timeout.Infinite); }
             catch (ObjectDisposedException) { }
         }
+    }
+
+    private static bool MatchesTargetOrCompanion(string normalized, string target)
+    {
+        if (StringComparer.OrdinalIgnoreCase.Equals(normalized, target) ||
+            normalized.StartsWith(target + ".", StringComparison.OrdinalIgnoreCase))
+            return true;
+        var targetDir = Path.GetDirectoryName(target);
+        var changedDir = Path.GetDirectoryName(normalized);
+        if (string.IsNullOrEmpty(targetDir) || !StringComparer.OrdinalIgnoreCase.Equals(targetDir, changedDir))
+            return false;
+        var changedName = Path.GetFileName(normalized);
+        var isPresets = string.Equals(Path.GetFileName(target), "presets.json", StringComparison.OrdinalIgnoreCase);
+        return isPresets
+            ? changedName.StartsWith("presets.db", StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(changedName, ".presets.notify", StringComparison.OrdinalIgnoreCase)
+            : changedName.StartsWith("edits.db", StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(changedName, ".edits.notify", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsAncestorDirectory(string candidateDir, string targetFile)
@@ -294,7 +359,7 @@ internal sealed class ExternalStoreWatcher : IDisposable
             dirtyTargets.Clear();
             foreach (var target in candidates)
             {
-                var current = PathStatStamp.Capture(target);
+                var current = StoreTargetStamp.Capture(target);
                 if (!lastStamps.TryGetValue(target, out var previous) || current != previous)
                 {
                     lastStamps[target] = current;

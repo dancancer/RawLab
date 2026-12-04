@@ -27,7 +27,9 @@ extension RawEditorViewModel {
                             sample = try self.processor.sampleHDRHSL(url: url, settings: hdr,
                                 processing: request.settings.processing,
                                 proRAWDecodeVersion: request.settings.proRAWDecodeVersion,
-                                previewLongEdge: request.longEdge, revision: revision, point: point)
+                                previewLongEdge: request.longEdge,
+                                interactive: request.quality == .interactive,
+                                revision: revision, point: point)
                         }
                     }
                 } else if raw, let file {

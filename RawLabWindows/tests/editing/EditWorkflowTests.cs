@@ -1032,30 +1032,61 @@ public sealed class EditWorkflowTests
             var arwRestored = arwRead.Edit!.Settings.Restore();
             var untouchedArw = session.RepairLegacyNormalX3f(arwRead, arwRestored);
 
-            var editsPath = Path.Combine(editDir, "edits.json");
-            var storedJson = JsonNode.Parse(File.ReadAllText(editsPath))!["Records"]!.AsObject();
-            var x3fSettingsJson = storedJson[Path.GetFullPath(x3fPath)]!["Settings"]!.AsObject();
-            var x3fLensJson = x3fSettingsJson["Lens"]!.AsObject();
-            Check(x3fSettingsJson["X3fMode"]?.GetValue<string>() == "normal-v1" &&
-                  x3fSettingsJson["AIDenoiseEnabled"]?.GetValue<bool>() == false &&
-                  x3fLensJson["Distortion"]?.GetValue<bool>() == false &&
-                  x3fLensJson["Tca"]?.GetValue<bool>() == false &&
-                  x3fLensJson["Vignetting"]?.GetValue<bool>() == false &&
-                  x3fLensJson["AutoCrop"]?.GetValue<bool>() == false &&
-                  x3fLensJson["Manual"]?.GetValue<bool>() == true &&
-                  x3fLensJson["ProfileId"]?.GetValue<string>() == "sigma-30" &&
-                  repairedX3f.Edit!.Settings.Processing == ProcessingIdentity.Legacy,
-                "Opening normal-v1 X3F record repairs incompatible lens and AI flags on disk while preserving other fields");
+            if (store.IsNativeSqliteBacked)
+            {
+                var dbPath = Path.Combine(editDir, "edits.db");
+                using var reopened = new EditStore(editDir);
+                var x3fSettings = reopened.ReadState(x3fPath).Edit!.Settings;
+                var x3fLens = x3fSettings.Lens!;
+                Check(File.Exists(dbPath) &&
+                      x3fSettings.X3fMode == X3fMode.Normal &&
+                      !x3fSettings.AIDenoiseEnabled &&
+                      !x3fLens.Distortion &&
+                      !x3fLens.Tca &&
+                      !x3fLens.Vignetting &&
+                      !x3fLens.AutoCrop &&
+                      x3fLens.Manual &&
+                      x3fLens.ProfileId == "sigma-30" &&
+                      repairedX3f.Edit!.Settings.Processing == ProcessingIdentity.Legacy,
+                    "Opening normal-v1 X3F record repairs incompatible lens and AI flags on disk while preserving other fields");
 
-            var arwSettingsJson = storedJson[Path.GetFullPath(arwPath)]!["Settings"]!.AsObject();
-            var arwLensJson = arwSettingsJson["Lens"]!.AsObject();
-            Check(untouchedArw.SameAs(arwRead) &&
-                  arwSettingsJson["X3fMode"]?.GetValue<string>() == "normal-v1" &&
-                  arwSettingsJson["AIDenoiseEnabled"]?.GetValue<bool>() == true &&
-                  arwLensJson["Distortion"]?.GetValue<bool>() == true &&
-                  arwLensJson["Tca"]?.GetValue<bool>() == true &&
-                  arwLensJson["Vignetting"]?.GetValue<bool>() == true,
-                "Non-X3F records with X3fMode normal-v1 remain untouched on disk");
+                var arwSettings = reopened.ReadState(arwPath).Edit!.Settings;
+                var arwLens = arwSettings.Lens!;
+                Check(untouchedArw.SameAs(arwRead) &&
+                      arwSettings.X3fMode == X3fMode.Normal &&
+                      arwSettings.AIDenoiseEnabled &&
+                      arwLens.Distortion &&
+                      arwLens.Tca &&
+                      arwLens.Vignetting,
+                    "Non-X3F records with X3fMode normal-v1 remain untouched on disk");
+            }
+            else
+            {
+                var editsPath = Path.Combine(editDir, "edits.json");
+                var storedJson = JsonNode.Parse(File.ReadAllText(editsPath))!["Records"]!.AsObject();
+                var x3fSettingsJson = storedJson[Path.GetFullPath(x3fPath)]!["Settings"]!.AsObject();
+                var x3fLensJson = x3fSettingsJson["Lens"]!.AsObject();
+                Check(x3fSettingsJson["X3fMode"]?.GetValue<string>() == "normal-v1" &&
+                      x3fSettingsJson["AIDenoiseEnabled"]?.GetValue<bool>() == false &&
+                      x3fLensJson["Distortion"]?.GetValue<bool>() == false &&
+                      x3fLensJson["Tca"]?.GetValue<bool>() == false &&
+                      x3fLensJson["Vignetting"]?.GetValue<bool>() == false &&
+                      x3fLensJson["AutoCrop"]?.GetValue<bool>() == false &&
+                      x3fLensJson["Manual"]?.GetValue<bool>() == true &&
+                      x3fLensJson["ProfileId"]?.GetValue<string>() == "sigma-30" &&
+                      repairedX3f.Edit!.Settings.Processing == ProcessingIdentity.Legacy,
+                    "Opening normal-v1 X3F record repairs incompatible lens and AI flags on disk while preserving other fields");
+
+                var arwSettingsJson = storedJson[Path.GetFullPath(arwPath)]!["Settings"]!.AsObject();
+                var arwLensJson = arwSettingsJson["Lens"]!.AsObject();
+                Check(untouchedArw.SameAs(arwRead) &&
+                      arwSettingsJson["X3fMode"]?.GetValue<string>() == "normal-v1" &&
+                      arwSettingsJson["AIDenoiseEnabled"]?.GetValue<bool>() == true &&
+                      arwLensJson["Distortion"]?.GetValue<bool>() == true &&
+                      arwLensJson["Tca"]?.GetValue<bool>() == true &&
+                      arwLensJson["Vignetting"]?.GetValue<bool>() == true,
+                    "Non-X3F records with X3fMode normal-v1 remain untouched on disk");
+            }
         }
         finally
         {

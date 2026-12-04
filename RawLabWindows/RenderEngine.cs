@@ -15,6 +15,7 @@ internal sealed partial class RenderEngine : IDisposable
 {
     internal delegate int StatisticsAnalyzer(ref Native.Buffer buffer,bool clipping,uint[] bins,out uint shadows,out uint highlights,out Native.Buffer mask);
     private Native.Session session = new();
+    private readonly ParamsBinaryTlv.SessionCommitTracker commitTracker = new();
     private int gpuMode;
     private GCHandle cancellationHandle;
     private Native.CancellationCallback? cancellationCallback;
@@ -62,6 +63,7 @@ internal sealed partial class RenderEngine : IDisposable
     public void SetGpuMode(int mode) { var config=new Native.GpuConfig{Version=1,StructSize=12,Mode=mode};Native.Check(Native.sony2fuji_session_set_gpu_config(session,ref config), session);gpuMode=mode; }
     private void RecreateSession()
     {
+        commitTracker.Invalidate();
         session.Dispose();
         session = new();
         try
@@ -120,6 +122,7 @@ internal sealed partial class RenderEngine : IDisposable
                 Version = 1, StructSize = (uint)Marshal.SizeOf<Native.ProcessingMigrationResult>()
             };
             var status = Native.sony2fuji_session_migrate_processing_json(session, ref options, editStateJson, ref result);
+            commitTracker.Invalidate();
             if (status == 7) throw new OperationCanceledException(cancellationToken);
             Native.Check(status, session);
             return result;
@@ -151,6 +154,7 @@ internal sealed partial class RenderEngine : IDisposable
         var (options, editStateJson) = PrepareExecution(path, settings, null, 0, false, null, null, false, includeDenoise: false);
         aiNativeOperationStarted = true;
         var status = Native.sony2fuji_session_estimate_auto_exposure_json(session, ref options, editStateJson, out var ev);
+        commitTracker.Invalidate();
         if (settings.AIDenoiseEnabled) CheckAI(status); else Native.Check(status, session);
         return ev;
     }
@@ -158,11 +162,13 @@ internal sealed partial class RenderEngine : IDisposable
     private double AutoExposureHDRSource(string path, Adjustments settings, HDRSourceInfo info)
     {
         using var source = HDRSourceCache.Acquire(path, info, false, 256, session,
-            temporaryRoot: appPaths.HdrCacheDirectory, cameraProfileDirectory: appPaths.HdrCameraProfilesDirectory);
+            temporaryRoot: appPaths.HdrCacheDirectory, cameraProfileDirectory: appPaths.HdrCameraProfilesDirectory,
+            commitTracker: commitTracker);
         var pair = HDRDisplay.CopySDROnly(source.Owner.Pair);
         using var input = new HDRSdrInput(pair.SDR);
         var (options, editStateJson) = PrepareExecution(path, settings, null, 256, false, null, null, true, input.Buffer);
         var status = Native.sony2fuji_session_estimate_auto_exposure_json(session, ref options, editStateJson, out var ev);
+        commitTracker.Invalidate();
         if (settings.AIDenoiseEnabled) CheckAI(status); else Native.Check(status, session);
         return ev;
     }
@@ -378,23 +384,23 @@ internal sealed partial class RenderEngine : IDisposable
         if (PhotoInput.IsHDRContainer(path))
         {
             var probe = PhotoInput.ProbeHDR(path, out var info);
-            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride,info!,statistics,clipping,outputSharpening);
+            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride,info!,statistics,clipping,outputSharpening,interactive);
             if (settings.IsHDREditing) throw new HDRModeException(HDRModeFailure.UnsupportedSource);
         }
         else if (settings.IsHDREditing && PhotoInput.IsRaw(path))
         {
             var probe = PhotoInput.ProbeCameraRaw(path, out var info, settings.Processing.Version);
-            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride, info!, statistics, clipping,outputSharpening);
+            if (probe == HDRProbeState.Supported) return RenderHDR(path, settings, lut, edge, output, longEdge, formatOverride, info!, statistics, clipping,outputSharpening,interactive);
             throw new HDRModeException(HDRModeFailure.UnsupportedSource);
         }
         var format=output==null ? (ExportFormat?)null : formatOverride ?? ExportFormatExtensions.FromPath(output);
         var effectiveSharpening = output == null || format == ExportFormat.RenderedDng ? OutputSharpening.Off : outputSharpening;
-        var (options, editStateJson) = PrepareExecution(path, settings, lut, edge, interactive, output, longEdge, viewportPreview, outputSharpening: effectiveSharpening);
+        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive, output, longEdge, viewportPreview, outputSharpening: effectiveSharpening);
         Native.Buffer buffer = default, mask = default;
         try
         {
             aiNativeOperationStarted=true;
-            var status = Native.sony2fuji_session_render(session, ref options, editStateJson, out buffer, IntPtr.Zero);
+            var status = Native.sony2fuji_session_render_committed(session, ref options, out buffer, IntPtr.Zero);
             if (output != null && (status == 6 || (status == 3 && format != ExportFormat.RenderedDng)))
                 throw new OutputWriteException(Loc.Text("无法写入成片，请检查输出位置和剩余空间。"));
             if(settings.AIDenoiseEnabled)CheckAI(status);else Native.Check(status,session);
@@ -437,7 +443,7 @@ internal sealed partial class RenderEngine : IDisposable
 
     private static int HDRPreviewEdge(int edge) => Math.Clamp(edge <= 0 ? 2000 : edge, 1, 2000);
     private RenderedImage? RenderHDR(string path, Adjustments settings, string? lut, int edge, string? output,
-        int? longEdge, ExportFormat? formatOverride,HDRSourceInfo info,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off)
+        int? longEdge, ExportFormat? formatOverride,HDRSourceInfo info,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off, bool interactive = false)
     {
         ValidateHDRRender(settings, info.IsProRAW);
         var final = output != null;
@@ -452,7 +458,8 @@ internal sealed partial class RenderEngine : IDisposable
             using var stream = File.OpenRead(path);
             var digest = SHA256.HashData(stream);
             HDRNative.ExportProRAW(session, path, settings.HDR!, output!, digest, format!.Value == ExportFormat.HdrJpeg,
-                checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)), temporaryRoot: appPaths.HdrCacheDirectory, outputSharpening: effectiveSharpening);
+                checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)), temporaryRoot: appPaths.HdrCacheDirectory, outputSharpening: effectiveSharpening,
+                commitTracker: commitTracker);
             return null;
         }
         var edgeValue = (uint)HDRPreviewEdge(edge);
@@ -460,10 +467,11 @@ internal sealed partial class RenderEngine : IDisposable
         if (!settings.IsHDREditing && formatOverride == ExportFormat.HdrJpeg)
             throw new InvalidOperationException(Loc.Text("HDR JPEG 需要启用 HDR 编辑。"));
         if (!settings.IsHDREditing)
-            return RenderHDRAsSDR(path, settings, lut, edge, output, longEdge, formatOverride, source.Owner,statistics,clipping,effectiveSharpening);
+            return RenderHDRAsSDR(path, settings, lut, edge, output, longEdge, formatOverride, source.Owner,statistics,clipping,effectiveSharpening,interactive);
 
         using var rendered = HDRNative.Render(session, source.Owner, settings.HDR!, final ? HDRIntent.Final : HDRIntent.Preview,
-            final ? checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)) : edgeValue, appPaths.HdrLooksDirectory, effectiveSharpening);
+            final ? checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)) : edgeValue, appPaths.HdrLooksDirectory, effectiveSharpening,
+            commitTracker, interactive && !final);
         if (output != null)
         {
             var metadataSource = info.IsCameraRaw ? null : path;
@@ -491,17 +499,17 @@ internal sealed partial class RenderEngine : IDisposable
     }
 
     private RenderedImage? RenderHDRAsSDR(string path, Adjustments settings, string? lut, int edge, string? output,
-        int? longEdge, ExportFormat? formatOverride, HDRPairOwner source,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off)
+        int? longEdge, ExportFormat? formatOverride, HDRPairOwner source,bool statistics,bool clipping,OutputSharpening outputSharpening = OutputSharpening.Off, bool interactive = false)
     {
         var pair = HDRDisplay.CopySDROnly(source.Pair);
         using var input = new HDRSdrInput(pair.SDR);
         var format = output == null ? (ExportFormat?)null : formatOverride ?? ExportFormatExtensions.FromPath(output);
         var effectiveSharpening = (output == null || format == ExportFormat.RenderedDng) ? OutputSharpening.Off : outputSharpening;
-        var (options, editStateJson) = PrepareExecution(path, settings, lut, edge, false, output, longEdge, output == null, input.Buffer, outputSharpening: effectiveSharpening);
+        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive && output == null, output, longEdge, output == null, input.Buffer, outputSharpening: effectiveSharpening);
         Native.Buffer buffer = default, mask = default;
         try
         {
-            var status = Native.sony2fuji_session_render(session, ref options, editStateJson, out buffer, IntPtr.Zero);
+            var status = Native.sony2fuji_session_render_committed(session, ref options, out buffer, IntPtr.Zero);
             if (output != null && (status == 6 || status == 3 && format != ExportFormat.RenderedDng))
                 throw new OutputWriteException(Loc.Text("无法写入成片，请检查输出位置和剩余空间。"));
             Native.Check(status, session);
@@ -550,6 +558,8 @@ internal sealed partial class RenderEngine : IDisposable
         };
     }
 
+    internal ParamsBinaryTlv.SessionCommitTracker CommitTracker => commitTracker;
+
     private (Native.RenderOptions Options, string EditStateJson) PrepareExecution(string path, Adjustments settings, string? lut, int edge,
         bool interactive, string? output, int? longEdge, bool viewportPreview, Native.Buffer? inputOverride = null,
         OutputSharpening outputSharpening = OutputSharpening.Off, bool includeDenoise = true)
@@ -565,6 +575,36 @@ internal sealed partial class RenderEngine : IDisposable
         var isRaster = inputOverride != null || PhotoInput.IsRaster(path);
         var editStateJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lut);
         return (options, editStateJson);
+    }
+
+    private (Native.RenderOptions Options, Adjustments ResolvedSettings) PrepareAndCommitSdr(
+        string path,
+        Adjustments settings,
+        string? lut,
+        int edge,
+        bool interactive,
+        string? output,
+        int? longEdge,
+        bool viewportPreview,
+        Native.Buffer? inputOverride = null,
+        OutputSharpening outputSharpening = OutputSharpening.Off,
+        bool includeDenoise = true)
+    {
+        var prepared = PrepareRecipe(path, settings);
+        settings = prepared.Settings;
+        if (inputOverride == null) EnsureInput(path);
+        if (settings.AIDenoiseEnabled && Native.sony2fuji_is_normal_x3f(path, settings.X3fMode) != 0)
+            throw new AIDenoiseException(Loc.Text("此 X3F 显影模式不支持 AI 降噪。"));
+        ConfigureAI(settings.AIDenoiseEnabled);
+        var options = BuildRenderOptions(path, edge, output, longEdge, interactive, viewportPreview);
+        if (inputOverride is { } display) SetInput(ref options, display); else SetInput(ref options, path);
+        var isRaster = inputOverride != null || PhotoInput.IsRaster(path);
+        commitTracker.CommitSdr(session, settings, isRaster, includeDenoise, outputSharpening, lut, interactive, status =>
+        {
+            if (settings.AIDenoiseEnabled) CheckAI(status);
+            else Native.Check(status, session);
+        });
+        return (options, settings);
     }
     internal sealed record WbProbeSample(Native.WbProbeAvailability Availability, double Temperature, double Tint, uint ValidPixelCount, uint RejectedOverexposedCount);
     internal WbProbeSample SampleWhiteBalance(string path, Adjustments settings, string? lut, int edge, double x, double y, uint windowSize = 3)
@@ -585,6 +625,7 @@ internal sealed partial class RenderEngine : IDisposable
             };
             aiNativeOperationStarted = true;
             var status = Native.sony2fuji_session_sample_wb_probe_json(session, ref options, editStateJson, ref query, ref result);
+            commitTracker.Invalidate();
             if (settings.AIDenoiseEnabled) CheckAI(status); else Native.Check(status, session);
             return new((Native.WbProbeAvailability)result.Availability, result.Temperature, result.Tint, result.ValidPixelCount, result.RejectedOverexposedCount);
         }
@@ -618,19 +659,20 @@ internal sealed partial class RenderEngine : IDisposable
                 throw new HDRModeException(HDRModeFailure.UnsupportedSource);
             ValidateHDRRender(settings, sourceInfo.IsProRAW);
             using var hdrSource = AcquireHDRSource(path,sourceInfo,false,hdrEdge,settings);
-            var hdrProbe = HDRNative.CreateHslProbe(session, hdrSource.Owner, hdr, hdrEdge, revision);
+            var hdrProbe = HDRNative.CreateHslProbe(session, hdrSource.Owner, hdr, hdrEdge, revision, commitTracker, interactive);
             try { return ReadHslProbe(hdrProbe, revision, x, y); }
             finally { Native.sony2fuji_hsl_probe_destroy(hdrProbe); }
         }
         using var source=PhotoInput.IsHDRContainer(path) && PhotoInput.ProbeHDR(path,out var info)==HDRProbeState.Supported
             ? HDRSourceCache.Acquire(path,info!,false,hdrEdge,session,
-                temporaryRoot:appPaths.HdrCacheDirectory,cameraProfileDirectory:appPaths.HdrCameraProfilesDirectory) : null;
+                temporaryRoot:appPaths.HdrCacheDirectory,cameraProfileDirectory:appPaths.HdrCameraProfilesDirectory,
+                commitTracker:commitTracker) : null;
         using var input=source==null ? null : new HDRSdrInput(HDRDisplay.CopySDROnly(source.Owner.Pair).SDR);
-        var (options, editStateJson) = PrepareExecution(path, settings, lut, edge, interactive, null, null, true, input?.Buffer);
+        var (options, _) = PrepareAndCommitSdr(path, settings, lut, edge, interactive, null, null, true, input?.Buffer);
         IntPtr probe = IntPtr.Zero;
         try {
             aiNativeOperationStarted = true;
-            var status = Native.sony2fuji_session_create_hsl_probe_json(session, ref options, editStateJson, revision.Source, revision.Request, out probe);
+            var status = Native.sony2fuji_session_create_hsl_probe_committed(session, ref options, revision.Source, revision.Request, out probe);
             if(settings.AIDenoiseEnabled)CheckAI(status);else Native.Check(status,session);
             return ReadHslProbe(probe, revision, x, y);
         } finally { if(probe!=IntPtr.Zero)Native.sony2fuji_hsl_probe_destroy(probe); }
@@ -652,9 +694,12 @@ internal sealed partial class RenderEngine : IDisposable
         mask=default;
         return Native.AnalyzeWithoutMask(ref buffer,0,bins,out shadows,out highlights,IntPtr.Zero);
     }
-    private void ApplyProcessingOnly(ProcessingIdentity value) =>
-        Native.Check(Native.sony2fuji_apply_params(session,
+    private void ApplyProcessingOnly(ProcessingIdentity value)
+    {
+        Native.Check(Native.sony2fuji_apply_params_json(session,
             CanonicalEditRecipe.ProcessingStateJson(ProcessingIdentity.Require(value).Version)), session);
+        commitTracker.Invalidate();
+    }
     internal static bool X3fAvailable => Native.sony2fuji_x3f_available() != 0;
     internal static X3fMode X3fDefaultMode(string path)
     {

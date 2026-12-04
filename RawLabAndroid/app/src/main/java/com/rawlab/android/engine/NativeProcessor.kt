@@ -110,6 +110,7 @@ class NativeFrame(
 
 class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoCloseable {
     @Volatile private var handle = nativeCreate(mode).also { check(it != 0L) }
+    private val paramShadow: ParamsSessionShadow get() = ParamsBinarySessions.shadowFor(handle)
     private var catalogKey: Triple<String, Long, Long>? = null
     private var candidates: List<LensCandidate> = emptyList()
     private var rasterKey: Triple<String, Long, Long>? = null
@@ -148,6 +149,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             lutPath = lut?.path,
             includeDenoise = true,
         )
+        paramShadow.reset()
         return nativeSupportsFastFullResGpu(
             handle,
             0,
@@ -159,6 +161,82 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         )
     }
 
+    private fun applySdrParams(
+        settings: EditSettings,
+        isRaster: Boolean,
+        lutPath: String?,
+        includeDenoise: Boolean,
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        interactive: Boolean,
+    ) {
+        val canonical = ParamsCanonicalState.fromSdr(
+            settings = settings,
+            isRaster = isRaster,
+            lutPath = lutPath,
+            includeDenoise = includeDenoise,
+            outputSharpening = outputSharpening,
+        )
+        paramShadow.apply(
+            next = canonical,
+            interactive = interactive,
+            applyJson = {
+                val json = settings.toSdrSessionStateJson(
+                    isRaster = isRaster,
+                    lutPath = lutPath,
+                    includeDenoise = includeDenoise,
+                    outputSharpening = outputSharpening,
+                )
+                nativeApplyParamsJson(handle, json)
+            },
+            applyBinary = { frameBytes ->
+                nativeApplyParamsBinary(handle, frameBytes)
+            },
+        )
+    }
+
+    private fun applyHdrParams(
+        settings: HDRSettings,
+        isCameraRaw: Boolean = false,
+        isProRaw: Boolean = false,
+        lookDirectory: File? = null,
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        camera: com.rawlab.android.settings.HDRCameraDevelopmentSettings? = null,
+        profileDirectory: File? = null,
+        cameraProcessingVersion: Int? = null,
+        useCameraAi: Boolean = false,
+        interactive: Boolean = false,
+    ) {
+        val canonical = ParamsCanonicalState.fromHdr(
+            settings = settings,
+            isCameraRaw = isCameraRaw,
+            isProRaw = isProRaw,
+            lookDirectory = lookDirectory,
+            outputSharpening = outputSharpening,
+            camera = camera,
+            profileDirectory = profileDirectory,
+            cameraProcessingVersion = cameraProcessingVersion,
+            useCameraAi = useCameraAi,
+        )
+        paramShadow.apply(
+            next = canonical,
+            interactive = interactive,
+            applyJson = {
+                val json = settings.toHdrSessionStateJson(
+                    lookDirectory = lookDirectory,
+                    outputSharpening = outputSharpening,
+                    camera = camera,
+                    profileDirectory = profileDirectory,
+                    cameraProcessingVersion = cameraProcessingVersion,
+                    useCameraAi = useCameraAi,
+                )
+                nativeApplyParamsJson(handle, json)
+            },
+            applyBinary = { frameBytes ->
+                nativeApplyParamsBinary(handle, frameBytes)
+            },
+        )
+    }
+
     @Synchronized
     fun preview(input: File, lut: File?, settings: EditSettings, edge: Int, interactive: Boolean,
         inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
@@ -167,13 +245,15 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, edge)
         configureDisplayLens(effective.lens)
-        val json = effective.toSdrSessionStateJson(
+        applySdrParams(
+            settings = effective,
             isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
             lutPath = lut?.path,
             includeDenoise = true,
+            interactive = interactive,
         )
-        val frame = checkNotNull(nativeProcess(
-            handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+        val frame = checkNotNull(nativeProcessCommitted(
+            handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, null, ExportFormat.JPEG.nativeValue, edge, 0,
             interactive, edge > 0, reusableBitmap, cancellationGeneration, null,
         ))
@@ -207,13 +287,15 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, 0)
         configureDisplayLens(effective.lens)
-        val json = effective.toSdrSessionStateJson(
+        applySdrParams(
+            settings = effective,
             isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
             lutPath = lut?.path,
             includeDenoise = true,
+            interactive = false,
         )
-        val result = checkNotNull(nativeProcessRoi(
-            handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+        val result = checkNotNull(nativeProcessRoiCommitted(
+            handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, x0, y0, x1, y1, clampedEdge, cancellationGeneration,
         ))
         val b = result.bounds
@@ -254,6 +336,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             lutPath = lut?.path,
             includeDenoise = true,
         )
+        paramShadow.reset()
         val result = checkNotNull(nativeMigrateProcessing(
             handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, cancellationGeneration,
@@ -295,6 +378,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             lutPath = lut?.path,
             includeDenoise = true,
         )
+        paramShadow.reset()
         val result = checkNotNull(nativeSampleWbProbe(
             handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, edge, x, y, windowSize, cancellationGeneration,
@@ -314,13 +398,15 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         val effective = settings.effectiveFor(inputKind)
         val pixels = rasterInput(input, inputKind, edge)
         configureDisplayLens(effective.lens)
-        val json = effective.toSdrSessionStateJson(
+        applySdrParams(
+            settings = effective,
             isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
             lutPath = lut?.path,
             includeDenoise = true,
+            interactive = interactive,
         )
-        return checkNotNull(nativeSampleHsl(
-            handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+        return checkNotNull(nativeSampleHslCommitted(
+            handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
             pixels?.pixelFormat ?: 0, edge, interactive, revision.source, revision.request, x, y, cancellationGeneration,
         )).toSample(revision)
     }
@@ -331,8 +417,9 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         check(handle != 0L)
         if (!x.isFinite() || !y.isFinite()) return HslTargetSample.unavailable(revision, HslTargetAvailability.NONFINITE)
         if (x !in 0f..1f || y !in 0f..1f) return HslTargetSample.unavailable(revision, HslTargetAvailability.OUTSIDE)
-        return NativeHDRBridge.sampleHsl(handle, source, settings, edge, revision.source, revision.request,
-            x, y, cancellationGeneration, lookDirectory).toSample(revision)
+        applyHdrParams(settings = settings, lookDirectory = lookDirectory, interactive = false)
+        return NativeHDRBridge.sampleHslCommitted(handle, source, edge, revision.source, revision.request,
+            x, y, cancellationGeneration).toSample(revision)
     }
 
     private fun NativeHslProbeResult.toSample(revision: HslTargetRevision): HslTargetSample = HslTargetSample(
@@ -366,15 +453,17 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
                     throw NativeProcessingException(NativeProcessingException.CANCELLED, "Processing cancelled")
                 }
                 configureDisplayLens(effective.lens)
-                val json = effective.toSdrSessionStateJson(
+                applySdrParams(
+                    settings = effective,
                     isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
                     lutPath = lut?.path,
                     includeDenoise = true,
                     outputSharpening = effectiveSharpening,
+                    interactive = false,
                 )
                 val backend = intArrayOf(-1)
-                nativeProcess(
-                    handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+                nativeProcessCommitted(
+                    handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
                     pixels?.pixelFormat ?: 0, staging.path, format.nativeValue, 0, longEdge ?: 0,
                     false, false, null, generation, backend,
                 )
@@ -401,13 +490,18 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             lutPath = null,
             includeDenoise = false,
         )
+        paramShadow.reset()
         return nativeAutoExposure(handle, json, input.path, pixels?.pixels, pixels?.width ?: 0,
             pixels?.height ?: 0, pixels?.pixelFormat ?: 0)
     }
 
     @Synchronized
     override fun close() {
-        if (handle != 0L) { nativeDestroy(handle); handle = 0L }
+        if (handle != 0L) {
+            ParamsBinarySessions.release(handle)
+            nativeDestroy(handle)
+            handle = 0L
+        }
         releaseRasterCache()
     }
 
@@ -421,10 +515,18 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     internal fun renderHDR(source: NativeHDRImage, settings: HDRSettings, edge: Int,
         cancellationGeneration: Long = -1L, lookDirectory: File? = null,
         progress: HDRProgressListener? = null,
-        outputSharpening: OutputSharpening = OutputSharpening.OFF): NativeHDRImage {
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        interactive: Boolean = false): NativeHDRImage {
         check(handle != 0L) { "Processor is closed" }
         require(edge in 0..65535)
-        return NativeHDRBridge.render(handle, source, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
+        require(settings.cameraSettings.isDefault || source.sourceInfo.isCameraRaw && !source.sourceInfo.isProRAW)
+        applyHdrParams(
+            settings = settings,
+            lookDirectory = lookDirectory,
+            outputSharpening = outputSharpening,
+            interactive = interactive,
+        )
+        return NativeHDRBridge.renderCommitted(handle, source, edge, cancellationGeneration, progress)
     }
 
     @Synchronized
@@ -432,8 +534,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long = -1L, lookDirectory: File? = null): NativeHDRRoiImage {
         check(handle != 0L) { "Processor is closed" }
-        return NativeHDRBridge.renderRoi(handle, source, settings, x0, y0, x1, y1,
-            maxOutputLongEdge, baseContentHeadroom, cancellationGeneration, lookDirectory)
+        require(settings.cameraSettings.isDefault || source.sourceInfo.isCameraRaw && !source.sourceInfo.isProRAW)
+        applyHdrParams(settings = settings, lookDirectory = lookDirectory, interactive = false)
+        return NativeHDRBridge.renderRoiCommitted(handle, source, x0, y0, x1, y1,
+            maxOutputLongEdge, baseContentHeadroom, cancellationGeneration)
     }
 
     @Synchronized
@@ -442,8 +546,18 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         maxOutputLongEdge: Int, baseContentHeadroom: Float, cancellationGeneration: Long = -1L,
         lookDirectory: File? = null, profileDirectory: File? = null): NativeHDRRoiImage {
         check(handle != 0L) { "Processor is closed" }
-        return NativeHDRBridge.renderCameraRawRoi(handle, file, info, settings, x0, y0, x1, y1,
-            maxOutputLongEdge, baseContentHeadroom, cancellationGeneration, lookDirectory, profileDirectory)
+        require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
+        applyHdrParams(
+            settings = settings,
+            isCameraRaw = true,
+            lookDirectory = lookDirectory,
+            camera = settings.cameraSettings,
+            profileDirectory = profileDirectory,
+            cameraProcessingVersion = info.cameraProcessingVersion,
+            interactive = false,
+        )
+        return NativeHDRBridge.renderCameraRawRoiCommitted(handle, file, info, x0, y0, x1, y1,
+            maxOutputLongEdge, baseContentHeadroom, cancellationGeneration)
     }
 
     @Synchronized
@@ -452,8 +566,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         maxOutputLongEdge: Int, baseContentHeadroom: Float, cancellationGeneration: Long = -1L,
         lookDirectory: File? = null): NativeHDRRoiImage {
         check(handle != 0L) { "Processor is closed" }
-        return NativeHDRBridge.renderFileRoi(handle, file, info, settings, x0, y0, x1, y1,
-            maxOutputLongEdge, baseContentHeadroom, cancellationGeneration, lookDirectory)
+        require(!info.isCameraRaw) { "File HDR ROI requires a gain-map file source" }
+        applyHdrParams(settings = settings, lookDirectory = lookDirectory, interactive = false)
+        return NativeHDRBridge.renderFileRoiCommitted(handle, file, info, x0, y0, x1, y1,
+            maxOutputLongEdge, baseContentHeadroom, cancellationGeneration)
     }
 
     @Synchronized
@@ -566,6 +682,7 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
             isRaster = inputKind != PhotoInputKind.RAW,
             includeDenoise = false,
         )
+        paramShadow.reset()
         val inspection = checkNotNull(nativeInspectLens(handle, json, if (metadata == null) input.path else null))
         return LensInfo(0, "", "", inspection.appliedDistortion, inspection.appliedTca, 1f, emptyList(),
             appliedVignetting = inspection.appliedVignetting)
@@ -604,19 +721,32 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     private external fun nativeResolveCameraWhiteBalance(handle: Long, input: String, processingVersion: Int,
         x3fMode: Int, exposureMode: Int): NativeCameraWhiteBalance?
     private external fun nativeDestroy(handle: Long)
+    private external fun nativeApplyParamsJson(handle: Long, editStateJson: String)
+    private external fun nativeApplyParamsBinary(handle: Long, frameBytes: ByteArray)
     private external fun nativeAutoExposure(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int): Float
     private external fun nativeProcess(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, outputPath: String?, format: Int,
         edge: Int, longEdge: Int, interactive: Boolean, viewportPreview: Boolean,
         reusableBitmap: Bitmap?, cancellationGeneration: Long, backendOut: IntArray?): NativeFrame?
+    private external fun nativeProcessCommitted(handle: Long, inputPath: String?,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, outputPath: String?, format: Int,
+        edge: Int, longEdge: Int, interactive: Boolean, viewportPreview: Boolean,
+        reusableBitmap: Bitmap?, cancellationGeneration: Long, backendOut: IntArray?): NativeFrame?
     private external fun nativeProcessRoi(handle: Long, editStateJson: String, inputPath: String,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
+        maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?
+    private external fun nativeProcessRoiCommitted(handle: Long, inputPath: String?,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, x0: Float, y0: Float, x1: Float, y1: Float,
         maxOutputLongEdge: Int, cancellationGeneration: Long): NativeRoiFrame?
     private external fun nativeSampleWbProbe(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, x: Float, y: Float,
         windowSize: Int, cancellationGeneration: Long): NativeWbProbeResult?
     private external fun nativeSampleHsl(handle: Long, editStateJson: String, inputPath: String,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
+        sourceRevision: Long, requestRevision: Long, x: Float, y: Float,
+        cancellationGeneration: Long): NativeHslProbeResult?
+    private external fun nativeSampleHslCommitted(handle: Long, inputPath: String?,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
         sourceRevision: Long, requestRevision: Long, x: Float, y: Float,
         cancellationGeneration: Long): NativeHslProbeResult?

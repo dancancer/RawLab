@@ -19,18 +19,22 @@ extension EditorModel {
     func startExternalStoreWatcher() {
         externalStoreWatcher?.stop()
         let editsURL = editDirectory.appendingPathComponent("edits.json")
+        let editsNotifyURL = editDirectory.appendingPathComponent(".edits.notify")
         let presetsURL = presetDirectory.appendingPathComponent("presets.json")
+        let presetsNotifyURL = presetDirectory.appendingPathComponent(".presets.notify")
         let expectedEditsPath = ExternalStoreFileWatcher.canonicalTargetPath(for: editsURL)
+        let expectedEditsNotifyPath = ExternalStoreFileWatcher.canonicalTargetPath(for: editsNotifyURL)
         let expectedPresetsPath = ExternalStoreFileWatcher.canonicalTargetPath(for: presetsURL)
+        let expectedPresetsNotifyPath = ExternalStoreFileWatcher.canonicalTargetPath(for: presetsNotifyURL)
 
-        externalStoreWatcher = ExternalStoreFileWatcher(urls: [editsURL, presetsURL]) { [weak self] changedURL in
+        externalStoreWatcher = ExternalStoreFileWatcher(urls: [editsURL, editsNotifyURL, presetsURL, presetsNotifyURL]) { [weak self] changedURL in
             let work = { [weak self] in
                 guard let self else { return }
                 let changedPath = ExternalStoreFileWatcher.canonicalTargetPath(for: changedURL)
-                if changedPath == expectedPresetsPath {
-                    self.handleExternalPresetsFileChange(resolvedPath: expectedPresetsPath)
-                } else if changedPath == expectedEditsPath {
-                    self.handleExternalEditsFileChange()
+                if changedPath == expectedPresetsPath || changedPath == expectedPresetsNotifyPath {
+                    self.handleExternalPresetsFileChange(resolvedPath: changedPath)
+                } else if changedPath == expectedEditsPath || changedPath == expectedEditsNotifyPath {
+                    self.handleExternalEditsFileChange(resolvedPath: changedPath)
                 }
             }
             if Thread.isMainThread {
@@ -44,8 +48,7 @@ extension EditorModel {
     func handleExternalPresetsFileChange(resolvedPath: String? = nil) {
         let presetsURL = presetDirectory.appendingPathComponent("presets.json")
         let path = resolvedPath ?? ExternalStoreFileWatcher.canonicalTargetPath(for: presetsURL)
-        let currentFingerprint = FileStatFingerprint(resolvedPath: path)
-        if let lastWrite = presetStore.lastWriteFingerprint, let currentFingerprint, lastWrite == currentFingerprint {
+        if presetStore.isSelfWrite(changedPath: path) {
             return
         }
         presetLibraryRevision &+= 1
@@ -64,7 +67,7 @@ extension EditorModel {
         handleExternalEditsFileChange()
     }
 
-    func handleExternalEditsFileChange() {
+    func handleExternalEditsFileChange(resolvedPath: String? = nil) {
         guard let file else { return }
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: editDirectory.path, isDirectory: &isDirectory), !isDirectory.boolValue {
@@ -72,9 +75,9 @@ extension EditorModel {
         }
         let editsURL = editDirectory.appendingPathComponent("edits.json")
         let resolvedEditsPath = ExternalStoreFileWatcher.canonicalTargetPath(for: editsURL)
-        let currentFingerprint = FileStatFingerprint(resolvedPath: resolvedEditsPath)
-        if let editStore, let lastWrite = editStore.lastWriteFingerprint,
-           let currentFingerprint, lastWrite == currentFingerprint {
+        let changedPath = resolvedPath ?? resolvedEditsPath
+        let currentFingerprint = FileStatFingerprint(resolvedPath: changedPath)
+        if let editStore, editStore.isSelfWrite(changedPath: changedPath) {
             return
         }
         if hasPendingEditCommits {

@@ -4,6 +4,192 @@ import CryptoKit
 enum CameraSessionPurpose { case importing, tethering }
 enum CameraContentsFamily { case mobile, legacy }
 
+final class SonyPtpipSessionDriver {
+    private let handle: OpaquePointer
+    private let command: CameraByteChannel
+    private var event: CameraByteChannel?
+    private let openEvent: (() throws -> CameraByteChannel)?
+
+    init(
+        purpose: CameraSessionPurpose,
+        clientID: UUID,
+        clientName: String = "RawLab",
+        command: CameraByteChannel,
+        openEvent: (() throws -> CameraByteChannel)? = nil
+    ) throws {
+        self.command = command
+        self.openEvent = openEvent
+        var guid = clientID.uuid
+        var ptr: OpaquePointer?
+        let cPurpose = purpose == .tethering ? SONY2FUJI_SONY_SESSION_TETHERING : SONY2FUJI_SONY_SESSION_IMPORTING
+        let status = withUnsafeBytes(of: &guid) { rawID -> sony2fuji_status in
+            let guidPtr = rawID.bindMemory(to: UInt8.self).baseAddress
+            return clientName.withCString { namePtr in
+                sony2fuji_sony_session_create(cPurpose, guidPtr, namePtr, &ptr)
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK, let ptr else {
+            throw CameraProtocolError.invalid("Unable to create Sony PTP/IP session machine")
+        }
+        self.handle = ptr
+    }
+
+    deinit {
+        sony2fuji_sony_session_destroy(handle)
+    }
+
+    private func nowMs() -> UInt64 {
+        UInt64(ProcessInfo.processInfo.systemUptime * 1000.0)
+    }
+
+    func handshake() throws {
+        guard sony2fuji_sony_session_begin_handshake(handle, nowMs()) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        try drive()
+    }
+
+    func keepAlive() throws {
+        guard sony2fuji_sony_session_begin_keep_alive(handle) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        try drive()
+    }
+
+    func listAssets(owner: UUID) throws -> [CameraRemoteAsset] {
+        guard sony2fuji_sony_session_begin_list_assets(handle) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        try drive()
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        guard sony2fuji_sony_session_get_assets_json(handle, &blob) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        guard let ptr = blob.data, blob.size_bytes > 0 else { return [] }
+        let arr = (try? JSONSerialization.jsonObject(with: Data(bytes: ptr, count: blob.size_bytes)) as? [[String: Any]]) ?? []
+        return arr.compactMap { entry in
+            guard let sObj = entry["snapshot"] as? [String: Any] else { return nil }
+            let snap = CameraAssetSnapshot(
+                content: (sObj["content"] as? NSNumber)?.uint32Value ?? 0,
+                file: (sObj["file"] as? NSNumber)?.uint32Value ?? 0,
+                storage: (sObj["storage"] as? NSNumber)?.uint32Value ?? 0,
+                format: (sObj["format"] as? NSNumber)?.uint16Value ?? 0,
+                name: sObj["name"] as? String ?? "",
+                size: (sObj["size"] as? NSNumber)?.uint64Value ?? 0,
+                created: sObj["created"] as? String ?? "",
+                modified: sObj["modified"] as? String ?? "",
+                slot: (sObj["slot"] as? NSNumber)?.uint32Value ?? 1
+            )
+            return CameraRemoteAsset(owner: owner, snapshot: snap)
+        }
+    }
+
+    func preview(content: UInt32, file: UInt32, slot: UInt32, large: Bool) throws -> Data {
+        guard sony2fuji_sony_session_begin_preview(handle, content, file, slot, large ? 1 : 0) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        try drive()
+        return try readResultBlob()
+    }
+
+    func download(content: UInt32, file: UInt32, slot: UInt32, sizeBytes: UInt64) throws -> Data {
+        guard sony2fuji_sony_session_begin_download(handle, content, file, slot, sizeBytes) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        try drive()
+        return try readResultBlob()
+    }
+
+    func finish() throws {
+        guard sony2fuji_sony_session_begin_finish(handle) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        try drive()
+    }
+
+    private func readResultBlob() throws -> Data {
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        guard sony2fuji_sony_session_get_result_blob(handle, &blob) == SONY2FUJI_STATUS_OK else {
+            throw CameraProtocolError.invalid(lastError())
+        }
+        guard let ptr = blob.data, blob.size_bytes > 0 else { return Data() }
+        return Data(bytes: ptr, count: blob.size_bytes)
+    }
+
+    private func lastError() -> String {
+        sony2fuji_sony_session_last_error(handle).map { String(cString: $0) } ?? "PTP/IP session error"
+    }
+
+    private func drive() throws {
+        while true {
+            var action = SONY2FUJI_SONY_SESSION_ACTION_ERROR
+            var neededBytes = 0
+            var sleepMs: UInt32 = 0
+            guard sony2fuji_sony_session_step(handle, nowMs(), &action, &neededBytes, &sleepMs) == SONY2FUJI_STATUS_OK else {
+                throw CameraProtocolError.invalid(lastError())
+            }
+            switch action {
+            case SONY2FUJI_SONY_SESSION_ACTION_DONE:
+                return
+            case SONY2FUJI_SONY_SESSION_ACTION_SEND_CMD:
+                var blob = sony2fuji_blob()
+                defer { sony2fuji_release_blob(&blob) }
+                guard sony2fuji_sony_session_take_cmd_outgoing(handle, &blob) == SONY2FUJI_STATUS_OK else {
+                    throw CameraProtocolError.invalid(lastError())
+                }
+                if let ptr = blob.data, blob.size_bytes > 0 {
+                    try command.write(Data(bytes: ptr, count: blob.size_bytes))
+                }
+            case SONY2FUJI_SONY_SESSION_ACTION_RECV_CMD:
+                let chunk = try command.read(max(1, neededBytes))
+                let feedStatus = chunk.withUnsafeBytes { raw in
+                    sony2fuji_sony_session_feed_cmd(handle, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+                }
+                guard feedStatus == SONY2FUJI_STATUS_OK else {
+                    throw CameraProtocolError.invalid(lastError())
+                }
+            case SONY2FUJI_SONY_SESSION_ACTION_OPEN_EVT:
+                if let openEvent {
+                    event = try openEvent()
+                }
+                guard sony2fuji_sony_session_notify_evt_opened(handle) == SONY2FUJI_STATUS_OK else {
+                    throw CameraProtocolError.invalid(lastError())
+                }
+            case SONY2FUJI_SONY_SESSION_ACTION_SEND_EVT:
+                var blob = sony2fuji_blob()
+                defer { sony2fuji_release_blob(&blob) }
+                guard sony2fuji_sony_session_take_evt_outgoing(handle, &blob) == SONY2FUJI_STATUS_OK else {
+                    throw CameraProtocolError.invalid(lastError())
+                }
+                if let evt = event, let ptr = blob.data, blob.size_bytes > 0 {
+                    try evt.write(Data(bytes: ptr, count: blob.size_bytes))
+                }
+            case SONY2FUJI_SONY_SESSION_ACTION_RECV_EVT:
+                guard let evt = event else {
+                    throw CameraProtocolError.invalid("Missing event channel")
+                }
+                let chunk = try evt.read(max(1, neededBytes))
+                var evtCode: UInt16 = 0
+                var hasEvt: Int32 = 0
+                let feedStatus = chunk.withUnsafeBytes { raw in
+                    sony2fuji_sony_session_feed_evt(handle, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &evtCode, &hasEvt)
+                }
+                guard feedStatus == SONY2FUJI_STATUS_OK else {
+                    throw CameraProtocolError.invalid(lastError())
+                }
+            case SONY2FUJI_SONY_SESSION_ACTION_SLEEP_MS:
+                if sleepMs > 0 {
+                    Thread.sleep(forTimeInterval: Double(sleepMs) / 1000.0)
+                }
+            default:
+                throw CameraProtocolError.invalid(lastError())
+            }
+        }
+    }
+}
+
 struct CameraFocusPointResult {
     let properties: [UInt16: CameraProperty]
     let focusLocked: Bool

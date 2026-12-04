@@ -123,6 +123,18 @@ internal object NativeHDRBridge {
         }
     }
 
+    fun renderCommitted(session: Long, source: NativeHDRImage, edge: Int, cancellationGeneration: Long,
+        progress: HDRProgressListener? = null): NativeHDRImage {
+        val handle = nativeRenderCommitted(session, source.handle, edge, cancellationGeneration, progress)
+        if (handle == 0L) error("HDR render returned an empty owner")
+        try {
+            return NativeHDRImage(handle, source.sourceInfo, checkNotNull(nativeMetadata(handle)))
+        } catch (error: Throwable) {
+            nativeRelease(handle)
+            throw error
+        }
+    }
+
     fun renderRoi(session: Long, source: NativeHDRImage, settings: HDRSettings,
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long, lookDirectory: File?): NativeHDRRoiImage {
@@ -130,6 +142,15 @@ internal object NativeHDRBridge {
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory)
         val pair = checkNotNull(nativeRenderRoi(session, source.handle, json, clampedEdge,
+            x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
+        return wrapRoiPair(source.sourceInfo, pair)
+    }
+
+    fun renderRoiCommitted(session: Long, source: NativeHDRImage,
+        x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
+        cancellationGeneration: Long): NativeHDRRoiImage {
+        val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
+        val pair = checkNotNull(nativeRenderRoiCommitted(session, source.handle, clampedEdge,
             x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
         return wrapRoiPair(source.sourceInfo, pair)
     }
@@ -158,6 +179,24 @@ internal object NativeHDRBridge {
         }
     }
 
+    fun renderCameraRawRoiCommitted(session: Long, file: File, info: HDRSourceInfo,
+        x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
+        cancellationGeneration: Long): NativeHDRRoiImage {
+        require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
+        val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
+        val pair = checkNotNull(nativeRenderCameraRawRoiCommitted(session, file.absolutePath, clampedEdge,
+            x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
+        try {
+            info.cameraStamp?.let { expected ->
+                require(expected == HDRSourceInfo.CameraStamp(file.length(), file.lastModified())) { "HDR source changed" }
+            }
+            return wrapRoiPair(info, pair)
+        } catch (error: Throwable) {
+            if (pair.handle != 0L) nativeRelease(pair.handle)
+            throw error
+        }
+    }
+
     fun renderFileRoi(session: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long, lookDirectory: File?): NativeHDRRoiImage {
@@ -165,6 +204,16 @@ internal object NativeHDRBridge {
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory)
         val pair = checkNotNull(nativeRenderFileRoi(session, file.absolutePath, info.fingerprint, json,
+            clampedEdge, x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
+        return wrapRoiPair(info, pair)
+    }
+
+    fun renderFileRoiCommitted(session: Long, file: File, info: HDRSourceInfo,
+        x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
+        cancellationGeneration: Long): NativeHDRRoiImage {
+        require(!info.isCameraRaw) { "File HDR ROI requires a gain-map file source" }
+        val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
+        val pair = checkNotNull(nativeRenderFileRoiCommitted(session, file.absolutePath, info.fingerprint,
             clampedEdge, x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
         return wrapRoiPair(info, pair)
     }
@@ -226,6 +275,12 @@ internal object NativeHDRBridge {
         nativeSampleHsl(session, source.handle, settings.toHdrSessionStateJson(lookDirectory = lookDirectory),
             edge, sourceRevision, requestRevision, x, y, cancellationGeneration),
     )
+
+    fun sampleHslCommitted(session: Long, source: NativeHDRImage, edge: Int,
+        sourceRevision: Long, requestRevision: Long, x: Float, y: Float, cancellationGeneration: Long): NativeHslProbeResult =
+        checkNotNull(
+            nativeSampleHslCommitted(session, source.handle, edge, sourceRevision, requestRevision, x, y, cancellationGeneration),
+        )
 
     fun sdrBitmap(pair: NativeHDRImage, bitmap: Bitmap) = nativeSdrBitmap(pair.handle, bitmap)
     fun release(pair: Long) = nativeRelease(pair)
@@ -294,6 +349,34 @@ internal object NativeHDRBridge {
     @JvmStatic
     private external fun nativeSampleHsl(session: Long, source: Long, editStateJson: String, edge: Int,
         sourceRevision: Long, requestRevision: Long, x: Float, y: Float, cancellationGeneration: Long): NativeHslProbeResult?
+    @JvmStatic
+    private external fun nativeGeometryCommitted(sessionId: Long, width: Int, height: Int): IntArray
+    @JvmStatic
+    private external fun nativeDecodeCameraRawCommitted(sessionId: Long, path: String, longEdge: Int,
+        cancellationGeneration: Long, progress: HDRProgressListener?): Long
+    @JvmStatic
+    private external fun nativeRenderCommitted(sessionId: Long, sourceId: Long, edge: Int,
+        cancellationGeneration: Long, progress: HDRProgressListener?): Long
+    @JvmStatic
+    private external fun nativeRenderRoiCommitted(sessionId: Long, sourceId: Long, edge: Int,
+        x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
+        cancellationGeneration: Long): NativeHDRRoiPair?
+    @JvmStatic
+    private external fun nativeRenderCameraRawRoiCommitted(sessionId: Long, path: String, edge: Int,
+        x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
+        cancellationGeneration: Long): NativeHDRRoiPair?
+    @JvmStatic
+    private external fun nativeRenderFileRoiCommitted(sessionId: Long, path: String, expectedFingerprint: ByteArray,
+        edge: Int, x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
+        cancellationGeneration: Long): NativeHDRRoiPair?
+    @JvmStatic
+    private external fun nativeRoiSourceBoundsCommitted(sessionId: Long, fullSourceWidth: Int, fullSourceHeight: Int,
+        edge: Int, x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int,
+        baseContentHeadroom: Float): NativeRoiBounds?
+    @JvmStatic
+    private external fun nativeSampleHslCommitted(sessionId: Long, sourceId: Long, edge: Int,
+        sourceRevision: Long, requestRevision: Long, x: Float, y: Float,
+        cancellationGeneration: Long): NativeHslProbeResult?
     @JvmStatic
     private external fun nativeMetadata(pair: Long): NativeHDRPairInfo?
     @JvmStatic

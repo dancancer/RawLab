@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import SwiftUI
 import AppKit
 import Combine
@@ -11,6 +12,7 @@ struct RawLabMacApp: App {
     @StateObject private var viewCommands = MacViewCommandState()
     @Environment(\.openWindow) private var openWindow
     init() {
+        RawLabNativeBootstrap.registerAll()
         SystemMenuLanguage.apply(UserDefaults.standard.string(forKey: L10n.preferenceKey))
         MacBatchExportEnvironment.defaultX3fMode = RenderEngine.x3fDefaultMode(for:)
         let args = CommandLine.arguments

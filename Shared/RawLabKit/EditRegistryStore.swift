@@ -122,6 +122,7 @@ public final class EditRegistryStore<Schema: EditRegistrySchema>: @unchecked Sen
     public var canonicalDirectoryPath: String { FileDigestCache.canonicalPath(for: directory) }
 
     private let writeData: (Data, URL) throws -> Void
+    private let useOSFileLock: Bool
     private let inProcessWriteLock = NSLock()
     private let snapshotLock = NSLock()
     private var _lastReadableEnvelope = EditRegistryEnvelope(records: [:])
@@ -138,9 +139,11 @@ public final class EditRegistryStore<Schema: EditRegistrySchema>: @unchecked Sen
 
     public init(
         directory: URL,
+        useOSFileLock: Bool = true,
         writeData: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
     ) {
         self.directory = directory
+        self.useOSFileLock = useOSFileLock
         self.writeData = writeData
     }
 
@@ -172,6 +175,7 @@ public final class EditRegistryStore<Schema: EditRegistrySchema>: @unchecked Sen
 
     public func withWriteLock<T>(_ body: () throws -> T) throws -> T {
         inProcessWriteLock.lock(); defer { inProcessWriteLock.unlock() }
+        guard useOSFileLock else { return try body() }
         return try EditStoreFileLock.withExclusiveLock(
             directory: directory,
             lockFileName: ".edits.lock",

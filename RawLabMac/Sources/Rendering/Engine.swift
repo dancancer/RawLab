@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import RawLabNativeTypes
 import AppKit
 import ImageIO
@@ -190,6 +191,7 @@ final class RenderEngine {
         }
     }
     private var session: OpaquePointer?
+    private let paramChannel = RFB1SessionChannelState()
     private let aiModelDirectory: URL?
     private let aiCacheDirectory: URL
     private let aiBackend: sony2fuji_ai_backend
@@ -288,6 +290,7 @@ final class RenderEngine {
          },
          aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory, aiCacheDirectory: URL? = nil,
          aiBackend: sony2fuji_ai_backend = SONY2FUJI_AI_AUTO) throws {
+        RawLabNativeBootstrap.registerAll()
         self.gpuMode = gpuMode
         self.statisticsProvider = statisticsProviderWithClipping
         self.lensDatabaseURL = lensDatabaseURL
@@ -313,6 +316,7 @@ final class RenderEngine {
     }
 
     private func resetSession() throws {
+        paramChannel.invalidate()
         sony2fuji_session_destroy(session)
         session = nil
         lensCatalogKey = nil
@@ -361,9 +365,27 @@ final class RenderEngine {
     }
 
     private func applyProcessingOnly(_ identity: ProcessingIdentity) throws {
+        paramChannel.invalidate()
         let json = CanonicalEditRecipe.processingSessionStateJSON(processingVersion: identity.version)
         guard json.withCString({ sony2fuji_apply_params(session, $0) }) == SONY2FUJI_STATUS_OK else {
             throw RenderError.failed(L10n.text("不支持此处理版本，原有记录未被覆盖。"))
+        }
+    }
+
+    private func encodeSessionSnapshot(_ settings: Adjustments, isRaster: Bool, lut: URL?, includeDenoise: Bool,
+                                       aiDenoiseBlend: Double? = nil,
+                                       outputSharpening: OutputSharpening = .off) throws -> RFB1Snapshot {
+        do {
+            return try RFB1Snapshot.sdr(
+                settings,
+                isRaster: isRaster,
+                lutPath: lut?.path,
+                includeDenoise: includeDenoise,
+                aiDenoiseBlend: aiDenoiseBlend,
+                outputSharpening: outputSharpening
+            )
+        } catch {
+            throw RenderError.processing(SONY2FUJI_STATUS_INVALID_ARGUMENT)
         }
     }
 
@@ -508,6 +530,7 @@ final class RenderEngine {
         let context = Unmanaged.passUnretained(progress).toOpaque()
         let status = url.path.withCString { path in
             options.input_path = path
+            paramChannel.invalidate()
             return editStateJSON.withCString { json in
                 sony2fuji_session_prepare_ai_json(session, &options, json, { context, phase, done, total in
                     guard let context else { return 0 }
@@ -554,7 +577,8 @@ final class RenderEngine {
         }
         var ev: Float = 0
         let status = try withInput(url, options: &options) { input in
-            editStateJSON.withCString { json in
+            paramChannel.invalidate()
+            return editStateJSON.withCString { json in
                 sony2fuji_session_estimate_auto_exposure_json(session, &input, json, &ev)
             }
         }
@@ -695,6 +719,25 @@ final class RenderEngine {
                     camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key)
             }
             var options = try HDRImage.makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: previewEdge)
+            if interactive {
+                let snapshot: RFB1Snapshot
+                do {
+                    snapshot = try RFB1Snapshot.hdr(record)
+                } catch {
+                    throw HDRNativeError.invalidSettings
+                }
+                let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else {
+                    throw HDRNativeError(status: applyStatus, reason: 0, field: 0)
+                }
+                return source.withPair {
+                    HSLTargetSample.captureCommitted(session: session, pair: $0, options: &options,
+                                                     revision: revision, x: point.x, y: point.y)
+                }
+            }
+            paramChannel.invalidate()
             let editStateJSON = try HDRImage.hdrEditStateJSON(settings: record)
             return source.withPair {
                 HSLTargetSample.capture(session: session, pair: $0, options: &options, editStateJSON: editStateJSON,
@@ -705,12 +748,30 @@ final class RenderEngine {
             interactive: interactive, exportLongEdge: nil, viewportPreview: edge != nil)
         var options = plan.options
         var sample: HSLTargetSample?
-        _ = try withInput(url, options: &options) { input in
-            if let session {
-                sample = HSLTargetSample.capture(session: session, options: &input, editStateJSON: plan.editStateJSON,
+        if interactive {
+            let isRaster = Self.isRasterInput(url)
+            let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
+            let snapshot = try encodeSessionSnapshot(plan.settings, isRaster: isRaster, lut: lut,
+                                                     includeDenoise: true, aiDenoiseBlend: aiBlend)
+            _ = try withInput(url, options: &options) { input in
+                guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+                let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                sample = HSLTargetSample.captureCommitted(session: session, options: &input,
                     revision: revision, x: point.x, y: point.y)
+                return SONY2FUJI_STATUS_OK
             }
-            return SONY2FUJI_STATUS_OK
+        } else {
+            _ = try withInput(url, options: &options) { input in
+                if let session {
+                    paramChannel.invalidate()
+                    sample = HSLTargetSample.capture(session: session, options: &input, editStateJSON: plan.editStateJSON,
+                        revision: revision, x: point.x, y: point.y)
+                }
+                return SONY2FUJI_STATUS_OK
+            }
         }
         guard let sample else { throw RenderError.failed(L10n.text("无法创建处理会话")) }
         return sample
@@ -740,6 +801,7 @@ final class RenderEngine {
         result.struct_size = UInt32(MemoryLayout<sony2fuji_wb_probe_result>.size)
         let status = try withInput(url, options: &options) { input in
             guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            paramChannel.invalidate()
             return plan.editStateJSON.withCString { json in
                 sony2fuji_session_sample_wb_probe_json(session, &input, json, &query, &result)
             }
@@ -776,7 +838,8 @@ final class RenderEngine {
         defer { _ = sony2fuji_session_set_cancellation_callback(session, nil, nil) }
         var native = sony2fuji_processing_migration_result()
         let status = try withInput(url, options: &options) { input in
-            plan.editStateJSON.withCString { json in
+            paramChannel.invalidate()
+            return plan.editStateJSON.withCString { json in
                 sony2fuji_session_migrate_processing_json(session, &input, json, &native)
             }
         }
@@ -795,7 +858,7 @@ final class RenderEngine {
     func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
-                                 format: exportFormat, outputSharpening: outputSharpening)
+                                 format: exportFormat, outputSharpening: outputSharpening, interactive: interactive)
         }
         if let exportFormat, exportFormat.requiresHDR {
             throw RenderError.failed(exportFormat.hdrRequiredMessage)
@@ -826,9 +889,24 @@ final class RenderEngine {
                 try? FileManager.default.removeItem(at: cleanupStaging)
             }
         }
+        let useBinaryChannel = interactive && output == nil
+        let binarySnapshot: RFB1Snapshot? = useBinaryChannel
+            ? try encodeSessionSnapshot(plan.settings, isRaster: Self.isRasterInput(url), lut: lut,
+                                        includeDenoise: true,
+                                        aiDenoiseBlend: plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0,
+                                        outputSharpening: effectiveSharpening)
+            : nil
         let status = try withInput(url, options: &options) { inputOptions in
             (destinationURL?.path ?? "").withCString { destination in
                 inputOptions.output_path = destinationURL == nil ? nil : destination
+                if let binarySnapshot, let session {
+                    let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                        sony2fuji_apply_params_binary(session, ptr, count)
+                    }
+                    guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                    return sony2fuji_session_render_committed(session, &inputOptions, &buffer, nil)
+                }
+                paramChannel.invalidate()
                 return plan.editStateJSON.withCString { json in
                     sony2fuji_session_render(session, &inputOptions, json, &buffer, nil)
                 }
@@ -912,7 +990,7 @@ final class RenderEngine {
             nativeWidth: Int(nativeWidth), nativeHeight: Int(nativeHeight))
     }
 
-    private func renderHDR(_ url: URL,settings: Adjustments,edge: Int?,output: URL?,longEdge: Int?,format: ExportFormat?,outputSharpening: OutputSharpening = .off) throws -> RenderedImage? {
+    private func renderHDR(_ url: URL,settings: Adjustments,edge: Int?,output: URL?,longEdge: Int?,format: ExportFormat?,outputSharpening: OutputSharpening = .off, interactive: Bool = false) throws -> RenderedImage? {
         guard gpuMode != SONY2FUJI_GPU_FORCE else {
             throw HDRNativeError(status:SONY2FUJI_STATUS_UNSUPPORTED,reason:UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU),field:UInt32(SONY2FUJI_HDR_FIELD_SESSION))
         }
@@ -950,10 +1028,13 @@ final class RenderEngine {
         if record==HDRSettings() && longEdge==nil && effectiveSharpening == .off {
             rendered=source
         } else {
+            let hdrChannel = (interactive && output == nil) ? paramChannel : nil
+            if hdrChannel == nil { paramChannel.invalidate() }
             rendered=try source.rendered(session:session,settings:record,
                 intent:final ? SONY2FUJI_INTENT_FINAL : SONY2FUJI_INTENT_PREVIEW,
                 longEdge:final ? longEdge : previewEdge,
-                outputSharpening: effectiveSharpening)
+                outputSharpening: effectiveSharpening,
+                paramChannel: hdrChannel)
         }
         if let output, let selected {
             switch selected {

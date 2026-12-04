@@ -100,6 +100,29 @@ jboolean JNICALL Java_com_rawlab_android_editor_canvas_ViewportNative_nativeDeta
     jdouble, jdouble, jdouble, jdouble, jdouble);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSharpenMaskPreview(
     JNIEnv*, jclass, jobject, jfloat, jfloat, jobject);
+void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsJson(JNIEnv*, jobject, jlong, jstring);
+void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(JNIEnv*, jobject, jlong, jbyteArray);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jstring, jint, jint, jint, jboolean, jboolean, jobject, jlong, jintArray);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessRoiCommitted(
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jfloat, jfloat, jfloat, jfloat, jint, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHslCommitted(
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jint, jboolean, jlong, jlong, jfloat, jfloat, jlong);
+jintArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeGeometryCommitted(JNIEnv*, jclass, jlong, jint, jint);
+jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecodeCameraRawCommitted(
+    JNIEnv*, jclass, jlong, jstring, jint, jlong, jobject);
+jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderCommitted(
+    JNIEnv*, jclass, jlong, jlong, jint, jlong, jobject);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderRoiCommitted(
+    JNIEnv*, jclass, jlong, jlong, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderCameraRawRoiCommitted(
+    JNIEnv*, jclass, jlong, jstring, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderFileRoiCommitted(
+    JNIEnv*, jclass, jlong, jstring, jbyteArray, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRoiSourceBoundsCommitted(
+    JNIEnv*, jclass, jlong, jint, jint, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHslCommitted(
+    JNIEnv*, jclass, jlong, jlong, jint, jlong, jlong, jfloat, jfloat, jlong);
 }
 
 namespace {
@@ -1661,6 +1684,84 @@ sony2fuji_status sony2fuji_hdr_create_hsl_probe_json(sony2fuji_session* s, const
     sony2fuji_hsl_probe** out, sony2fuji_hdr_diagnostic_v1*) {
     SessionCallScope scope(s);
     if (!edit_state_json || !*edit_state_json || !out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *out = new sony2fuji_hsl_probe{};
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_apply_params_json(sony2fuji_session* s, const char* edit_state_json) {
+    SessionCallScope scope(s);
+    if (!edit_state_json || !*edit_state_json) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_apply_params_binary(sony2fuji_session* s, const void* frame_bytes, size_t byte_size) {
+    SessionCallScope scope(s);
+    if (!frame_bytes || byte_size < 12) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    const auto* b = static_cast<const uint8_t*>(frame_bytes);
+    if (b[0] != 'R' || b[1] != 'F' || b[2] != 'B' || b[3] != '1') return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_session_render_committed(sony2fuji_session* s,
+    const sony2fuji_render_options_v1* options, sony2fuji_buffer* out, sony2fuji_viewport_roi_result* roi) {
+    return sony2fuji_session_render(s, options, "{\"committed\":true}", out, roi);
+}
+sony2fuji_status sony2fuji_session_create_hsl_probe_committed(sony2fuji_session* s,
+    const sony2fuji_render_options_v1*, uint64_t, uint64_t, sony2fuji_hsl_probe** out) {
+    SessionCallScope scope(s);
+    if (!out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *out = new sony2fuji_hsl_probe{};
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_geometry_size_committed(const sony2fuji_session* s,
+    uint32_t nw, uint32_t nh, const sony2fuji_hdr_render_options_v1*, uint32_t* w, uint32_t* h,
+    sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    if (!w || !h || nw == 0 || nh == 0) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *w = nw; *h = nh;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_decode_camera_raw_committed(sony2fuji_session* s, const char* file,
+    const sony2fuji_hdr_decode_options_v1*, sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(s);
+    if (!file || !*file || !result) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *result = makeMockPair();
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_render_committed(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options, sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diag) {
+    return sony2fuji_hdr_render_json(s, source, options, "{\"committed\":true}", result, diag);
+}
+sony2fuji_status sony2fuji_hdr_render_roi_committed(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options, const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_roi_result_v1* out_roi, sony2fuji_hdr_diagnostic_v1* diag) {
+    fillMockHdrRoiResult(out_roi);
+    (void)roi;
+    return sony2fuji_hdr_render_json(s, source, options, "{\"committed\":true}", result, diag);
+}
+sony2fuji_status sony2fuji_hdr_render_camera_raw_roi_committed(sony2fuji_session* s, const char* file,
+    const sony2fuji_hdr_render_options_v1* options, const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_roi_result_v1* out_roi, sony2fuji_hdr_diagnostic_v1* diag) {
+    return sony2fuji_hdr_render_camera_raw_roi_json(s, file, options, "{\"committed\":true}", roi, result, out_roi, diag);
+}
+sony2fuji_status sony2fuji_hdr_render_file_roi_committed(sony2fuji_session* s, const char* file,
+    const sony2fuji_hdr_render_options_v1* options, const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_roi_result_v1* out_roi, sony2fuji_hdr_diagnostic_v1* diag) {
+    return sony2fuji_hdr_render_file_roi_json(s, file, options, "{\"committed\":true}", roi, result, out_roi, diag);
+}
+sony2fuji_status sony2fuji_hdr_roi_source_bounds_committed(const sony2fuji_session* s,
+    uint32_t w, uint32_t h, const sony2fuji_hdr_render_options_v1*, const sony2fuji_hdr_roi_v1*,
+    sony2fuji_hdr_roi_source_bounds_v1* out_bounds, sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    if (!out_bounds || w == 0 || h == 0) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    out_bounds->native_x0 = 0; out_bounds->native_y0 = 0;
+    out_bounds->native_x1 = w; out_bounds->native_y1 = h;
+    out_bounds->full_native_width = w; out_bounds->full_native_height = h;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_create_hsl_probe_committed(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1*,
+    const sony2fuji_hdr_render_options_v1*, uint64_t, uint64_t, sony2fuji_hsl_probe** out,
+    sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(s);
+    if (!out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     *out = new sony2fuji_hsl_probe{};
     return SONY2FUJI_STATUS_OK;
 }
@@ -3353,6 +3454,66 @@ void testHdrDisplayDirectBitmapAndRetain() {
     std::cout << "PASS: testHdrDisplayDirectBitmapAndRetain" << std::endl;
 }
 
+void testParamsCommittedJniRoundTrip() {
+    LocalEnv env;
+    const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 0);
+    require(s > 0 && !consumeException().active, "Create SDR session for params committed check");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsJson(
+        env.ptr(), nullptr, s, makeJString("{\"schema_version\":5}"));
+    require(!consumeException().active, "nativeApplyParamsJson succeeded");
+
+    const std::vector<jbyte> goodFrame{'R', 'F', 'B', '1', 1, 0, 1, 0, 0, 0, 0, 0};
+    Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(
+        env.ptr(), nullptr, s, makeJByteArray(goodFrame));
+    require(!consumeException().active, "nativeApplyParamsBinary accepted valid RFB1 header");
+
+    const std::vector<jbyte> badFrame{'B', 'A', 'D', '!', 1, 0, 1, 0, 0, 0, 0, 0};
+    Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(
+        env.ptr(), nullptr, s, makeJByteArray(badFrame));
+    auto ex = consumeException();
+    require(ex.active && ex.className == "java/lang/IllegalArgumentException",
+        "nativeApplyParamsBinary rejects invalid magic");
+
+    jobject frame = Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(
+        env.ptr(), nullptr, s, makeJString("/tmp/committed.arw"), nullptr, 0, 0, 0, nullptr, 0, 400, 0,
+        JNI_FALSE, JNI_FALSE, nullptr, -1L, nullptr);
+    ex = consumeException();
+    require(frame != nullptr && !ex.active, "nativeProcessCommitted succeeded: " + ex.message);
+
+    jobject hsl = Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHslCommitted(
+        env.ptr(), nullptr, s, makeJString("/tmp/committed.arw"), nullptr, 0, 0, 0, 400, JNI_TRUE,
+        1L, 1L, 0.5f, 0.5f, -1L);
+    ex = consumeException();
+    require(hsl != nullptr && !ex.active, "nativeSampleHslCommitted succeeded: " + ex.message);
+
+    jintArray geom = Java_com_rawlab_android_engine_NativeHDRBridge_nativeGeometryCommitted(
+        env.ptr(), nullptr, s, 640, 480);
+    ex = consumeException();
+    require(geom != nullptr && asFake(geom)->ints.size() == 2 && asFake(geom)->ints[0] == 640 &&
+            !ex.active, "nativeGeometryCommitted succeeded");
+
+    const jlong srcPair = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecodeCameraRawCommitted(
+        env.ptr(), nullptr, s, makeJString("/tmp/hdr.arw"), 1200, -1L, nullptr);
+    ex = consumeException();
+    require(srcPair > 0 && !ex.active, "nativeDecodeCameraRawCommitted succeeded: " + ex.message);
+
+    const jlong outPair = Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderCommitted(
+        env.ptr(), nullptr, s, srcPair, 800, -1L, nullptr);
+    ex = consumeException();
+    require(outPair > 0 && !ex.active, "nativeRenderCommitted succeeded: " + ex.message);
+
+    jobject hdrHsl = Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHslCommitted(
+        env.ptr(), nullptr, s, srcPair, 800, 1L, 2L, 0.5f, 0.5f, -1L);
+    ex = consumeException();
+    require(hdrHsl != nullptr && !ex.active, "HDR nativeSampleHslCommitted succeeded: " + ex.message);
+
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, outPair);
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, srcPair);
+    Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(env.ptr(), nullptr, s);
+    std::cout << "PASS: testParamsCommittedJniRoundTrip" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -3385,6 +3546,7 @@ int main() {
         {"testViewportJniRoundTripAndSessionGuard", testViewportJniRoundTripAndSessionGuard},
         {"testSharpenMaskPreviewJniRoundTrip", testSharpenMaskPreviewJniRoundTrip},
         {"testHdrDisplayDirectBitmapAndRetain", testHdrDisplayDirectBitmapAndRetain},
+        {"testParamsCommittedJniRoundTrip", testParamsCommittedJniRoundTrip},
     };
     int failures = 0;
     for (const auto& c : cases) {

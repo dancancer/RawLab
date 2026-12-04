@@ -121,6 +121,9 @@ internal enum BatchExportCore {
     }
 
     static func isUnsupportedFutureJournal(_ data: Data, maxJobVersion: Int = BatchJournalVersionKey.job.maxSupportedVersion) -> Bool {
+        if let backend = RawLabCoreBackends.batchJournal {
+            return backend.isFutureBytes(data, maxJobVersion: Int32(maxJobVersion))
+        }
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
         func intAbove(_ val: Any?, _ limit: Int) -> Bool {
             guard let n = val as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return false }

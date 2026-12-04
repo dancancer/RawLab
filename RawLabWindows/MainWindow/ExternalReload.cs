@@ -40,8 +40,7 @@ public partial class MainWindow
 
     private void HandleExternalPresetsFileChange()
     {
-        var currentStamp = PathStatStamp.Capture(Path.GetFullPath(presetStore.RegistryPath));
-        if (presetStore.LastWriteStamp is { } lastWrite && lastWrite == currentStamp)
+        if (!presetStore.HasExternalChangeSinceLastWrite())
             return;
 
         if (quickPresetsVisible)

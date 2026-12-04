@@ -260,5 +260,57 @@ sony2fuji_render_options_v1 makeRenderOptions(
     bool viewportPreview,
     const sony2fuji_viewport_roi* roi,
     bool allowZeroPreviewEdge = false);
+jobject buildNativeFrame(
+    JNIEnv* env,
+    sony2fuji_session* session,
+    const sony2fuji_buffer& b,
+    jobject reusableBitmap,
+    bool computeHistogram,
+    bool fetchWhiteBalance,
+    const CancellationScope* cancellation);
+
+struct HDRStatusError : std::runtime_error {
+    sony2fuji_status status;
+    sony2fuji_hdr_diagnostic_v1 diagnostic;
+    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail)
+        : std::runtime_error("HDR processing failed"), status(value), diagnostic(detail) {}
+};
+
+struct ProgressScope {
+    sony2fuji_session* session;
+    JNIEnv* env;
+    jobject listener;
+    jmethodID method;
+
+    static void onProgress(void* context, uint32_t completed, uint32_t total) {
+        auto& self = *static_cast<ProgressScope*>(context);
+        if (!self.env || !self.listener || !self.method || total == 0) return;
+        const auto permille = static_cast<jint>(std::min<uint64_t>(1000, (uint64_t(completed) * 1000) / total));
+        self.env->CallVoidMethod(self.listener, self.method, permille);
+        if (self.env->ExceptionCheck()) self.env->ExceptionClear();
+    }
+
+    ProgressScope(sony2fuji_session* owner, JNIEnv* e, jobject l)
+        : session(owner), env(e), listener(l),
+          method(l ? jniCache(e).hdrProgressListener.onProgress : nullptr) {
+        if (session && listener && method) sony2fuji_session_set_hdr_progress_callback(session, onProgress, this);
+    }
+
+    ~ProgressScope() {
+        if (session && listener && method) sony2fuji_session_set_hdr_progress_callback(session, nullptr, nullptr);
+    }
+};
+
+void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept;
+jlong retainHdrPair(sony2fuji_hdr_image_pair_v1 value);
+void releaseHdrPair(jlong id);
+sony2fuji_hdr_render_options_v1 makeHdrRenderOptions(uint32_t intent, jint longEdge);
+sony2fuji_hdr_roi_v1 makeHdrRoi(jfloat x0, jfloat y0, jfloat x1, jfloat y1,
+    jint maxOutputLongEdge, jfloat baseContentHeadroom);
+jobject completeHdrRoiPair(JNIEnv* env, const CancellationScope& cancellation, sony2fuji_status status,
+    const sony2fuji_hdr_diagnostic_v1& diagnostic, sony2fuji_hdr_image_pair_v1& result,
+    const sony2fuji_hdr_roi_result_v1& roiResult);
+jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
+    const sony2fuji_hdr_diagnostic_v1& diagnostic, sony2fuji_hdr_image_pair_v1& result);
 
 } // namespace rawlab::jni

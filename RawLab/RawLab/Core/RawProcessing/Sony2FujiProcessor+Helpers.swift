@@ -89,17 +89,12 @@ extension Sony2FujiProcessor {
         }
     }
 
-    func encodeSessionState(
+    private func prepareSessionState(
         _ settings: RawSettings,
-        inputType: sony2fuji_input_type,
-        lutPath: String?,
-        outputSharpening: OutputSharpening = .off
-    ) throws -> String {
-        let prepared: RawSettings
-        let isRaster: Bool
+        inputType: sony2fuji_input_type
+    ) -> (prepared: RawSettings, isRaster: Bool) {
         switch inputType {
         case SONY2FUJI_INPUT_DISPLAY_BUFFER:
-            isRaster = true
             var raster = settings
             raster.exposureMode = .sensor
             if settings.masterRecipeID != nil || raster.whiteBalanceMode != .camera {
@@ -107,18 +102,25 @@ extension Sony2FujiProcessor {
                 raster.temperature = 6500
                 raster.tint = 0
             }
-            prepared = raster
+            return (raster, true)
         case SONY2FUJI_INPUT_BUFFER:
-            isRaster = false
             var legacy = settings.renderedRecipe(cameraTemperature: 6500, cameraTint: 0)
             legacy.whiteBalanceMode = .camera
             legacy.temperature = 6500
             legacy.tint = 0
-            prepared = legacy
+            return (legacy, false)
         default:
-            isRaster = false
-            prepared = settings
+            return (settings, false)
         }
+    }
+
+    func encodeSessionState(
+        _ settings: RawSettings,
+        inputType: sony2fuji_input_type,
+        lutPath: String?,
+        outputSharpening: OutputSharpening = .off
+    ) throws -> String {
+        let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
         do {
             return try prepared.sdrSessionStateJSON(
                 isRaster: isRaster,
@@ -129,6 +131,26 @@ extension Sony2FujiProcessor {
         } catch let error as CanonicalEditRecipeError {
             throw ProcessorError.processFailed(validationMessage(for: error))
         } catch is EncodingError {
+            throw processingFailure(SONY2FUJI_STATUS_INVALID_ARGUMENT)
+        }
+    }
+
+    func encodeSessionSnapshot(
+        _ settings: RawSettings,
+        inputType: sony2fuji_input_type,
+        lutPath: String?,
+        outputSharpening: OutputSharpening = .off
+    ) throws -> RFB1Snapshot {
+        let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
+        do {
+            return try RFB1Snapshot.sdr(
+                prepared,
+                isRaster: isRaster,
+                lutPath: lutPath,
+                includeDenoise: true,
+                outputSharpening: outputSharpening
+            )
+        } catch {
             throw processingFailure(SONY2FUJI_STATUS_INVALID_ARGUMENT)
         }
     }
@@ -221,10 +243,27 @@ extension Sony2FujiProcessor {
         inputPath: String,
         outputPath: String? = nil,
         outBuffer: UnsafeMutablePointer<sony2fuji_buffer>? = nil,
-        outROI: UnsafeMutablePointer<sony2fuji_viewport_roi_result>? = nil
+        outROI: UnsafeMutablePointer<sony2fuji_viewport_roi_result>? = nil,
+        paramChannel: RFB1SessionChannelState? = nil,
+        binarySnapshot: RFB1Snapshot? = nil
     ) -> sony2fuji_status {
         inputPath.withCString { inputPtr in
             options.input_path = inputPtr
+            if let paramChannel, let binarySnapshot {
+                let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                if let outputPath {
+                    return outputPath.withCString { outputPtr in
+                        options.output_path = outputPtr
+                        return sony2fuji_session_render_committed(session, &options, outBuffer, outROI)
+                    }
+                }
+                options.output_path = nil
+                return sony2fuji_session_render_committed(session, &options, outBuffer, outROI)
+            }
+            paramChannel?.invalidate()
             return editStateJSON.withCString { jsonPtr in
                 if let outputPath {
                     return outputPath.withCString { outputPtr in
@@ -245,7 +284,9 @@ extension Sony2FujiProcessor {
         buffer: Buffer,
         outputPath: String? = nil,
         outBuffer: UnsafeMutablePointer<sony2fuji_buffer>? = nil,
-        outROI: UnsafeMutablePointer<sony2fuji_viewport_roi_result>? = nil
+        outROI: UnsafeMutablePointer<sony2fuji_viewport_roi_result>? = nil,
+        paramChannel: RFB1SessionChannelState? = nil,
+        binarySnapshot: RFB1Snapshot? = nil
     ) -> sony2fuji_status {
         buffer.data.withUnsafeBytes { bytes in
             options.input_pixels = bytes.baseAddress
@@ -254,6 +295,21 @@ extension Sony2FujiProcessor {
             options.input_pixel_format = buffer.pixelFormat
             options.input_color_space = SONY2FUJI_COLOR_SRGB
             options.input_is_linear = 0
+            if let paramChannel, let binarySnapshot {
+                let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                if let outputPath {
+                    return outputPath.withCString { outputPtr in
+                        options.output_path = outputPtr
+                        return sony2fuji_session_render_committed(session, &options, outBuffer, outROI)
+                    }
+                }
+                options.output_path = nil
+                return sony2fuji_session_render_committed(session, &options, outBuffer, outROI)
+            }
+            paramChannel?.invalidate()
             return editStateJSON.withCString { jsonPtr in
                 if let outputPath {
                     return outputPath.withCString { outputPtr in

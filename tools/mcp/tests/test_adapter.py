@@ -1145,6 +1145,36 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(symlink_rejected.error.code, "invalid_argument")
         self.assertFalse((outside / "presets.json").exists())
 
+        # Symlink escapes on SQLite WAL / notify / properties store files must also be rejected before CLI
+        for store_sub, store_file in (
+            ("Presets", "presets.db"),
+            ("Presets", "presets.db-wal"),
+            ("Presets", ".presets.notify"),
+            ("Edits", "edits.db"),
+            ("Edits", "edits.db-wal"),
+            ("Edits", ".edits.notify"),
+            ("Edits", "edits.properties"),
+        ):
+            wal_data = self.root / f"wal-escaped-{store_file}"
+            (wal_data / store_sub).mkdir(parents=True)
+            target_outside = outside / f"outside-{store_file}"
+            target_outside.write_text("x", encoding="utf-8")
+            (wal_data / store_sub / store_file).symlink_to(target_outside)
+            wal_adapter = CliAdapter(ServerConfig(
+                cli=self.cli, read_roots=(self.read_root,), write_roots=(self.write_root,),
+                timeout=2.0, enable_gui_sync=True, data_dir=wal_data,
+            ), environment={
+                "FAKE_ARGV_LOG": str(self.argv_log), "FAKE_RECIPE_LOG": str(self.recipe_log),
+                "RAWLAB_MCP_TEST_CLI_SCRIPT": str(self.cli),
+            })
+            await wal_adapter.start()
+            if store_sub == "Presets":
+                res = await wal_adapter.save_preset(name="WalEscape", values={"light.exposure": 0.1})
+            else:
+                res = await wal_adapter.sync_photo_edit(photo_path=str(self.input_path), adjustments={"exposure": 0.1})
+            self.assertFalse(res.ok, f"Expected symlink rejection for {store_sub}/{store_file}")
+            self.assertEqual(res.error.code, "invalid_argument")
+
         # Adapter forwards CLI error status cleanly
         err_adapter = CliAdapter(gui_config, environment={
             "FAKE_ARGV_LOG": str(self.argv_log),

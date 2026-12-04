@@ -138,7 +138,8 @@ internal static class HDRNative
 
     internal static HDRPairOwner Decode(string path, HDRIntent intent, uint longEdge = 0, HDRSourceInfo? expected = null,
         Native.Session? session = null, HDRCameraDevelopmentSettings? development = null, bool cameraAI = false,
-        string? temporaryRoot = null, string? cameraProfileDirectory = null)
+        string? temporaryRoot = null, string? cameraProfileDirectory = null,
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null)
     {
         if (expected == null) {
             var state = PhotoInput.IsRaw(path)
@@ -165,7 +166,12 @@ internal static class HDRNative
         int DecodeCameraRaw()
         {
             var editStateJson = BuildCameraRawDecodeJson(expected, development, cameraAI, cameraProfileDirectory);
-            return Native.sony2fuji_hdr_decode_camera_raw_json(session, path, ref options, editStateJson, ref pair, ref diagnostic);
+            if (session != null)
+            {
+                commitTracker?.Invalidate();
+            }
+            return Native.sony2fuji_hdr_decode_camera_raw_json(
+                session, path, ref options, editStateJson, ref pair, ref diagnostic);
         }
         if (status != StatusOk)
         {
@@ -216,13 +222,26 @@ internal static class HDRNative
     };
 
     internal static HDRPairOwner Render(Native.Session session, HDRPairOwner source, HDRSettings settings,
-        HDRIntent intent, uint longEdge = 0, string? lookDirectory = null, OutputSharpening outputSharpening = OutputSharpening.Off)
+        HDRIntent intent, uint longEdge = 0, string? lookDirectory = null, OutputSharpening outputSharpening = OutputSharpening.Off,
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null, bool interactive = false)
     {
         if (longEdge > 65535) throw new ArgumentOutOfRangeException(nameof(longEdge));
         var execOptions = RenderOptions(intent, longEdge);
-        var editStateJson = settings.ToCanonicalEditStateJson(lookDirectory, outputSharpening);
-        var result = Pair(); var diagnostic = Diagnostic();
-        var status = Native.sony2fuji_hdr_render_json(session, ref source.Pair, ref execOptions, editStateJson, ref result, ref diagnostic);
+        Native.HDRDiagnostic diagnostic;
+        if (commitTracker != null)
+        {
+            commitTracker.CommitHdr(session, settings, lookDirectory, outputSharpening, interactive, out diagnostic);
+        }
+        else
+        {
+            var editStateJson = settings.ToCanonicalEditStateJson(lookDirectory, outputSharpening);
+            var applyStatus = Native.sony2fuji_apply_params_json(session, editStateJson);
+            if (applyStatus == StatusCancelled) throw new OperationCanceledException();
+            if (applyStatus != StatusOk) throw new HDRSourceException(applyStatus, 0, 0);
+            diagnostic = Diagnostic();
+        }
+        var result = Pair();
+        var status = Native.sony2fuji_hdr_render_committed(session, ref source.Pair, ref execOptions, ref result, ref diagnostic);
         if (status != StatusOk)
         {
             Native.sony2fuji_hdr_release_pair(ref result);
@@ -232,12 +251,16 @@ internal static class HDRNative
         return new(result);
     }
 
-    internal static (uint Width,uint Height) GeometrySize(uint width,uint height,GeometrySettings geometry)
+    internal static (uint Width, uint Height) GeometrySize(uint width, uint height, GeometrySettings geometry)
     {
         var execOptions = RenderOptions(HDRIntent.Preview);
         var editStateJson = new HDRSettings { Geometry = geometry }.ToCanonicalEditStateJson();
+        using var localSession = new Native.Session();
+        var applyStatus = Native.sony2fuji_apply_params_json(localSession, editStateJson);
+        if (applyStatus == StatusCancelled) throw new OperationCanceledException();
+        if (applyStatus != StatusOk) throw new HDRSourceException(applyStatus, 0, 0);
         var diagnostic = Diagnostic();
-        var status = Native.sony2fuji_hdr_geometry_size_json(width, height, ref execOptions, editStateJson, out var w, out var h, ref diagnostic);
+        var status = Native.sony2fuji_hdr_geometry_size_committed(localSession, width, height, ref execOptions, out var w, out var h, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
         if (status != 0) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
         return (w, h);
@@ -313,12 +336,24 @@ internal static class HDRNative
     }
 
     internal static IntPtr CreateHslProbe(Native.Session session, HDRPairOwner source, HDRSettings settings,
-        uint longEdge, HslTargetRevision revision)
+        uint longEdge, HslTargetRevision revision,
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null, bool interactive = false)
     {
         var execOptions = RenderOptions(HDRIntent.Preview, longEdge);
-        var editStateJson = settings.ToCanonicalEditStateJson();
-        var diagnostic = Diagnostic();
-        var status = Native.sony2fuji_hdr_create_hsl_probe_json(session, ref source.Pair, ref execOptions, editStateJson,
+        Native.HDRDiagnostic diagnostic;
+        if (commitTracker != null)
+        {
+            commitTracker.CommitHdr(session, settings, null, OutputSharpening.Off, interactive, out diagnostic);
+        }
+        else
+        {
+            var editStateJson = settings.ToCanonicalEditStateJson();
+            var applyStatus = Native.sony2fuji_apply_params_json(session, editStateJson);
+            if (applyStatus == StatusCancelled) throw new OperationCanceledException();
+            if (applyStatus != StatusOk) throw new HDRSourceException(applyStatus, 0, 0);
+            diagnostic = Diagnostic();
+        }
+        var status = Native.sony2fuji_hdr_create_hsl_probe_committed(session, ref source.Pair, ref execOptions,
             revision.Source, revision.Request, out var probe, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
         if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
@@ -358,7 +393,8 @@ internal static class HDRNative
 
     internal static Native.HDRStreamResult ExportProRAW(Native.Session session, string sourcePath, HDRSettings settings,
         string destination, byte[] sha256, bool keepHdr, uint longEdge = 0, uint quality = 95, string? temporaryRoot = null,
-        OutputSharpening outputSharpening = OutputSharpening.Off)
+        OutputSharpening outputSharpening = OutputSharpening.Off,
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null)
     {
         if (longEdge > 65535) throw new ArgumentOutOfRangeException(nameof(longEdge));
         if (sha256.Length != 32) throw new ArgumentException("A frozen SHA-256 digest is required.", nameof(sha256));
@@ -373,6 +409,7 @@ internal static class HDRNative
             Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRStreamResult>()
         };
         var diagnostic = Diagnostic();
+        commitTracker?.Invalidate();
         var status = Native.sony2fuji_hdr_export_proraw_json(session, sourcePath, ref execOptions, editStateJson, ref config,
             keepHdr ? 1u : 0u, EnsureTemporaryRoot(temporaryRoot), destination, ref result, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();

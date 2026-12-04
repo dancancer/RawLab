@@ -1851,7 +1851,10 @@ private fun isUsableIpv4Gateway(
     candidate ?: return false
     if (candidate.isAnyLocalAddress || candidate.isLoopbackAddress || candidate.isMulticastAddress) return false
     if (ipv4ToInt(candidate) in ownInts) return false
-    if (requirePrivate && !(candidate.isSiteLocalAddress || candidate.isLinkLocalAddress)) return false
+    if (requirePrivate) {
+        val host = candidate.hostAddress ?: return false
+        return SonySessionNative.nativeSshIsPermittedHostIpv4(host, allowLoopback = false)
+    }
     return true
 }
 

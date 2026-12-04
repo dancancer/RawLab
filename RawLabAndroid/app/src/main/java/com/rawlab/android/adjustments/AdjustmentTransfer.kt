@@ -1,6 +1,8 @@
 package com.rawlab.android.adjustments
 
 import com.rawlab.android.settings.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
@@ -23,20 +25,18 @@ object AdjustmentTransfer {
 
     fun captureHDRBatch(settings: EditSettings, context: AdjustmentTransferContext, targetIsHDR: Boolean): AdjustmentPayload {
         require(settings.isHDREditing)
-        val active=settings.synchronizeHDR()
+        val active = settings.synchronizeHDR()
         val hdr = requireNotNull(active.hdr)
-        val fields = AdjustmentField.hdrSupported(hdr.processingVersion).toMutableSet()
-        if (!targetIsHDR) {
-            if (hdr.temperature == 6500f && hdr.tint == 0f)
-                fields.removeAll(setOf(AdjustmentField.HDR_TEMPERATURE, AdjustmentField.HDR_TINT))
-            if (hdr.toneSettings.isDefault) fields.removeAll(AdjustmentField.HDR_TONE + AdjustmentField.HDR_V9_TONE_EXTENSIONS)
-            if (hdr.colorSettings.isDefault) fields.removeAll(AdjustmentField.HDR_COLOR + AdjustmentField.HDR_V9_COLOR_EXTENSIONS)
-            if (hdr.renditionSettings.isDefault) fields.removeAll(AdjustmentField.HDR_RENDITION)
-            if (hdr.effectSettings == PhotoEffectsSettings()) fields.removeAll(AdjustmentField.HDR_EFFECTS)
-            if (hdr.detailSettings.isDefault) fields.removeAll(AdjustmentField.HDR_DETAIL)
-            if (hdr.lookSettings.isDefault) fields.remove(AdjustmentField.HDR_LOOK)
-        }
-        return capture(AdjustmentScope.Custom(fields),active,context)
+        val values = hdrValues(active)
+        val req = JSONObject()
+            .put("is_hdr", true)
+            .put("scope", "batch")
+            .put("target_is_hdr", targetIsHDR)
+            .put("identifier", context.identifier)
+            .put("processing_version", active.processing.version)
+            .put("hdr_processing_version", hdr.processingVersion)
+            .put("values", DomainTransferNative.valuesJsonObject(values))
+        return AdjustmentPayload.decode(DomainTransferNative.captureHdrBatchJson(req.toString()))
     }
     fun sameAdjustments(left: EditSettings, right: EditSettings, isRaw: Boolean): Boolean {
         if (left.isHDREditing || right.isHDREditing) {
@@ -50,32 +50,45 @@ object AdjustmentTransfer {
         if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
         if (settings.isHDREditing) return captureHDR(scope, settings.synchronizeHDR(), context)
         val original = AdjustmentTransferValues.values(settings, context)
-        val defaults = AdjustmentTransferValues.values(EditSettings(exposureMode = if (context.isRaw) context.defaultExposureMode else 2), context)
-        val selected = when (scope) {
-            AdjustmentScope.All -> AdjustmentField.entries.filterTo(linkedSetOf()) { !it.isHDROnly }
-            AdjustmentScope.Modified -> AdjustmentField.COMMON.filterTo(linkedSetOf()) { original[it] != defaults[it] }
-            is AdjustmentScope.Custom -> scope.fields
+        val recipeCtx = recipe(settings)
+        val (scopeName, fieldIds) = when (scope) {
+            AdjustmentScope.All -> "all" to null
+            AdjustmentScope.Modified -> "modified" to null
+            is AdjustmentScope.Custom -> {
+                if (scope.fields.isEmpty()) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+                val filtered = scope.fields.filter { it in original }.ifEmpty { scope.fields }
+                "custom" to JSONArray(filtered.map { it.id })
+            }
         }
-        return AdjustmentPayload(AdjustmentSource(context.identifier, context.isRaw, settings.processing.version,
-            recipe(settings)), original.filterKeys { it in selected })
+        val req = JSONObject()
+            .put("is_hdr", false)
+            .put("is_raw", context.isRaw)
+            .put("identifier", context.identifier)
+            .put("processing_version", settings.processing.version)
+            .put("scope", scopeName)
+            .put("values", DomainTransferNative.valuesJsonObject(original))
+        if (fieldIds != null) req.put("fields", fieldIds)
+        if (recipeCtx != null) {
+            req.put(
+                "recipe",
+                JSONObject()
+                    .put("id", recipeCtx.id)
+                    .put("strength", recipeCtx.strength)
+                    .put("settings_version", recipeCtx.settingsVersion),
+            )
+        } else {
+            req.put("recipe", JSONObject.NULL)
+        }
+        return AdjustmentPayload.decode(DomainTransferNative.captureTransferJson(req.toString()))
     }
 
     fun prepare(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
         return try {
-            if(context.hasUncommittedDraft)throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
+            if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
             if (target.isHDREditing) prepareHDR(payload, target, context) else {
-                val legacy=if(payload.source.isHDR) {
+                val legacy = if (payload.source.isHDR) {
                     payload.validate()
-                    if(payload.fields.any {it.isHDRRelative})throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.relative_white_balance")
-                    if(payload.fields.any {it in AdjustmentField.HDR_TONE || it in AdjustmentField.HDR_V9_TONE_EXTENSIONS})throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.tone")
-                    if(payload.fields.any {it in AdjustmentField.HDR_COLOR || it in AdjustmentField.HDR_V9_COLOR_EXTENSIONS})throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.color")
-                    if(payload.fields.any {it.isHDRRendition})throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.rendition")
-                    if(payload.fields.any {it in AdjustmentField.HDR_EFFECTS})throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.effects")
-                    if(payload.fields.any {it in AdjustmentField.HDR_DETAIL})throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.detail")
-                    if(AdjustmentField.HDR_LOOK in payload.fields)throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.look")
-                    if(AdjustmentField.HDR_CAMERA_DEVELOPMENT in payload.fields)
-                        throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.camera_development")
-                    AdjustmentPayload(payload.source.copy(hdrProcessingVersion=null),payload.values)
+                    AdjustmentPayload.decode(DomainTransferNative.hdrLegacyPayloadJson(payload.encode()))
                 } else payload
                 prepareChecked(legacy, target, context)
             }
@@ -86,12 +99,84 @@ object AdjustmentTransfer {
     private fun prepareChecked(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
         if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
         payload.validate()
-        // Q4：来源与目标处理版本不同不拒绝，沿用目标处理版本并一次性提示。
-        if (payload.source.processingVersion != target.processing.version)
-            context.onTransferNotice?.invoke(AdjustmentTransferNotice.RETAINED_TARGET_PROCESSING_VERSION)
+        val originalValues = AdjustmentTransferValues.values(target, context)
+        val targetRecipe = recipe(target)
+        val targetDoc = JSONObject()
+            .put("kind", if (context.isRaw) "sdr_raw" else "sdr_raster")
+            .put("platform", "android")
+            .put("processing_version", target.processing.version)
+            .put("has_uncommitted_draft", context.hasUncommittedDraft)
+            .put("supports_raw_denoise", false)
+            .put("supports_ai_denoise", false)
+            .put("ai_denoise_enabled", false)
+            .put("lens_valid", true)
+            .put("values", DomainTransferNative.valuesJsonObject(originalValues))
+        if (context.availableLookIDs.isNotEmpty() || payload[AdjustmentField.LOOK] != null) {
+            // Note: Android checks exact lookup tokens in availableLookIDs ("builtin:id", "recipe:id", or managed id).
+            targetDoc.put("available_looks", JSONArray(context.availableLookIDs.toList()))
+        }
+        val camTemp = context.cameraTemperature
+        val camTint = context.cameraTint
+        if (camTemp != null && camTint != null && camTemp.isFinite() && camTint.isFinite()) {
+            targetDoc.put("as_shot_wb", JSONArray().put(camTemp.toDouble()).put(camTint.toDouble()))
+        }
+        if (targetRecipe != null) {
+            val seedStrength = payload.source.recipe
+                ?.takeIf { it.id == targetRecipe.id && it.strength.toFloat() == target.strength }
+                ?.strength
+                ?: targetRecipe.strength
+            val seedValues = originalValues.toMutableMap().apply {
+                put(AdjustmentField.STRENGTH, AdjustmentValue.Number(seedStrength))
+            }
+            targetDoc.put(
+                "seed_payload",
+                JSONObject()
+                    .put("payload_version", 1)
+                    .put("scope_version", 1)
+                    .put(
+                        "source",
+                        JSONObject()
+                            .put("identifier", "target:${context.identifier}")
+                            .put("is_raw", context.isRaw)
+                            .put("processing_version", target.processing.version)
+                            .put(
+                                "recipe",
+                                JSONObject()
+                                    .put("id", targetRecipe.id)
+                                    .put("strength", seedStrength)
+                                    .put("settings_version", targetRecipe.settingsVersion),
+                            ),
+                    )
+                    .put("values", DomainTransferNative.valuesJsonObject(seedValues)),
+            )
+        }
+        val anyLensEnabledAfter =
+            (payload[AdjustmentField.LENS_DISTORTION]?.boolean ?: target.lens.distortion) ||
+                (payload[AdjustmentField.LENS_TCA]?.boolean ?: target.lens.tca) ||
+                (payload[AdjustmentField.LENS_VIGNETTING]?.boolean ?: target.lens.vignetting)
+        val nativePayload = if (
+            !anyLensEnabledAfter &&
+            payload[AdjustmentField.LENS_PROFILE]?.text == "__rawlab_manual_selection_required__"
+        ) {
+            AdjustmentPayload(
+                payload.source,
+                payload.values.toMutableMap().apply { put(AdjustmentField.LENS_PROFILE, AdjustmentValue.Null) },
+            )
+        } else {
+            payload
+        }
+        val resJson = DomainTransferNative.prepareTransferJson(nativePayload.encode(), targetDoc.toString())
+        val resDoc = JSONObject(resJson)
+        val noticesArr = resDoc.optJSONArray("notices")
+        if (noticesArr != null) {
+            for (i in 0 until noticesArr.length()) {
+                val fixtureId = noticesArr.optString(i)
+                AdjustmentTransferNotice.entries.firstOrNull { it.fixtureId == fixtureId }
+                    ?.let { context.onTransferNotice?.invoke(it) }
+            }
+        }
         var result = target
         val before = effectiveNumbers(target)
-        val originalValues = AdjustmentTransferValues.values(target, context)
         val selected = payload.fields
         var fullRecipe = false
         payload[AdjustmentField.LOOK]?.objectValue?.let { look ->
@@ -146,7 +231,7 @@ object AdjustmentTransfer {
                 result = result.copy(exposureMode = if (!context.isRaw) 2 else listOf("scene", "preview", "sensor").indexOf(mode))
             }
         }
-        result = AdjustmentTransferValues.applyObjects(payload, result, context)
+        result = AdjustmentTransferValues.applyObjects(payload, result, context.copy(onTransferNotice = null))
         result = AdjustmentTransferRefinement.apply(payload, target, result, fullRecipe)
         val actual = effectiveNumbers(result)
         for (field in numericFields) {
@@ -314,16 +399,35 @@ object AdjustmentTransfer {
             selected.any { it in AdjustmentField.HDR_TONE } -> 2
             else -> 1
         }
-        return AdjustmentPayload(AdjustmentSource(context.identifier, isRaw = false,
-            processingVersion = settings.processing.version, recipe = null,
-            hdrProcessingVersion = maxOf(version, requiredVersion)),
-            values.filterKeys { it in selected })
+        val req = JSONObject()
+            .put("is_hdr", true)
+            .put("is_raw", false)
+            .put("camera_raw", context.supportsHDRCameraDevelopment)
+            .put("identifier", context.identifier)
+            .put("processing_version", settings.processing.version)
+            .put("hdr_processing_version", maxOf(version, requiredVersion))
+            .put("scope", "custom")
+            .put("fields", JSONArray(selected.map { it.id }))
+            .put("values", DomainTransferNative.valuesJsonObject(values))
+        return AdjustmentPayload.decode(DomainTransferNative.captureTransferJson(req.toString()))
     }
 
     private fun prepareHDR(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
         if (!target.isHDREditing || context.isRaw && !context.sourceSupportsCameraHDR) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.target")
         target.requireHDRDecodeVersion(context.sourceIsProRAW)
         payload.validate()
+        val currentHdr = requireNotNull(target.synchronizeHDR().hdr)
+        val targetDoc = JSONObject()
+            .put("kind", "hdr")
+            .put("platform", "android")
+            .put("hdr_processing_version", maxOf(currentHdr.processingVersion, 10))
+            .put("camera_raw", context.supportsHDRCameraDevelopment)
+            .put("values", DomainTransferNative.valuesJsonObject(hdrValues(target.synchronizeHDR())))
+        DomainTransferNative.prepareHdrTransferJson(
+            payload.encode(),
+            targetDoc.toString(),
+            context.supportsHDRCameraDevelopment,
+        )
         if(!AdjustmentField.hdrTransferFields(context.supportsHDRCameraDevelopment).containsAll(payload.fields))
             throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.fields")
         if(!payload.source.isHDR && payload.fields.any {it in AdjustmentField.HDR_TONE || it in AdjustmentField.HDR_V9_TONE_EXTENSIONS})

@@ -14,6 +14,21 @@
 -keep class com.rawlab.android.editor.inspection.InspectionNative { *; }
 -keep class com.rawlab.android.editor.canvas.ViewportNative { *; }
 -keep class com.rawlab.android.camera.SonyCameraNative { *; }
+-keep class com.rawlab.android.settings.StoreNative { *; }
+-keep class com.rawlab.android.engine.DomainNative { *; }
+-keep class com.rawlab.android.camera.SonySessionNative { *; }
+-keep class com.rawlab.android.settings.StoreNativeException {
+    <init>(int, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.engine.DomainNativeException {
+    <init>(int, java.lang.String);
+    <fields>;
+}
+-keep class com.rawlab.android.camera.SonySessionNativeException {
+    <init>(int, java.lang.String);
+    <fields>;
+}
 
 # Aliyun RUM's native libraries resolve types in these packages by JNI class name.
 -keep class com.alibabacloud.rum.capture.anr.** { *; }

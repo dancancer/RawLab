@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNativeTypes
 import Foundation
 
 enum HDRLookAssetStore {
@@ -367,14 +368,34 @@ final class HDRImage {
     func rendered(session: OpaquePointer, settings: HDRSettings, intent: sony2fuji_intent,
                   longEdge: Int? = nil, outputSharpening: OutputSharpening = .off,
                   cancelled: (() -> Bool)? = nil,
-                  progress: ((Double) -> Void)? = nil) throws -> HDRImage {
+                  progress: ((Double) -> Void)? = nil,
+                  paramChannel: RFB1SessionChannelState? = nil) throws -> HDRImage {
         var options = try Self.makeRenderOptions(intent: intent, longEdge: longEdge)
-        let editStateJSON = try Self.hdrEditStateJSON(settings: settings, outputSharpening: outputSharpening)
         var result=Self.emptyPair(); var diagnostic=Self.emptyDiagnostic()
-        let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
-            withPair { pair in
-                editStateJSON.withCString { json in
-                    sony2fuji_hdr_render_json(session,pair,&options,json,&result,&diagnostic)
+        let status: sony2fuji_status
+        if let paramChannel {
+            let snapshot: RFB1Snapshot
+            do {
+                snapshot = try RFB1Snapshot.hdr(settings, outputSharpening: outputSharpening)
+            } catch {
+                throw HDRNativeError.invalidSettings
+            }
+            status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
+                let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                return withPair { pair in
+                    sony2fuji_hdr_render_committed(session,pair,&options,&result,&diagnostic)
+                }
+            }
+        } else {
+            let editStateJSON = try Self.hdrEditStateJSON(settings: settings, outputSharpening: outputSharpening)
+            status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
+                withPair { pair in
+                    editStateJSON.withCString { json in
+                        sony2fuji_hdr_render_json(session,pair,&options,json,&result,&diagnostic)
+                    }
                 }
             }
         }
@@ -411,16 +432,36 @@ final class HDRImage {
     }
 
     func renderedROI(session: OpaquePointer, settings: HDRSettings, roi: HDRViewportROI,
-                     longEdge: Int? = nil) throws -> (image: HDRImage, result: HDRViewportROIResult) {
+                     longEdge: Int? = nil, paramChannel: RFB1SessionChannelState? = nil) throws -> (image: HDRImage, result: HDRViewportROIResult) {
         var options = try Self.makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: longEdge)
-        let editStateJSON = try Self.hdrEditStateJSON(settings: settings)
         var nativeRoi = Self.makeNativeRoi(roi)
         var result = Self.emptyPair()
         var outRoi = Self.emptyRoiResult()
         var diagnostic = Self.emptyDiagnostic()
-        let status = withPair { pair in
-            editStateJSON.withCString { json in
-                sony2fuji_hdr_render_roi_json(session, pair, &options, json, &nativeRoi, &result, &outRoi, &diagnostic)
+        let status: sony2fuji_status
+        if let paramChannel {
+            let snapshot: RFB1Snapshot
+            do {
+                snapshot = try RFB1Snapshot.hdr(settings)
+            } catch {
+                throw HDRNativeError.invalidSettings
+            }
+            let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                sony2fuji_apply_params_binary(session, ptr, count)
+            }
+            if applyStatus == SONY2FUJI_STATUS_OK {
+                status = withPair { pair in
+                    sony2fuji_hdr_render_roi_committed(session, pair, &options, &nativeRoi, &result, &outRoi, &diagnostic)
+                }
+            } else {
+                status = applyStatus
+            }
+        } else {
+            let editStateJSON = try Self.hdrEditStateJSON(settings: settings)
+            status = withPair { pair in
+                editStateJSON.withCString { json in
+                    sony2fuji_hdr_render_roi_json(session, pair, &options, json, &nativeRoi, &result, &outRoi, &diagnostic)
+                }
             }
         }
         guard status == SONY2FUJI_STATUS_OK else { throw Self.failure(status, diagnostic) }

@@ -358,12 +358,6 @@ sony2fuji_render_options_v1 makeRenderOptions(const char* inputPath, const Bitma
     return opts;
 }
 
-} // namespace rawlab::jni
-
-using namespace rawlab::jni;
-
-namespace {
-
 jobject buildNativeFrame(JNIEnv* env, sony2fuji_session* session, const sony2fuji_buffer& b,
     jobject reusableBitmap, bool computeHistogram, bool fetchWhiteBalance, const CancellationScope* cancellation) {
     LocalRef bitmapOut(env, writeRgba8Bitmap(env, b, reusableBitmap, cancellation));
@@ -395,7 +389,9 @@ jobject buildNativeFrame(JNIEnv* env, sony2fuji_session* session, const sony2fuj
         kelvin, wbTint, static_cast<jint>(sony2fuji_session_get_last_backend(session)), histogram.get());
 }
 
-} // namespace
+} // namespace rawlab::jni
+
+using namespace rawlab::jni;
 
 extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void*) {
     JNIEnv* env = nullptr;
