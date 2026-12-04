@@ -457,6 +457,39 @@ kernel void hdr_map_display_kernel(
         out16[3] = ushort(0x3c00u);
     }
 }
+
+kernel void hdr_map_display_texture_kernel(
+    device const packed_float3* hdrBuf [[buffer(0)]],
+    device const packed_float3* sdrBuf [[buffer(1)]],
+    texture2d<float, access::write> outTex [[texture(0)]],
+    device atomic_uint* errFlags [[buffer(2)]],
+    constant MetalHdrDisplayParams& dp [[buffer(3)]],
+    uint2 gid [[thread_position_in_grid]]) {
+    uint w = dp.dims.x;
+    uint h = dp.dims.y;
+    if (gid.x >= w || gid.y >= h) return;
+    uint idx = gid.y * w + gid.x;
+    float3 hdrPx = float3(hdrBuf[idx]);
+    float3 sdrPx = float3(sdrBuf[idx]);
+    if (!hdrIsFinite3(hdrPx) || !hdrIsFinite3(sdrPx)) {
+        atomic_fetch_min_explicit(&errFlags[0], idx, memory_order_relaxed);
+        return;
+    }
+    float3 c = hdrMapDisplayColor(
+        hdrPx, sdrPx, dp.dims.w, dp.headroom.x, dp.headroom.y, dp.headroom.z);
+    if ((dp.dims.w & 16u) != 0u) {
+        float r = float(hdrLinearToSrgbUint8(c.x)) / 255.0f;
+        float g = float(hdrLinearToSrgbUint8(c.y)) / 255.0f;
+        float b = float(hdrLinearToSrgbUint8(c.z)) / 255.0f;
+        outTex.write(float4(r, g, b, 1.0f), gid);
+    } else {
+        if (abs(c.x) > 65504.0f || abs(c.y) > 65504.0f || abs(c.z) > 65504.0f) {
+            atomic_fetch_min_explicit(&errFlags[1], idx, memory_order_relaxed);
+            return;
+        }
+        outTex.write(float4(c.x, c.y, c.z, 1.0f), gid);
+    }
+}
 )metal";
     return source;
 }

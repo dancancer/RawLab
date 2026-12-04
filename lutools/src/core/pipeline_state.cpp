@@ -836,6 +836,8 @@ RenderStatus Pipeline::prepareStatefulParams(
     outParams.jpegQuality = options.jpegQuality != 0
         ? options.jpegQuality
         : (hasCommitted ? committed.jpegQuality : 95u);
+    outParams.gpuSurface = options.gpuSurface;
+    outParams.gpuStats = options.gpuStats;
 
     if (resolveMasterWb) {
         const RenderStatus wbStatus = resolveStateWhiteBalanceIfNeeded(outParams);

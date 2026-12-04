@@ -868,6 +868,20 @@ kernel void quantizeTpdfUint8(
         destination[off + 3u] = uchar(255);
     }
 }
+
+kernel void quantizeTpdfTexture(
+    constant OutputPostParams& p [[buffer(0)]],
+    device const packed_float3* source [[buffer(1)]],
+    texture2d<float, access::write> destination [[texture(0)]],
+    uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= p.width || gid.y >= p.height) return;
+    uint idx = gid.y * p.width + gid.x;
+    float3 px = float3(source[idx]);
+    float r = float(quantizeTpdfChannel(px.x, gid.x, gid.y)) / 255.0f;
+    float g = float(quantizeTpdfChannel(px.y, gid.x, gid.y)) / 255.0f;
+    float b = float(quantizeTpdfChannel(px.z, gid.x, gid.y)) / 255.0f;
+    destination.write(float4(r, g, b, 1.0f), gid);
+}
 )metal";
     return source;
 }

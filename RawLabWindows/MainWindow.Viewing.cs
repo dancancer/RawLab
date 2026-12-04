@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
@@ -150,19 +151,29 @@ public partial class MainWindow
         if(PreviewFallback.ShouldClearOpeningPreview(result!=null,file!=null,closing))openingPreview=null;
         var reference=ReferenceCurrent ? neutralResult : null;
         var needReferenceOverlay = compare || view.HoldingBefore;
-        var rawNeutral = HDRPresentationBitmap(reference) ?? (PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(renderFailed) ? openingPreview : null);
-        var neutralDisplay = needReferenceOverlay ? EnsureInspectionOverlayBitmap(rawNeutral) : rawNeutral;
+        var overlayActive = inspection.Overlay != InspectionOverlayMode.None && !(transform.Active && transform.Tool == TransformTool.Geometry);
+        var hdrFalseColorActive = hdrFalseColor && settings.IsHDREditing;
+        var neutralFallback = PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(renderFailed) ? openingPreview : null;
+        ImageSource? neutralDisplay = needReferenceOverlay && overlayActive
+            ? EnsureInspectionOverlayBitmap(HDRPresentationBitmap(reference) ?? neutralFallback)
+            : (hdrFalseColorActive && reference?.HDR?.HDR != null ? (ImageSource?)HDRPresentationBitmap(reference) : reference?.DisplayImage) ?? neutralFallback;
         NeutralCanvas.SetImage(neutralDisplay, reference?.Clipping);
         if (clippingOverlay is { } overlay && !ReferenceEquals(overlay.Source, result?.Image)) clippingOverlay = null;
         if (sharpenMaskOverlay is { } maskEntry && !ReferenceEquals(maskEntry.Source, result?.Image)) sharpenMaskOverlay = null;
         if (cachedSharpenMaskInput is { } cachedInput && !ReferenceEquals(cachedInput.Source, result?.Image)) cachedSharpenMaskInput = null;
         BitmapSource? sharpenMaskImage = sharpenMaskPreviewActive ? sharpenMaskOverlay?.Mask : null;
         var showingSharpenMask = sharpenMaskImage != null;
-        var resultDisplay = sharpenMaskImage
-            ?? EnsureInspectionOverlayBitmap(HDRPresentationBitmap(result) ?? openingPreview);
+        ImageSource? resultDisplay = sharpenMaskImage;
+        if (resultDisplay == null)
+        {
+            resultDisplay = overlayActive
+                ? EnsureInspectionOverlayBitmap(HDRPresentationBitmap(result) ?? openingPreview)
+                : ((hdrFalseColorActive && result?.HDR?.HDR != null ? (ImageSource?)HDRPresentationBitmap(result) : result?.DisplayImage) ?? openingPreview);
+        }
         ResultCanvas.SetImage(resultDisplay, showingSharpenMask ? null : clippingOverlay?.Mask);
-        var rawComparison = HDRPresentationBitmap(reference);
-        var comparisonDisplay = needReferenceOverlay ? EnsureInspectionOverlayBitmap(rawComparison) : rawComparison;
+        ImageSource? comparisonDisplay = needReferenceOverlay && overlayActive
+            ? EnsureInspectionOverlayBitmap(HDRPresentationBitmap(reference))
+            : (hdrFalseColorActive && reference?.HDR?.HDR != null ? (ImageSource?)HDRPresentationBitmap(reference) : reference?.DisplayImage);
         ResultCanvas.SetComparison(comparisonDisplay, reference?.Clipping);
         ResultCanvas.ShowingBefore=view.HoldingBefore && reference!=null;
         var shown=view.HoldingBefore ? reference : result;

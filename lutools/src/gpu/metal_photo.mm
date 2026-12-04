@@ -1,5 +1,6 @@
 #include "gpu/photo_gpu.h"
 #include "gpu/denoise.h"
+#include "gpu/image_stats.h"
 #include "gpu/metal_library_loader.h"
 #include "gpu/photo_metal_shaders.h"
 #include "gpu/metal_dcp_shader.h"
@@ -31,6 +32,11 @@
 #include <TargetConditionals.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#if __has_include(<IOSurface/IOSurface.h>)
+#import <IOSurface/IOSurface.h>
+#elif __has_include(<IOSurface/IOSurfaceRef.h>)
+#import <IOSurface/IOSurfaceRef.h>
+#endif
 
 namespace {
 
@@ -249,6 +255,7 @@ struct MetalContext {
     id<MTLComputePipelineState> geometryTransformPipeline = nil;
     id<MTLComputePipelineState> outputSharpen3x3Pipeline = nil;
     id<MTLComputePipelineState> quantizeTpdfUint8Pipeline = nil;
+    id<MTLComputePipelineState> quantizeTpdfTexturePipeline = nil;
 
     id<MTLComputePipelineState> atmoAnalysisImagePipeline = nil;
     id<MTLComputePipelineState> atmoMinHPipeline = nil;
@@ -358,6 +365,7 @@ MetalContext& metalContext() {
             context.geometryTransformPipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"geometryTransform");
             context.outputSharpen3x3Pipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"outputSharpen3x3");
             context.quantizeTpdfUint8Pipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"quantizeTpdfUint8");
+            context.quantizeTpdfTexturePipeline = sony2fuji::makeMetalComputePipeline(context.device, coreLoaded, @"quantizeTpdfTexture");
             sony2fuji::commitMetalBinaryArchive(coreLoaded);
 
             NSString* spatialSource = [NSString stringWithUTF8String:kSpatialShaderSource.c_str()];
@@ -426,7 +434,8 @@ MetalContext& metalContext() {
                 context.sharpenPrepVPipeline && context.sharpenMaskHPipeline &&
                 context.sharpenApplyPipeline &&
                 context.geometryTransformPipeline && context.outputSharpen3x3Pipeline &&
-                context.quantizeTpdfUint8Pipeline && context.basicFieldGuidePipeline;
+                context.quantizeTpdfUint8Pipeline && context.quantizeTpdfTexturePipeline &&
+                context.basicFieldGuidePipeline;
             context.usedPrecompiledLibrary = coreLoaded.usedPrecompiled || spatialLoaded.usedPrecompiled;
             {
                 MTLCompileOptions* options = sony2fuji::createSafeMetalCompileOptions(true);
@@ -1560,8 +1569,59 @@ bool renderPhotoMetalImpl(
     const uint32_t directChannels = (renderParams.outputFormat == sony2fuji::RenderOutputFormat::RGBA8) ? 4u : 3u;
     const size_t directUint8Bytes = renderParams.directOutBuffer != nullptr
         ? targetCount * static_cast<size_t>(directChannels) : 0u;
+    id<MTLTexture> surfaceTexture = nil;
+    if (renderParams.gpuSurface != nullptr) {
+        const auto* gs = renderParams.gpuSurface;
+        if (gs->kind != sony2fuji::GpuSurfaceKind::MetalIOSurface || !gs->nativeHandle) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Target GPU surface kind is not supported by Metal");
+        }
+        if (gs->width != targetWidth || gs->height != targetHeight) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Target GPU surface dimensions do not match render target size");
+        }
+        MTLPixelFormat mtlFormat = MTLPixelFormatInvalid;
+        if (gs->pixelFormat == 3u) {
+            mtlFormat = MTLPixelFormatBGRA8Unorm;
+        } else if (gs->pixelFormat == 1u) {
+            mtlFormat = MTLPixelFormatRGBA8Unorm;
+        } else {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Target GPU surface pixel format is not supported by Metal");
+        }
+        IOSurfaceRef ioSurface = static_cast<IOSurfaceRef>(gs->nativeHandle);
+        const size_t surfW = IOSurfaceGetWidth(ioSurface);
+        const size_t surfH = IOSurfaceGetHeight(ioSurface);
+        const size_t surfBpe = IOSurfaceGetBytesPerElement(ioSurface);
+        const size_t surfRow = IOSurfaceGetBytesPerRow(ioSurface);
+        if (surfW < targetWidth || surfH < targetHeight || surfBpe != 4u ||
+            surfRow < static_cast<size_t>(targetWidth) * 4u) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "IOSurface dimensions or stride are incompatible with render target");
+        }
+        MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:mtlFormat
+                                                                                      width:targetWidth
+                                                                                     height:targetHeight
+                                                                                  mipmapped:NO];
+        desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        surfaceTexture = [context.device newTextureWithDescriptor:desc iosurface:ioSurface plane:0];
+        if (!surfaceTexture) {
+            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                sony2fuji::GpuBackendFault::DeviceError,
+                "Failed to bind Metal texture to IOSurface");
+        }
+    }
     const bool fullResident = inputBytes <= budget && workBytes <= budget &&
         geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
+    if (!fullResident && surfaceTexture != nil) {
+        return failWith(sony2fuji::GpuFailureKind::Unsupported,
+            sony2fuji::GpuBackendFault::UnsupportedCapability,
+            "GPU surface output exceeds Metal single-buffer budget");
+    }
 
     if (fullResident) {
         sony2fuji::checkProcessingCancellation();
@@ -2759,7 +2819,38 @@ bool renderPhotoMetalImpl(
         }
 
         id<MTLBuffer> u8Buf = nil;
-        if (renderParams.directOutBuffer != nullptr) {
+        sony2fuji::MetalImageStatsJob statsJob;
+        if (surfaceTexture != nil) {
+            if (!ensureEncoder()) return false;
+            const OutputPostGpuParams qp{targetWidth, targetHeight, 0.0f, 4u};
+            [activeEnc setComputePipelineState:context.quantizeTpdfTexturePipeline];
+            [activeEnc setBytes:&qp length:sizeof(qp) atIndex:0];
+            [activeEnc setBuffer:finalBuf offset:0 atIndex:1];
+            [activeEnc setTexture:surfaceTexture atIndex:0];
+            const NSUInteger maxT = std::max<NSUInteger>(
+                1, context.quantizeTpdfTexturePipeline.maxTotalThreadsPerThreadgroup);
+            const NSUInteger tx = std::min<NSUInteger>(16, maxT);
+            const NSUInteger ty = std::max<NSUInteger>(1, std::min<NSUInteger>(16, maxT / tx));
+            [activeEnc dispatchThreadgroups:MTLSizeMake((targetWidth + tx - 1) / tx, (targetHeight + ty - 1) / ty, 1)
+                      threadsPerThreadgroup:MTLSizeMake(tx, ty, 1)];
+            if (renderParams.gpuStats != nullptr && renderParams.gpuStats->output != nullptr &&
+                (renderParams.gpuStats->computeHistogram || renderParams.gpuStats->computeClipping)) {
+                [activeEnc endEncoding];
+                activeEnc = nil;
+                if (!sony2fuji::encodeImageStatsMetalTexture(
+                        (__bridge void*)context.device,
+                        (__bridge void*)activeCmd,
+                        (__bridge void*)surfaceTexture,
+                        targetWidth,
+                        targetHeight,
+                        renderParams.gpuStats->computeClipping,
+                        statsJob)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal GPU surface stats pass");
+                }
+            }
+        } else if (renderParams.directOutBuffer != nullptr) {
             u8Buf = session
                 ? acquireMetalBuffer(context.device, session->uint8Out, directUint8Bytes, budget)
                 : makeBuffer(context.device, directUint8Bytes);
@@ -2812,7 +2903,22 @@ bool renderPhotoMetalImpl(
                 cc.residual.assign(ptr + atmoCount, ptr + 2u * atmoCount);
             }
         }
-        if (u8Buf && renderParams.directOutBuffer != nullptr) {
+        if (surfaceTexture != nil) {
+            if (statsJob.impl) {
+                sony2fuji::ImageStats statsResult;
+                if (!sony2fuji::readImageStatsMetalJob(statsJob, statsResult)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to read Metal GPU surface stats result");
+                }
+                *renderParams.gpuStats->output = std::move(statsResult);
+                renderParams.gpuStats->computed = true;
+                renderParams.gpuStats->clippingComputed = renderParams.gpuStats->computeClipping;
+            }
+            outcome.appliedGeometry = true;
+            outcome.appliedOutputSharpening = true;
+            outcome.wroteDirectBuffer = true;
+        } else if (u8Buf && renderParams.directOutBuffer != nullptr) {
             std::unique_ptr<void, decltype(&std::free)> hostBytes(std::malloc(directUint8Bytes), std::free);
             if (!hostBytes) {
                 return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
@@ -3677,6 +3783,24 @@ GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
         targetWidth, targetHeight, sourceRevision, output);
 }
 
+GpuRenderOutcome MetalPhotoRenderer::renderToSurface(
+    const GpuSourceSpan& input,
+    ColorSpace inputSpace,
+    const RenderParams& params,
+    const GpuSurfaceDesc& surface,
+    GpuRenderStatsRequest* stats,
+    uint64_t sourceRevision
+) {
+    RenderParams copy = params;
+    copy.outputTarget = RenderOutputTarget::GpuSurface;
+    copy.outputFormat = RenderOutputFormat::RGBA8;
+    copy.directOutBuffer = nullptr;
+    copy.gpuSurface = &surface;
+    copy.gpuStats = stats;
+    ImageData unusedOutput;
+    return renderWithOutcome(input, inputSpace, copy, surface.width, surface.height, sourceRevision, unusedOutput);
+}
+
 GpuRenderOutcome renderPhotoMetalWithOutcome(
     const ImageData& input,
     ColorSpace inputSpace,
@@ -3814,6 +3938,17 @@ GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
     uint32_t,
     uint64_t,
     ImageData&
+) {
+    return {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Metal backend is not enabled in this build"};
+}
+
+GpuRenderOutcome MetalPhotoRenderer::renderToSurface(
+    const GpuSourceSpan&,
+    ColorSpace,
+    const RenderParams&,
+    const GpuSurfaceDesc&,
+    GpuRenderStatsRequest*,
+    uint64_t
 ) {
     return {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Metal backend is not enabled in this build"};
 }

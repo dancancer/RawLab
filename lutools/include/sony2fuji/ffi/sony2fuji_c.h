@@ -125,7 +125,8 @@ typedef enum sony2fuji_output_format {
 
 typedef enum sony2fuji_output_target {
     SONY2FUJI_TARGET_FILE = 0,
-    SONY2FUJI_TARGET_BUFFER = 1
+    SONY2FUJI_TARGET_BUFFER = 1,
+    SONY2FUJI_TARGET_GPU_SURFACE = 2
 } sony2fuji_output_target;
 
 typedef enum sony2fuji_wb_mode {
@@ -2683,6 +2684,93 @@ sony2fuji_status sony2fuji_sony_import_bind_listing_json(
     const char* request_json,
     sony2fuji_blob* out_result_blob
 );
+
+/* ── GPU Surface Display & Stats (Zero-Copy Preview & Batch) ─────────────── */
+
+typedef enum sony2fuji_gpu_surface_kind {
+    SONY2FUJI_GPU_SURFACE_NONE = 0,
+    SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE = 1,
+    SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE = 2,
+    SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER = 3
+} sony2fuji_gpu_surface_kind;
+
+typedef enum sony2fuji_stats_flag {
+    SONY2FUJI_STATS_HISTOGRAM = 1u,
+    SONY2FUJI_STATS_CLIPPING = 2u
+} sony2fuji_stats_flag;
+
+typedef enum sony2fuji_executor_stage_kind {
+    SONY2FUJI_EXECUTOR_STAGE_ALL = 0,
+    SONY2FUJI_EXECUTOR_STAGE_DECODE = 1,
+    SONY2FUJI_EXECUTOR_STAGE_DEVELOP = 2,
+    SONY2FUJI_EXECUTOR_STAGE_ENCODE = 3
+} sony2fuji_executor_stage_kind;
+
+#define SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION 1u
+#define SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION 1u
+#define SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION 1u
+
+typedef struct sony2fuji_gpu_surface_desc_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t surface_kind;
+    uint32_t pixel_format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride_bytes;
+    uint32_t flags;
+    void* native_handle;
+    uint64_t resource_offset;
+    uint32_t usage_flags;
+    uint32_t adapter_luid_low;
+    int32_t adapter_luid_high;
+} sony2fuji_gpu_surface_desc_v1;
+
+typedef struct sony2fuji_gpu_surface_caps_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t supported_surface_kinds;
+    uint32_t adapter_luid_low;
+    int32_t adapter_luid_high;
+    uint32_t reserved;
+} sony2fuji_gpu_surface_caps_v1;
+
+typedef struct sony2fuji_image_stats_result_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t flags;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bins[768];
+    uint32_t shadows;
+    uint32_t highlights;
+    uint32_t clipping_computed;
+    sony2fuji_buffer clipping_mask;
+} sony2fuji_image_stats_result_v1;
+
+sony2fuji_status sony2fuji_gpu_query_surface_caps(
+    uint32_t gpu_mode,
+    sony2fuji_gpu_surface_caps_v1* out_caps
+);
+
+sony2fuji_status sony2fuji_session_render_surface(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    const char* edit_state_json,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats,
+    sony2fuji_viewport_roi_result* out_roi
+);
+
+sony2fuji_status sony2fuji_session_render_surface_committed(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats,
+    sony2fuji_viewport_roi_result* out_roi
+);
+
+uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind);
 
 #ifdef __cplusplus
 } // extern "C"

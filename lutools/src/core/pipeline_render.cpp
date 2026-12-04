@@ -140,7 +140,9 @@ RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* out
         // 取消对预览到缓冲区、以及 FINAL 导出（文件或缓冲区）都生效。编码器在替换目标文件
         // 之前还有一次提交点检查，所以 FINAL 取消既不会留下半成品，也不会覆盖已有目标。
         const bool cancellable =
-            params.outputTarget == RenderOutputTarget::Buffer || params.intent == RenderIntent::Final;
+            params.outputTarget == RenderOutputTarget::Buffer ||
+            params.outputTarget == RenderOutputTarget::GpuSurface ||
+            params.intent == RenderIntent::Final;
         ProcessingCancellationScope scope(cancellable ? fieldCaches_->cancellation : ProcessingCancellation{});
         return processImpl(params, outBuffer);
     } catch (const ProcessingCancelled&) {
@@ -165,7 +167,9 @@ RenderStatus Pipeline::processToImageData(const RenderParams& params, ImageData&
     try {
         beginAiOperation("render");
         const bool cancellable =
-            params.outputTarget == RenderOutputTarget::Buffer || params.intent == RenderIntent::Final;
+            params.outputTarget == RenderOutputTarget::Buffer ||
+            params.outputTarget == RenderOutputTarget::GpuSurface ||
+            params.intent == RenderIntent::Final;
         ProcessingCancellationScope scope(cancellable ? fieldCaches_->cancellation : ProcessingCancellation{});
         return processImpl(params, nullptr, nullptr, nullptr, nullptr, &outImage);
     } catch (const ProcessingCancelled&) {
@@ -369,8 +373,20 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
     // 只有导出才把工作图移走缓存来省一次整幅拷贝。
     previewToBuffer_ = local_.intent == RenderIntent::Preview &&
-        local_.outputTarget == RenderOutputTarget::Buffer;
-    roiActive_ = viewport.viewportRoi.enabled && previewToBuffer_ && !preHsl_ && !migrationFrame_;
+        (local_.outputTarget == RenderOutputTarget::Buffer ||
+         local_.outputTarget == RenderOutputTarget::GpuSurface);
+    if (viewport.viewportRoi.enabled && local_.outputTarget == RenderOutputTarget::GpuSurface &&
+        !preHsl_ && !migrationFrame_) {
+        if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
+            caches.unsupportedReason = UnsupportedReason::ForceGpu;
+        } else {
+            caches.gpuFallbackReason = GpuFallbackReason::UnsupportedCapability;
+        }
+        caches.gpuErrorDetail = "Viewport ROI tiling is not supported for direct GPU surface output";
+        return RenderStatus::Unsupported;
+    }
+    roiActive_ = viewport.viewportRoi.enabled && local_.outputTarget == RenderOutputTarget::Buffer &&
+        previewToBuffer_ && !preHsl_ && !migrationFrame_;
     c5Wavelet_ = features_.wavelet && usesC5Denoise(state.waveletDenoise.processingVersion);
 
     admissionFacts_.gpuMode = pipeline_.gpuConfig_.mode;
@@ -404,7 +420,9 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     viewportPreview_ = viewport.viewportPreview && previewToBuffer_ && !roiActive_;
     fastWavelet_ = !features_.neighborhood() && !features_.geometry && features_.wavelet && !features_.effects &&
         !features_.filmOptics && chromaMode_ == 0 && viewport.interactivePreview &&
-        local_.intent == RenderIntent::Preview && local_.outputTarget == RenderOutputTarget::Buffer;
+        local_.intent == RenderIntent::Preview &&
+        (local_.outputTarget == RenderOutputTarget::Buffer ||
+         local_.outputTarget == RenderOutputTarget::GpuSurface);
 
     if (needsSourceSizePreflight(local_)) {
         uint32_t sourceWidth = local_.inputWidth;
@@ -1000,6 +1018,13 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     const bool neighborhoodActive = features_.neighborhood();
     const bool geometryActive = features_.geometry;
 
+    if (local_.outputTarget == RenderOutputTarget::GpuSurface && !gpuPipeline_) {
+        if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
+            caches.unsupportedReason = UnsupportedReason::ForceGpu;
+        }
+        return RenderStatus::Unsupported;
+    }
+
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     auto& rawCache = *pipeline_.rawCache_;
     auto& viewport = *pipeline_.viewportCache_;
@@ -1098,7 +1123,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-    if (gpuPipeline_) {
+    if (gpuPipeline_ && local_.outputTarget != RenderOutputTarget::GpuSurface) {
         local_.geometry = state.geometry;
         local_.applyGeometryOnGpu = geometryActive;
         local_.applyOutputSharpeningOnGpu =
@@ -1140,7 +1165,7 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     }
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
-    if (gpuPipeline_) {
+    if (gpuPipeline_ && local_.outputTarget != RenderOutputTarget::GpuSurface) {
         local_.geometry = state.geometry;
         local_.applyGeometryOnGpu = geometryActive;
         local_.applyOutputSharpeningOnGpu =
@@ -1184,6 +1209,13 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
         local_.directOutBuffer = nullptr;
     }
 #endif
+
+    if (local_.outputTarget == RenderOutputTarget::GpuSurface) {
+        if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
+            caches.unsupportedReason = UnsupportedReason::ForceGpu;
+        }
+        return RenderStatus::Unsupported;
+    }
 
     // A pixel-radius filter must run at source resolution for preview/export parity.
     if (!neighborhoodActive && !geometryActive && local_.intent == RenderIntent::Preview && local_.sharpening <= 0.0f &&

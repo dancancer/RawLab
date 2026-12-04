@@ -154,7 +154,19 @@ bool computeImageStatsCPU(const PixelBufferView& buffer, ImageStats& output, boo
 }
 
 #if !defined(SONY2FUJI_ENABLE_METAL)
-bool computeImageStatsMetal(const PixelBufferView&, ImageStats&) {
+bool computeImageStatsMetal(const PixelBufferView&, ImageStats&, bool) {
+    return false;
+}
+
+bool computeImageStatsMetalResident(void*, void*, uint32_t, uint32_t, bool, ImageStats&) {
+    return false;
+}
+
+bool encodeImageStatsMetalTexture(void*, void*, void*, uint32_t, uint32_t, bool, MetalImageStatsJob&) {
+    return false;
+}
+
+bool readImageStatsMetalJob(const MetalImageStatsJob&, ImageStats&) {
     return false;
 }
 #endif

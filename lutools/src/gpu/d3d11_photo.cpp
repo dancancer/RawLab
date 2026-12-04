@@ -1619,6 +1619,10 @@ GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const ImageData& input, C
 }
 GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
+    if (params.gpuSurface != nullptr) {
+        return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "D3D11 direct GPU surface rendering not yet implemented"};
+    }
     GpuRenderOutcome outcome;
     try {
         (void)renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
@@ -1627,6 +1631,11 @@ GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const GpuSourceSpan& inpu
         OutputDebugStringA(outcome.message.c_str());
     }
     return outcome;
+}
+GpuRenderOutcome D3D11PhotoRenderer::renderToSurface(const GpuSourceSpan&, ColorSpace,
+    const RenderParams&, const GpuSurfaceDesc&, GpuRenderStatsRequest*, uint64_t) {
+    return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            "D3D11 direct GPU surface rendering not yet implemented"};
 }
 bool D3D11PhotoRenderer::render(const ImageData& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {

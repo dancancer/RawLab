@@ -259,6 +259,25 @@ int CpuExecutor::aiIntraOpThreads() {
     return std::clamp(effectiveThreads(), 1, kDefaultMaxBudget);
 }
 
+uint32_t CpuExecutor::recommendedConcurrency(uint32_t stageKind) noexcept {
+    const int total = std::max(1, budget());
+    switch (stageKind) {
+        case 1u: { // Decode / I/O stage
+            const int half = std::max(2, total / 2);
+            return static_cast<uint32_t>(std::clamp(half, 1, total));
+        }
+        case 2u: // GPU / Develop stage
+            return 1u;
+        case 3u: { // Encode / Save stage
+            const int half = std::max(2, total / 2);
+            return static_cast<uint32_t>(std::clamp(half, 1, total));
+        }
+        case 0u:
+        default:
+            return static_cast<uint32_t>(total);
+    }
+}
+
 bool CpuExecutor::inWorker() {
     return tlsWorkerDepth > 0;
 }

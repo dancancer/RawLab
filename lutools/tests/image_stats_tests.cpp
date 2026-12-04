@@ -542,6 +542,67 @@ void testLargeBenchmark() {
     benchmarkStats(8256, 4000, 3, "33MP RGB8");
 }
 
+void testMetalConditionalClippingAndBgraParity() {
+    Fixture rgba(64, 48, 4, 16);
+    for (uint32_t y = 0; y < 48; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            uint8_t* p = rgba.pixel(x, y);
+            p[0] = (x == 0 && y == 0) ? 255 : ((x == 1 && y == 0) ? 0 : static_cast<uint8_t>((x * 7 + y * 13) & 255));
+            p[1] = (x == 0 && y == 0) ? 120 : ((x == 1 && y == 0) ? 0 : static_cast<uint8_t>((x * 11 + y * 5) & 255));
+            p[2] = (x == 0 && y == 0) ? 40 : ((x == 1 && y == 0) ? 0 : static_cast<uint8_t>((x * 3 + y * 17) & 255));
+            p[3] = 255;
+        }
+    }
+    rgba.bind();
+
+    sony2fuji::ImageStats cpuNoClip;
+    sony2fuji::ImageStats cpuWithClip;
+    checkPass(sony2fuji::computeImageStatsCPU(rgba.view(), cpuNoClip, false), "CPU stats without clipping");
+    checkPass(sony2fuji::computeImageStatsCPU(rgba.view(), cpuWithClip, true), "CPU stats with clipping");
+    checkPass(cpuNoClip.clipping.empty(), "CPU without clipping omits mask allocation");
+
+    sony2fuji::ImageStats gpuNoClip;
+    if (sony2fuji::computeImageStatsMetal(rgba.view(), gpuNoClip, false)) {
+        checkPass(gpuNoClip.clipping.empty(), "Metal stats without clipping allocates no mask");
+        checkPass(gpuNoClip.histogram == cpuNoClip.histogram &&
+                  gpuNoClip.shadows == cpuNoClip.shadows &&
+                  gpuNoClip.highlights == cpuNoClip.highlights,
+                  "Metal stats without clipping matches CPU histogram and shadow/highlight counts");
+
+        sony2fuji::ImageStats gpuWithClip;
+        checkPass(sony2fuji::computeImageStatsMetal(rgba.view(), gpuWithClip, true),
+                  "Metal stats with clipping computes");
+        checkPass(sameStats(gpuWithClip, cpuWithClip), "Metal stats with clipping matches CPU parity");
+
+        // BGRA8 Metal buffer stats parity
+        Fixture bgra(64, 48, 4, 8);
+        for (uint32_t y = 0; y < 48; ++y) {
+            for (uint32_t x = 0; x < 64; ++x) {
+                const uint8_t* src = rgba.pixel(x, y);
+                uint8_t* dst = bgra.pixel(x, y);
+                dst[0] = src[2];
+                dst[1] = src[1];
+                dst[2] = src[0];
+                dst[3] = src[3];
+            }
+        }
+        bgra.bind();
+        bgra.buffer.pixel_format = SONY2FUJI_PIXEL_BGRA8;
+        sony2fuji::PixelBufferView bgraView{
+            bgra.buffer.data, bgra.buffer.size_bytes, bgra.buffer.width, bgra.buffer.height,
+            bgra.buffer.stride_bytes, sony2fuji::PixelBufferFormat::BGRA8
+        };
+        sony2fuji::ImageStats bgraCpu;
+        sony2fuji::ImageStats bgraGpu;
+        checkPass(sony2fuji::computeImageStatsCPU(bgraView, bgraCpu, true), "CPU BGRA8 stats");
+        checkPass(sony2fuji::computeImageStatsMetal(bgraView, bgraGpu, true), "Metal BGRA8 stats");
+        checkPass(sameStats(bgraGpu, bgraCpu), "Metal BGRA8 stats parity vs CPU");
+        checkPass(sameStats(bgraGpu, cpuWithClip), "Metal BGRA8 stats matches logical RGBA8 channels");
+    } else {
+        std::cout << "SKIP conditional Metal clipping parity test (no usable Metal device)\n";
+    }
+}
+
 } // namespace
 
 int main() {
@@ -553,6 +614,7 @@ int main() {
         testPublicCAPI();
         testPublicCAPIInvalidBounds();
         testComputeHistogramBoundsAndNormalization();
+        testMetalConditionalClippingAndBgraParity();
         testLargeBenchmark();
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {

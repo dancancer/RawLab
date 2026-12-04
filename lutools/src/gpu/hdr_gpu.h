@@ -3,6 +3,7 @@
 #include "core/hdr_detail.h"
 #include "core/hdr_display.h"
 #include "core/hdr_rendering.h"
+#include "core/render_params.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 
@@ -176,6 +177,10 @@ bool hdrGpuAnalyzeLuminance(
 bool hdrGpuMapDisplay(
     const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom, uint32_t flags,
     DisplayResult& outResult, GpuMode mode, HdrGpuOutcome* outcome = nullptr);
+bool hdrGpuMapDisplaySurface(
+    const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult,
+    GpuMode mode, HdrGpuOutcome* outcome = nullptr);
 
 namespace detail {
 
@@ -193,6 +198,9 @@ bool metalHdrAnalyzeLuminance(const float* packedRgb, uint32_t width, uint32_t h
 bool metalHdrMapDisplay(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
     uint8_t* dst, size_t dstStride, float displayHeadroom, float contentHeadroom, uint32_t flags,
     DisplayResult& outResult, HdrGpuOutcome& outcome);
+bool metalHdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
+    float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
 #endif
 
 #if defined(SONY2FUJI_ENABLE_D3D11)
@@ -209,6 +217,9 @@ bool d3d11HdrAnalyzeLuminance(const float* packedRgb, uint32_t width, uint32_t h
 bool d3d11HdrMapDisplay(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
     uint8_t* dst, size_t dstStride, float displayHeadroom, float contentHeadroom, uint32_t flags,
     DisplayResult& outResult, HdrGpuOutcome& outcome);
+bool d3d11HdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
+    float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
 #endif
 
 #if defined(SONY2FUJI_ENABLE_GLES)
@@ -225,6 +236,9 @@ bool glesHdrAnalyzeLuminance(const float* packedRgb, uint32_t width, uint32_t he
 bool glesHdrMapDisplay(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
     uint8_t* dst, size_t dstStride, float displayHeadroom, float contentHeadroom, uint32_t flags,
     DisplayResult& outResult, HdrGpuOutcome& outcome);
+bool glesHdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
+    float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
 #endif
 
 } // namespace detail

@@ -1841,6 +1841,10 @@ GlesPhotoRenderer::~GlesPhotoRenderer() = default;
 
 GpuRenderOutcome GlesPhotoRenderer::renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
+    if (params.gpuSurface != nullptr) {
+        return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "GLES direct GPU surface rendering not yet implemented"};
+    }
     GpuRenderOutcome outcome;
     try {
         (void)renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
@@ -1848,6 +1852,12 @@ GpuRenderOutcome GlesPhotoRenderer::renderWithOutcome(const GpuSourceSpan& input
         outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError, error.what()};
     }
     return outcome;
+}
+
+GpuRenderOutcome GlesPhotoRenderer::renderToSurface(const GpuSourceSpan&, ColorSpace,
+    const RenderParams&, const GpuSurfaceDesc&, GpuRenderStatsRequest*, uint64_t) {
+    return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            "GLES direct GPU surface rendering not yet implemented"};
 }
 
 GpuRenderOutcome GlesPhotoRenderer::renderWithOutcome(const ImageData& input, ColorSpace inputSpace,

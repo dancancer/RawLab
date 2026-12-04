@@ -60,7 +60,39 @@ enum class OutputSharpening : int32_t {
 
 enum class RenderOutputTarget : int32_t {
     File = 0,
-    Buffer = 1
+    Buffer = 1,
+    GpuSurface = 2
+};
+
+enum class GpuSurfaceKind : uint32_t {
+    None = 0,
+    MetalIOSurface = 1,
+    D3D11SharedHandle = 2,
+    AndroidHardwareBuffer = 3
+};
+
+struct GpuSurfaceDesc {
+    GpuSurfaceKind kind = GpuSurfaceKind::None;
+    uint32_t pixelFormat = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t strideBytes = 0;
+    uint32_t flags = 0;
+    void* nativeHandle = nullptr;
+    uint64_t resourceOffset = 0;
+    uint32_t usageFlags = 0;
+    uint32_t adapterLuidLow = 0;
+    int32_t adapterLuidHigh = 0;
+};
+
+struct ImageStats;
+
+struct GpuRenderStatsRequest {
+    bool computeHistogram = false;
+    bool computeClipping = false;
+    ImageStats* output = nullptr;
+    bool computed = false;
+    bool clippingComputed = false;
 };
 
 enum class RenderOutputFormat : int32_t {
@@ -154,6 +186,8 @@ struct RenderParams {
     bool applyGeometryOnGpu = false;
     bool applyOutputSharpeningOnGpu = false;
     OwnedPixelBuffer* directOutBuffer = nullptr;
+    const GpuSurfaceDesc* gpuSurface = nullptr;
+    GpuRenderStatsRequest* gpuStats = nullptr;
     std::shared_ptr<const DehazeAnalysis> precomputedDehaze;
     std::shared_ptr<const ClarityField> precomputedClarity;
     std::shared_ptr<const FilmOpticsField> precomputedFilmOptics;

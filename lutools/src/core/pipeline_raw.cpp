@@ -159,7 +159,8 @@ RenderStatus Pipeline::loadRawImage(
     const bool interactive = !forceFullResolution && !normalX3f && !useAI && viewportCache_->interactivePreview &&
         state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 && !state_->photoEffects.active() &&
         params.intent == RenderIntent::Preview &&
-        params.outputTarget == RenderOutputTarget::Buffer &&
+        (params.outputTarget == RenderOutputTarget::Buffer ||
+         params.outputTarget == RenderOutputTarget::GpuSurface) &&
         !(state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera);
     std::string key = wbBaseKey + ":" + std::to_string(static_cast<int>(params.wbMode));
     for (float multiplier : params.wbMul) key += ":" + std::to_string(multiplier);
@@ -352,7 +353,8 @@ RenderStatus Pipeline::loadRawImage(
         WaveletRenderCache::defaultPreviewBudget;
 #endif
     const bool keepMosaic = params.intent == RenderIntent::Preview &&
-        params.outputTarget == RenderOutputTarget::Buffer &&
+        (params.outputTarget == RenderOutputTarget::Buffer ||
+         params.outputTarget == RenderOutputTarget::GpuSurface) &&
         rawCache_->rawCache.size() * sizeof(uint16_t) <= kMosaicRetainBudget;
     if (!keepMosaic && rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
         rawCache_->resetProcessorAndWbValidity();

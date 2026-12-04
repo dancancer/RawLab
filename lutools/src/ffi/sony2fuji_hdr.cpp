@@ -857,6 +857,95 @@ sony2fuji_status sony2fuji_hdr_display_into(
     }
 }
 
+sony2fuji_status sony2fuji_hdr_display_surface(
+    const sony2fuji_hdr_buffer_v1* hdrPlane,
+    const sony2fuji_hdr_buffer_v1* sdrPlane,
+    float display_headroom,
+    float content_headroom,
+    uint32_t flags,
+    const sony2fuji_gpu_surface_desc_v1* target_surface
+) {
+    const bool falseColor = (flags & SONY2FUJI_HDR_DISPLAY_FALSE_COLOR) != 0;
+    const bool bgra8 = (flags & SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB) != 0;
+    const bool contradictory = bgra8 &&
+        ((flags & SONY2FUJI_HDR_DISPLAY_P3) != 0 || (!falseColor && (flags & SONY2FUJI_HDR_DISPLAY_SDR) == 0));
+    if (!target_surface ||
+        target_surface->version != SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION ||
+        target_surface->struct_size < sizeof(*target_surface) ||
+        target_surface->width == 0 ||
+        target_surface->height == 0 ||
+        !target_surface->native_handle ||
+        (flags & ~uint32_t(hdr::kDisplayAllFlags)) != 0 ||
+        contradictory ||
+        (!sdrPlane && !falseColor) ||
+        !std::isfinite(content_headroom) ||
+        content_headroom < 1.0f) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    sony2fuji_status err = SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    if (!validateHdrDisplayPlane(hdrPlane, err) || (sdrPlane && !validateHdrDisplayPlane(sdrPlane, err))) {
+        return err;
+    }
+    if ((sdrPlane && (sdrPlane->width != hdrPlane->width || sdrPlane->height != hdrPlane->height)) ||
+        target_surface->width != hdrPlane->width ||
+        target_surface->height != hdrPlane->height) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (bgra8) {
+        if (target_surface->pixel_format != SONY2FUJI_PIXEL_BGRA8 &&
+            target_surface->pixel_format != SONY2FUJI_PIXEL_RGBA8) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+    } else {
+        if (target_surface->pixel_format != SONY2FUJI_PIXEL_RGBA16) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+    }
+    try {
+        hdr::DisplayPlanes planes;
+        planes.hdr = static_cast<const float*>(hdrPlane->data);
+        planes.hdrStride = static_cast<size_t>(hdrPlane->stride_bytes / sizeof(float));
+        if (sdrPlane) {
+            planes.sdr = static_cast<const float*>(sdrPlane->data);
+            planes.sdrStride = static_cast<size_t>(sdrPlane->stride_bytes / sizeof(float));
+        }
+        planes.dst = nullptr;
+        planes.dstStride = 0;
+        planes.width = hdrPlane->width;
+        planes.height = hdrPlane->height;
+
+        sony2fuji::GpuSurfaceDesc coreSurface;
+        coreSurface.kind = static_cast<sony2fuji::GpuSurfaceKind>(target_surface->surface_kind);
+        coreSurface.pixelFormat = target_surface->pixel_format;
+        coreSurface.width = target_surface->width;
+        coreSurface.height = target_surface->height;
+        coreSurface.strideBytes = target_surface->stride_bytes;
+        coreSurface.flags = target_surface->flags;
+        coreSurface.nativeHandle = target_surface->native_handle;
+        coreSurface.resourceOffset = target_surface->resource_offset;
+        coreSurface.usageFlags = target_surface->usage_flags;
+        coreSurface.adapterLuidLow = target_surface->adapter_luid_low;
+        coreSurface.adapterLuidHigh = target_surface->adapter_luid_high;
+
+        hdr::DisplayResult outResult = hdr::DisplayResult::Ok;
+        hdr::HdrGpuOutcome outcome;
+        const bool ok = hdr::hdrGpuMapDisplaySurface(
+            planes, display_headroom, content_headroom, flags,
+            coreSurface, outResult, hdr::currentHdrGpuMode(), &outcome);
+        if (!ok) {
+            return outcome.supported ? SONY2FUJI_STATUS_PROCESSING_ERROR : SONY2FUJI_STATUS_UNSUPPORTED;
+        }
+        switch (outResult) {
+            case hdr::DisplayResult::Ok: return SONY2FUJI_STATUS_OK;
+            case hdr::DisplayResult::NonFinite: return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+            case hdr::DisplayResult::Unrepresentable: return SONY2FUJI_STATUS_PROCESSING_ERROR;
+        }
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
 sony2fuji_status sony2fuji_hdr_create_hsl_probe(sony2fuji_session* sessionHandle, const sony2fuji_hdr_image_pair_v1* source,
     const sony2fuji_hdr_request_v1* request, uint64_t sourceRevision, uint64_t requestRevision,
     sony2fuji_hsl_probe** outProbe, sony2fuji_hdr_diagnostic_v1* diagnostic) {

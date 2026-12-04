@@ -345,6 +345,8 @@ public:
         RenderOutputFormat outputFormat = RenderOutputFormat::PNG;
         std::string outputPath;
         uint32_t jpegQuality = 95;
+        const GpuSurfaceDesc* gpuSurface = nullptr;
+        GpuRenderStatsRequest* gpuStats = nullptr;
     };
 
     struct FastFullResGpuQuery {

@@ -886,6 +886,15 @@ bool glesHdrMapDisplay(
     }
 }
 
+bool glesHdrMapDisplaySurface(
+    const RGB*, const RGB*, uint32_t, uint32_t,
+    float, float, uint32_t,
+    const sony2fuji::GpuSurfaceDesc&, DisplayResult& outResult, HdrGpuOutcome& outcome) {
+    outResult = DisplayResult::Ok;
+    outcome = {false, false, HdrGpuBackend::Gles, "GLES HDR display surface not yet implemented"};
+    return false;
+}
+
 } // namespace sony2fuji::hdr::detail
 
 #endif // SONY2FUJI_ENABLE_GLES

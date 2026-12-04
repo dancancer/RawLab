@@ -8,7 +8,13 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
-internal sealed record RenderedImage(BitmapSource Image, BitmapSource? Clipping, uint[] Histogram, double Shadows, double Highlights, float Baseline, (double Temperature,double Tint)? WhiteBalance, int Backend, LensInfo? Lens = null, int NativeWidth = 0, int NativeHeight = 0, HDRRenderedPair? HDR = null, Native.GpuFallbackReason FallbackReason = Native.GpuFallbackReason.None, string? GpuError = null);
+internal sealed record RenderedImage(BitmapSource Image, BitmapSource? Clipping, uint[] Histogram, double Shadows, double Highlights, float Baseline, (double Temperature,double Tint)? WhiteBalance, int Backend, LensInfo? Lens = null, int NativeWidth = 0, int NativeHeight = 0, HDRRenderedPair? HDR = null, Native.GpuFallbackReason FallbackReason = Native.GpuFallbackReason.None, string? GpuError = null)
+{
+    public ImageSource DisplayImage { get; init; } = Image;
+    public int PixelWidth { get; init; } = Image.PixelWidth;
+    public int PixelHeight { get; init; } = Image.PixelHeight;
+    public IDisposable? DisplayResource { get; init; }
+}
 internal sealed record PreviewFrame(RenderedImage Neutral,RenderedImage Result);
 internal sealed record EmbeddedPreview(BitmapSource? Image,int Width,int Height);
 internal sealed partial class RenderEngine : IDisposable
@@ -39,7 +45,7 @@ internal sealed partial class RenderEngine : IDisposable
     internal bool HasOriginal => original != null;
     // The optional result cache is separate from the active comparison image.
     internal long CachedPreviewBytes => previewCache.TotalBytes;
-    private static long ImageBytes(RenderedImage value)=>(long)value.Image.PixelWidth*value.Image.PixelHeight*4*(value.Clipping==null ? 1 : 2) +
+    private static long ImageBytes(RenderedImage value)=>(long)value.PixelWidth*value.PixelHeight*4*(value.Clipping==null ? 1 : 2) +
         (value.HDR is { } pair ? (long)pair.HDR.RGB.Length * sizeof(float) + (long)pair.SDR.RGB.Length * sizeof(float) : 0);
     private static long FrameBytes(PreviewFrame frame)=>ImageBytes(frame.Result)+
         (ReferenceEquals(frame.Neutral,frame.Result) ? 0 : ImageBytes(frame.Neutral));

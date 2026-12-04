@@ -917,6 +917,53 @@ int main() {
                 ABI_FIELD(sony2fuji_sony_focus_render_decision, tap_box),
             },
         },
+        {
+            "sony2fuji_gpu_surface_desc_v1",
+            sizeof(sony2fuji_gpu_surface_desc_v1),
+            {
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, version),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, struct_size),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, surface_kind),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, pixel_format),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, width),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, height),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, stride_bytes),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, flags),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, native_handle),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, resource_offset),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, usage_flags),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, adapter_luid_low),
+                ABI_FIELD(sony2fuji_gpu_surface_desc_v1, adapter_luid_high),
+            },
+        },
+        {
+            "sony2fuji_gpu_surface_caps_v1",
+            sizeof(sony2fuji_gpu_surface_caps_v1),
+            {
+                ABI_FIELD(sony2fuji_gpu_surface_caps_v1, version),
+                ABI_FIELD(sony2fuji_gpu_surface_caps_v1, struct_size),
+                ABI_FIELD(sony2fuji_gpu_surface_caps_v1, supported_surface_kinds),
+                ABI_FIELD(sony2fuji_gpu_surface_caps_v1, adapter_luid_low),
+                ABI_FIELD(sony2fuji_gpu_surface_caps_v1, adapter_luid_high),
+                ABI_FIELD(sony2fuji_gpu_surface_caps_v1, reserved),
+            },
+        },
+        {
+            "sony2fuji_image_stats_result_v1",
+            sizeof(sony2fuji_image_stats_result_v1),
+            {
+                ABI_FIELD(sony2fuji_image_stats_result_v1, version),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, struct_size),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, flags),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, width),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, height),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, bins),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, shadows),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, highlights),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, clipping_computed),
+                ABI_FIELD(sony2fuji_image_stats_result_v1, clipping_mask),
+            },
+        },
 
         // lutools/include/sony2fuji/ffi/sony2fuji_hdr.h
         {

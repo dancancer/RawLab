@@ -10,6 +10,11 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#if __has_include(<IOSurface/IOSurface.h>)
+#import <IOSurface/IOSurface.h>
+#elif __has_include(<IOSurface/IOSurfaceRef.h>)
+#import <IOSurface/IOSurfaceRef.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +45,7 @@ struct MetalHdrContext {
     id<MTLComputePipelineState> outSharpenPipe = nil;
     id<MTLComputePipelineState> analyzePipe = nil;
     id<MTLComputePipelineState> displayPipe = nil;
+    id<MTLComputePipelineState> displayTexturePipe = nil;
     bool initialized = false;
     std::string initError;
 
@@ -97,7 +103,8 @@ struct MetalHdrContext {
                 makePipe(@"hdr_effects_kernel", effectsPipe) &&
                 makePipe(@"hdr_output_sharpen_kernel", outSharpenPipe) &&
                 makePipe(@"hdr_analyze_luminance_kernel", analyzePipe) &&
-                makePipe(@"hdr_map_display_kernel", displayPipe);
+                makePipe(@"hdr_map_display_kernel", displayPipe) &&
+                makePipe(@"hdr_map_display_texture_kernel", displayTexturePipe);
             if (!ok) {
                 retry.failed(now);
                 if (outError) *outError = initError;
@@ -681,6 +688,113 @@ bool metalHdrMapDisplay(
             std::memcpy(dst + static_cast<size_t>(y) * dstStride,
                         srcBytes + static_cast<size_t>(y) * dstStride,
                         pixelRowBytes);
+        }
+        outcome = {true, true, HdrGpuBackend::Metal, {}};
+        return true;
+    }
+}
+
+bool metalHdrMapDisplaySurface(
+    const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
+    float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome) {
+    outResult = DisplayResult::Ok;
+    if (surface.kind != sony2fuji::GpuSurfaceKind::MetalIOSurface || !surface.nativeHandle ||
+        surface.width != width || surface.height != height) {
+        outcome = {false, false, HdrGpuBackend::Metal, "Unsupported target surface for Metal HDR display"};
+        return false;
+    }
+    const bool bgra8 = (flags & kDisplayBgra8Srgb) != 0u;
+    MTLPixelFormat mtlFormat = MTLPixelFormatInvalid;
+    size_t expectedBpe = 0;
+    if (bgra8) {
+        if (surface.pixelFormat == 3u) {
+            mtlFormat = MTLPixelFormatBGRA8Unorm;
+            expectedBpe = 4u;
+        } else if (surface.pixelFormat == 1u) {
+            mtlFormat = MTLPixelFormatRGBA8Unorm;
+            expectedBpe = 4u;
+        } else {
+            outcome = {false, false, HdrGpuBackend::Metal, "Unsupported 8-bit HDR display surface pixel format"};
+            return false;
+        }
+    } else {
+        if (surface.pixelFormat == 2u) {
+            mtlFormat = MTLPixelFormatRGBA16Float;
+            expectedBpe = 8u;
+        } else {
+            outcome = {false, false, HdrGpuBackend::Metal, "Unsupported float16 HDR display surface pixel format"};
+            return false;
+        }
+    }
+    auto& ctx = sharedMetalContext();
+    std::string err;
+    if (!ctx.ensureReady(&err)) {
+        outcome = {false, false, HdrGpuBackend::Metal, err};
+        return false;
+    }
+    @autoreleasepool {
+        IOSurfaceRef ioSurface = static_cast<IOSurfaceRef>(surface.nativeHandle);
+        const size_t surfW = IOSurfaceGetWidth(ioSurface);
+        const size_t surfH = IOSurfaceGetHeight(ioSurface);
+        const size_t surfBpe = IOSurfaceGetBytesPerElement(ioSurface);
+        const size_t surfRow = IOSurfaceGetBytesPerRow(ioSurface);
+        if (surfW < width || surfH < height || surfBpe != expectedBpe ||
+            surfRow < static_cast<size_t>(width) * expectedBpe) {
+            outcome = {false, false, HdrGpuBackend::Metal, "IOSurface layout does not match HDR display format"};
+            return false;
+        }
+        MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:mtlFormat
+                                                                                      width:width
+                                                                                     height:height
+                                                                                  mipmapped:NO];
+        desc.usage = MTLTextureUsageShaderWrite;
+        id<MTLTexture> outTex = [ctx.device newTextureWithDescriptor:desc iosurface:ioSurface plane:0];
+        if (!outTex) {
+            outcome = {false, true, HdrGpuBackend::Metal, "Failed to wrap IOSurface as Metal texture"};
+            return false;
+        }
+        const size_t count = static_cast<size_t>(width) * height;
+        id<MTLBuffer> hdrBuf = allocShared(ctx.device, count * sizeof(RGB), packedHdr);
+        id<MTLBuffer> sdrBuf = allocShared(ctx.device, count * sizeof(RGB), packedSdr);
+        id<MTLBuffer> errBuf = allocShared(ctx.device, 16u);
+        if (!hdrBuf || !sdrBuf || !errBuf) {
+            outcome = {false, false, HdrGpuBackend::Metal, "Metal display buffer exceeds device limit"};
+            return false;
+        }
+        const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
+        std::memcpy(errBuf.contents, initFlags, sizeof(initFlags));
+        const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
+            static_cast<int>(width), static_cast<int>(height),
+            displayHeadroom, contentHeadroom, flags, static_cast<uint32_t>(surfRow));
+        id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+        [enc setComputePipelineState:ctx.displayTexturePipe];
+        [enc setBuffer:hdrBuf offset:0 atIndex:0];
+        [enc setBuffer:sdrBuf offset:0 atIndex:1];
+        [enc setTexture:outTex atIndex:0];
+        [enc setBuffer:errBuf offset:0 atIndex:2];
+        [enc setBytes:&dp length:sizeof(dp) atIndex:3];
+        const NSUInteger maxT = std::max<NSUInteger>(1u, ctx.displayTexturePipe.maxTotalThreadsPerThreadgroup);
+        const NSUInteger tx = std::min<NSUInteger>(16u, maxT);
+        const NSUInteger ty = std::max<NSUInteger>(1u, std::min<NSUInteger>(16u, maxT / tx));
+        [enc dispatchThreadgroups:MTLSizeMake((width + tx - 1u) / tx, (height + ty - 1u) / ty, 1u)
+            threadsPerThreadgroup:MTLSizeMake(tx, ty, 1u)];
+        [enc endEncoding];
+        if (!waitCommandBuffer(cmd, err)) {
+            outcome = {false, true, HdrGpuBackend::Metal, err};
+            return false;
+        }
+        const auto* e = static_cast<const uint32_t*>(errBuf.contents);
+        if (e[0] != 0xFFFFFFFFu || e[1] != 0xFFFFFFFFu) {
+            if (e[1] < e[0]) {
+                outResult = DisplayResult::Unrepresentable;
+                outcome = {true, true, HdrGpuBackend::Metal, "Half-float overflow"};
+            } else {
+                outResult = DisplayResult::NonFinite;
+                outcome = {true, true, HdrGpuBackend::Metal, "Nonfinite HDR display input"};
+            }
+            return true;
         }
         outcome = {true, true, HdrGpuBackend::Metal, {}};
         return true;

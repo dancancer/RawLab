@@ -1,6 +1,7 @@
 #include "test_harness.h"
 #include "core/cpu_executor.h"
 #include "core/parallel_pixels.h"
+#include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>
 #include <atomic>
@@ -199,6 +200,33 @@ void testCParallelForHookContract() {
     checkPass(ok, "parallelForC dispatches every index [0, count) exactly once");
 }
 
+void testRecommendedConcurrencyContract() {
+    const uint32_t budget = static_cast<uint32_t>(CpuExecutor::budget());
+    for (uint32_t stage : {0u, 1u, 2u, 3u, 99u}) {
+        const uint32_t rec = sony2fuji_executor_recommended_concurrency(stage);
+        checkPass(rec >= 1u && rec <= budget, "sony2fuji_executor_recommended_concurrency bounded by CpuExecutor::budget()");
+    }
+    checkPass(sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_ALL) == budget,
+              "STAGE_ALL matches CpuExecutor::budget()");
+    checkPass(sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_DEVELOP) == 1u,
+              "STAGE_DEVELOP serializes GPU stage concurrency to 1");
+    {
+        CpuExecutor::ScopedMaxThreads two(2);
+        checkPass(sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_ALL) == 2u,
+                  "ScopedMaxThreads(2) bounds STAGE_ALL to 2");
+        checkPass(sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_DECODE) <= 2u &&
+                  sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_DECODE) >= 1u,
+                  "ScopedMaxThreads(2) bounds STAGE_DECODE in [1, 2]");
+    }
+    {
+        CpuExecutor::ScopedMaxThreads one(1);
+        checkPass(sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_DECODE) == 1u,
+                  "ScopedMaxThreads(1) clamps STAGE_DECODE to 1");
+        checkPass(sony2fuji_executor_recommended_concurrency(SONY2FUJI_EXECUTOR_STAGE_ENCODE) == 1u,
+                  "ScopedMaxThreads(1) clamps STAGE_ENCODE to 1");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -209,5 +237,6 @@ int main() {
     testSmallRangeInlineAndForkSafe();
     testCancellationAndExceptions();
     testCParallelForHookContract();
+    testRecommendedConcurrencyContract();
     return rawlab::test::failureCount() == 0 ? 0 : 1;
 }

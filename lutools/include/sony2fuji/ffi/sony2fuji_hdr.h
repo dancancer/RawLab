@@ -766,6 +766,15 @@ sony2fuji_status sony2fuji_hdr_create_hsl_probe_committed(
     sony2fuji_hdr_diagnostic_v1* diagnostic
 );
 
+sony2fuji_status sony2fuji_hdr_display_surface(
+    const sony2fuji_hdr_buffer_v1* hdrPlane,
+    const sony2fuji_hdr_buffer_v1* sdrPlane,
+    float display_headroom,
+    float content_headroom,
+    uint32_t flags,
+    const sony2fuji_gpu_surface_desc_v1* target_surface
+);
+
 #ifdef __cplusplus
 }
 #endif

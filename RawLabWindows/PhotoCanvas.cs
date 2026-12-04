@@ -112,7 +112,8 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private static readonly DependencyProperty OverlayGridWidthProperty=DependencyProperty.Register("OverlayGridWidth",typeof(double),typeof(PhotoCanvas),new FrameworkPropertyMetadata(.6,(owner,_)=>((PhotoCanvas)owner).DrawCrop()));
     private Brush OverlayInk=>(Brush)GetValue(OverlayInkProperty);
     private Brush OverlayPaper=>(Brush)GetValue(OverlayPaperProperty);
-    private BitmapSource? image,mask,comparison,comparisonMask;
+    private ImageSource? image,comparison;
+    private BitmapSource? mask,comparisonMask;
     private Viewport? viewport;
     private Point? drag;
     private bool draggingDivider,comparisonEnabled,showingBefore,photoMargin,panning;
@@ -124,7 +125,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     public event Action? DividerChanged;
     public bool PhotoMargin {get=>photoMargin;set{if(photoMargin==value)return;photoMargin=value;UpdateTransform();}}
     public bool ShowingBefore {get=>showingBefore;set{showingBefore=value;UpdateComparison();}}
-    internal BitmapSource? ImageSource => image;
+    internal ImageSource? ImageSource => image;
     internal BitmapSource? MaskSource => mask;
     internal Point? DragPoint => drag;
     internal DispatcherTimer HoldTimer => holdTimer;
@@ -145,14 +146,14 @@ public sealed partial class PhotoCanvas : FrameworkElement
     public double Divider { get=>divider; set { if(!double.IsFinite(value))throw new ArgumentOutOfRangeException(nameof(value));divider=Math.Clamp(value,0,1);UpdateComparison();DividerChanged?.Invoke(); } }
     public bool ShowClipping { get=>showClipping; set {if(showClipping==value)return;showClipping=value;DrawImages();} }
     public Viewport? Viewport { get => viewport; set { if(viewport!=null) viewport.Changed-=UpdateTransform; viewport=value; if(value!=null)value.Changed+=UpdateTransform;UpdateTransform(); } }
-    public void SetImage(BitmapSource? source,BitmapSource? clipping) { if(ReferenceEquals(image,source) && ReferenceEquals(mask,clipping))return;image=source; mask=clipping;DrawImages();UpdateTransform(); }
+    public void SetImage(ImageSource? source,BitmapSource? clipping) { if(ReferenceEquals(image,source) && ReferenceEquals(mask,clipping))return;image=source; mask=clipping;DrawImages();UpdateTransform(); }
     internal void SetClippingMask(BitmapSource clipping)
     {
         if (ReferenceEquals(mask, clipping)) return;
         mask = clipping;
         DrawImages();
     }
-    public void SetComparison(BitmapSource? source,BitmapSource? clipping) { if(ReferenceEquals(comparison,source) && ReferenceEquals(comparisonMask,clipping))return;comparison=source;comparisonMask=clipping;DrawImages();UpdateComparison(); }
+    public void SetComparison(ImageSource? source,BitmapSource? clipping) { if(ReferenceEquals(comparison,source) && ReferenceEquals(comparisonMask,clipping))return;comparison=source;comparisonMask=clipping;DrawImages();UpdateComparison(); }
     public PhotoCanvas()
     {
         SetResourceReference(CanvasBrushProperty,"CanvasSurface");
@@ -229,7 +230,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private void DrawImages()
     {
         ContentVersion++;
-        static void Draw(DrawingVisual visual,BitmapSource? bitmap,BitmapSource? clipping,bool show)
+        static void Draw(DrawingVisual visual,ImageSource? bitmap,BitmapSource? clipping,bool show)
         {
             using var dc=visual.RenderOpen();
             if(bitmap==null)return;
@@ -239,10 +240,16 @@ public sealed partial class PhotoCanvas : FrameworkElement
         Draw(referenceDrawing,comparison,comparisonMask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled);
         Draw(editedDrawing,image,mask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled);
     }
+    private static Size ImagePixelSize(ImageSource source) => source switch
+    {
+        BitmapSource bitmap => new Size(bitmap.PixelWidth, bitmap.PixelHeight),
+        System.Windows.Interop.D3DImage d3d => new Size(d3d.PixelWidth, d3d.PixelHeight),
+        _ => new Size(source.Width, source.Height),
+    };
     private void UpdateTransform()
     {
         if(Viewport==null)return;
-        var size=Viewport.SourceSize.Width>0 ? Viewport.SourceSize : image!=null ? new Size(image.PixelWidth,image.PixelHeight) : default;
+        var size=Viewport.SourceSize.Width>0 ? Viewport.SourceSize : image!=null ? ImagePixelSize(image) : default;
         var dpi=VisualTreeHelper.GetDpi(this);
         var margin=WorkspaceLayout.ContentCanvasMargin(PhotoMargin);
         if(image!=null)

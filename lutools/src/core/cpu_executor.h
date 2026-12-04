@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 
 namespace sony2fuji {
@@ -19,6 +20,7 @@ public:
     static int effectiveThreads(int callerThreadCap = 0);
     static int subBudget();
     static int aiIntraOpThreads();
+    static uint32_t recommendedConcurrency(uint32_t stageKind) noexcept;
     static bool inWorker();
 
     static void parallelForRanges(size_t itemCount, size_t minGrain, void* context, RangeCallback callback);

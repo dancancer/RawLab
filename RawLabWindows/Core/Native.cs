@@ -317,7 +317,61 @@ internal static partial class Native
         public float CropScale;
     }
     internal const int PixelFormatRgba8 = 1;
+    internal const int PixelFormatRgba16 = 2;
     internal const int PixelFormatBgra8 = 3;
+    internal const int OutputTargetFile = 0;
+    internal const int OutputTargetBuffer = 1;
+    internal const int OutputTargetGpuSurface = 2;
+    internal const uint GpuSurfaceDescVersion = 1u;
+    internal const uint GpuSurfaceCapsVersion = 1u;
+    internal const uint ImageStatsResultVersion = 1u;
+    internal const uint StatsHistogramFlag = 1u;
+    internal const uint StatsClippingFlag = 2u;
+
+    internal enum GpuSurfaceKind
+    {
+        None = 0,
+        MetalIosurface = 1,
+        D3d11SharedHandle = 2,
+        AndroidHardwareBuffer = 3,
+    }
+
+    internal enum ExecutorStageKind
+    {
+        All = 0,
+        Decode = 1,
+        Develop = 2,
+        Encode = 3,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GpuSurfaceDesc
+    {
+        public uint Version, StructSize, SurfaceKind, PixelFormat;
+        public uint Width, Height, StrideBytes, Flags;
+        public IntPtr NativeHandle;
+        public ulong ResourceOffset;
+        public uint UsageFlags, AdapterLuidLow;
+        public int AdapterLuidHigh;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GpuSurfaceCaps
+    {
+        public uint Version, StructSize, SupportedSurfaceKinds, AdapterLuidLow;
+        public int AdapterLuidHigh;
+        public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ImageStatsResult
+    {
+        public uint Version, StructSize, Flags, Width, Height;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 768)] public uint[] Bins;
+        public uint Shadows, Highlights, ClippingComputed;
+        public Buffer ClippingMask;
+    }
+
     internal const uint InspectionSampleVersion = 1u;
 
     internal enum InspectionOverlayMode
@@ -1056,4 +1110,57 @@ internal static partial class Native
         ulong requestRevision,
         out IntPtr outProbe,
         ref HDRDiagnostic diagnostic);
+
+    // ── M5: GPU Surface Display, Resident Stats & Bounded Batch Concurrency ──
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_gpu_query_surface_caps(
+        uint gpuMode,
+        ref GpuSurfaceCaps outCaps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_render_surface(
+        Session session,
+        ref RenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
+        ref GpuSurfaceDesc targetSurface,
+        IntPtr outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = nameof(sony2fuji_session_render_surface))]
+    internal static extern int sony2fuji_session_render_surface_with_stats(
+        Session session,
+        ref RenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
+        ref GpuSurfaceDesc targetSurface,
+        ref ImageStatsResult outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_render_surface_committed(
+        Session session,
+        ref RenderOptions options,
+        ref GpuSurfaceDesc targetSurface,
+        IntPtr outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = nameof(sony2fuji_session_render_surface_committed))]
+    internal static extern int sony2fuji_session_render_surface_committed_with_stats(
+        Session session,
+        ref RenderOptions options,
+        ref GpuSurfaceDesc targetSurface,
+        ref ImageStatsResult outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint sony2fuji_executor_recommended_concurrency(uint stageKind);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_display_surface(
+        ref HDRBuffer hdrPlane,
+        IntPtr sdrPlane,
+        float displayHeadroom,
+        float contentHeadroom,
+        uint flags,
+        ref GpuSurfaceDesc targetSurface);
 }

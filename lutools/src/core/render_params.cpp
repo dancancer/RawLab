@@ -44,8 +44,10 @@ bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t
     if (isDngFileOutput(params) && exceedsRenderedDngCapacity(width, height)) {
         return true;
     }
-    if (params.outputTarget == RenderOutputTarget::Buffer) {
-        const uint64_t channels = params.outputFormat == RenderOutputFormat::RGBA8 ? 4u : 3u;
+    if (params.outputTarget == RenderOutputTarget::Buffer ||
+        params.outputTarget == RenderOutputTarget::GpuSurface) {
+        const uint64_t channels = (params.outputTarget == RenderOutputTarget::GpuSurface ||
+                                   params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u;
         if (uint64_t(width) * channels > std::numeric_limits<uint32_t>::max()) {
             return true;
         }
@@ -188,6 +190,14 @@ RenderStatus validateRenderParams(const RenderParams& params, bool hasOutputBuff
         }
     } else if (params.outputTarget == RenderOutputTarget::Buffer) {
         if (!hasOutputBuffer) {
+            return RenderStatus::InvalidArgument;
+        }
+    } else if (params.outputTarget == RenderOutputTarget::GpuSurface) {
+        if (!params.gpuSurface ||
+            params.gpuSurface->kind == GpuSurfaceKind::None ||
+            !params.gpuSurface->nativeHandle ||
+            params.gpuSurface->width == 0 ||
+            params.gpuSurface->height == 0) {
             return RenderStatus::InvalidArgument;
         }
     } else {

@@ -860,6 +860,53 @@
       ]
     },
     {
+      "name": "sony2fuji_gpu_surface_desc_v1",
+      "size": 64,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "surface_kind", "offset": 8, "size": 4},
+        {"name": "pixel_format", "offset": 12, "size": 4},
+        {"name": "width", "offset": 16, "size": 4},
+        {"name": "height", "offset": 20, "size": 4},
+        {"name": "stride_bytes", "offset": 24, "size": 4},
+        {"name": "flags", "offset": 28, "size": 4},
+        {"name": "native_handle", "offset": 32, "size": 8},
+        {"name": "resource_offset", "offset": 40, "size": 8},
+        {"name": "usage_flags", "offset": 48, "size": 4},
+        {"name": "adapter_luid_low", "offset": 52, "size": 4},
+        {"name": "adapter_luid_high", "offset": 56, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_gpu_surface_caps_v1",
+      "size": 24,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "supported_surface_kinds", "offset": 8, "size": 4},
+        {"name": "adapter_luid_low", "offset": 12, "size": 4},
+        {"name": "adapter_luid_high", "offset": 16, "size": 4},
+        {"name": "reserved", "offset": 20, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_image_stats_result_v1",
+      "size": 3136,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "flags", "offset": 8, "size": 4},
+        {"name": "width", "offset": 12, "size": 4},
+        {"name": "height", "offset": 16, "size": 4},
+        {"name": "bins", "offset": 20, "size": 3072},
+        {"name": "shadows", "offset": 3092, "size": 4},
+        {"name": "highlights", "offset": 3096, "size": 4},
+        {"name": "clipping_computed", "offset": 3100, "size": 4},
+        {"name": "clipping_mask", "offset": 3104, "size": 32}
+      ]
+    },
+    {
       "name": "sony2fuji_hdr_diagnostic_v1",
       "size": 16,
       "fields": [
@@ -2819,6 +2866,30 @@
       "symbol": "sony2fuji_sony_import_bind_listing_json"
     },
     {
+      "name": "sony2fuji_gpu_query_surface_caps",
+      "return_type": "sony2fuji_status",
+      "params": ["uint32_t", "sony2fuji_gpu_surface_caps_v1*"],
+      "symbol": "sony2fuji_gpu_query_surface_caps"
+    },
+    {
+      "name": "sony2fuji_session_render_surface",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "const char*", "const sony2fuji_gpu_surface_desc_v1*", "sony2fuji_image_stats_result_v1*", "sony2fuji_viewport_roi_result*"],
+      "symbol": "sony2fuji_session_render_surface"
+    },
+    {
+      "name": "sony2fuji_session_render_surface_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "const sony2fuji_gpu_surface_desc_v1*", "sony2fuji_image_stats_result_v1*", "sony2fuji_viewport_roi_result*"],
+      "symbol": "sony2fuji_session_render_surface_committed"
+    },
+    {
+      "name": "sony2fuji_executor_recommended_concurrency",
+      "return_type": "uint32_t",
+      "params": ["uint32_t"],
+      "symbol": "sony2fuji_executor_recommended_concurrency"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -3201,6 +3272,12 @@
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_hdr_image_pair_v1*", "const sony2fuji_hdr_render_options_v1*", "uint64_t", "uint64_t", "sony2fuji_hsl_probe**", "sony2fuji_hdr_diagnostic_v1*"],
       "symbol": "sony2fuji_hdr_create_hsl_probe_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_display_surface",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_hdr_buffer_v1*", "const sony2fuji_hdr_buffer_v1*", "float", "float", "uint32_t", "const sony2fuji_gpu_surface_desc_v1*"],
+      "symbol": "sony2fuji_hdr_display_surface"
     }
   ],
   "enums": [
@@ -3325,7 +3402,8 @@
       "size": 4,
       "values": [
         {"name": "SONY2FUJI_TARGET_FILE", "value": 0},
-        {"name": "SONY2FUJI_TARGET_BUFFER", "value": 1}
+        {"name": "SONY2FUJI_TARGET_BUFFER", "value": 1},
+        {"name": "SONY2FUJI_TARGET_GPU_SURFACE", "value": 2}
       ]
     },
     {
@@ -3610,6 +3688,34 @@
         {"name": "SONY2FUJI_SONY_SESSION_ACTION_RECV_EVT", "value": 5},
         {"name": "SONY2FUJI_SONY_SESSION_ACTION_SLEEP_MS", "value": 6},
         {"name": "SONY2FUJI_SONY_SESSION_ACTION_ERROR", "value": 7}
+      ]
+    },
+    {
+      "enum": "sony2fuji_gpu_surface_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_GPU_SURFACE_NONE", "value": 0},
+        {"name": "SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE", "value": 1},
+        {"name": "SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE", "value": 2},
+        {"name": "SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER", "value": 3}
+      ]
+    },
+    {
+      "enum": "sony2fuji_stats_flag",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_STATS_HISTOGRAM", "value": 1},
+        {"name": "SONY2FUJI_STATS_CLIPPING", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_executor_stage_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_ALL", "value": 0},
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_DECODE", "value": 1},
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_DEVELOP", "value": 2},
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_ENCODE", "value": 3}
       ]
     },
     {

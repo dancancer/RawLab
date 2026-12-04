@@ -86,6 +86,9 @@ public:
     GpuRenderOutcome renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
+    GpuRenderOutcome renderToSurface(const GpuSourceSpan& input, ColorSpace inputSpace,
+        const RenderParams& params, const GpuSurfaceDesc& surface,
+        GpuRenderStatsRequest* stats, uint64_t decodeRevision);
     bool render(const ImageData& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);

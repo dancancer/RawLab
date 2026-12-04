@@ -337,8 +337,8 @@ public partial class MainWindow
                         try { viewport.SetSourceSize(rendered.NativeWidth,rendered.NativeHeight); }
                         finally { syncing=false; }
                         if (work.Settings.Geometry.IsIdentity)
-                            sourceNativeSize = (rendered.NativeWidth > 0 ? rendered.NativeWidth : rendered.Image.PixelWidth,
-                                                rendered.NativeHeight > 0 ? rendered.NativeHeight : rendered.Image.PixelHeight);
+                            sourceNativeSize = (rendered.NativeWidth > 0 ? rendered.NativeWidth : rendered.PixelWidth,
+                                                rendered.NativeHeight > 0 ? rendered.NativeHeight : rendered.PixelHeight);
                         renderedGpuMode=work.GpuMode;
                         if(work.Compare) {
                             neutralResult=neutral;neutralRevision=openRevision;acceptedReference=new(frameSource,PhotoInput.IsRaster(work.File),work.Settings.Processing,work.Settings.Geometry,work.Settings.Lens,work.Edge,work.Settings.IsHDREditing,work.Settings.X3fMode,NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null));
@@ -375,7 +375,7 @@ public partial class MainWindow
                     // W1（#301 收口）：仅在当前帧满足 OpenRevision/EditRevision 时绑定提示，
                     // Refine 或待执行缩放预览先保留，直到最终稳态帧消费一次并保持活跃横幅引用待清理。
                     var isSettledFrame = !WillScheduleNextPreview(work, current, failure);
-                    Func<string> cleanPreviewStatus = () => $"{(work.Interactive ? Loc.Text("交互预览") : work.Edge==0 ? Loc.Text("原尺寸") : Loc.Text("预览"))} {rendered.Image.PixelWidth} × {rendered.Image.PixelHeight} · {Path.GetFileName(work.File)}";
+                    Func<string> cleanPreviewStatus = () => $"{(work.Interactive ? Loc.Text("交互预览") : work.Edge==0 ? Loc.Text("原尺寸") : Loc.Text("预览"))} {rendered.PixelWidth} × {rendered.PixelHeight} · {Path.GetFileName(work.File)}";
                     var (nextBannerState, status) = transferNoticeBanner.DeliverRender(
                         work.OpenRevision,
                         editRevision,
@@ -403,8 +403,8 @@ public partial class MainWindow
                             fellBack ? "Preview fell back to CPU" : "Exact preview rendered",
                             new()
                             {
-                                ["width"] = rendered.Image.PixelWidth.ToString(),
-                                ["height"] = rendered.Image.PixelHeight.ToString(),
+                                ["width"] = rendered.PixelWidth.ToString(),
+                                ["height"] = rendered.PixelHeight.ToString(),
                                 ["backend"] = rendered.Backend.ToString(),
                             },
                             level: fellBack ? "warn" : "info");

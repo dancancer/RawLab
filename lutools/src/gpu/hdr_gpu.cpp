@@ -792,4 +792,69 @@ bool hdrGpuMapDisplay(
     return ok;
 }
 
+bool hdrGpuMapDisplaySurface(
+    const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom, uint32_t flags,
+    const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult,
+    GpuMode mode, HdrGpuOutcome* outcome) {
+    if (mode == GpuMode::Off) {
+        setOutcome(outcome, false, false, HdrGpuBackend::None, "GPU disabled");
+        return false;
+    }
+    if (!planes.hdr || planes.width == 0u || planes.height == 0u ||
+        surface.kind == sony2fuji::GpuSurfaceKind::None || !surface.nativeHandle ||
+        surface.width != planes.width || surface.height != planes.height) {
+        setOutcome(outcome, false, false, HdrGpuBackend::None, "Invalid display surface planes");
+        return false;
+    }
+    const auto backend = activeHdrGpuBackend();
+    if (backend == HdrGpuBackend::None) {
+        setOutcome(outcome, false, false, HdrGpuBackend::None, "No active HDR GPU backend");
+        return false;
+    }
+    std::vector<RGB> packedHdr;
+    std::vector<RGB> packedSdr;
+    const RGB* hdrPtr = reinterpret_cast<const RGB*>(planes.hdr);
+    if (planes.hdrStride != static_cast<size_t>(planes.width) * 3u) {
+        packFloatRowsToRgb(planes.hdr, planes.width, planes.height, planes.hdrStride, packedHdr);
+        hdrPtr = packedHdr.data();
+    }
+    const RGB* sdrPtr = nullptr;
+    if (planes.sdr) {
+        if (planes.sdrStride != static_cast<size_t>(planes.width) * 3u) {
+            packFloatRowsToRgb(planes.sdr, planes.width, planes.height, planes.sdrStride, packedSdr);
+            sdrPtr = packedSdr.data();
+        } else {
+            sdrPtr = reinterpret_cast<const RGB*>(planes.sdr);
+        }
+    } else {
+        sdrPtr = hdrPtr;
+    }
+
+    HdrGpuOutcome localOutcome;
+    bool ok = false;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (backend == HdrGpuBackend::Metal) {
+        ok = detail::metalHdrMapDisplaySurface(
+            hdrPtr, sdrPtr, planes.width, planes.height,
+            displayHeadroom, contentHeadroom, flags, surface, outResult, localOutcome);
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+    if (backend == HdrGpuBackend::D3D11) {
+        ok = detail::d3d11HdrMapDisplaySurface(
+            hdrPtr, sdrPtr, planes.width, planes.height,
+            displayHeadroom, contentHeadroom, flags, surface, outResult, localOutcome);
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (backend == HdrGpuBackend::Gles) {
+        ok = detail::glesHdrMapDisplaySurface(
+            hdrPtr, sdrPtr, planes.width, planes.height,
+            displayHeadroom, contentHeadroom, flags, surface, outResult, localOutcome);
+    }
+#endif
+    setOutcome(outcome, localOutcome.executed, localOutcome.supported, localOutcome.backend, localOutcome.message);
+    return ok;
+}
+
 } // namespace sony2fuji::hdr

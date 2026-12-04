@@ -301,6 +301,8 @@ internal static class AbiLayoutChecks
         new("sony2fuji_x3f_mode", typeof(X3fMode), "SONY2FUJI_X3F_"),
         new("sony2fuji_curve_mode", typeof(ToneCurveMode), "SONY2FUJI_CURVE_"),
         new("sony2fuji_intent", typeof(HDRIntent), "SONY2FUJI_INTENT_"),
+        new("sony2fuji_gpu_surface_kind", typeof(Native.GpuSurfaceKind), "SONY2FUJI_GPU_SURFACE_"),
+        new("sony2fuji_executor_stage_kind", typeof(Native.ExecutorStageKind), "SONY2FUJI_EXECUTOR_STAGE_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -315,7 +317,13 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_STATUS_UNSUPPORTED", HDRNative.StatusUnsupported),
         Mirror("SONY2FUJI_STATUS_CANCELLED", HDRNative.StatusCancelled),
         Mirror("SONY2FUJI_PIXEL_RGBA8", Native.PixelFormatRgba8),
+        Mirror("SONY2FUJI_PIXEL_RGBA16", Native.PixelFormatRgba16),
         Mirror("SONY2FUJI_PIXEL_BGRA8", Native.PixelFormatBgra8),
+        Mirror("SONY2FUJI_TARGET_FILE", Native.OutputTargetFile),
+        Mirror("SONY2FUJI_TARGET_BUFFER", Native.OutputTargetBuffer),
+        Mirror("SONY2FUJI_TARGET_GPU_SURFACE", Native.OutputTargetGpuSurface),
+        Mirror("SONY2FUJI_STATS_HISTOGRAM", Native.StatsHistogramFlag),
+        Mirror("SONY2FUJI_STATS_CLIPPING", Native.StatsClippingFlag),
         Mirror("SONY2FUJI_HDR_DISPLAY_FALSE_COLOR", HDRNative.DisplayFalseColor),
         Mirror("SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB", HDRNative.DisplayBgra8Srgb),
         Mirror("SONY2FUJI_OUTPUT_JPEG", ExportFormat.Jpeg.NativeValue()),
@@ -996,6 +1004,50 @@ internal static class AbiLayoutChecks
                 ["decode_revision"] = nameof(Native.HDRStreamResult.DecodeRevision),
                 ["source_headroom"] = nameof(Native.HDRStreamResult.SourceHeadroom),
                 ["edited_headroom"] = nameof(Native.HDRStreamResult.EditedHeadroom),
+            }),
+        ["sony2fuji_gpu_surface_desc_v1"] = new(
+            typeof(Native.GpuSurfaceDesc),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.GpuSurfaceDesc.Version),
+                ["struct_size"] = nameof(Native.GpuSurfaceDesc.StructSize),
+                ["surface_kind"] = nameof(Native.GpuSurfaceDesc.SurfaceKind),
+                ["pixel_format"] = nameof(Native.GpuSurfaceDesc.PixelFormat),
+                ["width"] = nameof(Native.GpuSurfaceDesc.Width),
+                ["height"] = nameof(Native.GpuSurfaceDesc.Height),
+                ["stride_bytes"] = nameof(Native.GpuSurfaceDesc.StrideBytes),
+                ["flags"] = nameof(Native.GpuSurfaceDesc.Flags),
+                ["native_handle"] = nameof(Native.GpuSurfaceDesc.NativeHandle),
+                ["resource_offset"] = nameof(Native.GpuSurfaceDesc.ResourceOffset),
+                ["usage_flags"] = nameof(Native.GpuSurfaceDesc.UsageFlags),
+                ["adapter_luid_low"] = nameof(Native.GpuSurfaceDesc.AdapterLuidLow),
+                ["adapter_luid_high"] = nameof(Native.GpuSurfaceDesc.AdapterLuidHigh),
+            }),
+        ["sony2fuji_gpu_surface_caps_v1"] = new(
+            typeof(Native.GpuSurfaceCaps),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.GpuSurfaceCaps.Version),
+                ["struct_size"] = nameof(Native.GpuSurfaceCaps.StructSize),
+                ["supported_surface_kinds"] = nameof(Native.GpuSurfaceCaps.SupportedSurfaceKinds),
+                ["adapter_luid_low"] = nameof(Native.GpuSurfaceCaps.AdapterLuidLow),
+                ["adapter_luid_high"] = nameof(Native.GpuSurfaceCaps.AdapterLuidHigh),
+                ["reserved"] = nameof(Native.GpuSurfaceCaps.Reserved),
+            }),
+        ["sony2fuji_image_stats_result_v1"] = new(
+            typeof(Native.ImageStatsResult),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.ImageStatsResult.Version),
+                ["struct_size"] = nameof(Native.ImageStatsResult.StructSize),
+                ["flags"] = nameof(Native.ImageStatsResult.Flags),
+                ["width"] = nameof(Native.ImageStatsResult.Width),
+                ["height"] = nameof(Native.ImageStatsResult.Height),
+                ["bins"] = nameof(Native.ImageStatsResult.Bins),
+                ["shadows"] = nameof(Native.ImageStatsResult.Shadows),
+                ["highlights"] = nameof(Native.ImageStatsResult.Highlights),
+                ["clipping_computed"] = nameof(Native.ImageStatsResult.ClippingComputed),
+                ["clipping_mask"] = nameof(Native.ImageStatsResult.ClippingMask),
             }),
     };
 

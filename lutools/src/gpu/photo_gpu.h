@@ -120,6 +120,14 @@ public:
         uint64_t sourceRevision,
         ImageData& output
     );
+    GpuRenderOutcome renderToSurface(
+        const GpuSourceSpan& input,
+        ColorSpace inputSpace,
+        const RenderParams& params,
+        const GpuSurfaceDesc& surface,
+        GpuRenderStatsRequest* stats,
+        uint64_t sourceRevision
+    );
     void releaseSourceCache() noexcept;
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;

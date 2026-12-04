@@ -4,11 +4,14 @@
 #include "core/hdr_pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
+#include "core/cpu_executor.h"
 #include "core/hsl_probe.h"
 #include "core/jpeg_mpf.h"
 #include "core/photo_point_color.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/render_params.h"
+#include "gpu/image_stats.h"
+#include "gpu/photo_gpu.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1716,4 +1719,173 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
            )
         ? SONY2FUJI_STATUS_OK
         : SONY2FUJI_STATUS_INVALID_ARGUMENT;
+}
+
+sony2fuji_status sony2fuji_gpu_query_surface_caps(
+    uint32_t gpu_mode,
+    sony2fuji_gpu_surface_caps_v1* out_caps
+) {
+    if (!out_caps ||
+        out_caps->version != SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION ||
+        out_caps->struct_size < sizeof(*out_caps) ||
+        gpu_mode > static_cast<uint32_t>(SONY2FUJI_GPU_FORCE)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    const uint32_t structSize = out_caps->struct_size;
+    std::memset(out_caps, 0, structSize);
+    out_caps->version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
+    out_caps->struct_size = structSize;
+    if (gpu_mode == static_cast<uint32_t>(SONY2FUJI_GPU_OFF)) {
+        return SONY2FUJI_STATUS_OK;
+    }
+#if defined(SONY2FUJI_ENABLE_METAL)
+    const auto caps = sony2fuji::queryMetalPhotoCapabilities(1u, 1u);
+    if (caps.compiled && caps.ready) {
+        out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE);
+    }
+#endif
+    return SONY2FUJI_STATUS_OK;
+}
+
+sony2fuji_status sony2fuji_session_render_surface(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    const char* edit_state_json,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats,
+    sony2fuji_viewport_roi_result* out_roi
+) {
+    if (!options || !target_surface ||
+        target_surface->version != SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION ||
+        target_surface->struct_size < sizeof(*target_surface) ||
+        target_surface->width == 0 ||
+        target_surface->height == 0 ||
+        !target_surface->native_handle) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (overlapsRenderOptionsInput(options, target_surface, target_surface->struct_size)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    uint32_t requestedStatsFlags = 0;
+    uint32_t outStatsSize = 0;
+    if (out_stats) {
+        if (out_stats->version != SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION ||
+            out_stats->struct_size < sizeof(*out_stats) ||
+            (out_stats->flags & ~(SONY2FUJI_STATS_HISTOGRAM | SONY2FUJI_STATS_CLIPPING)) != 0u ||
+            overlapsRenderOptionsInput(options, out_stats, out_stats->struct_size) ||
+            overlapsBytes(target_surface, target_surface->struct_size, out_stats, out_stats->struct_size)) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        requestedStatsFlags = out_stats->flags;
+        outStatsSize = out_stats->struct_size;
+        std::memset(out_stats, 0, outStatsSize);
+        out_stats->version = SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION;
+        out_stats->struct_size = outStatsSize;
+        out_stats->flags = requestedStatsFlags;
+    }
+    if (out_roi) {
+        if (out_roi->struct_size < sizeof(*out_roi) ||
+            overlapsRenderOptionsInput(options, out_roi, out_roi->struct_size) ||
+            overlapsBytes(target_surface, target_surface->struct_size, out_roi, out_roi->struct_size) ||
+            (out_stats && overlapsBytes(out_stats, outStatsSize, out_roi, out_roi->struct_size))) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    SessionLease lease;
+    sony2fuji::Pipeline::RenderExecutionOptions execOpts;
+    if (!SessionLease::acquire(handle, lease) || !toCoreRenderExecutionOptions(options, execOpts)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (execOpts.outputFormat == sony2fuji::RenderOutputFormat::DNG) {
+        return SONY2FUJI_STATUS_UNSUPPORTED;
+    }
+
+    sony2fuji::GpuSurfaceDesc coreSurface;
+    coreSurface.kind = static_cast<sony2fuji::GpuSurfaceKind>(target_surface->surface_kind);
+    coreSurface.pixelFormat = target_surface->pixel_format;
+    coreSurface.width = target_surface->width;
+    coreSurface.height = target_surface->height;
+    coreSurface.strideBytes = target_surface->stride_bytes;
+    coreSurface.flags = target_surface->flags;
+    coreSurface.nativeHandle = target_surface->native_handle;
+    coreSurface.resourceOffset = target_surface->resource_offset;
+    coreSurface.usageFlags = target_surface->usage_flags;
+    coreSurface.adapterLuidLow = target_surface->adapter_luid_low;
+    coreSurface.adapterLuidHigh = target_surface->adapter_luid_high;
+
+    execOpts.outputTarget = sony2fuji::RenderOutputTarget::GpuSurface;
+    execOpts.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+    execOpts.gpuSurface = &coreSurface;
+
+    sony2fuji::ImageStats statsStorage;
+    sony2fuji::GpuRenderStatsRequest statsReq;
+    const bool wantClip = out_stats && (requestedStatsFlags & SONY2FUJI_STATS_CLIPPING) != 0u;
+    const bool wantHist = out_stats && ((requestedStatsFlags & SONY2FUJI_STATS_HISTOGRAM) != 0u || wantClip);
+    if (wantHist) {
+        statsReq.computeHistogram = true;
+        statsReq.computeClipping = wantClip;
+        statsReq.output = &statsStorage;
+        execOpts.gpuStats = &statsReq;
+    }
+
+    lease.raw()->pipeline.clearGeometrySize();
+    try {
+        sony2fuji::Pipeline::ViewportRoiResult roiRes{};
+        const auto status = lease.raw()->pipeline.renderWithOptions(
+            execOpts,
+            edit_state_json,
+            nullptr,
+            out_roi ? &roiRes : nullptr);
+        if (status != sony2fuji::RenderStatus::Ok) {
+            if (out_roi) writeViewportRoiResult(out_roi, {});
+            return toFfiStatus(status);
+        }
+        if (out_stats && statsReq.computed) {
+            out_stats->width = target_surface->width;
+            out_stats->height = target_surface->height;
+            std::copy(statsStorage.histogram.begin(), statsStorage.histogram.end(), out_stats->bins);
+            out_stats->shadows = statsStorage.shadows;
+            out_stats->highlights = statsStorage.highlights;
+            out_stats->clipping_computed = statsReq.clippingComputed ? 1u : 0u;
+            if (statsReq.clippingComputed && !statsStorage.clipping.empty()) {
+                void* clipData = std::malloc(statsStorage.clipping.size());
+                if (!clipData) {
+                    return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+                }
+                std::memcpy(clipData, statsStorage.clipping.data(), statsStorage.clipping.size());
+                out_stats->clipping_mask = {
+                    clipData,
+                    statsStorage.clipping.size(),
+                    target_surface->width,
+                    target_surface->height,
+                    target_surface->width * 4u,
+                    SONY2FUJI_PIXEL_RGBA8
+                };
+            }
+        }
+        if (out_roi) {
+            writeViewportRoiResult(out_roi, roiRes);
+        }
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
+sony2fuji_status sony2fuji_session_render_surface_committed(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats,
+    sony2fuji_viewport_roi_result* out_roi
+) {
+    return sony2fuji_session_render_surface(
+        handle, options, nullptr, target_surface, out_stats, out_roi);
+}
+
+uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind) {
+    return sony2fuji::CpuExecutor::recommendedConcurrency(stage_kind);
 }
