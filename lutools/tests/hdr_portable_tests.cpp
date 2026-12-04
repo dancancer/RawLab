@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "core/hdr_jpeg.h"
+#include "core/jpeg_mpf.h"
 #include "platform/hdr_image.h"
 #include "platform/hdr_metadata.h"
 #include "platform/hdr_heif_color.h"
@@ -438,9 +439,43 @@ int main(int argc, const char* argv[]) {
             }
             sony2fuji_hdr_release_pair(&pair);
         }
-        const auto broken=root/"missing-gain-map.jpg"; write(broken,sony2fuji::hdr::jpegBase(original.data(),original.size()));
-        require(sony2fuji_hdr_probe(broken.u8string().c_str(),&info,&diagnostic)!=SONY2FUJI_STATUS_OK &&
-            diagnostic.reason!=SONY2FUJI_HDR_REASON_NOT_HDR,"declared but missing gain map was downgraded to SDR");
+        const auto strippedBaseBytes=sony2fuji::hdr::jpegBase(original.data(),original.size());
+        const auto strippedBase=root/"stripped-gain-map.jpg"; write(strippedBase,strippedBaseBytes);
+        require(sony2fuji_hdr_probe(strippedBase.u8string().c_str(),&info,&diagnostic)==SONY2FUJI_STATUS_UNSUPPORTED &&
+            diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
+            "single-stream JPEG with stripped gain-map tail must downgrade to NOT_HDR");
+        require(sony2fuji::inspectSdrJpegMpf(strippedBase)==0,
+            "single-stream JPEG with stripped MPF tail must be accepted by SDR MPF validator");
+        {
+            // 微信等应用重编码压缩后只剩单流主图，但主图 APP1 XMP 仍保留 hdrgm:Version 与 GContainer GainMap 目录。
+            auto plainBytes=sony2fuji::hdr::encodeSDRJPEG(synthetic.sdr,95);
+            const std::string wechatXmp=std::string("http://ns.adobe.com/xap/1.0/\0",29)+
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                "<rdf:Description xmlns:Container=\"http://ns.google.com/photos/1.0/container/\" "
+                "xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" "
+                "xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\">"
+                "<Container:Directory><rdf:Seq>"
+                "<rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"Primary\" Item:Mime=\"image/jpeg\"/></rdf:li>"
+                "<rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"GainMap\" Item:Mime=\"image/jpeg\" Item:Length=\"954689\"/></rdf:li>"
+                "</rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>";
+            const uint16_t segLen=static_cast<uint16_t>(wechatXmp.size()+2);
+            std::vector<uint8_t> app1{0xff,0xe1,static_cast<uint8_t>(segLen>>8),static_cast<uint8_t>(segLen&0xff)};
+            app1.insert(app1.end(),wechatXmp.begin(),wechatXmp.end());
+            plainBytes.insert(plainBytes.begin()+2,app1.begin(),app1.end());
+            const auto wechatStripped=root/"wechat-orphan-hdrgm.jpg"; write(wechatStripped,plainBytes);
+            require(sony2fuji_hdr_probe(wechatStripped.u8string().c_str(),&info,&diagnostic)==SONY2FUJI_STATUS_UNSUPPORTED &&
+                diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
+                "WeChat-compressed single-stream JPEG with orphan hdrgm XMP must classify as NOT_HDR");
+
+            // 若主图 EOI 后确实紧跟被截断的副图 JPEG 码流（0xFF 0xD8...），仍须报告辅助图损坏而非静默降级。
+            auto truncatedAux=plainBytes;
+            const uint8_t partialSecondJpeg[]={0xff,0xd8,0xff,0xe0,0x00,0x10,'J','F','I','F',0x00};
+            truncatedAux.insert(truncatedAux.end(),std::begin(partialSecondJpeg),std::end(partialSecondJpeg));
+            const auto brokenAux=root/"truncated-secondary-gain-map.jpg"; write(brokenAux,truncatedAux);
+            require(sony2fuji_hdr_probe(brokenAux.u8string().c_str(),&info,&diagnostic)!=SONY2FUJI_STATUS_OK &&
+                diagnostic.reason!=SONY2FUJI_HDR_REASON_NOT_HDR,
+                "multi-stream JPEG with truncated secondary gain-map stream must retain error diagnostic");
+        }
         const auto plain=root/"plain.jpg"; write(plain,sony2fuji::hdr::encodeSDRJPEG(synthetic.sdr,95));
         require(sony2fuji_hdr_probe(plain.u8string().c_str(),&info,&diagnostic)==SONY2FUJI_STATUS_UNSUPPORTED &&
             diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,"ordinary SDR must have an explicit NOT_HDR result");

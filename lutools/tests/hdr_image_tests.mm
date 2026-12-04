@@ -593,10 +593,21 @@ int main(int argc, const char* argv[]) {
                     NSMutableData* falseApple=[[NSData dataWithContentsOfURL:sdrOutput] mutableCopy];
                     [falseApple appendBytes:appleMarker length:std::strlen(appleMarker)];
                     NSURL* falseAppleFile=[directory URLByAppendingPathComponent:@"false-apple.jpg"];
-                    require([falseApple writeToURL:falseAppleFile atomically:YES],"cannot stage missing Apple gain map");
+                    require([falseApple writeToURL:falseAppleFile atomically:YES],"cannot stage orphan Apple marker JPEG");
                     info=init<sony2fuji_hdr_source_info_v1>();
-                    require(sony2fuji_hdr_probe(falseAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
-                        d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,"Apple marker without a gain map was accepted");
+                    require(sony2fuji_hdr_probe(falseAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_UNSUPPORTED &&
+                        d.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
+                        "single-stream JPEG with orphan Apple marker must classify as NOT_HDR");
+                    NSMutableData* truncatedApple=[[NSData dataWithContentsOfURL:sdrOutput] mutableCopy];
+                    const uint8_t partialAux[]={0xff,0xd8,0xff,0xe1,0x00,0x30};
+                    [truncatedApple appendBytes:partialAux length:sizeof(partialAux)];
+                    [truncatedApple appendBytes:appleMarker length:std::strlen(appleMarker)];
+                    NSURL* truncatedAppleFile=[directory URLByAppendingPathComponent:@"truncated-apple-aux.jpg"];
+                    require([truncatedApple writeToURL:truncatedAppleFile atomically:YES],"cannot stage truncated Apple auxiliary");
+                    info=init<sony2fuji_hdr_source_info_v1>();
+                    require(sony2fuji_hdr_probe(truncatedAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
+                        d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,
+                        "Apple marker with truncated secondary JPEG stream must fail as MALFORMED_AUX");
                     sdrConfig.output_format=SONY2FUJI_OUTPUT_PNG;
                     NSURL* pngOutput=[directory URLByAppendingPathComponent:@"sdr.png"];
                     require(sony2fuji_hdr_export_sdr(&pair,&sdrConfig,pngOutput.fileSystemRepresentation,&d)==SONY2FUJI_STATUS_OK,

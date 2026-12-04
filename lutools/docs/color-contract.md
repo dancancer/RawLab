@@ -184,15 +184,18 @@ supported extension does not select the wrong metadata parser. The four clients
 share the SDR MPF validator. It accepts a primary JPEG with camera or OEM
 auxiliary images (`0x010001`, `0x010002`, or `0x000000`, with or without an MP
 Attribute IFD, parent/child/representative flags, or trailing data) and
-rejects explicit MPF gain maps (`0x050000`), primary/auxiliary XMP or ISO
-21496-1 gain maps (including Apple legacy HDR and UltraHDR v1 auxiliaries
+rejects explicit MPF gain maps (`0x050000`), multi-stream primary/auxiliary XMP
+or ISO 21496-1 gain maps (including Apple legacy HDR and UltraHDR v1 auxiliaries
 tagged as `0x000000`), stereo/panorama/multi-angle images
 (`0x020000..0x02ffff`), and structurally invalid, overlapping, or out-of-bounds
-image ranges. Overlap and boundary checks anchor Image 0 to the actual scanned
-primary JPEG EOI so stale MPF primary sizes left behind by EXIF/XMP scrubbers
-(which shrink or grow APP1 before APP2 without rewriting MPF) do not falsely
-reject valid TIFF-relative auxiliary images. Each client decodes the primary
-JPEG at full resolution with its platform decoder.
+image ranges. Single-stream JPEGs whose secondary gain-map stream was stripped
+after the primary `EOI` (such as social-app compressed SDR re-saves retaining
+orphan `hdrgm:` / `GContainer` XMP) classify as `NOT_HDR` in HDR probing and
+decode as ordinary SDR JPEGs across all four clients. Overlap and boundary checks
+anchor Image 0 to the actual scanned primary JPEG EOI so stale MPF primary sizes
+left behind by EXIF/XMP scrubbers (which shrink or grow APP1 before APP2 without
+rewriting MPF) do not falsely reject valid TIFF-relative auxiliary images. Each
+client decodes the primary JPEG at full resolution with its platform decoder.
 Unknown non-sRGB PNG `cICP` metadata without a supported ICC profile is rejected
 instead of guessed; legacy `gAMA`/`cHRM` chunks and `sRGB`/`cICP` coexisting
 with a valid `iCCP` profile are accepted. On Apple, SDR PNG8/PNG16 `cICP`
@@ -220,8 +223,9 @@ at either depth.
 After a primary JPEG's EOI (or PNG's `IEND`), Android ignores trailing data such
 as Motion Photo video, SEFT, or camera trailers. Non-XMP/non-ICC JPEG APP
 segments (including APP11 C2PA/JUMBF and vendor metadata) are ignored; HDR
-gain-map rejection is scoped to APP1 XMP (`http://ns.adobe.com/xap/1.0/\0`),
-APP2 ISO 21496-1, and PNG text chunks.
+gain-map rejection on JPEG requires a secondary JPEG stream after primary `EOI`
+alongside APP1 XMP (`http://ns.adobe.com/xap/1.0/\0`) or APP2 ISO 21496-1 (and
+remains enforced on PNG text chunks).
 Android also supports validated SDR HEIF through the platform decoder on API 28+.
 TIFF and the native file-loader entry point remain unsupported on Android.
 The native clients resolve camera-only settings separately for every mixed-batch

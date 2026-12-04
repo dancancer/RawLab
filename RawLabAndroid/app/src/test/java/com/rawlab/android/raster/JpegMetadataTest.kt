@@ -47,19 +47,29 @@ class JpegMetadataTest {
         assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xe1, "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta>ordinary gainmap note</x:xmpmeta>".toByteArray()))).isValid)
     }
 
-    @Test fun explicitHdrGainMapXmpAndIsoApp2MarkersAreRejected() {
+    @Test fun explicitHdrGainMapXmpAndIsoApp2MarkersRequireSecondaryJpegStream() {
         val xmpPrefix = "http://ns.adobe.com/xap/1.0/\u0000"
-        for (payload in listOf(
+        val payloads = listOf(
             xmpPrefix + "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" hdrgm:Version=\"1.0\"/>",
             xmpPrefix + "<rdf:Description Item:Semantic=\"urn:com:apple:photo:2020:aux:hdrgainmap\"/>",
             xmpPrefix + "<rdf:Description android:gainmap=\"1\"/>",
             xmpPrefix + "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" Item:Semantic=\"GainMap\"/>",
             xmpPrefix + "<rdf:Description><Item:Semantic>GainMap</Item:Semantic></rdf:Description>",
-        )) {
-            assertFalse(payload, RasterContainerValidator.inspect(jpeg(segment(0xe1, payload.toByteArray()))).isValid)
+        )
+        for (payload in payloads) {
+            val singleStream = jpeg(segment(0xe1, payload.toByteArray()))
+            assertTrue("Orphan single-stream XMP should be accepted as SDR: $payload",
+                RasterContainerValidator.inspect(singleStream).isValid)
+            assertTrue("Orphan single-stream XMP with MP4 trailer should be accepted as SDR: $payload",
+                RasterContainerValidator.inspect(singleStream + byteArrayOf(0, 0, 0, 24) + "ftypmp42".toByteArray()).isValid)
+            assertFalse("Multi-stream XMP gain map must be rejected: $payload",
+                RasterContainerValidator.inspect(singleStream + jpeg()).isValid)
+            assertFalse("Zero-padded multi-stream XMP gain map must be rejected: $payload",
+                RasterContainerValidator.inspect(singleStream + byteArrayOf(0, 0) + jpeg()).isValid)
         }
         val isoGainMap = "urn:iso:std:iso:ts:21496:-1\u0000payload".toByteArray()
-        assertFalse(RasterContainerValidator.inspect(jpeg(segment(0xe2, isoGainMap))).isValid)
+        assertTrue(RasterContainerValidator.inspect(jpeg(segment(0xe2, isoGainMap))).isValid)
+        assertFalse(RasterContainerValidator.inspect(jpeg(segment(0xe2, isoGainMap)) + jpeg()).isValid)
     }
 
     private fun packet(sequence: Int, body: ByteArray): ByteArray =

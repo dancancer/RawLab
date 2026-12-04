@@ -3,6 +3,7 @@
 #include "platform/hdr_metadata.h"
 #include "core/atomic_output_transaction.h"
 #include "core/hdr_jpeg.h"
+#include "core/jpeg_mpf.h"
 #include "core/hdr_progress.h"
 #include "core/hdr_srgb_lut.h"
 #include "core/parallel_pixels.h"
@@ -95,7 +96,9 @@ File readFile(const char* name, const uint8_t* expectedSHA256 = nullptr) {
     const bool apple=has(file.bytes,"urn:com:apple:photo:2020:aux:hdrgainmap") ||
         has(file.bytes,"http://ns.apple.com/HDRGainMap/1.0/");
     if (file.jpeg) {
-        if (!xmp && !iso && !apple) {
+        // 单流 JPEG（主图完整结束于 EOI 且其后不存在副图 JPEG 码流，例如社交软件压缩剥离了 GainMap 只保留 XMP）
+        // 本质上就是普通可用 SDR 图像，直接归类为 NOT_HDR 交由 SDR 管线导入。
+        if ((!xmp && !iso && !apple) || isCompleteSingleStreamJpeg(file.bytes.data(),file.bytes.size())) {
             fail(RenderStatus::Unsupported, kHdrReasonNotHdr, "No HDR gain map");
         }
         const auto jpeg=apple && !iso ? probeAppleJPEG(file.bytes.data(),file.bytes.size()) : probeJPEG(file.bytes.data(),file.bytes.size());
