@@ -134,6 +134,7 @@ set(CORE_SOURCES
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
     src/core/edit_recipe_core.cpp
+    src/core/edit_store_sqlite.cpp
     src/core/gui_store.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
@@ -163,6 +164,7 @@ set(CORE_SOURCES
     src/ffi/sony2fuji_buffer_c.cpp
     src/ffi/inspection_c.cpp
     src/ffi/sony2fuji_hdr.cpp
+    src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/gpu/lut_gpu.cpp
@@ -260,7 +262,7 @@ add_library(sony2fuji_core_objects OBJECT ${CORE_SOURCES})
 set_target_properties(sony2fuji_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(SONY2FUJI_CORE_LINK_LIBRARIES
-    uhdr rawlab_jpeg rawlab_spng rawlab_cpu_executor rawlab_hwy
+    uhdr rawlab_jpeg rawlab_spng rawlab_sqlite3 rawlab_cpu_executor rawlab_hwy
     ${LIBRAW_LIBRARY}
     ${SONY2FUJI_TIFF_TARGET}
 )
@@ -2287,6 +2289,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         SOURCES tests/gui_store_tests.cpp
         INCLUDES src third_party
         LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME edit_store_sqlite
+        SOURCES tests/edit_store_sqlite_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )

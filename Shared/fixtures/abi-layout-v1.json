@@ -2297,6 +2297,108 @@
       "symbol": "sony2fuji_point_color_preview_swatch"
     },
     {
+      "name": "sony2fuji_store_open",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_store_platform", "sony2fuji_store**"],
+      "symbol": "sony2fuji_store_open"
+    },
+    {
+      "name": "sony2fuji_store_close",
+      "return_type": "void",
+      "params": ["sony2fuji_store*"],
+      "symbol": "sony2fuji_store_close"
+    },
+    {
+      "name": "sony2fuji_store_last_error",
+      "return_type": "const char*",
+      "params": ["const sony2fuji_store*"],
+      "symbol": "sony2fuji_store_last_error"
+    },
+    {
+      "name": "sony2fuji_store_migrate_legacy",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_store_migrate_legacy"
+    },
+    {
+      "name": "sony2fuji_store_notify_sequence",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "uint32_t", "uint64_t*"],
+      "symbol": "sony2fuji_store_notify_sequence"
+    },
+    {
+      "name": "sony2fuji_edits_upsert",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*"],
+      "symbol": "sony2fuji_edits_upsert"
+    },
+    {
+      "name": "sony2fuji_edits_get",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_get"
+    },
+    {
+      "name": "sony2fuji_edits_delete",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t"],
+      "symbol": "sony2fuji_edits_delete"
+    },
+    {
+      "name": "sony2fuji_edits_list",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_list"
+    },
+    {
+      "name": "sony2fuji_edits_export_snapshot",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_export_snapshot"
+    },
+    {
+      "name": "sony2fuji_edits_upsert_migration",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*"],
+      "symbol": "sony2fuji_edits_upsert_migration"
+    },
+    {
+      "name": "sony2fuji_edits_get_migration",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_get_migration"
+    },
+    {
+      "name": "sony2fuji_presets_upsert",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_presets_upsert"
+    },
+    {
+      "name": "sony2fuji_presets_get",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_presets_get"
+    },
+    {
+      "name": "sony2fuji_presets_list",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_presets_list"
+    },
+    {
+      "name": "sony2fuji_presets_delete",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t*"],
+      "symbol": "sony2fuji_presets_delete"
+    },
+    {
+      "name": "sony2fuji_presets_retire",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*"],
+      "symbol": "sony2fuji_presets_retire"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -3007,6 +3109,17 @@
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_NONE", "value": 0},
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_LIVE_FRAMES", "value": 1},
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_TAP_RETICLE", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_store_platform",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_STORE_PLATFORM_CANONICAL", "value": 0},
+        {"name": "SONY2FUJI_STORE_PLATFORM_MACOS", "value": 1},
+        {"name": "SONY2FUJI_STORE_PLATFORM_IOS", "value": 2},
+        {"name": "SONY2FUJI_STORE_PLATFORM_WINDOWS", "value": 3},
+        {"name": "SONY2FUJI_STORE_PLATFORM_ANDROID", "value": 4}
       ]
     },
     {

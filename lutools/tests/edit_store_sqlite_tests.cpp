@@ -1,0 +1,1578 @@
+#include "core/edit_store_sqlite.h"
+#include "nlohmann/json.hpp"
+#include "platform/file_lock.h"
+#include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/gui_store.h"
+#include "sqlite3.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+using Json = nlohmann::json;
+using namespace sony2fuji::store;
+using namespace sony2fuji::platform;
+
+namespace {
+
+struct TempDirGuard {
+    std::filesystem::path dir;
+    explicit TempDirGuard(const std::string& prefix) {
+        const auto base = std::filesystem::temp_directory_path();
+        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+        dir = base / (prefix + "-" + std::to_string(now));
+        std::filesystem::create_directories(dir);
+    }
+    ~TempDirGuard() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+};
+
+void writeRaw(const std::filesystem::path& p, const std::string& bytes) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    assert(out.good());
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    assert(out.good());
+}
+
+std::string readRaw(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    assert(in.good());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+std::string base64UrlNoPad(const std::string& bytes) {
+    static constexpr char kAlpha[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    size_t i = 0;
+    while (i < bytes.size()) {
+        const uint32_t b0 = static_cast<unsigned char>(bytes[i++]);
+        const bool has1 = i < bytes.size();
+        const uint32_t b1 = has1 ? static_cast<unsigned char>(bytes[i++]) : 0u;
+        const bool has2 = i < bytes.size();
+        const uint32_t b2 = has2 ? static_cast<unsigned char>(bytes[i++]) : 0u;
+        const uint32_t t = (b0 << 16) | (b1 << 8) | b2;
+        out.push_back(kAlpha[(t >> 18) & 0x3Fu]);
+        out.push_back(kAlpha[(t >> 12) & 0x3Fu]);
+        if (has1) out.push_back(kAlpha[(t >> 6) & 0x3Fu]);
+        if (has2) out.push_back(kAlpha[t & 0x3Fu]);
+    }
+    return out;
+}
+
+void testPortableUtf8NfcParity() {
+    const std::string nfdCafe = "Cafe\xCC\x81";
+    const std::string nfcCafe = "Caf\xC3\xA9";
+    assert(normalizeUtf8NfcPortable(nfdCafe) == nfcCafe);
+    assert(normalizeUtf8NfcPortable(nfdCafe) == normalizePresetNameUtf8(nfdCafe));
+
+    // Combining mark reordering: U+0065 + U+0301 (ccc=230) + U+0323 (ccc=220) -> U+1EB9 + U+0301
+    const std::string reordered = normalizeUtf8NfcPortable("e\xCC\x81\xCC\xA3");
+    assert(reordered == normalizePresetNameUtf8("e\xCC\xA3\xCC\x81"));
+
+    // Hangul Jamo L+V+T -> Hangul syllable U+AC01 (각)
+    const std::string jamo = "\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8";
+    const std::string hangul = "\xEA\xB0\x81";
+    assert(normalizeUtf8NfcPortable(jamo) == hangul);
+    assert(normalizeUtf8NfcPortable(jamo) == normalizePresetNameUtf8(jamo));
+}
+
+void testMacLegacyMigrationAndX1Isolation() {
+    TempDirGuard guard("rawlab-sqlite-mac-mig");
+    const auto dataDir = guard.dir / "data";
+    const std::string macRaw = R"({
+        "version": 1,
+        "customTier1Root": {"keep": true},
+        "records": {
+            "/Photos/LegacyV1.ARW": {
+                "identity": {"path": "/Photos/LegacyV1.ARW", "size": 100, "modified": 700000000.5, "fileNumber": 42},
+                "customRecordTag": "keep-rec",
+                "state": {
+                    "filmID": "",
+                    "masterRecipeID": "recipe-abc",
+                    "settings": {
+                        "processing": {"family": "rawlab", "quality": "standard", "version": 2},
+                        "exposureMode": "匹配内嵌预览",
+                        "whiteBalanceMode": "自定义",
+                        "exposure": -0.0,
+                        "contrast": 25.0,
+                        "highlights": -30.0,
+                        "shadows": 40.0,
+                        "toneCurve": 15.0,
+                        "saturation": 10.0,
+                        "sharpening": 50.0,
+                        "temperature": 5400.0,
+                        "tint": -8.0,
+                        "hdr": {"mode": "hdr", "peakLimit": 3.5},
+                        "hdrCameraAI": true,
+                        "proRAWDecodeVersion": 2,
+                        "aiDenoiseEnabled": true,
+                        "aiDenoiseBlend": 75.0,
+                        "asShotWhiteBalance": {"temperature": 5200.0, "tint": 2.0},
+                        "futureExtension": {"nested": [1, 2, 3]}
+                    }
+                }
+            },
+            "/Photos/CanonV2.ARW": {
+                "identity": {"path": "/Photos/CanonV2.ARW", "size": 200, "modified": 700000100.0, "fileNumber": 43},
+                "state": {
+                    "filmID": "builtin:classic_chrome",
+                    "settings": {
+                        "settingsVersion": 2,
+                        "processing": {"family": "rawlab", "quality": "standard", "version": 3},
+                        "exposureMode": "传感器基准",
+                        "whiteBalanceMode": "拍摄时设置",
+                        "contrast": 1.15,
+                        "highlights": -0.25,
+                        "shadows": 0.35,
+                        "toneCurve": 0.1,
+                        "saturation": 1.05,
+                        "sharpening": 0.4,
+                        "lutID": "builtin:classic_chrome",
+                        "lutStrength": 0.85,
+                        "denoise": {"enabled": false},
+                        "displayChromaDenoise": 1
+                    }
+                }
+            },
+            "/Photos/FutureUnusable.ARW": {
+                "identity": {"path": "/Photos/FutureUnusable.ARW", "size": 300, "modified": 700000200.0, "fileNumber": 44},
+                "state": {
+                    "filmID": "builtin:velvia",
+                    "settings": {
+                        "processing": {"family": "rawlab", "quality": "standard", "version": 99},
+                        "futureOnly": "preserve-verbatim"
+                    }
+                }
+            }
+        },
+        "processingMigrations": {
+            "/Photos/LegacyV1.ARW": {
+                "identity": {"path": "/Photos/LegacyV1.ARW", "size": 100, "modified": 700000000.5, "fileNumber": 42},
+                "receipt": {"policyVersion": 1, "targetVersion": 3, "status": "migrated"}
+            }
+        }
+    })";
+    writeRaw(dataDir / "Edits" / "edits.json", macRaw);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const auto sum = store->migrateLegacy();
+    assert(sum.editsMigrated);
+    assert(sum.editsSourceKind == "macos_json");
+    assert(sum.migratedEditCount == 3);
+    assert(sum.migratedMigrationCount == 1);
+    assert(std::filesystem::exists(dataDir / "Edits" / "edits.json.migrated"));
+    assert(readRaw(dataDir / "Edits" / "edits.json.migrated") == macRaw);
+
+    // Idempotent reopen
+    auto store2 = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const auto sum2 = store2->migrateLegacy();
+    assert(!sum2.editsMigrated);
+
+    EditRecordEntry e1;
+    assert(store2->getEdit("/Photos/LegacyV1.ARW", false, e1));
+    assert(!e1.isUnusable);
+    const Json s1 = Json::parse(e1.canonicalStateJson);
+    const Json st1 = s1.at("settings");
+    assert(st1.at("settingsVersion") == 2);
+    assert(st1.at("exposureMode") == "preview");
+    assert(st1.at("whiteBalanceMode") == "custom");
+    assert(!std::signbit(st1.at("exposure").get<double>())); // -0.0 -> 0.0
+    assert(std::abs(st1.at("contrast").get<double>() - 1.25) < 1e-9);
+    assert(std::abs(st1.at("highlights").get<double>() - 0.30) < 1e-9); // -(-30)/100 = +0.30
+    assert(std::abs(st1.at("shadows").get<double>() - 0.40) < 1e-9);
+    assert(std::abs(st1.at("toneCurve").get<double>() - 0.15) < 1e-9);
+    assert(std::abs(st1.at("saturation").get<double>() - 1.10) < 1e-9);
+    assert(std::abs(st1.at("sharpening").get<double>() - 0.50) < 1e-9);
+    assert(st1.at("masterRecipeSettingsVersion") == 2);
+    assert(st1.at("hdr").at("peakLimit") == 3.5);
+    assert(st1.at("hdrCameraAI") == true);
+    assert(st1.at("proRAWDecodeVersion") == 2);
+    assert(st1.at("aiDenoiseEnabled") == true);
+    assert(st1.at("aiDenoiseBlend") == 75.0);
+    assert(st1.at("asShotWhiteBalance").at("temperature") == 5200.0);
+    assert(st1.at("futureExtension").at("nested").size() == 3);
+    const Json unk1 = Json::parse(e1.unknownSlicesJson);
+    assert(unk1.at("wrapper_customRecordTag") == "keep-rec");
+
+    EditRecordEntry e2;
+    assert(store2->getEdit("/Photos/CanonV2.ARW", false, e2));
+    const Json st2 = Json::parse(e2.canonicalStateJson).at("settings");
+    assert(st2.at("exposureMode") == "sensor");
+    assert(st2.at("whiteBalanceMode") == "camera");
+    assert(st2.at("lutID") == "builtin:classic_chrome");
+    assert(std::abs(st2.at("strength").get<double>() - 0.85) < 1e-9);
+
+    EditRecordEntry eFuture;
+    assert(store2->getEdit("/Photos/FutureUnusable.ARW", false, eFuture));
+    assert(eFuture.isUnusable);
+    assert(eFuture.rawUnusableBlob.find("preserve-verbatim") != std::string::npos);
+
+    std::string mig1;
+    assert(store2->getProcessingMigration("/Photos/LegacyV1.ARW", mig1));
+    assert(Json::parse(mig1).at("receipt").at("status") == "migrated");
+
+    const Json snap = Json::parse(store2->exportEditsSnapshotJson());
+    assert(snap.at("root_unknown").at("customTier1Root").at("keep") == true);
+}
+
+void testIosLegacyMigrationWithTombstones() {
+    TempDirGuard guard("rawlab-sqlite-ios-mig");
+    const auto dataDir = guard.dir / "data";
+    // Omit optional "version", include records, deleted tombstones, and legacy revisions missing from records
+    const std::string iosRaw = R"({
+        "records": {
+            "photo-content:5:res-1:aaaa": {
+                "filmID": "builtin:astia",
+                "updatedAt": 750000000.0,
+                "settings": {
+                    "exposureMode": 1,
+                    "whiteBalanceMode": "camera",
+                    "lutID": "builtin:astia",
+                    "lutStrength": 0.9,
+                    "contrast": 1.1,
+                    "highlights": -0.2,
+                    "shadows": 0.15,
+                    "toneCurve": 0.05,
+                    "saturation": 1.05,
+                    "sharpening": 0.25,
+                    "denoise": {"enabled": false},
+                    "displayChromaDenoise": 2
+                }
+            },
+            "content:bbbb": {
+                "updatedAt": 750000010.0,
+                "settings": {
+                    "settingsVersion": 2,
+                    "exposureMode": "scene",
+                    "whiteBalanceMode": "custom",
+                    "contrast": 1.2,
+                    "hdr": {"mode": "hdr"},
+                    "hdrCameraAI": false
+                }
+            }
+        },
+        "deleted": ["photo:deleted-explicit"],
+        "revisions": {
+            "photo-content:5:res-1:aaaa": "rev-1",
+            "photo:deleted-via-revision": "rev-99"
+        },
+        "processingMigrations": {
+            "photo-content:5:res-1:aaaa": {"identity": {"key": "photo-content:5:res-1:aaaa"}, "receipt": {"status": "kept"}}
+        }
+    })";
+    writeRaw(dataDir / "Edits" / "edits.json", iosRaw);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::IOS);
+    const auto sum = store->migrateLegacy();
+    assert(sum.editsMigrated);
+    assert(sum.editsSourceKind == "ios_json");
+    assert(sum.migratedEditCount == 2);
+    assert(sum.migratedTombstoneCount == 2);
+
+    EditRecordEntry e1;
+    assert(store->getEdit("photo-content:5:res-1:aaaa", false, e1));
+    const Json s1 = Json::parse(e1.canonicalStateJson);
+    assert(s1.at("settings").at("exposureMode") == "preview");
+    assert(std::abs(s1.at("settings").at("strength").get<double>() - 0.9) < 1e-9);
+    assert(e1.updatedAtMs > 1700000000000LL);
+
+    EditRecordEntry t1, t2;
+    assert(!store->getEdit("photo:deleted-explicit", false, t1));
+    assert(store->getEdit("photo:deleted-explicit", true, t1));
+    assert(t1.deletedTombstone);
+    assert(store->getEdit("photo:deleted-via-revision", true, t2));
+    assert(t2.deletedTombstone);
+}
+
+void testWindowsLegacyMigration() {
+    TempDirGuard guard("rawlab-sqlite-win-mig");
+    const auto dataDir = guard.dir / "data";
+    const std::string winRaw = R"({
+        "Version": 1,
+        "CustomWinRoot": "keep-win-root",
+        "Records": {
+            "C:\\Photos\\WinV1.ARW": {
+                "Identity": {"Path": "C:\\Photos\\WinV1.ARW", "Length": 4096, "Modified": 638500000000000000, "Created": 638400000000000000, "FileID": "1-2-3"},
+                "Look": "builtin:provia",
+                "Settings": {
+                    "SettingsVersion": 1,
+                    "Values": [80, 0.5, 5800, 4, 20, -30, 40, 10, 15, 50],
+                    "ExposureMode": 2,
+                    "CameraWhiteBalance": false,
+                    "Processing": {"family": "rawlab", "version": 2, "quality": "standard"},
+                    "hdrCameraAI": true,
+                    "ProRAWDecodeVersion": 2,
+                    "CustomWinSetting": "keep-win-setting"
+                }
+            }
+        },
+        "MigrationReceipts": {
+            "C:\\Photos\\WinV1.ARW": {
+                "Status": "migrated"
+            }
+        }
+    })";
+    writeRaw(dataDir / "Edits" / "edits.json", winRaw);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+    const auto sum = store->migrateLegacy();
+    assert(sum.editsMigrated);
+    assert(sum.editsSourceKind == "windows_json");
+
+    // OrdinalIgnoreCase lookup
+    EditRecordEntry e;
+    assert(store->getEdit("c:\\photos\\winv1.arw", false, e));
+    assert(e.photoKey == "C:\\Photos\\WinV1.ARW");
+    const Json s = Json::parse(e.canonicalStateJson);
+    assert(s.at("filmID") == "builtin:provia");
+    const Json st = s.at("settings");
+    assert(std::abs(st.at("strength").get<double>() - 0.80) < 1e-9);
+    assert(std::abs(st.at("contrast").get<double>() - 1.20) < 1e-9);
+    assert(std::abs(st.at("highlights").get<double>() - 0.30) < 1e-9);
+    assert(std::abs(st.at("shadows").get<double>() - 0.40) < 1e-9);
+    assert(std::abs(st.at("toneCurve").get<double>() - 0.10) < 1e-9);
+    assert(std::abs(st.at("saturation").get<double>() - 1.15) < 1e-9);
+    assert(std::abs(st.at("sharpening").get<double>() - 0.50) < 1e-9);
+    assert(st.at("exposureMode") == "sensor");
+    assert(st.at("whiteBalanceMode") == "custom");
+    assert(st.at("hdrCameraAI") == true);
+    assert(st.at("proRAWDecodeVersion") == 2);
+    assert(Json::parse(e.unknownSlicesJson).at("settings").at("CustomWinSetting") == "keep-win-setting");
+
+    std::string mig;
+    assert(store->getProcessingMigration("c:\\photos\\winv1.arw", mig));
+    const Json mj = Json::parse(mig);
+    assert(mj.at("policyVersion") == 1);
+    assert(mj.at("targetVersion") == 3);
+}
+
+void testAndroidLegacyPropertiesMigration() {
+    TempDirGuard guard("rawlab-sqlite-android-mig");
+    const auto dataDir = guard.dir / "data";
+
+    const std::string idCsv11 = "content://media/external/11";
+    const std::string idCsv15 = "content://media/external/15";
+    const std::string idCsv24 = "content://media/external/24";
+    const std::string idCsv49 = "content://media/external/49";
+    const std::string idV2 = "content://media/external/v2";
+    const std::string idV3 = "content://media/external/v3";
+    const std::string idBad = "content://media/external/corrupt";
+
+    const std::string enc11 = base64UrlNoPad(idCsv11);
+    const std::string enc15 = base64UrlNoPad(idCsv15);
+    const std::string enc24 = base64UrlNoPad(idCsv24);
+    const std::string enc49 = base64UrlNoPad(idCsv49);
+    const std::string encV2 = base64UrlNoPad(idV2);
+    const std::string encV3 = base64UrlNoPad(idV3);
+    const std::string encBad = base64UrlNoPad(idBad);
+
+    const std::string filmB64 = base64UrlNoPad("builtin:classic_neg");
+    const std::string profB64 = base64UrlNoPad("Sony FE 35mm F1.4 GM");
+
+    const std::string v2Json =
+        R"(v2:{"format":"photo_edit","version":2,"settings":{"film":"builtin:astia","strength":1.0,"exposure":0.25,"exposureMode":1,"highlights":-0.2,"shadows":0.1,"contrast":0.25,"toneCurve":0.05,"saturation":0.1,"sharpening":0.3,"customWb":true,"temperature":5600,"tint":-4,"recipeID":null,"displayChromaDenoise":1,"hsl":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"tone":{"blackPoint":-5,"whitePoint":10,"vibrance":15},"denoise":{"enabled":false,"luma":0,"chroma":46,"coarse":50},"effects":{"vignetteAmount":0,"vignetteMidpoint":50,"vignetteRoundness":0,"vignetteFeather":50,"vignetteHighlights":0,"grainAmount":0,"grainSize":25,"grainRoughness":50},"lens":{"distortion":false,"tca":false,"autoCrop":true,"manual":false,"profileId":null},"geometry":{"cropX":0,"cropY":0,"cropWidth":1,"cropHeight":1,"quarterTurns":0,"flipHorizontal":false,"flipVertical":false,"straightenDegrees":0,"perspectiveHorizontal":0,"perspectiveVertical":0},"processing":{"family":"rawlab","version":2,"quality":"standard"}}})";
+
+    const std::string v3Json =
+        R"(v3:{"format":"photo_edit","version":3,"settings":{"film":"\u4e2d\u6587\uD83C\uDFA8","strength":0.9,"x3fMode":"normal-v1","exposure":0.4,"exposureMode":2,"highlights":-0.15,"shadows":0.2,"contrast":1.15,"toneCurve":0.0,"saturation":1.08,"sharpening":0.45,"customWb":false,"temperature":6500,"tint":0,"recipeID":null,"displayChromaDenoise":0,"masterRecipeSettingsVersion":3,"hsl":[1,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,-3,0,0,0,0,0],"tone":{"blackPoint":0,"whitePoint":0,"vibrance":0},"denoise":{"enabled":true,"luma":20,"chroma":40,"coarse":50},"effects":{"vignetteAmount":0,"vignetteMidpoint":50,"vignetteRoundness":0,"vignetteFeather":50,"vignetteHighlights":0,"grainAmount":0,"grainSize":25,"grainRoughness":50},"lens":{"distortion":true,"tca":true,"autoCrop":true,"manual":false,"profileId":null},"geometry":{"cropX":0,"cropY":0,"cropWidth":1,"cropHeight":1,"quarterTurns":0,"flipHorizontal":false,"flipVertical":false,"straightenDegrees":0,"perspectiveHorizontal":0,"perspectiveVertical":0},"processing":{"family":"rawlab","version":3,"quality":"standard"},"hdr":{"mode":"hdr","record_version":9,"hdr_processing_version":9,"exposure_ev":0.5,"relative_temperature":6500,"relative_tint":0,"contrast":10,"highlights":-15,"shadows":20,"saturation":5,"geometry":{"cropX":0,"cropY":0,"cropWidth":1,"cropHeight":1,"quarterTurns":0,"flipHorizontal":false,"flipVertical":false,"straightenDegrees":0,"perspectiveHorizontal":0,"perspectiveVertical":0}},"sdrSnapshot":"v3:{\"format\":\"photo_edit\",\"version\":3,\"settings\":{}}","proRAWDecodeVersion":2}})";
+
+    // Escape backslashes inside Java .properties value
+    auto escapePropsVal = [](const std::string& s) {
+        std::string out;
+        for (char c : s) {
+            if (c == '\\') out += "\\\\";
+            else out.push_back(c);
+        }
+        return out;
+    };
+
+    std::string props;
+    props += "# Android legacy edits\n";
+    props += "format.version=1\n";
+    props += "revision." + enc11 + "=rev1\n";
+    // 11-float CSV + film plain fallback + lens + geometry + processing
+    props += "record." + enc11 + ".values=1.0,0.3,0.2,0.1,0.25,0.05,0.15,1.0,5500.0,-3.0,0.4\n";
+    props += "record." + enc11 + ".film=builtin:velvia\n";
+    props += "record." + enc11 + ".processing=rawlab,1,standard\n";
+    // 15-float CSV + base64url film + 12-field lens
+    props += "record." + enc15 + ".values=0.8,-0.2,0.1,0.2,-0.1,0.0,0.05,0.0,6500.0,0.0,0.2,1.0,15.0,45.0,55.0\n";
+    props += "record." + enc15 + ".film=" + filmB64 + "\n";
+    props += "record." + enc15 + ".lens=true|true|true|true|" + profB64 + "|35.0|1.0|true|4.0|50.0|2.0|50.0\n";
+    // 24-float CSV
+    props += "record." + enc24 + ".values=1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,6500.0,0.0,0.0,0.0,0.0,46.0,50.0,2.0,-20.0,50.0,0.0,50.0,0.0,10.0,25.0,50.0\n";
+    // 49-float CSV
+    props += "record." + enc49 + ".values=1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,6500.0,0.0,0.0,0.0,0.0,46.0,50.0,0.0,0.0,50.0,0.0,50.0,0.0,0.0,25.0,50.0,2.0,5.0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n";
+    // v2 structured
+    props += "record." + encV2 + ".values=" + escapePropsVal(v2Json) + "\n";
+    // v3 structured with \uXXXX + surrogate pair + hdr + sdrSnapshot (line continuation test too)
+    // Note: keep \uXXXX escapes un-doubled so Java .properties decodes them, while escaping \\" for inner JSON string
+    const std::string v3Escaped = [&]() {
+        std::string out;
+        for (size_t i = 0; i < v3Json.size(); ++i) {
+            if (v3Json[i] == '\\' && i + 1 < v3Json.size() && v3Json[i + 1] != 'u') {
+                out += "\\\\";
+            } else {
+                out.push_back(v3Json[i]);
+            }
+        }
+        return out;
+    }();
+    props += "record." + encV3 + ".values=" + v3Escaped.substr(0, 40) + "\\\n  " + v3Escaped.substr(40) + "\n";
+    // Corrupt single entry
+    props += "record." + encBad + ".values=not,enough,floats\n";
+    // Migration
+    props += "migration." + encV2 + "={\"policyVersion\":1,\"targetVersion\":3,\"status\":\"migrated\",\"original\":\"v3:{}\"}\n";
+
+    writeRaw(dataDir / "Edits" / "edits.properties", props);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
+    const auto sum = store->migrateLegacy();
+    assert(sum.editsMigrated);
+    assert(sum.editsSourceKind == "android_properties");
+    assert(sum.migratedEditCount == 7);
+    assert(sum.migratedMigrationCount == 1);
+
+    EditRecordEntry e11, e15, e24, e49, eV2, eV3, eBad;
+    assert(store->getEdit(idCsv11, false, e11) && !e11.isUnusable);
+    const Json s11 = Json::parse(e11.canonicalStateJson);
+    assert(s11.at("filmID") == "builtin:velvia");
+    assert(std::abs(s11.at("settings").at("highlights").get<double>() - (-0.2)) < 1e-6);
+    assert(std::abs(s11.at("settings").at("contrast").get<double>() - 1.25) < 1e-6);
+    assert(std::abs(s11.at("settings").at("saturation").get<double>() - 1.15) < 1e-6);
+
+    assert(store->getEdit(idCsv15, false, e15) && !e15.isUnusable);
+    const Json s15 = Json::parse(e15.canonicalStateJson);
+    assert(s15.at("filmID") == "builtin:classic_neg");
+    assert(s15.at("settings").at("lensCorrection").at("profileId") == "Sony FE 35mm F1.4 GM");
+
+    assert(store->getEdit(idCsv24, false, e24) && !e24.isUnusable);
+    assert(Json::parse(e24.canonicalStateJson).at("settings").at("chromaNoiseReduction") == 2);
+
+    assert(store->getEdit(idCsv49, false, e49) && !e49.isUnusable);
+    assert(Json::parse(e49.canonicalStateJson).at("settings").at("exposureMode") == "sensor");
+    assert(Json::parse(e49.canonicalStateJson).at("settings").at("hsl").at("hue")[0] == 5.0);
+
+    assert(store->getEdit(idV2, false, eV2) && !eV2.isUnusable);
+    const Json sv2 = Json::parse(eV2.canonicalStateJson).at("settings");
+    assert(std::abs(sv2.at("highlights").get<double>() - 0.2) < 1e-6);
+    assert(std::abs(sv2.at("contrast").get<double>() - 1.25) < 1e-6);
+
+    assert(store->getEdit(idV3, false, eV3) && !eV3.isUnusable);
+    const Json sv3 = Json::parse(eV3.canonicalStateJson);
+    assert(sv3.at("filmID") == "\xE4\xB8\xAD\xE6\x96\x87\xF0\x9F\x8E\xA8");
+    assert(sv3.at("settings").at("hdr").at("hdr_processing_version") == 9);
+    assert(sv3.at("settings").at("proRAWDecodeVersion") == 2);
+    assert(sv3.at("settings").at("sdrSnapshot").get<std::string>().rfind("v3:", 0) == 0);
+
+    assert(store->getEdit(idBad, false, eBad));
+    assert(eBad.isUnusable);
+
+    std::string mig;
+    assert(store->getProcessingMigration(idV2, mig));
+    assert(Json::parse(mig).at("status") == "migrated");
+}
+
+void testPresetsMigrationCollisionMonotonicAndRetire() {
+    TempDirGuard guard("rawlab-sqlite-presets");
+    const auto dataDir = guard.dir / "data";
+    const std::string retiredUuid = "11111111-1111-4111-8111-111111111111";
+    const std::string validUuid = "22222222-2222-4222-8222-222222222222";
+    const std::string futureRaw = R"({"id":"33333333-3333-4333-8333-333333333333","name":"Cafe\u0301Future","future_v99":{"k":1}})";
+    const std::string presetsRaw =
+        "\xEF\xBB\xBF"
+        "{\"registry_version\":1,\"presets\":["
+        "{\"id\":\"" + validUuid + "\",\"name\":\"WarmLook\",\"created_at\":1700000000000,\"updated_at\":1700000005000,"
+        "\"payload\":{\"payload_version\":1,\"scope_version\":1,\"source\":{\"identifier\":\"preset:" + validUuid +
+        "\",\"is_raw\":true,\"processing_version\":3,\"recipe\":null},\"values\":{\"light.exposure\":0.5}}}," +
+        futureRaw +
+        "],\"retired_ids\":[\"" + retiredUuid + "\"]}";
+    writeRaw(dataDir / "Presets" / "presets.json", presetsRaw);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Canonical);
+    const auto sum = store->migrateLegacy();
+    assert(sum.presetsMigrated);
+    assert(sum.migratedPresetCount == 2);
+    assert(sum.migratedRetiredPresetCount == 1);
+
+    // Reject collision with unreadable future entry (NFD vs NFC)
+    bool threwCollision = false;
+    try {
+        const Json req = {
+            {"name", "Caf\xC3\xA9""Future"},
+            {"overwrite", true},
+            {"payload", {
+                {"payload_version", 1}, {"scope_version", 1},
+                {"source", {{"identifier", "preset:44444444-4444-4444-8444-444444444444"}, {"is_raw", true}, {"processing_version", 3}, {"recipe", nullptr}}},
+                {"values", {{"light.exposure", 0.2}}},
+            }},
+        };
+        (void)store->upsertPresetJson(req.dump());
+    } catch (const StoreError& err) {
+        threwCollision = (err.status == 2);
+    }
+    assert(threwCollision);
+
+    // Reject retired UUID reuse
+    bool threwRetired = false;
+    try {
+        const Json req = {
+            {"id", retiredUuid},
+            {"name", "BrandNew"},
+            {"payload", {
+                {"payload_version", 1}, {"scope_version", 1},
+                {"source", {{"identifier", "preset:" + retiredUuid}, {"is_raw", true}, {"processing_version", 3}, {"recipe", nullptr}}},
+                {"values", {{"light.exposure", 0.2}}},
+            }},
+        };
+        (void)store->upsertPresetJson(req.dump());
+    } catch (const StoreError& err) {
+        threwRetired = (err.status == 2);
+    }
+    assert(threwRetired);
+
+    // Monotonic updated_at on clock rollback
+    PresetCallbacks cbs;
+    cbs.clockMillis = []() { return 1600000000000LL; };
+    const Json upd = {
+        {"name", "  WarmLook  "},
+        {"overwrite", true},
+        {"payload", {
+            {"payload_version", 1}, {"scope_version", 1},
+            {"source", {{"identifier", "preset:" + validUuid}, {"is_raw", true}, {"processing_version", 3}, {"recipe", nullptr}}},
+            {"values", {{"light.exposure", 1.0}}},
+        }},
+    };
+    const Json res = Json::parse(store->upsertPresetJson(upd.dump(), cbs));
+    assert(res.at("action") == "updated");
+    assert(res.at("updated_at") == 1700000005001LL);
+
+    const Json listed = Json::parse(store->listPresetsJson());
+    assert(listed.at("presets").size() == 1);
+    assert(listed.at("unusable_raw").size() == 1);
+    assert(listed.at("unusable_raw")[0].get<std::string>() == futureRaw);
+}
+
+void testCorruptDbQuarantineAndRecovery() {
+    TempDirGuard guard("rawlab-sqlite-corrupt");
+    const auto dataDir = guard.dir / "data";
+    writeRaw(dataDir / "Edits" / "edits.db", "NOT A SQLITE DATABASE AT ALL!");
+    writeRaw(dataDir / "Edits" / "edits.db-wal", "GARBAGE WAL");
+    writeRaw(dataDir / "Presets" / "presets.db", ""); // 0-byte truncated DB
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const auto sum = store->migrateLegacy();
+    assert(!sum.quarantinedEditsPath.empty());
+    assert(!sum.quarantinedPresetsPath.empty());
+    assert(std::filesystem::exists(dataDir / "Edits" / sum.quarantinedEditsPath));
+    assert(std::filesystem::exists(dataDir / "Edits" / (sum.quarantinedEditsPath + "-wal")));
+    assert(std::filesystem::exists(dataDir / "Presets" / sum.quarantinedPresetsPath));
+
+    // Verify recovered DB works and is in WAL mode
+    store->upsertEdit("/Recovered/IMG.ARW", R"({"settings":{"exposure":0.75}})");
+    EditRecordEntry e;
+    assert(store->getEdit("/Recovered/IMG.ARW", false, e));
+
+    sqlite3* rawDb = nullptr;
+    assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &rawDb, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(rawDb, "PRAGMA journal_mode;", -1, &stmt, nullptr) == SQLITE_OK);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    const std::string jm(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+    sqlite3_finalize(stmt);
+    sqlite3_close(rawDb);
+    assert(jm == "wal");
+}
+
+void testConcurrencyWalAndNotifySeq() {
+    TempDirGuard guard("rawlab-sqlite-concurrent");
+    const auto dataDir = guard.dir / "data";
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const uint64_t seqBefore = store->notifySequence(StoreDomain::Edits);
+
+    constexpr int kThreads = 4;
+    constexpr int kOpsPerThread = 25;
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t]() {
+            try {
+                // Separate handle per thread to test both ScopedFileLock and WAL busy_timeout
+                auto localStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+                for (int i = 0; i < kOpsPerThread; ++i) {
+                    const std::string key = "/Thread/" + std::to_string(t) + "/IMG_" + std::to_string(i) + ".ARW";
+                    const Json rec = {{"settings", {{"exposure", 0.01 * i}}}};
+                    localStore->upsertEdit(key, rec.dump());
+                }
+            } catch (...) {
+                failures.fetch_add(1);
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    assert(failures.load() == 0);
+
+    const uint64_t seqAfter = store->notifySequence(StoreDomain::Edits);
+    assert(seqAfter >= seqBefore + static_cast<uint64_t>(kThreads * kOpsPerThread));
+
+    const std::string notifyBytes = readRaw(dataDir / "Edits" / ".edits.notify");
+    assert(std::stoull(notifyBytes) == seqAfter);
+
+    const Json listed = Json::parse(store->listEditsJson());
+    assert(listed.at("keys").size() == static_cast<size_t>(kThreads * kOpsPerThread));
+}
+
+void testCApiRoundTripAndStatusMapping() {
+    TempDirGuard guard("rawlab-sqlite-capi");
+    const auto dataDir = guard.dir / "data";
+    const std::string dataDirStr = pathToUtf8(dataDir);
+
+    sony2fuji_store* invalidOut = nullptr;
+    assert(sony2fuji_store_open("", SONY2FUJI_STORE_PLATFORM_MACOS, &invalidOut) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(invalidOut == nullptr);
+
+    sony2fuji_store* store = nullptr;
+    assert(sony2fuji_store_open(dataDirStr.c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+    assert(store != nullptr);
+
+    // Invalid JSON -> SONY2FUJI_STATUS_INVALID_ARGUMENT (1) + non-empty last_error
+    assert(sony2fuji_edits_upsert(store, "/bad.ARW", "{not json") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(std::string(sony2fuji_store_last_error(store)).size() > 0);
+
+    // Valid edit upsert/get/delete/list/migration
+    const char* recJson = R"({"identity":{"path":"/a.ARW","size":10},"state":{"filmID":"builtin:provia","settings":{"exposure":0.5,"hdr":{"mode":"hdr"}}}})";
+    assert(sony2fuji_edits_upsert(store, "/a.ARW", recJson) == SONY2FUJI_STATUS_OK);
+
+    uint64_t seq = 0;
+    assert(sony2fuji_store_notify_sequence(store, 0, &seq) == SONY2FUJI_STATUS_OK);
+    assert(seq >= 1);
+
+    int32_t found = 0;
+    sony2fuji_blob blob{};
+    assert(sony2fuji_edits_get(store, "/a.ARW", 0, &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 1);
+    const Json got = Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes));
+    sony2fuji_release_blob(&blob);
+    assert(got.at("state").at("settings").at("hdr").at("mode") == "hdr");
+
+    assert(sony2fuji_edits_upsert_migration(store, "/a.ARW", R"({"status":"migrated"})") == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_edits_get_migration(store, "/a.ARW", &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 1);
+    sony2fuji_release_blob(&blob);
+
+    assert(sony2fuji_edits_delete(store, "/a.ARW", 1, 1) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_edits_get(store, "/a.ARW", 0, &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 0);
+    assert(sony2fuji_edits_get(store, "/a.ARW", 1, &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 1);
+    sony2fuji_release_blob(&blob);
+
+    // Presets C ABI
+    const std::string pid = "55555555-5555-4555-8555-555555555555";
+    const Json presetReq = {
+        {"id", pid},
+        {"name", "CabiPreset"},
+        {"payload", {
+            {"payload_version", 1}, {"scope_version", 1},
+            {"source", {{"identifier", "preset:" + pid}, {"is_raw", true}, {"processing_version", 3}, {"recipe", nullptr}}},
+            {"values", {{"light.exposure", 0.3}}},
+        }},
+    };
+    assert(sony2fuji_presets_upsert(store, presetReq.dump().c_str(), &blob) == SONY2FUJI_STATUS_OK);
+    sony2fuji_release_blob(&blob);
+
+    assert(sony2fuji_presets_get(store, "CabiPreset", 1, &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 1);
+    sony2fuji_release_blob(&blob);
+
+    assert(sony2fuji_presets_list(store, &blob) == SONY2FUJI_STATUS_OK);
+    assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes)).at("presets").size() == 1);
+    sony2fuji_release_blob(&blob);
+
+    int32_t deleted = 0;
+    assert(sony2fuji_presets_delete(store, pid.c_str(), 1, &deleted) == SONY2FUJI_STATUS_OK);
+    assert(deleted == 1);
+
+    sony2fuji_store_close(store);
+}
+
+void testO1ScalingBenchmark10kRecords() {
+    TempDirGuard guard("rawlab-sqlite-bench-10k");
+    const auto dataDir = guard.dir / "data";
+    std::filesystem::create_directories(dataDir / "Edits");
+
+    // Seed a 10,000-record legacy macOS edits.json
+    Json recordsObj = Json::object();
+    for (int i = 0; i < 10000; ++i) {
+        const std::string pk = "/Bench/Photos/IMG_" + std::to_string(i) + ".ARW";
+        recordsObj[pk] = {
+            {"identity", {{"path", pk}, {"size", 1024 + i}, {"modified", 750000000.0}, {"fileNumber", 1000 + i}}},
+            {"state", {
+                {"filmID", "builtin:classic_chrome"},
+                {"settings", {{"settingsVersion", 2}, {"exposure", 0.1}, {"contrast", 1.05}}},
+            }},
+        };
+    }
+    const Json legacyDoc = {{"version", 1}, {"records", std::move(recordsObj)}};
+    const std::string legacyStr = legacyDoc.dump();
+    writeRaw(dataDir / "Edits" / "edits.json", legacyStr);
+
+    // Measure legacy full-file JSON rewrite (parse + mutate 1 + serialize + write)
+    const auto jsonStart = std::chrono::steady_clock::now();
+    {
+        Json parsed = Json::parse(readRaw(dataDir / "Edits" / "edits.json"));
+        parsed["records"]["/Bench/Photos/IMG_5000.ARW"]["state"]["settings"]["exposure"] = 0.75;
+        writeRaw(dataDir / "Edits" / "edits.json", parsed.dump());
+    }
+    const auto jsonEnd = std::chrono::steady_clock::now();
+    const double jsonRewriteMs = std::chrono::duration<double, std::milli>(jsonEnd - jsonStart).count();
+
+    // Open SQLite store (migrates 10,000 records once), then benchmark O(1) single-row C ABI upsert
+    sony2fuji_store* store = nullptr;
+    assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+
+    const char* singleRec = R"({"identity":{"path":"/Bench/Photos/IMG_5000.ARW","size":6024},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.85,"contrast":1.15}}})";
+    const auto sqlStart = std::chrono::steady_clock::now();
+    assert(sony2fuji_edits_upsert(store, "/Bench/Photos/IMG_5000.ARW", singleRec) == SONY2FUJI_STATUS_OK);
+    const auto sqlEnd = std::chrono::steady_clock::now();
+    const double sqliteUpsertMs = std::chrono::duration<double, std::milli>(sqlEnd - sqlStart).count();
+
+    std::cout << "[BENCH 10k records] legacy_json_rewrite_ms=" << jsonRewriteMs
+              << " sqlite_wal_upsert_ms=" << sqliteUpsertMs << "\n";
+
+    // Single-row SQLite WAL upsert must be sub-50ms and significantly faster than 10k-record JSON rewrite
+    assert(sqliteUpsertMs < 50.0);
+    assert(sqliteUpsertMs < jsonRewriteMs);
+
+    int32_t found = 0;
+    sony2fuji_blob blob{};
+    assert(sony2fuji_edits_get(store, "/Bench/Photos/IMG_5000.ARW", 0, &found, &blob) == SONY2FUJI_STATUS_OK);
+    assert(found == 1);
+    assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes))
+               .at("state").at("settings").at("exposure") == 0.85);
+    sony2fuji_release_blob(&blob);
+    sony2fuji_store_close(store);
+}
+
+void testMultiProcessOpenCloseWalShmRace(const std::filesystem::path& exeDir) {
+    // 1. Multi-thread open -> upsert -> close race (all platforms)
+    {
+        TempDirGuard guard("rawlab-sqlite-open-close-mt");
+        const auto dataDir = guard.dir / "data";
+        const std::string dataDirStr = pathToUtf8(dataDir);
+
+        constexpr int kThreads = 6;
+        constexpr int kIters = 25;
+        std::atomic<int> failures{0};
+        std::vector<std::thread> workers;
+        for (int t = 0; t < kThreads; ++t) {
+            workers.emplace_back([&, t]() {
+                for (int i = 0; i < kIters; ++i) {
+                    sony2fuji_store* s = nullptr;
+                    if (sony2fuji_store_open(dataDirStr.c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &s) != SONY2FUJI_STATUS_OK || !s) {
+                        failures.fetch_add(1);
+                        continue;
+                    }
+                    const std::string key = "/MT/" + std::to_string(t) + "/IMG_" + std::to_string(i) + ".ARW";
+                    const std::string rec = R"({"identity":{"path":")" + key + R"("},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.2}}})";
+                    if (sony2fuji_edits_upsert(s, key.c_str(), rec.c_str()) != SONY2FUJI_STATUS_OK) {
+                        failures.fetch_add(1);
+                    }
+                    sony2fuji_store_close(s);
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+        assert(failures.load() == 0);
+
+        auto verifyStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        const Json listed = Json::parse(verifyStore->listEditsJson());
+        assert(listed.at("keys").size() == static_cast<size_t>(kThreads * kIters));
+    }
+
+    // 2. Concurrent gui_store savePresetFromRequestJson + syncPhotoEditFromRequestJson (all platforms)
+    {
+        TempDirGuard guard("rawlab-sqlite-bridge-mt");
+        const auto dataDir = guard.dir / "data";
+        const std::string dataDirStr = pathToUtf8(dataDir);
+        const auto samplePhoto = guard.dir / "sample.ARW";
+        writeRaw(samplePhoto, "RAWDATA");
+
+        constexpr int kPresetWorkers = 4;
+        constexpr int kEditWorkers = 4;
+        constexpr int kIters = 6;
+        std::atomic<int> failures{0};
+        std::vector<std::thread> workers;
+
+        for (int p = 0; p < kPresetWorkers; ++p) {
+            workers.emplace_back([&, p]() {
+                for (int i = 0; i < kIters; ++i) {
+                    const Json req = {
+                        {"data_dir", dataDirStr},
+                        {"name", "RacePreset_" + std::to_string(p) + "_" + std::to_string(i)},
+                        {"values", {{"light.exposure", 0.1 * i}}},
+                    };
+                    const auto res = sony2fuji::gui_store::savePresetFromRequestJson(req.dump());
+                    if (!res.ok) failures.fetch_add(1);
+                }
+            });
+        }
+        for (int e = 0; e < kEditWorkers; ++e) {
+            workers.emplace_back([&, e]() {
+                sony2fuji::gui_store::GuiStoreOptions opts;
+                opts.targetPlatform = sony2fuji::gui_store::GuiStorePlatform::MacOS;
+                opts.readIdentity = [e](const std::string& p, sony2fuji::gui_store::GuiStorePlatform) {
+                    sony2fuji::gui_store::GuiStoreFileIdentity id;
+                    id.path = p;
+                    id.size = 1024 + static_cast<uint64_t>(e);
+                    id.macModified = 750000000.0;
+                    id.macFileNumber = static_cast<uint64_t>(100 + e);
+                    return id;
+                };
+                for (int i = 0; i < kIters; ++i) {
+                    const std::string photoPath = "/BridgeRace/" + std::to_string(e) + "_" + std::to_string(i) + ".ARW";
+                    const Json req = {
+                        {"data_dir", dataDirStr},
+                        {"photo_path", photoPath},
+                        {"is_raster", false},
+                        {"film_id", "builtin:astia"},
+                        {"adjustments", {{"exposure", 0.25}}},
+                    };
+                    const auto res = sony2fuji::gui_store::syncPhotoEditFromRequestJson(req.dump(), opts);
+                    if (!res.ok) failures.fetch_add(1);
+                }
+            });
+        }
+        for (auto& w : workers) w.join();
+        assert(failures.load() == 0);
+
+        auto verifyStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(Json::parse(verifyStore->listPresetsJson()).at("presets").size() == static_cast<size_t>(kPresetWorkers * kIters));
+        assert(Json::parse(verifyStore->listEditsJson()).at("keys").size() == static_cast<size_t>(kEditWorkers * kIters));
+    }
+
+#if !defined(_WIN32)
+    // 3. True multi-process fork() open -> upsert -> close WAL -shm race
+    {
+        TempDirGuard guard("rawlab-sqlite-open-close-mp");
+        const auto dataDir = guard.dir / "data";
+        const std::string dataDirStr = pathToUtf8(dataDir);
+
+        constexpr int kProcs = 6;
+        constexpr int kIters = 20;
+        std::vector<pid_t> pids;
+        for (int p = 0; p < kProcs; ++p) {
+            const pid_t pid = fork();
+            assert(pid >= 0);
+            if (pid == 0) {
+                for (int i = 0; i < kIters; ++i) {
+                    sony2fuji_store* s = nullptr;
+                    if (sony2fuji_store_open(dataDirStr.c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &s) != SONY2FUJI_STATUS_OK || !s) {
+                        _exit(2);
+                    }
+                    const std::string key = "/MP/" + std::to_string(p) + "/IMG_" + std::to_string(i) + ".ARW";
+                    const std::string rec = R"({"identity":{"path":")" + key + R"("},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.1}}})";
+                    if (sony2fuji_edits_upsert(s, key.c_str(), rec.c_str()) != SONY2FUJI_STATUS_OK) {
+                        sony2fuji_store_close(s);
+                        _exit(3);
+                    }
+                    sony2fuji_store_close(s);
+                }
+                _exit(0);
+            }
+            pids.push_back(pid);
+        }
+        for (pid_t pid : pids) {
+            int status = 0;
+            assert(waitpid(pid, &status, 0) == pid);
+            assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        }
+
+        auto verifyStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        const Json listed = Json::parse(verifyStore->listEditsJson());
+        assert(listed.at("keys").size() == static_cast<size_t>(kProcs * kIters));
+    }
+
+    // 4. Multi-process CLI --save-preset + --sync-photo-edit when sony2fuji binary is present
+    const auto cliBin = exeDir / "sony2fuji";
+    if (std::filesystem::exists(cliBin)) {
+        TempDirGuard guard("rawlab-sqlite-cli-mp");
+        const auto dataDir = guard.dir / "data";
+        const std::string dataDirStr = pathToUtf8(dataDir);
+        const auto photoFile = guard.dir / "photo.ARW";
+        writeRaw(photoFile, "DUMMYRAW");
+
+        constexpr int kCliProcs = 6;
+        std::vector<std::string> reqFiles(kCliProcs);
+        for (int p = 0; p < kCliProcs; ++p) {
+            reqFiles[p] = pathToUtf8(guard.dir / ("req_" + std::to_string(p) + ".json"));
+            if (p % 2 == 0) {
+                const Json req = {
+                    {"data_dir", dataDirStr},
+                    {"name", "CliPreset_" + std::to_string(p)},
+                    {"values", {{"light.exposure", 0.25}}},
+                };
+                writeRaw(guard.dir / ("req_" + std::to_string(p) + ".json"), req.dump());
+            } else {
+                const Json req = {
+                    {"data_dir", dataDirStr},
+                    {"photo_path", pathToUtf8(photoFile)},
+                    {"is_raster", false},
+                    {"film_id", "builtin:provia"},
+                    {"adjustments", {{"exposure", 0.35}}},
+                };
+                writeRaw(guard.dir / ("req_" + std::to_string(p) + ".json"), req.dump());
+            }
+        }
+        std::vector<pid_t> pids;
+        for (int p = 0; p < kCliProcs; ++p) {
+            const pid_t pid = fork();
+            assert(pid >= 0);
+            if (pid == 0) {
+                const std::string cliStr = pathToUtf8(cliBin);
+                execl(cliStr.c_str(), cliStr.c_str(),
+                      "--json", (p % 2 == 0) ? "--save-preset" : "--sync-photo-edit",
+                      "--request", reqFiles[p].c_str(),
+                      static_cast<char*>(nullptr));
+                _exit(127);
+            }
+            pids.push_back(pid);
+        }
+        for (pid_t pid : pids) {
+            int status = 0;
+            assert(waitpid(pid, &status, 0) == pid);
+            assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        }
+        auto verifyStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(Json::parse(verifyStore->listPresetsJson()).at("presets").size() == 3);
+        assert(Json::parse(verifyStore->listEditsJson()).at("keys").size() == 1);
+    }
+#else
+    (void)exeDir;
+#endif
+}
+
+void testTrueO1ScalingCurve10kAnd30k() {
+    auto measureP50Ms = [](int totalRecords) -> double {
+        TempDirGuard guard("rawlab-sqlite-scale-" + std::to_string(totalRecords));
+        const auto dataDir = guard.dir / "data";
+        // Initialize schema first
+        {
+            auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            (void)initStore;
+        }
+        // Bulk seed totalRecords rows in a single transaction
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        assert(sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms) "
+            "VALUES(?1, ?1, 'macos', '{}', '{\"filmID\":\"builtin:provia\",\"settings\":{\"settingsVersion\":2}}', '{}', 0, 0, 1000);",
+            -1, &st, nullptr) == SQLITE_OK);
+        for (int i = 0; i < totalRecords; ++i) {
+            const std::string k = "/Scale/IMG_" + std::to_string(i) + ".ARW";
+            sqlite3_bind_text(st, 1, k.c_str(), static_cast<int>(k.size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_reset(st);
+        }
+        sqlite3_finalize(st);
+        assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(db);
+
+        sony2fuji_store* store = nullptr;
+        assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+
+        const char* recJson = R"({"identity":{"path":"/Scale/IMG_50.ARW","size":2048},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.5,"contrast":1.1}}})";
+        // Warmup
+        assert(sony2fuji_edits_upsert(store, "/Scale/IMG_50.ARW", recJson) == SONY2FUJI_STATUS_OK);
+
+        std::vector<double> samples;
+        samples.reserve(31);
+        for (int i = 0; i < 31; ++i) {
+            const std::string k = "/Scale/IMG_" + std::to_string(i % totalRecords) + ".ARW";
+            const auto t0 = std::chrono::steady_clock::now();
+            assert(sony2fuji_edits_upsert(store, k.c_str(), recJson) == SONY2FUJI_STATUS_OK);
+            const auto t1 = std::chrono::steady_clock::now();
+            samples.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+        sony2fuji_store_close(store);
+        std::sort(samples.begin(), samples.end());
+        return samples[samples.size() / 2];
+    };
+
+    const double p50_100 = measureP50Ms(100);
+    const double p50_10k = measureP50Ms(10000);
+    const double p50_30k = measureP50Ms(30000);
+    std::cout << "[BENCH O(1) p50_ms] N=100:" << p50_100
+              << " N=10000:" << p50_10k
+              << " N=30000:" << p50_30k << "\n";
+
+    const double baseline = std::max(p50_100, 0.25);
+    assert(p50_10k / baseline < 2.0);
+    assert(p50_30k / baseline < 2.0);
+}
+
+void testWindowsMixedCaseDeleteAndMigration() {
+    TempDirGuard guard("rawlab-sqlite-win-case");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+
+    store->upsertEdit("C:\\Photos\\CaseTest.ARW",
+        R"({"Identity":{"Path":"C:\\Photos\\CaseTest.ARW","Length":100},"Look":"builtin:provia","Settings":{"SettingsVersion":2,"Values":[1,0,6500,0,1,0,0,0,1,0]}})");
+
+    // Mixed-case delete with tombstone must update existing row, NOT insert a second row
+    assert(store->deleteEdit("c:\\photos\\casetest.arw", true, false));
+    EditRecordEntry e;
+    assert(!store->getEdit("C:\\Photos\\CaseTest.ARW", false, e));
+    assert(!store->getEdit("c:\\photos\\casetest.arw", false, e));
+    assert(store->getEdit("C:\\Photos\\CaseTest.ARW", true, e));
+    assert(e.deletedTombstone);
+    assert(e.photoKey == "C:\\Photos\\CaseTest.ARW");
+
+    const Json listed = Json::parse(store->listEditsJson());
+    assert(listed.at("keys").empty());
+    assert(listed.at("deleted").size() == 1);
+
+    // Mixed-case upsertProcessingMigration must update existing row in-place
+    store->upsertProcessingMigration("C:\\Photos\\CaseTest.ARW", R"({"Status":"migrated","policyVersion":1,"targetVersion":3})");
+    store->upsertProcessingMigration("c:\\photos\\casetest.arw", R"({"Status":"updated","policyVersion":1,"targetVersion":3})");
+
+    std::string mig;
+    assert(store->getProcessingMigration("C:\\Photos\\CaseTest.ARW", mig));
+    assert(Json::parse(mig).at("Status") == "updated");
+    const Json snap = Json::parse(store->exportEditsSnapshotJson());
+    assert(snap.at("processing_migrations").size() == 1);
+}
+
+void testAndroidLegacy5FieldLensAndStrictCsv() {
+    TempDirGuard guard("rawlab-sqlite-android-strict");
+    const auto dataDir = guard.dir / "data";
+
+    const std::string id5Field = "content://media/external/lens5";
+    const std::string id7Field = "content://media/external/lens7";
+    const std::string idGeomVer = "content://media/external/geom_v2";
+    const std::string idGeomShort = "content://media/external/geom_short";
+    const std::string idGeomNan = "content://media/external/geom_nan";
+    const std::string idLensBad = "content://media/external/lens_bad";
+    const std::string idProcBad = "content://media/external/proc_bad";
+
+    std::string props = "format.version=1\n";
+    const std::string baseCsv = "1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,6500.0,0.0,0.0";
+    props += "record." + base64UrlNoPad(id5Field) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(id5Field) + ".lens=1|0|1|0|\n";
+
+    props += "record." + base64UrlNoPad(id7Field) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(id7Field) + ".lens=1|0|1|0||35.0|\n";
+
+    props += "record." + base64UrlNoPad(idGeomVer) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(idGeomVer) + ".geometry=2,0.1,0.2,0.7,0.6,1,1,0,4.0,0.25,-0.4\n";
+
+    props += "record." + base64UrlNoPad(idGeomShort) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(idGeomShort) + ".geometry=0.1|0.2|corrupt\n";
+
+    props += "record." + base64UrlNoPad(idGeomNan) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(idGeomNan) + ".geometry=NaN|0|1|1|1abc|0|0|0\n";
+
+    props += "record." + base64UrlNoPad(idLensBad) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(idLensBad) + ".lens=1|0|1|0||35.0abc|1.0\n";
+
+    props += "record." + base64UrlNoPad(idProcBad) + ".values=" + baseCsv + "\n";
+    props += "record." + base64UrlNoPad(idProcBad) + ".processing=rawlab,1abc,standard\n";
+
+    writeRaw(dataDir / "Edits" / "edits.properties", props);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
+    EditRecordEntry e;
+    assert(store->getEdit(id5Field, false, e) && !e.isUnusable);
+    assert(Json::parse(e.canonicalStateJson).at("settings").at("lensCorrection").at("profileId").is_null());
+
+    assert(store->getEdit(id7Field, false, e) && !e.isUnusable);
+    assert(std::abs(Json::parse(e.canonicalStateJson).at("settings").at("lensCorrection").at("focalLength").get<double>() - 35.0) < 1e-9);
+
+    assert(store->getEdit(idGeomVer, false, e) && !e.isUnusable);
+    assert(Json::parse(e.canonicalStateJson).at("settings").at("geometry").at("quarterTurns") == 1);
+
+    assert(store->getEdit(idGeomShort, false, e) && e.isUnusable);
+    assert(store->getEdit(idGeomNan, false, e) && e.isUnusable);
+    assert(store->getEdit(idLensBad, false, e) && e.isUnusable);
+    assert(store->getEdit(idProcBad, false, e) && e.isUnusable);
+}
+
+void testAndroidPropertiesCorruptEscapeIsolation() {
+    TempDirGuard guard("rawlab-sqlite-android-escape");
+    const auto dataDir = guard.dir / "data";
+    const std::string idGood = "content://media/external/good_sib";
+    const std::string idBadVal = "content://media/external/bad_u_val";
+    const std::string idBadKey = "content://media/external/bad_u_key";
+
+    std::string props = "format.version=1\n";
+    props += "record." + base64UrlNoPad(idGood) + ".values=1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,6500.0,0.0,0.0\n";
+    props += "record." + base64UrlNoPad(idGood) + ".film=builtin:provia\n";
+    props += "record." + base64UrlNoPad(idBadVal) + ".values=v3:{\"format\":\"photo_edit\",\"version\":3,\"settings\":{\"film\":\"\\uZZZZ\"}}\n";
+    props += "record." + base64UrlNoPad(idBadKey) + ".val\\uZZZZ=1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,6500.0,0.0,0.0\n";
+    writeRaw(dataDir / "Edits" / "edits.properties", props);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
+    EditRecordEntry eGood, eBadVal, eBadKey;
+    assert(store->getEdit(idGood, false, eGood) && !eGood.isUnusable);
+    assert(Json::parse(eGood.canonicalStateJson).at("filmID") == "builtin:provia");
+    assert(store->getEdit(idBadVal, false, eBadVal) && eBadVal.isUnusable);
+    assert(store->getEdit(idBadKey, false, eBadKey) && eBadKey.isUnusable);
+}
+
+void testWindowsBridgeFallbackFormat() {
+    TempDirGuard guard("rawlab-sqlite-win-bridge");
+    const auto dataDir = guard.dir / "data";
+
+    sony2fuji_store* cStore = nullptr;
+    assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_WINDOWS, &cStore) == SONY2FUJI_STATUS_OK);
+    const char* directRec = R"({"identity":{"path":"C:\\Other\\Direct.ARW","size":512},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.3,"contrast":1.15}}})";
+    assert(sony2fuji_edits_upsert(cStore, "C:\\Other\\Direct.ARW", directRec) == SONY2FUJI_STATUS_OK);
+    sony2fuji_store_close(cStore);
+
+    sony2fuji::gui_store::GuiStoreOptions opts;
+    opts.targetPlatform = sony2fuji::gui_store::GuiStorePlatform::Windows;
+    opts.readIdentity = [](const std::string& p, sony2fuji::gui_store::GuiStorePlatform) {
+        sony2fuji::gui_store::GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 2048;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        id.winFileId = "1-2-3";
+        return id;
+    };
+    const Json req = {
+        {"data_dir", pathToUtf8(dataDir)},
+        {"photo_path", "C:\\Photos\\Bridge.ARW"},
+        {"is_raster", false},
+        {"film_id", "builtin:astia"},
+        {"adjustments", {{"exposure", 0.5}}},
+    };
+    const auto res = sony2fuji::gui_store::syncPhotoEditFromRequestJson(req.dump(), opts);
+    assert(res.ok);
+
+    const Json editsDoc = Json::parse(readRaw(dataDir / "Edits" / "edits.json"));
+    assert(editsDoc.contains("Version") && editsDoc.at("Version") == 1);
+    const Json& directProj = editsDoc.at("Records").at("C:\\Other\\Direct.ARW");
+    assert(directProj.contains("Identity") && directProj.contains("Settings") && directProj.contains("Look"));
+    assert(!directProj.contains("identity") && !directProj.contains("state"));
+    assert(directProj.at("Identity").at("Path") == "C:\\Other\\Direct.ARW");
+    assert(directProj.at("Look") == "builtin:provia");
+    assert(directProj.at("Settings").at("SettingsVersion") == 2);
+    assert(std::abs(directProj.at("Settings").at("Values").at(4).get<double>() - 1.15) < 1e-9);
+
+    // Also update the direct C ABI row through syncPhotoEditFromRequestJson on Windows
+    const Json reqDirect = {
+        {"data_dir", pathToUtf8(dataDir)},
+        {"photo_path", "c:\\other\\direct.arw"},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 0.75}}},
+    };
+    const auto resDirect = sony2fuji::gui_store::syncPhotoEditFromRequestJson(reqDirect.dump(), opts);
+    assert(resDirect.ok);
+    const Json editsDoc2 = Json::parse(readRaw(dataDir / "Edits" / "edits.json"));
+    const Json& updatedDirect = editsDoc2.at("Records").at("C:\\Other\\Direct.ARW");
+    assert(std::abs(updatedDirect.at("Settings").at("Values").at(1).get<double>() - 0.75) < 1e-9);
+    assert(std::abs(updatedDirect.at("Settings").at("Values").at(4).get<double>() - 1.15) < 1e-9);
+}
+
+void testInvalidUtf8InputRejectedWithoutPoisoning() {
+    TempDirGuard guard("rawlab-sqlite-utf8-guard");
+    const auto dataDir = guard.dir / "data";
+    sony2fuji_store* store = nullptr;
+    assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+
+    const std::string badKey = "\xff\xfe/bad.ARW";
+    assert(sony2fuji_edits_upsert(store, badKey.c_str(), R"({"settings":{"exposure":0.2}})") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(std::string(sony2fuji_store_last_error(store)).size() > 0);
+
+    int32_t found = 0;
+    sony2fuji_blob blob{};
+    assert(sony2fuji_edits_get(store, badKey.c_str(), 0, &found, &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_delete(store, badKey.c_str(), 1, 0) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_upsert_migration(store, badKey.c_str(), R"({"status":"x"})") == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_edits_get_migration(store, badKey.c_str(), &found, &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assert(sony2fuji_presets_get(store, badKey.c_str(), 0, &found, &blob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    int32_t deleted = 0;
+    assert(sony2fuji_presets_delete(store, badKey.c_str(), 0, &deleted) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    assert(sony2fuji_edits_upsert(store, "/good.ARW", R"({"settings":{"exposure":0.2}})") == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_edits_list(store, &blob) == SONY2FUJI_STATUS_OK);
+    assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes)).at("keys").size() == 1);
+    sony2fuji_release_blob(&blob);
+
+    assert(sony2fuji_edits_export_snapshot(store, &blob) == SONY2FUJI_STATUS_OK);
+    assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes)).at("records").size() == 1);
+    sony2fuji_release_blob(&blob);
+
+    sony2fuji_store_close(store);
+}
+
+void testMacV1EnglishSceneAndNegZeroIdentityRootUnknown() {
+    TempDirGuard guard("rawlab-sqlite-mac-v1-scene");
+    const auto dataDir = guard.dir / "data";
+    const std::string macRaw = R"({
+        "version": 1,
+        "customRoot": {"val": -0.0},
+        "records": {
+            "/Mac/V1_Scene.ARW": {
+                "identity": {"fileNumber": 1, "modified": -0.0, "path": "/Mac/V1_Scene.ARW", "size": 100},
+                "extraMeta": {"z": -0.0},
+                "state": {
+                    "filmID": "builtin:provia",
+                    "settings": {
+                        "settingsVersion": 1,
+                        "exposureMode": "scene",
+                        "contrast": 25.0,
+                        "highlights": -30.0,
+                        "shadows": 15.0,
+                        "saturation": 10.0,
+                        "sharpening": 40.0
+                    }
+                }
+            },
+            "/Mac/V1_Scene_OmittedVer.ARW": {
+                "identity": {"fileNumber": 2, "modified": 700000000.0, "path": "/Mac/V1_Scene_OmittedVer.ARW", "size": 200},
+                "state": {
+                    "filmID": "builtin:velvia",
+                    "settings": {
+                        "exposureMode": "scene",
+                        "contrast": 20.0
+                    }
+                }
+            }
+        }
+    })";
+    writeRaw(dataDir / "Edits" / "edits.json", macRaw);
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    EditRecordEntry e1, e2;
+    assert(store->getEdit("/Mac/V1_Scene.ARW", false, e1));
+    const Json st1 = Json::parse(e1.canonicalStateJson).at("settings");
+    assert(st1.at("settingsVersion") == 2);
+    assert(st1.at("exposureMode") == "scene");
+    assert(std::abs(st1.at("contrast").get<double>() - 1.25) < 1e-9);
+    assert(std::abs(st1.at("highlights").get<double>() - 0.30) < 1e-9);
+    assert(std::abs(st1.at("shadows").get<double>() - 0.15) < 1e-9);
+    assert(std::abs(st1.at("saturation").get<double>() - 1.10) < 1e-9);
+    assert(std::abs(st1.at("sharpening").get<double>() - 0.40) < 1e-9);
+
+    const Json id1 = Json::parse(e1.identityJson);
+    assert(!std::signbit(id1.at("modified").get<double>()));
+    const Json unk1 = Json::parse(e1.unknownSlicesJson);
+    assert(!std::signbit(unk1.at("wrapper_extraMeta").at("z").get<double>()));
+
+    assert(store->getEdit("/Mac/V1_Scene_OmittedVer.ARW", false, e2));
+    assert(std::abs(Json::parse(e2.canonicalStateJson).at("settings").at("contrast").get<double>() - 1.20) < 1e-9);
+
+    const Json snap = Json::parse(store->exportEditsSnapshotJson());
+    assert(!std::signbit(snap.at("root_unknown").at("customRoot").at("val").get<double>()));
+}
+
+void seedLargeEditsDbPages(const std::filesystem::path& dbPath, int rowCount) {
+    sqlite3* db = nullptr;
+    assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    assert(sqlite3_prepare_v2(db,
+        "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms) "
+        "VALUES(?1, ?1, 'macos', '{}', ?2, '{}', 0, 0, 1000);",
+        -1, &st, nullptr) == SQLITE_OK);
+    const std::string statePayload =
+        R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.25,"contrast":1.10,"highlights":0.0,"shadows":0.0,"padding":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})";
+    for (int i = 0; i < rowCount; ++i) {
+        const std::string k = "/Seed/PageFiller/Dir_" + std::to_string(i / 100) + "/IMG_" + std::to_string(i) + ".ARW";
+        sqlite3_bind_text(st, 1, k.c_str(), static_cast<int>(k.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, statePayload.c_str(), static_cast<int>(statePayload.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_DONE);
+        sqlite3_reset(st);
+    }
+    sqlite3_finalize(st);
+    assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(db);
+    std::error_code ec;
+    assert(std::filesystem::file_size(dbPath, ec) > 2000ULL * 4096ULL);
+}
+
+void seedLargePresetsDbPages(const std::filesystem::path& dbPath, int rowCount) {
+    sqlite3* db = nullptr;
+    assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    assert(sqlite3_prepare_v2(db,
+        "INSERT INTO presets(id, name, created_at, updated_at, payload_json, is_unusable, raw_unusable_json) "
+        "VALUES(?1, ?2, 1700000000000, 1700000000000, ?3, 0, NULL);",
+        -1, &st, nullptr) == SQLITE_OK);
+    const std::string payload =
+        R"({"payload_version":1,"scope_version":1,"source":{"identifier":"preset:seed","is_raw":true,"processing_version":3,"recipe":null},"values":{"light.exposure":0.25},"pad":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})";
+    for (int i = 0; i < rowCount; ++i) {
+        char idBuf[64];
+        std::snprintf(idBuf, sizeof(idBuf), "00000000-0000-4000-8000-%012d", i + 1);
+        const std::string name = "SeedPreset_" + std::to_string(i);
+        sqlite3_bind_text(st, 1, idBuf, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, name.c_str(), static_cast<int>(name.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, payload.c_str(), static_cast<int>(payload.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_DONE);
+        sqlite3_reset(st);
+    }
+    sqlite3_finalize(st);
+    assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
+    sqlite3_close(db);
+    std::error_code ec;
+    assert(std::filesystem::file_size(dbPath, ec) > 2000ULL * 4096ULL);
+}
+
+void zeroDbPagesFromOffset4096(const std::filesystem::path& dbPath) {
+    std::error_code ec;
+    const uintmax_t sz = std::filesystem::file_size(dbPath, ec);
+    assert(!ec && sz > 4096ULL);
+    std::fstream f(dbPath, std::ios::binary | std::ios::in | std::ios::out);
+    assert(f.good());
+    f.seekp(4096, std::ios::beg);
+    std::vector<char> zeros(65536, '\0');
+    uintmax_t remaining = sz - 4096ULL;
+    while (remaining > 0) {
+        const size_t chunk = static_cast<size_t>(std::min<uintmax_t>(remaining, zeros.size()));
+        f.write(zeros.data(), static_cast<std::streamsize>(chunk));
+        assert(f.good());
+        remaining -= chunk;
+    }
+    f.flush();
+    assert(f.good());
+}
+
+int countCorruptFiles(const std::filesystem::path& dir, const std::string& prefix) {
+    int count = 0;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string fn = pathToUtf8(entry.path().filename());
+        if (fn.rfind(prefix + ".corrupt-", 0) == 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+void testMidSessionSqliteCorruptRecoveryAllOperations() {
+    // 1. sony2fuji_presets_upsert mid-session corruption recovery
+    {
+        TempDirGuard guard("rawlab-sqlite-midsess-presets-capi");
+        const auto dataDir = guard.dir / "data";
+        {
+            auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            (void)initStore;
+        }
+        seedLargePresetsDbPages(dataDir / "Presets" / "presets.db", 40000);
+
+        sony2fuji_store* store = nullptr;
+        assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+        zeroDbPagesFromOffset4096(dataDir / "Presets" / "presets.db");
+
+        const char* req = R"({"id":"55555555-5555-4555-8555-555555555555","name":"RecoveredCApiPreset","payload":{"payload_version":1,"scope_version":1,"source":{"identifier":"preset:55555555-5555-4555-8555-555555555555","is_raw":true,"processing_version":3,"recipe":null},"values":{"light.exposure":0.4}}})";
+        sony2fuji_blob blob{};
+        assert(sony2fuji_presets_upsert(store, req, &blob) == SONY2FUJI_STATUS_OK);
+        assert(Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes)).at("action") == "created");
+        sony2fuji_release_blob(&blob);
+        assert(countCorruptFiles(dataDir / "Presets", "presets.db") >= 1);
+
+        int32_t found = 0;
+        assert(sony2fuji_presets_get(store, "RecoveredCApiPreset", 1, &found, &blob) == SONY2FUJI_STATUS_OK);
+        assert(found == 1);
+        sony2fuji_release_blob(&blob);
+        sony2fuji_store_close(store);
+    }
+
+    // 2. savePresetWithJsonBridge mid-session corruption recovery
+    {
+        TempDirGuard guard("rawlab-sqlite-midsess-preset-bridge");
+        const auto dataDir = guard.dir / "data";
+        {
+            auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            (void)initStore;
+        }
+        seedLargePresetsDbPages(dataDir / "Presets" / "presets.db", 40000);
+
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        zeroDbPagesFromOffset4096(dataDir / "Presets" / "presets.db");
+
+        PresetCallbacks cbs;
+        const auto outcome = store->savePresetWithJsonBridge(
+            "RecoveredBridgePreset", false, false, std::nullopt, true, 3, nullptr,
+            Json{{"light.exposure", 0.5}}, cbs);
+        assert(outcome.action == "created");
+        assert(countCorruptFiles(dataDir / "Presets", "presets.db") >= 1);
+        const Json pDoc = Json::parse(readRaw(dataDir / "Presets" / "presets.json"));
+        assert(pDoc.at("presets").size() == 1);
+        assert(pDoc.at("presets")[0].at("name") == "RecoveredBridgePreset");
+    }
+
+    // 3. syncEditWithJsonBridge mid-session corruption recovery
+    {
+        TempDirGuard guard("rawlab-sqlite-midsess-edit-bridge");
+        const auto dataDir = guard.dir / "data";
+        {
+            auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            (void)initStore;
+        }
+        seedLargeEditsDbPages(dataDir / "Edits" / "edits.db", 40000);
+
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        zeroDbPagesFromOffset4096(dataDir / "Edits" / "edits.db");
+
+        store->syncEditWithJsonBridge(false, "/Recovered/Bridge.ARW",
+            [](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+                assert(!ctx.existingRecordJson.has_value());
+                EditStoreSqlite::EditSyncBridgeUpdate upd;
+                upd.identityJson = R"({"path":"/Recovered/Bridge.ARW","size":1024})";
+                upd.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.6}})";
+                upd.rawRecordSlice = R"({"identity":{"path":"/Recovered/Bridge.ARW","size":1024},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.6}}})";
+                upd.updatedAtMs = 1700000001000LL;
+                return upd;
+            });
+        assert(countCorruptFiles(dataDir / "Edits", "edits.db") >= 1);
+        EditRecordEntry e;
+        assert(store->getEdit("/Recovered/Bridge.ARW", false, e));
+        const Json eDoc = Json::parse(readRaw(dataDir / "Edits" / "edits.json"));
+        assert(eDoc.at("records").contains("/Recovered/Bridge.ARW"));
+    }
+
+    // 4. migrateLegacy mid-session corruption recovery across both edits.db and presets.db
+    {
+        TempDirGuard guard("rawlab-sqlite-midsess-migrate");
+        const auto dataDir = guard.dir / "data";
+        {
+            auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            (void)initStore;
+        }
+        seedLargeEditsDbPages(dataDir / "Edits" / "edits.db", 40000);
+        seedLargePresetsDbPages(dataDir / "Presets" / "presets.db", 40000);
+
+        sony2fuji_store* store = nullptr;
+        assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
+        zeroDbPagesFromOffset4096(dataDir / "Edits" / "edits.db");
+        zeroDbPagesFromOffset4096(dataDir / "Presets" / "presets.db");
+
+        sony2fuji_blob migBlob{};
+        assert(sony2fuji_store_migrate_legacy(store, &migBlob) == SONY2FUJI_STATUS_OK);
+        const Json migJson = Json::parse(std::string(static_cast<const char*>(migBlob.data), migBlob.size_bytes));
+        sony2fuji_release_blob(&migBlob);
+        assert(!migJson.at("quarantined_edits").get<std::string>().empty());
+        assert(!migJson.at("quarantined_presets").get<std::string>().empty());
+        assert(countCorruptFiles(dataDir / "Edits", "edits.db") >= 1);
+        assert(countCorruptFiles(dataDir / "Presets", "presets.db") >= 1);
+
+        assert(sony2fuji_edits_upsert(store, "/PostMig/IMG.ARW", R"({"settings":{"exposure":0.3}})") == SONY2FUJI_STATUS_OK);
+        sony2fuji_store_close(store);
+    }
+}
+
+void testWindowsTombstoneThenMixedCaseBridgeSync() {
+    TempDirGuard guard("rawlab-sqlite-win-tomb-bridge");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+
+    store->upsertEdit("C:\\Photos\\IMG.ARW",
+        R"({"Identity":{"Path":"C:\\Photos\\IMG.ARW","Length":100},"Look":"builtin:provia","Settings":{"SettingsVersion":2,"Values":[1,0,6500,0,1,0,0,0,1,0]}})");
+    store->upsertProcessingMigration("C:\\Photos\\IMG.ARW",
+        R"({"Status":"migrated","policyVersion":1,"targetVersion":3})");
+
+    assert(store->deleteEdit("C:\\Photos\\IMG.ARW", true, false));
+
+    bool sawExistingRecord = true;
+    store->syncEditWithJsonBridge(true, "c:\\photos\\img.arw",
+        [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+            sawExistingRecord = ctx.existingRecordJson.has_value();
+            assert(ctx.existingMigrationJson.has_value());
+            EditStoreSqlite::EditSyncBridgeUpdate upd;
+            upd.identityJson = R"({"Path":"c:\\photos\\img.arw","Length":200})";
+            upd.canonicalStateJson = R"({"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.4}})";
+            upd.rawRecordSlice = R"({"Identity":{"Path":"c:\\photos\\img.arw","Length":200},"Look":"builtin:astia","Settings":{"SettingsVersion":2,"Values":[1,0,6500,0,1,0,0,0,1,0],"Exposure":0.4}})";
+            upd.updatedMigrationJson = R"({"Status":"resynced","policyVersion":1,"targetVersion":3})";
+            upd.updatedAtMs = 1700000002000LL;
+            return upd;
+        });
+    assert(!sawExistingRecord);
+
+    {
+        sqlite3* rawDb = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &rawDb, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(rawDb,
+            "SELECT count(*) FROM edit_records WHERE lookup_key = 'c:\\photos\\img.arw';", -1, &st, nullptr) == SQLITE_OK);
+        assert(sqlite3_step(st) == SQLITE_ROW);
+        assert(sqlite3_column_int(st, 0) == 1);
+        sqlite3_finalize(st);
+
+        assert(sqlite3_prepare_v2(rawDb,
+            "SELECT count(*) FROM processing_migrations WHERE lookup_key = 'c:\\photos\\img.arw';", -1, &st, nullptr) == SQLITE_OK);
+        assert(sqlite3_step(st) == SQLITE_ROW);
+        assert(sqlite3_column_int(st, 0) == 1);
+        sqlite3_finalize(st);
+        sqlite3_close(rawDb);
+    }
+
+    EditRecordEntry e;
+    assert(store->getEdit("c:\\photos\\img.arw", false, e));
+    assert(!e.deletedTombstone);
+    assert(Json::parse(e.canonicalStateJson).at("filmID") == "builtin:astia");
+
+    const Json snap = Json::parse(store->exportEditsSnapshotJson());
+    assert(snap.at("deleted").empty());
+    assert(snap.at("records").size() == 1);
+    assert(snap.at("processing_migrations").size() == 1);
+
+    assert(store->deleteEdit("c:\\photos\\img.arw", true, false));
+    assert(!store->getEdit("c:\\photos\\img.arw", false, e));
+    assert(!store->getEdit("C:\\Photos\\IMG.ARW", false, e));
+    assert(store->getEdit("c:\\photos\\img.arw", true, e) && e.deletedTombstone);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::filesystem::path exeDir = (argc > 0 && argv && argv[0])
+        ? std::filesystem::path(argv[0]).parent_path()
+        : std::filesystem::current_path();
+    testPortableUtf8NfcParity();
+    testMacLegacyMigrationAndX1Isolation();
+    testIosLegacyMigrationWithTombstones();
+    testWindowsLegacyMigration();
+    testAndroidLegacyPropertiesMigration();
+    testPresetsMigrationCollisionMonotonicAndRetire();
+    testCorruptDbQuarantineAndRecovery();
+    testConcurrencyWalAndNotifySeq();
+    testCApiRoundTripAndStatusMapping();
+    testO1ScalingBenchmark10kRecords();
+    testMultiProcessOpenCloseWalShmRace(exeDir);
+    testTrueO1ScalingCurve10kAnd30k();
+    testWindowsMixedCaseDeleteAndMigration();
+    testAndroidLegacy5FieldLensAndStrictCsv();
+    testAndroidPropertiesCorruptEscapeIsolation();
+    testWindowsBridgeFallbackFormat();
+    testInvalidUtf8InputRejectedWithoutPoisoning();
+    testMacV1EnglishSceneAndNegZeroIdentityRootUnknown();
+    testMidSessionSqliteCorruptRecoveryAllOperations();
+    testWindowsTombstoneThenMixedCaseBridgeSync();
+    std::cout << "edit_store_sqlite_tests passed\n";
+    return 0;
+}

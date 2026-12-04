@@ -2129,6 +2129,116 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_shifted_rgb
 );
 
+// ============================================================================
+// Unified Persistence Store (SQLite WAL + OS Lock Parity + Legacy Migration)
+// ============================================================================
+
+typedef struct sony2fuji_store sony2fuji_store;
+
+typedef enum sony2fuji_store_platform {
+    SONY2FUJI_STORE_PLATFORM_CANONICAL = 0,
+    SONY2FUJI_STORE_PLATFORM_MACOS = 1,
+    SONY2FUJI_STORE_PLATFORM_IOS = 2,
+    SONY2FUJI_STORE_PLATFORM_WINDOWS = 3,
+    SONY2FUJI_STORE_PLATFORM_ANDROID = 4
+} sony2fuji_store_platform;
+
+sony2fuji_status sony2fuji_store_open(
+    const char* data_dir,
+    sony2fuji_store_platform platform,
+    sony2fuji_store** out_store
+);
+
+void sony2fuji_store_close(sony2fuji_store* store);
+
+const char* sony2fuji_store_last_error(const sony2fuji_store* store);
+
+sony2fuji_status sony2fuji_store_migrate_legacy(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_store_notify_sequence(
+    sony2fuji_store* store,
+    uint32_t domain,
+    uint64_t* out_seq
+);
+
+sony2fuji_status sony2fuji_edits_upsert(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* record_json
+);
+
+sony2fuji_status sony2fuji_edits_get(
+    sony2fuji_store* store,
+    const char* photo_key,
+    int32_t include_tombstone,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_delete(
+    sony2fuji_store* store,
+    const char* photo_key,
+    int32_t write_tombstone,
+    int32_t clear_migration
+);
+
+sony2fuji_status sony2fuji_edits_list(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_export_snapshot(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_upsert_migration(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* migration_json
+);
+
+sony2fuji_status sony2fuji_edits_get_migration(
+    sony2fuji_store* store,
+    const char* photo_key,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_upsert(
+    sony2fuji_store* store,
+    const char* preset_json,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_get(
+    sony2fuji_store* store,
+    const char* id_or_name,
+    int32_t by_name,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_list(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_delete(
+    sony2fuji_store* store,
+    const char* id,
+    int32_t retire_id,
+    int32_t* out_deleted
+);
+
+sony2fuji_status sony2fuji_presets_retire(
+    sony2fuji_store* store,
+    const char* id
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

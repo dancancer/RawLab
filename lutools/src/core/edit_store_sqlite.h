@@ -1,0 +1,247 @@
+#pragma once
+
+#include "nlohmann/json.hpp"
+#include "platform/file_lock.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+struct sqlite3;
+
+namespace sony2fuji {
+namespace store {
+
+using Json = nlohmann::json;
+
+enum class StorePlatform {
+    Canonical = 0,
+    MacOS = 1,
+    IOS = 2,
+    Windows = 3,
+    Android = 4,
+};
+
+enum class StoreDomain {
+    Edits = 0,
+    Presets = 1,
+};
+
+struct JsonNode {
+    enum class Kind { Object, Array, String, Number, Boolean, Null };
+    Kind kind = Kind::Null;
+    size_t start = 0;
+    size_t end = 0;
+    bool ownDuplicateKey = false;
+    bool nestedDuplicateKey = false;
+    std::string stringVal;
+    std::string numberLiteral;
+    bool boolVal = false;
+    std::vector<std::pair<std::string, JsonNode>> members;
+    std::vector<JsonNode> items;
+};
+
+class StrictJsonScanner {
+public:
+    explicit StrictJsonScanner(const std::string& bytes);
+    JsonNode scanRoot();
+
+private:
+    const std::string& data_;
+    size_t idx_ = 0;
+
+    void skipWs();
+    uint32_t parseHex4();
+    std::string parseString();
+    JsonNode parseValue(int depth);
+};
+
+bool isIntegerLiteral(const std::string& lit);
+bool isVersionOneLiteral(const JsonNode* node);
+bool timestampsAreIntegers(const JsonNode& node);
+Json parseStrictJsonObject(const std::string& rawBytes, int errorStatus, const std::string& errorCode);
+bool isCanonicalUuidLower(const std::string& s);
+bool hasControlChars(const std::string& s);
+bool isFiniteNumberJson(const Json& j);
+bool isStrictIntJson(const Json& j, int64_t& out);
+double roundDigits(double value, int digits);
+std::string asciiLower(const std::string& s);
+std::string dumpCompactJson(const Json& j);
+void normalizeNegativeZeroJson(Json& j);
+std::string encodeRawMapSorted(const std::map<std::string, std::string>& slices);
+
+// Shared validation helpers used by both gui_store and EditStoreSqlite.
+std::unordered_set<std::string> hdrSupportedFields(int version);
+Json validateToneCurveShape(const Json& obj, const std::string& fieldName);
+void requireHdrCurveEndpoints(const Json& curve, const std::string& fieldName, int hdrProcessingVersion);
+Json validateParametricCurve(const Json& pIn, const std::string& fieldName);
+struct GradingWheelVal {
+    double hue = 0.0;
+    double saturation = 0.0;
+    double luminance = 0.0;
+};
+GradingWheelVal validateGradingWheel(const Json& val, const std::string& fieldName);
+void validateRecipeContext(const Json& rc);
+void validateTransferValues(
+    const Json& values,
+    bool isHdr,
+    std::optional<int> hdrProcessingVersion,
+    std::optional<bool> isRaw,
+    const Json* recipeContext);
+bool isCanonicalPresetEntry(const Json& entry);
+
+struct StoreMigrationSummary {
+    bool editsMigrated = false;
+    bool presetsMigrated = false;
+    std::string editsSourceKind;
+    std::string quarantinedEditsPath;
+    std::string quarantinedPresetsPath;
+    int migratedEditCount = 0;
+    int migratedTombstoneCount = 0;
+    int migratedMigrationCount = 0;
+    int migratedPresetCount = 0;
+    int migratedRetiredPresetCount = 0;
+};
+
+struct EditRecordEntry {
+    std::string photoKey;
+    std::string platformKind;
+    std::string identityJson;
+    std::string canonicalStateJson;
+    std::string unknownSlicesJson;
+    std::string rawUnusableBlob;
+    bool isUnusable = false;
+    bool deletedTombstone = false;
+    int64_t updatedAtMs = 0;
+};
+
+struct PresetCallbacks {
+    std::function<int64_t()> clockMillis;
+    std::function<std::string()> generateUuid;
+};
+
+class EditStoreSqlite {
+public:
+    static std::unique_ptr<EditStoreSqlite> open(
+        const std::filesystem::path& dataDir,
+        StorePlatform platform = StorePlatform::Canonical);
+
+    ~EditStoreSqlite();
+    EditStoreSqlite(const EditStoreSqlite&) = delete;
+    EditStoreSqlite& operator=(const EditStoreSqlite&) = delete;
+
+    const std::filesystem::path& dataDir() const noexcept { return dataDir_; }
+    StorePlatform platform() const noexcept { return platform_; }
+
+    StoreMigrationSummary migrateLegacy();
+    uint64_t notifySequence(StoreDomain domain);
+
+    // O(1) Edits API (direct SQLite WAL)
+    void upsertEdit(const std::string& photoKey, const std::string& recordJson);
+    bool getEdit(const std::string& photoKey, bool includeTombstone, EditRecordEntry& outEntry);
+    bool deleteEdit(const std::string& photoKey, bool writeTombstone, bool clearMigration);
+    std::string listEditsJson();
+    std::string exportEditsSnapshotJson();
+
+    void upsertProcessingMigration(const std::string& photoKey, const std::string& migrationJson);
+    bool getProcessingMigration(const std::string& photoKey, std::string& outMigrationJson);
+
+    // O(1) Presets API (direct SQLite WAL)
+    std::string upsertPresetJson(const std::string& presetJson, const PresetCallbacks& callbacks = {});
+    bool getPresetJson(const std::string& idOrName, bool byName, std::string& outPresetJson);
+    std::string listPresetsJson();
+    bool deletePreset(const std::string& id, bool retireId);
+    void retirePresetId(const std::string& id);
+
+    // Wave 4.2 gui_store bridge operations: single ScopedFileLock acquisition, reconciles
+    // external edits.json / presets.json changes if SHA-256 differs, updates SQLite WAL +
+    // notify_seq + .notify stamp, and projects compatible JSON snapshot.
+    struct PresetSaveOutcome {
+        std::string action;
+        std::string id;
+        std::string name;
+        std::filesystem::path presetsJsonPath;
+    };
+    PresetSaveOutcome savePresetWithJsonBridge(
+        const std::string& normalizedName,
+        bool overwrite,
+        bool isHdr,
+        std::optional<int> hdrProcVer,
+        bool effectiveIsRaw,
+        int procVer,
+        const Json& recipeCtx,
+        const Json& values,
+        const PresetCallbacks& callbacks);
+
+    struct EditSyncBridgeContext {
+        std::map<std::string, std::string> unknownRootSlices;
+        std::optional<std::string> existingRecordJson;
+        std::optional<std::string> existingMigrationJson;
+        bool hasMigrationMap = false;
+    };
+    struct EditSyncBridgeUpdate {
+        std::string canonicalStateJson;
+        std::string identityJson;
+        std::string unknownSlicesJson;
+        std::string rawRecordSlice; // compatible legacy/platform JSON slice for Wave 4.2 bridge projection
+        bool clearMigration = false;
+        std::optional<std::string> updatedMigrationJson;
+        int64_t updatedAtMs = 0;
+    };
+    void syncEditWithJsonBridge(
+        bool isWindows,
+        const std::string& photoKey,
+        const std::function<EditSyncBridgeUpdate(const EditSyncBridgeContext&)>& mutator);
+
+private:
+    EditStoreSqlite(std::filesystem::path dataDir, StorePlatform platform);
+
+    std::filesystem::path dataDir_;
+    StorePlatform platform_;
+    std::filesystem::path editsDbPath_;
+    std::filesystem::path editsLockPath_;
+    std::filesystem::path editsNotifyPath_;
+    std::filesystem::path editsJsonPath_;
+    std::filesystem::path editsPropsPath_;
+    std::filesystem::path presetsDbPath_;
+    std::filesystem::path presetsLockPath_;
+    std::filesystem::path presetsNotifyPath_;
+    std::filesystem::path presetsJsonPath_;
+
+    std::mutex editsMutex_;
+    std::mutex presetsMutex_;
+    sqlite3* editsDb_ = nullptr;
+    sqlite3* presetsDb_ = nullptr;
+    StoreMigrationSummary lastSummary_{};
+
+    void ensureEditsOpenLocked(bool allowMigrate = true);
+    void ensurePresetsOpenLocked(bool allowMigrate = true);
+    void executeWithEditsCorruptRecoveryLocked(const std::function<void()>& fn);
+    void executeWithPresetsCorruptRecoveryLocked(const std::function<void()>& fn);
+    void validateEditsControlledPathsLocked() const;
+    void validatePresetsControlledPathsLocked() const;
+    void quarantineDbFilesLocked(
+        const std::filesystem::path& dbPath,
+        sqlite3*& dbHandle,
+        std::string& outQuarantinedName);
+
+    void migrateLegacyEditsInTxLocked();
+    void migrateLegacyPresetsInTxLocked();
+    void reconcileExternalEditsJsonLocked(bool isWindows);
+    void reconcileExternalPresetsJsonLocked();
+    uint64_t bumpNotifySeqInTxLocked(sqlite3* db);
+    void writeNotifyFileLocked(const std::filesystem::path& notifyPath, uint64_t seq);
+
+    static std::string makeLookupKey(const std::string& photoKey, StorePlatform platform, bool forceIgnoreCase = false);
+};
+
+} // namespace store
+} // namespace sony2fuji
