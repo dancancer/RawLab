@@ -298,6 +298,9 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     caches.gpuFallbackReason = GpuFallbackReason::None;
     caches.gpuErrorDetail.clear();
     checkProcessingCancellation();
+    if (state.hasCommittedEditState && state.committedEditState.isHdr) {
+        return RenderStatus::InvalidArgument;
+    }
     caches.geometryWidth = caches.geometryHeight = 0;
     viewport.viewportRoiResult = {};
 

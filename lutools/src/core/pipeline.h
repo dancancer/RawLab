@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -179,6 +180,15 @@ public:
     RenderStatus applyParams(const char* recipeJson);
     RenderStatus applyParams(const CanonicalSdrRecipe& recipe);
     RenderStatus applyEditState(const CanonicalEditState& state, bool preserveUnsetAiBlend = false);
+    RenderStatus applyEditStateHdr(const CanonicalEditState& state);
+    RenderStatus applyEditStateJson(const char* editStateJson);
+    RenderStatus applyEditStateBinary(const void* frameBytes, size_t byteSize);
+
+    uint64_t editStateRevision() const noexcept;
+    bool hasCommittedEditState() const noexcept;
+    bool getCommittedEditState(CanonicalEditState& outState) const;
+    bool getCommittedHdrState(CanonicalEditState& outState) const;
+    bool requireSdrCommittedState(CanonicalEditState& outState) const;
 
     // Configuration setters & diagnostics
     void setCancellation(int32_t (*callback)(void*), void* context);
@@ -497,6 +507,7 @@ private:
     void copyConfigurationFrom(const Pipeline& source);
 
     GpuConfig gpuConfig_{};
+    mutable std::mutex stateMutex_;
     std::unique_ptr<PipelineRuntimeState> runtime_;
     std::shared_ptr<PipelineEditState> state_;
     std::shared_ptr<PipelineRawCache> rawCache_;

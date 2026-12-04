@@ -2,6 +2,7 @@
 
 #include "core/chroma_denoise.h"
 #include "core/image_header_probe.h"
+#include "core/params_binary_tlv.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_raw_cache.h"
@@ -416,6 +417,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         }
 
         // All validations passed; commit atomically without touching runtime/hardware/metadata config.
+        std::lock_guard<std::mutex> lock(stateMutex_);
         if (state_->processingVersion != state.processingVersion) {
             fieldCaches_->dehazeAnalysis = {};
             fieldCaches_->clarityField = {};
@@ -464,18 +466,255 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->lensCorrection = std::move(lens);
         state_->masterRecipeWb = state.masterRecipe;
         state_->committedEditState = state;
+        state_->committedEditState.geometry = validated.geometry;
+        state_->committedEditState.wavelet = validated.wavelet;
         state_->committedEditState.aiDenoiseBlend = state_->aiDenoiseBlend;
         if (state_->committedEditState.whiteBalanceMode == RenderWhiteBalanceMode::Camera) {
             state_->committedEditState.temperatureKelvin = 6500.0f;
             state_->committedEditState.tint = 0.0f;
         }
         state_->hasCommittedEditState = true;
+        ++state_->editStateRevision;
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
     } catch (...) {
         return RenderStatus::ProcessingError;
     }
+}
+
+RenderStatus Pipeline::applyEditStateHdr(const CanonicalEditState& state) {
+    try {
+        std::string error;
+        if (!state.validateHdr(&error)) {
+            return RenderStatus::InvalidArgument;
+        }
+        CanonicalEditState normalized = state;
+        normalized.geometry.crop_width = std::min(normalized.geometry.crop_width, 1.0f - normalized.geometry.crop_x);
+        normalized.geometry.crop_height = std::min(normalized.geometry.crop_height, 1.0f - normalized.geometry.crop_y);
+
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        fieldCaches_->unsupportedReason = UnsupportedReason::None;
+        fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
+        fieldCaches_->gpuErrorDetail.clear();
+        state_->committedEditState = std::move(normalized);
+        state_->hasCommittedEditState = true;
+        ++state_->editStateRevision;
+        return RenderStatus::Ok;
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (...) {
+        return RenderStatus::ProcessingError;
+    }
+}
+
+RenderStatus Pipeline::applyEditStateJson(const char* editStateJson) {
+    if (!editStateJson || !*editStateJson) return RenderStatus::InvalidArgument;
+    try {
+        CanonicalEditState parsed;
+        std::string error;
+        if (!parseCanonicalEditState(
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true})) {
+            return RenderStatus::InvalidArgument;
+        }
+        if (parsed.isHdr) {
+            return applyEditStateHdr(parsed);
+        }
+        return applyEditState(parsed, /*preserveUnsetAiBlend=*/true);
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (...) {
+        return RenderStatus::ProcessingError;
+    }
+}
+
+RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteSize) {
+    if (!frameBytes || byteSize == 0) return RenderStatus::InvalidArgument;
+    try {
+        uint64_t expectedRev = 0;
+        bool hasCommitted = false;
+        CanonicalEditState baseState{};
+        {
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            expectedRev = state_->editStateRevision;
+            hasCommitted = state_->hasCommittedEditState;
+            if (hasCommitted) {
+                baseState = state_->committedEditState;
+            }
+        }
+
+        CanonicalEditState candidate{};
+        tlv::FrameOp op = tlv::FrameOp::FullSnapshot;
+        std::string error;
+        if (!tlv::decodeEditStateBinaryFrame(
+                frameBytes, byteSize, hasCommitted, baseState, candidate, op, &error)) {
+            return RenderStatus::InvalidArgument;
+        }
+
+        if (candidate.isHdr) {
+            if (op == tlv::FrameOp::FullSnapshot) {
+                return applyEditStateHdr(candidate);
+            }
+            std::lock_guard<std::mutex> lock(stateMutex_);
+            if (state_->editStateRevision != expectedRev) {
+                CanonicalEditState rebased{};
+                if (!tlv::decodeEditStateBinaryFrame(
+                        frameBytes, byteSize, state_->hasCommittedEditState, state_->committedEditState,
+                        rebased, op, &error)) {
+                    return RenderStatus::InvalidArgument;
+                }
+                candidate = std::move(rebased);
+            }
+            fieldCaches_->unsupportedReason = UnsupportedReason::None;
+            fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
+            fieldCaches_->gpuErrorDetail.clear();
+            state_->committedEditState = std::move(candidate);
+            state_->hasCommittedEditState = true;
+            ++state_->editStateRevision;
+            return RenderStatus::Ok;
+        }
+
+        auto checkSdrSupport = [](const CanonicalEditState& s, ValidatedSdrEditState& validated, LensCorrectionOptions& lens) -> RenderStatus {
+            if (!s.validateSdr(validated)) {
+                return RenderStatus::InvalidArgument;
+            }
+            if (s.chromaDenoise != 0 && !chromaDenoiseAvailable()) {
+                return RenderStatus::Unsupported;
+            }
+            if (validated.wavelet.active() && !waveletDenoiseAvailable()) {
+                return RenderStatus::Unsupported;
+            }
+            lens = LensCorrectionOptions{
+                s.lensDistortion, s.lensTca, s.lensAutoCrop, s.lensProfileId, s.lensVignetting
+            };
+            if (lens.active() && !LensCorrectionDatabase::available()) {
+                return RenderStatus::Unsupported;
+            }
+            return RenderStatus::Ok;
+        };
+
+        if (op == tlv::FrameOp::FullSnapshot) {
+            return applyEditState(candidate, /*preserveUnsetAiBlend=*/false);
+        }
+
+        ValidatedSdrEditState validated{};
+        LensCorrectionOptions lens{};
+        RenderStatus supportStatus = checkSdrSupport(candidate, validated, lens);
+        if (supportStatus != RenderStatus::Ok) {
+            return supportStatus;
+        }
+
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        if (state_->editStateRevision != expectedRev) {
+            CanonicalEditState rebased{};
+            if (!tlv::decodeEditStateBinaryFrame(
+                    frameBytes, byteSize, state_->hasCommittedEditState, state_->committedEditState,
+                    rebased, op, &error)) {
+                return RenderStatus::InvalidArgument;
+            }
+            candidate = std::move(rebased);
+            supportStatus = checkSdrSupport(candidate, validated, lens);
+            if (supportStatus != RenderStatus::Ok) {
+                return supportStatus;
+            }
+        }
+        if (state_->processingVersion != candidate.processingVersion) {
+            fieldCaches_->dehazeAnalysis = {};
+            fieldCaches_->clarityField = {};
+        }
+        state_->processingVersion = candidate.processingVersion;
+        state_->x3fMode = candidate.x3fMode;
+        fieldCaches_->x3fError.clear();
+        fieldCaches_->unsupportedReason = UnsupportedReason::None;
+        fieldCaches_->gpuFallbackReason = GpuFallbackReason::None;
+        fieldCaches_->gpuErrorDetail.clear();
+        state_->rawExposureMode = candidate.exposureMode;
+        state_->rawNoiseReduction = candidate.rawNoiseReduction;
+        state_->chromaDenoise = candidate.chromaDenoise;
+        state_->waveletDenoise = validated.wavelet;
+        state_->photoEffects = candidate.effects;
+        state_->hsl = candidate.hsl;
+        state_->toneControls = candidate.toneControls;
+        state_->atmosphere = candidate.atmosphere;
+        state_->colorGrading = candidate.colorGrading;
+        state_->cameraCalibration = candidate.calibration;
+        state_->pointColor = candidate.pointColor;
+        state_->selectiveColor = candidate.selectiveColor;
+        state_->bwMixer = candidate.bw;
+        state_->sharpenV2 = candidate.sharpenV2;
+        state_->defringe = candidate.defringe;
+        state_->filmOptics = candidate.filmOptics;
+        state_->toneCurve = std::move(validated.masterCurve);
+        state_->channelCurves = std::move(validated.channelCurves);
+        state_->curveApplyToLuminosity = candidate.curveApplyToLuminosity;
+        state_->parametricCurve = candidate.parametricCurve;
+        state_->aiDenoiseBlend = candidate.aiDenoiseBlend;
+        state_->outputSharpening = candidate.outputSharpening;
+        if (candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
+            state_->rasterRelativeWbActive = true;
+            state_->rasterRelativeTemp = candidate.temperatureKelvin;
+            state_->rasterRelativeTint = candidate.tint;
+        } else {
+            state_->rasterRelativeWbActive = false;
+            state_->rasterRelativeTemp = 6500.0f;
+            state_->rasterRelativeTint = 0.0f;
+        }
+        state_->geometry = validated.geometry;
+        fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
+        state_->lensCorrection = std::move(lens);
+        state_->masterRecipeWb = candidate.masterRecipe;
+        state_->committedEditState = std::move(candidate);
+        state_->committedEditState.geometry = validated.geometry;
+        state_->committedEditState.wavelet = validated.wavelet;
+        if (state_->committedEditState.whiteBalanceMode == RenderWhiteBalanceMode::Camera) {
+            state_->committedEditState.temperatureKelvin = 6500.0f;
+            state_->committedEditState.tint = 0.0f;
+        }
+        state_->hasCommittedEditState = true;
+        ++state_->editStateRevision;
+        return RenderStatus::Ok;
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (...) {
+        return RenderStatus::ProcessingError;
+    }
+}
+
+uint64_t Pipeline::editStateRevision() const noexcept {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return state_->editStateRevision;
+}
+
+bool Pipeline::hasCommittedEditState() const noexcept {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return state_->hasCommittedEditState;
+}
+
+bool Pipeline::getCommittedEditState(CanonicalEditState& outState) const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!state_->hasCommittedEditState) {
+        return false;
+    }
+    outState = state_->committedEditState;
+    return true;
+}
+
+bool Pipeline::getCommittedHdrState(CanonicalEditState& outState) const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!state_->hasCommittedEditState || !state_->committedEditState.isHdr) {
+        return false;
+    }
+    outState = state_->committedEditState;
+    return true;
+}
+
+bool Pipeline::requireSdrCommittedState(CanonicalEditState& outState) const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!state_->hasCommittedEditState || state_->committedEditState.isHdr) {
+        return false;
+    }
+    outState = state_->committedEditState;
+    return true;
 }
 
 RenderStatus Pipeline::resolveStateWhiteBalanceIfNeeded(RenderParams& params) {
@@ -549,13 +788,26 @@ RenderStatus Pipeline::prepareStatefulParams(
         }
     }
 
-    outParams = state_->hasCommittedEditState ? state_->committedEditState.toRenderParams() : RenderParams{};
+    bool hasCommitted = false;
+    CanonicalEditState committed{};
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        hasCommitted = state_->hasCommittedEditState;
+        if (hasCommitted) {
+            if (state_->committedEditState.isHdr) {
+                return RenderStatus::InvalidArgument;
+            }
+            committed = state_->committedEditState;
+        }
+    }
+
+    outParams = hasCommitted ? committed.toRenderParams() : RenderParams{};
     outParams.inputType = options.inputType;
     outParams.inputPixelFormat = options.inputPixelFormat;
     if (!options.inputPath.empty()) {
         outParams.inputPath = options.inputPath;
-    } else if (options.inputType == RenderInputType::Raw && state_->hasCommittedEditState) {
-        outParams.inputPath = state_->committedEditState.inputPath;
+    } else if (options.inputType == RenderInputType::Raw && hasCommitted) {
+        outParams.inputPath = committed.inputPath;
     } else {
         outParams.inputPath.clear();
     }
@@ -576,14 +828,14 @@ RenderStatus Pipeline::prepareStatefulParams(
     outParams.outputFormat = options.outputFormat;
     if (!options.outputPath.empty()) {
         outParams.outputPath = options.outputPath;
-    } else if (options.outputTarget == RenderOutputTarget::File && state_->hasCommittedEditState) {
-        outParams.outputPath = state_->committedEditState.outputPath;
+    } else if (options.outputTarget == RenderOutputTarget::File && hasCommitted) {
+        outParams.outputPath = committed.outputPath;
     } else {
         outParams.outputPath.clear();
     }
     outParams.jpegQuality = options.jpegQuality != 0
         ? options.jpegQuality
-        : (state_->hasCommittedEditState ? state_->committedEditState.jpegQuality : 95u);
+        : (hasCommitted ? committed.jpegQuality : 95u);
 
     if (resolveMasterWb) {
         const RenderStatus wbStatus = resolveStateWhiteBalanceIfNeeded(outParams);
@@ -721,21 +973,42 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::InvalidArgument;
     }
 
-    ProcessingVersion pv = state_->processingVersion;
-    X3fMode x3f = state_->x3fMode;
-    int32_t chroma = state_->chromaDenoise;
-    WaveletDenoiseOptions wavelet = state_->waveletDenoise;
-    PhotoEffectsOptions effects = state_->photoEffects;
-    FilmOpticsOptions filmOptics = state_->filmOptics;
-    AtmosphereOptions atmosphere = state_->atmosphere;
-    GeometryOptions geometry = state_->geometry;
-    bool masterCurveGpuSupported = state_->toneCurve.gpuSupported();
-    bool channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
-        [](const auto& curve) { return curve.gpuSupported(); });
-    std::string lookPath = state_->hasCommittedEditState ? state_->committedEditState.lookPath : std::string{};
-    float lookStrength = state_->hasCommittedEditState ? state_->committedEditState.lookStrength : 1.0f;
-    std::string stateInputPath = state_->hasCommittedEditState ? state_->committedEditState.inputPath : std::string{};
+    ProcessingVersion pv = ProcessingVersion::Legacy;
+    X3fMode x3f = X3fMode::Legacy;
+    int32_t chroma = 0;
+    WaveletDenoiseOptions wavelet{};
+    PhotoEffectsOptions effects{};
+    FilmOpticsOptions filmOptics{};
+    AtmosphereOptions atmosphere{};
+    GeometryOptions geometry{};
+    bool masterCurveGpuSupported = true;
+    bool channelCurvesGpuSupported = true;
+    std::string lookPath;
+    float lookStrength = 1.0f;
+    std::string stateInputPath;
     bool isHdr = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        pv = state_->processingVersion;
+        x3f = state_->x3fMode;
+        chroma = state_->chromaDenoise;
+        wavelet = state_->waveletDenoise;
+        effects = state_->photoEffects;
+        filmOptics = state_->filmOptics;
+        atmosphere = state_->atmosphere;
+        geometry = state_->geometry;
+        masterCurveGpuSupported = state_->toneCurve.gpuSupported();
+        channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
+            [](const auto& curve) { return curve.gpuSupported(); });
+        if (state_->hasCommittedEditState) {
+            lookPath = state_->committedEditState.lookPath;
+            lookStrength = state_->committedEditState.lookStrength;
+            stateInputPath = state_->committedEditState.inputPath;
+            if (editStateJson == nullptr && state_->committedEditState.isHdr) {
+                isHdr = true;
+            }
+        }
+    }
 
     if (editStateJson != nullptr) {
         if (!*editStateJson) {

@@ -1,5 +1,6 @@
 #include "ffi/session_internal.h"
 #include "core/bsh_diagnostics.h"
+#include "core/edit_recipe_params.h"
 #include "core/hdr_pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -352,6 +353,26 @@ void hdrSessionClearRoiCache(const SessionLease& lease) {
     }
 }
 
+bool hdrSessionHasCommittedEditState(const SessionLease& lease) {
+    const auto* raw = lease.raw();
+    return raw && raw->pipeline.hasCommittedEditState();
+}
+
+bool hdrSessionGetCommittedEditState(const SessionLease& lease, sony2fuji::CanonicalEditState& outState) {
+    const auto* raw = lease.raw();
+    if (!raw) return false;
+    return raw->pipeline.getCommittedEditState(outState);
+}
+
+sony2fuji_status hdrSessionCommitHdrEditState(
+    const SessionLease& lease,
+    const sony2fuji::CanonicalEditState& state
+) {
+    auto* raw = lease.raw();
+    if (!raw) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return toFfiStatus(raw->pipeline.applyEditStateHdr(state));
+}
+
 sony2fuji_hsl_probe* makeHDRHslProbe(
     sony2fuji::ImageData image, uint64_t sourceRevision, uint64_t requestRevision, bool preview
 ) {
@@ -430,6 +451,26 @@ sony2fuji_status sony2fuji_apply_params(sony2fuji_session* handle, const char* r
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
     return toFfiStatus(lease.raw()->pipeline.applyParams(recipe_json));
+}
+
+sony2fuji_status sony2fuji_apply_params_json(sony2fuji_session* handle, const char* edit_state_json) {
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease) || !edit_state_json || !*edit_state_json) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return toFfiStatus(lease.raw()->pipeline.applyEditStateJson(edit_state_json));
+}
+
+sony2fuji_status sony2fuji_apply_params_binary(
+    sony2fuji_session* handle,
+    const void* frame_bytes,
+    size_t byte_size
+) {
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease) || !frame_bytes || byte_size == 0) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return toFfiStatus(lease.raw()->pipeline.applyEditStateBinary(frame_bytes, byte_size));
 }
 
 sony2fuji_status sony2fuji_session_set_interactive_preview(sony2fuji_session* handle, int32_t enabled) {
@@ -1323,6 +1364,26 @@ sony2fuji_status sony2fuji_session_create_hsl_probe_json(
     } catch (...) {
         return SONY2FUJI_STATUS_PROCESSING_ERROR;
     }
+}
+
+sony2fuji_status sony2fuji_session_render_committed(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    sony2fuji_buffer* out_buffer,
+    sony2fuji_viewport_roi_result* out_roi
+) {
+    return sony2fuji_session_render(handle, options, nullptr, out_buffer, out_roi);
+}
+
+sony2fuji_status sony2fuji_session_create_hsl_probe_committed(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    uint64_t source_revision,
+    uint64_t request_revision,
+    sony2fuji_hsl_probe** out_probe
+) {
+    return sony2fuji_session_create_hsl_probe_json(
+        handle, options, nullptr, source_revision, request_revision, out_probe);
 }
 
 sony2fuji_status sony2fuji_session_estimate_auto_exposure_json(

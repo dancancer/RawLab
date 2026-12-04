@@ -238,6 +238,7 @@ struct CanonicalEditState {
         bool defaultLegacySonyCrop
     ) const;
     bool validateSdr(ValidatedSdrEditState& out) const;
+    bool validateHdr(std::string* error = nullptr) const;
 };
 
 enum class RecipeParseMode : uint32_t {

@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 
-namespace sony2fuji { struct RAWBayerSource; struct RAWBayerOverride; }
+namespace sony2fuji { struct CanonicalEditState; struct RAWBayerSource; struct RAWBayerOverride; }
 namespace sony2fuji::hdr { struct RoiSessionCache; }
 
 struct sony2fuji_session_slot;
@@ -46,4 +46,7 @@ sony2fuji::RAWBayerOverride hdrSessionLoadCameraAI(const SessionLease& session, 
     const sony2fuji::RAWBayerSource& metadata);
 sony2fuji::hdr::RoiSessionCache* hdrSessionRoiCache(const SessionLease& session);
 void hdrSessionClearRoiCache(const SessionLease& session);
+bool hdrSessionHasCommittedEditState(const SessionLease& session);
+bool hdrSessionGetCommittedEditState(const SessionLease& session, sony2fuji::CanonicalEditState& outState);
+sony2fuji_status hdrSessionCommitHdrEditState(const SessionLease& session, const sony2fuji::CanonicalEditState& state);
 sony2fuji_hsl_probe* makeHDRHslProbe(sony2fuji::ImageData image, uint64_t sourceRevision, uint64_t requestRevision, bool preview);

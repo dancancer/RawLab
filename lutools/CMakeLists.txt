@@ -134,6 +134,7 @@ set(CORE_SOURCES
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
     src/core/edit_recipe_core.cpp
+    src/core/params_binary_tlv.cpp
     src/core/edit_store_sqlite.cpp
     src/core/gui_store.cpp
     src/platform/file_lock.cpp
@@ -156,9 +157,16 @@ set(CORE_SOURCES
     src/core/pipeline_io.cpp
     src/core/viewport_pyramid.cpp
     src/core/sony_ptpip.cpp
+    src/core/sony_ptpip_session.cpp
+    src/core/adjustment_transfer.cpp
+    src/core/ai_model_package.cpp
+    src/core/batch_journal.cpp
+    src/core/diagnostics.cpp
     src/ffi/sony2fuji_c.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
+    src/ffi/sony_ptpip_session_c.cpp
+    src/ffi/domain_c.cpp
     src/ffi/edit_recipe.cpp
     src/ffi/sony2fuji_lens_c.cpp
     src/ffi/sony2fuji_buffer_c.cpp
@@ -1081,7 +1089,16 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME sony_ptpip
-        SOURCES tests/sony_ptpip_tests.cpp src/core/sony_ptpip.cpp src/ffi/sony_ptpip_c.cpp
+        SOURCES tests/sony_ptpip_tests.cpp
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME sony_ptpip_session
+        SOURCES tests/sony_ptpip_session_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
@@ -2307,6 +2324,22 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core hdr recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME binary_params_api
+        SOURCES tests/binary_params_api_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core hdr recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME f16_core_consolidation
+        SOURCES tests/f16_core_consolidation_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     if(SONY2FUJI_ENABLE_LENSFUN)
         rawlab_add_test(
