@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -14,6 +15,8 @@ import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
@@ -151,6 +154,140 @@ class SonyPtpipSessionDriverTest {
             assertTrue(recordedOps.contains(0x923C))
             assertTrue(recordedOps.contains(0x923E))
             assertTrue(recordedOps.contains(0x923D))
+        }
+    }
+
+    @Test
+    fun concurrentCloseDuringDriveDoesNotCrashOrDeadlock() {
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val iterations = 40
+            for (iter in 0 until iterations) {
+                val mode = iter % 3 // 0: stall at InitCmd, 1: stall at 0x1001, 2: stall in ACTION_SLEEP_MS
+                val inFlightLatch = CountDownLatch(1)
+                val releaseServerLatch = CountDownLatch(1)
+                val serverDone = CountDownLatch(1)
+
+                ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { server ->
+                    val serverThread = Thread {
+                        try {
+                            server.soTimeout = 5_000
+                            server.accept().use { cmd ->
+                                cmd.tcpNoDelay = true
+                                val cmdIn = cmd.getInputStream()
+                                val cmdOut = cmd.getOutputStream()
+
+                                val initPkt = readPtpipPacket(cmdIn)
+                                assertEquals(1, readU32LE(initPkt, 4))
+                                if (mode == 0) {
+                                    inFlightLatch.countDown()
+                                    releaseServerLatch.await(5, TimeUnit.SECONDS)
+                                    return@use
+                                }
+
+                                cmdOut.write(makePtpipPacket(2, ByteArray(26).apply {
+                                    putU32LE(this, 0, 77)
+                                    putU32LE(this, 22, 0x10000)
+                                }))
+                                cmdOut.flush()
+
+                                server.accept().use { evt ->
+                                    evt.tcpNoDelay = true
+                                    val openEvt = readPtpipPacket(evt.getInputStream())
+                                    assertEquals(3, readU32LE(openEvt, 4))
+                                    evt.getOutputStream().write(makePtpipPacket(4, ByteArray(0)))
+                                    evt.getOutputStream().flush()
+
+                                    while (true) {
+                                        val pkt = try {
+                                            readPtpipPacket(cmdIn)
+                                        } catch (_: IOException) {
+                                            break
+                                        }
+                                        val opCode = readU16LE(pkt, 12)
+                                        val tid = readU32LE(pkt, 14)
+                                        if (mode == 1 && opCode == 0x1001) {
+                                            inFlightLatch.countDown()
+                                            releaseServerLatch.await(5, TimeUnit.SECONDS)
+                                            break
+                                        }
+                                        when (opCode) {
+                                            0x1001 -> cmdOut.write(makeDataResponse(tid, buildMobileDeviceInfo()))
+                                            0x1002, 0x9201 -> cmdOut.write(makeDataResponse(tid, ByteArray(0)))
+                                            0x9202 -> {
+                                                // Empty payload forces PtpipSessionMachine into SleepRemoteRetry (ACTION_SLEEP_MS).
+                                                cmdOut.write(makeDataResponse(tid, ByteArray(0)))
+                                                cmdOut.flush()
+                                                inFlightLatch.countDown()
+                                                releaseServerLatch.await(5, TimeUnit.SECONDS)
+                                                return@use
+                                            }
+                                            else -> cmdOut.write(makeDataResponse(tid, ByteArray(0), 0x2005))
+                                        }
+                                        cmdOut.flush()
+                                    }
+                                }
+                            }
+                        } catch (_: IOException) {
+                            inFlightLatch.countDown()
+                        } finally {
+                            serverDone.countDown()
+                        }
+                    }.apply {
+                        isDaemon = true
+                        start()
+                    }
+
+                    val purpose = if (mode == 2) SonySessionNative.PURPOSE_TETHERING else SonySessionNative.PURPOSE_IMPORTING
+                    val driver = SonyPtpipSessionDriver(
+                        purpose = purpose,
+                        guid = UUID.randomUUID(),
+                        clientName = "RawLab-Stress-$iter",
+                        socketFactory = SocketFactory.getDefault(),
+                        address = server.inetAddress,
+                        port = server.localPort,
+                        connectTimeoutMs = 5_000,
+                        readTimeoutMs = 5_000,
+                    )
+                    try {
+                        val driveFuture = executor.submit<Unit> {
+                            driver.handshake()
+                        }
+                        assertTrue("drive() did not reach in-flight barrier on iter=$iter", inFlightLatch.await(5, TimeUnit.SECONDS))
+
+                        val closeA = executor.submit<Unit> { driver.close() }
+                        val closeB = executor.submit<Unit> { driver.close() }
+                        closeA.get(5, TimeUnit.SECONDS)
+                        closeB.get(5, TimeUnit.SECONDS)
+                        releaseServerLatch.countDown()
+
+                        val thrown = try {
+                            driveFuture.get(5, TimeUnit.SECONDS)
+                            null
+                        } catch (ex: ExecutionException) {
+                            ex.cause
+                        }
+                        assertTrue("Expected IOException from closed drive() on iter=$iter, got $thrown", thrown is IOException)
+
+                        // Post-close calls must safely fail with IOException (or no-op for finish/close) without UAF.
+                        val postCloseErr = try {
+                            driver.keepAlive()
+                            null
+                        } catch (err: IOException) {
+                            err
+                        }
+                        assertTrue("Expected IOException from keepAlive() after close()", postCloseErr != null)
+                        driver.finish()
+                        driver.close()
+                    } finally {
+                        releaseServerLatch.countDown()
+                        driver.close()
+                        assertTrue("Server thread did not finish on iter=$iter", serverDone.await(5, TimeUnit.SECONDS))
+                    }
+                }
+            }
+        } finally {
+            executor.shutdownNow()
         }
     }
 

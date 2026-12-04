@@ -4,6 +4,10 @@ import CryptoKit
 enum CameraSessionPurpose { case importing, tethering }
 enum CameraContentsFamily { case mobile, legacy }
 
+/// Thin `CameraByteChannel` driver over `lutools`'s unified Sony PTP/IP session state machine.
+/// Production `SonyCameraSession` cutover remains deferred pending streaming C ABI download/getters
+/// and physical Sony camera hardware verification (while `sony2fuji_sony_{ptpip,ssh,import}_*`
+/// primitives are active in `SonyCameraSession`, `CameraNetwork`, and `CameraOriginalStore`).
 final class SonyPtpipSessionDriver {
     private let handle: OpaquePointer
     private let command: CameraByteChannel

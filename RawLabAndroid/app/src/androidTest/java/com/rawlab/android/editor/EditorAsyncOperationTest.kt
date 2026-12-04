@@ -427,11 +427,9 @@ class EditorAsyncOperationTest {
     @Test fun retryCannotReplaceCorruptEditRecordAfterInitialStoreFailure() {
         val source = fixture()
         val identity = com.rawlab.android.settings.PhotoIdentity(Uri.fromFile(source).toString())
-        val directory = File(context.filesDir, "edits")
-        val record = File(directory, "edits.properties")
-        val previous = record.takeIf(File::exists)?.readBytes()
+        val isolatedDir = File(context.cacheDir, "corrupt-edit-${UUID.randomUUID()}").apply { mkdirs() }
+        val record = File(isolatedDir, "edits.properties")
         val encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(identity.value.toByteArray())
-        EditStore(directory).save(identity, com.rawlab.android.settings.EditSettings(exposure = .4f))
         record.writeText("format.version=1\nrecord.$encoded.values=v2:not-a-structured-edit\n")
         val corrupt = record.readBytes()
         val opens = AtomicInteger(1)
@@ -439,9 +437,9 @@ class EditorAsyncOperationTest {
         try {
             lateinit var model: EditorViewModel
             main {
-                model = EditorViewModel(context.applicationContext as Application, editStoreFactory = { path ->
+                model = EditorViewModel(context.applicationContext as Application, editStoreFactory = { _ ->
                     if (opens.getAndDecrement() > 0) throw IOException("injected edit store open failure")
-                    EditStore(path)
+                    EditStore(isolatedDir)
                 })
                 owner.put("editor", model); model.setGpuEnabled(false); model.importPhoto(Uri.fromFile(source))
             }
@@ -449,9 +447,13 @@ class EditorAsyncOperationTest {
             assertFalse(callbackResult<Boolean> { model.retrySave(it) })
             await { model.state.value.saveState == EditSaveState.FAILED && !model.state.value.committingAdjustments }
             assertArrayEquals(corrupt, record.readBytes())
+            val thrown = assertThrows(com.rawlab.android.settings.UnusableEditRecordException::class.java) {
+                EditStore(isolatedDir).readState(identity, isX3f = false)
+            }
+            assertTrue(thrown.message.orEmpty().contains("not-a-structured-edit"))
         } finally {
             main { owner.clear() }
-            if (previous == null) record.delete() else record.writeBytes(previous)
+            isolatedDir.deleteRecursively()
             source.delete()
         }
     }

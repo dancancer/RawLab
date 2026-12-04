@@ -56,7 +56,7 @@ data class EditStoreChange(val directory: String, val state: PhotoEditState)
 
 class EditStore internal constructor(
     private val directory: File,
-    @Suppress("unused") private val replaceFile: (File, File) -> Unit,
+    private val replaceFile: (File, File) -> Unit,
     private val onQuarantine: (String, Throwable) -> Unit,
 ) {
     constructor(
@@ -294,6 +294,15 @@ class EditStore internal constructor(
         val gateTmp = File.createTempFile(".write-gate-", ".tmp", gateDir)
         val gateDst = File(gateDir, ".write-gate-${Thread.currentThread().id}")
         try {
+            val gateProps = java.util.Properties().apply {
+                setProperty("format.version", "1")
+                if (settings != null) {
+                    val encodedId = java.util.Base64.getUrlEncoder().withoutPadding()
+                        .encodeToString(identity.value.toByteArray(Charsets.UTF_8))
+                    setProperty("record.$encodedId.values", StructuredSettingsCodec.encode(settings, "photo_edit"))
+                }
+            }
+            gateTmp.outputStream().use { gateProps.store(it, null) }
             replaceFile(gateTmp, gateDst)
         } finally {
             gateTmp.delete()
