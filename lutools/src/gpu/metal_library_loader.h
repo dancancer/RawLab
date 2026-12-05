@@ -116,7 +116,8 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
 #else
     const bool allowPrecompiledAndArchive = true;
 #endif
-    if (allowPrecompiledAndArchive && embeddedBytes && embeddedSize > 0) {
+    if (allowPrecompiledAndArchive && embeddedBytes && embeddedSize > 0 &&
+        [device respondsToSelector:@selector(newLibraryWithData:error:)]) {
         dispatch_data_t data = dispatch_data_create(
             embeddedBytes, embeddedSize, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
