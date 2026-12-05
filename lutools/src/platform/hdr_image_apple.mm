@@ -350,6 +350,10 @@ void read(File& file, const char* path) {
 }
 
 void inspectGainMap(File& file) HDR_AVAILABLE {
+    if (file.info.container == kHdrContainerJpeg &&
+        isCompleteSingleStreamJpeg(file.data.bytes, file.data.length)) {
+        error(RenderStatus::Unsupported, kHdrReasonNotHdr, "No HDR gain map");
+    }
     const bool xmp=file.info.container==kHdrContainerJpeg && has(file.data,"http://ns.adobe.com/hdr-gain-map/1.0/");
     const bool isoDeclared=file.info.container==kHdrContainerJpeg && has(file.data,"urn:iso:std:iso:ts:21496:-1");
     // 旧式 Apple JPEG 也使用 Adobe namespace；以原容器的辅助类型区分，不能依赖 ImageIO 合成的 ISO 字典。
@@ -1463,6 +1467,10 @@ HDRSourceInfo probeFile(const char* path) {
     @autoreleasepool {
         if (@available(macOS 15.0,iOS 18.0,*)) { File file; open(file,path); return file.info; }
         File file; read(file,path);
+        if (file.info.container == kHdrContainerJpeg &&
+            isCompleteSingleStreamJpeg(file.data.bytes, file.data.length)) {
+            error(RenderStatus::Unsupported, kHdrReasonNotHdr, "No HDR gain map");
+        }
         NSDictionary* apple=CFBridgingRelease(CGImageSourceCopyAuxiliaryDataInfoAtIndex(file.source,0,kCGImageAuxiliaryDataTypeHDRGainMap));
         if (!apple && !declaresGainMap(file.data))
             error(RenderStatus::Unsupported, kHdrReasonNotHdr, "No HDR gain map");

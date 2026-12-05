@@ -38,8 +38,15 @@ class JpegMetadataInstrumentedTest {
                 }
                 val xmpGainMap = "http://ns.adobe.com/xap/1.0/\u0000<rdf:Description hdrgm:Version=\"1.0\"/>".toByteArray()
                 val gainMapSeg = byteArrayOf(-1, 0xe1.toByte(), ((xmpGainMap.size + 2) shr 8).toByte(), (xmpGainMap.size + 2).toByte()) + xmpGainMap
-                val rejected = File(root, "rejected-gainmap.jpg").apply {
+                val orphanSingleStream = File(root, "orphan-gainmap-sdr.jpg").apply {
                     writeBytes(jpeg.copyOfRange(0, 2) + gainMapSeg + jpeg.copyOfRange(2, jpeg.size))
+                }
+                val orphanRendered = processor.preview(orphanSingleStream, null, EditSettings(), 1600, false, PhotoInputKind.RASTER).bitmap()
+                try {
+                    assertEquals(4, orphanRendered.width); assertEquals(3, orphanRendered.height)
+                } finally { orphanRendered.recycle() }
+                val rejected = File(root, "rejected-gainmap.jpg").apply {
+                    writeBytes(jpeg.copyOfRange(0, 2) + gainMapSeg + jpeg.copyOfRange(2, jpeg.size) + jpeg)
                 }
                 assertThrows(IOException::class.java) {
                     processor.preview(rejected, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)

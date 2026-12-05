@@ -356,6 +356,7 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
         fail(sony2fuji::RenderStatus::ProcessingError);
     size_t metadataBytes = 0;
     bool seenFrame = false;
+    bool primaryGainMap = false;
     while (true) {
         uint8_t prefix = reader.readByte();
         while (prefix != 0xff) prefix = reader.readByte();
@@ -363,6 +364,8 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
         while (marker == 0xff) marker = reader.readByte();
         if (marker == 0xda || marker == 0xd9) {
             if (!seenFrame) fail(sony2fuji::RenderStatus::ProcessingError);
+            if (primaryGainMap && sony2fuji::jpegHasSecondaryStream(std::filesystem::path(path)))
+                fail(sony2fuji::RenderStatus::Unsupported);
             return;
         }
         if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
@@ -396,7 +399,7 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
             if (marker == 0xe2 && equalBytes(payload.data(), payload.size(), "ICC_PROFILE\0", 12))
                 info.colorProfileMarker = true;
             if (marker == 0xe2 && containsInsensitive(payload.data(), payload.size(), "urn:iso:std:iso:ts:21496"))
-                fail(sony2fuji::RenderStatus::Unsupported);
+                primaryGainMap = true;
             // 长度 6 保证 payload.size() >= 6，下面的 size - 6 不会下溢。
             if (marker == 0xe1 && equalBytes(payload.data(), payload.size(), "Exif\0\0", 6))
                 mergeOrientation(info, parseExifOrientation(payload.data() + 6, payload.size() - 6));
@@ -410,7 +413,7 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
                  containsInsensitive(payload.data(), payload.size(), "item:semantic=\"gainmap\"") ||
                  containsInsensitive(payload.data(), payload.size(), "item:semantic='gainmap'") ||
                  containsInsensitive(payload.data(), payload.size(), "<item:semantic>gainmap</item:semantic>"))) {
-                fail(sony2fuji::RenderStatus::Unsupported);
+                primaryGainMap = true;
             }
         } else {
             reader.skip(payloadLength);

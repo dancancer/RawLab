@@ -646,6 +646,59 @@ int main(int argc, const char* argv[]) {
                     auto conflictingInfo=init<sony2fuji_hdr_source_info_v1>();
                     require(sony2fuji_hdr_probe(conflictingFile.fileSystemRepresentation,&conflictingInfo,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
                         d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,"contradictory ISO/XMP descriptions were accepted");
+                    {
+                        // iPhone iOS 18/26 双元数据 JPEG 在副图 XMP 中使用 Adobe <rdf:Seq><rdf:li> 三通道元素而非标量属性；
+                        // 撤掉 hdr_jpeg.cpp 的 validateDualMetadata 修复后，上游单通道属性解析器会报 reason=5 变红。
+                        NSMutableData* seqDual=[[NSData dataWithContentsOfURL:output] mutableCopy];
+                        NSString* rawXmp=[[NSString alloc] initWithBytes:seqDual.bytes length:seqDual.length encoding:NSISOLatin1StringEncoding];
+                        NSRange maxAttr=[rawXmp rangeOfString:@"hdrgm:GainMapMax=\""];
+                        require(maxAttr.location!=NSNotFound,"missing hdrgm:GainMapMax attribute in dual output");
+                        NSRange maxEnd=[rawXmp rangeOfString:@"\"" options:0 range:NSMakeRange(NSMaxRange(maxAttr),32)];
+                        require(maxEnd.location!=NSNotFound,"unterminated hdrgm:GainMapMax attribute");
+                        NSString* maxVal=[rawXmp substringWithRange:NSMakeRange(NSMaxRange(maxAttr),maxEnd.location-NSMaxRange(maxAttr))];
+                        NSRange selfClose=[rawXmp rangeOfString:@"/>" options:0 range:NSMakeRange(maxEnd.location,512)];
+                        require(selfClose.location!=NSNotFound,"expected self-closing rdf:Description in gain-map XMP");
+                        // 将标量属性改写为等价的 <hdrgm:GainMapMax><rdf:Seq><rdf:li>... 三通道元素并重建副图段。
+                        const auto parts= [&]() {
+                            std::vector<uint8_t> src(static_cast<const uint8_t*>(seqDual.bytes),static_cast<const uint8_t*>(seqDual.bytes)+seqDual.length);
+                            return src;
+                        }();
+                        // 直接在副图 APP1 XMP 段内替换为 <rdf:Seq> 元素并修正该 APP1 段 2 字节长度。
+                        const std::string attrStr=std::string("hdrgm:GainMapMax=\"")+maxVal.UTF8String+"\"";
+                        const std::string elemStr=std::string("><hdrgm:GainMapMax><rdf:Seq><rdf:li>")+maxVal.UTF8String+
+                            "</rdf:li><rdf:li>"+maxVal.UTF8String+"</rdf:li><rdf:li>"+maxVal.UTF8String+
+                            "</rdf:li></rdf:Seq></hdrgm:GainMapMax></rdf:Description>";
+                        std::vector<uint8_t> rewritten=parts;
+                        auto attrPos=std::search(rewritten.begin(),rewritten.end(),attrStr.begin(),attrStr.end());
+                        require(attrPos!=rewritten.end(),"cannot locate GainMapMax attribute bytes");
+                        // 找到所属 FFE1 段头（向前找 "http://ns.adobe.com/xap/1.0/\0" 前 4 字节 FF E1 lenH lenL）
+                        const std::string xmpHdr="http://ns.adobe.com/xap/1.0/";
+                        auto hdrPos=rewritten.begin();
+                        for (auto it=rewritten.begin(); it<attrPos; ) {
+                            auto next=std::search(it,attrPos,xmpHdr.begin(),xmpHdr.end());
+                            if (next==attrPos) break;
+                            hdrPos=next; it=next+1;
+                        }
+                        require(hdrPos!=rewritten.begin() && hdrPos-rewritten.begin()>=4,"cannot locate secondary XMP APP1 header");
+                        const size_t lenOffset=size_t(hdrPos-rewritten.begin())-2;
+                        const size_t oldSegLen=(size_t(rewritten[lenOffset])<<8)|rewritten[lenOffset+1];
+                        rewritten.erase(attrPos,attrPos+attrStr.size());
+                        const std::string closeTag="/>";
+                        auto closePos=std::search(rewritten.begin()+lenOffset,rewritten.end(),closeTag.begin(),closeTag.end());
+                        require(closePos!=rewritten.end(),"cannot locate self-closing rdf:Description");
+                        rewritten.erase(closePos,closePos+closeTag.size());
+                        rewritten.insert(closePos,elemStr.begin(),elemStr.end());
+                        const size_t newSegLen=oldSegLen-attrStr.size()-closeTag.size()+elemStr.size();
+                        rewritten[lenOffset]=uint8_t(newSegLen>>8);
+                        rewritten[lenOffset+1]=uint8_t(newSegLen&0xff);
+                        NSURL* seqFile=[directory URLByAppendingPathComponent:@"apple-rdf-seq-dual.jpg"];
+                        NSData* seqData=[NSData dataWithBytes:rewritten.data() length:rewritten.size()];
+                        require([seqData writeToURL:seqFile atomically:YES],"cannot stage rdf:Seq dual-metadata JPEG");
+                        auto seqInfo=init<sony2fuji_hdr_source_info_v1>();
+                        require(sony2fuji_hdr_probe(seqFile.fileSystemRepresentation,&seqInfo,&d)==SONY2FUJI_STATUS_OK &&
+                            seqInfo.protocol==SONY2FUJI_HDR_PROTOCOL_ISO_XMP,
+                            "rdf:Seq three-channel XMP in dual-metadata JPEG was falsely rejected");
+                    }
                     NSMutableData* xmpOnly=[[NSData dataWithContentsOfURL:output] mutableCopy];
                     const std::string isoName="urn:iso:std:iso:ts:21496:-1";
                     auto* begin=static_cast<char*>(xmpOnly.mutableBytes); auto* end=begin+xmpOnly.length;
@@ -733,10 +786,21 @@ int main(int argc, const char* argv[]) {
                     NSMutableData* falseApple=[[NSData dataWithContentsOfURL:sdrOutput] mutableCopy];
                     [falseApple appendBytes:appleMarker length:std::strlen(appleMarker)];
                     NSURL* falseAppleFile=[directory URLByAppendingPathComponent:@"false-apple.jpg"];
-                    require([falseApple writeToURL:falseAppleFile atomically:YES],"cannot stage missing Apple gain map");
+                    require([falseApple writeToURL:falseAppleFile atomically:YES],"cannot stage orphan Apple marker JPEG");
                     info=init<sony2fuji_hdr_source_info_v1>();
-                    require(sony2fuji_hdr_probe(falseAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
-                        d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,"Apple marker without a gain map was accepted");
+                    require(sony2fuji_hdr_probe(falseAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_UNSUPPORTED &&
+                        d.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
+                        "single-stream JPEG with orphan Apple marker must classify as NOT_HDR");
+                    NSMutableData* truncatedApple=[[NSData dataWithContentsOfURL:sdrOutput] mutableCopy];
+                    const uint8_t partialAux[]={0xff,0xd8,0xff,0xe1,0x00,0x30};
+                    [truncatedApple appendBytes:partialAux length:sizeof(partialAux)];
+                    [truncatedApple appendBytes:appleMarker length:std::strlen(appleMarker)];
+                    NSURL* truncatedAppleFile=[directory URLByAppendingPathComponent:@"truncated-apple-aux.jpg"];
+                    require([truncatedApple writeToURL:truncatedAppleFile atomically:YES],"cannot stage truncated Apple auxiliary");
+                    info=init<sony2fuji_hdr_source_info_v1>();
+                    require(sony2fuji_hdr_probe(truncatedAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
+                        d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,
+                        "Apple marker with truncated secondary JPEG stream must fail as MALFORMED_AUX");
                     sdrConfig.output_format=SONY2FUJI_OUTPUT_PNG;
                     NSURL* pngOutput=[directory URLByAppendingPathComponent:@"sdr.png"];
                     require(sony2fuji_hdr_export_sdr(&pair,&sdrConfig,pngOutput.fileSystemRepresentation,&d)==SONY2FUJI_STATUS_OK,
