@@ -167,7 +167,7 @@ void check(sony2fuji_status status, sony2fuji_session* session) {
             session ? sony2fuji_session_get_unsupported_reason(session) : SONY2FUJI_UNSUPPORTED_NONE);
     }
     if (status == SONY2FUJI_STATUS_IO_ERROR || status == SONY2FUJI_STATUS_OUTPUT_IO_ERROR ||
-        status == SONY2FUJI_STATUS_CANCELLED) {
+        status == SONY2FUJI_STATUS_CANCELLED || status == SONY2FUJI_STATUS_LICENSE_REQUIRED) {
         throw NativeStatusError(status);
     }
     if (status == SONY2FUJI_STATUS_OUT_OF_MEMORY) throw std::bad_alloc();

@@ -105,6 +105,7 @@ private:
     bool useAI_ = false;
     int chromaMode_ = 0;
     FilmOpticsOptions effectiveFilmOptics_{};
+    AnalogOptions effectiveAnalog_{};
     bool basicV3_ = false;
     BasicToneV3 basicTone_{};
     ActiveFeatures features_{};

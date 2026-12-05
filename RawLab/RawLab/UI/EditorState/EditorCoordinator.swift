@@ -776,6 +776,10 @@ final class EditorCoordinator {
         get { exportState.showingPrivacy }
         set { exportState.showingPrivacy = newValue }
     }
+    var showingAnalogDarkroomTab = false
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
     var exportLongEdge: Int? {
         get { exportState.exportLongEdge }
         set { exportState.exportLongEdge = newValue }

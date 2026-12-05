@@ -80,7 +80,7 @@ internal class EditorPreviewCoordinator(
         }, { error ->
             if (mutable.value.operation == Operation.IMPORT) session.actions.clearPendingImport()
             val finished = EditorStateReducer.renderFinished(mutable.value)
-            mutable.value = if (isExportCancellation(error)) finished else finished.copy(error = session.failure(error))
+            mutable.value = if (isExportCancellation(error)) finished else session.withFailure(finished, error)
         })
         session.actions.releaseDeferredCollections()
         session.actions.updatePreviewSize(session.actions.requestedPreviewLongEdge())

@@ -369,6 +369,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     WaveletDenoiseOptions wavelet{};
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
     std::string lookPath;
@@ -382,6 +383,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         wavelet = state_->waveletDenoise;
         effects = state_->photoEffects;
         filmOptics = state_->filmOptics;
+        analog = state_->analog;
         masterCurveGpuSupported = state_->toneCurve.gpuSupported();
         channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
             [](const auto& curve) { return curve.gpuSupported(); });
@@ -417,6 +419,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             wavelet = validated.wavelet;
             effects = parsed.effects;
             filmOptics = parsed.filmOptics;
+            analog = parsed.analog;
             masterCurveGpuSupported = validated.masterCurve.gpuSupported();
             channelCurvesGpuSupported =
                 validated.channelCurves[0].gpuSupported() &&
@@ -470,7 +473,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     const uint32_t gpuCheckH = checkH > 0 ? checkH : 1u;
 
     const float clampedStrength = clampFloat(lookStrength, 0.0f, 2.0f);
-    const bool useLook = !lookPath.empty() && clampedStrength > 0.0f;
+    const bool useLook = !analog.filmEnabled && !lookPath.empty() && clampedStrength > 0.0f;
     bool useDcp = false;
     if (useLook) {
         if (LUTParser::detectFormat(lookPath) == "rlook") {
@@ -499,19 +502,56 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (filmOptics.active() && !caps.supportsFilmOptics) {
         return RenderStatus::Ok;
     }
+    if (analog.active()) {
+        if (!analogSupportsMetalGpu()) {
+            return RenderStatus::Ok;
+        }
+        const uint64_t analogBytes = static_cast<uint64_t>(gpuCheckW) * static_cast<uint64_t>(gpuCheckH) * sizeof(RGB);
+        if (caps.analogMaxBufferBytes == 0 || analogBytes > static_cast<uint64_t>(caps.analogMaxBufferBytes)) {
+            return RenderStatus::Ok;
+        }
+    }
     if (useDcp && !caps.supportsDcp) {
         return RenderStatus::Ok;
     }
 #elif defined(SONY2FUJI_ENABLE_GLES)
+    if (analog.active()) {
+        if (!analogSupportsGlesGpu()) {
+            return RenderStatus::Ok;
+        }
+        constexpr uint64_t kAnalogGlesMaxRgbBytes = 192ull * 1024ull * 1024ull;
+        const uint64_t analogBytes = static_cast<uint64_t>(gpuCheckW) * static_cast<uint64_t>(gpuCheckH) * sizeof(RGB);
+        if (analogBytes > kAnalogGlesMaxRgbBytes) {
+            return RenderStatus::Ok;
+        }
+        if (runtime_ && runtime_->glesRenderer) {
+            const int maxTex = runtime_->glesRenderer->maxTextureDimension();
+            if (maxTex > 0 && (gpuCheckW > static_cast<uint32_t>(maxTex) || gpuCheckH > static_cast<uint32_t>(maxTex))) {
+                return RenderStatus::Ok;
+            }
+        }
+    }
     if (gpuCheckW > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
         gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
-        static_cast<uint64_t>(gpuCheckW) * gpuCheckH > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
+        static_cast<uint64_t>(gpuCheckW) * gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
         return RenderStatus::Ok;
     }
     if (runtime_ && runtime_->glesRenderer && !runtime_->glesRenderer->isReadyForQuery()) {
         return RenderStatus::Ok;
     }
 #elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (analog.active()) {
+        if (!analogSupportsD3d11Gpu()) {
+            return RenderStatus::Ok;
+        }
+        constexpr uint64_t kAnalogD3d11MaxRgbBytes = 512ull * 1024ull * 1024ull;
+        constexpr uint32_t kAnalogD3d11MaxTexDim = 16384u;
+        const uint64_t analogBytes = static_cast<uint64_t>(gpuCheckW) * static_cast<uint64_t>(gpuCheckH) * sizeof(RGB);
+        if (gpuCheckW > kAnalogD3d11MaxTexDim || gpuCheckH > kAnalogD3d11MaxTexDim ||
+            analogBytes > kAnalogD3d11MaxRgbBytes) {
+            return RenderStatus::Ok;
+        }
+    }
     if (gpuCheckW > 65535u || gpuCheckH > 65535u || D3D11PhotoRenderer::disabledByEnvironment()) {
         return RenderStatus::Ok;
     }

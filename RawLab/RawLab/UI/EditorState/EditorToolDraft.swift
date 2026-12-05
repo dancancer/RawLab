@@ -97,6 +97,7 @@ public extension EditorToolSelection {
             copyChanged(\.whiteBalanceMode); copyChanged(\.temperature); copyChanged(\.tint)
             copyChanged(\.hsl); copyChanged(\.toneControls); copyChanged(\.atmosphere)
             copyChanged(\.colorGrading); copyChanged(\.toneCurveConfig)
+            copyChanged(\.opticalDiffusion); copyChanged(\.filmEmulsion)
             if result.isHDREditing, let before = original.hdr, let after = value.hdr, before != after {
                 result.hdr?.lookSettings = after.lookSettings
                 if before.toneSettings != after.toneSettings { result.hdr?.toneSettings = after.toneSettings }

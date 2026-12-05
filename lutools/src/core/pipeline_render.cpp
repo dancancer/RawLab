@@ -144,6 +144,9 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     effectiveFilmOptics_ =
         (state.hasCommittedEditState || !state.filmOptics.isDefault() || local_.filmOptics.isDefault())
             ? state.filmOptics : local_.filmOptics;
+    effectiveAnalog_ =
+        (state.hasCommittedEditState || !state.analog.isDefault() || local_.analog.isDefault())
+            ? state.analog : local_.analog;
     basicV3_ = state.processingVersion == ProcessingVersion::BasicV3;
     basicTone_ = BasicToneV3{-local_.highlights, local_.shadows};
 
@@ -151,6 +154,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     features_.chromaDenoise = chromaMode_ != 0;
     features_.effects = state.photoEffects.active();
     features_.filmOptics = effectiveFilmOptics_.active();
+    features_.analog = effectiveAnalog_.active();
     features_.hsl = state.hsl.active();
     features_.toneControls = state.toneControls.active();
     features_.atmosphere = state.atmosphere.active();
@@ -190,6 +194,15 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     admissionFacts_.gpuMode = pipeline_.gpuConfig_.mode;
     admissionFacts_.cpuAnalysis = cpuAnalysis_;
     admissionFacts_.gpuBackendCompiled = kGpuBackendCompiled;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    admissionFacts_.analogGpuSupported = analogSupportsMetalGpu();
+#elif defined(SONY2FUJI_ENABLE_GLES)
+    admissionFacts_.analogGpuSupported = analogSupportsGlesGpu();
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    admissionFacts_.analogGpuSupported = analogSupportsD3d11Gpu();
+#else
+    admissionFacts_.analogGpuSupported = false;
+#endif
     admissionFacts_.displayInput = displayInput_;
     admissionFacts_.normalX3f = normalX3f_;
     admissionFacts_.rawNoiseReduction = state.rawNoiseReduction != 0;
@@ -217,7 +230,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     caches.lastBackend = RenderBackend::Cpu;
     viewportPreview_ = viewport.viewportPreview && previewToBuffer_ && !roiActive_;
     fastWavelet_ = !features_.neighborhood() && !features_.geometry && features_.wavelet && !features_.effects &&
-        !features_.filmOptics && chromaMode_ == 0 && viewport.interactivePreview &&
+        !features_.filmOptics && !features_.analog && chromaMode_ == 0 && viewport.interactivePreview &&
         local_.intent == RenderIntent::Preview &&
         (local_.outputTarget == RenderOutputTarget::Buffer ||
          local_.outputTarget == RenderOutputTarget::GpuSurface);
@@ -269,7 +282,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
 RenderStatus PipelineRenderEngine::loadLookAndAdmitGpu() {
     auto& caches = *pipeline_.fieldCaches_;
 
-    const bool useLut = !local_.lutPath.empty() && local_.lutStrength > 0.0f;
+    const bool useLut = !effectiveAnalog_.filmEnabled && !local_.lutPath.empty() && local_.lutStrength > 0.0f;
     if (useLut) {
         if (previewLut_) {
             lut_ = std::move(previewLut_);
@@ -658,6 +671,12 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.relativeWB = wb_;
     local_.effects = state.photoEffects;
     local_.filmOptics = effectiveFilmOptics_;
+    local_.analog = effectiveAnalog_;
+    local_.exifFocal35mm = (local_.inputType == RenderInputType::Raw)
+        ? rawCache.rawFocal35mm
+        : ((state.hasDisplayLensMetadata && state.displayLensMetadata.focalLength > 0.0f)
+            ? state.displayLensMetadata.focalLength * (state.displayLensMetadata.cropFactor > 0.1f ? state.displayLensMetadata.cropFactor : 1.0f)
+            : 0.0f);
     local_.atmosphere = state.atmosphere;
     local_.chromaDenoise = chromaMode_;
     local_.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview_);

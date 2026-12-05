@@ -14,6 +14,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "core/photo_geometry.h"
 #include "core/photo_point_color.h"
 #include "core/photo_selective_color.h"
@@ -149,6 +150,8 @@ struct RenderParams {
 
     PhotoEffectsOptions effects{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
+    float exifFocal35mm = 0.0f;
     AtmosphereOptions atmosphere{};
     int chromaDenoise = 0;
     bool preserveSourceResolution = false;
@@ -275,7 +278,7 @@ struct RenderParams {
                std::isfinite(toneCurve) && std::isfinite(noiseReduction) &&
                std::isfinite(sharpening) && std::isfinite(lutStrength) &&
                std::isfinite(relativeWB.r) && std::isfinite(relativeWB.g) && std::isfinite(relativeWB.b) &&
-               effects.valid() && filmOptics.valid() && atmosphere.valid() &&
+               effects.valid() && filmOptics.valid() && analog.valid() && atmosphere.valid() &&
                hsl.valid() && toneControls.valid() && colorGrading.valid() &&
                calibration.valid() && pointColor.valid() && selectiveColor.valid() &&
                bw.valid() && sharpenV2.valid() && defringe.valid() &&

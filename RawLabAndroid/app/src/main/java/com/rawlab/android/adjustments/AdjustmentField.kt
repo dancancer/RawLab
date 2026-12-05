@@ -6,6 +6,8 @@ import com.rawlab.android.settings.ColorGradingZone
 enum class AdjustmentField(val id: String) {
     LOOK("looks.reference"),
     STRENGTH("looks.strength"),
+    OPTICAL_DIFFUSION("looks.optical_diffusion"),
+    FILM_EMULSION("looks.film_emulsion"),
     EXPOSURE("light.exposure"),
     EXPOSURE_MODE("light.exposure_mode"),
     CONTRAST("light.contrast"),

@@ -273,6 +273,7 @@ public:
     RenderStatus setSharpenV2(const SharpenV2Options& options);
     RenderStatus setDefringe(const DefringeOptions& options);
     RenderStatus setFilmOptics(const FilmOpticsOptions& options);
+    RenderStatus setAnalog(const AnalogOptions& options);
     RenderStatus setToneCurve(const ToneCurveConfig& config);
     RenderStatus setToneCurves(const ToneCurveConfig& master, const std::array<ToneCurveConfig, 3>& channels);
     RenderStatus setToneCurvesV2(

@@ -399,6 +399,9 @@ internal static partial class Native
     internal const int StatusIoError = 3;
     internal const int StatusOutOfMemory = 5;
     internal const int StatusCancelled = 7;
+    internal const int StatusLicenseRequired = 9;
+
+    internal sealed class AnalogLicenseRequiredException(string message) : InvalidOperationException(message);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct DcpBlob
@@ -471,6 +474,7 @@ internal static partial class Native
                 ? Loc.Format("照片处理失败：{0}", gpuError)
                 : Loc.Text("照片处理失败。"),
             5 => Loc.Text("内存不足，请关闭其他大型应用或使用适合窗口预览。"),
+            9 => Loc.Text("当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"),
             _ => Loc.Text("照片处理失败。")
         };
     }
@@ -479,6 +483,8 @@ internal static partial class Native
         ArgumentNullException.ThrowIfNull(session);
         if (status == 0) return;
         if (status == StatusCancelled) throw new OperationCanceledException();
+        if (status == StatusLicenseRequired)
+            throw new AnalogLicenseRequiredException(FormatErrorMessage(status, null));
         var detail = Marshal.PtrToStringUTF8(sony2fuji_session_x3f_error(session));
         var unsupportedReason = status == 2
             ? (UnsupportedReason)sony2fuji_session_get_unsupported_reason(session)
@@ -684,6 +690,23 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_render_sharpen_mask_preview(
         ref Buffer source, float radius, float masking, out Buffer outMask);
+
+    // RawLab Analog Extension C ABI (host discovery, catalog, offline licensing, GPU cache trim)
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_available(out uint outCapabilities);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_copy_catalog_json(out IntPtr outJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_copy_license_status_json(out IntPtr outJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_activate_license(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string token, out IntPtr outStatusJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_analog_clear_license();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_analog_trim_memory();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
 
     // ── Native availability & UTF-8 blob helpers ─────────────────────────────────
 

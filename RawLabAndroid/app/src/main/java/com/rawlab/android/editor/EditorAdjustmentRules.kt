@@ -111,7 +111,16 @@ object EditorAdjustmentRules {
                 (snapshot.customWb || snapshot.tint != 0f)) "Missing white balance calibration"
                 else "Recipe values cannot be represented without loss")
         else snapshot
-        val candidate = (if (clearsRecipe) independent else resetStored(scope, snapshot, defaults(scope, snapshot, context))).canonicalZeros()
+        val baseCandidate = if (clearsRecipe) {
+            if (scope == EditorResetScope.Group(EditorAdjustmentGroup.LOOKS)) {
+                independent.copy(opticalDiffusionJson = null, filmEmulsionJson = null)
+            } else {
+                independent
+            }
+        } else {
+            resetStored(scope, snapshot, defaults(scope, snapshot, context))
+        }
+        val candidate = baseCandidate.canonicalZeros()
         val converted = if (clearsRecipe) changedFields(snapshot, candidate) else emptySet()
         return EditorResetResult.Ready(candidate,
             scope is EditorResetScope.Group || scope == EditorResetScope.All || scope == EditorResetScope.AllHsl || scope == EditorResetScope.Tool(14) || scope == EditorResetScope.AllGrading || scope == EditorResetScope.Tool(21) ||
@@ -172,6 +181,7 @@ object EditorAdjustmentRules {
         is EditorResetScope.Group -> {
             val base = tools(scope.group).fold(s) { state, id -> resetTool(id, state, d) }
             if (s.isHDREditing) base else when (scope.group) {
+                EditorAdjustmentGroup.LOOKS -> base.copy(opticalDiffusionJson = null, filmEmulsionJson = null)
                 EditorAdjustmentGroup.COLOR -> base.copy(calibration = d.calibration, pointColor = d.pointColor,
                     selectiveColor = d.selectiveColor, bwMixer = d.bwMixer)
                 EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics)

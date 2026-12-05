@@ -135,7 +135,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 }
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
-    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u;
+    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u;
 }
 
 CanonicalEditState makeCanonicalDefaults(FrameMode mode) {

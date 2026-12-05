@@ -511,6 +511,7 @@ final class RenderEngine {
     }
 
     private func resetSession() throws {
+        AnalogBridge.restorePersistedLicenseIfNeeded()
         paramChannel.invalidate()
         sony2fuji_session_destroy(session)
         session = nil
@@ -555,6 +556,8 @@ final class RenderEngine {
             return L10n.text("无效的色彩调整参数")
         case .invalidSharpenV2: return L10n.text("无效的锐化参数")
         case .invalidFilmOptics: return L10n.text("无效的光学效果参数")
+        case .invalidOpticalDiffusion: return L10n.text("无效的物理柔光镜参数")
+        case .invalidFilmEmulsion: return L10n.text("无效的胶片显影参数")
         case .invalidLensCorrection: return L10n.text("无效或不可用的镜头校正设置")
         }
     }
@@ -1026,7 +1029,8 @@ final class RenderEngine {
             interactive: interactive, exportLongEdge: nil, viewportPreview: edge != nil)
         var options = plan.options
         var sample: HSLTargetSample?
-        if interactive {
+        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        if interactive && !hasAnalog {
             let isRaster = Self.isRasterInput(url)
             let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
             let snapshot = try encodeSessionSnapshot(plan.settings, isRaster: isRaster, lut: lut,
@@ -1273,7 +1277,8 @@ final class RenderEngine {
                 try? FileManager.default.removeItem(at: cleanupStaging)
             }
         }
-        let useBinaryChannel = interactive && output == nil
+        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let useBinaryChannel = interactive && output == nil && !hasAnalog
         let binarySnapshot: RFB1Snapshot? = useBinaryChannel
             ? try encodeSessionSnapshot(plan.settings, isRaster: Self.isRasterInput(url), lut: lut,
                                         includeDenoise: true,

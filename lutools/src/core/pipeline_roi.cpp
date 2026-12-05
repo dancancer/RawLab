@@ -221,6 +221,13 @@ RenderStatus Pipeline::processPreviewRoi(
     local.relativeWB = wb;
     local.effects = state_->photoEffects;
     local.filmOptics = state_->filmOptics;
+    local.analog = (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
+        ? state_->analog : local.analog;
+    local.exifFocal35mm = (local.inputType == RenderInputType::Raw)
+        ? rawCache_->rawFocal35mm
+        : ((state_->hasDisplayLensMetadata && state_->displayLensMetadata.focalLength > 0.0f)
+            ? state_->displayLensMetadata.focalLength * (state_->displayLensMetadata.cropFactor > 0.1f ? state_->displayLensMetadata.cropFactor : 1.0f)
+            : 0.0f);
     local.atmosphere = state_->atmosphere;
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;
@@ -446,6 +453,8 @@ RenderStatus Pipeline::processPreviewRoi(
             fieldCaches_->gpuFallbackReason = fallbackReasonFromFault(outcome.fault);
             fieldCaches_->gpuErrorDetail = outcome.message;
             if (outcome.failure == GpuFailureKind::OutOfMemory) return RenderStatus::OutOfMemory;
+            if (outcome.failure == GpuFailureKind::LicenseRequired) return RenderStatus::LicenseRequired;
+            if (outcome.failure == GpuFailureKind::Cancelled) return RenderStatus::Cancelled;
             if (gpuConfig_.mode == GpuMode::Force) {
                 if (outcome.failure == GpuFailureKind::Unsupported) {
                     fieldCaches_->unsupportedReason = UnsupportedReason::ForceGpu;

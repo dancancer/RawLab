@@ -301,6 +301,7 @@ RenderStatus Pipeline::loadRawImage(
         rawCache_->rawNoiseReductionSupported = processor.supportsNoiseReduction();
         rawCache_->baselineEv = anchoredPreview ? rawCache_->previewCameraEv : processor.getBaselineExposureEV();
         rawCache_->metadataEv = processor.getMetadataExposureEV();
+        rawCache_->rawFocal35mm = processor.getFocalLength35mm();
         rawCache_->calibratedWb = processor.getAsShotWhiteBalance(rawCache_->asShotTemperature, rawCache_->asShotTint);
         rawCache_->hasCachedRawWb = false;
         double wbFirst[3][3]{}, wbSecond[3][3]{};

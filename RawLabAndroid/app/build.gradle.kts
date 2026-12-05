@@ -63,6 +63,7 @@ val testSonyArw6 = providers.gradleProperty("rawlabTestSonyArw6").orElse(provide
 val testHDRJPEG = providers.gradleProperty("rawlabTestHDRJPEG").orElse(providers.environmentVariable("RAWLAB_TEST_HDR_JPEG"))
 val testHDRHEIC = providers.gradleProperty("rawlabTestHDRHEIC").orElse(providers.environmentVariable("RAWLAB_TEST_HDR_HEIC"))
 val testProRAW = providers.gradleProperty("rawlabTestProRAW").orElse(providers.environmentVariable("RAWLAB_TEST_PRORAW"))
+val rawlabAnalogDir = providers.gradleProperty("rawlabAnalogDir").orElse(providers.environmentVariable("RAWLAB_ANALOG_DIR"))
 val testAssets = layout.buildDirectory.dir("generated/rawlabTestAssets")
 val prepareTestAssets by tasks.registering(Sync::class) {
     into(testAssets)
@@ -159,6 +160,17 @@ val prepareAssets by tasks.registering(Sync::class) {
         eachFile { path = "licenses/NDK-libcxx-NOTICE" }
         includeEmptyDirs = false
     }
+    val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
+    if (analogDirPath.isNotEmpty()) {
+        val analogAssets = File(analogDirPath, "assets")
+        if (!analogAssets.isDirectory) {
+            throw GradleException("RAWLAB_ANALOG_DIR assets directory not found: $analogAssets")
+        }
+        from(analogAssets) {
+            into("AnalogAssets")
+            include("diffusion_catalog.roptics", "film_pack_v3.rfilm")
+        }
+    }
 }
 android {
     namespace = "com.rawlab.android"
@@ -172,7 +184,17 @@ android {
         versionName = "0.14.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
-        externalNativeBuild { cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared") } }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared")
+                val analogDirPath = rawlabAnalogDir.orNull?.trim().orEmpty()
+                if (analogDirPath.isNotEmpty()) {
+                    arguments += "-DRAWLAB_ANALOG_DIR=${File(analogDirPath).absolutePath}"
+                } else {
+                    arguments += "-DRAWLAB_ANALOG_DIR="
+                }
+            }
+        }
         usageProfile(preferences = "usage_analytics", environment = "PROD", defaultEnabled = true)
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -208,8 +230,11 @@ android {
         )
     }
     // SDK 的 webview-sdk.js 只在给 WebView 注入 H5 采集时读取（2.3.2 字节码核实）；本应用没有 WebView，
-    // h5 采集也已关闭，不打包。前半段是 aapt 的默认忽略规则，原样保留
-    androidResources { ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!webview-sdk.js" }
+    // h5 采集也已关闭，不打包。前半段是 aapt 的默认忽略规则，原样保留；roptics/rfilm 保持未压缩以便 openFd 校验长度。
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!webview-sdk.js"
+        noCompress += listOf("roptics", "rfilm")
+    }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 

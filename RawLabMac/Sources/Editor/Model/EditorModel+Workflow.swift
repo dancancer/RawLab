@@ -494,6 +494,7 @@ extension EditorModel {
         }
         if [.colorGrading, .toneCurve].contains(adjustmentNavigation.tool) { cancelAdjustmentInteraction() }
         if scheduler.interacting { setInteracting(false) }
+        AnalogBridge.trimMemory()
         guard saveEdits() else { return }
         let session: AdjustmentTransferSession
         do {
@@ -945,7 +946,12 @@ extension EditorModel {
                         stage: "exportFile",
                         context: ["format": resolvedFormat.suffix]
                     )
-                    self.exporting = false; self.error = error.localizedDescription
+                    self.exporting = false
+                    if let renderError = error as? RenderError, renderError.isAnalogLicenseRequired {
+                        self.analogLicensePromptMessage = renderError.localizedDescription
+                    } else {
+                        self.error = error.localizedDescription
+                    }
                     if self.file == file, self.settings == settings, self.aiGeneration == generation {
                         self.handleAIFailure(error)
                     }

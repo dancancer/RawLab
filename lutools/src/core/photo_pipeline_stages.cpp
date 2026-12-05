@@ -15,6 +15,7 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/analog_internal.h"
 #include "core/photo_lut.h"
 #include "core/photo_lut_contract.h"
 #include "core/photo_point_color.h"
@@ -1378,10 +1379,12 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         image.pixels.size() == static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
 
     PreparedPhotoLook prepLook;
-    const RenderStatus lookPrepStatus = PreparedPhotoLook::create(
-        params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook);
+    const RenderStatus lookPrepStatus = params.analog.filmEnabled
+        ? RenderStatus::Ok
+        : PreparedPhotoLook::create(
+            params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
-        !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
+        !params.analog.active() && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
 
     if (canFuseLook) {
         if (lookPrepStatus != RenderStatus::Ok) return lookPrepStatus;
@@ -1535,12 +1538,38 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             params.highlights = params.shadows = 0.0f;
         }
         if (guide && !guideNeedsLook) return RenderStatus::Ok;
+        const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
+            ? RAWLAB_ANALOG_PURPOSE_PREVIEW
+            : RAWLAB_ANALOG_PURPOSE_EXPORT;
+        // Scheme A physical order: RAW Exposure/WB + BasicToneV3 -> Hook 1 Optical Diffusion -> Defringe -> Hook 2 Film Emulsion.
+        const int analogFullW = tile ? pass.roiMap.fullWidth : (pass.analysisWidth > 0 ? pass.analysisWidth : image.width);
+        const int analogFullH = tile ? pass.roiMap.fullHeight : (pass.analysisHeight > 0 ? pass.analysisHeight : image.height);
+        if (params.analog.diffusionEnabled) {
+            const RenderStatus diffStatus = runAnalogDiffusionCpu(
+                image, params.analog,
+                analogFullW,
+                analogFullH,
+                guide ? SubRectMap{} : pass.roiMap,
+                params.exifFocal35mm, pass.displayInput, analogPurpose);
+            if (diffStatus != RenderStatus::Ok) return diffStatus;
+            checkProcessingCancellation();
+        }
         if (params.defringe.active()) {
             applyDefringe(image, params.defringe);
         }
 
-        const RenderStatus status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
-            pass.displayInput, pass.lookConfig);
+        RenderStatus status = RenderStatus::Ok;
+        if (params.analog.filmEnabled) {
+            status = runAnalogFilmCpu(
+                image, params.analog,
+                analogFullW,
+                analogFullH,
+                guide ? SubRectMap{} : pass.roiMap,
+                pass.displayInput, analogPurpose, /*seed=*/0u);
+        } else {
+            status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
+                pass.displayInput, pass.lookConfig);
+        }
         if (status != RenderStatus::Ok) return status;
         checkProcessingCancellation();
         const PreparedPostLook prepPostLook(params, params.toneControls, params.hsl, params.colorGrading,

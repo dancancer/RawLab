@@ -1441,6 +1441,17 @@ internal static class ParamsBinaryTlv
         {
             lock (gate)
             {
+                if (settings.OpticalDiffusionJson != null || settings.FilmEmulsionJson != null)
+                {
+                    var analogJson = CanonicalEditRecipe.EncodeState(settings, isRaster, includeDenoise, outputSharpening, lutPath);
+                    var analogStatus = Native.sony2fuji_apply_params_json(session, analogJson);
+                    if (statusHandler != null) statusHandler(analogStatus);
+                    else Native.Check(analogStatus, session);
+                    JsonFramesSent++;
+                    committedSdr = null;
+                    committedHdr = null;
+                    return;
+                }
                 var next = SdrSnapshot.FromSdr(settings, isRaster, includeDenoise, outputSharpening, lutPath);
                 if (interactive && committedSdr is { } prev && next.CanPatchFrom(prev))
                 {

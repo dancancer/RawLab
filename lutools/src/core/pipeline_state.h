@@ -48,6 +48,7 @@ struct PipelineEditState {
     SharpenV2Options sharpenV2{};
     DefringeOptions defringe{};
     FilmOpticsOptions filmOptics{};
+    AnalogOptions analog{};
     ToneCurve toneCurve{};
     std::array<ToneCurve, 3> channelCurves{};
     bool curveApplyToLuminosity = false;

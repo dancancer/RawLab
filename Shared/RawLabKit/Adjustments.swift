@@ -98,6 +98,26 @@ public struct Adjustments: Equatable, Codable {
         get { filmOptics ?? FilmOpticsSettings() }
         set { filmOptics = newValue.isDefault ? nil : newValue }
     }
+    public var opticalDiffusion: OpticalDiffusionSettings?
+    public var opticalDiffusionSettings: OpticalDiffusionSettings {
+        get { opticalDiffusion ?? OpticalDiffusionSettings() }
+        set { opticalDiffusion = newValue.isDefault ? nil : newValue }
+    }
+    public var filmEmulsion: FilmEmulsionSettings?
+    public var filmEmulsionSettings: FilmEmulsionSettings {
+        get { filmEmulsion ?? FilmEmulsionSettings() }
+        set { filmEmulsion = newValue.isDefault ? nil : newValue }
+    }
+    public var isAnalogDefault: Bool {
+        opticalDiffusionSettings.isDefault && filmEmulsionSettings.isDefault
+    }
+    public var isAnalogActive: Bool {
+        opticalDiffusionSettings.isActive || filmEmulsionSettings.isActive
+    }
+    public mutating func resetAnalog() {
+        opticalDiffusion = nil
+        filmEmulsion = nil
+    }
 
     public var toneControls: ToneControlsSettings?
     public var toneSettings: ToneControlsSettings { toneControls ?? ToneControlsSettings() }
@@ -494,7 +514,7 @@ public struct Adjustments: Equatable, Codable {
         self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; x3fMode = x
         resolveWhiteBalance(c); resolveRawNoiseReductionSupport(n)
     }
-    public var isDefault: Bool { AdjustmentGroup.allCases.allSatisfy { isDefault($0) } }
+    public var isDefault: Bool { AdjustmentGroup.allCases.allSatisfy { isDefault($0) } && isAnalogDefault }
     public var resolvedForRaster: Adjustments {
         if isHDREditing { return self }
         var state = self; state.exposureMode = .sensor
@@ -519,7 +539,7 @@ public struct Adjustments: Equatable, Codable {
         guard PhotoEffectParameter.allCases.allSatisfy({ let v = effectSettings[keyPath: $0.keyPath]; return v.isFinite && $0.range.contains(v) }),
               hslSettings.isValid, geometrySettings.isValid, atmosphereSettings.isValid, gradingSettings.isValid, curveSettings.isValid,
               calibrationSettings.isValid, pointColorSettings.isValid, selectiveColorSettings.isValid, bwMixerSettings.isValid,
-              sharpenV2Settings.isValid, filmOpticsSettings.isValid, lensSettings.isValid else {
+              sharpenV2Settings.isValid, filmOpticsSettings.isValid, opticalDiffusionSettings.isValid, filmEmulsionSettings.isValid, lensSettings.isValid else {
             throw EditorResetBlockedReason.invalidSnapshot("effects/hsl/geometry")
         }
         if let lens = lensCorrection {
@@ -590,6 +610,7 @@ public struct Adjustments: Equatable, Codable {
         case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
         case lutID, lutStrength, denoise, displayChromaDenoise
         case cameraCalibration, pointColor, selectiveColor, bwMixer, sharpenV2, filmOptics
+        case opticalDiffusion, filmEmulsion
     }
     private enum WireFormat { case canonicalV2, legacyIOSV1, legacyMacV1 }
 
@@ -629,6 +650,8 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(bwMixer, forKey: .bwMixer)
         try c.encodeIfPresent(sharpenV2, forKey: .sharpenV2)
         try c.encodeIfPresent(filmOptics, forKey: .filmOptics)
+        try c.encodeIfPresent(opticalDiffusion, forKey: .opticalDiffusion)
+        try c.encodeIfPresent(filmEmulsion, forKey: .filmEmulsion)
     }
 
     public init(from decoder: Decoder) throws { try self.init(from: decoder, defaultLegacyFlavor: nil) }
@@ -723,6 +746,10 @@ public struct Adjustments: Equatable, Codable {
         if sharpenV2?.isDefault == true { sharpenV2 = nil }
         filmOptics = try v.decodeIfPresent(FilmOpticsSettings.self, forKey: .filmOptics)
         if filmOptics?.isDefault == true { filmOptics = nil }
+        opticalDiffusion = try v.decodeIfPresent(OpticalDiffusionSettings.self, forKey: .opticalDiffusion)
+        if opticalDiffusion?.isDefault == true { opticalDiffusion = nil }
+        filmEmulsion = try v.decodeIfPresent(FilmEmulsionSettings.self, forKey: .filmEmulsion)
+        if filmEmulsion?.isDefault == true { filmEmulsion = nil }
         geometry = try v.decodeIfPresent(GeometrySettings.self, forKey: .geometry)
         guard geometrySettings.isValid else { throw DecodingError.dataCorruptedError(forKey: .geometry, in: v, debugDescription: "Invalid geometry parameters") }
         if geometry?.isIdentity == true { geometry = nil }

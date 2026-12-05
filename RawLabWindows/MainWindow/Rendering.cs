@@ -147,6 +147,7 @@ public partial class MainWindow
             CancelViewingInput();
             previewController.ResetForNewSource(placeholder);
             canvasController.ResetForNewSource();
+            AnalogBridge.TrimMemory();
             previewResize.Stop();
             documentController.File = path;
             sourceChanged = true;

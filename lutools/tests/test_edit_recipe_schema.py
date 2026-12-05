@@ -889,6 +889,78 @@ class EditRecipeSchema(unittest.TestCase):
         norm_default = self.normalize(default20)
         self.assertLessEqual(norm_default["schema_version"], 18)
 
+    def test_v21_analog_schema_and_round_trip(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 21
+        doc["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
+        doc["edits"]["optical_diffusion"] = {
+            "enabled": True,
+            "family": "Black Pro-Mist",
+            "preset": "Quarter",
+            "intensity": 1.25,
+            "focal_mm": None,
+            "edge_mode": "mirrored",
+            "edge_gain": 1.0,
+            "highlight_boost_ev": 0.5,
+            "highlight_recovery": {"enabled": True, "radius": 8.0, "saturation": 1.8, "clip_start": 0.95},
+        }
+        doc["edits"]["film_emulsion"] = {
+            "enabled": True,
+            "stock": "Portra 160",
+            "print_profile": "auto",
+            "format": "6x7",
+            "strength": 0.9,
+            "exposure_ev": -0.25,
+            "halation": {"enabled": True, "amount": 0.65, "threshold_ev": 1.6, "radius_scale": 1.0, "amber_ratio": 0.26},
+            "grain": {"enabled": True, "amount": 1.0, "iso": 0.0, "chroma_coupling": None, "exposure_coupling": 1.0, "seed": None},
+            "lab": {"vibrance": 0.1, "density": 0.0, "separation": -0.1},
+            "acutance": {"enabled": True, "amount": 0.3, "radius": 1.2, "ringing": 0.2},
+        }
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 21)
+        self.assertEqual(normalized["edits"]["optical_diffusion"]["family"], "Black Pro-Mist")
+        self.assertEqual(normalized["edits"]["film_emulsion"]["format"], "6x7")
+        self.assertEqual(self.normalize(normalized), normalized)
+
+        validator = None
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v21.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+
+        # Missing required "enabled" must be rejected by both CLI and JSON schema.
+        missing_enabled = copy.deepcopy(doc)
+        del missing_enabled["edits"]["optical_diffusion"]["enabled"]
+        self.reject(missing_enabled, "enabled")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(missing_enabled))
+
+        # Unknown property must be rejected by both CLI and JSON schema.
+        unknown_key = copy.deepcopy(doc)
+        unknown_key["edits"]["film_emulsion"]["grain"]["unexpected"] = 1
+        self.reject(unknown_key, "unexpected")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(unknown_key))
+
+        # Out-of-range / invalid format must be rejected.
+        bad_format = copy.deepcopy(doc)
+        bad_format["edits"]["film_emulsion"]["format"] = "imax"
+        self.reject(bad_format, "format")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(bad_format))
+
+        # Analog fields must be rejected under schema_version 20.
+        bad20_film = copy.deepcopy(doc)
+        bad20_film["schema_version"] = 20
+        self.reject(bad20_film, "film_emulsion")
+
+        bad20_diff = copy.deepcopy(doc)
+        bad20_diff["schema_version"] = 20
+        del bad20_diff["edits"]["film_emulsion"]
+        self.reject(bad20_diff, "optical_diffusion")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

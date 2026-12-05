@@ -47,6 +47,26 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
                 listOf(whiteBalance, exposure, denoise).joinToString(" · ")
             }.orEmpty()
             STRENGTH -> number(number * 100) + "%"
+            OPTICAL_DIFFUSION -> {
+                val obj = value.objectValue
+                if (obj == null || obj["enabled"]?.boolean != true) text("停用")
+                else {
+                    val family = obj["family"]?.text ?: "Black Pro-Mist"
+                    val preset = obj["preset"]?.text ?: "Quarter"
+                    val intensity = obj["intensity"]?.number ?: 1.0
+                    "$family · $preset · ${percent(intensity, false)}"
+                }
+            }
+            FILM_EMULSION -> {
+                val obj = value.objectValue
+                if (obj == null || obj["enabled"]?.boolean != true) text("停用")
+                else {
+                    val stock = obj["stock"]?.text ?: "Portra 160"
+                    val format = obj["format"]?.text ?: "35mm"
+                    val strength = obj["strength"]?.number ?: 1.0
+                    "$stock · $format · ${percent(strength, false)}"
+                }
+            }
             EXPOSURE, HDR_SDR_EXPOSURE -> number(number, minimum = 2, signed = true) + " EV"
             HDR_PEAK_LIMIT -> if (number == 0.0) text("不限") else number(number, signed = true) + " EV"
             EXPOSURE_MODE -> text(when (value.text) { "scene" -> "场景"; "preview" -> "预览"; else -> "传感器基准" })

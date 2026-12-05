@@ -873,7 +873,8 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         "hdrCameraAI", "hdr", "proRAWDecodeVersion", "toneControls", "atmosphere",
         "toneCurveConfig", "colorGrading", "hsl", "photoEffects", "lensCorrection",
         "geometry", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
-        "sharpenV2", "filmOptics", "supportsRawNoiseReduction", "masterRecipeID",
+        "sharpenV2", "filmOptics", "opticalDiffusion", "filmEmulsion",
+        "supportsRawNoiseReduction", "masterRecipeID",
         "masterRecipeSettingsVersion", "lutID", "lutStrength",
     };
     for (const auto& kv : inSettings.items()) {
@@ -1077,6 +1078,8 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("BwMixer")) s["bwMixer"] = inSettings.at("BwMixer");
     if (inSettings.contains("SharpenV2")) s["sharpenV2"] = inSettings.at("SharpenV2");
     if (inSettings.contains("FilmOptics")) s["filmOptics"] = inSettings.at("FilmOptics");
+    if (inSettings.contains("OpticalDiffusion")) s["opticalDiffusion"] = inSettings.at("OpticalDiffusion");
+    if (inSettings.contains("FilmEmulsion")) s["filmEmulsion"] = inSettings.at("FilmEmulsion");
     if (inSettings.contains("HDR")) s["hdr"] = inSettings.at("HDR");
 
     static const std::unordered_set<std::string> kKnownWinSettings = {
@@ -1086,6 +1089,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Processing", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
+        "OpticalDiffusion", "FilmEmulsion",
         "ProRAWDecodeVersion",
     };
     for (const auto& kv : inSettings.items()) {
@@ -1202,6 +1206,8 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("bwMixer")) s["bwMixer"] = sIn.at("bwMixer");
         if (sIn.contains("sharpenV2")) s["sharpenV2"] = sIn.at("sharpenV2");
         if (sIn.contains("filmOptics")) s["filmOptics"] = sIn.at("filmOptics");
+        if (sIn.contains("opticalDiffusion")) s["opticalDiffusion"] = sIn.at("opticalDiffusion");
+        if (sIn.contains("filmEmulsion")) s["filmEmulsion"] = sIn.at("filmEmulsion");
         if (sIn.contains("hdr")) s["hdr"] = sIn.at("hdr");
         if (sIn.contains("proRAWDecodeVersion")) s["proRAWDecodeVersion"] = sIn.at("proRAWDecodeVersion");
         if (sIn.contains("sdrSnapshot")) s["sdrSnapshot"] = sIn.at("sdrSnapshot");
@@ -1214,6 +1220,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
             "hdr", "sdrSnapshot", "proRAWDecodeVersion", "atmosphere", "cameraCalibration",
             "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+            "opticalDiffusion", "filmEmulsion",
         };
         for (const auto& kv : sIn.items()) {
             if (kKnownAndroid.find(kv.key()) == kKnownAndroid.end()) {
@@ -1646,6 +1653,8 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         if (inSettings.contains("bwMixer")) winSettings["BwMixer"] = inSettings.at("bwMixer");
         if (inSettings.contains("sharpenV2")) winSettings["SharpenV2"] = inSettings.at("sharpenV2");
         if (inSettings.contains("filmOptics")) winSettings["FilmOptics"] = inSettings.at("filmOptics");
+        if (inSettings.contains("opticalDiffusion")) winSettings["OpticalDiffusion"] = inSettings.at("opticalDiffusion");
+        if (inSettings.contains("filmEmulsion")) winSettings["FilmEmulsion"] = inSettings.at("filmEmulsion");
         if (inSettings.contains("hdr")) winSettings["HDR"] = inSettings.at("hdr");
     }
 
@@ -2400,6 +2409,212 @@ void validateRecipeContext(const Json& rc) {
     }
 }
 
+void validateOpticalDiffusionObject(const Json& val, const std::string& prefix) {
+    if (!val.is_object()) {
+        throw StoreError(2, "invalid_argument", prefix + " must be an object");
+    }
+    static const std::unordered_set<std::string> kAllowed = {
+        "enabled", "family", "preset", "intensity", "focal_mm",
+        "edge_mode", "edge_gain", "highlight_boost_ev", "highlight_recovery",
+    };
+    for (const auto& kv : val.items()) {
+        if (kAllowed.find(kv.key()) == kAllowed.end()) {
+            throw StoreError(2, "invalid_argument", prefix + " contains unexpected key: " + kv.key());
+        }
+    }
+    if (!val.contains("enabled") || !val.at("enabled").is_boolean()) {
+        throw StoreError(2, "invalid_argument", prefix + ".enabled must be a boolean");
+    }
+    auto checkOptStr = [&](const char* k) {
+        if (!val.contains(k)) return;
+        if (!val.at(k).is_string() || val.at(k).get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", prefix + "." + k + " must be a non-empty string");
+        }
+    };
+    auto checkOptNum = [&](const Json& obj, const std::string& pfx, const char* k, double lo, double hi, bool allowNull = false) {
+        if (!obj.contains(k)) return;
+        const Json& node = obj.at(k);
+        if (allowNull && node.is_null()) return;
+        if (!isFiniteNumberJson(node)) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " must be a finite number");
+        }
+        const double v = node.get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " out of range");
+        }
+    };
+    checkOptStr("family");
+    checkOptStr("preset");
+    checkOptNum(val, prefix, "intensity", 0.0, 3.0);
+    checkOptNum(val, prefix, "focal_mm", 12.0, 300.0, true);
+    if (val.contains("edge_mode")) {
+        if (!val.at("edge_mode").is_string()) {
+            throw StoreError(2, "invalid_argument", prefix + ".edge_mode must be a string");
+        }
+        const std::string mode = val.at("edge_mode").get<std::string>();
+        if (mode != "mirrored" && mode != "repeated" && mode != "vignette") {
+            throw StoreError(2, "invalid_argument", prefix + ".edge_mode is invalid");
+        }
+    }
+    checkOptNum(val, prefix, "edge_gain", 0.0, 3.0);
+    checkOptNum(val, prefix, "highlight_boost_ev", 0.0, 4.0);
+    if (val.contains("highlight_recovery")) {
+        const Json& hr = val.at("highlight_recovery");
+        if (!hr.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery must be an object");
+        }
+        static const std::unordered_set<std::string> kHrKeys = {
+            "enabled", "radius", "saturation", "clip_start",
+        };
+        for (const auto& kv : hr.items()) {
+            if (kHrKeys.find(kv.key()) == kHrKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery unexpected key: " + kv.key());
+            }
+        }
+        if (hr.contains("enabled") && !hr.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".highlight_recovery.enabled must be boolean");
+        }
+        const std::string hrPfx = prefix + ".highlight_recovery";
+        checkOptNum(hr, hrPfx, "radius", 1.0, 32.0);
+        checkOptNum(hr, hrPfx, "saturation", 0.0, 3.0);
+        checkOptNum(hr, hrPfx, "clip_start", 0.5, 8.0);
+    }
+}
+
+void validateFilmEmulsionObject(const Json& val, const std::string& prefix) {
+    if (!val.is_object()) {
+        throw StoreError(2, "invalid_argument", prefix + " must be an object");
+    }
+    static const std::unordered_set<std::string> kAllowed = {
+        "enabled", "stock", "print_profile", "format", "strength",
+        "exposure_ev", "halation", "grain", "lab", "acutance",
+    };
+    for (const auto& kv : val.items()) {
+        if (kAllowed.find(kv.key()) == kAllowed.end()) {
+            throw StoreError(2, "invalid_argument", prefix + " contains unexpected key: " + kv.key());
+        }
+    }
+    if (!val.contains("enabled") || !val.at("enabled").is_boolean()) {
+        throw StoreError(2, "invalid_argument", prefix + ".enabled must be a boolean");
+    }
+    auto checkOptStr = [&](const char* k) {
+        if (!val.contains(k)) return;
+        if (!val.at(k).is_string() || val.at(k).get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", prefix + "." + k + " must be a non-empty string");
+        }
+    };
+    auto checkOptNum = [&](const Json& obj, const std::string& pfx, const char* k, double lo, double hi, bool allowNull = false) {
+        if (!obj.contains(k)) return;
+        const Json& node = obj.at(k);
+        if (allowNull && node.is_null()) return;
+        if (!isFiniteNumberJson(node)) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " must be a finite number");
+        }
+        const double v = node.get<double>();
+        if (v < lo || v > hi) {
+            throw StoreError(2, "invalid_argument", pfx + "." + k + " out of range");
+        }
+    };
+    checkOptStr("stock");
+    checkOptStr("print_profile");
+    if (val.contains("format")) {
+        static const std::unordered_set<std::string> kFormats = {
+            "8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5",
+        };
+        if (!val.at("format").is_string() || kFormats.find(val.at("format").get<std::string>()) == kFormats.end()) {
+            throw StoreError(2, "invalid_argument", prefix + ".format is invalid");
+        }
+    }
+    checkOptNum(val, prefix, "strength", 0.0, 1.0);
+    checkOptNum(val, prefix, "exposure_ev", -4.0, 4.0);
+    if (val.contains("halation")) {
+        const Json& hal = val.at("halation");
+        if (!hal.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".halation must be an object");
+        }
+        static const std::unordered_set<std::string> kHalKeys = {
+            "enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio",
+        };
+        for (const auto& kv : hal.items()) {
+            if (kHalKeys.find(kv.key()) == kHalKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".halation unexpected key: " + kv.key());
+            }
+        }
+        if (hal.contains("enabled") && !hal.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".halation.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".halation";
+        checkOptNum(hal, pfx, "amount", 0.0, 2.5);
+        checkOptNum(hal, pfx, "threshold_ev", -1.0, 5.0);
+        checkOptNum(hal, pfx, "radius_scale", 0.25, 4.0);
+        checkOptNum(hal, pfx, "amber_ratio", 0.0, 1.0);
+    }
+    if (val.contains("grain")) {
+        const Json& gr = val.at("grain");
+        if (!gr.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".grain must be an object");
+        }
+        static const std::unordered_set<std::string> kGrKeys = {
+            "enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed",
+        };
+        for (const auto& kv : gr.items()) {
+            if (kGrKeys.find(kv.key()) == kGrKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".grain unexpected key: " + kv.key());
+            }
+        }
+        if (gr.contains("enabled") && !gr.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".grain.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".grain";
+        checkOptNum(gr, pfx, "amount", 0.0, 2.5);
+        checkOptNum(gr, pfx, "iso", 0.0, 6400.0, true);
+        checkOptNum(gr, pfx, "chroma_coupling", 0.0, 1.0, true);
+        checkOptNum(gr, pfx, "exposure_coupling", 0.0, 2.0);
+        if (gr.contains("seed") && !gr.at("seed").is_null()) {
+            int64_t seedVal = 0;
+            if (!isStrictIntJson(gr.at("seed"), seedVal) || seedVal < 0 ||
+                seedVal > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+                throw StoreError(2, "invalid_argument", pfx + ".seed must be a uint32 integer");
+            }
+        }
+    }
+    if (val.contains("lab")) {
+        const Json& lab = val.at("lab");
+        if (!lab.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".lab must be an object");
+        }
+        static const std::unordered_set<std::string> kLabKeys = {"vibrance", "density", "separation"};
+        for (const auto& kv : lab.items()) {
+            if (kLabKeys.find(kv.key()) == kLabKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".lab unexpected key: " + kv.key());
+            }
+        }
+        const std::string pfx = prefix + ".lab";
+        checkOptNum(lab, pfx, "vibrance", -1.0, 1.0);
+        checkOptNum(lab, pfx, "density", -1.0, 1.0);
+        checkOptNum(lab, pfx, "separation", -1.0, 1.0);
+    }
+    if (val.contains("acutance")) {
+        const Json& acu = val.at("acutance");
+        if (!acu.is_object()) {
+            throw StoreError(2, "invalid_argument", prefix + ".acutance must be an object");
+        }
+        static const std::unordered_set<std::string> kAcuKeys = {"enabled", "amount", "radius", "ringing"};
+        for (const auto& kv : acu.items()) {
+            if (kAcuKeys.find(kv.key()) == kAcuKeys.end()) {
+                throw StoreError(2, "invalid_argument", prefix + ".acutance unexpected key: " + kv.key());
+            }
+        }
+        if (acu.contains("enabled") && !acu.at("enabled").is_boolean()) {
+            throw StoreError(2, "invalid_argument", prefix + ".acutance.enabled must be boolean");
+        }
+        const std::string pfx = prefix + ".acutance";
+        checkOptNum(acu, pfx, "amount", 0.0, 1.5);
+        checkOptNum(acu, pfx, "radius", 0.4, 6.0);
+        checkOptNum(acu, pfx, "ringing", 0.0, 1.0);
+    }
+}
+
 void validateTransferValues(
     const Json& values,
     bool isHdr,
@@ -2480,6 +2695,10 @@ void validateTransferValues(
                     throw StoreError(2, "invalid_argument", "Invalid looks.reference.id");
                 }
             }
+        } else if (key == "looks.optical_diffusion") {
+            validateOpticalDiffusionObject(val, "looks.optical_diffusion");
+        } else if (key == "looks.film_emulsion") {
+            validateFilmEmulsionObject(val, "looks.film_emulsion");
         } else if (key == "light.curve") {
             if (!val.is_object() || !val.contains("mode") || !val.contains("points")) {
                 throw StoreError(2, "invalid_argument", "light.curve must include mode and points");

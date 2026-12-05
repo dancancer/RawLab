@@ -18,6 +18,8 @@ public enum CanonicalEditRecipeError: Error, Equatable {
     case invalidBwMixer
     case invalidSharpenV2
     case invalidFilmOptics
+    case invalidOpticalDiffusion
+    case invalidFilmEmulsion
     case invalidLensCorrection
 }
 
@@ -47,6 +49,8 @@ public enum CanonicalEditRecipe {
         public var bwMixer: BwMixerSettings
         public var sharpenV2: SharpenV2Settings
         public var filmOptics: FilmOpticsSettings
+        public var opticalDiffusion: OpticalDiffusionSettings
+        public var filmEmulsion: FilmEmulsionSettings
 
         public init(
             processing: ProcessingIdentity = .current,
@@ -72,7 +76,9 @@ public enum CanonicalEditRecipe {
             selectiveColor: SelectiveColorSettings = .init(),
             bwMixer: BwMixerSettings = .init(),
             sharpenV2: SharpenV2Settings = .init(),
-            filmOptics: FilmOpticsSettings = .init()
+            filmOptics: FilmOpticsSettings = .init(),
+            opticalDiffusion: OpticalDiffusionSettings = .init(),
+            filmEmulsion: FilmEmulsionSettings = .init()
         ) {
             self.processing = processing
             self.x3fMode = x3fMode
@@ -98,6 +104,8 @@ public enum CanonicalEditRecipe {
             self.bwMixer = bwMixer
             self.sharpenV2 = sharpenV2
             self.filmOptics = filmOptics
+            self.opticalDiffusion = opticalDiffusion
+            self.filmEmulsion = filmEmulsion
         }
 
         public var hasV14Features: Bool {
@@ -105,6 +113,10 @@ public enum CanonicalEditRecipe {
                 || !bwMixer.isDefault || atmosphere.texture != 0 || !sharpenV2.isDefault
                 || lensCorrection.hasDefringeSettings || !filmOptics.isDefault
                 || photoEffects.grainToneCurve != .legacy || photoEffects.grainFormatPreset != .custom
+        }
+
+        public var hasV21Features: Bool {
+            opticalDiffusion.enabled || filmEmulsion.enabled
         }
     }
 
@@ -132,6 +144,8 @@ public enum CanonicalEditRecipe {
         guard state.bwMixer.isValid else { throw CanonicalEditRecipeError.invalidBwMixer }
         guard state.sharpenV2.isValid else { throw CanonicalEditRecipeError.invalidSharpenV2 }
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
+        guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
+        guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
         if let wavelet = state.waveletDenoise {
             let valid = [wavelet.luma, wavelet.chroma, wavelet.coarse].allSatisfy {
                 $0.isFinite && (0...100).contains($0)
@@ -159,7 +173,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))
+        let schemaVersion = state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))
 
         let payload = Payload(
             schemaVersion: schemaVersion,
@@ -229,7 +243,9 @@ public enum CanonicalEditRecipe {
                     aiDenoiseBlend: nil
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
-                masterRecipe: nil
+                masterRecipe: nil,
+                opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil
             ),
             output: state.outputSharpening == .off ? nil : .init(
                 path: nil,
@@ -344,6 +360,8 @@ public enum CanonicalEditRecipe {
         let denoise: DenoisePayload?
         let lensCorrection: LensCorrectionPayload?
         let masterRecipe: MasterRecipePayload?
+        let opticalDiffusion: OpticalDiffusionSettings?
+        let filmEmulsion: FilmEmulsionSettings?
 
         enum CodingKeys: String, CodingKey {
             case exposure
@@ -353,6 +371,8 @@ public enum CanonicalEditRecipe {
             case detail, hsl, effects, denoise
             case lensCorrection = "lens_correction"
             case masterRecipe = "master_recipe"
+            case opticalDiffusion = "optical_diffusion"
+            case filmEmulsion = "film_emulsion"
         }
     }
 
@@ -797,6 +817,8 @@ public enum CanonicalEditRecipe {
         guard state.bwMixer.isValid else { throw CanonicalEditRecipeError.invalidBwMixer }
         guard state.sharpenV2.isValid else { throw CanonicalEditRecipeError.invalidSharpenV2 }
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
+        guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
+        guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
         if let wavelet = state.waveletDenoise {
             let valid = [wavelet.luma, wavelet.chroma, wavelet.coarse].allSatisfy {
                 $0.isFinite && (0...100).contains($0)
@@ -866,9 +888,9 @@ public enum CanonicalEditRecipe {
             }
         }
 
-        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法。
+        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法。
         let payload = Payload(
-            schemaVersion: state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17),
+            schemaVersion: state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)),
             x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -937,7 +959,9 @@ public enum CanonicalEditRecipe {
                     aiDenoiseBlend: aiDenoiseBlend.map { min(1.0, max(0.0, $0)) }
                 ),
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
-                masterRecipe: masterRecipePayload
+                masterRecipe: masterRecipePayload,
+                opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil
             ),
             output: state.outputSharpening == .off ? nil : .init(
                 path: nil,
@@ -1165,7 +1189,9 @@ public extension Adjustments {
             selectiveColor: selectiveColorSettings,
             bwMixer: bwMixerSettings,
             sharpenV2: sharpenV2Settings,
-            filmOptics: filmOpticsSettings
+            filmOptics: filmOpticsSettings,
+            opticalDiffusion: opticalDiffusionSettings,
+            filmEmulsion: filmEmulsionSettings
         )
     }
 

@@ -554,6 +554,14 @@ public:
     float getPreviewExposureEV() const { return previewExposureEV_; }
     float getBaselineExposureEV() const { return baselineExposureEV_; }
     float getMetadataExposureEV() const { return metadataExposureEV_; }
+    float getFocalLength35mm() const {
+        if (!sourceReady_ || !rawProcessor_) return 0.0f;
+        const auto& data = rawProcessor_->imgdata;
+        if (data.lens.FocalLengthIn35mmFormat > 0) {
+            return static_cast<float>(data.lens.FocalLengthIn35mmFormat);
+        }
+        return data.other.focal_len > 0.0f ? data.other.focal_len : 0.0f;
+    }
     bool getAsShotWhiteBalance(float& temperature, float& tint) const {
         if (displayReferred_) return false;
         if (!whiteBalance_ || !whiteBalance_->available()) return false;
@@ -1675,6 +1683,7 @@ float RAWProcessor::getPreviewExposureEV() const {
 
 float RAWProcessor::getBaselineExposureEV() const { return pImpl_->getBaselineExposureEV(); }
 float RAWProcessor::getMetadataExposureEV() const { return pImpl_->getMetadataExposureEV(); }
+float RAWProcessor::getFocalLength35mm() const { return pImpl_->getFocalLength35mm(); }
 bool RAWProcessor::getAsShotWhiteBalance(float& temperature, float& tint) const {
     return pImpl_->getAsShotWhiteBalance(temperature,tint);
 }

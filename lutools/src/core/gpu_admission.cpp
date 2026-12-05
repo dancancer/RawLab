@@ -50,14 +50,16 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
     }
 
     bool curvesGpuUnsupported = false;
+    const bool analogCpuOnly = f.analog && !facts.analogGpuSupported;
     if (facts.gpuBackendCompiled) {
         curvesGpuUnsupported = !facts.masterCurveGpuSupported || !facts.channelCurvesGpuSupported;
-        admission.cpuOnlyStages = curvesGpuUnsupported;
+        admission.cpuOnlyStages = curvesGpuUnsupported || analogCpuOnly;
     } else {
         curvesGpuUnsupported = f.channelCurves || !facts.masterCurveGpuSupported;
         admission.cpuOnlyStages = f.stagedOperatorActive() || curvesGpuUnsupported || f.masterCurve;
     }
     const auto cpuStageFallbackReason = [&]() {
+        if (analogCpuOnly) return GpuFallbackReason::UnsupportedCapability;
         if (!facts.gpuBackendCompiled) {
             if (f.atmosphere) return GpuFallbackReason::Atmosphere;
             if (f.basicControls) return GpuFallbackReason::BasicV3Controls;

@@ -596,6 +596,18 @@
             "processing_version": 3
           },
           "values": {
+            "looks.optical_diffusion": {
+              "enabled": true,
+              "family": "Black Pro-Mist",
+              "preset": "Quarter",
+              "intensity": 1.25
+            },
+            "looks.film_emulsion": {
+              "enabled": true,
+              "stock": "Portra 400",
+              "format": "35mm",
+              "strength": 0.85
+            },
             "light.exposure": 1.25,
             "light.exposure_mode": "scene",
             "light.contrast": 1.15,
@@ -757,6 +769,8 @@
             "id": null
           },
           "looks.strength": 1,
+          "looks.optical_diffusion": null,
+          "looks.film_emulsion": null,
           "light.exposure": 0,
           "light.exposure_mode": "preview",
           "light.contrast": 1,
