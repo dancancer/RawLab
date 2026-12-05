@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
@@ -8,112 +7,112 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    internal AppPaths Paths => appPaths;
-    internal EditStore? EditStoreInstance { get => persistence.Store; set => persistence.RebindStore(value); }
-    internal BatchJournal BatchJournalInstance { get => batchJournal; set => batchJournal = value; }
-    internal AdjustmentPresetStore PresetStoreInstance { get => presetStore; set => presetStore = value; }
-    internal Library LibraryInstance => library;
-    internal LookLibrary? LookLibraryInstance { get => lookLibrary; set => lookLibrary = value; }
-    internal UsageAnalytics UsageAnalyticsInstance { get => usageAnalytics; set => usageAnalytics = value; }
-    internal DesktopUpdateController DesktopUpdates => desktopUpdates;
-    internal AIGpuPreferenceStore AiPreferenceStoreInstance { get => aiPreferenceStore; set => aiPreferenceStore = value; }
-    internal AIGpuPreference AiPreferenceValue { get => aiPreference; set => aiPreference = value; }
-    internal AIDiagnosticStore AiDiagnosticsInstance { get => aiDiagnostics; set => aiDiagnostics = value; }
-    internal RenderEngine? EngineInstance { get => engine; set => engine = value; }
-    internal Adjustments Settings { get => settings; set => settings = value; }
-    internal string? CurrentFile { get => file; set => file = value; }
-    internal string? CurrentLut { get => lut; set => lut = value; }
-    internal RenderedImage? CurrentResult => result;
-    internal RenderedImage? NeutralResult => neutralResult;
-    internal NeutralReferenceKey? AcceptedReference => acceptedReference;
-    internal bool RenderFailed => renderFailed;
-    internal bool ExactReady => exactReady;
-    internal bool EditDirty => editDirty;
-    internal long EditRevision => editRevision;
-    internal long OpenRevision => persistence.OpenRevision;
-    internal int? ExportLongEdge { get => exportLongEdge; set => exportLongEdge = value; }
-    internal OutputSharpening ExportOutputSharpening { get => exportOutputSharpening; set { exportOutputSharpening = value; RefreshExportSharpeningMenu(); } }
-    internal string? LastExportedPath => lastExportedPath;
-    internal int PreviewLongEdge { get => previewLongEdge; set => previewLongEdge = value; }
-    internal int RequestedPreviewLongEdge { get => requestedPreviewLongEdge; set => requestedPreviewLongEdge = value; }
-    internal bool PreviewDeferred => previewDeferred;
-    internal bool Interacting { get => interacting; set => interacting = value; }
-    internal bool ForegroundBusy { get => foregroundBusy; set => foregroundBusy = value; }
-    internal bool ClosingFlag { get => Volatile.Read(ref closing); set => Volatile.Write(ref closing, value); }
-    internal bool CloseFinished => closeFinished;
-    internal bool UpdateQuitApproved { get => updateQuitApproved; set => updateQuitApproved = value; }
-    internal bool AutoExposing { get => autoExposing; set => autoExposing = value; }
-    internal bool TransferPreparing { get => transferPreparing; set => transferPreparing = value; }
-    internal bool AnalyticsDisposed => analyticsDisposed;
-    internal bool ReadingFolder => readingFolder;
-    internal LibraryEntry? BrowsedFolder { get => browsedFolder; set => browsedFolder = value; }
-    internal BitmapSource? OpeningPreview => openingPreview;
-    internal PhotoInfoMode PhotoInfoModeValue => photoInfoMode;
-    internal EditorViewState ViewState => view;
-    internal WorkspaceLayout WorkspaceLayoutInstance => workspaceLayout;
-    internal RecentLooks RecentLooksInstance { get => recentLooks; set => recentLooks = value; }
-    internal string RecentLooksPath { get => recentLooksPath; set => recentLooksPath = value; }
-    internal string WorkspaceWidthsPath { get => workspaceWidthsPath; set => workspaceWidthsPath = value; }
+    internal AppPaths Paths => documentController.Paths;
+    internal EditStore? EditStoreInstance { get => documentController.EditStore; set => documentController.Persistence.RebindStore(value); }
+    internal BatchJournal BatchJournalInstance { get => documentController.BatchJournal; set => documentController.BatchJournal = value; }
+    internal AdjustmentPresetStore PresetStoreInstance { get => inspectorController.PresetStore; set => inspectorController.PresetStore = value; }
+    internal Library LibraryInstance => workspaceController.Library;
+    internal LookLibrary? LookLibraryInstance { get => inspectorController.LookLibrary; set => inspectorController.LookLibrary = value; }
+    internal UsageAnalytics UsageAnalyticsInstance { get => documentController.UsageAnalytics; set => documentController.UsageAnalytics = value; }
+    internal DesktopUpdateController DesktopUpdates => workspaceController.DesktopUpdates;
+    internal AIGpuPreferenceStore AiPreferenceStoreInstance { get => workspaceController.AiPreferenceStore; set => workspaceController.AiPreferenceStore = value; }
+    internal AIGpuPreference AiPreferenceValue { get => workspaceController.AiPreference; set => workspaceController.AiPreference = value; }
+    internal AIDiagnosticStore AiDiagnosticsInstance { get => workspaceController.AiDiagnostics; set => workspaceController.AiDiagnostics = value; }
+    internal RenderEngine? EngineInstance { get => previewController.Engine; set => previewController.Engine = value; }
+    internal Adjustments Settings { get => documentController.Settings; set => documentController.Settings = value; }
+    internal string? CurrentFile { get => documentController.File; set => documentController.File = value; }
+    internal string? CurrentLut { get => documentController.Lut; set => documentController.Lut = value; }
+    internal RenderedImage? CurrentResult => previewController.Result;
+    internal RenderedImage? NeutralResult => previewController.NeutralResult;
+    internal NeutralReferenceKey? AcceptedReference => previewController.AcceptedReference;
+    internal bool RenderFailed => documentController.RenderFailed;
+    internal bool ExactReady => documentController.ExactReady;
+    internal bool EditDirty => documentController.EditDirty;
+    internal long EditRevision => documentController.EditRevision;
+    internal long OpenRevision => documentController.OpenRevision;
+    internal int? ExportLongEdge { get => documentController.ExportLongEdge; set => documentController.ExportLongEdge = value; }
+    internal OutputSharpening ExportOutputSharpening { get => documentController.ExportOutputSharpening; set { documentController.ExportOutputSharpening = value; RefreshExportSharpeningMenu(); } }
+    internal string? LastExportedPath => documentController.LastExportedPath;
+    internal int PreviewLongEdge { get => previewController.PreviewLongEdge; set => previewController.PreviewLongEdge = value; }
+    internal int RequestedPreviewLongEdge { get => previewController.RequestedPreviewLongEdge; set => previewController.RequestedPreviewLongEdge = value; }
+    internal bool PreviewDeferred => previewController.PreviewDeferred;
+    internal bool Interacting { get => documentController.Interacting; set => documentController.Interacting = value; }
+    internal bool ForegroundBusy { get => documentController.ForegroundBusy; set => documentController.ForegroundBusy = value; }
+    internal bool ClosingFlag { get => documentController.Closing; set => documentController.Closing = value; }
+    internal bool CloseFinished => documentController.CloseFinished;
+    internal bool UpdateQuitApproved { get => workspaceController.UpdateQuitApproved; set => workspaceController.UpdateQuitApproved = value; }
+    internal bool AutoExposing { get => documentController.AutoExposing; set => documentController.AutoExposing = value; }
+    internal bool TransferPreparing { get => inspectorController.TransferPreparing; set => inspectorController.TransferPreparing = value; }
+    internal bool AnalyticsDisposed => documentController.AnalyticsDisposed;
+    internal bool ReadingFolder => workspaceController.ReadingFolder;
+    internal LibraryEntry? BrowsedFolder { get => workspaceController.BrowsedFolder; set => workspaceController.BrowsedFolder = value; }
+    internal BitmapSource? OpeningPreview => previewController.OpeningPreview;
+    internal PhotoInfoMode PhotoInfoModeValue => documentController.PhotoInfoMode;
+    internal EditorViewState ViewState => previewController.View;
+    internal WorkspaceLayout WorkspaceLayoutInstance => workspaceController.WorkspaceLayout;
+    internal RecentLooks RecentLooksInstance { get => inspectorController.RecentLooks; set => inspectorController.RecentLooks = value; }
+    internal string RecentLooksPath { get => inspectorController.RecentLooksPath; set => inspectorController.RecentLooksPath = value; }
+    internal string WorkspaceWidthsPath { get => workspaceController.WorkspaceWidthsPath; set => workspaceController.WorkspaceWidthsPath = value; }
     internal string ExportStagingDirectory { get => exportStagingDirectory; set => exportStagingDirectory = value; }
-    internal string? PhotoPreviewCacheDirectory { get => photoPreviewCacheDirectory; set => photoPreviewCacheDirectory = value; }
-    internal TransformDraft TransformDraft => transform;
-    internal bool TransformPreviewReady => transformPreviewReady;
-    internal bool HasHslAcceptedWork => hslAcceptedWork != null;
-    internal object? HslAcceptedWorkToken => hslAcceptedWork;
-    internal HslTargetInteraction HslTarget => hslTarget;
-    internal bool HslHistoryActive => hslHistoryActive;
-    internal bool HslTargetEnabled => canvasProbes.IsHslTarget;
-    internal HslTargetAvailability? HslTargetNotice => hslTargetNotice;
-    internal object? EditGestureInstance => editGesture;
-    internal EditorToolMode ToolMode => toolMode;
-    internal Parameter SelectedParameter => selectedParameter;
-    internal ToneControlParameter? SelectedToneParameter => selectedToneParameter;
-    internal EditorAdjustmentGroup? ExpandedGroup { get => expandedGroup; set => expandedGroup = value; }
-    internal EditorAdjustmentTool CurrentToolForTests => CurrentTool;
+    internal string? PhotoPreviewCacheDirectory { get => workspaceController.PhotoPreviewCacheDirectory; set => workspaceController.PhotoPreviewCacheDirectory = value; }
+    internal TransformDraft TransformDraft => canvasController.Transform;
+    internal bool TransformPreviewReady => canvasController.TransformPreviewReady;
+    internal bool HasHslAcceptedWork => canvasController.HslAcceptedWork != null;
+    internal object? HslAcceptedWorkToken => canvasController.HslAcceptedWork;
+    internal HslTargetInteraction HslTarget => canvasController.HslTarget;
+    internal bool HslHistoryActive => canvasController.HslHistoryActive;
+    internal bool HslTargetEnabled => canvasController.CanvasProbes.IsHslTarget;
+    internal HslTargetAvailability? HslTargetNotice => canvasController.HslTargetNotice;
+    internal object? EditGestureInstance => documentController.EditGesture;
+    internal EditorToolMode ToolMode => inspectorController.ToolMode;
+    internal Parameter SelectedParameter => inspectorController.SelectedParameter;
+    internal ToneControlParameter? SelectedToneParameter => inspectorController.SelectedToneParameter;
+    internal EditorAdjustmentGroup? ExpandedGroup { get => inspectorController.ExpandedGroup; set => inspectorController.ExpandedGroup = value; }
+    internal EditorAdjustmentTool CurrentToolForTests => inspectorController.CurrentTool;
     internal int RequestedAIBackendForTests => RequestedAIBackend;
     internal bool ReferenceCurrentForTests => ReferenceCurrent;
     internal bool ViewInputBlockedForTests => ViewInputBlocked;
     internal AdjustmentTransferSession TransferSessionForTests => TransferSession;
-    internal AdjustmentTransferSession? AdjustmentSessionInstance => adjustmentSession;
-    internal Dictionary<EditorAdjustmentGroup, Button> GroupButtons => groupButtons;
-    internal Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> WorkspaceTools => workspaceTools;
-    internal Dictionary<AtmosphereParameter, (Button Button, AdjustmentRing Ring)> AtmosphereToolButtons => atmosphereToolButtons;
-    internal Dictionary<string, Button> FilmButtons => filmButtons;
-    internal Dictionary<string, Button> RecipeButtons => recipeButtons;
-    internal PhotoEditState? CurrentEditRecord => currentEditRecord;
-    internal ProcessingMigrationReceipt? ProcessingMigrationReceiptValue => processingMigrationReceipt;
-    internal Dictionary<HDRFloatImage, BitmapSource> HdrFalseColorCache => hdrFalseColorCache;
+    internal AdjustmentTransferSession? AdjustmentSessionInstance => documentController.AdjustmentSession;
+    internal Dictionary<EditorAdjustmentGroup, Button> GroupButtons => toolPaletteBuilder.GroupButtons;
+    internal Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> WorkspaceTools => toolPaletteBuilder.WorkspaceTools;
+    internal Dictionary<AtmosphereParameter, (Button Button, AdjustmentRing Ring)> AtmosphereToolButtons => toolPaletteBuilder.AtmosphereToolButtons;
+    internal Dictionary<string, Button> FilmButtons => toolPaletteBuilder.FilmButtons;
+    internal Dictionary<string, Button> RecipeButtons => toolPaletteBuilder.RecipeButtons;
+    internal PhotoEditState? CurrentEditRecord => documentController.CurrentEditRecord;
+    internal ProcessingMigrationReceipt? ProcessingMigrationReceiptValue => documentController.ProcessingMigrationReceipt;
+    internal Dictionary<HDRFloatImage, BitmapSource> HdrFalseColorCache => previewController.HdrFalseColorCache;
     internal DispatcherTimer PreviewResizeTimer => previewResize;
     internal DispatcherTimer EditSaveTimer => editSaveTimer;
     internal DispatcherTimer EditNoticeTimer => editNoticeTimer;
     internal DispatcherTimer ThumbnailRefreshTimer => thumbnailRefresh;
     internal DispatcherTimer PhotoFolderRefreshTimer => photoFolderRefresh;
-    internal AboutWindow? AboutWindowInstance => aboutWindow;
-    internal BatchExportWindow? BatchWindowInstance => batchWindow;
-    internal BatchSelectionWindow? CollectionWindowInstance => collectionWindow;
-    internal SoftwareUpdateWindow? SoftwareUpdateWindowInstance => softwareUpdateWindow;
-    internal bool SchedulerBusy => scheduler.Busy;
-    internal bool SchedulerHasActive => scheduler.Active != null;
-    internal object? SchedulerPending => scheduler.Pending;
-    internal long SchedulerRevision => scheduler.Revision;
-    internal bool EmbeddedSchedulerBusy => embeddedScheduler.Busy;
-    internal HashSet<LibraryEntry> VisibleThumbnails => visibleThumbnails;
-    internal bool HasPendingAllReset => pendingAllReset != null;
-    internal InspectionSessionState InspectionState => inspection;
-    internal void SetInspectionOverlayForTests(InspectionOverlayMode mode) { inspection.SelectOverlay(mode); RefreshViewingFrames(); }
+    internal AboutWindow? AboutWindowInstance => workspaceController.AboutWindow;
+    internal BatchExportWindow? BatchWindowInstance => documentController.BatchWindow;
+    internal BatchSelectionWindow? CollectionWindowInstance => workspaceController.CollectionWindow;
+    internal SoftwareUpdateWindow? SoftwareUpdateWindowInstance => workspaceController.SoftwareUpdateWindow;
+    internal bool SchedulerBusy => previewController.Scheduler.Busy;
+    internal bool SchedulerHasActive => previewController.Scheduler.Active != null;
+    internal object? SchedulerPending => previewController.Scheduler.Pending;
+    internal long SchedulerRevision => previewController.Scheduler.Revision;
+    internal bool EmbeddedSchedulerBusy => previewController.EmbeddedScheduler.Busy;
+    internal HashSet<LibraryEntry> VisibleThumbnails => workspaceController.VisibleThumbnails;
+    internal bool HasPendingAllReset => inspectorController.PendingAllReset != null;
+    internal InspectionSessionState InspectionState => canvasController.Inspection;
+    internal void SetInspectionOverlayForTests(InspectionOverlayMode mode) { canvasController.Inspection.SelectOverlay(mode); RefreshViewingFrames(); }
     internal void PinInspectionAnchorForTests(double outX, double outY) => PinInspectionAnchor(outX, outY);
 
     internal void SetPendingAllResetForTests(string? targetFile, long targetOpenRevision, EditorAdjustmentTool tool, EditorAdjustmentGroup? group) =>
-        pendingAllReset = targetFile == null ? null : new PendingAllReset(targetFile, targetOpenRevision, tool, group);
+        inspectorController.PendingAllReset = targetFile == null ? null : new PendingAllReset(targetFile, targetOpenRevision, tool, group);
 
-    internal void ClearPendingAllResetForTests() => pendingAllReset = null;
+    internal void ClearPendingAllResetForTests() => inspectorController.PendingAllReset = null;
 
     internal void SelectToolForTests(EditorAdjustmentTool tool) => SelectTool(tool);
     internal void SelectGroupForTests(EditorAdjustmentGroup group) => SelectGroup(group);
     internal void MarkEditedForTests() => MarkEdited();
     internal bool SaveEditsForTests() => SaveEdits();
     internal Task<bool> FlushSaveEditsForTestsAsync() => FlushSaveEditsAsync();
-    internal bool HasPendingBackgroundSave => persistence.HasPendingBackgroundSave;
+    internal bool HasPendingBackgroundSave => documentController.HasPendingBackgroundSave;
     internal void ScheduleForTests(bool initialPreview = false, bool viewportOnly = false) => Schedule(initialPreview, viewportOnly);
     internal void RefreshControlsForTests() => RefreshControls();
     internal void RefreshWorkspaceForTests() => RefreshWorkspace();
@@ -167,35 +166,31 @@ public partial class MainWindow
 
     internal void IsolateForTests(AppPaths isolatedPaths, UsageAnalytics isolatedAnalytics, string? editDirectory = null)
     {
-        appPaths = isolatedPaths;
-        desktopUpdates.IsolateForTests(
+        documentController.IsolatePaths(isolatedPaths, isolatedAnalytics, editDirectory);
+        workspaceController.DesktopUpdates.IsolateForTests(
             new UpdateStore(isolatedPaths.UpdatesDirectory),
             new UpdateDataBackup(isolatedPaths.Root, isolatedPaths.UpdatesDirectory),
             new UpdatePreferences { AutomaticCheck = false });
-        usageAnalytics = isolatedAnalytics;
         UpdateNotice.Visibility = Visibility.Collapsed;
-        persistence.RebindStore(new EditStore(editDirectory ?? isolatedPaths.EditsDirectory));
-        photoPreviewCacheDirectory = isolatedPaths.EditedPhotoPreviewCacheDirectory;
-        recentLooksPath = isolatedPaths.RecentLooksPath;
-        workspaceWidthsPath = isolatedPaths.WorkspaceWidthsPath;
-        recentLooks = new RecentLooks();
-        presetStore = new AdjustmentPresetStore(isolatedPaths.PresetsDirectory);
-        batchJournal = new BatchJournal(isolatedPaths.BatchDirectory);
+        workspaceController.PhotoPreviewCacheDirectory = isolatedPaths.EditedPhotoPreviewCacheDirectory;
+        inspectorController.RecentLooksPath = isolatedPaths.RecentLooksPath;
+        workspaceController.WorkspaceWidthsPath = isolatedPaths.WorkspaceWidthsPath;
+        inspectorController.RecentLooks = new RecentLooks();
+        inspectorController.PresetStore = new AdjustmentPresetStore(isolatedPaths.PresetsDirectory);
         exportStagingDirectory = isolatedPaths.ExportStagingDirectory;
-        aiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
-        aiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
+        workspaceController.AiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
+        workspaceController.AiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
         RebindAIModelManagerForTests(isolatedPaths);
-        diagnosticSession = new DiagnosticSessionStore(isolatedPaths.DiagnosticsDirectory);
-        aiPreference = new AIGpuPreference();
-        library.SettingsPath = isolatedPaths.FoldersPath;
-        library.Roots.Clear();
-        if (photoPreviews != null && !ReferenceEquals(photoPreviews.Store, editStore))
+        workspaceController.AiPreference = new AIGpuPreference();
+        workspaceController.Library.SettingsPath = isolatedPaths.FoldersPath;
+        workspaceController.Library.Roots.Clear();
+        if (workspaceController.PhotoPreviewsInstance is { } previews && !ReferenceEquals(previews.Store, documentController.EditStore))
         {
-            photoPreviews.Store.Changed -= PhotoEditChanged;
-            photoPreviews.Ready -= PhotoPreviewReady;
-            photoPreviews.AIPreparationChanged -= PhotoPreviewAIPreparationChanged;
-            _ = photoPreviews.DisposeAsync();
-            photoPreviews = null;
+            previews.Store.Changed -= PhotoEditChanged;
+            previews.Ready -= PhotoPreviewReady;
+            previews.AIPreparationChanged -= PhotoPreviewAIPreparationChanged;
+            _ = previews.DisposeAsync();
+            workspaceController.PhotoPreviewsInstance = null;
         }
         StartExternalStoreWatcher();
     }
@@ -211,10 +206,10 @@ public partial class MainWindow
     internal bool TryRemoveDownloadedAIModelForTests() => RemoveDownloadedAIModelCore();
     internal void SetAIModelManagerForTests(AIModelPackageManager manager)
     {
-        DetachAIModelManager(aiModelManager);
-        aiModelManager.CancelDownload();
-        aiModelManager = manager;
-        AttachAIModelManager(aiModelManager);
+        DetachAIModelManager(workspaceController.AiModelManager);
+        workspaceController.AiModelManager.CancelDownload();
+        workspaceController.AiModelManager = manager;
+        AttachAIModelManager(workspaceController.AiModelManager);
         RefreshControls();
     }
 }

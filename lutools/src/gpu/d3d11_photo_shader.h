@@ -6,6 +6,7 @@
 #include "photo_color_grading_shader.h"
 #include "photo_tone_curve_shader.h"
 #include "photo_color_science_shader.h"
+#include <cstdint>
 namespace sony2fuji {
 inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + R"hlsl(
 cbuffer Params : register(b0) {
@@ -24,14 +25,14 @@ cbuffer Params : register(b0) {
     float4 colorGrading[3];
     float4 curveRanges[128], curveTangents[128];
     uint4 curveCounts; // master, R, G, B
-    uint4 curveFlags;  // applyToLuminosity, parametricActive, 0, 0
+    uint4 curveFlags;  // applyToLuminosity, parametricActive, displayInput, 0
     float4 parametricAmps;
     float4 parametricSplits;
     float4 colorGradingGlobal;
-    float4 colorGradingMix;
+    float4 colorGradingMix; // blending, balance, roiScaleX, roiScaleY
     uint4 band; // source row, destination row, output rows, evalPhase
     uint4 basicV3; // basicV3, basicToneActive, fieldWidth, fieldHeight
-    float4 basicTone; // highlights, shadows, reserved, reserved
+    float4 basicTone; // highlights, shadows, roiOffsetX, roiOffsetY
 };
 cbuffer DcpParamsBuffer : register(b1) {
     float4 dcpInput[3];
@@ -54,7 +55,7 @@ float neutral(float x) {
     return scene<=0.0031308 ? scene*12.92 : 1.055*pow(scene,1/2.4)-0.055;
 }
 float dcpSrgbGamma(float x) {
-    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
 }
 #define DCP_FN
 #define DCP_V3 float3
@@ -154,18 +155,19 @@ float3 applyHsl(float3 pixel) {
     hue = fmod(hue + dh * 0.3 + 360.0, 360.0);
     saturation = saturate(saturation * (1.0 + ds * 0.01));
     lightness = saturate(lightness + dl * 0.005);
-    float chroma = (1.0 - abs(2.0 * lightness - 1.0)) * saturation;
+    float chroma = (2.0 * min(lightness, 1.0 - lightness)) * saturation;
     float x = chroma * (1.0 - abs(fmod(hue / 60.0, 2.0) - 1.0));
     float3 rgb = hue < 60.0 ? float3(chroma,x,0) : hue < 120.0 ? float3(x,chroma,0) :
         hue < 180.0 ? float3(0,chroma,x) : hue < 240.0 ? float3(0,x,chroma) :
         hue < 300.0 ? float3(x,0,chroma) : float3(chroma,0,x);
-    return rgb + (lightness - chroma * 0.5) + residual;
+    return saturate(rgb + (lightness - chroma * 0.5)) + residual;
 }
 
 float2 sampleBasicToneField(uint2 coord, uint2 coordSize) {
     uint fw = max(1u, basicV3.z);
     uint fh = max(1u, basicV3.w);
-    float2 f = clamp((float2(coord) + 0.5) * float2(fw, fh) / float2(coordSize) - 0.5, float2(0.0, 0.0), float2(fw - 1u, fh - 1u));
+    float2 uv = basicTone.zw + ((float2(coord) + 0.5) / float2(coordSize)) * colorGradingMix.zw;
+    float2 f = clamp(uv * float2(fw, fh) - 0.5, float2(0.0, 0.0), float2(fw - 1u, fh - 1u));
     uint2 low = (uint2)floor(f);
     uint2 high = min(low + 1u, uint2(fw - 1u, fh - 1u));
     float2 t = f - float2(low);
@@ -189,15 +191,18 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
     }
     if (evalPhase != 3u) {
         float3 scene = inputColor;
+        bool isDisplay = curveFlags.z != 0u;
         if (control.z == 2u) {
             pixel = dcpApplyLookPixel(
                 scene,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w, isDisplay);
         } else {
-            pixel=float3(neutral(scene.r),neutral(scene.g),neutral(scene.b));
+            pixel = isDisplay
+                ? float3(dcpSrgbGamma(scene.r), dcpSrgbGamma(scene.g), dcpSrgbGamma(scene.b))
+                : float3(neutral(scene.r), neutral(scene.g), neutral(scene.b));
             if(control.z == 1u) {
                 float3 lutInput=pixel;
                 if(logTransfer.w==0) {
@@ -291,6 +296,7 @@ cbuffer SpatialParamsBuffer : register(b0) {
     uint4 spFlags;
     uint4 spBandDims;    // srcRows, auxRows, dstWidth, dstHeight
     float4 spWeights[7];
+    float4 spRoiRect;
 };
 StructuredBuffer<float3> spSrc : register(t0);
 StructuredBuffer<float3> spAux : register(t1);
@@ -340,6 +346,7 @@ float spReadWeight(uint idx) {
 #define SP_GREEN_CENTER spDefringeCfg.w
 #define SP_AIRLIGHT spAirlight
 #define SP_FLAGS spFlags
+#define SP_ROI_RECT spRoiRect
 )hlsl") + photoSpatialShaderBody() + R"hlsl(
 #undef SP_FN
 #undef SP_V3
@@ -364,6 +371,7 @@ float spReadWeight(uint idx) {
 #undef SP_GREEN_CENTER
 #undef SP_AIRLIGHT
 #undef SP_FLAGS
+#undef SP_ROI_RECT
 
 [numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -382,6 +390,1721 @@ void main(uint3 id : SV_DispatchThreadID) {
     else if (st == 7u) outCol = spSharpenMaskHPixel(x, y);
     else outCol = spSharpenApplyPixel(x, y);
     spDst[id.y * spDims.x + id.x] = outCol;
+}
+)hlsl";
+
+struct alignas(16) D3DBasicFieldGpuParams {
+    uint32_t srcWidth = 0;
+    uint32_t srcHeight = 0;
+    uint32_t fieldWidth = 0;
+    uint32_t fieldHeight = 0;
+    uint32_t radius = 0;
+    float log2Exposure = 0.0f;
+    uint32_t stage = 0;
+    uint32_t baseIndex = 0;
+    float matrixRows[3][4]{};
+    float wb[4]{1.0f, 1.0f, 1.0f, 0.0f};
+};
+static_assert(sizeof(D3DBasicFieldGpuParams) == 96);
+
+struct alignas(16) D3DAtmoFieldGpuParams {
+    uint32_t srcWidth = 0;
+    uint32_t srcHeight = 0;
+    uint32_t aw = 0;
+    uint32_t ah = 0;
+    uint32_t radius = 0;
+    uint32_t basicV3 = 0;
+    float epsilon = 0.0f;
+    float minTransmission = 0.0f;
+    uint32_t topCount = 0;
+    uint32_t totalPixels = 0;
+    uint32_t numGroups = 0;
+    uint32_t baseIndex = 0;
+};
+static_assert(sizeof(D3DAtmoFieldGpuParams) == 48);
+
+struct alignas(16) D3DChromaGpuParams {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t coarse = 0;
+    uint32_t patchCols = 0;
+    uint32_t patchRows = 0;
+    uint32_t patchCount = 0;
+    uint32_t radius = 0;
+    float epsilon = 0.0f;
+    uint32_t tileOffsetY = 0;
+    uint32_t tileRows = 0;
+    uint32_t bufWidth = 0;
+    uint32_t bufHeight = 0;
+    uint32_t srcOffsetY = 0;
+    uint32_t channels = 0;
+    uint32_t baseIndex = 0;
+    uint32_t pad0 = 0;
+    float weights[7][4]{};
+};
+static_assert(sizeof(D3DChromaGpuParams) == 176);
+
+struct D3DChromaTileNoiseGpu {
+    float sigma0 = 0.0f;
+    float sigma1 = 0.0f;
+    float sigma2 = 0.0f;
+    float lightness = 0.0f;
+    float powerSigma = 0.0f;
+    uint32_t valid = 0;
+};
+static_assert(sizeof(D3DChromaTileNoiseGpu) == 24);
+
+struct D3DChromaNoiseProfileGpu {
+    uint32_t tiles = 0;
+    float confidence = 0.0f;
+    float sigma = 0.0f;
+    uint32_t levelCount = 0;
+    float levelLights[8]{};
+    float levelSigmas[8]{};
+};
+static_assert(sizeof(D3DChromaNoiseProfileGpu) == 80);
+
+struct alignas(16) D3DGeometryGpuParams {
+    uint32_t srcWidth = 0;
+    uint32_t srcHeight = 0;
+    uint32_t outWidth = 0;
+    uint32_t outHeight = 0;
+    int32_t canvasLeft = 0;
+    int32_t canvasTop = 0;
+    int32_t canvasWidth = 0;
+    int32_t canvasHeight = 0;
+    int32_t rotatedWidth = 0;
+    int32_t rotatedHeight = 0;
+    uint32_t quarterTurns = 0;
+    uint32_t flipH = 0;
+    uint32_t flipV = 0;
+    uint32_t linearExact = 0;
+    float cosHi = 1.0f;
+    float cosLo = 0.0f;
+    float sinHi = 0.0f;
+    float sinLo = 0.0f;
+    float perspH = 0.0f;
+    float perspV = 0.0f;
+    uint32_t baseIndex = 0;
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+    uint32_t pad2 = 0;
+};
+static_assert(sizeof(D3DGeometryGpuParams) == 96);
+
+struct alignas(16) D3DOutputPostGpuParams {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    float strength = 0.0f;
+    uint32_t channels = 3;
+    uint32_t baseIndex = 0;
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+    uint32_t pad2 = 0;
+};
+static_assert(sizeof(D3DOutputPostGpuParams) == 32);
+
+inline const std::string kD3DBasicFieldShader = R"hlsl(
+cbuffer BasicFieldCb : register(b0) {
+    uint4 bfDims;     // srcWidth, srcHeight, fieldWidth, fieldHeight
+    uint bfRadius;
+    float bfLog2Exp;
+    uint bfStage;     // 0=guide, 1=boxMean2H, 2=boxMean2VSlope, 3=boxMean2VOut, 4=deriveExp
+    uint bfBaseIndex;
+    float4 bfMatrix[3];
+    float4 bfWb;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+StructuredBuffer<float2> srcF2 : register(t1);
+RWStructuredBuffer<float2> dstF2 : register(u0);
+
+[numthreads(128, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint fw = bfDims.z;
+    uint fh = bfDims.w;
+    uint count = fw * fh;
+    uint gid = bfBaseIndex + id.x;
+    if (gid >= count) return;
+    if (bfStage == 0u) {
+        uint x = gid % fw;
+        uint y = gid / fw;
+        float sx = float(bfDims.x) / float(fw);
+        float sy = float(bfDims.y) / float(fh);
+        float invArea = 1.0 / (sx * sy);
+        float left = float(x) * sx;
+        float right = float(x + 1u) * sx;
+        float top = float(y) * sy;
+        float bottom = float(y + 1u) * sy;
+        int iy0 = int(top);
+        int iy1 = min(int(bfDims.y), int(ceil(bottom)));
+        int ix0 = int(left);
+        int ix1 = min(int(bfDims.x), int(ceil(right)));
+        float sum = 0.0;
+        for (int iy = iy0; iy < iy1; ++iy) {
+            float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
+            uint rowBase = uint(iy) * bfDims.x;
+            for (int ix = ix0; ix < ix1; ++ix) {
+                float wx = min(right, float(ix + 1)) - max(left, float(ix));
+                float3 raw = srcRgb[rowBase + uint(ix)];
+                float r = dot(bfMatrix[0].xyz, raw) * bfWb.x;
+                float g = dot(bfMatrix[1].xyz, raw) * bfWb.y;
+                float b = dot(bfMatrix[2].xyz, raw) * bfWb.z;
+                float lum = g + 0.2126 * (r - g) + 0.0722 * (b - g);
+                float safeL = (isfinite(lum) && lum > 0.0) ? lum : 0.0;
+                float logV = log2(max(safeL, 1e-7) / 0.1845);
+                sum += (wx * wy) * logV;
+            }
+        }
+        float val = sum * invArea;
+        dstF2[gid] = float2(val, val * val);
+    } else if (bfStage == 1u) {
+        int x = int(gid % fw);
+        int y = int(gid / fw);
+        int first = max(0, x - int(bfRadius));
+        int last = min(int(fw) - 1, x + int(bfRadius));
+        uint base = uint(y) * fw;
+        float2 sum = float2(0.0, 0.0);
+        for (int kx = first; kx <= last; ++kx) {
+            sum += srcF2[base + uint(kx)];
+        }
+        dstF2[gid] = sum / float(last - first + 1);
+    } else if (bfStage == 2u) {
+        int x = int(gid % fw);
+        int y = int(gid / fw);
+        int first = max(0, y - int(bfRadius));
+        int last = min(int(fh) - 1, y + int(bfRadius));
+        float2 sum = float2(0.0, 0.0);
+        for (int ky = first; ky <= last; ++ky) {
+            sum += srcF2[uint(ky) * fw + uint(x)];
+        }
+        float2 mean2 = sum / float(last - first + 1);
+        float variance = max(0.0, mean2.y - mean2.x * mean2.x);
+        float slope = variance / (variance + 0.25);
+        float intercept = mean2.x * (1.0 - slope);
+        dstF2[gid] = float2(slope, intercept);
+    } else if (bfStage == 3u) {
+        int x = int(gid % fw);
+        int y = int(gid / fw);
+        int first = max(0, y - int(bfRadius));
+        int last = min(int(fh) - 1, y + int(bfRadius));
+        float2 sum = float2(0.0, 0.0);
+        for (int ky = first; ky <= last; ++ky) {
+            sum += srcF2[uint(ky) * fw + uint(x)];
+        }
+        dstF2[gid] = sum / float(last - first + 1);
+    } else {
+        float2 sb = srcF2[gid];
+        dstF2[gid] = float2(sb.x, sb.y + bfLog2Exp * (1.0 - sb.x));
+    }
+}
+)hlsl";
+
+inline const std::string kD3DGeometryShader = R"hlsl(
+cbuffer GeometryCb : register(b0) {
+    uint4 gDims;    // srcWidth, srcHeight, outWidth, outHeight
+    int4 gCanvas;   // canvasLeft, canvasTop, canvasWidth, canvasHeight
+    int2 gRotated;  // rotatedWidth, rotatedHeight
+    uint gTurns;
+    uint gFlipH;
+    uint gFlipV;
+    uint gLinearExact;
+    float gCosHi;
+    float gCosLo;
+    float gSinHi;
+    float gSinLo;
+    float gPerspH;
+    float gPerspV;
+    uint gBaseIndex;
+    uint3 gPad;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+RWStructuredBuffer<float3> dstRgb : register(u0);
+
+float2 dfTwoProd(float a, float b) {
+    precise float p = a * b;
+    const float kSplit = 4097.0;
+    precise float ca = kSplit * a;
+    precise float aHi = ca - (ca - a);
+    precise float aLo = a - aHi;
+    precise float cb = kSplit * b;
+    precise float bHi = cb - (cb - b);
+    precise float bLo = b - bHi;
+    precise float e = ((aHi * bHi - p) + aHi * bLo + aLo * bHi) + aLo * bLo;
+    return float2(p, e);
+}
+float2 dfTwoSum(float a, float b) {
+    precise float s = a + b;
+    precise float v = s - a;
+    precise float e = (a - (s - v)) + (b - v);
+    return float2(s, e);
+}
+float2 dfAdd(float2 a, float2 b) {
+    float2 s = dfTwoSum(a.x, b.x);
+    float2 t = dfTwoSum(a.y, b.y);
+    s.y += t.x;
+    s = dfTwoSum(s.x, s.y);
+    s.y += t.y;
+    return dfTwoSum(s.x, s.y);
+}
+float2 dfMulSplit(float a, float2 b) {
+    float2 p = dfTwoProd(a, b.x);
+    p.y += a * b.y;
+    return dfTwoSum(p.x, p.y);
+}
+float3 geomSampleBilinear(uint w, uint h, float px, float py) {
+    float x = clamp(px, 0.0, float(w - 1u));
+    float y = clamp(py, 0.0, float(h - 1u));
+    uint left = uint(x);
+    uint top = uint(y);
+    uint right = min(left + 1u, w - 1u);
+    uint bottom = min(top + 1u, h - 1u);
+    float dx = x - float(left);
+    float dy = y - float(top);
+    float3 c00 = srcRgb[top * w + left];
+    float3 c10 = srcRgb[top * w + right];
+    float3 c01 = srcRgb[bottom * w + left];
+    float3 c11 = srcRgb[bottom * w + right];
+    return lerp(lerp(c00, c10, dx), lerp(c01, c11, dx), dy);
+}
+
+[numthreads(128, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint count = gDims.z * gDims.w;
+    uint gid = gBaseIndex + id.x;
+    if (gid >= count) return;
+    uint x = gid % gDims.z;
+    uint y = gid / gDims.z;
+    float px;
+    float py;
+    if (gLinearExact != 0u) {
+        px = float(gCanvas.x + int(x));
+        py = float(gCanvas.y + int(y));
+    } else {
+        float dx = float(gCanvas.x + int(x)) - float(gCanvas.z - 1) * 0.5;
+        float dy = float(gCanvas.y + int(y)) - float(gCanvas.w - 1) * 0.5;
+        float2 cosDf = float2(gCosHi, gCosLo);
+        float2 sinDf = float2(gSinHi, gSinLo);
+        float2 rxDf = dfAdd(dfMulSplit(dx, cosDf), dfMulSplit(dy, sinDf));
+        float2 ryDf = dfAdd(dfMulSplit(-dx, sinDf), dfMulSplit(dy, cosDf));
+        float rx = rxDf.x + rxDf.y;
+        float ry = ryDf.x + ryDf.y;
+        float denom = 1.0 + 0.25 * gPerspH * (2.0 * rx / float(gRotated.x)) +
+            0.25 * gPerspV * (2.0 * ry / float(gRotated.y));
+        px = float(gRotated.x - 1) * 0.5 + rx / denom;
+        py = float(gRotated.y - 1) * 0.5 + ry / denom;
+    }
+    if (gFlipH != 0u) px = float(gRotated.x - 1) - px;
+    if (gFlipV != 0u) py = float(gRotated.y - 1) - py;
+    float sx;
+    float sy;
+    if (gTurns == 1u) {
+        sx = py;
+        sy = float(gDims.y - 1u) - px;
+    } else if (gTurns == 2u) {
+        sx = float(gDims.x - 1u) - px;
+        sy = float(gDims.y - 1u) - py;
+    } else if (gTurns == 3u) {
+        sx = float(gDims.x - 1u) - py;
+        sy = px;
+    } else {
+        sx = px;
+        sy = py;
+    }
+    if (gLinearExact != 0u) {
+        int ix = clamp(int(round(sx)), 0, int(gDims.x) - 1);
+        int iy = clamp(int(round(sy)), 0, int(gDims.y) - 1);
+        dstRgb[gid] = srcRgb[uint(iy) * gDims.x + uint(ix)];
+    } else {
+        dstRgb[gid] = geomSampleBilinear(gDims.x, gDims.y, sx, sy);
+    }
+}
+)hlsl";
+
+inline const std::string kD3DOutputPostShader = R"hlsl(
+cbuffer OutputPostCb : register(b0) {
+    uint opWidth;
+    uint opHeight;
+    float opStrength;
+    uint opChannels;
+    uint opBaseIndex;
+    uint3 opPad;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+RWStructuredBuffer<float3> dstRgb : register(u0);
+RWByteAddressBuffer dstBytes : register(u1);
+
+float outSharpenLuma(float3 p) {
+    return 0.2126 * p.x + 0.7152 * p.y + 0.0722 * p.z;
+}
+
+[numthreads(128, 1, 1)]
+void outputSharpen3x3(uint3 id : SV_DispatchThreadID) {
+    uint count = opWidth * opHeight;
+    uint gid = opBaseIndex + id.x;
+    if (gid >= count) return;
+    uint x = gid % opWidth;
+    uint y = gid / opWidth;
+    float3 cur = srcRgb[gid];
+    if (opWidth <= 1u || opHeight <= 1u || opStrength <= 0.0) {
+        dstRgb[gid] = cur;
+        return;
+    }
+    uint xm = x > 0u ? (x - 1u) : 0u;
+    uint xp = (x + 1u < opWidth) ? (x + 1u) : (opWidth - 1u);
+    uint ym = y > 0u ? (y - 1u) : 0u;
+    uint yp = (y + 1u < opHeight) ? (y + 1u) : (opHeight - 1u);
+
+    float l00 = outSharpenLuma(srcRgb[ym * opWidth + xm]);
+    float l10 = outSharpenLuma(srcRgb[ym * opWidth + x]);
+    float l20 = outSharpenLuma(srcRgb[ym * opWidth + xp]);
+    float l01 = outSharpenLuma(srcRgb[y * opWidth + xm]);
+    float l11 = outSharpenLuma(cur);
+    float l21 = outSharpenLuma(srcRgb[y * opWidth + xp]);
+    float l02 = outSharpenLuma(srcRgb[yp * opWidth + xm]);
+    float l12 = outSharpenLuma(srcRgb[yp * opWidth + x]);
+    float l22 = outSharpenLuma(srcRgb[yp * opWidth + xp]);
+
+    float row0 = (l00 + 2.0 * l10 + l20) * 0.25;
+    float row1 = (l01 + 2.0 * l11 + l21) * 0.25;
+    float row2 = (l02 + 2.0 * l12 + l22) * 0.25;
+    float blurLuma = (row0 + 2.0 * row1 + row2) * 0.25;
+    float detail = l11 - blurLuma;
+    float weight = clamp((abs(detail) - 0.008) / 0.032, 0.0, 1.0);
+    float delta = clamp(detail * weight * opStrength, -0.15, 0.15);
+    dstRgb[gid] = clamp(cur + float3(delta, delta, delta), 0.0, 1.0);
+}
+
+uint quantizeTpdfChannel(float value, uint x, uint y) {
+    if (!(value > 0.0)) return 0u;
+    if (value >= 1.0) return 255u;
+    uint h = x * 0x9E3779B1u ^ y * 0x85EBCA77u;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    float u1 = float(h & 0xFFFFu) * (1.0 / 65536.0);
+    float u2 = float(h >> 16) * (1.0 / 65536.0);
+    float dither = (u1 - u2) * 0.498;
+    int q = int(value * 255.0 + dither + 0.5);
+    return uint(clamp(q, 0, 255));
+}
+
+[numthreads(128, 1, 1)]
+void quantizeTpdfUint8(uint3 id : SV_DispatchThreadID) {
+    uint totalBytes = opWidth * opHeight * opChannels;
+    uint totalWords = (totalBytes + 3u) / 4u;
+    uint wordIdx = opBaseIndex + id.x;
+    if (wordIdx >= totalWords) return;
+    if (opChannels == 4u) {
+        uint pix = wordIdx;
+        uint x = pix % opWidth;
+        uint y = pix / opWidth;
+        float3 px = srcRgb[pix];
+        uint r = quantizeTpdfChannel(px.x, x, y);
+        uint g = quantizeTpdfChannel(px.y, x, y);
+        uint b = quantizeTpdfChannel(px.z, x, y);
+        dstBytes.Store(wordIdx * 4u, r | (g << 8) | (b << 16) | (255u << 24));
+        return;
+    }
+    uint word = 0u;
+    uint cachedPix = 0xFFFFFFFFu;
+    float3 cachedRgb = float3(0.0, 0.0, 0.0);
+    uint cachedX = 0u;
+    uint cachedY = 0u;
+    [unroll] for (uint bIdx = 0u; bIdx < 4u; ++bIdx) {
+        uint bytePos = wordIdx * 4u + bIdx;
+        if (bytePos < totalBytes) {
+            uint pix = bytePos / 3u;
+            uint ch = bytePos % 3u;
+            if (pix != cachedPix) {
+                cachedPix = pix;
+                cachedRgb = srcRgb[pix];
+                cachedX = pix % opWidth;
+                cachedY = pix / opWidth;
+            }
+            float val = (ch == 0u) ? cachedRgb.x : ((ch == 1u) ? cachedRgb.y : cachedRgb.z);
+            uint q = quantizeTpdfChannel(val, cachedX, cachedY);
+            word |= (q << (bIdx * 8u));
+        }
+    }
+    dstBytes.Store(wordIdx * 4u, word);
+}
+)hlsl";
+
+inline const std::string kD3DAtmoShader = std::string(R"hlsl(
+cbuffer AtmoCb : register(b0) {
+    uint4 atDims;   // srcWidth, srcHeight, aw, ah
+    uint atRadius;
+    uint atBasicV3;
+    float atEpsilon;
+    float atMinTrans;
+    uint atTopCount;
+    uint atTotalPixels;
+    uint atNumGroups;
+    uint atBaseIndex;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+StructuredBuffer<float> srcF1 : register(t1);
+StructuredBuffer<float4> srcF4 : register(t2);
+StructuredBuffer<float> srcF1B : register(t3);
+StructuredBuffer<uint> srcU1 : register(t4);
+StructuredBuffer<float4> srcF4B : register(t5);
+RWStructuredBuffer<float> dstF1 : register(u0);
+RWStructuredBuffer<float3> dstRgb : register(u1);
+RWStructuredBuffer<float4> dstF4 : register(u2);
+RWStructuredBuffer<uint> dstU1 : register(u3);
+RWStructuredBuffer<float> dstF1B : register(u4);
+
+float atmoDecodeSrgb(float x) {
+    float c = clamp(x, 0.0, 1.0);
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+float atmoLuma(float3 p) {
+    return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
+}
+float atmoSmooth(float x) {
+    float c = clamp(x, 0.0, 1.0);
+    return c * c * (3.0 - 2.0 * c);
+}
+
+[numthreads(128, 1, 1)]
+void atmoAnalysisImage(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    uint x = gid % atDims.z;
+    uint y = gid / atDims.z;
+    float sx = float(atDims.x) / float(atDims.z);
+    float sy = float(atDims.y) / float(atDims.w);
+    float invArea = 1.0 / (sx * sy);
+    float left = float(x) * sx;
+    float right = float(x + 1u) * sx;
+    float top = float(y) * sy;
+    float bottom = float(y + 1u) * sy;
+    int iy0 = int(top);
+    int iy1 = min(int(atDims.y), int(ceil(bottom)));
+    int ix0 = int(left);
+    int ix1 = min(int(atDims.x), int(ceil(right)));
+    float3 acc = float3(0.0, 0.0, 0.0);
+    for (int iy = iy0; iy < iy1; ++iy) {
+        float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
+        uint rowBase = uint(iy) * atDims.x;
+        for (int ix = ix0; ix < ix1; ++ix) {
+            float wx = min(right, float(ix + 1)) - max(left, float(ix));
+            float3 px = srcRgb[rowBase + uint(ix)];
+            float3 lin = float3(atmoDecodeSrgb(px.x), atmoDecodeSrgb(px.y), atmoDecodeSrgb(px.z));
+            acc += (wx * wy) * lin;
+        }
+    }
+    float3 rgb = acc * invArea;
+    dstRgb[gid] = rgb;
+    dstF1[gid] = min(rgb.x, min(rgb.y, rgb.z));
+    float lum = atmoLuma(rgb);
+    dstF1B[gid] = atBasicV3 != 0u ? sqrt(max(lum, 0.0)) : lum;
+}
+
+[numthreads(128, 1, 1)]
+void atmoMinH(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, x - int(atRadius));
+    int last = min(int(atDims.z) - 1, x + int(atRadius));
+    uint base = uint(y) * atDims.z;
+    float m = srcF1[base + uint(first)];
+    for (int kx = first + 1; kx <= last; ++kx) m = min(m, srcF1[base + uint(kx)]);
+    dstF1[gid] = m;
+}
+
+[numthreads(128, 1, 1)]
+void atmoMinV(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius));
+    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    float m = srcF1[uint(first) * atDims.z + uint(x)];
+    for (int ky = first + 1; ky <= last; ++ky) m = min(m, srcF1[uint(ky) * atDims.z + uint(x)]);
+    dstF1[gid] = m;
+}
+
+groupshared uint gsLocalHist[4096];
+
+[numthreads(256, 1, 1)]
+void atmoDarkHistogram(uint3 gidVec : SV_DispatchThreadID, uint3 tidVec : SV_GroupThreadID) {
+    uint gid = atBaseIndex + gidVec.x;
+    uint tid = tidVec.x;
+    for (uint i = tid; i < 4096u; i += 256u) gsLocalHist[i] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (gid < atTotalPixels) {
+        float v = clamp(srcF1[gid], 0.0, 1.0);
+        uint bin = min(4095u, uint(v * 4095.0));
+        uint prev;
+        InterlockedAdd(gsLocalHist[bin], 1u, prev);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint j = tid; j < 4096u; j += 256u) {
+        uint c = gsLocalHist[j];
+        if (c > 0u) {
+            uint prevG;
+            InterlockedAdd(dstU1[j], c, prevG);
+        }
+    }
+}
+
+[numthreads(1, 1, 1)]
+void atmoFindAirlightThreshold(uint3 tidVec : SV_GroupThreadID) {
+    if (tidVec.x != 0u) return;
+    uint cum = 0u;
+    uint target = max(1u, atTopCount);
+    uint threshBin = 0u;
+    uint remaining = target;
+    for (int b = 4095; b >= 0; --b) {
+        uint c = srcU1[uint(b)];
+        if (cum + c >= target) {
+            threshBin = uint(b);
+            remaining = target - cum;
+            break;
+        }
+        cum += c;
+    }
+    dstU1[0] = threshBin;
+    dstU1[1] = remaining;
+}
+
+groupshared float4 gsStrict[256];
+groupshared float4 gsBound[256];
+
+[numthreads(256, 1, 1)]
+void atmoSumAirlightPartials(uint3 gidVec : SV_DispatchThreadID, uint3 tidVec : SV_GroupThreadID, uint3 groupVec : SV_GroupID) {
+    uint gid = gidVec.x;
+    uint tid = tidVec.x;
+    uint groupId = groupVec.x;
+    uint gridThreads = atNumGroups * 256u;
+    uint threshBin = srcU1[0];
+    float4 strictAcc = float4(0.0, 0.0, 0.0, 0.0);
+    float4 boundAcc = float4(0.0, 0.0, 0.0, 0.0);
+    for (uint i = gid; i < atTotalPixels; i += gridThreads) {
+        float v = clamp(srcF1[i], 0.0, 1.0);
+        uint bin = min(4095u, uint(v * 4095.0));
+        if (bin > threshBin) strictAcc += float4(srcRgb[i], 1.0);
+        else if (bin == threshBin) boundAcc += float4(srcRgb[i], 1.0);
+    }
+    gsStrict[tid] = strictAcc;
+    gsBound[tid] = boundAcc;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            gsStrict[tid] += gsStrict[tid + stride];
+            gsBound[tid] += gsBound[tid + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (tid == 0u) {
+        dstF4[groupId * 2u] = gsStrict[0];
+        dstF4[groupId * 2u + 1u] = gsBound[0];
+    }
+}
+
+[numthreads(1, 1, 1)]
+void atmoFinalizeAirlight(uint3 tidVec : SV_GroupThreadID) {
+    if (tidVec.x != 0u) return;
+    float4 strictSum = float4(0.0, 0.0, 0.0, 0.0);
+    float4 boundSum = float4(0.0, 0.0, 0.0, 0.0);
+    for (uint g = 0u; g < atNumGroups; ++g) {
+        strictSum += srcF4[g * 2u];
+        boundSum += srcF4[g * 2u + 1u];
+    }
+    float remaining = float(srcU1[1]);
+    float takeRatio = boundSum.w > 0.0 ? min(1.0, remaining / boundSum.w) : 0.0;
+    float3 totalRgb = strictSum.xyz + boundSum.xyz * takeRatio;
+    float totalCount = max(1.0, strictSum.w + boundSum.w * takeRatio);
+    float3 air = totalRgb / totalCount;
+    float gray = atmoLuma(air);
+    float3 finalAir = clamp(float3(gray, gray, gray) * 0.85 + 0.15 * air, 0.1, 0.95);
+    uint airOffset = atTotalPixels * 3u;
+    dstF1[airOffset] = finalAir.x;
+    dstF1[airOffset + 1u] = finalAir.y;
+    dstF1[airOffset + 2u] = finalAir.z;
+}
+)hlsl") + R"hlsl(
+[numthreads(128, 1, 1)]
+void atmoDehazeNormDark(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    uint airOffset = atTotalPixels * 3u;
+    float3 air = float3(srcF1B[airOffset], srcF1B[airOffset + 1u], srcF1B[airOffset + 2u]);
+    float3 px = srcRgb[gid];
+    dstF1[gid] = min(px.x / air.x, min(px.y / air.y, px.z / air.z));
+}
+
+[numthreads(128, 1, 1)]
+void atmoDehazeTransmission(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    dstF1[gid] = clamp(1.0 - 0.85 * srcF1[gid], atMinTrans, 1.0);
+}
+
+[numthreads(128, 1, 1)]
+void atmoBoxMean4H(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, x - int(atRadius));
+    int last = min(int(atDims.z) - 1, x + int(atRadius));
+    uint base = uint(y) * atDims.z;
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int kx = first; kx <= last; ++kx) {
+        uint idx = base + uint(kx);
+        float g = srcF1[idx];
+        float q = srcF1B[idx];
+        sum += float4(g, q, g * g, g * q);
+    }
+    dstF4[gid] = sum / float(last - first + 1);
+}
+
+[numthreads(128, 1, 1)]
+void atmoBoxMean4VCoeff(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius));
+    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int ky = first; ky <= last; ++ky) sum += srcF4[uint(ky) * atDims.z + uint(x)];
+    float4 m = sum / float(last - first + 1);
+    float variance = max(0.0, m.z - m.x * m.x);
+    float a = (m.w - m.x * m.y) / (variance + atEpsilon);
+    float b = m.y - a * m.x;
+    dstF4[gid] = float4(a, b, variance, 0.0);
+}
+
+[numthreads(128, 1, 1)]
+void atmoBoxMean4HVec(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, x - int(atRadius));
+    int last = min(int(atDims.z) - 1, x + int(atRadius));
+    uint base = uint(y) * atDims.z;
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int kx = first; kx <= last; ++kx) sum += srcF4[base + uint(kx)];
+    dstF4[gid] = sum / float(last - first + 1);
+}
+
+[numthreads(128, 1, 1)]
+void atmoBoxMean4VPackDehaze(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius));
+    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int ky = first; ky <= last; ++ky) sum += srcF4[uint(ky) * atDims.z + uint(x)];
+    float4 avg = sum / float(last - first + 1);
+    dstF1[gid] = avg.x;
+    dstF1[atTotalPixels + gid] = avg.y;
+    dstF1[atTotalPixels * 2u + gid] = srcF4B[gid].z;
+}
+
+[numthreads(128, 1, 1)]
+void atmoBoxMean1H(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, x - int(atRadius));
+    int last = min(int(atDims.z) - 1, x + int(atRadius));
+    uint base = uint(y) * atDims.z;
+    float sum = 0.0;
+    for (int kx = first; kx <= last; ++kx) sum += srcF1[base + uint(kx)];
+    dstF1[gid] = sum / float(last - first + 1);
+}
+
+[numthreads(128, 1, 1)]
+void atmoBoxMean1V(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius));
+    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    float sum = 0.0;
+    for (int ky = first; ky <= last; ++ky) sum += srcF1[uint(ky) * atDims.z + uint(x)];
+    dstF1[gid] = sum / float(last - first + 1);
+}
+
+[numthreads(128, 1, 1)]
+void atmoSelfGuidedCoeff(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, x - int(atRadius));
+    int last = min(int(atDims.z) - 1, x + int(atRadius));
+    uint base = uint(y) * atDims.z;
+    float2 sum = float2(0.0, 0.0);
+    for (int kx = first; kx <= last; ++kx) {
+        float g = srcF1[base + uint(kx)];
+        sum += float2(g, g * g);
+    }
+    dstF4[gid] = float4(sum / float(last - first + 1), 0.0, 0.0);
+}
+
+[numthreads(128, 1, 1)]
+void atmoSelfGuidedVCoeff(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius));
+    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    float2 sum = float2(0.0, 0.0);
+    for (int ky = first; ky <= last; ++ky) sum += srcF4[uint(ky) * atDims.z + uint(x)].xy;
+    float2 m = sum / float(last - first + 1);
+    float cov = m.y - m.x * m.x;
+    float variance = max(0.0, cov);
+    float a = cov / (variance + atEpsilon);
+    float b = m.x - a * m.x;
+    dstF4[gid] = float4(a, b, variance, 0.0);
+}
+
+[numthreads(128, 1, 1)]
+void atmoPackClarityField(uint3 id : SV_DispatchThreadID) {
+    uint gid = atBaseIndex + id.x;
+    if (gid >= atTotalPixels) return;
+    int x = int(gid % atDims.z);
+    int y = int(gid / atDims.z);
+    int first = max(0, y - int(atRadius));
+    int last = min(int(atDims.w) - 1, y + int(atRadius));
+    float2 sum = float2(0.0, 0.0);
+    for (int ky = first; ky <= last; ++ky) sum += srcF4[uint(ky) * atDims.z + uint(x)].xy;
+    float2 ab = sum / float(last - first + 1);
+    float med = srcF1[gid];
+    float diff = med - (ab.x * med + ab.y);
+    float variance = srcF4B[gid].z;
+    float edge = 1.0 / (1.0 + variance / 0.002);
+    float res = atBasicV3 != 0u
+        ? clamp(diff, -0.15, 0.15)
+        : clamp(diff, -0.08, 0.08) * edge * edge * atmoSmooth(abs(diff) / 0.001);
+    dstF1[gid] = med;
+    dstF1[atTotalPixels + gid] = res;
+}
+)hlsl";
+
+inline const std::string kD3DChromaShader = std::string(R"hlsl(
+struct ChromaTileNoiseGpu {
+    float sigma0;
+    float sigma1;
+    float sigma2;
+    float lightness;
+    float powerSigma;
+    uint valid;
+};
+struct ChromaNoiseProfileGpu {
+    uint tiles;
+    float confidence;
+    float sigma;
+    uint levelCount;
+    float levelLights[8];
+    float levelSigmas[8];
+};
+cbuffer ChromaCb : register(b0) {
+    uint cWidth;
+    uint cHeight;
+    uint cCoarse;
+    uint cPatchCols;
+    uint cPatchRows;
+    uint cPatchCount;
+    uint cRadius;
+    float cEpsilon;
+    uint cTileOffsetY;
+    uint cTileRows;
+    uint cBufWidth;
+    uint cBufHeight;
+    uint cSrcOffsetY;
+    uint cChannels;
+    uint cBaseIndex;
+    uint cPad0;
+    float4 cWeights[7];
+};
+StructuredBuffer<float3> srvRgb : register(t0);
+StructuredBuffer<float2> srvAb : register(t1);
+StructuredBuffer<float> srvF1 : register(t2);
+StructuredBuffer<float> srvF1B : register(t3);
+StructuredBuffer<ChromaTileNoiseGpu> srvTiles : register(t4);
+StructuredBuffer<ChromaNoiseProfileGpu> srvProfile : register(t5);
+RWStructuredBuffer<float3> uavRgb : register(u0);
+RWStructuredBuffer<float2> uavAb : register(u1);
+RWStructuredBuffer<float> uavF1 : register(u2);
+RWStructuredBuffer<float> uavF1B : register(u3);
+RWStructuredBuffer<ChromaTileNoiseGpu> uavTiles : register(u4);
+RWStructuredBuffer<ChromaNoiseProfileGpu> uavProfile : register(u5);
+
+float cdWeight(int k) { return cWeights[uint(k) >> 2][uint(k) & 3u]; }
+
+int cdReflect101(int index, int length) {
+    if (length <= 1) return 0;
+    int period = 2 * (length - 1);
+    index %= period;
+    if (index < 0) index += period;
+    return index < length ? index : (period - index);
+}
+int cdReflect100(int index, int length) {
+    if (length <= 1) return 0;
+    int period = 2 * length;
+    index %= period;
+    if (index < 0) index += period;
+    return index < length ? index : (period - index - 1);
+}
+float cdSrgbDecode(float c) {
+    float x = clamp(c, 0.0, 1.0);
+    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
+}
+float cdSrgbEncode(float x) {
+    float c = clamp(x, 0.0, 1.0);
+    return c <= 0.0031308 ? c * 12.92 : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+[numthreads(128, 1, 1)]
+void chromaRgbToLab(uint3 id : SV_DispatchThreadID) {
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    float3 p = srvRgb[gid];
+    float r = cdSrgbDecode(p.x);
+    float g = cdSrgbDecode(p.y);
+    float b = cdSrgbDecode(p.z);
+    float X = (0.412453 * r + 0.357580 * g + 0.180423 * b) * (1.0 / 0.950456);
+    float Y = (0.212671 * r + 0.715160 * g + 0.072169 * b);
+    float Z = (0.019334 * r + 0.119193 * g + 0.950227 * b) * (1.0 / 1.088754);
+    float fX = X > 0.008856 ? pow(X, 1.0 / 3.0) : (7.787 * X + 16.0 / 116.0);
+    float fY = Y > 0.008856 ? pow(Y, 1.0 / 3.0) : (7.787 * Y + 16.0 / 116.0);
+    float fZ = Z > 0.008856 ? pow(Z, 1.0 / 3.0) : (7.787 * Z + 16.0 / 116.0);
+    float L = Y > 0.008856 ? (116.0 * fY - 16.0) : (903.3 * Y);
+    float A = 500.0 * (fX - fY);
+    float B = 200.0 * (fY - fZ);
+    uavRgb[gid] = float3(L, A, B);
+}
+
+[numthreads(128, 1, 1)]
+void chromaLabToRgb(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    float li = srvRgb[gid].x;
+    float2 ch = srvAb[gid];
+    float ai = ch.x;
+    float bi = ch.y;
+    float y, fy;
+    if (li <= 8.0) {
+        y = li / 903.3;
+        fy = 7.787 * y + 16.0 / 116.0;
+    } else {
+        fy = (li + 16.0) / 116.0;
+        y = fy * fy * fy;
+    }
+    float fx = ai / 500.0 + fy;
+    float fz = fy - bi / 200.0;
+    float fThresh = 6.0 / 29.0;
+    float x = fx <= fThresh ? ((fx - 16.0 / 116.0) / 7.787) : (fx * fx * fx);
+    float z = fz <= fThresh ? ((fz - 16.0 / 116.0) / 7.787) : (fz * fz * fz);
+    x *= 0.950456;
+    z *= 1.088754;
+    float r = 3.240479 * x - 1.53715 * y - 0.498535 * z;
+    float g = -0.969256 * x + 1.875991 * y + 0.041556 * z;
+    float b = 0.055648 * x - 0.204043 * y + 1.057311 * z;
+    uavRgb[gid] = float3(cdSrgbEncode(r), cdSrgbEncode(g), cdSrgbEncode(b));
+}
+
+groupshared float gsSharedVals[4096];
+
+void tgBitonicSort4096(uint count, uint tid, uint threads) {
+    uint n = 1u;
+    while (n < count) n <<= 1u;
+    for (uint i = tid + count; i < n; i += threads) {
+        gsSharedVals[i] = 3.402823466e+38;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = 2u; k <= n; k <<= 1u) {
+        for (uint j = k >> 1u; j > 0u; j >>= 1u) {
+            for (uint ii = tid; ii < n; ii += threads) {
+                uint ixj = ii ^ j;
+                if (ixj > ii) {
+                    bool asc = ((ii & k) == 0u);
+                    float a = gsSharedVals[ii];
+                    float b = gsSharedVals[ixj];
+                    if ((asc && a > b) || (!asc && a < b)) {
+                        gsSharedVals[ii] = b;
+                        gsSharedVals[ixj] = a;
+                    }
+                }
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+    }
+}
+float tgQuantile(uint count, float fraction) {
+    if (count == 0u) return 0.0;
+    float pos = float(count - 1u) * fraction;
+    uint lower = uint(pos);
+    float a = gsSharedVals[lower];
+    if (lower + 1u >= count) return a;
+    float b = gsSharedVals[lower + 1u];
+    return a + (b - a) * (pos - float(lower));
+}
+float tgMad(uint count, uint tid, uint threads) {
+    if (count == 0u) return 0.0;
+    tgBitonicSort4096(count, tid, threads);
+    float center = tgQuantile(count, 0.5);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = tid; i < count; i += threads) {
+        gsSharedVals[i] = abs(gsSharedVals[i] - center);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    tgBitonicSort4096(count, tid, threads);
+    float res = tgQuantile(count, 0.5) / 0.67448975;
+    GroupMemoryBarrierWithGroupSync();
+    return res;
+}
+)hlsl") + R"hlsl(
+[numthreads(256, 1, 1)]
+void chromaEstimatePatch(uint3 groupVec : SV_GroupID, uint3 tidVec : SV_GroupThreadID) {
+    uint groupId = groupVec.x;
+    uint tid = tidVec.x;
+    uint threads = 256u;
+    if (groupId >= cPatchCount) return;
+    ChromaTileNoiseGpu zeroTile;
+    zeroTile.sigma0 = 0.0; zeroTile.sigma1 = 0.0; zeroTile.sigma2 = 0.0;
+    zeroTile.lightness = 0.0; zeroTile.powerSigma = 0.0; zeroTile.valid = 0u;
+
+    uint tx = groupId % cPatchCols;
+    uint ty = groupId / cPatchCols;
+    uint px0 = cPatchCols == 1u ? 0u : uint(float(tx) * float(max(0, int(cWidth) - 64)) / float(cPatchCols - 1u));
+    uint py0 = cPatchRows == 1u ? 0u : uint(float(ty) * float(max(0, int(cHeight) - 64)) / float(cPatchRows - 1u));
+    uint pw = min(64u, cWidth - px0);
+    uint ph = min(64u, cHeight - py0);
+    if (pw < 16u || ph < 16u) {
+        if (tid == 0u) uavTiles[groupId] = zeroTile;
+        return;
+    }
+
+    uint pBase = groupId * (4096u * 9u);
+    uint pL = pBase;
+    uint pA = pBase + 4096u;
+    uint pB = pBase + 8192u;
+    uint rA = pBase + 12288u;
+    uint rB = pBase + 16384u;
+    uint dRe = pBase + 20480u;
+    uint dIm = pBase + 24576u;
+    uint sm0 = pBase + 28672u;
+    uint sm1 = pBase + 32768u;
+
+    uint nPix = pw * ph;
+    for (uint i = tid; i < nPix; i += threads) {
+        uint lx = i % pw;
+        uint ly = i / pw;
+        float3 v = srvRgb[(py0 + ly) * cWidth + (px0 + lx)];
+        uavF1[pL + i] = v.x;
+        uavF1[pA + i] = v.y;
+        uavF1[pB + i] = v.z;
+    }
+    AllMemoryBarrierWithGroupSync();
+
+    const int dxArr[4] = {1, 0, 1, -1};
+    const int dyArr[4] = {0, 1, 1, 1};
+    float sig[3] = {1e30, 1e30, 1e30};
+    uint diffCount = (pw - 2u) * (ph - 2u);
+    uint haarCols = pw / 2u;
+    uint haarRows = ph / 2u;
+    uint haarCount = haarCols * haarRows;
+    float invSqrt6 = 1.0 / sqrt(6.0);
+
+    for (int ch = 0; ch < 3; ++ch) {
+        uint chBase = (ch == 0) ? pL : ((ch == 1) ? pA : pB);
+        for (int d = 0; d < 4; ++d) {
+            int ddx = dxArr[d];
+            int ddy = dyArr[d];
+            for (uint ii = tid; ii < diffCount; ii += threads) {
+                int lx = 1 + int(ii % (pw - 2u));
+                int ly = 1 + int(ii / (pw - 2u));
+                float vm = uavF1[chBase + uint(ly - ddy) * pw + uint(lx - ddx)];
+                float vc = uavF1[chBase + uint(ly) * pw + uint(lx)];
+                float vp = uavF1[chBase + uint(ly + ddy) * pw + uint(lx + ddx)];
+                gsSharedVals[ii] = (vm - 2.0 * vc + vp) * invSqrt6;
+            }
+            GroupMemoryBarrierWithGroupSync();
+            sig[ch] = min(sig[ch], tgMad(diffCount, tid, threads));
+        }
+        for (uint ih = tid; ih < haarCount; ih += threads) {
+            uint lx = (ih % haarCols) * 2u;
+            uint ly = (ih / haarCols) * 2u;
+            float v00 = uavF1[chBase + ly * pw + lx];
+            float v10 = uavF1[chBase + (ly + 1u) * pw + lx];
+            float v01 = uavF1[chBase + ly * pw + lx + 1u];
+            float v11 = uavF1[chBase + (ly + 1u) * pw + lx + 1u];
+            gsSharedVals[ih] = (v00 - v10 - v01 + v11) * 0.5;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        sig[ch] = min(sig[ch], tgMad(haarCount, tid, threads));
+    }
+
+    for (uint ir = tid; ir < nPix; ir += threads) {
+        int lx = int(ir % pw);
+        int ly = int(ir / pw);
+        float2 sum = float2(0.0, 0.0);
+        for (int dy = -2; dy <= 2; ++dy) {
+            int sy = cdReflect101(ly + dy, int(ph));
+            uint rowBase = uint(sy) * pw;
+            for (int dx = -2; dx <= 2; ++dx) {
+                int sx = cdReflect101(lx + dx, int(pw));
+                uint idx = rowBase + uint(sx);
+                sum += float2(uavF1[pA + idx], uavF1[pB + idx]);
+            }
+        }
+        float2 avg = sum * (1.0 / 25.0);
+        uavF1[rA + ir] = uavF1[pA + ir] - avg.x;
+        uavF1[rB + ir] = uavF1[pB + ir] - avg.y;
+    }
+    AllMemoryBarrierWithGroupSync();
+
+    uint halfCols = pw / 2u + 1u;
+    uint specSize = ph * halfCols;
+    for (uint iz = tid; iz < specSize; iz += threads) gsSharedVals[iz] = 0.0;
+    GroupMemoryBarrierWithGroupSync();
+
+    for (int chD = 0; chD < 2; ++chD) {
+        uint srcR = (chD == 0) ? rA : rB;
+        uint rowTasks = ph * halfCols;
+        for (uint idf = tid; idf < rowTasks; idf += threads) {
+            uint ly = idf / halfCols;
+            uint kx = idf % halfCols;
+            float wy = 0.5 - 0.5 * cos(2.0 * 3.14159265 * float(ly) / float(ph - 1u));
+            float2 acc = float2(0.0, 0.0);
+            for (uint lx = 0u; lx < pw; ++lx) {
+                float wx = 0.5 - 0.5 * cos(2.0 * 3.14159265 * float(lx) / float(pw - 1u));
+                float val = (wy * wx) * uavF1[srcR + ly * pw + lx];
+                float ang = -2.0 * 3.14159265 * float(kx * lx) / float(pw);
+                acc += float2(val * cos(ang), val * sin(ang));
+            }
+            uavF1[dRe + idf] = acc.x;
+            uavF1[dIm + idf] = acc.y;
+        }
+        AllMemoryBarrierWithGroupSync();
+        for (uint is = tid; is < specSize; is += threads) {
+            uint ky = is / halfCols;
+            uint kx = is % halfCols;
+            float2 acc = float2(0.0, 0.0);
+            for (uint ly = 0u; ly < ph; ++ly) {
+                float2 v = float2(uavF1[dRe + ly * halfCols + kx], uavF1[dIm + ly * halfCols + kx]);
+                float ang = -2.0 * 3.14159265 * float(ky * ly) / float(ph);
+                float cs = cos(ang);
+                float sn = sin(ang);
+                acc += float2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+            }
+            gsSharedVals[is] += dot(acc, acc);
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    float totalPow = 0.0;
+    for (uint j = 0u; j < specSize; ++j) totalPow += gsSharedVals[j];
+    GroupMemoryBarrierWithGroupSync();
+    tgBitonicSort4096(specSize, tid, threads);
+    uint peakCount = max(1u, specSize / 100u);
+    float peakPow = 0.0;
+    for (uint jp = specSize - peakCount; jp < specSize; ++jp) peakPow += gsSharedVals[jp];
+    GroupMemoryBarrierWithGroupSync();
+    bool validPatch = (peakPow / max(totalPow, 1e-12) <= 0.35);
+
+    const float gw[13] = {
+        0.13298076, 0.12579441, 0.10648267, 0.08065691, 0.05467002, 0.03315905, 0.01799699,
+        0.00874063, 0.00379866, 0.00147728, 0.00051409, 0.00016009, 0.00004461
+    };
+    uint gradCount = (pw - 1u) * (ph - 1u);
+    for (int chF = 0; chF < 3; ++chF) {
+        uint chBase = (chF == 0) ? pL : ((chF == 1) ? pA : pB);
+        for (uint ig = tid; ig < nPix; ig += threads) {
+            int lx = int(ig % pw);
+            int ly = int(ig / pw);
+            uint rowBase = uint(ly) * pw;
+            float sum = gw[0] * uavF1[chBase + rowBase + uint(lx)];
+            for (int k = 1; k <= 12; ++k) {
+                sum += gw[k] * (uavF1[chBase + rowBase + uint(cdReflect101(lx - k, int(pw)))] +
+                                uavF1[chBase + rowBase + uint(cdReflect101(lx + k, int(pw)))]);
+            }
+            uavF1[sm0 + ig] = sum;
+        }
+        AllMemoryBarrierWithGroupSync();
+        for (uint iv = tid; iv < nPix; iv += threads) {
+            int lx = int(iv % pw);
+            int ly = int(iv / pw);
+            float sum = gw[0] * uavF1[sm0 + uint(ly) * pw + uint(lx)];
+            for (int k = 1; k <= 12; ++k) {
+                sum += gw[k] * (uavF1[sm0 + uint(cdReflect101(ly - k, int(ph))) * pw + uint(lx)] +
+                                uavF1[sm0 + uint(cdReflect101(ly + k, int(ph))) * pw + uint(lx)]);
+            }
+            uavF1[sm1 + iv] = sum;
+        }
+        AllMemoryBarrierWithGroupSync();
+        for (uint igr = tid; igr < gradCount; igr += threads) {
+            uint lx = 1u + (igr % (pw - 1u));
+            uint ly = 1u + (igr / (pw - 1u));
+            float val = uavF1[sm1 + ly * pw + lx];
+            float gx = abs(val - uavF1[sm1 + ly * pw + (lx - 1u)]);
+            float gy = abs(val - uavF1[sm1 + (ly - 1u) * pw + lx]);
+            gsSharedVals[igr] = max(gx, gy);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        tgBitonicSort4096(gradCount, tid, threads);
+        float q90 = tgQuantile(gradCount, 0.9);
+        GroupMemoryBarrierWithGroupSync();
+        if (q90 >= max(0.3, sig[chF] * 0.5)) validPatch = false;
+    }
+)hlsl" + R"hlsl(
+    for (uint ia = tid; ia < nPix; ia += threads) gsSharedVals[ia] = uavF1[rA + ia];
+    GroupMemoryBarrierWithGroupSync();
+    float mA = tgMad(nPix, tid, threads);
+    for (uint ib = tid; ib < nPix; ib += threads) gsSharedVals[ib] = uavF1[rB + ib];
+    GroupMemoryBarrierWithGroupSync();
+    float mB = tgMad(nPix, tid, threads);
+    float powerSigma = sqrt((mA * mA + mB * mB) / (2.0 * 0.96));
+    if (tid == 0u) {
+        if (!validPatch) {
+            uavTiles[groupId] = zeroTile;
+        } else {
+            float lSum = 0.0;
+            for (uint il = 0u; il < nPix; ++il) lSum += uavF1[pL + il];
+            ChromaTileNoiseGpu okTile;
+            okTile.sigma0 = sig[0]; okTile.sigma1 = sig[1]; okTile.sigma2 = sig[2];
+            okTile.lightness = lSum / float(nPix);
+            okTile.powerSigma = powerSigma;
+            okTile.valid = 1u;
+            uavTiles[groupId] = okTile;
+        }
+    }
+}
+
+groupshared ChromaTileNoiseGpu gsValidTiles[144];
+groupshared float gsSortBuf[4][144]; // [0]=powers/gLights, [1]=aVals/gPowers, [2]=bVals/gSigA, [3]=gSigB
+groupshared float gsSpreadA[144];
+groupshared float gsSpreadB[144];
+groupshared float gsLevelLights[8];
+groupshared float gsLevelSigmas[8];
+
+void sortGroupRow(uint row, int count) {
+    for (int i = 1; i < count; ++i) {
+        float key = gsSortBuf[row][i];
+        int j = i - 1;
+        while (j >= 0 && gsSortBuf[row][j] > key) {
+            gsSortBuf[row][j + 1] = gsSortBuf[row][j];
+            --j;
+        }
+        gsSortBuf[row][j + 1] = key;
+    }
+}
+void sortSpreadRow(bool isB, int count) {
+    for (int i = 1; i < count; ++i) {
+        float key = isB ? gsSpreadB[i] : gsSpreadA[i];
+        int j = i - 1;
+        while (j >= 0) {
+            float prev = isB ? gsSpreadB[j] : gsSpreadA[j];
+            if (prev <= key) break;
+            if (isB) gsSpreadB[j + 1] = prev; else gsSpreadA[j + 1] = prev;
+            --j;
+        }
+        if (isB) gsSpreadB[j + 1] = key; else gsSpreadA[j + 1] = key;
+    }
+}
+float quantileGroupRow(uint row, int count, float frac) {
+    if (count <= 0) return 0.0;
+    float pos = float(count - 1) * frac;
+    int lo = int(pos);
+    float a = gsSortBuf[row][lo];
+    if (lo + 1 >= count) return a;
+    return a + (gsSortBuf[row][lo + 1] - a) * (pos - float(lo));
+}
+float quantileSpreadRow(bool isB, int count, float frac) {
+    if (count <= 0) return 0.0;
+    float pos = float(count - 1) * frac;
+    int lo = int(pos);
+    float a = isB ? gsSpreadB[lo] : gsSpreadA[lo];
+    if (lo + 1 >= count) return a;
+    float b = isB ? gsSpreadB[lo + 1] : gsSpreadA[lo + 1];
+    return a + (b - a) * (pos - float(lo));
+}
+
+[numthreads(1, 1, 1)]
+void chromaBuildProfile(uint3 tidVec : SV_GroupThreadID) {
+    if (tidVec.x != 0u) return;
+    ChromaNoiseProfileGpu prof;
+    prof.tiles = 0u;
+    prof.confidence = 0.0;
+    prof.sigma = 0.0;
+    prof.levelCount = 0u;
+    [unroll] for (int zi = 0; zi < 8; ++zi) {
+        prof.levelLights[zi] = 0.0;
+        prof.levelSigmas[zi] = 0.0;
+        gsLevelLights[zi] = 0.0;
+        gsLevelSigmas[zi] = 0.0;
+    }
+
+    uint total = 0u;
+    for (uint py = 0u; py < cPatchRows; ++py) {
+        uint py0 = cPatchRows == 1u ? 0u : uint(float(py) * float(max(0, int(cHeight) - 64)) / float(cPatchRows - 1u));
+        uint ph = min(64u, cHeight - py0);
+        for (uint px = 0u; px < cPatchCols; ++px) {
+            uint px0 = cPatchCols == 1u ? 0u : uint(float(px) * float(max(0, int(cWidth) - 64)) / float(cPatchCols - 1u));
+            uint pw = min(64u, cWidth - px0);
+            if (pw >= 16u && ph >= 16u) ++total;
+        }
+    }
+    int n = 0;
+    for (uint i = 0u; i < cPatchCount && i < 144u; ++i) {
+        if (srvTiles[i].valid != 0u) gsValidTiles[n++] = srvTiles[i];
+    }
+    prof.tiles = uint(n);
+    if (n < 8 || float(n) < float(total) * 0.05) {
+        uavProfile[0] = prof;
+        return;
+    }
+
+    for (int i1 = 0; i1 < n; ++i1) {
+        gsSortBuf[0][i1] = gsValidTiles[i1].powerSigma;
+        gsSortBuf[1][i1] = gsValidTiles[i1].sigma1;
+        gsSortBuf[2][i1] = gsValidTiles[i1].sigma2;
+    }
+    sortGroupRow(0u, n);
+    sortGroupRow(1u, n);
+    sortGroupRow(2u, n);
+    prof.sigma = quantileGroupRow(0u, n, 0.5);
+    float medianA = quantileGroupRow(1u, n, 0.5);
+    float medianB = quantileGroupRow(2u, n, 0.5);
+    if (sqrt((medianA * medianA + medianB * medianB) * 0.5) <= 0.15) {
+        uavProfile[0] = prof;
+        return;
+    }
+
+    int sCount = 0;
+    int lvlCount = 0;
+    for (int grp = -1; grp <= 6; ++grp) {
+        int gn = 0;
+        for (int ig = 0; ig < n; ++ig) {
+            int bucket = int(gsValidTiles[ig].lightness / 20.0);
+            if (bucket == grp) {
+                gsSortBuf[0][gn] = gsValidTiles[ig].lightness;
+                gsSortBuf[1][gn] = gsValidTiles[ig].powerSigma;
+                gsSortBuf[2][gn] = gsValidTiles[ig].sigma1;
+                gsSortBuf[3][gn] = gsValidTiles[ig].sigma2;
+                ++gn;
+            }
+        }
+        if (gn < 3) continue;
+        sortGroupRow(0u, gn);
+        sortGroupRow(1u, gn);
+        if (lvlCount < 8) {
+            gsLevelLights[lvlCount] = quantileGroupRow(0u, gn, 0.5);
+            gsLevelSigmas[lvlCount] = quantileGroupRow(1u, gn, 0.5);
+            ++lvlCount;
+        }
+        sortGroupRow(2u, gn);
+        float cA = quantileGroupRow(2u, gn, 0.5);
+        for (int jA = 0; jA < gn; ++jA) gsSortBuf[2][jA] = abs(gsSortBuf[2][jA] - cA);
+        sortGroupRow(2u, gn);
+        gsSpreadA[sCount] = quantileGroupRow(2u, gn, 0.5) / max(cA, 0.15);
+
+        sortGroupRow(3u, gn);
+        float cB = quantileGroupRow(3u, gn, 0.5);
+        for (int jB = 0; jB < gn; ++jB) gsSortBuf[3][jB] = abs(gsSortBuf[3][jB] - cB);
+        sortGroupRow(3u, gn);
+        gsSpreadB[sCount] = quantileGroupRow(3u, gn, 0.5) / max(cB, 0.15);
+        ++sCount;
+    }
+    prof.levelCount = uint(lvlCount);
+    if (sCount == 0) {
+        for (int i2 = 0; i2 < n; ++i2) {
+            gsSortBuf[1][i2] = abs(gsValidTiles[i2].sigma1 - medianA);
+            gsSortBuf[2][i2] = abs(gsValidTiles[i2].sigma2 - medianB);
+        }
+        sortGroupRow(1u, n);
+        sortGroupRow(2u, n);
+        gsSpreadA[0] = quantileGroupRow(1u, n, 0.5) / max(medianA, 0.15);
+        gsSpreadB[0] = quantileGroupRow(2u, n, 0.5) / max(medianB, 0.15);
+        sCount = 1;
+    }
+    sortSpreadRow(false, sCount);
+    sortSpreadRow(true, sCount);
+    float conf = clamp(1.0 - max(quantileSpreadRow(false, sCount, 0.5),
+                                 quantileSpreadRow(true, sCount, 0.5)), 0.0, 1.0);
+    prof.confidence = conf < 0.25 ? 0.0 : conf;
+    [unroll] for (int zc = 0; zc < 8; ++zc) {
+        prof.levelLights[zc] = gsLevelLights[zc];
+        prof.levelSigmas[zc] = gsLevelSigmas[zc];
+    }
+    uavProfile[0] = prof;
+}
+
+[numthreads(128, 1, 1)]
+void chromaExtractAndBlurGuideH(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    uavAb[gid] = srvRgb[gid].yz;
+    uint rowBase = uint(y) * cWidth;
+    float3 sum = cdWeight(0) * srvRgb[rowBase + uint(x)];
+    for (int k = 1; k <= int(cRadius); ++k) {
+        float3 left = srvRgb[rowBase + uint(cdReflect101(x - k, int(cWidth)))];
+        float3 right = srvRgb[rowBase + uint(cdReflect101(x + k, int(cWidth)))];
+        sum += cdWeight(k) * (left + right);
+    }
+    uavRgb[gid] = sum;
+}
+
+[numthreads(128, 1, 1)]
+void chromaBlurGuideH(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    uint rowBase = uint(y) * cWidth;
+    float3 sum = cdWeight(0) * srvRgb[rowBase + uint(x)];
+    for (int k = 1; k <= int(cRadius); ++k) {
+        float3 left = srvRgb[rowBase + uint(cdReflect101(x - k, int(cWidth)))];
+        float3 right = srvRgb[rowBase + uint(cdReflect101(x + k, int(cWidth)))];
+        sum += cdWeight(k) * (left + right);
+    }
+    uavRgb[gid] = sum;
+}
+
+[numthreads(128, 1, 1)]
+void chromaBlurGuideV(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    float3 sum = cdWeight(0) * srvRgb[uint(y) * cWidth + uint(x)];
+    for (int k = 1; k <= int(cRadius); ++k) {
+        float3 top = srvRgb[uint(cdReflect101(y - k, int(cHeight))) * cWidth + uint(x)];
+        float3 bot = srvRgb[uint(cdReflect101(y + k, int(cHeight))) * cWidth + uint(x)];
+        sum += cdWeight(k) * (top + bot);
+    }
+    uavRgb[gid] = sum;
+}
+)hlsl" + R"hlsl(
+[numthreads(128, 1, 1)]
+void chromaGuideProducts(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cBufWidth * cBufHeight;
+    if (gid >= count) return;
+    uint x = gid % cBufWidth;
+    uint y = cSrcOffsetY + gid / cBufWidth;
+    uint srcIdx = y * cBufWidth + x;
+    float3 g = srvRgb[srcIdx];
+    float2 q = srvAb[srcIdx];
+    uint dstBase = gid * 17u;
+    uavF1[dstBase + 0u] = g.x * g.x; uavF1[dstBase + 1u] = g.x * g.y; uavF1[dstBase + 2u] = g.x * g.z;
+    uavF1[dstBase + 3u] = g.y * g.y; uavF1[dstBase + 4u] = g.y * g.z; uavF1[dstBase + 5u] = g.z * g.z;
+    uavF1[dstBase + 6u] = g.x; uavF1[dstBase + 7u] = g.y; uavF1[dstBase + 8u] = g.z;
+    uavF1[dstBase + 9u] = q.x; uavF1[dstBase + 10u] = q.y;
+    uavF1[dstBase + 11u] = g.x * q.x; uavF1[dstBase + 12u] = g.y * q.x; uavF1[dstBase + 13u] = g.z * q.x;
+    uavF1[dstBase + 14u] = g.x * q.y; uavF1[dstBase + 15u] = g.y * q.y; uavF1[dstBase + 16u] = g.z * q.y;
+}
+
+[numthreads(128, 1, 1)]
+void chromaGuideMeanRows(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cBufWidth * cBufHeight * cChannels;
+    if (gid >= count) return;
+    uint ch = gid % cChannels;
+    uint pix = gid / cChannels;
+    int x = int(pix % cBufWidth);
+    int y = int(pix / cBufWidth);
+    int r = int(cRadius);
+    uint rowBase = uint(y) * cBufWidth * cChannels + ch;
+    float sum = 0.0;
+    for (int dx = -r; dx <= r; ++dx) {
+        int sx = cdReflect100(x + dx, int(cBufWidth));
+        sum += srvF1[rowBase + uint(sx) * cChannels];
+    }
+    uavF1[gid] = sum / float(2 * r + 1);
+}
+
+[numthreads(128, 1, 1)]
+void chromaGuideMeanCols(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cBufWidth * cBufHeight * cChannels;
+    if (gid >= count) return;
+    uint ch = gid % cChannels;
+    uint pix = gid / cChannels;
+    int x = int(pix % cBufWidth);
+    int y = int(pix / cBufWidth);
+    int r = int(cRadius);
+    float sum = 0.0;
+    for (int dy = -r; dy <= r; ++dy) {
+        int sy = cdReflect100(y + dy, int(cBufHeight));
+        sum += srvF1[(uint(sy) * cBufWidth + uint(x)) * cChannels + ch];
+    }
+    uavF1[gid] = sum / float(2 * r + 1);
+}
+
+[numthreads(128, 1, 1)]
+void chromaGuideCoefficients(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cBufWidth * cBufHeight;
+    if (gid >= count) return;
+    uint mBase = gid * 17u;
+    float mx = srvF1[mBase + 6u], my = srvF1[mBase + 7u], mz = srvF1[mBase + 8u];
+    float mp0 = srvF1[mBase + 9u], mp1 = srvF1[mBase + 10u];
+    float sig = srvProfile[0].sigma;
+    float scaleEps = cCoarse != 0u ? max(0.05, 4.0 * sig * sig) : max(0.05, 16.0 * sig * sig);
+    float s00 = srvF1[mBase + 0u] - mx * mx + scaleEps;
+    float s01 = srvF1[mBase + 1u] - mx * my;
+    float s02 = srvF1[mBase + 2u] - mx * mz;
+    float s11 = srvF1[mBase + 3u] - my * my + scaleEps;
+    float s12 = srvF1[mBase + 4u] - my * mz;
+    float s22 = srvF1[mBase + 5u] - mz * mz + scaleEps;
+
+    float c00 = s11 * s22 - s12 * s12;
+    float c01 = s02 * s12 - s01 * s22;
+    float c02 = s01 * s12 - s02 * s11;
+    float c11 = s00 * s22 - s02 * s02;
+    float c12 = s01 * s02 - s00 * s12;
+    float c22 = s00 * s11 - s01 * s01;
+    float det = s00 * c00 + s01 * c01 + s02 * c02;
+    float invDet = abs(det) > 1e-12 ? (1.0 / det) : 0.0;
+
+    float cv0 = srvF1[mBase + 11u] - mx * mp0, cv1 = srvF1[mBase + 12u] - my * mp0, cv2 = srvF1[mBase + 13u] - mz * mp0;
+    float a00 = (c00 * cv0 + c01 * cv1 + c02 * cv2) * invDet;
+    float a01 = (c01 * cv0 + c11 * cv1 + c12 * cv2) * invDet;
+    float a02 = (c02 * cv0 + c12 * cv1 + c22 * cv2) * invDet;
+    float b0 = mp0 - (a00 * mx + a01 * my + a02 * mz);
+
+    float cw0 = srvF1[mBase + 14u] - mx * mp1, cw1 = srvF1[mBase + 15u] - my * mp1, cw2 = srvF1[mBase + 16u] - mz * mp1;
+    float a10 = (c00 * cw0 + c01 * cw1 + c02 * cw2) * invDet;
+    float a11 = (c01 * cw0 + c11 * cw1 + c12 * cw2) * invDet;
+    float a12 = (c02 * cw0 + c12 * cw1 + c22 * cw2) * invDet;
+    float b1 = mp1 - (a10 * mx + a11 * my + a12 * mz);
+
+    uint dBase = gid * 8u;
+    uavF1[dBase + 0u] = a00; uavF1[dBase + 1u] = a01; uavF1[dBase + 2u] = a02; uavF1[dBase + 3u] = b0;
+    uavF1[dBase + 4u] = a10; uavF1[dBase + 5u] = a11; uavF1[dBase + 6u] = a12; uavF1[dBase + 7u] = b1;
+}
+
+[numthreads(128, 1, 1)]
+void chromaGuideReconstructDelta(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint outCount = cBufWidth * cTileRows;
+    if (gid >= outCount) return;
+    uint x = gid % cBufWidth;
+    uint dstY = cTileOffsetY + gid / cBufWidth;
+    uint localY = dstY - cSrcOffsetY;
+    uint fullIdx = dstY * cBufWidth + x;
+    uint abBase = (localY * cBufWidth + x) * 8u;
+    float3 g = srvRgb[fullIdx];
+    float2 filtered = float2(
+        srvF1[abBase + 0u] * g.x + srvF1[abBase + 1u] * g.y + srvF1[abBase + 2u] * g.z + srvF1[abBase + 3u],
+        srvF1[abBase + 4u] * g.x + srvF1[abBase + 5u] * g.y + srvF1[abBase + 6u] * g.z + srvF1[abBase + 7u]
+    );
+    uavAb[fullIdx] = filtered - srvAb[fullIdx];
+}
+
+[numthreads(128, 1, 1)]
+void chromaGaussBlur2H(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    uint rowBase = uint(y) * cWidth;
+    float2 sum = cdWeight(0) * srvAb[rowBase + uint(x)];
+    for (int k = 1; k <= int(cRadius); ++k) {
+        sum += cdWeight(k) * (srvAb[rowBase + uint(cdReflect101(x - k, int(cWidth)))] +
+                              srvAb[rowBase + uint(cdReflect101(x + k, int(cWidth)))]);
+    }
+    uavAb[gid] = sum;
+}
+
+[numthreads(128, 1, 1)]
+void chromaGaussBlur2VSub(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    float2 sum = cdWeight(0) * srvAb[uint(y) * cWidth + uint(x)];
+    for (int k = 1; k <= int(cRadius); ++k) {
+        sum += cdWeight(k) * (srvAb[uint(cdReflect101(y - k, int(cHeight))) * cWidth + uint(x)] +
+                              srvAb[uint(cdReflect101(y + k, int(cHeight))) * cWidth + uint(x)]);
+    }
+    uavAb[gid] -= sum;
+}
+)hlsl" + R"hlsl(
+[numthreads(128, 1, 1)]
+void chromaHighPassPowerAndSmoothLH(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    float2 sumAb = float2(0.0, 0.0);
+    for (int dy = -2; dy <= 2; ++dy) {
+        uint rowBase = uint(cdReflect101(y + dy, int(cHeight))) * cWidth;
+        for (int dx = -2; dx <= 2; ++dx) sumAb += srvAb[rowBase + uint(cdReflect101(x + dx, int(cWidth)))];
+    }
+    float2 high = srvAb[gid] - sumAb * (1.0 / 25.0);
+    uavF1[gid] = 0.5 * dot(high, high);
+
+    uint rowBaseL = uint(y) * cWidth;
+    float lSum = cdWeight(0) * srvRgb[rowBaseL + uint(x)].x;
+    for (int k = 1; k <= int(cRadius); ++k) {
+        float lL = srvRgb[rowBaseL + uint(cdReflect101(x - k, int(cWidth)))].x;
+        float lR = srvRgb[rowBaseL + uint(cdReflect101(x + k, int(cWidth)))].x;
+        lSum += cdWeight(k) * (lL + lR);
+    }
+    uavF1B[gid] = lSum;
+}
+
+float cdLocalSigma(float lightness) {
+    uint lc = srvProfile[0].levelCount;
+    if (lc == 0u) return srvProfile[0].sigma;
+    if (lightness <= srvProfile[0].levelLights[0]) return srvProfile[0].levelSigmas[0];
+    for (uint i = 1u; i < lc; ++i) {
+        if (lightness < srvProfile[0].levelLights[i]) {
+            float mixV = (lightness - srvProfile[0].levelLights[i - 1u]) /
+                (srvProfile[0].levelLights[i] - srvProfile[0].levelLights[i - 1u]);
+            return srvProfile[0].levelSigmas[i - 1u] +
+                (srvProfile[0].levelSigmas[i] - srvProfile[0].levelSigmas[i - 1u]) * mixV;
+        }
+    }
+    return srvProfile[0].levelSigmas[lc - 1u];
+}
+
+[numthreads(128, 1, 1)]
+void chromaApplyFineUpdate(uint3 id : SV_DispatchThreadID) {
+    float conf = srvProfile[0].confidence;
+    if (conf <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    int x = int(gid % cWidth);
+    int y = int(gid / cWidth);
+    float pSum = 0.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        uint rowBase = uint(cdReflect101(y + dy, int(cHeight))) * cWidth;
+        for (int dx = -2; dx <= 2; ++dx) pSum += srvF1[rowBase + uint(cdReflect101(x + dx, int(cWidth)))];
+    }
+    float pwr = pSum * (1.0 / 25.0);
+    float smoothL = cdWeight(0) * srvF1B[uint(y) * cWidth + uint(x)];
+    for (int k = 1; k <= int(cRadius); ++k) {
+        smoothL += cdWeight(k) * (
+            srvF1B[uint(cdReflect101(y - k, int(cHeight))) * cWidth + uint(x)] +
+            srvF1B[uint(cdReflect101(y + k, int(cHeight))) * cWidth + uint(x)]
+        );
+    }
+    float sigma = cdLocalSigma(smoothL);
+    float variance = max(0.0001, sigma * sigma * 0.96);
+    float protect = clamp((pwr - 1.5 * variance) / (2.0 * variance), 0.0, 1.0);
+    uavAb[gid] += srvAb[gid] * (conf * (1.0 - protect));
+}
+
+[numthreads(128, 1, 1)]
+void chromaCoarseDownsampleArea(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cBufWidth * cBufHeight;
+    if (gid >= count) return;
+    uint x = gid % cBufWidth;
+    uint y = gid / cBufWidth;
+    float scaleX = float(cWidth) / float(cBufWidth);
+    float scaleY = float(cHeight) / float(cBufHeight);
+    float left = float(x) * scaleX;
+    float right = float(x + 1u) * scaleX;
+    float top = float(y) * scaleY;
+    float bottom = float(y + 1u) * scaleY;
+    int sy0 = int(floor(top));
+    int sy1 = min(int(cHeight), int(ceil(bottom)));
+    int sx0 = int(floor(left));
+    int sx1 = min(int(cWidth), int(ceil(right)));
+    float3 accLab = float3(0.0, 0.0, 0.0);
+    float2 accAb = float2(0.0, 0.0);
+    for (int sy = sy0; sy < sy1; ++sy) {
+        float wy = (min(bottom, float(sy + 1)) - max(top, float(sy))) / scaleY;
+        float3 rowLab = float3(0.0, 0.0, 0.0);
+        float2 rowAb = float2(0.0, 0.0);
+        for (int sx = sx0; sx < sx1; ++sx) {
+            float wx = (min(right, float(sx + 1)) - max(left, float(sx))) / scaleX;
+            uint fullIdx = uint(sy) * cWidth + uint(sx);
+            rowLab += srvRgb[fullIdx] * wx;
+            rowAb += srvAb[fullIdx] * wx;
+        }
+        accLab += rowLab * wy;
+        accAb += rowAb * wy;
+    }
+    uavRgb[gid] = accLab;
+    uavAb[gid] = accAb;
+}
+
+[numthreads(128, 1, 1)]
+void chromaCoarseUpsampleAdd(uint3 id : SV_DispatchThreadID) {
+    if (srvProfile[0].confidence <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    uint x = gid % cWidth;
+    uint y = gid / cWidth;
+    float posX = (float(x) + 0.5) * float(cBufWidth) / float(cWidth) - 0.5;
+    float posY = (float(y) + 0.5) * float(cBufHeight) / float(cHeight) - 0.5;
+    int x0 = int(floor(posX));
+    float tx = posX - float(x0);
+    if (x0 < 0) { x0 = 0; tx = 0.0; }
+    if (x0 >= int(cBufWidth) - 1) { x0 = int(cBufWidth) - 1; tx = 0.0; }
+    int x1 = min(int(cBufWidth) - 1, x0 + 1);
+    int y0 = int(floor(posY));
+    float ty = posY - float(y0);
+    if (y0 < 0) { y0 = 0; ty = 0.0; }
+    if (y0 >= int(cBufHeight) - 1) { y0 = int(cBufHeight) - 1; ty = 0.0; }
+    int y1 = min(int(cBufHeight) - 1, y0 + 1);
+    float2 top = srvAb[uint(y0) * cBufWidth + uint(x0)] * (1.0 - tx) +
+                 srvAb[uint(y0) * cBufWidth + uint(x1)] * tx;
+    float2 bot = srvAb[uint(y1) * cBufWidth + uint(x0)] * (1.0 - tx) +
+                 srvAb[uint(y1) * cBufWidth + uint(x1)] * tx;
+    uavAb[gid] += top * (1.0 - ty) + bot * ty;
+}
+
+[numthreads(128, 1, 1)]
+void chromaCoarseFinalize(uint3 id : SV_DispatchThreadID) {
+    float conf = srvProfile[0].confidence;
+    if (conf <= 0.0) return;
+    uint gid = cBaseIndex + id.x;
+    uint count = cWidth * cHeight;
+    if (gid >= count) return;
+    float2 base = uavAb[gid];
+    float2 corr = srvAb[gid] - base;
+    float norm = sqrt(dot(corr, corr));
+    float limit = 0.5 * srvProfile[0].sigma * 0.35 * conf;
+    uavAb[gid] = base + corr * min(1.0, limit / max(norm, 1e-8));
 }
 )hlsl";
 }

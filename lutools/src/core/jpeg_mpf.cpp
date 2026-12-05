@@ -33,12 +33,19 @@ public:
         }
     }
 
+    JpegReader(const void* data, size_t size)
+        : memory_(static_cast<const uint8_t*>(data)), limit_(data ? size : 0) {}
+
     uint64_t limit() const { return limit_; }
     void setLimit(uint64_t limit) { limit_ = limit; }
     uint64_t position() const { return position_; }
 
     bool seek(uint64_t position) {
         if (position > limit_) return false;
+        if (memory_) {
+            position_ = position;
+            return true;
+        }
         if (!file_.seekg(static_cast<std::streamoff>(position))) return false;
         position_ = position;
         return true;
@@ -50,6 +57,7 @@ public:
 
     int byte() {
         if (position_ >= limit_) return -1;
+        if (memory_) return memory_[position_++];
         const int value = file_.rdbuf()->sbumpc();
         if (value >= 0) ++position_;
         return value;
@@ -63,6 +71,11 @@ public:
 
     bool read(uint8_t* bytes, size_t size) {
         if (size > limit_ - position_) return false;
+        if (memory_) {
+            if (size > 0) std::memcpy(bytes, memory_ + position_, size);
+            position_ += size;
+            return true;
+        }
         if (!file_.read(reinterpret_cast<char*>(bytes), static_cast<std::streamsize>(size))) return false;
         position_ += size;
         return true;
@@ -70,6 +83,7 @@ public:
 
 private:
     std::ifstream file_;
+    const uint8_t* memory_ = nullptr;
     uint64_t position_ = 0;
     uint64_t limit_ = 0;
 };
@@ -93,6 +107,8 @@ struct JpegRange {
     uint64_t start = 0;
     uint64_t end = 0;
     uint32_t type = 0;
+    bool supportedType = true;
+    bool inBounds = true;
 };
 
 struct MpfIndex {
@@ -154,20 +170,14 @@ bool parseIndex(const std::vector<uint8_t>& tiff, uint64_t tiffBase, uint64_t fi
             // 外部工具改写 APP1（如微信脱敏裁减 EXIF 或新增 XMP）通常不更新 APP2(MPF) 的主图长度；
             // 主图实际边界在扫描至真实 EOI 后确定，避免过期的 Image 0 长度造成虚假越界或重叠。
             if ((type != kBaselinePrimary && type != kUndefinedType) || offset != 0) return false;
-            result.ranges.push_back({0, 0, type});
+            result.ranges.push_back({0, 0, type, true, true});
             continue;
         }
-        if (!isSupportedAuxiliaryType(type)) return false;
-        if (offset > fileSize - tiffBase) return false;
-        const uint64_t start = tiffBase + offset;
-        if (length > fileSize - start) return false;
-
-        const uint64_t end = start + length;
-        for (size_t prev = 1; prev < result.ranges.size(); ++prev) {
-            const auto& range = result.ranges[prev];
-            if (start < range.end && range.start < end) return false;
-        }
-        result.ranges.push_back({start, end, type});
+        const bool supportedType = isSupportedAuxiliaryType(type);
+        const bool inBounds = offset <= fileSize - tiffBase && length <= fileSize - (tiffBase + offset);
+        const uint64_t start = inBounds ? tiffBase + offset : 0;
+        const uint64_t end = inBounds ? start + length : 0;
+        result.ranges.push_back({start, end, type, supportedType, inBounds});
     }
     return true;
 }
@@ -242,7 +252,65 @@ bool validAuxiliaryJpeg(JpegReader& reader, const JpegRange& range) {
     }
 }
 
+enum class PrimaryStreamState {
+    Invalid,
+    SingleStream,
+    HasSecondaryStream,
+};
+
+PrimaryStreamState classifyPrimaryStream(JpegReader& reader) {
+    if (reader.word() != 0xffd8) return PrimaryStreamState::Invalid;
+    const auto fileSize = reader.limit();
+    MpfIndex index;
+    bool inScan = false;
+    bool sawScan = false;
+    for (;;) {
+        const int marker = nextMarker(reader, inScan);
+        if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+        if (marker == 0xd9) break;
+        if (marker < 0xc0 || marker == 0xd8) return PrimaryStreamState::Invalid;
+        const int length = reader.word();
+        if (length < 2) return PrimaryStreamState::Invalid;
+        size_t payloadSize = static_cast<size_t>(length - 2);
+        if (marker == 0xe2 && payloadSize >= 4) {
+            std::array<uint8_t, 4> signature{};
+            if (!reader.read(signature.data(), signature.size())) return PrimaryStreamState::Invalid;
+            payloadSize -= signature.size();
+            if (std::memcmp(signature.data(), "MPF\0", signature.size()) == 0) {
+                if (!index.ranges.empty() || payloadSize < 8) return PrimaryStreamState::Invalid;
+                const auto tiffBase = reader.position();
+                std::vector<uint8_t> tiff(payloadSize);
+                if (!reader.read(tiff.data(), tiff.size()) || !parseIndex(tiff, tiffBase, fileSize, index))
+                    return PrimaryStreamState::Invalid;
+                continue;
+            }
+        }
+        if (!reader.skip(payloadSize)) return PrimaryStreamState::Invalid;
+        inScan = marker == 0xda;
+        sawScan |= inScan;
+    }
+    if (!sawScan) return PrimaryStreamState::Invalid;
+
+    int next = reader.byte();
+    while (next == 0x00) next = reader.byte();
+    if (next < 0) return PrimaryStreamState::SingleStream;
+    if (index.ranges.size() > 1) return PrimaryStreamState::HasSecondaryStream;
+    if (next != 0xff) return PrimaryStreamState::SingleStream;
+    while (next == 0xff) next = reader.byte();
+    return next == 0xd8 ? PrimaryStreamState::HasSecondaryStream : PrimaryStreamState::SingleStream;
+}
+
 } // namespace
+
+bool isCompleteSingleStreamJpeg(const void* data, size_t size) {
+    JpegReader reader(data, size);
+    return classifyPrimaryStream(reader) == PrimaryStreamState::SingleStream;
+}
+
+bool jpegHasSecondaryStream(const std::filesystem::path& path) {
+    JpegReader reader(path);
+    return classifyPrimaryStream(reader) == PrimaryStreamState::HasSecondaryStream;
+}
 
 int inspectSdrJpegMpf(const std::filesystem::path& path) {
     JpegReader reader(path);
@@ -294,13 +362,30 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
     }
 
     if (index.ranges.empty()) return 0;
-    if (primaryGainMap) return -1;
     if (!sawScan) return -1;
     const uint64_t primaryEnd = reader.position();
+    if (index.ranges.size() == 1) return 1;
+
+    // 若主图完整结束于 EOI 且其后已无任何非零字节（例如副图流被整体剥离只剩主图），按单流 SDR 放行。
+    bool hasNonZeroTail = false;
+    while (reader.position() < fileSize) {
+        if (reader.byte() != 0) {
+            hasNonZeroTail = true;
+            break;
+        }
+    }
+    if (!hasNonZeroTail) return 0;
+    if (primaryGainMap) return -1;
+
     index.ranges.front().end = primaryEnd;
     for (size_t image = 1; image < index.ranges.size(); ++image) {
-        if (index.ranges[image].start < primaryEnd) return -1;
-        if (!validAuxiliaryJpeg(reader, index.ranges[image])) return -1;
+        const auto& range = index.ranges[image];
+        if (!range.supportedType || !range.inBounds || range.start < primaryEnd) return -1;
+        for (size_t prev = 1; prev < image; ++prev) {
+            const auto& earlier = index.ranges[prev];
+            if (range.start < earlier.end && earlier.start < range.end) return -1;
+        }
+        if (!validAuxiliaryJpeg(reader, range)) return -1;
     }
     return static_cast<int>(index.ranges.size());
 }

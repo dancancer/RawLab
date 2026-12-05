@@ -41,6 +41,8 @@ using PredictTile = std::function<Tensor(const Tensor&)>;
 
 void validateTensor(const Tensor& tensor);
 int reflectIndex(int position, int length);
+void extractReflectedTilePlane(const float* srcPlane, int srcWidth, int srcHeight,
+                               int top, int left, int side, int halo, float* dst);
 PackedBayer packBayer(const BayerFrame& frame);
 Tensor unpackBayer(const Tensor& predicted, const PackedBayer& geometry);
 // 把 sensor 坐标的降噪结果和原始输入都放回 canonical RGGB，分别占两个 CHW plane。

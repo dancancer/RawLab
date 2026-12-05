@@ -1,50 +1,34 @@
-using System;
-using System.IO;
 using System.Windows;
 
 namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private ExternalStoreWatcher? externalStoreWatcher;
-
-    private bool HasUnsavedManualDraft =>
-        editDirty || transform.Active || editGesture != null || interacting || editSaveTimer.IsEnabled ||
-        HasPendingEditSaves || ParameterRows(AdjustmentPanel).Any(row => row.HasPendingInput);
-
-    private bool HasPendingEditSaves => persistence.HasPendingSaves;
+    private bool HasUnsavedManualDraft => documentController.HasUnsavedManualDraft(
+        canvasController.Transform.Active,
+        editSaveTimer.IsEnabled,
+        ParameterRows(AdjustmentPanel).Any(row => row.HasPendingInput));
 
     private (SavedEdit? CurrentUi, bool HasUnsavedManualDraft, (double Temperature, double Tint)? AsShot) CaptureExternalUiState() =>
-        (currentEditRecord != null ? new SavedEdit(currentEditRecord.Identity, settings.Capture(), CurrentLookIdentity()) : null,
+        (documentController.CurrentEditRecord != null
+            ? new SavedEdit(documentController.CurrentEditRecord.Identity, documentController.Settings.Capture(), CurrentLookIdentity())
+            : null,
             HasUnsavedManualDraft,
-            settings.AsShot);
+            documentController.Settings.AsShot);
 
-    private void StartExternalStoreWatcher()
-    {
-        externalStoreWatcher?.Dispose();
-        var editsPath = Path.GetFullPath(editStore?.RegistryPath ?? Path.Combine(appPaths.EditsDirectory, "edits.json"));
-        var presetsPath = Path.GetFullPath(presetStore.RegistryPath);
-
-        externalStoreWatcher = new ExternalStoreWatcher([editsPath, presetsPath], changedPath =>
-        {
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (closing) return;
-                if (StringComparer.OrdinalIgnoreCase.Equals(changedPath, presetsPath))
-                    HandleExternalPresetsFileChange();
-                else if (StringComparer.OrdinalIgnoreCase.Equals(changedPath, editsPath))
-                    HandleExternalEditsFileChange();
-            });
-        });
-    }
+    private void StartExternalStoreWatcher() =>
+        documentController.StartExternalStoreWatcher(
+            inspectorController.PresetStore.RegistryPath,
+            action => Dispatcher.BeginInvoke(action),
+            HandleExternalPresetsFileChange,
+            HandleExternalEditsFileChange);
 
     private void HandleExternalPresetsFileChange()
     {
-        var currentStamp = PathStatStamp.Capture(Path.GetFullPath(presetStore.RegistryPath));
-        if (presetStore.LastWriteStamp is { } lastWrite && lastWrite == currentStamp)
+        if (!inspectorController.PresetStore.HasExternalChangeSinceLastWrite())
             return;
 
-        if (quickPresetsVisible)
+        if (inspectorController.QuickPresetsVisible)
             RefreshQuickPresets(true);
 
         foreach (var dialog in OwnedWindows.OfType<AdjustmentPresetLibraryDialog>().Where(window => window.IsVisible))
@@ -53,46 +37,47 @@ public partial class MainWindow
 
     private void FlushDeferredExternalEditsCheckIfNeeded()
     {
-        if (closing) return;
-        var reloadResult = persistence.FlushDeferredExternalReload(CaptureExternalUiState, () => PhotoPreviewReady(""));
+        if (documentController.Closing) return;
+        var reloadResult = documentController.FlushDeferredExternalEditsCheckIfNeeded(CaptureExternalUiState, () => PhotoPreviewReady(""));
         ApplyExternalReloadResult(reloadResult);
     }
 
     private void HandleExternalEditsFileChange()
     {
-        if (closing) return;
-        var reloadResult = persistence.HandleExternalEditsChange(CaptureExternalUiState, () => PhotoPreviewReady(""));
+        if (documentController.Closing) return;
+        var reloadResult = documentController.HandleExternalEditsFileChange(CaptureExternalUiState, () => PhotoPreviewReady(""));
         ApplyExternalReloadResult(reloadResult);
     }
 
     internal void EvaluateExternalEditsRecord(PhotoEditState diskRecord, PathStatStamp? stamp = null)
     {
-        var (currentUi, hasManualDraft, asShot) = CaptureExternalUiState();
-        var reloadResult = persistence.EvaluateExternalEditsRecord(diskRecord, stamp, currentUi, hasManualDraft, asShot);
+        var reloadResult = documentController.EvaluateExternalEditsRecord(diskRecord, stamp, CaptureExternalUiState());
         ApplyExternalReloadResult(reloadResult);
     }
 
     internal void ReloadExternalUpdate()
     {
-        var reloadResult = persistence.RequestExternalReloadAccept();
+        var reloadResult = documentController.ReloadExternalUpdate();
         ApplyExternalReloadResult(reloadResult, fromManualAccept: true);
     }
 
     internal void KeepManualDraftOnExternalUpdate()
     {
-        persistence.KeepManualDraft();
+        documentController.KeepManualDraftOnExternalUpdate();
         RefreshExternalReloadBanner();
     }
 
     private void ClearExternalReloadOnSourceChange()
     {
-        persistence.ClearExternalReloadOnSourceChange();
+        documentController.ClearExternalReloadOnSourceChange();
         RefreshExternalReloadBanner();
     }
 
     private void RefreshExternalReloadBanner()
     {
-        ExternalReloadBanner.Visibility = persistence.ExternalReloadBanner.Visible ? Visibility.Visible : Visibility.Collapsed;
+        ExternalReloadBanner.Visibility = documentController.Persistence.ExternalReloadBanner.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         RefreshHDRPresentation();
     }
 
@@ -108,21 +93,23 @@ public partial class MainWindow
 
         if (fromManualAccept || reloadResult.FromManualAccept)
         {
-            if (transform.Active)
+            if (canvasController.Transform.Active)
             {
-                transform.Cancel();
+                canvasController.Transform.Cancel();
                 EndTransform();
             }
             CancelParameterInputs();
             editSaveTimer.Stop();
-            editGesture = null;
-            interacting = false;
+            documentController.EditGesture = null;
+            documentController.Interacting = false;
         }
 
         CancelCanvasProbeInputs();
         CancelProcessingMigration();
         ApplyAdoptedEditToUi(reloadResult.AdoptedRecord, reloadResult.PreviousRecord);
-        processingMigrationReceipt = file != null ? editStore?.ReadProcessingMigration(file) : null;
+        documentController.ProcessingMigrationReceipt = documentController.File != null
+            ? documentController.EditStore?.ReadProcessingMigration(documentController.File)
+            : null;
         RefreshProcessingMigrationControls();
     }
 }

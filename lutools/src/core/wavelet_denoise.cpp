@@ -1,6 +1,7 @@
 #include "wavelet_denoise.h"
 #include "sony2fuji/color_converter.h"
 #include "gpu/denoise.h"
+#include "gpu/eaw_gpu.h"
 #include <atomic>
 #include <cmath>
 #include <algorithm>
@@ -13,6 +14,13 @@
 #if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 #include "wavelet_tile.h"
 #include "processing_cancellation.h"
+#include "core/parallel_pixels.h"
+#include "core/eaw_hwy.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#include <exception>
+#include <mutex>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <wavelib.h>
@@ -246,20 +254,92 @@ void describeFit(const std::vector<Sample>& samples, const NoiseModel& model,
     }
 }
 
-cv::Mat normalize(const cv::Mat& rgb,const NoiseModel& model) {
-    cv::Mat result(rgb.size(),CV_32FC3);
-    cv::parallel_for_(cv::Range(0,rgb.rows),[&](const cv::Range& range) {
-        for (int y=range.start;y<range.end;++y) {
-            const auto* input=rgb.ptr<cv::Vec3f>(y);
-            auto* output=result.ptr<cv::Vec3f>(y);
-            for (int x=0;x<rgb.cols;++x) for (int c=0;c<3;++c) {
-                const float a=std::max(model.a[c],1e-12f), b=std::max(model.b[c],1e-12f)+.375f*a*a;
-                const float value=input[x][c], root=std::sqrt(b);
-                output[x][c]=value>=0 ? 2*value/(std::sqrt(a*value+b)+root) : value/root;
+void normalizeInto(const cv::Mat& rgb, const NoiseModel& model, cv::Mat& result, bool allowParallel = true) {
+    result.create(rgb.size(), CV_32FC3);
+    const float a0 = std::max(model.a[0], 1e-12f), b0 = std::max(model.b[0], 1e-12f) + .375f * a0 * a0, r0 = std::sqrt(b0);
+    const float a1 = std::max(model.a[1], 1e-12f), b1 = std::max(model.b[1], 1e-12f) + .375f * a1 * a1, r1 = std::sqrt(b1);
+    const float a2 = std::max(model.a[2], 1e-12f), b2 = std::max(model.b[2], 1e-12f) + .375f * a2 * a2, r2 = std::sqrt(b2);
+    auto processRows = [&](int firstRow, int lastRow) {
+        for (int y = firstRow; y < lastRow; ++y) {
+            const auto* input = rgb.ptr<cv::Vec3f>(y);
+            auto* output = result.ptr<cv::Vec3f>(y);
+            for (int x = 0; x < rgb.cols; ++x) {
+                const float v0 = input[x][0], v1 = input[x][1], v2 = input[x][2];
+                output[x][0] = v0 >= 0 ? 2 * v0 / (std::sqrt(a0 * v0 + b0) + r0) : v0 / r0;
+                output[x][1] = v1 >= 0 ? 2 * v1 / (std::sqrt(a1 * v1 + b1) + r1) : v1 / r1;
+                output[x][2] = v2 >= 0 ? 2 * v2 / (std::sqrt(a2 * v2 + b2) + r2) : v2 / r2;
             }
         }
-    });
+    };
+    if (allowParallel) {
+        sony2fuji::parallelRowRanges(rgb.rows, rgb.cols, processRows);
+    } else {
+        processRows(0, rgb.rows);
+    }
+}
+
+cv::Mat normalize(const cv::Mat& rgb,const NoiseModel& model) {
+    cv::Mat result;
+    normalizeInto(rgb, model, result, true);
     return result;
+}
+
+template <typename Fn>
+void runParallelTiles(int count, int maxConcurrency, Fn&& fn) {
+    const auto cancellation = sony2fuji::processingCancellation;
+    cancellation.check();
+    if (count <= 0) return;
+
+    std::atomic<bool> failed{false};
+    std::atomic<bool> localCancelled{false};
+    std::exception_ptr workerError;
+    std::mutex errorMutex;
+
+    auto invokeRange = [&](int first, int last) {
+        try {
+            for (int index = first; index < last; ++index) {
+                if (failed.load(std::memory_order_acquire)) return;
+                if (cancellation.cancelled()) {
+                    localCancelled.store(true, std::memory_order_release);
+                    failed.store(true, std::memory_order_release);
+                    return;
+                }
+                fn(index);
+            }
+        } catch (const sony2fuji::ProcessingCancelled&) {
+            localCancelled.store(true, std::memory_order_release);
+            failed.store(true, std::memory_order_release);
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(errorMutex);
+            if (!workerError) workerError = std::current_exception();
+            failed.store(true, std::memory_order_release);
+        }
+    };
+
+    const int cvThreads = cv::getNumThreads();
+    const int cap = cvThreads > 0 ? std::min(maxConcurrency, cvThreads) : maxConcurrency;
+    if (count > 1 && sony2fuji::CpuExecutor::effectiveThreads(cap) > 1 && !sony2fuji::CpuExecutor::inWorker()) {
+        struct WorkerCancellationGuard {
+            sony2fuji::ProcessingCancellation previous;
+            explicit WorkerCancellationGuard(const sony2fuji::ProcessingCancellation& active)
+                : previous(sony2fuji::processingCancellation) {
+                sony2fuji::processingCancellation = active;
+            }
+            ~WorkerCancellationGuard() { sony2fuji::processingCancellation = previous; }
+        };
+        sony2fuji::CpuExecutor::parallelForRangesWithCap(
+            static_cast<size_t>(count), 1, cap,
+            [&](size_t first, size_t last) {
+                const WorkerCancellationGuard guard(cancellation);
+                invokeRange(static_cast<int>(first), static_cast<int>(last));
+            });
+    } else {
+        invokeRange(0, count);
+    }
+
+    if (workerError) std::rethrow_exception(workerError);
+    if (localCancelled.load(std::memory_order_acquire)) throw sony2fuji::ProcessingCancelled();
+    cancellation.check();
 }
 
 class StationaryWavelet {
@@ -504,26 +584,18 @@ cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuj
     // 大图的六层 SWT 每个 tile 需要约 400 MiB；移动端避免并发叠加。
     if (coarse && transformed.total()>4*1024*1024) stripes=1;
 #endif
-    // OpenCV 工作线程看不到调用线程的 thread_local 取消上下文，照 parallel_pixels.h 显式捕获副本：
-    // worker 只在 tile 边界早退、不跨线程抛异常，取消异常由调用线程在 parallel_for_ 收敛后抛出。
-    // tile 之间互不相交（各写各的 output 矩形），tile 顶就是安全边界；单 tile 的 SWT 有界，取消在下一 tile 返回。
-    const auto cancellation = sony2fuji::processingCancellation;
-    cv::parallel_for_(cv::Range(0,columns*rows),[&](const cv::Range& range) {
-        for (int index=range.start;index<range.end;++index) {
-            if (cancellation.cancelled()) return;
-            const int x=index%columns*centerSize,y=index/columns*centerSize;
-            const int w=std::min(centerSize,width-x),h=std::min(centerSize,height-y);
-            for (int c=0;c<3;++c) {
-                const bool extended=c==0 ? coarseLuma : coarseChroma;
-                const int radius=extended ? coarseHalo : halo, divisor=extended ? 1<<coarseLevels : 1<<levels;
-                const auto plane=sony2fuji::waveletTilePlane(transformed,{x,y,w,h},radius,divisor,c);
-                const auto filtered=filterPlane(plane,model,options,c,gpuMode,gpuUsed);
-                for (int py=0;py<h;++py) for (int px=0;px<w;++px)
-                    output.at<cv::Vec3f>(y+py,x+px)[c]=filtered.at<float>(radius+py,radius+px);
-            }
+    runParallelTiles(columns*rows, stripes, [&](int index) {
+        const int x=index%columns*centerSize,y=index/columns*centerSize;
+        const int w=std::min(centerSize,width-x),h=std::min(centerSize,height-y);
+        for (int c=0;c<3;++c) {
+            const bool extended=c==0 ? coarseLuma : coarseChroma;
+            const int radius=extended ? coarseHalo : halo, divisor=extended ? 1<<coarseLevels : 1<<levels;
+            const auto plane=sony2fuji::waveletTilePlane(transformed,{x,y,w,h},radius,divisor,c);
+            const auto filtered=filterPlane(plane,model,options,c,gpuMode,gpuUsed);
+            for (int py=0;py<h;++py) for (int px=0;px<w;++px)
+                output.at<cv::Vec3f>(y+py,x+px)[c]=filtered.at<float>(radius+py,radius+px);
         }
-    },stripes);
-    cancellation.check();
+    });
     return output;
 }
 
@@ -535,9 +607,15 @@ void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2
     const bool coarse=coarseLuma || coarseChroma;
     const int centerSize=coarse ? 1024 : tileSize;
     const int margin=coarse ? coarseHalo : halo,alignment=1<<(coarse ? coarseLevels : levels);
-    for (int y=0;y<transformed.rows;y+=centerSize) for (int x=0;x<transformed.cols;x+=centerSize) {
-        // 顺序 tile 循环运行于调用线程，tile 顶即安全边界；调用方（reloadable 工作副本）在异常时整体丢弃 image。
-        sony2fuji::checkProcessingCancellation();
+    const int columns=(transformed.cols+centerSize-1)/centerSize;
+    const int rows=(transformed.rows+centerSize-1)/centerSize;
+#if defined(SONY2FUJI_PLATFORM_ANDROID) || (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+    const int stripes = coarse ? 1 : 4;
+#else
+    const int stripes = coarse ? (transformed.total() > 16 * 1024 * 1024 ? 1 : 2) : 8;
+#endif
+    runParallelTiles(columns*rows, stripes, [&](int index) {
+        const int x=(index%columns)*centerSize, y=(index/columns)*centerSize;
         const int w=std::min(centerSize,transformed.cols-x),h=std::min(centerSize,transformed.rows-y);
         // 从不可变 RAW 重建当前 tile，避免保留跨越整图宽度的原始行带。
         // 反射与对齐均按整张源图计算，与 waveletTilePlane 的边界完全一致。
@@ -545,16 +623,19 @@ void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2
             (h+alignment-1)/alignment*alignment+2*margin);
         for (int py=0;py<original.height;++py) {
             const int sy=cv::borderInterpolate(y-margin+py,source.height,cv::BORDER_REFLECT_101);
+            const sony2fuji::RGB* srcRow=source.pixels.data()+static_cast<size_t>(sy)*source.width;
+            sony2fuji::RGB* dstRow=original.pixels.data()+static_cast<size_t>(py)*original.width;
             for (int px=0;px<original.width;++px) {
                 const int sx=cv::borderInterpolate(x-margin+px,source.width,cv::BORDER_REFLECT_101);
-                original.at(px,py)=source.at(sx,sy);
+                dstRow[px]=srcRow[sx];
             }
         }
         if (sony2fuji::ColorConverter().convertImage(original,space,sony2fuji::ColorSpace::sRGB)!=sony2fuji::ErrorCode::Success)
             throw std::runtime_error("Cannot reload wavelet source color space");
         cv::Mat tile(original.height,original.width,CV_32FC3,original.pixels.data());
         {
-            const auto normalized=normalize(tile,model);
+            cv::Mat normalized;
+            normalizeInto(tile,model,normalized,false);
             transformOpponent(normalized,tile,opponent());
         }
         for (int c=0;c<3;++c) {
@@ -562,53 +643,56 @@ void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2
             const int radius=extended ? coarseHalo : halo,divisor=extended ? 1<<coarseLevels : 1<<levels;
             const auto plane=sony2fuji::waveletTilePlane(tile,{margin,margin,w,h},radius,divisor,c);
             const auto filtered=filterPlane(plane,model,options,c,gpuMode,gpuUsed);
-            for (int py=0;py<h;++py) for (int px=0;px<w;++px)
-                transformed.at<cv::Vec3f>(y+py,x+px)[c]=filtered.at<float>(radius+py,radius+px);
+            for (int py=0;py<h;++py) {
+                const float* srcRow=filtered.ptr<float>(radius+py)+radius;
+                auto* dstRow=transformed.ptr<cv::Vec3f>(y+py)+x;
+                for (int px=0;px<w;++px) dstRow[px][c]=srcRow[px];
+            }
         }
-    }
+    });
 }
 
 void restore(cv::Mat& rgb,cv::Mat filtered,const NoiseModel& model,
              sony2fuji::ProcessingVersion version = sony2fuji::ProcessingVersion::C5V2) {
     cv::Mat normalized;
-    if (version==sony2fuji::ProcessingVersion::Legacy)
-        transformOpponent(filtered,normalized,opponent().t());
-    else
-        cv::transform(filtered,normalized,opponent().t());
+    transformOpponent(filtered,normalized,opponent().t());
     filtered.release();
-    cv::Mat difference=normalize(rgb,model);
+    cv::Mat difference;
+    normalizeInto(rgb, model, difference, !sony2fuji::CpuExecutor::inWorker());
     cv::subtract(difference,normalized,difference);
     cv::multiply(difference,difference,difference);
     cv::GaussianBlur(difference,difference,{},3);
-    // 同 filter：worker 只在行边界早退不抛异常，调用线程收敛后统一抛出。rgb 此时已被上一步整体替换，
-    // 早退留下的部分恢复行与 ProcessingFailure 同义——调用方异常路径不发布结果。
-    const auto cancellation = sony2fuji::processingCancellation;
-    cv::parallel_for_(cv::Range(0,rgb.rows),[&](const cv::Range& range) {
-        for (int y=range.start;y<range.end;++y) {
-            if (cancellation.cancelled()) return;
+    const float a0=std::max(model.a[0],1e-12f), b0=std::max(model.b[0],1e-12f)+.375f*a0*a0;
+    const float a1=std::max(model.a[1],1e-12f), b1=std::max(model.b[1],1e-12f)+.375f*a1*a1;
+    const float a2=std::max(model.a[2],1e-12f), b2=std::max(model.b[2],1e-12f)+.375f*a2*a2;
+    const float aArr[3]={a0,a1,a2};
+    const float sqrtBArr[3]={std::sqrt(b0),std::sqrt(b1),std::sqrt(b2)};
+    sony2fuji::parallelRowRanges(rgb.rows, rgb.cols, [&](int firstRow, int lastRow) {
+        for (int y=firstRow;y<lastRow;++y) {
+            const auto* normRow=normalized.ptr<cv::Vec3f>(y);
+            const auto* diffRow=difference.ptr<cv::Vec3f>(y);
+            auto* dstRow=rgb.ptr<cv::Vec3f>(y);
             for (int x=0;x<rgb.cols;++x) for (int c=0;c<3;++c) {
-                const float a=std::max(model.a[c],1e-12f), b=std::max(model.b[c],1e-12f)+.375f*a*a;
-                const float value=normalized.at<cv::Vec3f>(y,x)[c];
+                const float a=aArr[c], sqrtB=sqrtBArr[c];
+                const float value=normRow[x][c];
                 if (version==sony2fuji::ProcessingVersion::Legacy) {
                     const float positive=std::max(value,0.f);
-                    rgb.at<cv::Vec3f>(y,x)[c]=std::sqrt(b)*value+.25f*a*positive*positive+
-                        (value>0 ? .25f*a*difference.at<cv::Vec3f>(y,x)[c] : 0.f);
+                    dstRow[x][c]=sqrtB*value+.25f*a*positive*positive+
+                        (value>0 ? .25f*a*diffRow[x][c] : 0.f);
                     continue;
                 }
-                const float variance=std::max(difference.at<cv::Vec3f>(y,x)[c],0.f), radius=std::sqrt(variance);
-                const float linear=std::sqrt(b)*value;
-                auto& restored=rgb.at<cv::Vec3f>(y,x)[c];
+                const float variance=std::max(diffRow[x][c],0.f), radius=std::sqrt(variance);
+                const float linear=sqrtB*value;
                 // 对称扰动的逆变换均值在零点附近连续，避免舍入误差触发整项方差补偿。
-                if (value>=radius) restored=linear+.25f*a*value*value+.25f*a*variance;
-                else if (value<=-radius) restored=linear;
+                if (value>=radius) dstRow[x][c]=linear+.25f*a*value*value+.25f*a*variance;
+                else if (value<=-radius) dstRow[x][c]=linear;
                 else {
                     const float positive=value+radius;
-                    restored=linear+.125f*a*positive*positive;
+                    dstRow[x][c]=linear+.125f*a*positive*positive;
                 }
             }
         }
     });
-    cancellation.check();
 }
 
 void restoreWorking(cv::Mat& filtered,const sony2fuji::ImageData& source,sony2fuji::ColorSpace space,
@@ -779,27 +863,64 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
             for (int c=0;c<3;++c) { diagnostics->a[c]=model.a[c]; diagnostics->b[c]=model.b[c]; }
         }
         if (usesC5Denoise(options.processingVersion)) {
-            // C5 暂无 GPU 滤波后端，Force 不能把 CPU 结果当作 GPU 成功。
-            if (gpuMode == GpuMode::Force) {
-                lastGpuFilterOutcome() = {
-                    GpuFailureKind::Unsupported,
-                    GpuBackendFault::UnsupportedCapability,
-                    "C5 wavelet denoise requires CPU"
-                };
-                return finish(WaveletDenoiseOutcome::GpuFailure, ErrorCode::Unsupported);
-            }
             const float strengthScale=eaw::noiseScale(model);
             if (strengthScale==0) {
                 state->ready=true;
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
             }
+            if (gpuMode != GpuMode::Off) {
+                eaw::Analysis gpuAnalysis;
+                bool analysisOk = state->eawReady;
+                if (analysisOk) {
+                    gpuAnalysis = state->eawAnalysis;
+                } else {
+                    analysisOk = eaw::analyzeGpu(rgb, model, samples, gpuAnalysis);
+                }
+                if (analysisOk) {
+                    cv::Mat gpuFiltered;
+                    if (eaw::filterGpu(rgb, model, gpuAnalysis, options, strengthScale, gpuFiltered)) {
+                        if (!state->eawReady) {
+                            state->eawAnalysis = gpuAnalysis;
+                            state->eawReady = true;
+                        }
+                        if (diagnostics) diagnostics->coarseAnalysisReused = reused;
+                        state->ready = true;
+                        gpuFiltered.copyTo(rgb);
+                        if (diagnostics) {
+                            diagnostics->applied = true;
+                            diagnostics->gpuUsed = true;
+                        }
+                        return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
+                    }
+                }
+                if (gpuMode == GpuMode::Force) {
+                    const auto outcome = lastGpuFilterOutcome();
+                    const auto failure = outcome.failure != GpuFailureKind::None
+                        ? outcome.failure
+                        : GpuFailureKind::ProcessingError;
+                    const auto fault = outcome.fault != GpuBackendFault::None
+                        ? outcome.fault
+                        : GpuBackendFault::FilterError;
+                    lastGpuFilterOutcome() = {failure, fault, outcome.message};
+                    const ErrorCode code = failure == GpuFailureKind::Unsupported
+                        ? ErrorCode::Unsupported
+                        : failure == GpuFailureKind::OutOfMemory
+                            ? ErrorCode::OutOfMemory
+                            : ErrorCode::ProcessingError;
+                    return finish(WaveletDenoiseOutcome::GpuFailure, code);
+                }
+            }
+            eaw::RetainedPyramid retained;
             if (!state->eawReady) {
-                state->eawAnalysis=eaw::analyze(rgb,model,samples);
+                if (eaw::RetainedPyramid::fitsBudget(rgb.size())) {
+                    retained.allocate(rgb.size());
+                }
+                state->eawAnalysis=eaw::analyze(rgb,model,samples,eaw::centerSize,retained.active ? &retained : nullptr);
                 state->eawReady=true;
             }
             if (diagnostics) diagnostics->coarseAnalysisReused=reused;
             state->ready=true;
-            const auto filtered=eaw::filter(rgb,model,state->eawAnalysis,options,strengthScale);
+            const auto filtered=eaw::filter(rgb,model,state->eawAnalysis,options,strengthScale,eaw::centerSize,retained.active ? &retained : nullptr);
             // 输出完整生成后才替换输入，失败不留下部分接缝或丢失工作副本。
             filtered.copyTo(rgb);
             if (diagnostics) diagnostics->applied=true;

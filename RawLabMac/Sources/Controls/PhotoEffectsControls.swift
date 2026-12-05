@@ -4,7 +4,7 @@ import AppKit
 
 struct PhotoEffectsControls: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let tool: AdjustmentParameter
     var horizontalPadding: CGFloat = 16
     var onPreferredHeight: (CGFloat) -> Void = { _ in }

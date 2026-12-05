@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 private struct EffectsPreview: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
 
     var body: some View {
         HStack(spacing: 0) {

@@ -22,6 +22,7 @@ typedef struct rawlab_x3f_image {
 rawlab_x3f_handle* rawlab_x3f_create(void);
 void rawlab_x3f_free(rawlab_x3f_handle* handle);
 const char* rawlab_x3f_error(const rawlab_x3f_handle* handle);
+void rawlab_x3f_set_max_threads(uint32_t max_threads);
 rawlab_x3f_cancel_token* rawlab_x3f_cancel_create(void);
 void rawlab_x3f_cancel(const rawlab_x3f_cancel_token* token);
 void rawlab_x3f_cancel_free(rawlab_x3f_cancel_token* token);

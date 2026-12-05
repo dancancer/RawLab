@@ -49,8 +49,9 @@ struct alignas(16) SpatialGpuParams {
     uint32_t flags[4]{};       // [basicV3, fieldWidth, fieldHeight, fieldOffset]
     uint32_t bandDims[4]{};    // [srcRows, auxRows, dstWidth, dstHeight]
     float weights[7][4]{};     // up to 25 Gaussian weights (max radius 12)
+    float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f}; // offsetX, offsetY, scaleX, scaleY
 };
-static_assert(sizeof(SpatialGpuParams) == 224, "Spatial GPU parameter layout");
+static_assert(sizeof(SpatialGpuParams) == 240, "Spatial GPU parameter layout");
 
 // 派生量只由 core 的 defringeWeights / sharpenV2Coefficients 计算一次，CPU 参考路径用的是同一函数。
 inline void fillSpatialDefringeParams(const DefringeOptions& options, SpatialGpuParams& out) {
@@ -253,14 +254,20 @@ SP_FN SP_V3 spDehazePixel(int x, int y SP_CTX_DECL) {
     uint fh = SP_FLAGS.z;
     uint planeSize = fw * fh;
     uint baseOff = SP_FLAGS.w;
-    float ax = (float(x) + 0.5) * float(fw) / float(SP_WIDTH) - 0.5;
-    float ay = (float(y) + 0.5) * float(fh) / float(SP_HEIGHT) - 0.5;
+    float u = SP_ROI_RECT.x + ((float(x) + 0.5) / float(SP_WIDTH)) * SP_ROI_RECT.z;
+    float v = SP_ROI_RECT.y + ((float(y) + 0.5) / float(SP_HEIGHT)) * SP_ROI_RECT.w;
+    float ax = u * float(fw) - 0.5;
+    float ay = v * float(fh) - 0.5;
     float slopeVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG);
     float interVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
     float varVal = spSampleField(baseOff + planeSize * 2u, fw, fh, ax, ay SP_CTX_ARG);
-    float minTrans = SP_AIRLIGHT.w;
+    float minTrans = SP_AIRLIGHT.w < 0.0 ? -SP_AIRLIGHT.w : SP_AIRLIGHT.w;
     float tVal = clamp(slopeVal * luma + interVal, minTrans, 1.0);
-    SP_V3 air = SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
+    SP_V3 air = SP_AIRLIGHT.w < 0.0
+        ? SP_V3C(SP_FIELD(baseOff + planeSize * 3u),
+                 SP_FIELD(baseOff + planeSize * 3u + 1u),
+                 SP_FIELD(baseOff + planeSize * 3u + 2u))
+        : SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
     SP_V3 delta = SP_V3C(0.0, 0.0, 0.0);
     bool basicV3 = SP_FLAGS.x != 0u;
     if (SP_STRENGTH > 0.0) {
@@ -291,8 +298,10 @@ SP_FN SP_V3 spClarityPixel(int x, int y SP_CTX_DECL) {
     uint fh = SP_FLAGS.z;
     uint planeSize = fw * fh;
     uint baseOff = SP_FLAGS.w;
-    float ax = (float(x) + 0.5) * float(fw) / float(SP_WIDTH) - 0.5;
-    float ay = (float(y) + 0.5) * float(fh) / float(SP_HEIGHT) - 0.5;
+    float u = SP_ROI_RECT.x + ((float(x) + 0.5) / float(SP_WIDTH)) * SP_ROI_RECT.z;
+    float v = SP_ROI_RECT.y + ((float(y) + 0.5) / float(SP_HEIGHT)) * SP_ROI_RECT.w;
+    float ax = u * float(fw) - 0.5;
+    float ay = v * float(fh) - 0.5;
     float medVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG);
     float resVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
     if (SP_FLAGS.x != 0u) {

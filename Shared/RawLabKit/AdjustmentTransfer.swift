@@ -761,6 +761,21 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
                 throw AdjustmentTransferError.invalidPayload("raster request")
             }
         }
+        if let backend = RawLabCoreBackends.transfer {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let jsonData = try encoder.encode(self)
+            do {
+                _ = try backend.validatePayloadJSON(String(decoding: jsonData, as: UTF8.self))
+            } catch let error as CoreBackendError {
+                switch error.reason {
+                case "unsupported_version": throw AdjustmentTransferError.unsupportedVersion
+                case "empty_scope": throw AdjustmentTransferError.emptyScope
+                case "incompatible": throw AdjustmentTransferError.incompatible(error.message)
+                default: throw AdjustmentTransferError.invalidPayload(error.message)
+                }
+            }
+        }
     }
 
     private func validateWhiteBalance() throws {

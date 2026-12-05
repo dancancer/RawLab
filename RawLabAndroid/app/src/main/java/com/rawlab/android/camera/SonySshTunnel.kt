@@ -16,6 +16,7 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import org.json.JSONObject
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -76,26 +77,20 @@ internal class CameraLiveStream(
 }
 
 internal fun formatSha256Fingerprint(keyBlob: ByteArray): String {
+    val algo = parseSshKeyAlgorithm(keyBlob)
+    if (algo != "unknown") {
+        val openssh = "$algo ${Base64.getEncoder().encodeToString(keyBlob)}"
+        val parsed = runCatching {
+            JSONObject(SonySessionNative.nativeSshParsePublicKeyFingerprint(openssh)).getString("fingerprint")
+        }.getOrNull()
+        if (parsed != null) return parsed
+    }
     val digest = MessageDigest.getInstance("SHA-256").digest(keyBlob)
     return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(digest)
 }
 
-internal fun normalizeSha256Fingerprint(value: String): String? {
-    val trimmed = value.trim()
-    if (!trimmed.startsWith("SHA256:")) return null
-    val rawPayload = trimmed.removePrefix("SHA256:")
-    if (rawPayload.length !in 43..44) return null
-    val unpadded = if (rawPayload.endsWith("=")) rawPayload.dropLast(1) else rawPayload
-    if (unpadded.length != 43 || unpadded.any { it.isWhitespace() || it == '-' || it == '_' }) return null
-    val decoded = try {
-        Base64.getDecoder().decode(rawPayload)
-    } catch (_: IllegalArgumentException) {
-        return null
-    }
-    if (decoded.size != 32) return null
-    val canonical = "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(decoded)
-    return if (canonical.removePrefix("SHA256:") == unpadded) canonical else null
-}
+internal fun normalizeSha256Fingerprint(value: String): String? =
+    runCatching { SonySessionNative.nativeSshNormalizeFingerprint(value) }.getOrNull()
 
 internal fun isValidSha256Fingerprint(value: String): Boolean = normalizeSha256Fingerprint(value) != null
 
@@ -579,7 +574,7 @@ internal class SonySshTunnel private constructor(
             var matchedProbe: SshHostProbe? = null
             var mismatchError: SshFingerprintMismatchException? = null
             val rawSocketHolder = arrayOfNulls<Socket>(1)
-            val kbAttempts = AtomicInteger(0)
+            val passwordSubmitted = AtomicBoolean(false)
 
             val session = jsch.getSession(trimmedUser, address.hostAddress ?: address.hostName, port).apply {
                 // 必须在 connect 之前设置：握手读超时由 connect(timeoutMs) 控制，认证后 JSch 先把这里的间隔装到
@@ -588,7 +583,10 @@ internal class SonySshTunnel private constructor(
                 // 连续 KEEPALIVE_COUNT_MAX 次无任何回应才判定断开。
                 serverAliveCountMax = KEEPALIVE_COUNT_MAX
                 setServerAliveInterval(keepAliveMs)
-                setPassword(password)
+                // 不预设 session.setPassword(password)：统一经 UserInfo / UIKeyboardInteractive 按 passwordSubmitted
+                // 单次闸门发放凭据，避免输错一次密码在 keyboard-interactive 重试及 password 回退间重复提交 4–6 次，
+                // 直接打满相机端 PAM (pam_tally2 / ssh_auth_failed_count) 失败锁定阈值。
+                setConfig("MaxAuthTries", "1")
                 setConfig("StrictHostKeyChecking", "yes")
                 setConfig("PreferredAuthentications", "keyboard-interactive,password")
                 setConfig("enable_auth_none", "yes")
@@ -598,9 +596,7 @@ internal class SonySshTunnel private constructor(
                         if (key == null) return HostKeyRepository.NOT_INCLUDED
                         val actual = formatSha256Fingerprint(key)
                         val keyType = parseSshKeyAlgorithm(key)
-                        val expectedBytes = expectedNormalized.toByteArray(StandardCharsets.UTF_8)
-                        val actualBytes = actual.toByteArray(StandardCharsets.UTF_8)
-                        if (!MessageDigest.isEqual(expectedBytes, actualBytes)) {
+                        if (!SonySessionNative.nativeSshConstantTimeEquals(expectedNormalized, actual)) {
                             mismatchError = SshFingerprintMismatchException(expectedNormalized, actual, keyType)
                             return HostKeyRepository.CHANGED
                         }
@@ -618,7 +614,8 @@ internal class SonySshTunnel private constructor(
                 setUserInfo(object : UserInfo, UIKeyboardInteractive {
                     override fun getPassphrase(): String? = null
                     override fun getPassword(): String = password
-                    override fun promptPassword(message: String?): Boolean = true
+                    override fun promptPassword(message: String?): Boolean =
+                        passwordSubmitted.compareAndSet(false, true)
                     override fun promptPassphrase(message: String?): Boolean = false
                     override fun promptYesNo(message: String?): Boolean = false
                     override fun showMessage(message: String?) = Unit
@@ -631,7 +628,7 @@ internal class SonySshTunnel private constructor(
                     ): Array<String>? {
                         if (prompt == null) return null
                         if (prompt.isEmpty()) return emptyArray()
-                        if (kbAttempts.incrementAndGet() > 2) return null
+                        if (!passwordSubmitted.compareAndSet(false, true)) return null
                         return Array(prompt.size) { password }
                     }
                 })

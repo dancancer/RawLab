@@ -481,8 +481,9 @@ internal static class X3fModeResetChecks
             };
             seedStore.Save(unopenedFlagsOnlyX3f, flagsOnlyBroken.Capture(), null);
 
-            var editsJsonPath = Path.Combine(editDir, "edits.json");
-            var rawEditsBefore = File.ReadAllBytes(editsJsonPath);
+            var editsFilePath = Path.Combine(editDir, seedStore.IsNativeSqliteBacked ? "edits.db" : "edits.json");
+            var rawEditsBefore = seedStore.IsNativeSqliteBacked ? Array.Empty<byte>() : File.ReadAllBytes(editsFilePath);
+            var notifySeqBefore = seedStore.LastNotifySequence;
             var writes = 0;
             var store = new EditStore(editDir, (path, value) =>
             {
@@ -598,7 +599,9 @@ internal static class X3fModeResetChecks
             Check(lensRejected, "Repaired normal X3F paste target still rejects active lens correction");
 
             Check(writes == 0 &&
-                  File.ReadAllBytes(editsJsonPath).SequenceEqual(rawEditsBefore) &&
+                  (seedStore.IsNativeSqliteBacked
+                      ? File.Exists(editsFilePath) && new EditStore(editDir).LastNotifySequence == notifySeqBefore
+                      : File.ReadAllBytes(editsFilePath).SequenceEqual(rawEditsBefore)) &&
                   store.ReadState(unopenedEditedX3f).Edit!.Settings is { AIDenoiseEnabled: true, Lens: { Distortion: true } },
                 "All read-only paths leave stored edits.json untouched on disk");
         }
@@ -818,8 +821,9 @@ internal static class X3fModeResetChecks
             sourceAll.Set(Parameter.Exposure, 0.9);
             seedStore.Save(sourceArw, sourceAll.Capture(), null);
 
-            var editsJsonPath = Path.Combine(editDir, "edits.json");
-            var rawEditsBefore = File.ReadAllBytes(editsJsonPath);
+            var editsFilePath = Path.Combine(editDir, seedStore.IsNativeSqliteBacked ? "edits.db" : "edits.json");
+            var rawEditsBefore = seedStore.IsNativeSqliteBacked ? Array.Empty<byte>() : File.ReadAllBytes(editsFilePath);
+            var notifySeqBefore = seedStore.LastNotifySequence;
             var writes = 0;
             var store = new EditStore(editDir, (path, value) =>
             {
@@ -931,7 +935,9 @@ internal static class X3fModeResetChecks
                 "AdjustmentTransferSession.Prepare still rejects active lens switches on unopened normal X3F targets");
 
             Check(writes == 0 &&
-                  File.ReadAllBytes(editsJsonPath).SequenceEqual(rawEditsBefore) &&
+                  (seedStore.IsNativeSqliteBacked
+                      ? File.Exists(editsFilePath) && new EditStore(editDir).LastNotifySequence == notifySeqBefore
+                      : File.ReadAllBytes(editsFilePath).SequenceEqual(rawEditsBefore)) &&
                   store.ReadState(unopenedX3f).Edit!.Settings is { AIDenoiseEnabled: true, Lens: { Distortion: true } },
                 "AdjustmentTransferSession.Prepare leaves unopened X3F record untouched on disk across Paste, Preset and Synchronize");
 

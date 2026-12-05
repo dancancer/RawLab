@@ -68,20 +68,31 @@ final class IOSHDRBatchPreparation {
     }
 }
 
+enum BatchExportRenderPayload {
+    case encodedData(Data)
+    case developedBuffer(result: Sony2FujiProcessor.ProcessResult, sourceURL: URL, isRaw: Bool)
+}
+
 extension BatchExportModel {
-    func render(target: BatchTarget, settings: RawSettings, look: URL?, longEdge: Int?,
-                format: BatchOutputFormat = .jpeg, outputSharpening: OutputSharpening = .off) throws -> Data {
+    func renderDevelopPayload(
+        target: BatchTarget,
+        settings: RawSettings,
+        look: URL?,
+        longEdge: Int?,
+        format: BatchOutputFormat = .jpeg,
+        outputSharpening: OutputSharpening = .off
+    ) throws -> BatchExportRenderPayload {
         guard let hdrFormat = format.hdrPhotoFormat else { throw CocoaError(.fileWriteUnsupportedScheme) }
         return try autoreleasepool {
             let processor = Sony2FujiProcessor()
-            if let hdr=settings.hdr,settings.isHDREditing {
-                let output=FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).\(format.suffix)")
-                defer { try? FileManager.default.removeItem(at:output) }
+            if let hdr = settings.hdr, settings.isHDREditing {
+                let output = FileManager.default.temporaryDirectory.appendingPathComponent("RawLab-batch-\(UUID().uuidString).\(format.suffix)")
+                defer { try? FileManager.default.removeItem(at: output) }
                 try processor.exportHDR(url: target.sourceURL, settings: hdr, output: output, longEdge: longEdge,
                     outputSharpening: outputSharpening,
                     processing: settings.processing, proRAWDecodeVersion: settings.proRAWDecodeVersion, format: hdrFormat,
                     cancelled: { self.isCancellationRequested })
-                return try Data(contentsOf:output)
+                return .encodedData(try Data(contentsOf: output))
             }
             guard !format.requiresHDR else { throw BatchExportError.target(format.hdrRequiredMessage) }
             let result: Sony2FujiProcessor.ProcessResult
@@ -92,13 +103,12 @@ extension BatchExportModel {
                     try processor.exportPNG(url: target.sourceURL, settings: settings, lutURL: look,
                                             outputURL: output, exportLongEdge: longEdge,
                                             outputSharpening: outputSharpening)
-                    return try Data(contentsOf: output)
+                    return .encodedData(try Data(contentsOf: output))
                 }
-                let raw = try processor.processRaw(url: target.sourceURL, settings: settings,
-                                                    previewLongEdge: nil, lutURL: look,
-                                                    exportLongEdge: longEdge,
-                                                    outputSharpening: outputSharpening)
-                result = raw
+                result = try processor.processRaw(url: target.sourceURL, settings: settings,
+                                                  previewLongEdge: nil, lutURL: look,
+                                                  exportLongEdge: longEdge,
+                                                  outputSharpening: outputSharpening)
             } else {
                 let raster = try processor.loadRasterBuffer(url: target.sourceURL)
                 if format == .png {
@@ -107,19 +117,46 @@ extension BatchExportModel {
                     try processor.exportPNG(buffer: raster.buffer, settings: settings, lutURL: look,
                                             sourceURL: target.sourceURL, outputURL: output,
                                             exportLongEdge: longEdge, outputSharpening: outputSharpening)
-                    return try Data(contentsOf: output)
+                    return .encodedData(try Data(contentsOf: output))
                 }
                 let buffer = try processor.processBuffer(buffer: raster.buffer, settings: settings,
                                                          previewLongEdge: nil, lutURL: look,
                                                          exportLongEdge: longEdge,
                                                          outputSharpening: outputSharpening)
-                result = Sony2FujiProcessor.ProcessResult(buffer: buffer, orientation: .up,
-                                                          rawWhiteBalance: nil)
+                result = Sony2FujiProcessor.ProcessResult(buffer: buffer, orientation: .up, rawWhiteBalance: nil)
             }
-            return try processor.makeJPEGData(from: result.buffer, sourceURL: target.sourceURL,
-                                              orientation: result.orientation, quality: 0.92,
-                                              sourceIsRaw: target.sourceKind == .raw)
+            return .developedBuffer(result: result, sourceURL: target.sourceURL, isRaw: target.sourceKind == .raw)
         }
+    }
+
+    func encodeRenderPayload(_ payload: BatchExportRenderPayload) throws -> Data {
+        switch payload {
+        case .encodedData(let data):
+            return data
+        case .developedBuffer(let result, let sourceURL, let isRaw):
+            return try autoreleasepool {
+                try Sony2FujiProcessor().makeJPEGData(
+                    from: result.buffer,
+                    sourceURL: sourceURL,
+                    orientation: result.orientation,
+                    quality: 0.92,
+                    sourceIsRaw: isRaw
+                )
+            }
+        }
+    }
+
+    func render(target: BatchTarget, settings: RawSettings, look: URL?, longEdge: Int?,
+                format: BatchOutputFormat = .jpeg, outputSharpening: OutputSharpening = .off) throws -> Data {
+        let payload = try renderDevelopPayload(
+            target: target,
+            settings: settings,
+            look: look,
+            longEdge: longEdge,
+            format: format,
+            outputSharpening: outputSharpening
+        )
+        return try encodeRenderPayload(payload)
     }
 
     func renderDNG(target: BatchTarget, settings: RawSettings, look: URL?, longEdge: Int?, jobID: UUID) throws -> URL {

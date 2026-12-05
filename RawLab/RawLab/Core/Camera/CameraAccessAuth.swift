@@ -62,30 +62,19 @@ enum CameraAuthResolution {
 }
 
 func normalizeCameraSSHSHA256Fingerprint(_ value: String) -> String? {
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.hasPrefix("SHA256:") else { return nil }
-    let payload = String(trimmed.dropFirst("SHA256:".count))
-    guard (43...44).contains(payload.count) else { return nil }
-    let unpadded = payload.hasSuffix("=") ? String(payload.dropLast()) : payload
-    guard unpadded.count == 43,
-          !unpadded.contains(where: { $0.isWhitespace || $0 == "-" || $0 == "_" }),
-          let decoded = Data(base64Encoded: unpadded + "="),
-          decoded.count == 32 else {
-        return nil
-    }
-    var canonical = decoded.base64EncodedString()
-    while canonical.hasSuffix("=") { canonical.removeLast() }
-    guard canonical == unpadded else { return nil }
-    return "SHA256:" + canonical
+    var blob = sony2fuji_blob()
+    defer { sony2fuji_release_blob(&blob) }
+    let status = value.withCString { sony2fuji_sony_ssh_normalize_fingerprint($0, &blob) }
+    guard status == SONY2FUJI_STATUS_OK, let bytes = blob.data, blob.size_bytes > 0 else { return nil }
+    return String(decoding: Data(bytes: bytes, count: blob.size_bytes), as: UTF8.self)
 }
 
 func constantTimeCameraFingerprintEquals(_ lhs: String, _ rhs: String) -> Bool {
-    let a = Array(lhs.utf8)
-    let b = Array(rhs.utf8)
-    guard a.count == b.count else { return false }
-    var diff: UInt8 = 0
-    for i in 0..<a.count { diff |= a[i] ^ b[i] }
-    return diff == 0
+    lhs.withCString { lPtr in
+        rhs.withCString { rPtr in
+            sony2fuji_sony_ssh_constant_time_equals(lPtr, rPtr) != 0
+        }
+    }
 }
 
 final class KeychainCameraAccessAuthStore: CameraAccessAuthStoring {

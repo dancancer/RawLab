@@ -58,6 +58,12 @@ if(NOT COMMAND _rawlab_add_test)
                 get_target_property(_rawlab_tgt_type "${_rawlab_tgt}" TYPE)
                 if(_rawlab_tgt_type STREQUAL "EXECUTABLE")
                     set_property(GLOBAL APPEND PROPERTY RAWLAB_REGISTERED_TEST_TARGETS "${_rawlab_tgt}")
+                    if(_RAWLAB_ARG_SOURCES AND TARGET rawlab_cpu_executor
+                            AND NOT "sony2fuji_core" IN_LIST _RAWLAB_ARG_LIBRARIES
+                            AND NOT "rawlab_cpu_executor" IN_LIST _RAWLAB_ARG_LIBRARIES
+                            AND _RAWLAB_ARG_SOURCES MATCHES "src/(core|gpu|platform|ai)/")
+                        target_link_libraries("${_rawlab_tgt}" PRIVATE rawlab_cpu_executor)
+                    endif()
                 endif()
             endif()
         endforeach()
@@ -70,15 +76,26 @@ include_directories(
     ${LIBRAW_INCLUDE_DIRS}
 )
 
+add_library(rawlab_cpu_executor STATIC src/core/cpu_executor.cpp)
+target_compile_features(rawlab_cpu_executor PUBLIC cxx_std_17)
+if(MSVC)
+    target_compile_options(rawlab_cpu_executor PRIVATE /W4 /O2 /utf-8)
+    target_compile_definitions(rawlab_cpu_executor PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(rawlab_cpu_executor PRIVATE -Wall -Wextra -O3)
+endif()
+
 # 核心库源文件
 set(CORE_SOURCES
     src/core/lut_parser.cpp
     src/core/lut_compatibility.cpp
     src/core/lut_preview_comparison.cpp
     src/core/lut_applicator.cpp
+    src/core/lut_hwy.cpp
     src/core/dcp_look.cpp
     src/core/dcp_compiler.cpp
     src/core/color_converter.cpp
+    src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
     src/core/x3f_processor.cpp
     src/core/lens_correction.cpp
@@ -86,10 +103,13 @@ set(CORE_SOURCES
     src/core/chroma_denoise.cpp
     src/core/noise_aware_sharpen.cpp
     src/core/wavelet_denoise.cpp
+    src/core/eaw_hwy.cpp
+    src/core/simd_hwy.cpp
     src/core/photo_effects.cpp
     src/core/photo_geometry.cpp
     src/core/inspection_overlay.cpp
     src/core/hdr_rendering.cpp
+    src/core/hdr_hwy.cpp
     src/core/hdr_pipeline.cpp
     src/core/hdr_detail.cpp
     src/core/hdr_display.cpp
@@ -116,6 +136,8 @@ set(CORE_SOURCES
     src/core/atomic_output_transaction.cpp
     src/core/render_params.cpp
     src/core/edit_recipe_core.cpp
+    src/core/params_binary_tlv.cpp
+    src/core/edit_store_sqlite.cpp
     src/core/gui_store.cpp
     src/platform/file_lock.cpp
     src/core/image_header_probe.cpp
@@ -124,7 +146,14 @@ set(CORE_SOURCES
     src/core/bsh_diagnostics.cpp
     src/core/gpu_admission.cpp
     src/core/pipeline.cpp
+    src/core/pipeline_helpers.cpp
+    src/core/pipeline_state.cpp
+    src/core/pipeline_query.cpp
     src/core/pipeline_raw.cpp
+    src/core/pipeline_roi.cpp
+    src/core/pipeline_render.cpp
+    src/core/pipeline_gpu_dispatch.cpp
+    src/core/pipeline_probes.cpp
     src/core/pipeline_lens.cpp
     src/core/pipeline_ai.cpp
     src/core/pipeline_x3f.cpp
@@ -132,20 +161,30 @@ set(CORE_SOURCES
     src/core/pipeline_io.cpp
     src/core/viewport_pyramid.cpp
     src/core/sony_ptpip.cpp
+    src/core/sony_ptpip_session.cpp
+    src/core/adjustment_transfer.cpp
+    src/core/ai_model_package.cpp
+    src/core/batch_journal.cpp
+    src/core/diagnostics.cpp
     src/ffi/sony2fuji_c.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
+    src/ffi/sony_ptpip_session_c.cpp
+    src/ffi/domain_c.cpp
     src/ffi/edit_recipe.cpp
     src/ffi/sony2fuji_lens_c.cpp
     src/ffi/sony2fuji_buffer_c.cpp
     src/ffi/inspection_c.cpp
     src/ffi/sony2fuji_hdr.cpp
+    src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/gpu/lut_gpu.cpp
     src/gpu/image_stats.cpp
     src/gpu/denoise.cpp
     src/gpu/compute_denoise.cpp
+    src/gpu/eaw_gpu.cpp
+    src/gpu/hdr_gpu.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
@@ -171,16 +210,61 @@ list(APPEND CORE_SOURCES src/core/jpeg_mpf.cpp src/core/hdr_jpeg.cpp
 
 if(SONY2FUJI_ENABLE_GPU)
     if(WIN32)
-        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp)
+        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp src/gpu/d3d11_hdr.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_D3D11)
     endif()
     if(APPLE)
-        list(APPEND CORE_SOURCES src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm)
+        set(SONY2FUJI_METAL_SDK "macosx")
+        if(IOS)
+            if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+                set(SONY2FUJI_METAL_SDK "iphonesimulator")
+            else()
+                set(SONY2FUJI_METAL_SDK "iphoneos")
+            endif()
+        endif()
+        set(SONY2FUJI_METAL_EMBEDDED_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/metal_embedded_libraries.cpp")
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_custom_command(
+            OUTPUT "${SONY2FUJI_METAL_EMBEDDED_CPP}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
+                    --source-dir "${CMAKE_CURRENT_SOURCE_DIR}"
+                    --output-cpp "${SONY2FUJI_METAL_EMBEDDED_CPP}"
+                    --sdk "${SONY2FUJI_METAL_SDK}"
+                    --deployment-target "${CMAKE_OSX_DEPLOYMENT_TARGET}"
+            DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/dump_metal_shaders.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_metal_shaders.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_spatial_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_film_optics_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_denoise_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_eaw_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_dcp_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_effects_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_sharpen_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_lut_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_stats_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_hdr_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/hdr_gpu_shader_common.h"
+            COMMENT "Generating Metal shader library blob (or runtime fallback stub)"
+            VERBATIM
+        )
+        list(APPEND CORE_SOURCES
+            src/gpu/metal_lut.mm
+            src/gpu/metal_photo.mm
+            src/gpu/metal_stats.mm
+            src/gpu/metal_denoise.mm
+            src/gpu/metal_sharpen.mm
+            src/gpu/metal_hdr.mm
+            "${SONY2FUJI_METAL_EMBEDDED_CPP}"
+        )
         add_compile_definitions(SONY2FUJI_ENABLE_METAL)
-        set_source_files_properties(src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        set_source_files_properties(src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm src/gpu/metal_hdr.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     endif()
     if(ANDROID)
-        list(APPEND CORE_SOURCES src/gpu/gles_lut.cpp src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp)
+        list(APPEND CORE_SOURCES src/gpu/gles_lut.cpp src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/gles_hdr.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_GLES)
     endif()
 endif()
@@ -190,7 +274,7 @@ add_library(sony2fuji_core_objects OBJECT ${CORE_SOURCES})
 set_target_properties(sony2fuji_core_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(SONY2FUJI_CORE_LINK_LIBRARIES
-    uhdr rawlab_jpeg rawlab_spng
+    uhdr rawlab_jpeg rawlab_spng rawlab_sqlite3 rawlab_cpu_executor rawlab_hwy
     ${LIBRAW_LIBRARY}
     ${SONY2FUJI_TIFF_TARGET}
 )
@@ -240,7 +324,7 @@ if(TARGET ZLIB::ZLIB)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES ZLIB::ZLIB)
 endif()
 if(SONY2FUJI_ENABLE_GPU AND APPLE)
-    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES "-framework Metal")
+    list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES "-framework Metal" "-framework IOSurface")
 endif()
 if(SONY2FUJI_ENABLE_GPU AND ANDROID)
     list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES EGL GLESv3 log)
@@ -655,6 +739,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
                 NAME noise_aware_sharpen_metal_failure
                 SOURCES tests/noise_aware_sharpen_metal_failure_tests.mm
                     src/core/noise_aware_sharpen.cpp src/gpu/metal_sharpen.mm
+                    "${SONY2FUJI_METAL_EMBEDDED_CPP}"
                 LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} "-framework Metal" "-framework Foundation"
                 COMPILE_OPTIONS -UNDEBUG
                 DEFINES SONY2FUJI_TEST_P3_READBACK
@@ -687,6 +772,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LIBRARIES sony2fuji_core
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+        rawlab_add_test(
+            NAME eaw_gpu
+            SOURCES tests/eaw_gpu_tests.cpp
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
+            SKIP_RETURN_CODE 77
+            LABELS gpu denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
             NAME eaw_failure
@@ -729,8 +822,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         endif()
         rawlab_add_test(
             NAME wavelet_diagnostics
-            SOURCES ${WAVELET_DIAGNOSTIC_TEST_SOURCES}
-            LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES}
+            SOURCES ${WAVELET_DIAGNOSTIC_TEST_SOURCES} src/core/eaw_hwy.cpp
+            LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} rawlab_hwy
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
@@ -825,6 +918,23 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         DEFINES SONY2FUJI_HDR_DISPLAY_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/hdr-display-goldens-v1.json"
         LIBRARIES sony2fuji_core
         LABELS hdr ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(APPLE)
+        set(hdr_gpu_labels gpu hdr metal ci_macos_arm64 ci_macos_x86_64)
+    elseif(WIN32)
+        set(hdr_gpu_labels gpu hdr d3d11 ci_windows)
+    else()
+        set(hdr_gpu_labels gpu hdr)
+    endif()
+    rawlab_add_test(
+        NAME hdr_gpu
+        SOURCES tests/hdr_gpu_tests.cpp
+        INCLUDES src
+        DEFINES SONY2FUJI_HDR_LOOK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hdr-look-linear.cube"
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        SKIP_RETURN_CODE 77
+        LABELS ${hdr_gpu_labels}
     )
     if(APPLE OR WIN32 OR ANDROID)
         rawlab_add_test(
@@ -973,9 +1083,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     )
     add_executable(geometry_benchmark EXCLUDE_FROM_ALL
         tests/geometry_benchmark.cpp src/core/photo_geometry.cpp)
-    if(geometry_libs)
-        target_link_libraries(geometry_benchmark ${geometry_libs})
-    endif()
+    target_link_libraries(geometry_benchmark ${geometry_libs} rawlab_cpu_executor)
     rawlab_add_test(
         NAME perspective
         SOURCES tests/perspective_tests.cpp src/core/photo_geometry.cpp
@@ -996,7 +1104,16 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME sony_ptpip
-        SOURCES tests/sony_ptpip_tests.cpp src/core/sony_ptpip.cpp src/ffi/sony_ptpip_c.cpp
+        SOURCES tests/sony_ptpip_tests.cpp
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME sony_ptpip_session
+        SOURCES tests/sony_ptpip_session_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
@@ -1382,7 +1499,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             )
         endforeach()
     endif()
-    set(gles_stub_libs Threads::Threads)
+    set(gles_stub_libs Threads::Threads rawlab_hwy)
     if(MINGW)
         list(APPEND gles_stub_libs bcrypt)
     endif()
@@ -1436,15 +1553,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     if(RAWLAB_GLSLANG)
         set(gles_photo_sources
             src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/compute_denoise.cpp
-            src/gpu/denoise.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
+            src/gpu/denoise.cpp src/gpu/eaw_gpu.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
             src/core/chroma_denoise.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
             src/core/color_converter.cpp src/core/photo_color.cpp src/core/photo_effects.cpp
             src/core/photo_tone_controls.cpp src/core/photo_basic_controls_v3.cpp
             src/core/dcp_look.cpp src/core/pinned_source_file.cpp
-            src/core/photo_atmosphere.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
+            src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
-            src/core/photo_film_optics.cpp src/core/analog_registry.cpp)
+            src/core/photo_film_optics.cpp src/core/photo_geometry.cpp src/core/analog_registry.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
@@ -1454,6 +1571,27 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
             COMPILE_OPTIONS ${gles_photo_opts}
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        rawlab_add_test(
+            NAME gpu_gles_wave3c
+            TARGET gles_wave3c_gpu_tests
+            SOURCES tests/gles_wave3c_gpu_tests.cpp ${gles_photo_sources}
+            INCLUDES tests/gles_stub third_party
+            LIBRARIES ${gles_stub_libs}
+            DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
+            COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        rawlab_add_test(
+            NAME gpu_gles_hdr
+            TARGET gles_hdr_gpu_tests
+            SOURCES tests/gles_hdr_gpu_tests.cpp src/gpu/gles_hdr.cpp
+            INCLUDES tests/gles_stub src third_party
+            LIBRARIES sony2fuji_core ${gles_stub_libs}
+            DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
+                SONY2FUJI_HDR_LOOK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hdr-look-linear.cube"
+            COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader hdr ci_macos_arm64 ci_macos_x86_64
         )
         # 未接真实硬件适配器前的占位探针：所有平台统一返回 77 SKIP，避免空壳绿灯。
         rawlab_add_test(
@@ -1514,6 +1652,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             TARGET metal_lut_init_retry_tests
             SOURCES tests/metal_lut_init_retry_tests.mm
                 src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+                "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
             LABELS gpu metal lut ci_macos_arm64 ci_macos_x86_64
@@ -1523,6 +1662,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             TARGET metal_lut_bounds_tests
             SOURCES tests/metal_lut_bounds_tests.mm
                 src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+                "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
             LABELS gpu metal lut ci_macos_arm64 ci_macos_x86_64
@@ -1651,14 +1791,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
-    set(tone_libs)
+    set(tone_libs rawlab_hwy)
     if(SONY2FUJI_DENOISE_LIBRARIES)
         list(APPEND tone_libs ${SONY2FUJI_DENOISE_LIBRARIES})
     endif()
     rawlab_add_test(
         NAME basic_controls_v3
         SOURCES tests/basic_controls_v3_tests.cpp
-            src/core/photo_basic_controls_v3.cpp src/core/photo_atmosphere.cpp
+            src/core/photo_basic_controls_v3.cpp src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp
         LIBRARIES ${tone_libs}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -1675,7 +1815,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME atmosphere
-        SOURCES tests/atmosphere_tests.cpp src/core/photo_atmosphere.cpp
+        SOURCES tests/atmosphere_tests.cpp src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_ATMOSPHERE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/atmosphere-v1-reference.json"
         LIBRARIES ${tone_libs}
@@ -1826,6 +1966,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME cpu_parallel_determinism
         SOURCES tests/cpu_parallel_determinism_tests.cpp
+        INCLUDES src
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME cpu_simd_strip
+        SOURCES tests/cpu_simd_strip_tests.cpp
         INCLUDES src
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
@@ -2041,6 +2189,54 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME basic_tone_field_cache
+        SOURCES tests/basic_tone_field_cache_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME clarity_field_cache
+        SOURCES tests/clarity_field_cache_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME wb_interactive_viewport
+        SOURCES tests/wb_interactive_viewport_tests.cpp
+        INCLUDES src
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    if(SONY2FUJI_ENABLE_GPU AND APPLE)
+        rawlab_add_test(
+            NAME metal_wave3a_gpu
+            SOURCES tests/metal_wave3a_gpu_tests.mm
+            INCLUDES src tests
+            DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+            LIBRARIES sony2fuji_core "-framework Metal" "-framework Foundation"
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
+            SKIP_RETURN_CODE 77
+            LABELS gpu metal ci_macos_arm64 ci_macos_x86_64
+        )
+    endif()
+    if(SONY2FUJI_ENABLE_GPU AND (APPLE OR WIN32))
+        rawlab_add_test(
+            NAME d3d11_wave3b_gpu
+            SOURCES tests/d3d11_wave3b_gpu_tests.cpp
+            INCLUDES src tests
+            LIBRARIES sony2fuji_core
+            COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+            ENVIRONMENT "SONY2FUJI_TEST_GPU=1"
+            SKIP_RETURN_CODE 77
+            LABELS gpu d3d11 hw_gpu
+        )
+    endif()
     add_executable(raw_smoke tests/raw_smoke.cpp)
     target_link_libraries(raw_smoke sony2fuji_core)
     if(SONY2FUJI_ENABLE_DNGSDK)
@@ -2129,6 +2325,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME edit_store_sqlite
+        SOURCES tests/edit_store_sqlite_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME canonical_edit_state
         SOURCES tests/canonical_edit_state_tests.cpp
         INCLUDES src third_party
@@ -2144,6 +2348,22 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME binary_params_api
+        SOURCES tests/binary_params_api_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core hdr recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME f16_core_consolidation
+        SOURCES tests/f16_core_consolidation_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_LENSFUN)
         rawlab_add_test(
             NAME lens_database_cache
@@ -2153,6 +2373,34 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LABELS lens ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
     endif()
+    rawlab_add_test(
+        NAME cpu_executor
+        SOURCES tests/cpu_executor_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME m5_surface_contract
+        SOURCES tests/m5_surface_contract_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME hwy_smoke
+        SOURCES tests/hwy_smoke_tests.cpp
+        INCLUDES src tests
+        LIBRARIES sony2fuji_core rawlab_hwy
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME libraw_mobile_parallel
+        SOURCES tests/libraw_mobile_parallel_tests.cpp
+        INCLUDES src ${LIBRAW_INCLUDE_DIRS}
+        LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
+        LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
 endif()
 
 include(cmake/ai-denoise.cmake)

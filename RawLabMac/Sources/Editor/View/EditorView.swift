@@ -5,7 +5,7 @@ import AppKit
 
 struct EditorView: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     private let viewCommands: MacViewCommandState?
     @Environment(\.openWindow) private var openWindow
     @StateObject private var library = PhotoLibrary()
@@ -41,7 +41,7 @@ struct EditorView: View {
     @State private var photoInformation: PhotoInformation?
     @State private var geometryViewState: GeometryViewState?
     @State private var queuedQuickPreset: (preset: AdjustmentPreset, source: UUID)?
-    @StateObject private var hdrDisplay=HDRDisplayState()
+    @State private var hdrDisplay=HDRDisplayState()
     private struct GeometryViewState {
         let file: URL?
         let viewport: PhotoViewport
@@ -101,6 +101,9 @@ struct EditorView: View {
         }
         .frame(minWidth: 950, minHeight: 620)
         .preferredColorScheme(.dark)
+        .onChange(of: clipping, initial: true) { _, enabled in
+            model.setClippingOverlayEnabled(enabled)
+        }
     }
 
     private var fileBrowser: some View {
@@ -229,8 +232,8 @@ struct EditorView: View {
         .onChange(of: model.busy || model.importing || model.exporting || model.aiState.isRunning, initial: true) { _, busy in photoPreviews.isEditorBusy = busy }
         .onChange(of: photoPreviews.isRunningAIThumbnail || photoPreviews.aiPreparationProgress != nil, initial: true) { _, active in model.previewThumbnailAIRunning = active }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in photoPreviews.refresh() }
-        .onReceive(model.$completedEditPreview) { preview in
-            guard let preview else { return }
+        .onChange(of: model.completedEditPreview.map { ObjectIdentifier($0.image) }) { _, _ in
+            guard let preview = model.completedEditPreview else { return }
             photoPreviews.accept(record: preview.record, image: preview.image)
         }
         .onChange(of: model.sourceRevision) { _, _ in
@@ -257,10 +260,7 @@ struct EditorView: View {
         .onChange(of: model.pendingGeometryPresentation) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.settings.geometrySettings) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
         .task(id: model.sourceRevision) {
-            photoInformation = nil
-            guard let file = model.file else { return }
-            let info = await Task.detached(priority: .utility) { PhotoInformation.read(file) }.value
-            if !Task.isCancelled && model.file == file { photoInformation = info }
+            await loadPhotoInformation()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
@@ -536,7 +536,7 @@ struct EditorView: View {
                 let pane = paired ? CGSize(width: horizontal ? (area.size.width - 1) / 2 : area.size.width,
                                            height: horizontal ? area.size.height : (area.size.height - 1) / 2) : area.size
                 let demand = viewport.previewLongEdge(canvas: pane, displayScale: displayScale,
-                    source: CGSize(width: result.nativeWidth ?? result.image.width, height: result.nativeHeight ?? result.image.height),
+                    source: CGSize(width: result.nativeWidth ?? result.pixelWidth, height: result.nativeHeight ?? result.pixelHeight),
                     margin: viewing.margins ? 12 : 0)
                 Group {
                     if paired, let before = model.neutral {
@@ -1040,7 +1040,7 @@ struct EditorView: View {
 
     private func imagePane(_ frame: RenderedImage, title: String, showMask: Bool, wipe: Bool = false) -> some View {
         let activeTargetInput: HSLTargetCanvasInput? = {
-            guard model.result?.image === frame.image else { return nil }
+            guard model.result?.storageIdentity === frame.storageIdentity else { return nil }
             if model.pointColorEyedropperActive { return pointColorEyedropperInput }
             if model.wbProbeActive { return wbProbeInput }
             if model.hslTargetActive { return hslTargetInput }
@@ -1048,7 +1048,7 @@ struct EditorView: View {
             return nil
         }()
         let activeTargetPoint = model.hslTargetActive ? model.hslTargetPoint : (model.curveTargetActive ? model.curveTargetPoint : nil)
-        return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.image.width,
+        return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.pixelWidth,
                     clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? model.neutral : nil,
                     split: wipe ? $viewing.split : nil,
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
@@ -1073,7 +1073,9 @@ struct EditorView: View {
                     inspectionPinMode: model.geometryDraft == nil && model.inspection.pinModeEnabled,
                     onInspectionHover: { point in model.updateInspectionHover(point) },
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
-                    sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil)
+                    sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
+                    detailTiles: model.geometryDraft == nil ? model.detailTiles : [],
+                    onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil)
             .accessibilityElement(children: .contain).accessibilityLabel(title)
             .accessibilityActions {
                 if canHoldBefore {
@@ -1086,6 +1088,17 @@ struct EditorView: View {
 
     private func exitHSLTarget() {
         model.cancelHSLTarget(); model.hslTargetEnabled = false
+    }
+
+    private func loadPhotoInformation() async {
+        photoInformation = nil
+        guard let file = model.file else { return }
+        let info: PhotoInformation? = await Task.detached(priority: .utility) {
+            PhotoInformation.read(file)
+        }.value
+        if !Task.isCancelled && model.file == file {
+            photoInformation = info
+        }
     }
 
     private func exitCurveTarget() {

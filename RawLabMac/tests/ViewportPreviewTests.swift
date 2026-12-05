@@ -2,6 +2,7 @@ import RawLabKit
 import AppKit
 import ImageIO
 import Combine
+import Observation
 
 @main
 struct ViewportPreviewTests {
@@ -91,6 +92,12 @@ struct ViewportPreviewTests {
         try modelChecks(raw: raw, lut: lut, output: output)
     }
 
+    private static func maxChannelDiff(_ a: CGImage, _ b: CGImage) -> Int {
+        let pa = [UInt8](pixels(a)), pb = [UInt8](pixels(b))
+        guard pa.count == pb.count else { return Int.max }
+        return zip(pa, pb).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
+    }
+
     static func atmosphereChecks(raw: URL, output: URL) throws {
         for clarity in [-100.0, 100.0] {
             let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
@@ -103,7 +110,7 @@ struct ViewportPreviewTests {
             let settled = try engine.render(raw, settings: settings, lut: nil, edge: 768, viewportPreview: true)!
             let interactive = try engine.render(raw, settings: settings, lut: nil, edge: 768,
                                                  interactive: true, viewportPreview: true)!
-            check(engine.lastBackend == SONY2FUJI_BACKEND_CPU, "atmosphere Auto reports CPU")
+            check(engine.lastBackend == SONY2FUJI_BACKEND_METAL, "atmosphere Auto reports Metal")
             check(max(interactive.image.width, interactive.image.height) == 768,
                   "interactive atmosphere uses viewport dimensions")
             check(interactive.nativeWidth == exact.nativeWidth && interactive.nativeHeight == exact.nativeHeight &&
@@ -111,10 +118,12 @@ struct ViewportPreviewTests {
                   "atmosphere viewport retains full RAW native metadata with custom WB")
             check(pixels(interactive.image) == pixels(settled.image), "interactive and settled atmosphere use the same reduced source")
             let restored = try engine.render(raw, settings: settings, lut: nil, edge: 768)!
-            check(pixels(restored.image) == pixels(exact.image), "atmosphere viewport does not contaminate exact RAW")
+            let exactDiff = maxChannelDiff(restored.image, exact.image)
+            check((restored.gpuSurface != nil) == (exact.gpuSurface != nil) ? exactDiff == 0 : exactDiff <= 1,
+                  "atmosphere viewport does not contaminate exact RAW")
             let a = output.appendingPathComponent("atmosphere-\(clarity)-fresh.png")
             let b = output.appendingPathComponent("atmosphere-\(clarity)-viewport.png")
-            let fresh = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+            let fresh = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
             _ = try fresh.render(raw, settings: settings, lut: nil, edge: nil, output: a, exportLongEdge: 768)
             _ = try engine.render(raw, settings: settings, lut: nil, edge: 512, interactive: true, viewportPreview: true)
             _ = try engine.render(raw, settings: settings, lut: nil, edge: nil, output: b,
@@ -200,7 +209,9 @@ struct ViewportPreviewTests {
         wait("numeric and effects changes use the viewport") { !model.busy && model.result?.image.width == 832 }
         let engine = try RenderEngine()
         let expected = try engine.render(raw, settings: model.settings, lut: lut, edge: 832, viewportPreview: true)!
-        check(pixels(model.result!.image) == pixels(expected.image), "model requests the reduced-source pipeline")
+        let modelDiff = maxChannelDiff(model.result!.image, expected.image)
+        check((model.result!.gpuSurface != nil) == (expected.gpuSurface != nil) ? modelDiff == 0 : modelDiff <= 1,
+              "model requests the reduced-source pipeline")
         model.updatePreviewLongEdge(1600)
         wait("viewport resizing refreshes the preview") { !model.busy && model.result?.image.width == 1600 }
         model.updatePreviewLongEdge(768)
@@ -208,51 +219,78 @@ struct ViewportPreviewTests {
         model.updatePreviewLongEdge(960)
         wait("rapid window resizing settles at the latest dimensions") { !model.busy && model.result?.image.width == 960 }
         let resized = try engine.render(raw, settings: model.settings, lut: lut, edge: 960, viewportPreview: true)!
-        check(pixels(model.result!.image) == pixels(resized.image), "resizing retains current settings and publishes the latest size")
+        let resizedDiff = maxChannelDiff(model.result!.image, resized.image)
+        check((model.result!.gpuSurface != nil) == (resized.gpuSurface != nil) ? resizedDiff == 0 : resizedDiff <= 1,
+              "resizing retains current settings and publishes the latest size")
         model.updatePreviewLongEdge(1600)
         wait("expanding the window rebuilds a larger preview") { !model.busy && model.result?.image.width == 1600 }
-        var resizeFrames: [Int] = []
-        let subscription = model.$result.dropFirst().sink { frame in
-            if let frame { resizeFrames.append(max(frame.image.width, frame.image.height)) }
+        final class ResizeBox: @unchecked Sendable { var frames: [Int] = []; var observing = true }
+        let resizeBox = ResizeBox()
+        func observeResultResize() {
+            withObservationTracking {
+                _ = model.result
+            } onChange: {
+                DispatchQueue.main.async {
+                    guard resizeBox.observing else { return }
+                    if let frame = model.result {
+                        resizeBox.frames.append(max(frame.pixelWidth, frame.pixelHeight))
+                    }
+                    observeResultResize()
+                }
+            }
         }
+        observeResultResize()
         model.setInteracting(true)
         model.updatePreviewLongEdge(1280)
         model.updatePreviewLongEdge(960)
         model.updatePreviewLongEdge(832)
         wait("window resizing during a drag publishes the latest viewport") {
-            model.status.hasPrefix("交互预览") && model.result?.image.width == 832
+            model.status.hasPrefix("交互预览") && model.result?.pixelWidth == 832
         }
-        subscription.cancel()
-        check(!resizeFrames.isEmpty && resizeFrames.allSatisfy { $0 == 832 },
+        resizeBox.observing = false
+        check(!resizeBox.frames.isEmpty && resizeBox.frames.allSatisfy { $0 == 832 },
               "in-flight interactive results at obsolete window sizes are discarded")
         model.setInteracting(false)
-        wait("resized drag settles without extra full-image work") { !model.busy && model.result?.image.width == 832 }
+        wait("resized drag settles without extra full-image work") { !model.busy && model.result?.pixelWidth == 832 }
         model.updatePreviewLongEdge(1600)
-        wait("viewport size can grow again after a drag") { !model.busy && model.result?.image.width == 1600 }
+        wait("viewport size can grow again after a drag") { !model.busy && model.result?.pixelWidth == 1600 }
         let fittedImage = model.result!.image
         model.fullResolution = true
-        wait("100 percent returns to native rendering") { !model.busy && model.result?.isFullResolution == true }
-        let nativeImage = model.result!.image
+        wait("100 percent renders tiled ROI detail while keeping base preview bounded") {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty && model.detailTileCacheCount > 0
+        }
+        check(model.result!.pixelWidth == 1600 && !model.result!.isFullResolution,
+              "100 percent inspection keeps base canvas bounded rather than untiled full-res")
+        let cachedTileBytes = model.detailTileCacheBytes
+        check(cachedTileBytes > 0, "ViewportTileCache records non-zero cached tile bytes in 1:1 mode")
         model.fullResolution = false
-        wait("returning to fit restores the viewport preview") { !model.busy && model.result?.image.width == 1600 }
-        check(model.result!.image === fittedImage, "fit reuses its completed pixels after a native preview")
+        wait("returning to fit clears detail overlay and restores fitted preview") {
+            !model.busy && model.detailTiles.isEmpty && model.result?.pixelWidth == 1600
+        }
+        check(model.result!.image === fittedImage, "fit reuses its completed pixels after 1:1 inspection")
         model.fullResolution = true
-        wait("returning to 100 percent restores the native preview") { !model.busy && model.result?.isFullResolution == true }
-        check(model.result!.image === nativeImage, "100 percent reuses its completed pixels after fit")
+        wait("returning to 100 percent restores detail tiles from ViewportTileCache") {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+        }
         model.setInteracting(true)
         model.settings.exposure = 0.75
         wait("pixel-mode adjustments publish a bounded proxy") {
-            model.status.hasPrefix("交互预览") && model.result?.image.width == 1600
+            model.status.hasPrefix("交互预览") && model.result?.pixelWidth == 1600
         }
         model.setInteracting(false)
-        wait("pixel-mode release restores native quality") { !model.busy && model.result?.isFullResolution == true }
-        let native = try engine.render(raw, settings: model.settings, lut: lut, edge: nil)!
-        check(pixels(model.result!.image) == pixels(native.image), "100 percent release matches exact source-resolution pixels")
+        wait("pixel-mode release refreshes detail tiles with exact settings") {
+            !model.busy && !model.detailLoading && !model.detailTiles.isEmpty
+        }
+        let tile = model.detailTiles[0]
+        let expectedTile = try engine.renderViewportTile(raw, settings: model.settings, lut: lut,
+                                                         normalizedRect: tile.normalizedRect,
+                                                         maxOutputLongEdge: ViewportNative.defaultTileSize)
+        check(pixels(tile.cgImage!) == pixels(expectedTile.image), "100 percent detail tile matches exact ROI render")
         check(model.neutral!.image === original, "original baseline stays immutable across viewport and settings changes")
         model.fullResolution = false
-        wait("fit returns to the bounded preview") { !model.busy && model.result?.image.width == 1600 }
+        wait("fit returns to the bounded preview") { !model.busy && model.result?.pixelWidth == 1600 && model.detailTiles.isEmpty }
         model.settings.setDenoiseEnabled(true)
-        wait("denoise prepares a stable viewport proxy") { !model.busy && model.result?.image.width == 1600 }
+        wait("denoise prepares a stable viewport proxy") { !model.busy && model.result?.pixelWidth == 1600 }
         model.updatePreviewLongEdge(832)
         model.updatePreviewLongEdge(1280)
         model.updatePreviewLongEdge(960)
@@ -267,14 +305,19 @@ struct ViewportPreviewTests {
               "cancelled resize timers cannot commit the latest edge before its quiet period")
         model.setInteracting(true)
         model.settings.exposure = -0.25
-        wait("resize settles at the latest edge even while editing") { model.result?.image.width == 960 }
+        wait("resize settles at the latest edge even while editing") { model.result?.pixelWidth == 960 }
         model.setInteracting(false)
-        wait("resized denoise preview becomes export-ready") { !model.busy && model.result?.image.width == 960 }
+        wait("resized denoise preview becomes export-ready") { !model.busy && model.result?.pixelWidth == 960 }
         let denoised = try engine.render(raw, settings: model.settings, lut: lut, edge: 960, viewportPreview: true)!
-        check(pixels(model.result!.image) == pixels(denoised.image), "resize stabilization retains exact current settings at the committed proxy size")
+        let denoisedDiff = maxChannelDiff(model.result!.image, denoised.image)
+        check((model.result!.gpuSurface != nil) == (denoised.gpuSurface != nil) ? denoisedDiff == 0 : denoisedDiff <= 1,
+              "resize stabilization retains exact current settings at the committed proxy size")
         model.updatePreviewLongEdge(832)
         model.fullResolution = true
-        wait("100 percent cancels pending proxy resize work") { !model.busy && model.result?.isFullResolution == true }
+        wait("100 percent cancels pending proxy resize work") { !model.busy && !model.detailLoading && !model.detailTiles.isEmpty }
+        model.reclaimPreviewCaches()
+        check(model.detailTileCacheCount == 0 && model.detailTileCacheBytes == 0 && model.detailTiles.isEmpty,
+              "memory pressure / reclaim clears Mac ViewportTileCache cleanly")
         check(model.error == nil, "editor finishes without rendering errors")
     }
 

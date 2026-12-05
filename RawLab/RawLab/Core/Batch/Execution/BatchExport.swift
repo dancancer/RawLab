@@ -1,4 +1,6 @@
 import RawLabKit
+import RawLabNativeTypes
+import Observation
 import Photos
 import PhotosUI
 import SwiftUI
@@ -24,30 +26,31 @@ struct IOSCollectionBatchHandoff {
     }
 }
 
-final class BatchExportModel: ObservableObject {
+@Observable
+final class BatchExportModel {
     typealias JPEGWriter = (Data, String, BatchTarget, (String) throws -> Void) throws -> Void
 
-    @Published private(set) var job: BatchExportJob
-    @Published private(set) var isRunning = false
-    @Published private(set) var isPreparing = false
-    @Published private(set) var isStopping = false
-    @Published private(set) var isReady = false
-    @Published private(set) var fileExportURLs: [URL]?
-    @Published private(set) var fileExportStatus: FileExportStatus = .none
-    @Published var shouldPresentFileExport = false
-    @Published var validationMessage: String?
-    var onDiscard: () -> Void = { }
-    var onUsage: (UsageEvent) -> Void = { _ in }
-    var onStart: ((UUID) -> Void)?
+    private(set) var job: BatchExportJob
+    private(set) var isRunning = false
+    private(set) var isPreparing = false
+    private(set) var isStopping = false
+    private(set) var isReady = false
+    private(set) var fileExportURLs: [URL]?
+    private(set) var fileExportStatus: FileExportStatus = .none
+    var shouldPresentFileExport = false
+    var validationMessage: String?
+    @ObservationIgnored var onDiscard: () -> Void = { }
+    @ObservationIgnored var onUsage: (UsageEvent) -> Void = { _ in }
+    @ObservationIgnored var onStart: ((UUID) -> Void)?
 
-    private let journalStore: BatchJournalStore?
-    private let jpegWriter: JPEGWriter?
-    let editPersistence: EditPersistence?
-    let queue = DispatchQueue(label: "com.rawlab.batch", qos: .userInitiated)
-    private let cancellation = NSLock()
-    private var didCancel = false
-    private var backgroundInterruption = false
-    private(set) var hdrPreparation: IOSHDRBatchPreparation?
+    @ObservationIgnored private let journalStore: BatchJournalStore?
+    @ObservationIgnored private let jpegWriter: JPEGWriter?
+    @ObservationIgnored let editPersistence: EditPersistence?
+    @ObservationIgnored let queue = DispatchQueue(label: "com.rawlab.batch", qos: .userInitiated)
+    @ObservationIgnored private let cancellation = NSLock()
+    @ObservationIgnored private var didCancel = false
+    @ObservationIgnored private var backgroundInterruption = false
+    @ObservationIgnored private(set) var hdrPreparation: IOSHDRBatchPreparation?
 
     enum FileExportStatus: Equatable {
         case none
@@ -289,67 +292,84 @@ final class BatchExportModel: ObservableObject {
         }
         let resolveX3fMode = BatchExportJob.x3fModeResolver(store: editPersistence)
         queue.async { [self] in
+            BatchPipelineBudget.recommendedConcurrencyProvider = { stage in
+                Int(sony2fuji_executor_recommended_concurrency(stage))
+            }
+            let budget = BatchPipelineBudget.fromCoreExecutor()
+            let attemptedLock = NSLock()
             var attempted = Set<String>()
             do {
-                snapshot=try freezeHDRJob(snapshot,journal:journalStore)
+                let runSnapshot = try freezeHDRJob(snapshot, journal: journalStore)
                 let result: BatchExportJob
-                if snapshot.outputFormat == .renderedDNG {
-                    result = try BatchExportRunner.run(job: snapshot, journalStore: journalStore,
+                if runSnapshot.outputFormat == .renderedDNG {
+                    result = try BatchExportRunner.run(job: runSnapshot, journalStore: journalStore,
+                        budget: budget,
                         render: { target, resolvedSettings in
                             return try self.renderDNG(target: target, settings: resolvedSettings,
-                                                      look: snapshot.look(for: target),
-                                                      longEdge: snapshot.longEdge(for: target), jobID: snapshot.id)
+                                                      look: runSnapshot.look(for: target),
+                                                      longEdge: runSnapshot.longEdge(for: target), jobID: runSnapshot.id)
                         },
                         write: { file, name, _, checkpoint in
                             try BatchFileWriter.write(file: file, outputName: name,
-                                                      jobID: snapshot.id, checkpoint: checkpoint)
+                                                      jobID: runSnapshot.id, checkpoint: checkpoint)
                         },
                         cleanup: { file in try? FileManager.default.removeItem(at: file) },
                         shouldCancel: { self.isCancellationRequested },
                         didUpdate: { updated in
-                            attempted.formUnion(updated.targets.filter { $0.status == .processing }.map(\.id))
-                            snapshot = updated
+                            attemptedLock.withLock {
+                                attempted.formUnion(updated.targets.filter { $0.status == .processing }.map(\.id))
+                            }
                             DispatchQueue.main.async { self.job = updated }
                         },
                         onlyIDs: failedIDs, didFail: logFailure, resolveX3fMode: resolveX3fMode)
                 } else if let jpegWriter {
-                    result = try BatchExportRunner.run(job: snapshot, journalStore: journalStore,
+                    result = try BatchExportRunner.run(job: runSnapshot, journalStore: journalStore,
+                        budget: budget,
                         render: { target, resolvedSettings in
-                            return try self.render(target: target, settings: resolvedSettings,
-                                                   look: snapshot.look(for: target),
-                                                   longEdge: snapshot.longEdge(for: target), format: snapshot.outputFormat,
-                                                   outputSharpening: target.frozen?.effectiveOutputSharpening ?? snapshot.effectiveOutputSharpening)
+                            return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
+                                                                 look: runSnapshot.look(for: target),
+                                                                 longEdge: runSnapshot.longEdge(for: target), format: runSnapshot.outputFormat,
+                                                                 outputSharpening: target.frozen?.effectiveOutputSharpening ?? runSnapshot.effectiveOutputSharpening)
                         },
-                        write: jpegWriter,
+                        write: { payload, name, target, checkpoint in
+                            let data = try self.encodeRenderPayload(payload)
+                            try jpegWriter(data, name, target, checkpoint)
+                        },
                         shouldCancel: { self.isCancellationRequested },
                         didUpdate: { updated in
-                            attempted.formUnion(updated.targets.filter { $0.status == .processing }.map(\.id))
-                            snapshot = updated
+                            attemptedLock.withLock {
+                                attempted.formUnion(updated.targets.filter { $0.status == .processing }.map(\.id))
+                            }
                             DispatchQueue.main.async { self.job = updated }
                         },
                         onlyIDs: failedIDs, didFail: logFailure, resolveX3fMode: resolveX3fMode)
                 } else {
                     try PhotoLibraryBatchWriter.authorize()
-                    result = try BatchExportRunner.run(job: snapshot, journalStore: journalStore,
+                    result = try BatchExportRunner.run(job: runSnapshot, journalStore: journalStore,
+                        budget: budget,
                         render: { target, resolvedSettings in
-                            return try self.render(target: target, settings: resolvedSettings,
-                                                   look: snapshot.look(for: target),
-                                                   longEdge: snapshot.longEdge(for: target), format: snapshot.outputFormat,
-                                                   outputSharpening: target.frozen?.effectiveOutputSharpening ?? snapshot.effectiveOutputSharpening)
+                            return try self.renderDevelopPayload(target: target, settings: resolvedSettings,
+                                                                 look: runSnapshot.look(for: target),
+                                                                 longEdge: runSnapshot.longEdge(for: target), format: runSnapshot.outputFormat,
+                                                                 outputSharpening: target.frozen?.effectiveOutputSharpening ?? runSnapshot.effectiveOutputSharpening)
                         },
-                        write: { data, name, target, checkpoint in
+                        write: { payload, name, target, checkpoint in
+                            let data = try self.encodeRenderPayload(payload)
                             try PhotoLibraryBatchWriter.write(data: data, outputName: name,
                                                               target: target, checkpoint: checkpoint)
                         },
                         shouldCancel: { self.isCancellationRequested },
                         didUpdate: { updated in
-                            attempted.formUnion(updated.targets.filter { $0.status == .processing }.map(\.id))
-                            snapshot = updated
+                            attemptedLock.withLock {
+                                attempted.formUnion(updated.targets.filter { $0.status == .processing }.map(\.id))
+                            }
                             DispatchQueue.main.async { self.job = updated }
                         },
                         onlyIDs: failedIDs, didFail: logFailure, resolveX3fMode: resolveX3fMode)
                 }
-                let failed = result.targets.filter { attempted.contains($0.id) && $0.status == .failed }.count
+                let failed = attemptedLock.withLock {
+                    result.targets.filter { attempted.contains($0.id) && $0.status == .failed }.count
+                }
                 DispatchQueue.main.async {
                     self.job = result
                     if self.backgroundInterruption && result.status == .cancelled { self.job.status = .interrupted }

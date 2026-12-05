@@ -112,13 +112,15 @@ internal static class HDRSourceCache
         string? cameraAIKey = null,
         string? temporaryRoot = null,
         string? cameraProfileDirectory = null,
-        DecodeDelegate? decode = null)
+        DecodeDelegate? decode = null,
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null)
     {
-        var decodeFn = decode ?? DefaultDecode;
         if (final)
         {
             Clear();
-            var owner = decodeFn(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory);
+            var owner = decode != null
+                ? decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory)
+                : HDRNative.Decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker);
             return new(owner, owner.Dispose);
         }
 
@@ -204,7 +206,9 @@ internal static class HDRSourceCache
             HDRPairOwner decoded;
             try
             {
-                decoded = decodeFn(path, HDRIntent.Preview, edge, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory);
+                decoded = decode != null
+                    ? decode(path, HDRIntent.Preview, edge, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory)
+                    : HDRNative.Decode(path, HDRIntent.Preview, edge, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker);
             }
             catch (OperationCanceledException oce)
             {
@@ -261,18 +265,6 @@ internal static class HDRSourceCache
             return new(entry.Owner, () => Release(entry));
         }
     }
-
-    private static HDRPairOwner DefaultDecode(
-        string path,
-        HDRIntent intent,
-        uint edge,
-        HDRSourceInfo info,
-        Native.Session? session,
-        HDRCameraDevelopmentSettings? development,
-        bool cameraAIEnabled,
-        string? temporaryRoot,
-        string? cameraProfileDirectory) =>
-        HDRNative.Decode(path, intent, edge, info, session, development, cameraAIEnabled, temporaryRoot, cameraProfileDirectory);
 
     private static void RemoveInFlight(InFlightDecode target)
     {

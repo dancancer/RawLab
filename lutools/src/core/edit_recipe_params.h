@@ -164,6 +164,13 @@ struct CanonicalSdrRecipe {
     RenderParams toRenderParams() const;
 };
 
+struct ValidatedSdrEditState {
+    WaveletDenoiseOptions wavelet{};
+    ToneCurve masterCurve{};
+    std::array<ToneCurve, 3> channelCurves{};
+    GeometryOptions geometry{};
+};
+
 struct CanonicalEditState {
     bool isHdr = false;
     uint32_t schemaVersion = 17;
@@ -233,6 +240,8 @@ struct CanonicalEditState {
         uint32_t longEdge,
         bool defaultLegacySonyCrop
     ) const;
+    bool validateSdr(ValidatedSdrEditState& out) const;
+    bool validateHdr(std::string* error = nullptr) const;
 };
 
 enum class RecipeParseMode : uint32_t {

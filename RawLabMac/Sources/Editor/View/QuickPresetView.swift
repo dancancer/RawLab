@@ -2,7 +2,7 @@ import RawLabKit
 import SwiftUI
 
 struct QuickPresetView: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @State private var presets: [AdjustmentPreset] = []
     @State private var libraryError: String?
 

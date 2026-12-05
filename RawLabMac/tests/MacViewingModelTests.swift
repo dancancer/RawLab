@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 
 @main struct MacViewingModelTests {
     static var count = 0
@@ -41,17 +42,32 @@ import Combine
             try check(measured?.histogram == expected, "padded RGBA counts exact RGB bins and ignores alpha/padding")
         }
         try check(measured?.histogram == expected, "statistics own counts after input access ends")
-        let mask = measured!.clipping
+        let mask = measured!.clipping!
         let maskPixels: [UInt8] = [0,130,255,160, 255,0,0,160, 255,0,0,160,
                                    255,0,0,160, 255,0,0,160, 0,0,0,0]
         try check(mask.width == 3 && mask.height == 2 && mask.bytesPerRow == 12 &&
                   mask.dataProvider!.data! as Data == Data(maskPixels),
                   "Swift clipping image owns exact dimensions, stride and pixels after native mask release")
+        try pixels.withUnsafeBytes { bytes in
+            var buffer = sony2fuji_buffer()
+            buffer.data = UnsafeMutableRawPointer(mutating: bytes.baseAddress)
+            buffer.width = 3; buffer.height = 2; buffer.stride_bytes = 16; buffer.size_bytes = pixels.count
+            buffer.pixel_format = SONY2FUJI_PIXEL_RGBA8
+            let noMask = PreviewStatistics.analyze(&buffer, includeClipping: false)!
+            try check(noMask.clipping == nil && noMask.histogram == expected &&
+                      noMask.shadows == measured!.shadows && noMask.highlights == measured!.highlights,
+                      "includeClipping: false skips clipping mask while preserving exact histogram and percentages")
+        }
         var invalid = sony2fuji_buffer()
         try check(PreviewStatistics.analyze(&invalid) == nil, "invalid native buffer reports unavailable statistics")
         let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
         let expectedFrame = try engine.render(fixture, settings: Adjustments(), lut: nil, edge: 512)!
         try histogramMatches(expectedFrame, "CPU RAW preview")
+        let noClippingFrame = try engine.render(fixture, settings: Adjustments(), lut: nil, edge: 512, includeClipping: false)!
+        try check(noClippingFrame.clipping == nil && noClippingFrame.histogram == expectedFrame.histogram &&
+                  noClippingFrame.shadows == expectedFrame.shadows && noClippingFrame.highlights == expectedFrame.highlights &&
+                  noClippingFrame.image.dataProvider!.data! as Data == expectedFrame.image.dataProvider!.data! as Data,
+                  "RenderEngine includeClipping: false omits clipping mask while preserving exact pixels and statistics")
         var calls = 0
         let unavailable = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF, statisticsProvider: { _ in
             calls += 1
@@ -113,8 +129,17 @@ import Combine
         let model = EditorModel(lookDirectory: output.appendingPathComponent("looks"), editDirectory: output.appendingPathComponent("edits"), batchDirectory: output.appendingPathComponent("batch"))
         model.films = []; model.updatePreviewLongEdge(512); model.open(file)
         try wait("initial RAW pair accepted") { !model.busy && model.result != nil && model.neutral != nil }
+        try check(!model.clippingOverlayEnabled && model.result?.clipping == nil && model.neutral?.clipping == nil,
+                  "initial SDR render skips clipping mask while clipping overlay is off")
         try histogramMatches(model.result!, "accepted after")
         try histogramMatches(model.neutral!, "accepted neutral")
+        model.setClippingOverlayEnabled(true)
+        try wait("toggling clipping overlay on generates result clipping mask on demand") {
+            !model.busy && model.result?.clipping != nil
+        }
+        try check(model.neutral?.clipping == nil, "neutral reference frame still omits clipping mask when clipping is enabled")
+        model.setClippingOverlayEnabled(false)
+        try wait("toggling clipping overlay off settles") { !model.busy }
         let original = model.neutral!.image
         model.settings.exposure = 0.6
         try wait("user exposure changes after frame only") { !model.busy && model.error == nil }
@@ -206,6 +231,46 @@ import Combine
         model.schedule()
         try wait("restored RAW retry accepts current exact pair") { !model.busy && model.error == nil && !model.previewOutdated }
         #endif
+        try checkObservableSliceIsolationAndLifetime(output: output)
         print("PASS: \(count) Mac view/reference model checks")
+    }
+
+    static func checkObservableSliceIsolationAndLifetime(output: URL) throws {
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let settingsInvalidated = Counter()
+        let canvasInvalidated = Counter()
+        weak var weakModel: EditorModel?
+        try autoreleasepool {
+            let scoped = EditorModel(
+                lookDirectory: output.appendingPathComponent("obs-looks"),
+                editDirectory: output.appendingPathComponent("obs-edits"),
+                batchDirectory: output.appendingPathComponent("obs-batch")
+            )
+            weakModel = scoped
+            withObservationTracking {
+                _ = scoped.settingsState.settings
+            } onChange: {
+                settingsInvalidated.value += 1
+            }
+            withObservationTracking {
+                _ = scoped.canvasState.result
+            } onChange: {
+                canvasInvalidated.value += 1
+            }
+            // Mutate unrelated slices (statusStateSlice, toolState) -> must NOT invalidate settings or canvas.
+            scoped.busy = true
+            scoped.error = "transient"
+            scoped.inspection.pinModeEnabled = true
+            scoped.wbProbeSampling = true
+            try check(settingsInvalidated.value == 0, "unrelated slice mutations do not invalidate EditorModel.settingsState")
+            try check(canvasInvalidated.value == 0, "unrelated slice mutations do not invalidate EditorModel.canvasState")
+            // Mutate settings -> invalidates settingsState ONLY, not canvasState.
+            scoped.settings.exposure = 0.4
+            try check(settingsInvalidated.value == 1, "settingsState mutation notifies settingsState tracker")
+            try check(canvasInvalidated.value == 0, "settingsState mutation does not spuriously invalidate canvasState")
+            scoped.reclaimPreviewCaches()
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        try check(weakModel == nil, "EditorModel deallocates cleanly without retain cycles")
     }
 }

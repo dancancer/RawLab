@@ -1,8 +1,9 @@
 import RawLabKit
 import Foundation
 import CoreGraphics
+import IOSurface
 
-final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage {
+final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage, HDRSurfaceDisplayImage {
     let image: HDRImage
     let statistics: HDRStatistics
     let sdrImage: CGImage
@@ -116,6 +117,37 @@ final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage {
         }
         guard status == SONY2FUJI_STATUS_OK else { throw HDRDisplayFailure(displayStatus: status) }
         return bytes
+    }
+
+    func renderDisplaySurface(_ parameters: HDRDisplayParameters, toSurface surface: AnyObject) throws -> Bool {
+        let ioSurface = unsafeBitCast(surface, to: IOSurfaceRef.self)
+        return try image.withPair { pair in
+            var hdr = pair.pointee.hdr
+            var sdr = pair.pointee.sdr
+            var flags = SONY2FUJI_HDR_DISPLAY_P3.rawValue | SONY2FUJI_HDR_DISPLAY_CLAMP_SDR.rawValue
+            if parameters.mode == .sdr { flags |= SONY2FUJI_HDR_DISPLAY_SDR.rawValue }
+            if parameters.falseColor { flags |= SONY2FUJI_HDR_DISPLAY_FALSE_COLOR.rawValue }
+            var desc = sony2fuji_gpu_surface_desc_v1()
+            desc.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION
+            desc.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_surface_desc_v1>.size)
+            desc.surface_kind = UInt32(SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE.rawValue)
+            desc.pixel_format = UInt32(SONY2FUJI_PIXEL_RGBA16.rawValue)
+            desc.width = hdr.width
+            desc.height = hdr.height
+            desc.stride_bytes = UInt32(IOSurfaceGetBytesPerRow(ioSurface))
+            desc.native_handle = Unmanaged.passUnretained(ioSurface).toOpaque()
+            let status = sony2fuji_hdr_display_surface(
+                &hdr,
+                &sdr,
+                Float(parameters.safeHeadroom),
+                statistics.headroom,
+                flags,
+                &desc
+            )
+            if status == SONY2FUJI_STATUS_OK { return true }
+            if status == SONY2FUJI_STATUS_UNSUPPORTED { return false }
+            throw HDRDisplayFailure(displayStatus: status)
+        }
     }
 }
 

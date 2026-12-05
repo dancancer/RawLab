@@ -8,20 +8,16 @@ namespace rawlab::jni {
 std::mutex hdrPairsMutex;
 std::unordered_map<jlong, std::shared_ptr<const HdrPairOwner>> hdrPairs;
 
-} // namespace rawlab::jni
-
-using namespace rawlab::jni;
+std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id) {
+    std::lock_guard<std::mutex> lock(hdrPairsMutex);
+    const auto found = hdrPairs.find(id);
+    if (found == hdrPairs.end()) throw std::invalid_argument("HDR pair is closed");
+    return found->second;
+}
 
 namespace {
 
 jlong nextHdrPairId = 1;
-
-struct HDRStatusError : std::runtime_error {
-    sony2fuji_status status;
-    sony2fuji_hdr_diagnostic_v1 diagnostic;
-    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail)
-        : std::runtime_error("HDR processing failed"), status(value), diagnostic(detail) {}
-};
 
 void throwHDRFailure(JNIEnv* env, const std::exception& error) {
     const auto* detail = dynamic_cast<const HDRStatusError*>(&error);
@@ -41,6 +37,8 @@ void throwHDRFailure(JNIEnv* env, const std::exception& error) {
     }
 }
 
+} // namespace
+
 void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept {
     try {
         throw;
@@ -55,13 +53,6 @@ void handleHdrException(JNIEnv* env, const char* oomMessage) noexcept {
     } catch (...) {
         throwJava(env, "java/io/IOException", "HDR processing failed");
     }
-}
-
-std::shared_ptr<const HdrPairOwner> acquireHdrPair(jlong id) {
-    std::lock_guard<std::mutex> lock(hdrPairsMutex);
-    const auto found = hdrPairs.find(id);
-    if (found == hdrPairs.end()) throw std::invalid_argument("HDR pair is closed");
-    return found->second;
 }
 
 jlong retainHdrPair(sony2fuji_hdr_image_pair_v1 value) {
@@ -89,31 +80,6 @@ void releaseHdrPair(jlong id) {
         }
     }
 }
-
-struct ProgressScope {
-    sony2fuji_session* session;
-    JNIEnv* env;
-    jobject listener;
-    jmethodID method;
-
-    static void onProgress(void* context, uint32_t completed, uint32_t total) {
-        auto& self = *static_cast<ProgressScope*>(context);
-        if (!self.env || !self.listener || !self.method || total == 0) return;
-        const auto permille = static_cast<jint>(std::min<uint64_t>(1000, (uint64_t(completed) * 1000) / total));
-        self.env->CallVoidMethod(self.listener, self.method, permille);
-        if (self.env->ExceptionCheck()) self.env->ExceptionClear();
-    }
-
-    ProgressScope(sony2fuji_session* owner, JNIEnv* e, jobject l)
-        : session(owner), env(e), listener(l),
-          method(l ? jniCache(e).hdrProgressListener.onProgress : nullptr) {
-        if (session && listener && method) sony2fuji_session_set_hdr_progress_callback(session, onProgress, this);
-    }
-
-    ~ProgressScope() {
-        if (session && listener && method) sony2fuji_session_set_hdr_progress_callback(session, nullptr, nullptr);
-    }
-};
 
 struct OptionalHdrSessionScopes {
     std::unique_ptr<SessionGuard> guard;
@@ -201,7 +167,9 @@ jlong finishPair(const CancellationScope* cancellation, sony2fuji_status status,
     return retainHdrPair(result);
 }
 
-} // namespace
+} // namespace rawlab::jni
+
+using namespace rawlab::jni;
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(JNIEnv* env, jclass, jstring path) {
@@ -588,6 +556,18 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeSdrBitmap(JNIEnv* env, jcla
         }
         if (status != SONY2FUJI_STATUS_OK) throw std::runtime_error("SDR bitmap encoding failed");
     } catch (...) { handleHdrException(env, "Not enough memory for SDR bitmap"); }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(JNIEnv* env, jclass, jlong pairId) {
+    try {
+        auto owner = acquireHdrPair(pairId);
+        std::lock_guard<std::mutex> lock(hdrPairsMutex);
+        const jlong id = nextHdrPairId++;
+        hdrPairs.emplace(id, std::move(owner));
+        return id;
+    } catch (...) { handleHdrException(env, "Not enough memory to retain HDR pair"); }
+    return 0;
 }
 
 extern "C" JNIEXPORT void JNICALL

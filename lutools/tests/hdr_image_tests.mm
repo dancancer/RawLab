@@ -2,6 +2,7 @@
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "platform/hdr_image.h"
 #include "core/hdr_jpeg.h"
+#include "core/hdr_srgb_lut.h"
 #import <Foundation/Foundation.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -148,8 +149,200 @@ void tiledExports(NSURL* directory) API_AVAILABLE(macos(15.0), ios(18.0)) {
     dngConfig.output_format = SONY2FUJI_OUTPUT_DNG; dngConfig.quality = 95;
     require(sony2fuji_hdr_export_sdr(&rendered, &dngConfig, dngReference.c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
         "Full-frame DNG reference failed");
-    require(run(dng, SONY2FUJI_HDR_TILED_SDR_DNG) == SONY2FUJI_STATUS_OK && read(dng) == read(dngReference),
-        "Tiled DNG differs from the full-frame pixels, tags or previews");
+    require(run(dng, SONY2FUJI_HDR_TILED_SDR_DNG) == SONY2FUJI_STATUS_OK,
+        "Tiled DNG export from raster source failed");
+    {
+        struct TiffCloseGuard {
+            TIFF* tif = nullptr;
+            ~TiffCloseGuard() { if (tif) TIFFClose(tif); }
+        } actualTif{TIFFOpen(dng.c_str(), "r")}, refTif{TIFFOpen(dngReference.c_str(), "r")};
+        require(actualTif.tif && refTif.tif, "Cannot open tiled/reference DNG for parity verification");
+
+        uint32_t thumbW0 = 0, thumbH0 = 0, thumbW1 = 0, thumbH1 = 0;
+        uint16_t comp0 = 0, comp1 = 0, photo0 = 0, photo1 = 0, ori0 = 0, ori1 = 0;
+        uint16_t subCount0 = 0, subCount1 = 0;
+        uint64_t* subIfds0 = nullptr;
+        uint64_t* subIfds1 = nullptr;
+        require(TIFFGetField(actualTif.tif, TIFFTAG_IMAGEWIDTH, &thumbW0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGEWIDTH, &thumbW1) && thumbW0 == thumbW1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_IMAGELENGTH, &thumbH0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGELENGTH, &thumbH1) && thumbH0 == thumbH1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_COMPRESSION, &comp0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_COMPRESSION, &comp1) && comp0 == comp1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_PHOTOMETRIC, &photo0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_PHOTOMETRIC, &photo1) && photo0 == photo1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_ORIENTATION, &ori0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_ORIENTATION, &ori1) && ori0 == ori1 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_SUBIFD, &subCount0, &subIfds0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_SUBIFD, &subCount1, &subIfds1) &&
+                subCount0 == 2 && subCount1 == 2 && subIfds0 && subIfds1,
+                "Tiled DNG IFD0 tags/SubIFDs differ from full-frame reference");
+
+        const uint64_t rawOff0 = subIfds0[0], previewOff0 = subIfds0[1];
+        const uint64_t rawOff1 = subIfds1[0], previewOff1 = subIfds1[1];
+        require(TIFFSetSubDirectory(actualTif.tif, rawOff0) && TIFFSetSubDirectory(refTif.tif, rawOff1),
+                "Cannot select LinearRaw SubIFD in DNG");
+        uint32_t w0 = 0, h0 = 0, w1 = 0, h1 = 0;
+        uint16_t bps0 = 0, bps1 = 0, spp0 = 0, spp1 = 0, fmt0 = 0, fmt1 = 0, rawPhoto0 = 0, rawPhoto1 = 0;
+        require(TIFFGetField(actualTif.tif, TIFFTAG_IMAGEWIDTH, &w0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGEWIDTH, &w1) && w0 == w1 && w0 == rendered.sdr.width &&
+                TIFFGetField(actualTif.tif, TIFFTAG_IMAGELENGTH, &h0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGELENGTH, &h1) && h0 == h1 && h0 == rendered.sdr.height &&
+                TIFFGetField(actualTif.tif, TIFFTAG_BITSPERSAMPLE, &bps0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_BITSPERSAMPLE, &bps1) && bps0 == 16 && bps1 == 16 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_SAMPLESPERPIXEL, &spp0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_SAMPLESPERPIXEL, &spp1) && spp0 == 3 && spp1 == 3 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_SAMPLEFORMAT, &fmt0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_SAMPLEFORMAT, &fmt1) && fmt0 == SAMPLEFORMAT_UINT && fmt1 == SAMPLEFORMAT_UINT &&
+                TIFFGetField(actualTif.tif, TIFFTAG_PHOTOMETRIC, &rawPhoto0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_PHOTOMETRIC, &rawPhoto1) && rawPhoto0 == 34892 && rawPhoto1 == 34892,
+                "Tiled DNG LinearRaw tags/canvas differ from full-frame reference");
+
+        std::vector<uint16_t> rowA(size_t(w0) * 3), rowB(size_t(w0) * 3);
+        double maxSrgbDiff = 0.0, srgbAbsSum = 0.0;
+        for (uint32_t y = 0; y < h0; ++y) {
+            require(TIFFReadScanline(actualTif.tif, rowA.data(), y, 0) >= 0 &&
+                    TIFFReadScanline(refTif.tif, rowB.data(), y, 0) >= 0,
+                    "Failed reading LinearRaw scanline from DNG");
+            for (size_t i = 0; i < rowA.size(); ++i) {
+                const double sA = hdr::linearToSrgbUnit(float(rowA[i]) / 65535.0f);
+                const double sB = hdr::linearToSrgbUnit(float(rowB[i]) / 65535.0f);
+                const double diff = std::abs(sA - sB);
+                maxSrgbDiff = std::max(maxSrgbDiff, diff);
+                srgbAbsSum += diff;
+            }
+        }
+        const double maeSrgb = srgbAbsSum / double(size_t(w0) * h0 * 3);
+        require(maxSrgbDiff <= 2.0 / 255.0 + 1e-4 && maeSrgb <= 1e-3,
+                "Tiled DNG LinearRaw pixels exceeded Core Image #693 parity tolerance");
+
+        require(TIFFSetSubDirectory(actualTif.tif, previewOff0) && TIFFSetSubDirectory(refTif.tif, previewOff1),
+                "Cannot select full-size preview SubIFD in DNG");
+        uint32_t pw0 = 0, ph0 = 0, pw1 = 0, ph1 = 0;
+        uint16_t pcomp0 = 0, pcomp1 = 0;
+        require(TIFFGetField(actualTif.tif, TIFFTAG_IMAGEWIDTH, &pw0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGEWIDTH, &pw1) && pw0 == pw1 && pw0 == w0 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_IMAGELENGTH, &ph0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_IMAGELENGTH, &ph1) && ph0 == ph1 && ph0 == h0 &&
+                TIFFGetField(actualTif.tif, TIFFTAG_COMPRESSION, &pcomp0) &&
+                TIFFGetField(refTif.tif, TIFFTAG_COMPRESSION, &pcomp1) &&
+                pcomp0 == COMPRESSION_JPEG && pcomp1 == COMPRESSION_JPEG,
+                "Tiled DNG preview SubIFD tags differ from full-frame reference");
+        auto decodePreviewRgba = [](TIFF* tif, uint32_t w, uint32_t h) -> std::vector<uint8_t> {
+            const uint64_t sz = TIFFRawStripSize64(tif, 0);
+            require(sz > 0 && sz <= std::numeric_limits<uint32_t>::max(), "Invalid DNG JPEG preview size");
+            std::vector<uint8_t> jpeg(static_cast<size_t>(sz));
+            require(TIFFReadRawStrip(tif, 0, jpeg.data(), static_cast<tmsize_t>(sz)) == static_cast<tmsize_t>(sz),
+                    "Failed reading DNG JPEG preview strip");
+            NSData* nsData = [NSData dataWithBytesNoCopy:jpeg.data() length:jpeg.size() freeWhenDone:NO];
+            CGImageSourceRef imgSrc = CGImageSourceCreateWithData((__bridge CFDataRef)nsData, nullptr);
+            CGImageRef cgImg = imgSrc ? CGImageSourceCreateImageAtIndex(imgSrc, 0, nullptr) : nullptr;
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            std::vector<uint8_t> rgba(size_t(w) * h * 4, 0);
+            CGContextRef ctx = cgImg && cs ? CGBitmapContextCreate(
+                rgba.data(), w, h, 8, size_t(w) * 4, cs,
+                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : nullptr;
+            require(ctx != nullptr, "Cannot decode DNG JPEG preview");
+            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cgImg);
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(cs);
+            CGImageRelease(cgImg);
+            CFRelease(imgSrc);
+            return rgba;
+        };
+        const auto prevA = decodePreviewRgba(actualTif.tif, pw0, ph0);
+        const auto prevB = decodePreviewRgba(refTif.tif, pw1, ph1);
+        int maxPrevDiff = 0;
+        double prevAbsSum = 0.0;
+        for (size_t i = 0; i < prevA.size(); ++i) {
+            if ((i & 3u) == 3u) continue;
+            const int diff = std::abs(int(prevA[i]) - int(prevB[i]));
+            maxPrevDiff = std::max(maxPrevDiff, diff);
+            prevAbsSum += double(diff) / 255.0;
+        }
+        const double prevMae = prevAbsSum / double(size_t(pw0) * ph0 * 3);
+        require(maxPrevDiff <= 2 && prevMae <= 1e-3,
+                "Tiled DNG JPEG preview exceeded Core Image #693 parity tolerance");
+    }
+    // Deterministic in-memory stream source bypasses Core Image and GPU/CPU float rounding differences for byte-exact DNG parity.
+    {
+        sony2fuji_session* cpuSession = nullptr;
+        require(sony2fuji_session_create(&cpuSession) == SONY2FUJI_STATUS_OK, "Deterministic CPU reference session failed");
+        struct CpuSessionGuard {
+            sony2fuji_session* s;
+            ~CpuSessionGuard() { sony2fuji_session_destroy(s); }
+        } cpuSessionGuard{cpuSession};
+        auto cpuGpu = init<sony2fuji_gpu_config>();
+        cpuGpu.mode = SONY2FUJI_GPU_OFF;
+        require(sony2fuji_session_set_gpu_config(cpuSession, &cpuGpu) == SONY2FUJI_STATUS_OK,
+            "Deterministic CPU reference GPU_OFF failed");
+
+        auto memPair = init<sony2fuji_hdr_image_pair_v1>();
+        auto bindPlane = [&](const ImageData& plane, float headroom, uint32_t kind) {
+            auto b = init<sony2fuji_hdr_buffer_v1>();
+            b.data = const_cast<RGB*>(plane.pixels.data());
+            b.width = uint32_t(plane.width);
+            b.height = uint32_t(plane.height);
+            b.stride_bytes = uint64_t(plane.width) * sizeof(RGB);
+            b.size_bytes = plane.pixels.size() * sizeof(RGB);
+            b.pixel_format = SONY2FUJI_HDR_RGB32F_LINEAR;
+            b.color_encoding = SONY2FUJI_HDR_LINEAR_SRGB;
+            b.content_headroom = headroom;
+            b.headroom_kind = kind;
+            return b;
+        };
+        memPair.hdr = bindPlane(source.hdr, source.sourceHeadroom, SONY2FUJI_HDR_HEADROOM_MEASURED);
+        memPair.sdr = bindPlane(source.sdr, 1.0f, SONY2FUJI_HDR_HEADROOM_MEASURED);
+        memPair.native_width = source.nativeWidth;
+        memPair.native_height = source.nativeHeight;
+        memPair.orientation_applied = 1;
+        memPair.source_intent = memPair.render_intent = SONY2FUJI_INTENT_FINAL;
+        memPair.source_headroom = source.sourceHeadroom;
+        memPair.source_headroom_kind = SONY2FUJI_HDR_HEADROOM_DECLARED;
+
+        auto memRendered = init<sony2fuji_hdr_image_pair_v1>();
+        require(sony2fuji_hdr_render(cpuSession, &memPair, &request, &memRendered, &diagnostic) == SONY2FUJI_STATUS_OK,
+            "Deterministic in-memory HDR render failed");
+        struct MemPairGuard {
+            sony2fuji_hdr_image_pair_v1& p;
+            ~MemPairGuard() { sony2fuji_hdr_release_pair(&p); }
+        } memGuard{memRendered};
+
+        const auto memDngRef = root / "mem-full-reference.dng";
+        const auto memDngTiled = root / "mem-tiled-output.dng";
+        require(sony2fuji_hdr_export_sdr(&memRendered, &dngConfig, memDngRef.c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
+            "Deterministic in-memory full-frame DNG export failed");
+
+        auto memStream = init<sony2fuji_hdr_stream_source_v1>();
+        memStream.native_width = source.nativeWidth;
+        memStream.native_height = source.nativeHeight;
+        memStream.orientation_applied = 1;
+        memStream.source_intent = SONY2FUJI_INTENT_FINAL;
+        memStream.decode_revision = 1;
+        memStream.decoder_identifier = "deterministic-memory";
+        std::copy_n(info.source_sha256, 32, memStream.source_sha256);
+        memStream.context = &source;
+        memStream.read_rows = [](void* context, uint32_t hdr, uint32_t firstRow, uint32_t rowCount, float* out) -> sony2fuji_status {
+            const auto* src = static_cast<const HDRImagePair*>(context);
+            const auto& plane = hdr ? src->hdr : src->sdr;
+            if (!out || firstRow > uint32_t(plane.height) || rowCount > uint32_t(plane.height) - firstRow) {
+                return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+            }
+            std::copy_n(plane.pixels.data() + size_t(firstRow) * plane.width,
+                size_t(rowCount) * plane.width, reinterpret_cast<RGB*>(out));
+            return SONY2FUJI_STATUS_OK;
+        };
+        memStream.finish_decode = [](void*) -> sony2fuji_status { return SONY2FUJI_STATUS_OK; };
+
+        auto memConfig = config;
+        memConfig.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+        auto memResult = init<sony2fuji_hdr_stream_result_v1>();
+        require(sony2fuji_hdr_export_tiled(cpuSession, nullptr, &memStream, original.c_str(), &request, &memConfig,
+            SONY2FUJI_HDR_TILED_SDR_DNG, scratch.c_str(), memDngTiled.c_str(), &memResult, &diagnostic) == SONY2FUJI_STATUS_OK,
+            "Deterministic stream tiled DNG export failed");
+        require(read(memDngTiled) == read(memDngRef),
+            "Deterministic tiled DNG differs byte-for-byte from full-frame reference");
+    }
     const auto saved = read(dng);
     request.intent = SONY2FUJI_INTENT_PREVIEW;
     require(run(dng, SONY2FUJI_HDR_TILED_SDR_DNG) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
@@ -453,6 +646,59 @@ int main(int argc, const char* argv[]) {
                     auto conflictingInfo=init<sony2fuji_hdr_source_info_v1>();
                     require(sony2fuji_hdr_probe(conflictingFile.fileSystemRepresentation,&conflictingInfo,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
                         d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,"contradictory ISO/XMP descriptions were accepted");
+                    {
+                        // iPhone iOS 18/26 双元数据 JPEG 在副图 XMP 中使用 Adobe <rdf:Seq><rdf:li> 三通道元素而非标量属性；
+                        // 撤掉 hdr_jpeg.cpp 的 validateDualMetadata 修复后，上游单通道属性解析器会报 reason=5 变红。
+                        NSMutableData* seqDual=[[NSData dataWithContentsOfURL:output] mutableCopy];
+                        NSString* rawXmp=[[NSString alloc] initWithBytes:seqDual.bytes length:seqDual.length encoding:NSISOLatin1StringEncoding];
+                        NSRange maxAttr=[rawXmp rangeOfString:@"hdrgm:GainMapMax=\""];
+                        require(maxAttr.location!=NSNotFound,"missing hdrgm:GainMapMax attribute in dual output");
+                        NSRange maxEnd=[rawXmp rangeOfString:@"\"" options:0 range:NSMakeRange(NSMaxRange(maxAttr),32)];
+                        require(maxEnd.location!=NSNotFound,"unterminated hdrgm:GainMapMax attribute");
+                        NSString* maxVal=[rawXmp substringWithRange:NSMakeRange(NSMaxRange(maxAttr),maxEnd.location-NSMaxRange(maxAttr))];
+                        NSRange selfClose=[rawXmp rangeOfString:@"/>" options:0 range:NSMakeRange(maxEnd.location,512)];
+                        require(selfClose.location!=NSNotFound,"expected self-closing rdf:Description in gain-map XMP");
+                        // 将标量属性改写为等价的 <hdrgm:GainMapMax><rdf:Seq><rdf:li>... 三通道元素并重建副图段。
+                        const auto parts= [&]() {
+                            std::vector<uint8_t> src(static_cast<const uint8_t*>(seqDual.bytes),static_cast<const uint8_t*>(seqDual.bytes)+seqDual.length);
+                            return src;
+                        }();
+                        // 直接在副图 APP1 XMP 段内替换为 <rdf:Seq> 元素并修正该 APP1 段 2 字节长度。
+                        const std::string attrStr=std::string("hdrgm:GainMapMax=\"")+maxVal.UTF8String+"\"";
+                        const std::string elemStr=std::string("><hdrgm:GainMapMax><rdf:Seq><rdf:li>")+maxVal.UTF8String+
+                            "</rdf:li><rdf:li>"+maxVal.UTF8String+"</rdf:li><rdf:li>"+maxVal.UTF8String+
+                            "</rdf:li></rdf:Seq></hdrgm:GainMapMax></rdf:Description>";
+                        std::vector<uint8_t> rewritten=parts;
+                        auto attrPos=std::search(rewritten.begin(),rewritten.end(),attrStr.begin(),attrStr.end());
+                        require(attrPos!=rewritten.end(),"cannot locate GainMapMax attribute bytes");
+                        // 找到所属 FFE1 段头（向前找 "http://ns.adobe.com/xap/1.0/\0" 前 4 字节 FF E1 lenH lenL）
+                        const std::string xmpHdr="http://ns.adobe.com/xap/1.0/";
+                        auto hdrPos=rewritten.begin();
+                        for (auto it=rewritten.begin(); it<attrPos; ) {
+                            auto next=std::search(it,attrPos,xmpHdr.begin(),xmpHdr.end());
+                            if (next==attrPos) break;
+                            hdrPos=next; it=next+1;
+                        }
+                        require(hdrPos!=rewritten.begin() && hdrPos-rewritten.begin()>=4,"cannot locate secondary XMP APP1 header");
+                        const size_t lenOffset=size_t(hdrPos-rewritten.begin())-2;
+                        const size_t oldSegLen=(size_t(rewritten[lenOffset])<<8)|rewritten[lenOffset+1];
+                        rewritten.erase(attrPos,attrPos+attrStr.size());
+                        const std::string closeTag="/>";
+                        auto closePos=std::search(rewritten.begin()+lenOffset,rewritten.end(),closeTag.begin(),closeTag.end());
+                        require(closePos!=rewritten.end(),"cannot locate self-closing rdf:Description");
+                        rewritten.erase(closePos,closePos+closeTag.size());
+                        rewritten.insert(closePos,elemStr.begin(),elemStr.end());
+                        const size_t newSegLen=oldSegLen-attrStr.size()-closeTag.size()+elemStr.size();
+                        rewritten[lenOffset]=uint8_t(newSegLen>>8);
+                        rewritten[lenOffset+1]=uint8_t(newSegLen&0xff);
+                        NSURL* seqFile=[directory URLByAppendingPathComponent:@"apple-rdf-seq-dual.jpg"];
+                        NSData* seqData=[NSData dataWithBytes:rewritten.data() length:rewritten.size()];
+                        require([seqData writeToURL:seqFile atomically:YES],"cannot stage rdf:Seq dual-metadata JPEG");
+                        auto seqInfo=init<sony2fuji_hdr_source_info_v1>();
+                        require(sony2fuji_hdr_probe(seqFile.fileSystemRepresentation,&seqInfo,&d)==SONY2FUJI_STATUS_OK &&
+                            seqInfo.protocol==SONY2FUJI_HDR_PROTOCOL_ISO_XMP,
+                            "rdf:Seq three-channel XMP in dual-metadata JPEG was falsely rejected");
+                    }
                     NSMutableData* xmpOnly=[[NSData dataWithContentsOfURL:output] mutableCopy];
                     const std::string isoName="urn:iso:std:iso:ts:21496:-1";
                     auto* begin=static_cast<char*>(xmpOnly.mutableBytes); auto* end=begin+xmpOnly.length;
@@ -540,10 +786,21 @@ int main(int argc, const char* argv[]) {
                     NSMutableData* falseApple=[[NSData dataWithContentsOfURL:sdrOutput] mutableCopy];
                     [falseApple appendBytes:appleMarker length:std::strlen(appleMarker)];
                     NSURL* falseAppleFile=[directory URLByAppendingPathComponent:@"false-apple.jpg"];
-                    require([falseApple writeToURL:falseAppleFile atomically:YES],"cannot stage missing Apple gain map");
+                    require([falseApple writeToURL:falseAppleFile atomically:YES],"cannot stage orphan Apple marker JPEG");
                     info=init<sony2fuji_hdr_source_info_v1>();
-                    require(sony2fuji_hdr_probe(falseAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
-                        d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,"Apple marker without a gain map was accepted");
+                    require(sony2fuji_hdr_probe(falseAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_UNSUPPORTED &&
+                        d.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
+                        "single-stream JPEG with orphan Apple marker must classify as NOT_HDR");
+                    NSMutableData* truncatedApple=[[NSData dataWithContentsOfURL:sdrOutput] mutableCopy];
+                    const uint8_t partialAux[]={0xff,0xd8,0xff,0xe1,0x00,0x30};
+                    [truncatedApple appendBytes:partialAux length:sizeof(partialAux)];
+                    [truncatedApple appendBytes:appleMarker length:std::strlen(appleMarker)];
+                    NSURL* truncatedAppleFile=[directory URLByAppendingPathComponent:@"truncated-apple-aux.jpg"];
+                    require([truncatedApple writeToURL:truncatedAppleFile atomically:YES],"cannot stage truncated Apple auxiliary");
+                    info=init<sony2fuji_hdr_source_info_v1>();
+                    require(sony2fuji_hdr_probe(truncatedAppleFile.fileSystemRepresentation,&info,&d)==SONY2FUJI_STATUS_PROCESSING_ERROR &&
+                        d.reason==SONY2FUJI_HDR_REASON_MALFORMED_AUX,
+                        "Apple marker with truncated secondary JPEG stream must fail as MALFORMED_AUX");
                     sdrConfig.output_format=SONY2FUJI_OUTPUT_PNG;
                     NSURL* pngOutput=[directory URLByAppendingPathComponent:@"sdr.png"];
                     require(sony2fuji_hdr_export_sdr(&pair,&sdrConfig,pngOutput.fileSystemRepresentation,&d)==SONY2FUJI_STATUS_OK,

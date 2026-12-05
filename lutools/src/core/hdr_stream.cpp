@@ -1,5 +1,6 @@
 #include "core/hdr_stream.h"
 #include "core/hdr_detail.h"
+#include "core/hdr_hwy.h"
 #include "core/hdr_progress.h"
 #include "core/hdr_resample.h"
 #include "core/hdr_storage.h"
@@ -105,28 +106,26 @@ void writeTiledBand(File& file, uint32_t width, uint32_t bandHeight, const RGB* 
     file.append(packed.data(), size_t(width) * bandHeight * sizeof(RGB));
 }
 
+inline void atomicMaxFloat(std::atomic<float>& target, float value) noexcept {
+    float cur = target.load(std::memory_order_relaxed);
+    while (value > cur && !target.compare_exchange_weak(cur, value, std::memory_order_relaxed)) {}
+}
+
 void validateAndUpdateSourceHeadroom(const ImageData& strip, float& sourceHeadroom) {
     std::atomic<bool> nonfinite{false};
-    float bandPeak = sourceHeadroom;
-    std::mutex peakMutex;
+    std::atomic<float> bandPeak{sourceHeadroom};
     parallelPixelRanges(strip.pixels.size(), [&](size_t first, size_t last) {
         float localPeak = sourceHeadroom;
-        for (size_t i = first; i < last; ++i) {
-            const auto& p = strip.pixels[i];
-            const float y = .2126f * p.r + .7152f * p.g + .0722f * p.b;
-            if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b) || !std::isfinite(y)) {
-                nonfinite.store(true, std::memory_order_relaxed);
-                return;
-            }
-            localPeak = std::max(localPeak, y);
+        if (!hdr_hwy::validateAndMaxLuma(strip.pixels.data() + first, last - first, localPeak)) {
+            nonfinite.store(true, std::memory_order_relaxed);
+            return;
         }
-        std::lock_guard<std::mutex> lock(peakMutex);
-        bandPeak = std::max(bandPeak, localPeak);
+        atomicMaxFloat(bandPeak, localPeak);
     });
     if (nonfinite.load(std::memory_order_relaxed)) {
         throw std::invalid_argument("Nonfinite HDR source headroom");
     }
-    sourceHeadroom = bandPeak;
+    sourceHeadroom = bandPeak.load(std::memory_order_relaxed);
 }
 
 void applyStripEffects(ImageData& strip, uint32_t yOffset, const std::optional<PhotoEffectSampler>& effects,
@@ -154,26 +153,19 @@ void applyStripEffects(ImageData& strip, uint32_t yOffset, const std::optional<P
 
 void accumulateHDRHeadroomAndFinite(const ImageData& strip, float& editedHeadroom) {
     std::atomic<bool> overflow{false};
-    float bandMax = editedHeadroom;
-    std::mutex maxMutex;
+    std::atomic<float> bandMax{editedHeadroom};
     parallelPixelRanges(strip.pixels.size(), [&](size_t first, size_t last) {
-        float localMax = bandMax;
-        for (size_t i = first; i < last; ++i) {
-            const auto& p = strip.pixels[i];
-            const float y = .2126f * p.r + .7152f * p.g + .0722f * p.b;
-            if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b) || !std::isfinite(y)) {
-                overflow.store(true, std::memory_order_relaxed);
-                return;
-            }
-            localMax = std::max(localMax, y);
+        float localMax = editedHeadroom;
+        if (!hdr_hwy::validateAndMaxLuma(strip.pixels.data() + first, last - first, localMax)) {
+            overflow.store(true, std::memory_order_relaxed);
+            return;
         }
-        std::lock_guard<std::mutex> lock(maxMutex);
-        bandMax = std::max(bandMax, localMax);
+        atomicMaxFloat(bandMax, localMax);
     });
     if (overflow.load(std::memory_order_relaxed)) {
         throw std::overflow_error("HDR streamed canvas exceeded finite float range");
     }
-    editedHeadroom = bandMax;
+    editedHeadroom = bandMax.load(std::memory_order_relaxed);
 }
 
 class RenderedRows {
@@ -269,15 +261,34 @@ class RenderedRows {
         }
     }
 
-    RGB finishPixel(RGB p, int x, int y, float& localHeadroom, bool& overflow) const {
+    RGB finishPixel(RGB p, int x, int y) const {
         if (effects_) p = effects_->applyExtendedLinear(p, x, y, peak_);
-        const float luminance = .2126f * p.r + .7152f * p.g + .0722f * p.b;
-        if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b) || !std::isfinite(luminance)) {
-            overflow = true;
-            return p;
-        }
-        localHeadroom = std::max(localHeadroom, luminance);
         return p;
+    }
+
+    void validateBand(uint32_t bandRows) {
+        const size_t count = size_t(bandRows) * width_;
+        std::atomic<float> bandPeak{headroom_ ? *headroom_ : -std::numeric_limits<float>::infinity()};
+        std::atomic<bool> overflow{false};
+        parallelPixelRanges(count, [&](size_t first, size_t last) {
+            if (headroom_) {
+                float localMax = bandPeak.load(std::memory_order_relaxed);
+                if (!hdr_hwy::validateAndMaxLuma(rows_.data() + first, last - first, localMax)) {
+                    overflow.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                atomicMaxFloat(bandPeak, localMax);
+            } else if (!hdr_hwy::allFiniteRgb(rows_.data() + first, last - first)) {
+                overflow.store(true, std::memory_order_relaxed);
+                return;
+            }
+        });
+        if (overflow.load(std::memory_order_relaxed)) {
+            throw std::overflow_error("HDR streamed canvas exceeded finite float range");
+        }
+        if (headroom_) {
+            *headroom_ = bandPeak.load(std::memory_order_relaxed);
+        }
     }
 
     void prepareBand(uint32_t first) {
@@ -334,61 +345,26 @@ class RenderedRows {
                 renderHDROutputSharpeningBand(outputSharpening_, int(width_), int(height_),
                     headroom_ ? peak_ : 0.0, midDst, int(midTop), int(midRows),
                     rows_.data(), int(first), int(bandRows));
-                std::vector<float> rowMax(bandRows, 0.0f);
-                std::atomic<bool> overflow{false};
-                parallelRowRanges(int(bandRows), int(width_), [&](int r0, int r1) {
-                    bool localOverflow = false;
-                    for (int r = r0; r < r1; ++r) {
-                        float maxLum = 0.0f;
-                        const RGB* dst = rows_.data() + size_t(r) * width_;
-                        for (uint32_t x = 0; x < width_; ++x) {
-                            const float luminance = .2126f * dst[x].r + .7152f * dst[x].g + .0722f * dst[x].b;
-                            if (!std::isfinite(dst[x].r) || !std::isfinite(dst[x].g) || !std::isfinite(dst[x].b) || !std::isfinite(luminance)) {
-                                localOverflow = true;
-                                break;
-                            }
-                            maxLum = std::max(maxLum, luminance);
-                        }
-                        if (localOverflow) break;
-                        rowMax[size_t(r)] = maxLum;
-                    }
-                    if (localOverflow) overflow.store(true, std::memory_order_relaxed);
-                });
-                if (overflow.load(std::memory_order_relaxed))
-                    throw std::overflow_error("HDR streamed canvas exceeded finite float range");
-                if (headroom_) {
-                    for (float v : rowMax) *headroom_ = std::max(*headroom_, v);
-                }
+                validateBand(bandRows);
             } else {
-                std::vector<float> rowMax(bandRows, 0.0f);
-                std::atomic<bool> overflow{false};
-                parallelRowRanges(int(bandRows), int(width_), [&](int r0, int r1) {
-                    bool localOverflow = false;
-                    for (int r = r0; r < r1; ++r) {
-                        const uint32_t row = first + uint32_t(r);
-                        float maxLum = 0.0f;
-                        RGB* dst = rows_.data() + size_t(r) * width_;
-                        for (uint32_t x = 0; x < width_; ++x) {
-                            dst[x] = finishPixel(dst[x], int(x), int(row), maxLum, localOverflow);
+                if (effects_) {
+                    parallelRowRanges(int(bandRows), int(width_), [&](int r0, int r1) {
+                        for (int r = r0; r < r1; ++r) {
+                            const uint32_t row = first + uint32_t(r);
+                            RGB* dst = rows_.data() + size_t(r) * width_;
+                            for (uint32_t x = 0; x < width_; ++x) {
+                                dst[x] = finishPixel(dst[x], int(x), int(row));
+                            }
                         }
-                        rowMax[size_t(r)] = maxLum;
-                    }
-                    if (localOverflow) overflow.store(true, std::memory_order_relaxed);
-                });
-                if (overflow.load(std::memory_order_relaxed))
-                    throw std::overflow_error("HDR streamed canvas exceeded finite float range");
-                if (headroom_) {
-                    for (float v : rowMax) *headroom_ = std::max(*headroom_, v);
+                    });
                 }
+                validateBand(bandRows);
             }
         } else {
-            std::vector<float> rowMax(bandRows, 0.0f);
-            std::atomic<bool> overflow{false};
             const uint32_t totalRows = end - first;
             parallelRowRanges(int(totalRows), int(width_), [&](int r0, int r1) {
                 LeasedReader lease(*this);
                 TileReader& src = *lease.reader;
-                bool localOverflow = false;
                 auto eval = [&](auto& sampler) {
                     for (uint32_t left = 0; left < width_; left += tileEdge) {
                         const uint32_t right = std::min(left + tileEdge, width_);
@@ -398,7 +374,7 @@ class RenderedRows {
                             for (uint32_t x = left; x < right; ++x) {
                                 RGB p = sampleResample(int(x), int(row), nativeSize_.first, nativeSize_.second,
                                                        int(width_), int(height_), sampler);
-                                dst[x] = finishPixel(p, int(x), int(row), rowMax[size_t(r)], localOverflow);
+                                dst[x] = finishPixel(p, int(x), int(row));
                             }
                         }
                     }
@@ -414,13 +390,8 @@ class RenderedRows {
                     auto reader = [this, &pixelReader](int sx, int sy) { return geometry_(sx, sy, pixelReader); };
                     eval(reader);
                 }
-                if (localOverflow) overflow.store(true, std::memory_order_relaxed);
             });
-            if (overflow.load(std::memory_order_relaxed))
-                throw std::overflow_error("HDR streamed canvas exceeded finite float range");
-            if (headroom_) {
-                for (float v : rowMax) *headroom_ = std::max(*headroom_, v);
-            }
+            validateBand(bandRows);
         }
         first_ = first;
         currentEnd_ = end;
@@ -580,18 +551,16 @@ HDRStreamFiles renderStreamFiles(const HDRRowSource& source, const HDRRenderOpti
                 applyStripEffects(strip, row, effects, hdr ? peak : 0);
                 if (hdr) {
                     accumulateHDRHeadroomAndFinite(strip, output.result.editedHeadroom);
-                    float stripRgbMax = output.rgbHeadroom;
-                    std::mutex rgbMutex;
+                    std::atomic<float> stripRgbMax{output.rgbHeadroom};
                     parallelPixelRanges(strip.pixels.size(), [&](size_t first, size_t last) {
-                        float localMax = stripRgbMax;
+                        float localMax = output.rgbHeadroom;
                         for (size_t i = first; i < last; ++i) {
                             const auto& p = strip.pixels[i];
                             localMax = std::max({localMax, p.r, p.g, p.b});
                         }
-                        std::lock_guard<std::mutex> lock(rgbMutex);
-                        stripRgbMax = std::max(stripRgbMax, localMax);
+                        atomicMaxFloat(stripRgbMax, localMax);
                     });
-                    output.rgbHeadroom = stripRgbMax;
+                    output.rgbHeadroom = stripRgbMax.load(std::memory_order_relaxed);
                 }
                 file->append(strip.pixels.data(), strip.pixels.size() * sizeof(RGB));
                 const uint32_t base = hdr ? 0u : (includeHDR ? 500u : 250u);
@@ -623,17 +592,15 @@ HDRStreamFiles renderStreamFiles(const HDRRowSource& source, const HDRRenderOpti
             const RGB* pixels = rows.band(bandFirst, bandRows);
             if (hdr) {
                 const size_t count = size_t(bandRows) * output.result.width;
-                float bandRgbMax = output.rgbHeadroom;
-                std::mutex rgbMutex;
+                std::atomic<float> bandRgbMax{output.rgbHeadroom};
                 parallelPixelRanges(count, [&](size_t first, size_t last) {
-                    float localMax = bandRgbMax;
+                    float localMax = output.rgbHeadroom;
                     for (size_t i = first; i < last; ++i) {
                         localMax = std::max({localMax, pixels[i].r, pixels[i].g, pixels[i].b});
                     }
-                    std::lock_guard<std::mutex> lock(rgbMutex);
-                    bandRgbMax = std::max(bandRgbMax, localMax);
+                    atomicMaxFloat(bandRgbMax, localMax);
                 });
-                output.rgbHeadroom = bandRgbMax;
+                output.rgbHeadroom = bandRgbMax.load(std::memory_order_relaxed);
             }
             file.append(pixels, size_t(bandRows) * output.result.width * sizeof(RGB));
             const uint32_t base = hdr ? 450u : (includeHDR ? 725u : 450u);

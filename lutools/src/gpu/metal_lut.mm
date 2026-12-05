@@ -2,6 +2,8 @@
 #include <cstring>
 
 #include "gpu/lut_gpu_internal.h"
+#include "gpu/metal_library_loader.h"
+#include "gpu/metal_lut_shader.h"
 
 #import <Metal/Metal.h>
 
@@ -20,24 +22,6 @@ struct MetalContext {
     bool ready = false;
 };
 
-static NSString* kShaderSource =
-    @"#include <metal_stdlib>\n"
-     "using namespace metal;\n"
-     "struct Params { uint pixel_count; uint lut_size; };\n"
-     "kernel void apply_lut(texture3d<float, access::sample> lut [[texture(0)]],\n"
-     "                      device packed_float3* pixels [[buffer(0)]],\n"
-     "                      constant Params& params [[buffer(1)]],\n"
-     "                      uint gid [[thread_position_in_grid]]) {\n"
-     "    if (gid >= params.pixel_count) return;\n"
-     "    packed_float3 input = pixels[gid];\n"
-     "    float3 color = clamp(float3(input), 0.0f, 1.0f);\n"
-     "    float size = float(params.lut_size);\n"
-     "    float3 uvw = (color * (size - 1.0f) + 0.5f) / size;\n"
-     "    constexpr sampler s(address::clamp_to_edge, filter::linear);\n"
-     "    float3 out = lut.sample(s, uvw).xyz;\n"
-     "    pixels[gid] = packed_float3(out);\n"
-     "}\n";
-
 bool initContext(MetalContext& context) {
     @autoreleasepool {
         context.device = MTLCreateSystemDefaultDevice();
@@ -48,17 +32,13 @@ bool initContext(MetalContext& context) {
         if (!context.queue) {
             return false;
         }
-        id<MTLLibrary> library = [context.device newLibraryWithSource:kShaderSource
-                                                              options:nil
-                                                                error:nil];
-        if (!library) {
+        NSString* source = [NSString stringWithUTF8String:sony2fuji::kMetalLutShaderSource];
+        auto loaded = sony2fuji::loadMetalLibraryForName(context.device, "lut", source, nil, nullptr);
+        if (!loaded.library) {
             return false;
         }
-        id<MTLFunction> function = [library newFunctionWithName:@"apply_lut"];
-        if (!function) {
-            return false;
-        }
-        context.pipeline = [context.device newComputePipelineStateWithFunction:function error:nil];
+        context.pipeline = sony2fuji::makeMetalComputePipeline(context.device, loaded, @"apply_lut", nullptr);
+        sony2fuji::commitMetalBinaryArchive(loaded);
         context.ready = context.pipeline != nil;
     }
     return context.ready;

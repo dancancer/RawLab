@@ -208,7 +208,14 @@ int main(int argc, char** argv) {
         const auto gcontainerPrimaryXmp = makeAppSegment(0xe1,
             xmpPrefix + "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" Item:Semantic=\"GainMap\"/>");
         test.expect(makeMpf(0xa0030000, {0u}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, -1,
-            "MPF primary carrying GContainer Item:Semantic=\"GainMap\" XMP must be rejected");
+            "MPF primary carrying GContainer Item:Semantic=\"GainMap\" XMP with auxiliary JPEG must be rejected");
+        test.expect(makeMpf(0xa0030000, {}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, 1,
+            "single-entry MPF with orphan primary GainMap XMP and no auxiliary image is allowed");
+        {
+            const auto gainMapMpf = makeMpf(0xa0030000, {0x050000u});
+            test.expect(Bytes(gainMapMpf.bytes.begin(), gainMapMpf.bytes.begin() + static_cast<std::ptrdiff_t>(gainMapMpf.primaryEnd)), 0,
+                "MPF primary whose GainMap tail was completely stripped at primary EOI is allowed as single-stream SDR");
+        }
 
         const auto appleFixture = fs::path(__FILE__).parent_path() / "fixtures" / "hdr" / "apple-legacy-macos26.jpg";
         if (!fs::exists(appleFixture)) {

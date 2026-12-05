@@ -1,5 +1,6 @@
 #include "core/wavelet_cache.h"
 #include "gpu/denoise.h"
+#include "gpu/eaw_gpu.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <atomic>
 #include <cassert>
@@ -17,9 +18,20 @@ bool gpuWaveletFilter(const float*, int, int, const WaveletFilterSettings&, floa
     return false;
 }
 bool gpuGuidedFilter(const float*, const float*, int, int, int, float, float*) { return false; }
-bool gpuPhotoEffects(ImageData&, const PhotoEffectsOptions&) { return false; }
+bool gpuPhotoEffects(ImageData&, const PhotoEffectsOptions&, const SubRectMap&) { return false; }
 bool gpuDetailFilter(ImageData&, float, float) { return false; }
-bool gpuFilmOptics(ImageData&, const FilmOpticsOptions&) { return false; }
+bool gpuFilmOptics(ImageData&, const FilmOpticsOptions&, const FilmOpticsField*, const SubRectMap&) { return false; }
+bool eawGpuAvailable() { return false; }
+bool gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
+                   const float[3], EawPatchSigmaFn, EawGpuAnalysis&) {
+    ++failures;
+    return false;
+}
+bool gpuEawFilter(const float*, int, int, const EawGpuModel&, const float[3],
+                  const float[6][3], float*) {
+    ++failures;
+    return false;
+}
 }
 
 int main(int argc, char** argv) {

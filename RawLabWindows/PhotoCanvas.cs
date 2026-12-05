@@ -112,7 +112,9 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private static readonly DependencyProperty OverlayGridWidthProperty=DependencyProperty.Register("OverlayGridWidth",typeof(double),typeof(PhotoCanvas),new FrameworkPropertyMetadata(.6,(owner,_)=>((PhotoCanvas)owner).DrawCrop()));
     private Brush OverlayInk=>(Brush)GetValue(OverlayInkProperty);
     private Brush OverlayPaper=>(Brush)GetValue(OverlayPaperProperty);
-    private BitmapSource? image,mask,comparison,comparisonMask;
+    private ImageSource? image,comparison;
+    private BitmapSource? mask,comparisonMask;
+    private DxgiDisplayResource? imageResource,comparisonResource;
     private Viewport? viewport;
     private Point? drag;
     private bool draggingDivider,comparisonEnabled,showingBefore,photoMargin,panning;
@@ -124,7 +126,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     public event Action? DividerChanged;
     public bool PhotoMargin {get=>photoMargin;set{if(photoMargin==value)return;photoMargin=value;UpdateTransform();}}
     public bool ShowingBefore {get=>showingBefore;set{showingBefore=value;UpdateComparison();}}
-    internal BitmapSource? ImageSource => image;
+    internal ImageSource? ImageSource => image;
     internal BitmapSource? MaskSource => mask;
     internal Point? DragPoint => drag;
     internal DispatcherTimer HoldTimer => holdTimer;
@@ -145,14 +147,77 @@ public sealed partial class PhotoCanvas : FrameworkElement
     public double Divider { get=>divider; set { if(!double.IsFinite(value))throw new ArgumentOutOfRangeException(nameof(value));divider=Math.Clamp(value,0,1);UpdateComparison();DividerChanged?.Invoke(); } }
     public bool ShowClipping { get=>showClipping; set {if(showClipping==value)return;showClipping=value;DrawImages();} }
     public Viewport? Viewport { get => viewport; set { if(viewport!=null) viewport.Changed-=UpdateTransform; viewport=value; if(value!=null)value.Changed+=UpdateTransform;UpdateTransform(); } }
-    public void SetImage(BitmapSource? source,BitmapSource? clipping) { if(ReferenceEquals(image,source) && ReferenceEquals(mask,clipping))return;image=source; mask=clipping;DrawImages();UpdateTransform(); }
+    public void SetImage(ImageSource? source,BitmapSource? clipping)
+    {
+        if(ReferenceEquals(image,source) && ReferenceEquals(mask,clipping))return;
+        if(!ReferenceEquals(image,source))
+            ReplaceDisplayLease(ref imageResource, source, OnImageDisplayFallbackRequested);
+        image=source; mask=clipping;DrawImages();UpdateTransform();
+    }
     internal void SetClippingMask(BitmapSource clipping)
     {
         if (ReferenceEquals(mask, clipping)) return;
         mask = clipping;
         DrawImages();
     }
-    public void SetComparison(BitmapSource? source,BitmapSource? clipping) { if(ReferenceEquals(comparison,source) && ReferenceEquals(comparisonMask,clipping))return;comparison=source;comparisonMask=clipping;DrawImages();UpdateComparison(); }
+    public void SetComparison(ImageSource? source,BitmapSource? clipping)
+    {
+        if(ReferenceEquals(comparison,source) && ReferenceEquals(comparisonMask,clipping))return;
+        if(!ReferenceEquals(comparison,source))
+            ReplaceDisplayLease(ref comparisonResource, source, OnComparisonDisplayFallbackRequested);
+        comparison=source;comparisonMask=clipping;DrawImages();UpdateComparison();
+    }
+    internal void ReleaseDisplayResources()
+    {
+        ReplaceDisplayLease(ref imageResource, null, OnImageDisplayFallbackRequested);
+        ReplaceDisplayLease(ref comparisonResource, null, OnComparisonDisplayFallbackRequested);
+    }
+    private static void ReplaceDisplayLease(ref DxgiDisplayResource? slot, ImageSource? source, EventHandler fallbackHandler)
+    {
+        var next = DxgiDisplayResource.Lookup(source);
+        if (ReferenceEquals(slot, next)) return;
+        if (slot != null)
+        {
+            slot.DisplayFallbackRequested -= fallbackHandler;
+            slot.ReleaseDisplay();
+        }
+        slot = next;
+        if (next != null)
+        {
+            next.RetainDisplay();
+            next.DisplayFallbackRequested += fallbackHandler;
+        }
+    }
+    private void OnImageDisplayFallbackRequested(object? sender, EventArgs e)
+    {
+        if (sender is not DxgiDisplayResource resource) return;
+        void Apply()
+        {
+            if (!ReferenceEquals(imageResource, resource)) return;
+            var fallback = resource.FallbackImage;
+            ReplaceDisplayLease(ref imageResource, fallback, OnImageDisplayFallbackRequested);
+            image = fallback;
+            DrawImages();
+            UpdateTransform();
+        }
+        if (CheckAccess()) Apply();
+        else if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished) Dispatcher.BeginInvoke(Apply);
+    }
+    private void OnComparisonDisplayFallbackRequested(object? sender, EventArgs e)
+    {
+        if (sender is not DxgiDisplayResource resource) return;
+        void Apply()
+        {
+            if (!ReferenceEquals(comparisonResource, resource)) return;
+            var fallback = resource.FallbackImage;
+            ReplaceDisplayLease(ref comparisonResource, fallback, OnComparisonDisplayFallbackRequested);
+            comparison = fallback;
+            DrawImages();
+            UpdateComparison();
+        }
+        if (CheckAccess()) Apply();
+        else if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished) Dispatcher.BeginInvoke(Apply);
+    }
     public PhotoCanvas()
     {
         SetResourceReference(CanvasBrushProperty,"CanvasSurface");
@@ -229,7 +294,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private void DrawImages()
     {
         ContentVersion++;
-        static void Draw(DrawingVisual visual,BitmapSource? bitmap,BitmapSource? clipping,bool show)
+        static void Draw(DrawingVisual visual,ImageSource? bitmap,BitmapSource? clipping,bool show)
         {
             using var dc=visual.RenderOpen();
             if(bitmap==null)return;
@@ -239,10 +304,17 @@ public sealed partial class PhotoCanvas : FrameworkElement
         Draw(referenceDrawing,comparison,comparisonMask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled);
         Draw(editedDrawing,image,mask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled);
     }
+    private static Size ImagePixelSize(ImageSource source) => source switch
+    {
+        BitmapSource bitmap => new Size(bitmap.PixelWidth, bitmap.PixelHeight),
+        System.Windows.Interop.D3DImage d3d when d3d.PixelWidth > 0 && d3d.PixelHeight > 0 => new Size(d3d.PixelWidth, d3d.PixelHeight),
+        _ when DxgiDisplayResource.Lookup(source) is { } res => new Size(res.PixelWidth, res.PixelHeight),
+        _ => new Size(source.Width, source.Height),
+    };
     private void UpdateTransform()
     {
         if(Viewport==null)return;
-        var size=Viewport.SourceSize.Width>0 ? Viewport.SourceSize : image!=null ? new Size(image.PixelWidth,image.PixelHeight) : default;
+        var size=Viewport.SourceSize.Width>0 ? Viewport.SourceSize : image!=null ? ImagePixelSize(image) : default;
         var dpi=VisualTreeHelper.GetDpi(this);
         var margin=WorkspaceLayout.ContentCanvasMargin(PhotoMargin);
         if(image!=null)

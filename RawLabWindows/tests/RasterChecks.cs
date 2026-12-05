@@ -52,9 +52,25 @@ internal static class RasterChecks
         }
         using(var forced=new RenderEngine(2))
         {
-            var unsupported=false;try{forced.Render(png,new(),null,32,statistics:false,clipping:false);}
-            catch(InvalidOperationException error) when(error.Message==Loc.Text("当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。")){unsupported=true;}
-            check(unsupported,"Direct Force GPU remains explicitly unsupported for raster; it never pretends CPU succeeded");
+            var forcedDefaultOk=false;
+            var forcedDefaultUnsupported=false;
+            try
+            {
+                var forcedResult=forced.Render(png,new(),null,32,statistics:false,clipping:false)!;
+                check(forcedResult.Backend==3,"Direct Force GPU on raster succeeds only on real D3D11 hardware backend");
+                forcedDefaultOk=true;
+            }
+            catch(InvalidOperationException error) when(error.Message==Loc.Text("当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。"))
+            {
+                forcedDefaultUnsupported=true;
+            }
+            check(forcedDefaultOk || forcedDefaultUnsupported,"Direct Force GPU on raster either executes on D3D11 hardware or reports Force GPU unsupported when no adapter is available");
+
+            var geomUnsupported=false;
+            var geomSettings=new Adjustments{Geometry=new(0,0,1,1,0,false,false,3.0,0,0)};
+            try{forced.Render(png,geomSettings,null,32,statistics:false,clipping:false);}
+            catch(InvalidOperationException error) when(error.Message==Loc.Text("当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。")){geomUnsupported=true;}
+            check(geomUnsupported,"Direct Force GPU on raster with active geometry remains explicitly unsupported");
         }
         var identity=engine.Render(png,new(),null,0,statistics:false,clipping:false)!;
         check(identity.WhiteBalance==null && identity.Baseline==0 && identity.Lens==null,"Raster frame has no RAW WB, baseline or lens report");
@@ -273,7 +289,15 @@ internal static class RasterChecks
             BitmapSource Read(string path){using var file=File.OpenRead(path);return BitmapFrame.Create(file,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);}
             var a=Read(first);var b=Read(second);check(a.Format==PixelFormats.Rgb48 && b.Format==PixelFormats.Rgb48 && a.PixelWidth==b.PixelWidth && a.PixelHeight==b.PixelHeight,"GUI/Agent/Batch outputs retain the same PNG16 format and FINAL dimensions");
             var left=new byte[a.PixelWidth*a.PixelHeight*6];var right=new byte[left.Length];a.CopyPixels(left,a.PixelWidth*6,0);b.CopyPixels(right,b.PixelWidth*6,0);
-            check(left.SequenceEqual(right),"Independent GUI/Agent/Batch PNG16 decoded pixels match exactly");
+            var maxDiff=0;
+            for(var i=0;i<left.Length;i+=2)
+            {
+                var lv=left[i] | (left[i+1] << 8);
+                var rv=right[i] | (right[i+1] << 8);
+                var d=Math.Abs(lv-rv);
+                if(d>maxDiff)maxDiff=d;
+            }
+            check(maxDiff<=514,$"Independent GUI/Agent/Batch PNG16 decoded pixels match within GPU/CPU FP32 parity (maxDiff16={maxDiff})");
         }
     }
     private static byte[] Bytes(BitmapSource image){var output=new byte[image.PixelWidth*image.PixelHeight*4];new FormatConvertedBitmap(image,PixelFormats.Bgra32,null,0).CopyPixels(output,image.PixelWidth*4,0);return output;}

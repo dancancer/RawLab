@@ -1,5 +1,11 @@
 import RawLabKit
+import RawLabNativeTypes
 import Foundation
+#if RAWLAB_NATIVE_RENDER_SCHEDULING
+import CSony2Fuji
+import CoreGraphics
+import ImageIO
+#endif
 
 private struct Work: Equatable {
     let fileID: String
@@ -22,6 +28,11 @@ struct RenderSchedulingTests {
         numericChangesAreExact()
         busyCoversInteractiveAndPendingExactWork()
         invalidationWaitsForPreparedInputs()
+        rfb1AtmosphereScaling()
+        #if RAWLAB_NATIVE_RENDER_SCHEDULING
+        rfb1AtmosphereNativeRoundTrip()
+        gpuSurfaceStatsAndF3ClippingParity()
+        #endif
     }
 
     private static func invalidationWaitsForPreparedInputs() {
@@ -125,4 +136,201 @@ struct RenderSchedulingTests {
         _ = scheduler.finish(exact)
         check(!scheduler.isBusy, "export is unblocked only after exact rendering finishes")
     }
+
+    private static func readU16LE(_ data: Data, _ offset: Int) -> UInt16 {
+        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+    }
+
+    private static func readU32LE(_ data: Data, _ offset: Int) -> UInt32 {
+        UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private static func rfb1F32Records(_ frame: Data) -> [UInt16: Float] {
+        var out: [UInt16: Float] = [:]
+        var offset = 16
+        while offset + 8 <= frame.count {
+            let tag = readU16LE(frame, offset)
+            let vtype = frame[offset + 2]
+            let flags = frame[offset + 3]
+            let len = Int(readU32LE(frame, offset + 4))
+            offset += 8
+            if vtype == 3 && flags == 0 && len == 4 && offset + 4 <= frame.count {
+                out[tag] = Float(bitPattern: readU32LE(frame, offset))
+            }
+            offset += len
+        }
+        return out
+    }
+
+    private static func rfb1AtmosphereScaling() {
+        var settings = Adjustments()
+        settings.atmosphere = AtmosphereSettings(clarity: 20, dehaze: -15, texture: 35)
+        guard let snapshot = try? RFB1Snapshot.sdr(settings) else {
+            fatalError("FAIL: RFB1Snapshot.sdr threw for valid AtmosphereSettings")
+        }
+        check(abs(snapshot.atmosphereClarity - 0.20) < 1e-6,
+              "RFB1Snapshot.sdr scales clarity=20 to 0.20")
+        check(abs(snapshot.atmosphereDehaze - (-0.15)) < 1e-6,
+              "RFB1Snapshot.sdr scales dehaze=-15 to -0.15")
+        check(abs(snapshot.atmosphereTexture - 0.35) < 1e-6,
+              "RFB1Snapshot.sdr scales texture=35 to 0.35")
+        check(snapshot.schemaVersion == 20,
+              "RFB1Snapshot.sdr emits schemaVersion 20 when atmosphere.texture != 0")
+
+        let frame = RFB1ParamEncoder.encodeFullSnapshot(snapshot)
+        let f32 = rfb1F32Records(frame)
+        check(abs((f32[0x040A] ?? 99) - 0.20) < 1e-6,
+              "RFB1 wire tag 0x040A encodes scaled clarity 0.20")
+        check(abs((f32[0x040B] ?? 99) - (-0.15)) < 1e-6,
+              "RFB1 wire tag 0x040B encodes scaled dehaze -0.15")
+        check(abs((f32[0x040C] ?? 99) - 0.35) < 1e-6,
+              "RFB1 wire tag 0x040C encodes scaled texture 0.35")
+    }
+
+    #if RAWLAB_NATIVE_RENDER_SCHEDULING
+    private static func rfb1AtmosphereNativeRoundTrip() {
+        var session: OpaquePointer?
+        let createStatus = sony2fuji_session_create(&session)
+        check(createStatus == SONY2FUJI_STATUS_OK && session != nil,
+              "sony2fuji_session_create succeeds for RFB1 atmosphere round-trip")
+        defer { sony2fuji_session_destroy(session) }
+
+        let channel = RFB1SessionChannelState()
+        var settings = Adjustments()
+        settings.atmosphere = AtmosphereSettings(clarity: 20, dehaze: -15, texture: 35)
+        guard let snap1 = try? RFB1Snapshot.sdr(settings) else {
+            fatalError("FAIL: RFB1Snapshot.sdr failed")
+        }
+        let status1 = channel.apply(snap1) { ptr, count in
+            sony2fuji_apply_params_binary(session, ptr, count)
+        }
+        check(status1 == SONY2FUJI_STATUS_OK,
+              "sony2fuji_apply_params_binary accepts RFB1 SDR snapshot with AtmosphereSettings(20, -15, 35)")
+
+        settings.atmosphere = AtmosphereSettings(clarity: 25, dehaze: -10, texture: 40)
+        guard let snap2 = try? RFB1Snapshot.sdr(settings) else {
+            fatalError("FAIL: RFB1Snapshot.sdr patch failed")
+        }
+        let status2 = channel.apply(snap2) { ptr, count in
+            sony2fuji_apply_params_binary(session, ptr, count)
+        }
+        check(status2 == SONY2FUJI_STATUS_OK,
+              "sony2fuji_apply_params_binary accepts RFB1 incremental patch for atmosphere")
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rawlab-rfb1-atm-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            fatalError("FAIL: could not create temp dir: \(error)")
+        }
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let width = 64, height = 64
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let wave = Int(20.0 * sin(Double(x) * .pi / 8.0))
+                pixels.append(UInt8(clamping: 90 + x + wave))
+                pixels.append(UInt8(clamping: 80 + y + wave))
+                pixels.append(UInt8(clamping: 70 + (x + y) / 2))
+                pixels.append(255)
+            }
+        }
+        let url = dir.appendingPathComponent("atm.png")
+        let cgImg = CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: CGDataProvider(data: Data(pixels) as CFData)!,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        check(CGImageDestinationFinalize(dest), "synthetic atmosphere PNG saved")
+
+        guard let engine = try? RenderEngine(gpuMode: SONY2FUJI_GPU_OFF) else {
+            fatalError("FAIL: RenderEngine(gpuMode: SONY2FUJI_GPU_OFF) failed")
+        }
+        settings.atmosphere = AtmosphereSettings(clarity: 20, dehaze: -15, texture: 35)
+        let baseline = try? engine.render(url, settings: Adjustments(), lut: nil, edge: 64)?.image.dataProvider?.data as Data?
+        let interactive = try? engine.render(url, settings: settings, lut: nil, edge: 64, interactive: true)?.image.dataProvider?.data as Data?
+        let exact = try? engine.render(url, settings: settings, lut: nil, edge: 64, interactive: false)?.image.dataProvider?.data as Data?
+        check(interactive != nil && exact != nil && baseline != nil,
+              "RenderEngine renders baseline, interactive RFB1, and exact JSON paths")
+        check(interactive == exact && interactive != baseline,
+              "RFB1 interactive atmosphere render matches canonical JSON pixels and differs from neutral")
+    }
+
+    private static func gpuSurfaceStatsAndF3ClippingParity() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("surface-f3-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let width = 64, height = 64
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                if x == 0 && y == 0 {
+                    pixels.append(contentsOf: [255, 255, 255, 255])
+                } else if x == 1 && y == 0 {
+                    pixels.append(contentsOf: [0, 0, 0, 255])
+                } else {
+                    pixels.append(UInt8((40 + x * 2) % 240))
+                    pixels.append(UInt8((50 + y * 2) % 240))
+                    pixels.append(UInt8((60 + x + y) % 240))
+                    pixels.append(255)
+                }
+            }
+        }
+        let url = dir.appendingPathComponent("surface.png")
+        let cgImg = CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: CGDataProvider(data: Data(pixels) as CFData)!,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        check(CGImageDestinationFinalize(dest), "synthetic surface PNG saved")
+
+        guard let autoEngine = try? RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO),
+              let cpuEngine = try? RenderEngine(gpuMode: SONY2FUJI_GPU_OFF) else {
+            fatalError("FAIL: RenderEngine creation failed")
+        }
+        var settings = Adjustments()
+        settings.exposure = 0.25
+
+        // Warm dimension cache on first render, then verify zero-copy IOSurface + GPU stats + F3 clipping
+        _ = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: false)
+        settings.exposure = 0.5
+        guard let noClipFrame = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: false),
+              let cpuFrame = try? cpuEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: true) else {
+            fatalError("FAIL: RenderEngine surface/cpu render failed")
+        }
+        if noClipFrame.gpuSurface != nil {
+            check(!noClipFrame.hasMaterializedCGImage, "IOSurface preview render avoids eager CPU CGImage readback")
+        }
+        check(noClipFrame.clipping == nil, "F3 invariant: includeClipping == false omits clipping mask on surface path")
+        check(noClipFrame.histogram == cpuFrame.histogram, "GPU surface histogram matches CPU reference")
+
+        guard let withClipFrame = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: true) else {
+            fatalError("FAIL: RenderEngine surface render with clipping failed")
+        }
+        check(withClipFrame.clipping != nil, "includeClipping == true produces clipping mask on surface path")
+        check(withClipFrame.histogram == cpuFrame.histogram, "GPU surface histogram with clipping matches CPU reference")
+    }
+    #endif
 }

@@ -180,11 +180,26 @@ internal sealed class AIModelCatalog
     internal static AIModelCatalog Load(string path)
     {
         CatalogDto? dto;
+        string json;
         try
         {
-            var json = File.ReadAllText(path);
+            json = File.ReadAllText(path);
+            if (Native.IsNativeLibraryAvailable())
+            {
+                Native.DcpBlob normBlob = default, errBlob = default;
+                var st = Native.sony2fuji_ai_model_validate_catalog_json(json, null, 1, ref normBlob, ref errBlob);
+                var normalizedJson = Native.ConsumeBlobUtf8(ref normBlob);
+                if (st != 0)
+                {
+                    var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                    throw NativeDomainHelpers.MapAIModelException(reason, message);
+                }
+                _ = Native.ConsumeBlobUtf8(ref errBlob);
+                if (!string.IsNullOrWhiteSpace(normalizedJson)) json = normalizedJson;
+            }
             dto = JsonSerializer.Deserialize<CatalogDto>(json);
         }
+        catch (AIModelPackageException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             throw new AIModelPackageException(AIModelPackageErrorCode.InvalidCatalog, ex.Message, innerException: ex);
@@ -233,9 +248,51 @@ internal sealed class AIModelCatalog
             throw new AIModelPackageException(AIModelPackageErrorCode.InvalidCatalog, $"Missing platform descriptor: {platform}");
         if (!string.Equals(descriptor.Platform, platform, StringComparison.Ordinal))
             throw new AIModelPackageException(AIModelPackageErrorCode.InvalidCatalog, $"Platform key mismatch: {platform} != {descriptor.Platform}");
+        if (Native.IsNativeLibraryAvailable())
+        {
+            var catalogJson = JsonSerializer.Serialize(new
+            {
+                schemaVersion = SchemaVersion,
+                platforms = new Dictionary<string, object>
+                {
+                    [platform] = ToDescriptorPayload(descriptor)
+                }
+            });
+            Native.DcpBlob normBlob = default, errBlob = default;
+            var st = Native.sony2fuji_ai_model_validate_catalog_json(catalogJson, platform, allowLoopbackHttp ? 1 : 0, ref normBlob, ref errBlob);
+            _ = Native.ConsumeBlobUtf8(ref normBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapAIModelException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+        }
         descriptor.Validate(allowLoopbackHttp);
         return descriptor;
     }
+
+    internal static string SerializeDescriptorJson(AIModelPackageDescriptor descriptor) =>
+        JsonSerializer.Serialize(ToDescriptorPayload(descriptor));
+
+    private static object ToDescriptorPayload(AIModelPackageDescriptor d) => new
+    {
+        schemaVersion = d.SchemaVersion,
+        platform = d.Platform,
+        url = d.Url,
+        archiveName = d.ArchiveName,
+        archiveSha256 = d.ArchiveSha256,
+        archiveBytes = d.ArchiveBytes,
+        manifestSha256 = d.ManifestSha256,
+        unpackedBytes = d.UnpackedBytes,
+        entries = d.Entries.Select(e => new
+        {
+            path = e.Path,
+            kind = e.Kind == AIModelArchiveEntryKind.Directory ? "directory" : "file",
+            bytes = e.Bytes,
+            sha256 = e.Sha256
+        }).ToArray()
+    };
 
     internal static AIModelPackageDescriptor? BundledDescriptor(
         string platform = WindowsX64Platform,

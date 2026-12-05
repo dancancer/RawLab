@@ -37,13 +37,57 @@ internal static class CanonicalEditRecipe
         return JsonSerializer.Serialize(payload, SerializerOptions);
     }
 
-    internal static string Encode(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off) =>
-        EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath: null, includeSessionState: false);
+    internal static string Encode(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? inputPath = null, string? outputPath = null) =>
+        EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath: null, includeSessionState: false, inputPath: inputPath, outputPath: outputPath);
+
+    internal static void ValidateRecipeJson(string recipeJson)
+    {
+        if (!Native.IsNativeLibraryAvailable()) return;
+        Native.DcpBlob errBlob = default;
+        var st = Native.sony2fuji_edit_recipe_validate_json(recipeJson, ref errBlob);
+        if (st != 0)
+        {
+            var (_, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob, "Invalid edit recipe.");
+            throw new InvalidDataException(message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+    }
+
+    internal static string CanonicalizeRecipeJson(string recipeJson)
+    {
+        if (!Native.IsNativeLibraryAvailable()) return recipeJson;
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_edit_recipe_canonicalize_json(recipeJson, ref outBlob, ref errBlob);
+        var canonical = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (_, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob, "Invalid edit recipe.");
+            throw new InvalidDataException(message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+        return canonical;
+    }
+
+    internal static string ToTransferPayloadJson(string recipeJson)
+    {
+        if (!Native.IsNativeLibraryAvailable())
+            throw new InvalidOperationException("Native library unavailable.");
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_edit_recipe_to_transfer_payload_json(recipeJson, ref outBlob, ref errBlob);
+        var payload = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (_, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob, "Cannot convert recipe to transfer payload.");
+            throw new InvalidDataException(message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+        return payload;
+    }
 
     internal static string EncodeState(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? lutPath = null) =>
         EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath, includeSessionState: true);
 
-    private static string EncodeCore(Adjustments settings, bool isRaster, bool includeDenoise, OutputSharpening outputSharpening, string? lutPath, bool includeSessionState)
+    private static string EncodeCore(Adjustments settings, bool isRaster, bool includeDenoise, OutputSharpening outputSharpening, string? lutPath, bool includeSessionState, string? inputPath = null, string? outputPath = null)
     {
         var processingVersion = ProcessingIdentity.Require(settings.Processing).Version;
         if (!Enum.IsDefined(settings.X3fMode))
@@ -158,7 +202,7 @@ internal static class CanonicalEditRecipe
             SchemaVersion: hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy"),
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
-            Input: new InputPayload(null, isRaster ? "raster" : "raw"),
+            Input: new InputPayload(inputPath, isRaster ? "raster" : "raw"),
             Edits: new EditsPayload(
                 Exposure: new ExposurePayload(
                     exposureMode,
@@ -274,9 +318,13 @@ internal static class CanonicalEditRecipe
                 AiDenoiseBlend: aiDenoiseBlend,
                 OpticalDiffusion: opticalDiffusionElement,
                 FilmEmulsion: filmEmulsionElement),
-            Output: outputSharpening == OutputSharpening.Off
+            Output: outputSharpening == OutputSharpening.Off && outputPath == null
                 ? null
-                : new OutputPayload(null, null, null, outputSharpening.WireValue()));
+                : new OutputPayload(
+                    outputPath,
+                    outputPath == null ? null : "jpeg",
+                    null,
+                    outputSharpening == OutputSharpening.Off ? null : outputSharpening.WireValue()));
 
         return JsonSerializer.Serialize(payload, SerializerOptions);
     }

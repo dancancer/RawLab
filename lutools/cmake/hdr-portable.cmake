@@ -37,6 +37,11 @@ function(rawlab_add_portable_hdr_codecs)
     target_include_directories(heif PUBLIC "$<BUILD_INTERFACE:${heif_source}/libheif/api>"
         "$<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/hdr-codec/heif>")
     target_link_libraries(heif PRIVATE de265)
+    # Audit (F7): Keep LCMS2_WITH_FASTFLOAT=OFF and LCMS2_WITH_THREADED_PLUGIN=OFF:
+    # 1) Upstream lcms2 fast_float / threaded plugins carry GPL-3.0-or-later plugin terms
+    #    that conflict with the Aliyun RUM exception compatibility scope;
+    # 2) lutools does zero per-pixel lcms2 color transforms (only ICC profile parsing/building);
+    # 3) threaded plugin spawns an external worker pool conflicting with F9 CpuExecutor.
     foreach(option LCMS2_BUILD_SHARED LCMS2_BUILD_TOOLS LCMS2_BUILD_TESTS LCMS2_WITH_FASTFLOAT LCMS2_WITH_THREADED_PLUGIN)
         set(${option} OFF CACHE BOOL "HDR ICC library only" FORCE)
     endforeach()

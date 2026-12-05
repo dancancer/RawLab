@@ -211,7 +211,7 @@ swiftc -O -whole-module-optimization -num-threads "${JOBS:-$(sysctl -n hw.ncpu)}
     -F "$(dirname "$SPARKLE_FRAMEWORK")" -framework Sparkle \
     -import-objc-header "$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_hdr.h" \
     "${APP_SOURCES[@]}" "$ROOT"/Shared/*.swift "$ROOT"/Shared/Native/*.swift \
-    "$SWIFTPM_BIN/libRawLabNative.a" "$SWIFTPM_BIN/libRawLabInspectionNative.a" "$SWIFTPM_BIN/libRawLabNativeTypes.a" "$SWIFTPM_BIN/libRawLabKit.a" "$BUILD/libsony2fuji_core.a" ${ANALOG_LINK_FLAGS[@]+"${ANALOG_LINK_FLAGS[@]}"} ${AI_LINK_FLAGS[@]+"${AI_LINK_FLAGS[@]}"} ${X3F_LINK_FLAGS[@]+"${X3F_LINK_FLAGS[@]}"} \
+    "$SWIFTPM_BIN/libRawLabNative.a" "$SWIFTPM_BIN/libRawLabInspectionNative.a" "$SWIFTPM_BIN/libRawLabNativeTypes.a" "$SWIFTPM_BIN/libRawLabKit.a" "$BUILD/libsony2fuji_core.a" "$BUILD/librawlab_cpu_executor.a" "$BUILD/highway/libhwy.a" ${ANALOG_LINK_FLAGS[@]+"${ANALOG_LINK_FLAGS[@]}"} ${AI_LINK_FLAGS[@]+"${AI_LINK_FLAGS[@]}"} ${X3F_LINK_FLAGS[@]+"${X3F_LINK_FLAGS[@]}"} \
     "$BUILD/hdr-codec/lib/libuhdr.a" "$BUILD/raw-jpeg/install/lib/libjpeg.a" \
     $(pkg-config --libs libraw_r rawlab-dng-sdk opencv4 wavelib lensfun libtiff-4) -lc++ -lz -framework SwiftUI -framework AppKit -framework ImageIO -framework CoreImage -framework Metal -framework MetalKit \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
@@ -219,6 +219,21 @@ swiftc -O -whole-module-optimization -num-threads "${JOBS:-$(sysctl -n hw.ncpu)}
 cp "$ROOT/RawLabMac/Info.plist" "$APP/Contents/Info.plist"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/macos_config.py" configure "$APP/Contents/Info.plist" "$ARCH"
+fi
+if "$PYTHON_EXECUTABLE" - "$ROOT/Shared/Native/HDRCanvas.swift" "$BUILD/HDRCanvas.metal" <<'PYEOF'
+import re, sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text()
+m = re.search(r'private static let metalSource = """\n(.*?)\n\s*"""', src, re.S)
+if not m:
+    sys.exit(1)
+Path(sys.argv[2]).write_text(m.group(1) + "\n")
+PYEOF
+then
+    if xcrun --sdk macosx metal -c "$BUILD/HDRCanvas.metal" -mmacosx-version-min="$DEPLOYMENT_TARGET" -o "$BUILD/HDRCanvas.air" 2>/dev/null && \
+       xcrun --sdk macosx metallib "$BUILD/HDRCanvas.air" -o "$APP/Contents/Resources/HDRCanvas.metallib" 2>/dev/null; then
+        echo "Compiled HDRCanvas.metallib"
+    fi
 fi
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 cp "$(dirname "$(dirname "$(dirname "$SPARKLE_FRAMEWORK")")")/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle-LICENSE.txt"

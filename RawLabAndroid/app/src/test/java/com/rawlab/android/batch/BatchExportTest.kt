@@ -210,10 +210,11 @@ class BatchExportTest {
             assertTrue(disposed.none(File::exists))
 
             disposed.clear()
-            var writes = 0
+            var renders = 0
             val cancelled = BatchRunner.run(job(), render = { target, _ ->
+                renders++
                 File(root, "${target.id}.cancelled").also { it.writeText("payload") }
-            }, write = { _, _, _ -> writes++ }, shouldCancel = { writes > 0 }, dispose = { payload ->
+            }, write = { _, _, _ -> }, shouldCancel = { renders > 0 }, dispose = { payload ->
                 disposed += payload
                 assertTrue(payload.delete())
             })
@@ -287,10 +288,11 @@ class BatchExportTest {
             val job = BatchJob(source, (1..2).map { BatchTarget(PhotoIdentity("$it"), File(root, "$it.raw"), "$it.raw") }, outputFormat = ExportFormat.PNG)
             assertTrue(job.rows.all { it.outputName.endsWith(".png") })
             val journal = BatchJournal(root)
+            var renders = 0
             var writes = 0
             val updates = mutableListOf<BatchJob>()
-            val stopped = BatchRunner.run(job, { _, _ -> byteArrayOf(1) }, { _, _, _ -> },
-                shouldCancel = { writes == 1 }, journal = journal, didUpdate = { updates += it },
+            val stopped = BatchRunner.run(job, { _, _ -> renders++; byteArrayOf(1) }, { _, _, _ -> },
+                shouldCancel = { renders == 1 }, journal = journal, didUpdate = { updates += it },
                 publish = { _, _, _, checkpoint -> writes++; checkpoint("content://output/$writes") })
             assertEquals(1, stopped.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertTrue(updates.any { it.rows[0].status == BatchRowStatus.PUBLISHING && it.rows[0].outputUri != null })
@@ -397,8 +399,8 @@ class BatchExportTest {
             assertEquals(successCount, 5)
 
             var cancelled = BatchJob(source, targets)
-            var writes = 0
-            cancelled = BatchRunner.run(cancelled, render = { _, _ -> ByteArray(1) }, write = { _, _, _ -> writes++ }, shouldCancel = { writes >= 2 })
+            var renderedCount = 0
+            cancelled = BatchRunner.run(cancelled, render = { _, _ -> renderedCount++; ByteArray(1) }, write = { _, _, _ -> }, shouldCancel = { renderedCount >= 2 })
             assertEquals(2, cancelled.rows.count { it.status == BatchRowStatus.SUCCESS })
             assertTrue(cancelled.rows.drop(2).all { it.status == BatchRowStatus.CANCELLED })
         } finally { root.deleteRecursively() }

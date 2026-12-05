@@ -134,8 +134,23 @@ int main(int argc,char** argv) {
             }
             gpu.mode=SONY2FUJI_GPU_AUTO;
             require(sony2fuji_session_set_gpu_config(session,&gpu)==SONY2FUJI_STATUS_OK,"Auto mode");
-            require(render(session,request)==active && sony2fuji_session_get_last_backend(session)==SONY2FUJI_BACKEND_CPU,
-                "Auto uses whole CPU path for display buffer");
+            const auto displayAuto=render(session,request);
+            require(displayAuto.size()==active.size(),"Auto display buffer byte count matches CPU");
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+            if (rawlabtest::nativeGpuAvailable()) {
+                require(sony2fuji_session_get_last_backend(session)==rawlabtest::nativeBackend,
+                    "Auto uses native GPU path for display buffer");
+                int maxDisplayDiff=0;
+                for(size_t i=0;i<active.size();++i) maxDisplayDiff=std::max(maxDisplayDiff,std::abs(int(displayAuto[i])-int(active[i])));
+                require(maxDisplayDiff<=2,"GPU display buffer atmosphere matches CPU within 2 RGB8");
+            } else {
+                require(displayAuto==active && sony2fuji_session_get_last_backend(session)==SONY2FUJI_BACKEND_CPU,
+                    "Auto falls back to CPU display buffer when no GPU adapter");
+            }
+#else
+            require(displayAuto==active && sony2fuji_session_get_last_backend(session)==SONY2FUJI_BACKEND_CPU,
+                "Auto uses CPU path for display buffer on CPU-only build");
+#endif
             auto scene=request;scene.input_type=SONY2FUJI_INPUT_BUFFER;
             gpu.mode=SONY2FUJI_GPU_OFF;
             require(sony2fuji_session_set_gpu_config(session,&gpu)==SONY2FUJI_STATUS_OK,"CPU mode for scene");

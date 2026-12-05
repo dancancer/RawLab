@@ -2,7 +2,7 @@ import RawLabKit
 import SwiftUI
 
 struct MacInspectionHUD: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let showingBefore: Bool
     @State private var collapsed = false
     @Environment(\.locale) private var localizationLocale
@@ -186,7 +186,7 @@ struct MacInspectionHUD: View {
 }
 
 struct MacInspectionOverlayChip: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @Environment(\.locale) private var localizationLocale
 
     var body: some View {
@@ -211,7 +211,7 @@ struct MacInspectionOverlayChip: View {
 }
 
 struct MacInspectionReadoutPill: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let showingBefore: Bool
     let showLiveReadout: Bool
     @Environment(\.locale) private var localizationLocale

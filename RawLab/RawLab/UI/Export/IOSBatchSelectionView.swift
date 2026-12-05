@@ -3,7 +3,7 @@ import PhotosUI
 import SwiftUI
 
 struct IOSBatchSelectionView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     @ObservedObject var collection: IOSBatchSelection
     @ObservedObject var previews: IOSPhotoPreviewLibrary
     let settings: RawSettings
@@ -177,7 +177,7 @@ struct IOSBatchSelectionView: View {
 }
 
 private struct IOSCollectionSyncView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     @ObservedObject var collection: IOSBatchSelection
     let settings: RawSettings
     let resolveDraft: (String, Bool) -> Bool
@@ -253,7 +253,7 @@ private struct IOSCollectionSyncView: View {
 }
 
 private struct IOSCollectionExportView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     @ObservedObject var collection: IOSBatchSelection
     let resolveDraft: (String, Bool) -> Bool
     let editLegacyPhoto: (String) -> Void

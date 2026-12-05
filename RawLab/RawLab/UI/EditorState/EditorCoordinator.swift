@@ -1,5 +1,5 @@
-import Combine
 import Foundation
+import Observation
 import PhotosUI
 import RawLabKit
 import SwiftUI
@@ -186,152 +186,616 @@ protocol EditorCoordinatorBackend: AnyObject {
 }
 
 @MainActor
-final class EditorCoordinator: ObservableObject {
-    weak var backend: (any EditorCoordinatorBackend)?
-    private let draftStoreProvider: () throws -> any EditorToolDraftStoring
-    let photoSourceLoader: (PhotosPickerItem) async throws -> PhotoImportSource
-    private let releaseImportedFile: (URL) -> Void
+@Observable
+final class EditorCoordinator {
+    @Observable
+    final class CanvasState {
+        var photoViewing = PhotoViewingState()
+        var photoViewport = PhotoViewport()
+        var geometryDraft: GeometrySettings?
+        var geometryAspectPreset: CropAspectPreset = .free
+        var geometryLockedRatio: Double?
+        var geometryAspectSwapped = false
+        var geometryGrid = true
+        var geometryPerspective = false
+        var geometryRotation = false
+        var histogramExpanded = false
+    }
+
+    @Observable
+    final class SettingsState {
+        var settings = RawSettings.default
+        var settingsRevision = UUID()
+        var lensDraft: RawSettings?
+        var hslChannel = 0
+        var selectedPointColorSwatchIndex = 0
+        var selectedSelectiveColorBandIndex = 0
+        var gradingZone: ColorGradingZone = .shadows
+        var gradingGlobalSelected = false
+        var lookSearchExpanded = false
+        var choosingMasterRecipe = false
+        var adjustmentFine = false
+        var presetLibraryRevision = UUID()
+    }
+
+    @Observable
+    final class ToolState {
+        var workspaceDraft: EditorToolDraft?
+        var toolWorkspaceOpen = false
+        var workspaceDraftID = UUID()
+        var inspection = InspectionSessionState()
+        var selectedGroup = EditorAdjustmentGroup.looks
+        var selectedAdjustment: AdjustmentKind? = nil
+        var selectedHDRRenditionTool: EditorToolSelection? = nil
+        var selectedColorScienceTool: EditorToolSelection? = nil
+        var lensSelected = false
+        var geometrySelected = false
+        var pendingToolSelection: EditorToolSelection?
+        var draftExitPresented = false
+        var isAdjustingSlider = false
+        var rulerFocusPhase = RulerFocusPhase.idle
+        var hslTargetEnabled = false
+        var hslTargetAxis: HSLAxis = .hue
+        var hslTargetInteraction = HSLTargetInteraction()
+        var hslTargetPoint: CGPoint?
+        var hslTargetNotice: HSLTargetAvailability?
+        var hslTargetHistoryActive = false
+        var curveTargetEnabled = false
+        var curveTargetChannel: ToneCurveChannel = .rgb
+        var curveTargetInteraction = CurveTargetInteraction()
+        var curveTargetPoint: CGPoint?
+        var curveTargetNotice: HSLTargetAvailability?
+        var curveTargetHistoryActive = false
+        var wbEyedropperEnabled = false
+        var wbProbeSampling = false
+        var wbProbeNotice: WBProbeNotice?
+        var pointColorEyedropperEnabled = false
+    }
+
+    @Observable
+    final class DocumentState {
+        var showingRecentPhotos = false
+        var recentPhotoFilter = PhotoEditFilter.all
+        var recentPhotoScrollID: String?
+        var recentPhotoToOpen: RecentPhoto?
+        var recentImportRequested = false
+        var recentOpenError: String?
+        var recentFailedPhoto: RecentPhoto?
+        var recentReselection: RecentPhoto?
+        var showingLegacyAssetEdit = false
+        var preparedReset: PreparedEditorReset?
+        var preparedResetScope: EditorAdjustmentScope?
+        var resetConfirmationPresented = false
+        var showingCameraWorkspace = false
+        var cameraOriginalToOpen: URL?
+        var pendingPhotoImport = false
+        var pendingFileImport = false
+        var pendingSystemPhotoURLs: [[URL]] = []
+        var selectedPhotoItem: PhotosPickerItem?
+        var photoImportRequestID: UUID?
+        var showingPhotoImporter = false
+        var documentImportKind = EditorDocumentImportKind.photo
+        var showingDocumentImporter = false
+        var pendingLookCompatibility: EditorOpaquePresentation?
+        var confirmedLookCompatibility: Any?
+        var pendingDCPImportOptions: EditorOpaquePresentation?
+        var confirmedDCPImportOptions: Any?
+        var renamingLook: EditorRenamingLook?
+        var renamedLUTName = ""
+        var showingLookRename = false
+        var deletingLook: EditorRenamingLook?
+        var showingUnreadableLooks = false
+        var showingProcessingContext = false
+        var confirmingProcessingRollback = false
+        var adjustmentSheet: IOSAdjustmentSheet?
+        var pendingAdjustmentAction: IOSAdjustmentAction?
+        var queuedPresetAction: IOSAdjustmentAction?
+        var applyingPreset: AdjustmentPreset?
+        var returnToPresetLibrary = false
+    }
+
+    @Observable
+    final class ExportState {
+        var showingBatchSelection = false
+        var queuedCollectionEdit: String?
+        var queuedCollectionExistingBatch = false
+        var pendingCollectionNavigation: IOSCollectionNavigation?
+        var showingBatchExport = false
+        var batchExportHandle: (any EditorBatchExportHandle)?
+        var showingExportSize = false
+        var showingPrivacy = false
+        var exportLongEdge: Int?
+        var exportOutputSharpening: OutputSharpening = .off
+        var singleExportFormat: BatchOutputFormat = .jpeg
+        var fileExportRequest: FileExportRequest?
+    }
+
+    @Observable
+    final class StatusState {
+        var isImporting = false
+        var isSaving = false
+        var autoExposing = false
+        var toolNoticeMessage: String?
+        var photoInfoMode = PhotoInfoMode.hidden
+        var photoInformation: PhotoInformation?
+    }
+
+    let canvasState = CanvasState()
+    let settingsState = SettingsState()
+    let toolState = ToolState()
+    let documentState = DocumentState()
+    let exportState = ExportState()
+    let statusState = StatusState()
+
+    @ObservationIgnored weak var backend: (any EditorCoordinatorBackend)?
+    @ObservationIgnored private let draftStoreProvider: () throws -> any EditorToolDraftStoring
+    @ObservationIgnored let photoSourceLoader: (PhotosPickerItem) async throws -> PhotoImportSource
+    @ObservationIgnored private let releaseImportedFile: (URL) -> Void
 
     // MARK: - Recent photos & legacy asset edit state
-    @Published var showingRecentPhotos = false
-    @Published var recentPhotoFilter = PhotoEditFilter.all
-    @Published var recentPhotoScrollID: String?
-    @Published var recentPhotoToOpen: RecentPhoto?
-    @Published var recentImportRequested = false
-    @Published var recentOpenError: String?
-    @Published var recentFailedPhoto: RecentPhoto?
-    @Published var recentReselection: RecentPhoto?
-    @Published var showingLegacyAssetEdit = false
-    var legacyAssetEditDecision: CheckedContinuation<Bool?, Never>?
+    var showingRecentPhotos: Bool {
+        get { documentState.showingRecentPhotos }
+        set { documentState.showingRecentPhotos = newValue }
+    }
+    var recentPhotoFilter: PhotoEditFilter {
+        get { documentState.recentPhotoFilter }
+        set { documentState.recentPhotoFilter = newValue }
+    }
+    var recentPhotoScrollID: String? {
+        get { documentState.recentPhotoScrollID }
+        set { documentState.recentPhotoScrollID = newValue }
+    }
+    var recentPhotoToOpen: RecentPhoto? {
+        get { documentState.recentPhotoToOpen }
+        set { documentState.recentPhotoToOpen = newValue }
+    }
+    var recentImportRequested: Bool {
+        get { documentState.recentImportRequested }
+        set { documentState.recentImportRequested = newValue }
+    }
+    var recentOpenError: String? {
+        get { documentState.recentOpenError }
+        set { documentState.recentOpenError = newValue }
+    }
+    var recentFailedPhoto: RecentPhoto? {
+        get { documentState.recentFailedPhoto }
+        set { documentState.recentFailedPhoto = newValue }
+    }
+    var recentReselection: RecentPhoto? {
+        get { documentState.recentReselection }
+        set { documentState.recentReselection = newValue }
+    }
+    var showingLegacyAssetEdit: Bool {
+        get { documentState.showingLegacyAssetEdit }
+        set { documentState.showingLegacyAssetEdit = newValue }
+    }
+    @ObservationIgnored var legacyAssetEditDecision: CheckedContinuation<Bool?, Never>?
 
     // MARK: - Settings, tool navigation & workspace draft state
-    @Published var settings = RawSettings.default
-    @Published var settingsRevision = UUID()
-    @Published var workspaceDraft: EditorToolDraft?
-    @Published var toolWorkspaceOpen = false
-    @Published var workspaceDraftID = UUID()
-    @Published var lookSearchExpanded = false
-    @Published var photoViewing = PhotoViewingState()
-    @Published var photoViewport = PhotoViewport()
-    @Published var inspection = InspectionSessionState()
-    @Published var selectedGroup = EditorAdjustmentGroup.looks
-    @Published var selectedAdjustment: AdjustmentKind? = nil
-    @Published var selectedHDRRenditionTool: EditorToolSelection? = nil
-    @Published var selectedColorScienceTool: EditorToolSelection? = nil
-    @Published var lensSelected = false
-    @Published var geometrySelected = false
-    @Published var choosingMasterRecipe = false
-    @Published var histogramExpanded = false
-    @Published var pendingToolSelection: EditorToolSelection?
-    @Published var draftExitPresented = false
-    @Published var adjustmentFine = false
+    var settings: RawSettings {
+        get { settingsState.settings }
+        set { settingsState.settings = newValue }
+    }
+    var settingsRevision: UUID {
+        get { settingsState.settingsRevision }
+        set { settingsState.settingsRevision = newValue }
+    }
+    var workspaceDraft: EditorToolDraft? {
+        get { toolState.workspaceDraft }
+        set { toolState.workspaceDraft = newValue }
+    }
+    var toolWorkspaceOpen: Bool {
+        get { toolState.toolWorkspaceOpen }
+        set { toolState.toolWorkspaceOpen = newValue }
+    }
+    var workspaceDraftID: UUID {
+        get { toolState.workspaceDraftID }
+        set { toolState.workspaceDraftID = newValue }
+    }
+    var lookSearchExpanded: Bool {
+        get { settingsState.lookSearchExpanded }
+        set { settingsState.lookSearchExpanded = newValue }
+    }
+    var photoViewing: PhotoViewingState {
+        get { canvasState.photoViewing }
+        set { canvasState.photoViewing = newValue }
+    }
+    var photoViewport: PhotoViewport {
+        get { canvasState.photoViewport }
+        set { canvasState.photoViewport = newValue }
+    }
+    var inspection: InspectionSessionState {
+        get { toolState.inspection }
+        set { toolState.inspection = newValue }
+    }
+    var selectedGroup: EditorAdjustmentGroup {
+        get { toolState.selectedGroup }
+        set { toolState.selectedGroup = newValue }
+    }
+    var selectedAdjustment: AdjustmentKind? {
+        get { toolState.selectedAdjustment }
+        set { toolState.selectedAdjustment = newValue }
+    }
+    var selectedHDRRenditionTool: EditorToolSelection? {
+        get { toolState.selectedHDRRenditionTool }
+        set { toolState.selectedHDRRenditionTool = newValue }
+    }
+    var selectedColorScienceTool: EditorToolSelection? {
+        get { toolState.selectedColorScienceTool }
+        set { toolState.selectedColorScienceTool = newValue }
+    }
+    var lensSelected: Bool {
+        get { toolState.lensSelected }
+        set { toolState.lensSelected = newValue }
+    }
+    var geometrySelected: Bool {
+        get { toolState.geometrySelected }
+        set { toolState.geometrySelected = newValue }
+    }
+    var choosingMasterRecipe: Bool {
+        get { settingsState.choosingMasterRecipe }
+        set { settingsState.choosingMasterRecipe = newValue }
+    }
+    var histogramExpanded: Bool {
+        get { canvasState.histogramExpanded }
+        set { canvasState.histogramExpanded = newValue }
+    }
+    var pendingToolSelection: EditorToolSelection? {
+        get { toolState.pendingToolSelection }
+        set { toolState.pendingToolSelection = newValue }
+    }
+    var draftExitPresented: Bool {
+        get { toolState.draftExitPresented }
+        set { toolState.draftExitPresented = newValue }
+    }
+    var adjustmentFine: Bool {
+        get { settingsState.adjustmentFine }
+        set { settingsState.adjustmentFine = newValue }
+    }
 
     // MARK: - Geometry, lens, HSL, grading, slider & reset state
-    @Published var isImporting = false
-    @Published var isSaving = false
-    @Published var isAdjustingSlider = false
-    @Published var rulerFocusPhase = RulerFocusPhase.idle
-    var rulerFocusTask: Task<Void, Never>?
-    @Published var geometryDraft: GeometrySettings?
-    @Published var geometryAspectPreset: CropAspectPreset = .free
-    @Published var geometryLockedRatio: Double?
-    @Published var geometryAspectSwapped = false
-    @Published var geometryGrid = true
-    @Published var geometryPerspective = false
-    @Published var geometryRotation = false
-    @Published var lensDraft: RawSettings?
-    @Published var hslChannel = 0
-    @Published var hslTargetEnabled = false
-    @Published var hslTargetAxis: HSLAxis = .hue
-    @Published var hslTargetInteraction = HSLTargetInteraction()
-    @Published var hslTargetPoint: CGPoint?
-    @Published var hslTargetNotice: HSLTargetAvailability?
-    @Published var hslTargetHistoryActive = false
-    @Published var curveTargetEnabled = false
-    @Published var curveTargetChannel: ToneCurveChannel = .rgb
-    @Published var curveTargetInteraction = CurveTargetInteraction()
-    @Published var curveTargetPoint: CGPoint?
-    @Published var curveTargetNotice: HSLTargetAvailability?
-    @Published var curveTargetHistoryActive = false
+    var isImporting: Bool {
+        get { statusState.isImporting }
+        set { statusState.isImporting = newValue }
+    }
+    var isSaving: Bool {
+        get { statusState.isSaving }
+        set { statusState.isSaving = newValue }
+    }
+    var isAdjustingSlider: Bool {
+        get { toolState.isAdjustingSlider }
+        set { toolState.isAdjustingSlider = newValue }
+    }
+    var rulerFocusPhase: RulerFocusPhase {
+        get { toolState.rulerFocusPhase }
+        set { toolState.rulerFocusPhase = newValue }
+    }
+    @ObservationIgnored var rulerFocusTask: Task<Void, Never>?
+    var geometryDraft: GeometrySettings? {
+        get { canvasState.geometryDraft }
+        set { canvasState.geometryDraft = newValue }
+    }
+    var geometryAspectPreset: CropAspectPreset {
+        get { canvasState.geometryAspectPreset }
+        set { canvasState.geometryAspectPreset = newValue }
+    }
+    var geometryLockedRatio: Double? {
+        get { canvasState.geometryLockedRatio }
+        set { canvasState.geometryLockedRatio = newValue }
+    }
+    var geometryAspectSwapped: Bool {
+        get { canvasState.geometryAspectSwapped }
+        set { canvasState.geometryAspectSwapped = newValue }
+    }
+    var geometryGrid: Bool {
+        get { canvasState.geometryGrid }
+        set { canvasState.geometryGrid = newValue }
+    }
+    var geometryPerspective: Bool {
+        get { canvasState.geometryPerspective }
+        set { canvasState.geometryPerspective = newValue }
+    }
+    var geometryRotation: Bool {
+        get { canvasState.geometryRotation }
+        set { canvasState.geometryRotation = newValue }
+    }
+    var lensDraft: RawSettings? {
+        get { settingsState.lensDraft }
+        set { settingsState.lensDraft = newValue }
+    }
+    var hslChannel: Int {
+        get { settingsState.hslChannel }
+        set { settingsState.hslChannel = newValue }
+    }
+    var hslTargetEnabled: Bool {
+        get { toolState.hslTargetEnabled }
+        set { toolState.hslTargetEnabled = newValue }
+    }
+    var hslTargetAxis: HSLAxis {
+        get { toolState.hslTargetAxis }
+        set { toolState.hslTargetAxis = newValue }
+    }
+    var hslTargetInteraction: HSLTargetInteraction {
+        get { toolState.hslTargetInteraction }
+        set { toolState.hslTargetInteraction = newValue }
+    }
+    var hslTargetPoint: CGPoint? {
+        get { toolState.hslTargetPoint }
+        set { toolState.hslTargetPoint = newValue }
+    }
+    var hslTargetNotice: HSLTargetAvailability? {
+        get { toolState.hslTargetNotice }
+        set { toolState.hslTargetNotice = newValue }
+    }
+    var hslTargetHistoryActive: Bool {
+        get { toolState.hslTargetHistoryActive }
+        set { toolState.hslTargetHistoryActive = newValue }
+    }
+    var curveTargetEnabled: Bool {
+        get { toolState.curveTargetEnabled }
+        set { toolState.curveTargetEnabled = newValue }
+    }
+    var curveTargetChannel: ToneCurveChannel {
+        get { toolState.curveTargetChannel }
+        set { toolState.curveTargetChannel = newValue }
+    }
+    var curveTargetInteraction: CurveTargetInteraction {
+        get { toolState.curveTargetInteraction }
+        set { toolState.curveTargetInteraction = newValue }
+    }
+    var curveTargetPoint: CGPoint? {
+        get { toolState.curveTargetPoint }
+        set { toolState.curveTargetPoint = newValue }
+    }
+    var curveTargetNotice: HSLTargetAvailability? {
+        get { toolState.curveTargetNotice }
+        set { toolState.curveTargetNotice = newValue }
+    }
+    var curveTargetHistoryActive: Bool {
+        get { toolState.curveTargetHistoryActive }
+        set { toolState.curveTargetHistoryActive = newValue }
+    }
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }
-    @Published var wbEyedropperEnabled = false
-    @Published var wbProbeSampling = false
-    @Published var wbProbeNotice: WBProbeNotice?
-    @Published var pointColorEyedropperEnabled = false
-    @Published var selectedPointColorSwatchIndex = 0
-    @Published var selectedSelectiveColorBandIndex = 0
-    @Published var gradingZone: ColorGradingZone = .shadows
-    @Published var gradingGlobalSelected = false
-    @Published var preparedReset: PreparedEditorReset?
-    @Published var preparedResetScope: EditorAdjustmentScope?
-    @Published var resetConfirmationPresented = false
-    @Published var autoExposing = false
+    var wbEyedropperEnabled: Bool {
+        get { toolState.wbEyedropperEnabled }
+        set { toolState.wbEyedropperEnabled = newValue }
+    }
+    var wbProbeSampling: Bool {
+        get { toolState.wbProbeSampling }
+        set { toolState.wbProbeSampling = newValue }
+    }
+    var wbProbeNotice: WBProbeNotice? {
+        get { toolState.wbProbeNotice }
+        set { toolState.wbProbeNotice = newValue }
+    }
+    var pointColorEyedropperEnabled: Bool {
+        get { toolState.pointColorEyedropperEnabled }
+        set { toolState.pointColorEyedropperEnabled = newValue }
+    }
+    var selectedPointColorSwatchIndex: Int {
+        get { settingsState.selectedPointColorSwatchIndex }
+        set { settingsState.selectedPointColorSwatchIndex = newValue }
+    }
+    var selectedSelectiveColorBandIndex: Int {
+        get { settingsState.selectedSelectiveColorBandIndex }
+        set { settingsState.selectedSelectiveColorBandIndex = newValue }
+    }
+    var gradingZone: ColorGradingZone {
+        get { settingsState.gradingZone }
+        set { settingsState.gradingZone = newValue }
+    }
+    var gradingGlobalSelected: Bool {
+        get { settingsState.gradingGlobalSelected }
+        set { settingsState.gradingGlobalSelected = newValue }
+    }
+    var preparedReset: PreparedEditorReset? {
+        get { documentState.preparedReset }
+        set { documentState.preparedReset = newValue }
+    }
+    var preparedResetScope: EditorAdjustmentScope? {
+        get { documentState.preparedResetScope }
+        set { documentState.preparedResetScope = newValue }
+    }
+    var resetConfirmationPresented: Bool {
+        get { documentState.resetConfirmationPresented }
+        set { documentState.resetConfirmationPresented = newValue }
+    }
+    var autoExposing: Bool {
+        get { statusState.autoExposing }
+        set { statusState.autoExposing = newValue }
+    }
 
     // MARK: - Camera, photo/document/look import & look management modals
-    @Published var showingCameraWorkspace = false
-    @Published var cameraOriginalToOpen: URL?
-    @Published var pendingPhotoImport = false
-    @Published var pendingFileImport = false
-    @Published var pendingSystemPhotoURLs: [[URL]] = []
-    @Published var selectedPhotoItem: PhotosPickerItem?
-    var photoImportTask: Task<Void, Never>?
-    @Published var photoImportRequestID: UUID?
-    @Published var showingPhotoImporter = false
-    @Published var documentImportKind = EditorDocumentImportKind.photo
-    @Published var showingDocumentImporter = false
-    @Published var pendingLookCompatibility: EditorOpaquePresentation?
-    var lookCompatibilityCompletion: Any?
-    @Published var confirmedLookCompatibility: Any?
-    @Published var pendingDCPImportOptions: EditorOpaquePresentation?
-    var dcpImportOptionsCompletion: Any?
-    @Published var confirmedDCPImportOptions: Any?
-    @Published var renamingLook: EditorRenamingLook?
-    @Published var renamedLUTName = ""
-    @Published var showingLookRename = false
-    @Published var deletingLook: EditorRenamingLook?
-    @Published var showingUnreadableLooks = false
-    @Published var toolNoticeMessage: String?
-    private var toolNoticeTask: Task<Void, Never>?
+    var showingCameraWorkspace: Bool {
+        get { documentState.showingCameraWorkspace }
+        set { documentState.showingCameraWorkspace = newValue }
+    }
+    var cameraOriginalToOpen: URL? {
+        get { documentState.cameraOriginalToOpen }
+        set { documentState.cameraOriginalToOpen = newValue }
+    }
+    var pendingPhotoImport: Bool {
+        get { documentState.pendingPhotoImport }
+        set { documentState.pendingPhotoImport = newValue }
+    }
+    var pendingFileImport: Bool {
+        get { documentState.pendingFileImport }
+        set { documentState.pendingFileImport = newValue }
+    }
+    var pendingSystemPhotoURLs: [[URL]] {
+        get { documentState.pendingSystemPhotoURLs }
+        set { documentState.pendingSystemPhotoURLs = newValue }
+    }
+    var selectedPhotoItem: PhotosPickerItem? {
+        get { documentState.selectedPhotoItem }
+        set { documentState.selectedPhotoItem = newValue }
+    }
+    @ObservationIgnored var photoImportTask: Task<Void, Never>?
+    var photoImportRequestID: UUID? {
+        get { documentState.photoImportRequestID }
+        set { documentState.photoImportRequestID = newValue }
+    }
+    var showingPhotoImporter: Bool {
+        get { documentState.showingPhotoImporter }
+        set { documentState.showingPhotoImporter = newValue }
+    }
+    var documentImportKind: EditorDocumentImportKind {
+        get { documentState.documentImportKind }
+        set { documentState.documentImportKind = newValue }
+    }
+    var showingDocumentImporter: Bool {
+        get { documentState.showingDocumentImporter }
+        set { documentState.showingDocumentImporter = newValue }
+    }
+    var pendingLookCompatibility: EditorOpaquePresentation? {
+        get { documentState.pendingLookCompatibility }
+        set { documentState.pendingLookCompatibility = newValue }
+    }
+    @ObservationIgnored var lookCompatibilityCompletion: Any?
+    var confirmedLookCompatibility: Any? {
+        get { documentState.confirmedLookCompatibility }
+        set { documentState.confirmedLookCompatibility = newValue }
+    }
+    var pendingDCPImportOptions: EditorOpaquePresentation? {
+        get { documentState.pendingDCPImportOptions }
+        set { documentState.pendingDCPImportOptions = newValue }
+    }
+    @ObservationIgnored var dcpImportOptionsCompletion: Any?
+    var confirmedDCPImportOptions: Any? {
+        get { documentState.confirmedDCPImportOptions }
+        set { documentState.confirmedDCPImportOptions = newValue }
+    }
+    var renamingLook: EditorRenamingLook? {
+        get { documentState.renamingLook }
+        set { documentState.renamingLook = newValue }
+    }
+    var renamedLUTName: String {
+        get { documentState.renamedLUTName }
+        set { documentState.renamedLUTName = newValue }
+    }
+    var showingLookRename: Bool {
+        get { documentState.showingLookRename }
+        set { documentState.showingLookRename = newValue }
+    }
+    var deletingLook: EditorRenamingLook? {
+        get { documentState.deletingLook }
+        set { documentState.deletingLook = newValue }
+    }
+    var showingUnreadableLooks: Bool {
+        get { documentState.showingUnreadableLooks }
+        set { documentState.showingUnreadableLooks = newValue }
+    }
+    var toolNoticeMessage: String? {
+        get { statusState.toolNoticeMessage }
+        set { statusState.toolNoticeMessage = newValue }
+    }
+    @ObservationIgnored private var toolNoticeTask: Task<Void, Never>?
 
     func showToolNotice(_ message: String) {
         toolNoticeTask?.cancel()
         toolNoticeMessage = message
-        toolNoticeTask = Task { @MainActor in
+        toolNoticeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
-            toolNoticeMessage = nil
+            self?.toolNoticeMessage = nil
         }
     }
 
     // MARK: - Processing context, adjustment transfer, presets, batch & export modals
-    @Published var showingProcessingContext = false
-    @Published var confirmingProcessingRollback = false
-    @Published var adjustmentSheet: IOSAdjustmentSheet?
-    @Published var pendingAdjustmentAction: IOSAdjustmentAction?
-    @Published var queuedPresetAction: IOSAdjustmentAction?
-    @Published var applyingPreset: AdjustmentPreset?
-    @Published var returnToPresetLibrary = false
-    @Published var presetLibraryRevision = UUID()
-    var checkedBatchRecovery = false
-    @Published var showingBatchSelection = false
-    @Published var queuedCollectionEdit: String?
-    var collectionBatchHandoff = EditorCollectionBatchHandoff()
-    @Published var queuedCollectionExistingBatch = false
-    @Published var pendingCollectionNavigation: IOSCollectionNavigation?
-    @Published var showingBatchExport = false
-    @Published var batchExportHandle: (any EditorBatchExportHandle)?
-    @Published var photoInfoMode = PhotoInfoMode.hidden
-    @Published var photoInformation: PhotoInformation?
-    @Published var showingExportSize = false
-    @Published var showingPrivacy = false
-    @Published var showingAnalogDarkroomTab = false
-    @Published var showingAnalogLicenseSheet = false
-    @Published var analogLicensePromptMessage: String?
-    @Published var analogLicenseVersion = 0
-    @Published var exportLongEdge: Int?
-    @Published var exportOutputSharpening: OutputSharpening = .off
-    @Published var singleExportFormat: BatchOutputFormat = .jpeg
-    @Published var fileExportRequest: FileExportRequest?
+    var showingProcessingContext: Bool {
+        get { documentState.showingProcessingContext }
+        set { documentState.showingProcessingContext = newValue }
+    }
+    var confirmingProcessingRollback: Bool {
+        get { documentState.confirmingProcessingRollback }
+        set { documentState.confirmingProcessingRollback = newValue }
+    }
+    var adjustmentSheet: IOSAdjustmentSheet? {
+        get { documentState.adjustmentSheet }
+        set { documentState.adjustmentSheet = newValue }
+    }
+    var pendingAdjustmentAction: IOSAdjustmentAction? {
+        get { documentState.pendingAdjustmentAction }
+        set { documentState.pendingAdjustmentAction = newValue }
+    }
+    var queuedPresetAction: IOSAdjustmentAction? {
+        get { documentState.queuedPresetAction }
+        set { documentState.queuedPresetAction = newValue }
+    }
+    var applyingPreset: AdjustmentPreset? {
+        get { documentState.applyingPreset }
+        set { documentState.applyingPreset = newValue }
+    }
+    var returnToPresetLibrary: Bool {
+        get { documentState.returnToPresetLibrary }
+        set { documentState.returnToPresetLibrary = newValue }
+    }
+    var presetLibraryRevision: UUID {
+        get { settingsState.presetLibraryRevision }
+        set { settingsState.presetLibraryRevision = newValue }
+    }
+    @ObservationIgnored var checkedBatchRecovery = false
+    var showingBatchSelection: Bool {
+        get { exportState.showingBatchSelection }
+        set { exportState.showingBatchSelection = newValue }
+    }
+    var queuedCollectionEdit: String? {
+        get { exportState.queuedCollectionEdit }
+        set { exportState.queuedCollectionEdit = newValue }
+    }
+    @ObservationIgnored var collectionBatchHandoff = EditorCollectionBatchHandoff()
+    var queuedCollectionExistingBatch: Bool {
+        get { exportState.queuedCollectionExistingBatch }
+        set { exportState.queuedCollectionExistingBatch = newValue }
+    }
+    var pendingCollectionNavigation: IOSCollectionNavigation? {
+        get { exportState.pendingCollectionNavigation }
+        set { exportState.pendingCollectionNavigation = newValue }
+    }
+    var showingBatchExport: Bool {
+        get { exportState.showingBatchExport }
+        set { exportState.showingBatchExport = newValue }
+    }
+    var batchExportHandle: (any EditorBatchExportHandle)? {
+        get { exportState.batchExportHandle }
+        set { exportState.batchExportHandle = newValue }
+    }
+    var photoInfoMode: PhotoInfoMode {
+        get { statusState.photoInfoMode }
+        set { statusState.photoInfoMode = newValue }
+    }
+    var photoInformation: PhotoInformation? {
+        get { statusState.photoInformation }
+        set { statusState.photoInformation = newValue }
+    }
+    var showingExportSize: Bool {
+        get { exportState.showingExportSize }
+        set { exportState.showingExportSize = newValue }
+    }
+    var showingPrivacy: Bool {
+        get { exportState.showingPrivacy }
+        set { exportState.showingPrivacy = newValue }
+    }
+    var showingAnalogDarkroomTab = false
+    var showingAnalogLicenseSheet = false
+    var analogLicensePromptMessage: String?
+    var analogLicenseVersion = 0
+    var exportLongEdge: Int? {
+        get { exportState.exportLongEdge }
+        set { exportState.exportLongEdge = newValue }
+    }
+    var exportOutputSharpening: OutputSharpening {
+        get { exportState.exportOutputSharpening }
+        set { exportState.exportOutputSharpening = newValue }
+    }
+    var singleExportFormat: BatchOutputFormat {
+        get { exportState.singleExportFormat }
+        set { exportState.singleExportFormat = newValue }
+    }
+    var fileExportRequest: FileExportRequest? {
+        get { exportState.fileExportRequest }
+        set { exportState.fileExportRequest = newValue }
+    }
 
     init(
         backend: (any EditorCoordinatorBackend)? = nil,

@@ -4,7 +4,7 @@ import SwiftUI
 
 struct MacAnalogLicenseSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
 
     @State private var tokenInput = ""
     @State private var feedbackMessage: String?

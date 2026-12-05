@@ -232,11 +232,92 @@ void invalidTests() {
         "Negative image dimensions must reject without mutation");
 }
 
+void largeParallelAndRoiTests() {
+    // >= 65536 pixels exercises parallelRowRanges in copyInteger, resample, applyGeometryTo, and applyGeometryROI.
+    constexpr int W = 320, H = 256;
+    const auto source = grid(W, H);
+
+    // 1. Identity copy via applyGeometryTo
+    {
+        ImageData dst;
+        require(applyGeometryTo(source, dst, GeometryOptions{}) == ErrorCode::Success && same(dst, source),
+            "applyGeometryTo identity must copy exact pixels");
+    }
+
+    // 2. All 4 quarter turns x flips x crop on >65536 image via applyGeometryTo vs applyGeometry
+    for (int turns : {0, 1, 2, 3}) {
+        for (bool fh : {false, true}) {
+            GeometryOptions opts;
+            opts.quarter_turns = turns;
+            opts.flip_horizontal = fh;
+            opts.flip_vertical = (turns % 2 == 1);
+            opts.crop_x = 0.1f;
+            opts.crop_y = 0.15f;
+            opts.crop_width = 0.75f;
+            opts.crop_height = 0.7f;
+            ImageData viaTo;
+            ImageData viaInPlace = source;
+            require(applyGeometryTo(source, viaTo, opts) == ErrorCode::Success,
+                "Large parallel applyGeometryTo integer geometry must succeed");
+            require(applyGeometry(viaInPlace, opts) == ErrorCode::Success,
+                "Large parallel applyGeometry integer geometry must succeed");
+            require(same(viaTo, viaInPlace),
+                "applyGeometryTo must match applyGeometry bit-for-bit on large integer geometry");
+        }
+    }
+
+    // 3. Large straighten + perspective (resample parallelRowRanges)
+    {
+        GeometryOptions opts;
+        opts.quarter_turns = 1;
+        opts.straighten_degrees = 12.5f;
+        opts.perspective_horizontal = 0.15f;
+        opts.perspective_vertical = -0.1f;
+        ImageData viaTo;
+        ImageData viaInPlace = source;
+        require(applyGeometryTo(source, viaTo, opts) == ErrorCode::Success &&
+            applyGeometry(viaInPlace, opts) == ErrorCode::Success &&
+            same(viaTo, viaInPlace),
+            "Large parallel resample must succeed and match between applyGeometryTo and applyGeometry");
+    }
+
+    // 4. applyGeometryROI at >65536 pixels (inactive 1:1, inactive scaled, active 1:1, active scaled)
+    {
+        const RoiSubRect fullRect{0, 0, W, H};
+        OutputRoiPlan plan1to1{W, H, 0, 0, W, H, W, H};
+        const auto roiIdentity = applyGeometryROI(source, fullRect, W, H, GeometryOptions{}, plan1to1);
+        require(same(roiIdentity, source), "Large parallel applyGeometryROI 1:1 identity must match source");
+
+        OutputRoiPlan planScaled{W, H, 0, 0, W, H, 280, 240};
+        const auto roiScaled = applyGeometryROI(source, fullRect, W, H, GeometryOptions{}, planScaled);
+        require(roiScaled.width == 280 && roiScaled.height == 240 && std::isfinite(roiScaled.at(140, 120).r),
+            "Large parallel applyGeometryROI scaled inactive must produce finite output");
+
+        GeometryOptions activeOpts;
+        activeOpts.straighten_degrees = 7.0f;
+        const auto fullCanvas = geometryOutputSize(W, H, activeOpts);
+        ImageData fullExpected = source;
+        require(applyGeometry(fullExpected, activeOpts) == ErrorCode::Success, "Full expected geometry must succeed");
+        OutputRoiPlan activePlan1to1{fullCanvas.first, fullCanvas.second, 0, 0, fullCanvas.first, fullCanvas.second,
+            fullCanvas.first, fullCanvas.second};
+        const auto roiActive = applyGeometryROI(source, fullRect, W, H, activeOpts, activePlan1to1);
+        require(near(roiActive, fullExpected),
+            "Large parallel applyGeometryROI active 1:1 must match full applyGeometry");
+
+        OutputRoiPlan activePlanScaled{fullCanvas.first, fullCanvas.second, 0, 0, fullCanvas.first, fullCanvas.second,
+            260, 260};
+        const auto roiActiveScaled = applyGeometryROI(source, fullRect, W, H, activeOpts, activePlanScaled);
+        require(roiActiveScaled.width == 260 && roiActiveScaled.height == 260 &&
+            std::isfinite(roiActiveScaled.at(130, 130).r),
+            "Large parallel applyGeometryROI active scaled must produce finite output");
+    }
+}
+
 } // namespace
 
 int main() {
     try {
-        integerTests(); cropTests(); angleTests(); invalidTests();
+        integerTests(); cropTests(); angleTests(); invalidTests(); largeParallelAndRoiTests();
         std::cout << "PASS: " << rawlab::test::checkCount() << " geometry rawlab::test::checkCount() (identity, orientation, crop, straighten, validation)\n";
         return 0;
     } catch (const std::exception& error) {

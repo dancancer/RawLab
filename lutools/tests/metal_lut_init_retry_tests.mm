@@ -47,5 +47,10 @@ int main() {
     require(recovered->queue != nil && recovered->pipeline != nil, "retry publishes a complete Metal context");
     require(deviceAttempts == 2, "failed Metal initialization is attempted again");
     require(getMetalContext() == recovered && deviceAttempts == 2, "successful Metal context remains cached");
+    static const uint8_t kFakeMetallib[4] = {0x4d, 0x54, 0x4c, 0x42};
+    auto fallbackLoaded = sony2fuji::loadMetalLibraryWithFallback(
+        (id<MTLDevice>)[LutInitDevice new], "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
+    require(fallbackLoaded.library != nil && !fallbackLoaded.usedPrecompiled,
+            "mock device without newLibraryWithData:error: falls back to source compile");
     return 0;
 }

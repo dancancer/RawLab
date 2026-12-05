@@ -4,7 +4,11 @@ import java.io.File
 import java.util.UUID
 import java.security.MessageDigest
 import com.rawlab.android.R
+import com.rawlab.android.engine.DomainNative
+import com.rawlab.android.engine.DomainNativeException
 import com.rawlab.android.engine.NativeProcessingException
+import org.json.JSONArray
+import org.json.JSONObject
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
@@ -165,6 +169,83 @@ data class BatchJob(
                 frozen.longEdge == outputLongEdge && frozen.effectiveOutputSharpening == effectiveOutputSharpening) {
                 "Frozen batch order or output settings changed"
             }
+        }
+    }
+
+    internal fun toNativeJson(generation: String = ""): String {
+        val srcObj = JSONObject()
+            .put("identity", source.identity.value)
+            .put("path", source.sourceFile.path)
+            .put("display_name", source.displayName)
+            .put("kind", source.inputKind.name)
+            .put("settings", JSONObject().put("ai_denoise_enabled", false))
+        source.lookFile?.let { srcObj.put("look", it.path) }
+        val rowsArr = JSONArray()
+        for (row in rows) {
+            val rObj = JSONObject()
+                .put("id", row.id)
+                .put("input_path", row.target.sourceFile.path)
+                .put("display_name", row.target.displayName)
+                .put("source_kind", row.target.inputKind.name)
+                .put("status", when (row.status) {
+                    BatchRowStatus.PENDING -> "pending"
+                    BatchRowStatus.PROCESSING -> "processing"
+                    BatchRowStatus.PUBLISHING -> "publishing"
+                    BatchRowStatus.NEEDS_CONFIRMATION -> "needs_confirmation"
+                    BatchRowStatus.SUCCESS -> "succeeded"
+                    BatchRowStatus.FAILED -> "failed"
+                    BatchRowStatus.CANCELLED -> "cancelled"
+                })
+                .put("output_name", row.outputName)
+                .put("output_ready", row.outputReady)
+                .put("awaiting_target_settings", false)
+            row.error?.let { rObj.put("error", it) }
+            row.outputUri?.let { rObj.put("output_uri", it) }
+            row.target.frozen?.let { f ->
+                val fObj = JSONObject()
+                    .put("version", f.version)
+                    .put("settings_version", f.settingsVersion)
+                    .put("ordinal", f.ordinal)
+                    .put("settings", JSONObject().put("ai_denoise_enabled", false))
+                    .put("input_sha256", f.inputSHA256)
+                    .put("output_format", when (f.outputFormat) {
+                        ExportFormat.PNG -> "png"
+                        ExportFormat.DNG -> "rendered_dng"
+                        ExportFormat.JPEG, ExportFormat.HDR_JPEG -> "jpeg"
+                    })
+                    .put("output_sharpening", f.effectiveOutputSharpening.wireValue)
+                f.lookFile?.let { fObj.put("look", it.path) }
+                f.lookSHA256?.let { fObj.put("look_sha256", it) }
+                f.longEdge?.let { fObj.put("long_edge", it) }
+                rObj.put("frozen", fObj)
+            }
+            rowsArr.put(rObj)
+        }
+        val root = JSONObject()
+            .put("version", if (settingsMode == BatchSettingsMode.PER_TARGET_FROZEN) 4 else 1)
+            .put("settings_mode", settingsMode.persisted)
+            .put("id", id)
+            .put("generation", generation)
+            .put("source", srcObj)
+            .put("output_format", when (outputFormat) {
+                ExportFormat.PNG -> "png"
+                ExportFormat.DNG -> "rendered_dng"
+                ExportFormat.JPEG, ExportFormat.HDR_JPEG -> "jpeg"
+            })
+            .put("output_sharpening", effectiveOutputSharpening.wireValue)
+            .put("ai_backend", 2)
+            .put("rows", rowsArr)
+        outputLongEdge?.let { root.put("long_edge", it) }
+        globalError?.let { root.put("global_error", it) }
+        return root.toString()
+    }
+
+    internal fun validateWithNative() {
+        validate()
+        try {
+            DomainNative.nativeBatchJournalValidateJobJson(toNativeJson())
+        } catch (err: DomainNativeException) {
+            throw IllegalArgumentException(err.message ?: "Invalid batch job", err)
         }
     }
 

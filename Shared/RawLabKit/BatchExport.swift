@@ -121,6 +121,9 @@ internal enum BatchExportCore {
     }
 
     static func isUnsupportedFutureJournal(_ data: Data, maxJobVersion: Int = BatchJournalVersionKey.job.maxSupportedVersion) -> Bool {
+        if let backend = RawLabCoreBackends.batchJournal {
+            return backend.isFutureBytes(data, maxJobVersion: Int32(maxJobVersion))
+        }
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
         func intAbove(_ val: Any?, _ limit: Int) -> Bool {
             guard let n = val as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return false }
@@ -534,9 +537,49 @@ public enum OutputNameAllocator {
     }
 }
 
+public struct BatchPipelineBudget: Sendable, Equatable {
+    public static var recommendedConcurrencyProvider: (@Sendable (_ stageKind: UInt32) -> Int)?
+
+    public let stage1Concurrency: Int
+    public let stage2Concurrency: Int
+    public let stage3Concurrency: Int
+    public let maxInFlight: Int
+
+    public init(
+        stage1Concurrency: Int = 2,
+        stage2Concurrency: Int = 1,
+        stage3Concurrency: Int = 1,
+        maxInFlight: Int = 4
+    ) {
+        self.stage1Concurrency = max(1, stage1Concurrency)
+        self.stage2Concurrency = max(1, stage2Concurrency)
+        self.stage3Concurrency = max(1, stage3Concurrency)
+        self.maxInFlight = max(1, maxInFlight)
+    }
+
+    public static func fromCoreExecutor() -> BatchPipelineBudget {
+        if let provider = recommendedConcurrencyProvider {
+            let all = max(1, provider(0))
+            let decode = max(1, min(4, provider(1)))
+            let develop = max(1, provider(2))
+            let encode = max(1, min(2, provider(3)))
+            let inFlight = max(2, min(4, all))
+            return BatchPipelineBudget(
+                stage1Concurrency: decode,
+                stage2Concurrency: develop,
+                stage3Concurrency: min(1, encode),
+                maxInFlight: inFlight
+            )
+        }
+        return BatchPipelineBudget(stage1Concurrency: 2, stage2Concurrency: 1, stage3Concurrency: 1, maxInFlight: 4)
+    }
+}
+
 public struct BatchExportRunner {
     public typealias Cancellation = () -> Bool
     public static func run<Payload>(job: BatchExportJob, journalStore: BatchJournalStore?,
+                                    budget: BatchPipelineBudget? = nil,
+                                    prepare: ((_ target: BatchTarget, _ settings: Adjustments) throws -> Void)? = nil,
                                     render: @escaping (_ target: BatchTarget, _ settings: Adjustments) throws -> Payload,
                                     write: @escaping (_ payload: Payload, _ outputName: String, _ target: BatchTarget, _ checkpoint: @escaping (String) throws -> Void) throws -> Void,
                                     cleanup: @escaping (_ payload: Payload) -> Void = { _ in }, shouldCancel: @escaping Cancellation = { false },
@@ -544,39 +587,321 @@ public struct BatchExportRunner {
                                     didFail: (_ error: Error, _ stage: String) -> Void = { _, _ in },
                                     resolveX3fMode: @escaping BatchExportJob.X3fModeResolver = BatchExportJob.resolveX3fMode) throws -> BatchExportJob {
         var job = job; try job.validate(); job.status = .running; job.globalError = nil; try journalStore?.save(job); didUpdate(job)
-        for i in job.targets.indices where [.pending, .failed, .cancelled].contains(job.targets[i].status) && (onlyIDs == nil || onlyIDs!.contains(job.targets[i].id)) {
-            if shouldCancel() { markRemainingCancelled(&job, from: i); job.status = .cancelled; job.updatedAt = Date(); try journalStore?.save(job); didUpdate(job); return job }
-            job.targets[i].status = .processing; job.targets[i].errorMessage = nil; job.targets[i].outputAssetIdentifier = nil; job.targets[i].outputFileURL = nil; didUpdate(job)
-            do {
-                let target = job.targets[i]
-                if job.settingsMode == .perTargetFrozen { try target.frozen!.verifyFiles(input: target.sourceURL) }
-                let payload = try render(target, job.settings(for: target, resolveX3fMode: resolveX3fMode)); defer { cleanup(payload) }
-                if shouldCancel() { throw CancellationError() }
-                job.targets[i].status = .publishing; try journalStore?.save(job); didUpdate(job)
-                if shouldCancel() { throw CancellationError() }
-                try write(payload, job.targets[i].outputName, job.targets[i]) { id in
-                    if id.hasPrefix("file:") { job.targets[i].outputFileURL = URL(fileURLWithPath: String(id.dropFirst(5))); job.targets[i].outputAssetIdentifier = nil }
-                    else { job.targets[i].outputAssetIdentifier = id; job.targets[i].outputFileURL = nil }
-                    try journalStore?.save(job); didUpdate(job)
-                }
-                job.targets[i].status = .succeeded
-            } catch is CancellationError {
-                let pub = job.targets[i].outputAssetIdentifier != nil || job.targets[i].outputFileURL != nil
-                job.targets[i].status = pub ? .needsConfirmation : .cancelled; markRemainingCancelled(&job, from: i + 1)
-                job.status = pub ? .interrupted : .cancelled; job.updatedAt = Date(); try journalStore?.save(job); didUpdate(job); return job
-            } catch let error as BatchExportError {
-                didFail(error, job.targets[i].status == .publishing ? "publish" : "render")
-                switch error {
-                case .uncertain(let m, _): job.targets[i].status = .needsConfirmation; job.targets[i].errorMessage = m; job.globalError = m; job.status = .interrupted; try journalStore?.save(job); didUpdate(job); return job
-                case .target(let m): job.targets[i].status = .failed; job.targets[i].errorMessage = m
-                case .global(let m, _): job.targets[i].status = .failed; job.targets[i].errorMessage = m; job.globalError = m; job.status = .failed; job.updatedAt = Date(); try journalStore?.save(job); didUpdate(job); return job
-                }
-            } catch {
-                didFail(error, job.targets[i].status == .publishing ? "publish" : "render"); job.targets[i].status = .failed; job.targets[i].errorMessage = error.localizedDescription
-            }
-            job.updatedAt = Date(); try journalStore?.save(job); didUpdate(job)
+        let eligibleIndices = job.targets.indices.filter {
+            [.pending, .failed, .cancelled].contains(job.targets[$0].status) && (onlyIDs == nil || onlyIDs!.contains(job.targets[$0].id))
         }
-        if job.status != .cancelled && job.status != .failed {
+        guard !eligibleIndices.isEmpty else {
+            if job.status != .cancelled && job.status != .failed {
+                job.status = job.targets.contains { [.pending, .cancelled, .needsConfirmation].contains($0.status) } ? .interrupted : (job.targets.contains { $0.status == .failed } ? .partialFailure : .completed)
+            }
+            job.updatedAt = Date(); try journalStore?.save(job); didUpdate(job); return job
+        }
+
+        let resolvedBudget = budget ?? BatchPipelineBudget.fromCoreExecutor()
+        let inFlightLimit = max(1, min(eligibleIndices.count, resolvedBudget.maxInFlight))
+        let inFlightSem = DispatchSemaphore(value: inFlightLimit)
+        let stage1Sem = DispatchSemaphore(value: resolvedBudget.stage1Concurrency)
+        let stage2Sem = DispatchSemaphore(value: resolvedBudget.stage2Concurrency)
+        let stage3Sem = DispatchSemaphore(value: resolvedBudget.stage3Concurrency)
+        let stage1Queue = DispatchQueue(label: "com.rawlab.batch.ios.stage1", qos: .userInitiated, attributes: .concurrent)
+        let stage2Queue = DispatchQueue(label: "com.rawlab.batch.ios.stage2", qos: .userInitiated, attributes: .concurrent)
+        let stage3Queue = DispatchQueue(label: "com.rawlab.batch.ios.stage3", qos: .userInitiated, attributes: .concurrent)
+        let stage1OrderGates = (0..<eligibleIndices.count).map { _ in DispatchSemaphore(value: 0) }
+        stage1OrderGates[0].signal()
+        let group = DispatchGroup()
+        let stateLock = NSLock()
+
+        var stopScheduling = false
+        var terminalStatus: BatchJobStatus? = nil
+        var journalSaveError: Error? = nil
+
+        func saveLocked() throws {
+            do {
+                try journalStore?.save(job)
+            } catch {
+                if journalSaveError == nil { journalSaveError = error }
+                throw error
+            }
+        }
+
+        withoutActuallyEscaping(prepare ?? { _, _ in }) { escapingPrepare in
+            withoutActuallyEscaping(didFail) { escapingDidFail in
+            let handleErrorLocked: (Int, Error, String) -> Void = { idx, error, stage in
+                if error is CancellationError {
+                    let pub = job.targets[idx].outputAssetIdentifier != nil || job.targets[idx].outputFileURL != nil
+                    job.targets[idx].status = pub ? .needsConfirmation : .cancelled
+                    stopScheduling = true
+                    if pub { terminalStatus = .interrupted }
+                    else if terminalStatus == nil { terminalStatus = .cancelled }
+                    return
+                }
+                escapingDidFail(error, stage)
+                if let batchError = error as? BatchExportError {
+                    switch batchError {
+                    case .uncertain(let m, _):
+                        job.targets[idx].status = .needsConfirmation
+                        job.targets[idx].errorMessage = m
+                        job.globalError = m
+                        stopScheduling = true
+                        terminalStatus = .interrupted
+                    case .target(let m):
+                        job.targets[idx].status = .failed
+                        job.targets[idx].errorMessage = m
+                    case .global(let m, _):
+                        job.targets[idx].status = .failed
+                        job.targets[idx].errorMessage = m
+                        job.globalError = m
+                        stopScheduling = true
+                        terminalStatus = .failed
+                    }
+                } else {
+                    job.targets[idx].status = .failed
+                    job.targets[idx].errorMessage = error.localizedDescription
+                }
+            }
+
+            var dispatchedPos = 0
+            for pos in eligibleIndices.indices {
+                let idx = eligibleIndices[pos]
+                let cancelledNow = stateLock.withLock { () -> Bool in
+                    if stopScheduling { return true }
+                    if shouldCancel() {
+                        stopScheduling = true
+                        terminalStatus = .cancelled
+                        markRemainingCancelled(&job, eligibleIndices: eligibleIndices, fromPosition: pos)
+                        return true
+                    }
+                    return false
+                }
+                if cancelledNow { break }
+
+                inFlightSem.wait()
+                let abortedAfterWait = stateLock.withLock { () -> Bool in
+                    if stopScheduling { return true }
+                    if shouldCancel() {
+                        stopScheduling = true
+                        terminalStatus = .cancelled
+                        markRemainingCancelled(&job, eligibleIndices: eligibleIndices, fromPosition: pos)
+                        return true
+                    }
+                    return false
+                }
+                if abortedAfterWait {
+                    inFlightSem.signal()
+                    break
+                }
+
+                dispatchedPos = pos + 1
+                group.enter()
+                stage1Queue.async {
+                    stage1Sem.wait()
+                    let shouldAbortStage1 = stateLock.withLock { () -> Bool in
+                        if stopScheduling {
+                            if terminalStatus == .cancelled && [.pending, .processing].contains(job.targets[idx].status) {
+                                job.targets[idx].status = .cancelled
+                            }
+                            return true
+                        }
+                        if shouldCancel() {
+                            stopScheduling = true
+                            terminalStatus = .cancelled
+                            job.targets[idx].status = .cancelled
+                            return true
+                        }
+                        job.targets[idx].status = .processing
+                        job.targets[idx].errorMessage = nil
+                        job.targets[idx].outputAssetIdentifier = nil
+                        job.targets[idx].outputFileURL = nil
+                        didUpdate(job)
+                        return false
+                    }
+                    if shouldAbortStage1 {
+                        stage1Sem.signal()
+                        stage1OrderGates[pos].wait()
+                        if pos + 1 < stage1OrderGates.count { stage1OrderGates[pos + 1].signal() }
+                        inFlightSem.signal()
+                        group.leave()
+                        return
+                    }
+
+                    let snapshot = stateLock.withLock { (job.targets[idx], job.settingsMode, job) }
+                    let target = snapshot.0
+                    let settingsMode = snapshot.1
+                    let jobCopy = snapshot.2
+
+                    let resolvedSettings: Adjustments
+                    do {
+                        if settingsMode == .perTargetFrozen {
+                            try target.frozen!.verifyFiles(input: target.sourceURL)
+                        }
+                        resolvedSettings = try jobCopy.settings(for: target, resolveX3fMode: resolveX3fMode)
+                        try escapingPrepare(target, resolvedSettings)
+                    } catch {
+                        stateLock.withLock {
+                            handleErrorLocked(idx, error, "render")
+                            job.updatedAt = Date()
+                            try? saveLocked()
+                            didUpdate(job)
+                        }
+                        stage1Sem.signal()
+                        stage1OrderGates[pos].wait()
+                        if pos + 1 < stage1OrderGates.count { stage1OrderGates[pos + 1].signal() }
+                        inFlightSem.signal()
+                        group.leave()
+                        return
+                    }
+                    stage1Sem.signal()
+                    stage1OrderGates[pos].wait()
+
+                    stage2Queue.async {
+                        stage2Sem.wait()
+                        if pos + 1 < stage1OrderGates.count { stage1OrderGates[pos + 1].signal() }
+                        let shouldAbortStage2 = stateLock.withLock { () -> Bool in
+                            if stopScheduling {
+                                if terminalStatus == .cancelled && [.pending, .processing].contains(job.targets[idx].status) {
+                                    job.targets[idx].status = .cancelled
+                                } else if job.targets[idx].status == .processing {
+                                    job.targets[idx].status = .pending
+                                }
+                                return true
+                            }
+                            if shouldCancel() {
+                                stopScheduling = true
+                                terminalStatus = .cancelled
+                                job.targets[idx].status = .cancelled
+                                return true
+                            }
+                            return false
+                        }
+                        if shouldAbortStage2 {
+                            stage2Sem.signal()
+                            inFlightSem.signal()
+                            group.leave()
+                            return
+                        }
+
+                        let payload: Payload
+                        do {
+                            payload = try render(target, resolvedSettings)
+                            if shouldCancel() {
+                                cleanup(payload)
+                                throw CancellationError()
+                            }
+                        } catch {
+                            stateLock.withLock {
+                                handleErrorLocked(idx, error, "render")
+                                job.updatedAt = Date()
+                                try? saveLocked()
+                                didUpdate(job)
+                            }
+                            stage2Sem.signal()
+                            inFlightSem.signal()
+                            group.leave()
+                            return
+                        }
+                        stage2Sem.signal()
+
+                        stage3Queue.async {
+                            stage3Sem.wait()
+                            defer {
+                                cleanup(payload)
+                                stage3Sem.signal()
+                                inFlightSem.signal()
+                                group.leave()
+                            }
+                            let readyToPublish = stateLock.withLock { () -> Bool in
+                                if stopScheduling {
+                                    if terminalStatus == .cancelled && [.pending, .processing].contains(job.targets[idx].status) {
+                                        job.targets[idx].status = .cancelled
+                                    } else if job.targets[idx].status == .processing {
+                                        job.targets[idx].status = .pending
+                                    }
+                                    return false
+                                }
+                                if shouldCancel() {
+                                    stopScheduling = true
+                                    terminalStatus = .cancelled
+                                    job.targets[idx].status = .cancelled
+                                    return false
+                                }
+                                job.targets[idx].status = .publishing
+                                do {
+                                    try saveLocked()
+                                } catch {
+                                    handleErrorLocked(idx, error, "publish")
+                                    return false
+                                }
+                                didUpdate(job)
+                                return true
+                            }
+                            guard readyToPublish else { return }
+
+                            if shouldCancel() {
+                                stateLock.withLock {
+                                    handleErrorLocked(idx, CancellationError(), "publish")
+                                    job.updatedAt = Date()
+                                    try? saveLocked()
+                                    didUpdate(job)
+                                }
+                                return
+                            }
+
+                            do {
+                                let outputName = stateLock.withLock { job.targets[idx].outputName }
+                                try write(payload, outputName, target) { id in
+                                    try stateLock.withLock {
+                                        if id.hasPrefix("file:") {
+                                            job.targets[idx].outputFileURL = URL(fileURLWithPath: String(id.dropFirst(5)))
+                                            job.targets[idx].outputAssetIdentifier = nil
+                                        } else {
+                                            job.targets[idx].outputAssetIdentifier = id
+                                            job.targets[idx].outputFileURL = nil
+                                        }
+                                        // Checkpoint errors are handled by the caller/writer (e.g. BatchFileWriter -> .uncertain).
+                                        try journalStore?.save(job)
+                                        didUpdate(job)
+                                    }
+                                }
+                                stateLock.withLock {
+                                    job.targets[idx].status = .succeeded
+                                    job.updatedAt = Date()
+                                    try? saveLocked()
+                                    didUpdate(job)
+                                }
+                            } catch {
+                                stateLock.withLock {
+                                    handleErrorLocked(idx, error, "publish")
+                                    job.updatedAt = Date()
+                                    try? saveLocked()
+                                    didUpdate(job)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if dispatchedPos < stage1OrderGates.count {
+                for remaining in dispatchedPos..<stage1OrderGates.count {
+                    stage1OrderGates[remaining].signal()
+                }
+            }
+            group.wait()
+            stage1Queue.sync(flags: .barrier) {}
+            stage2Queue.sync(flags: .barrier) {}
+            stage3Queue.sync(flags: .barrier) {}
+        }
+        }
+
+        if let journalSaveError { throw journalSaveError }
+
+        if let terminalStatus {
+            if terminalStatus == .cancelled {
+                for r in eligibleIndices where [.pending, .processing].contains(job.targets[r].status) {
+                    job.targets[r].status = .cancelled
+                }
+            }
+            job.status = terminalStatus
+        } else if job.status != .cancelled && job.status != .failed {
             job.status = job.targets.contains { [.pending, .cancelled, .needsConfirmation].contains($0.status) } ? .interrupted : (job.targets.contains { $0.status == .failed } ? .partialFailure : .completed)
         }
         job.updatedAt = Date(); try journalStore?.save(job); didUpdate(job); return job
@@ -592,8 +917,13 @@ public struct BatchExportRunner {
         retry.status = .draft
         return try run(job: retry, journalStore: journalStore, render: render, write: write, cleanup: cleanup, shouldCancel: shouldCancel, didUpdate: didUpdate, onlyIDs: failedIDs, resolveX3fMode: resolveX3fMode)
     }
-    private static func markRemainingCancelled(_ job: inout BatchExportJob, from index: Int) {
-        for r in index..<job.targets.count where [.pending, .processing, .failed, .cancelled].contains(job.targets[r].status) { job.targets[r].status = .cancelled }
+    private static func markRemainingCancelled(_ job: inout BatchExportJob, eligibleIndices: [Int], fromPosition position: Int) {
+        for pos in position..<eligibleIndices.count {
+            let r = eligibleIndices[pos]
+            if [.pending, .processing, .failed, .cancelled].contains(job.targets[r].status) {
+                job.targets[r].status = .cancelled
+            }
+        }
     }
 }
 
@@ -756,18 +1086,22 @@ public extension OriginalFileIdentity {
 public enum MacBatchExportRunner {
     public typealias Render = (URL, Adjustments, URL?, URL) throws -> Void
     public typealias RenderSnapshot = (URL, MacBatchFrozenSettings, URL) throws -> Void
+    public typealias PrepareSnapshot = (URL, MacBatchFrozenSettings) throws -> Void
     private static func save(_ job: MacBatchExportJob, to journal: MacBatchJournal, onQuarantine: (Error) -> Void) throws {
         defer { if let q = journal.consumeQuarantinedError() { onQuarantine(q) } }
         try journal.save(job)
     }
     public static func run(job: inout MacBatchExportJob, journal: MacBatchJournal, scope: BatchRunScope,
                            resolveX3fMode: MacBatchExportJob.X3fModeResolver = MacBatchExportJob.resolveX3fMode(for:),
+                           budget: BatchPipelineBudget? = nil,
                            shouldCancel: () -> Bool, didUpdate: (MacBatchExportJob) -> Void = { _ in },
                            onQuarantine: (Error) -> Void = { _ in }, render: Render) throws {
-        try runSnapshots(job: &job, journal: journal, scope: scope, resolveX3fMode: resolveX3fMode, shouldCancel: shouldCancel, didUpdate: didUpdate, onQuarantine: onQuarantine) { try render($0, $1.settings, $1.look, $2) }
+        try runSnapshots(job: &job, journal: journal, scope: scope, resolveX3fMode: resolveX3fMode, budget: budget, shouldCancel: shouldCancel, didUpdate: didUpdate, onQuarantine: onQuarantine) { try render($0, $1.settings, $1.look, $2) }
     }
     public static func runSnapshots(job: inout MacBatchExportJob, journal: MacBatchJournal, scope: BatchRunScope,
                                     resolveX3fMode: MacBatchExportJob.X3fModeResolver = MacBatchExportJob.resolveX3fMode(for:),
+                                    budget: BatchPipelineBudget? = nil,
+                                    prepare: PrepareSnapshot? = nil,
                                     shouldCancel: () -> Bool, didUpdate: (MacBatchExportJob) -> Void = { _ in },
                                     onQuarantine: (Error) -> Void = { _ in }, render: RenderSnapshot) throws {
         try job.validate()
@@ -777,57 +1111,346 @@ public enum MacBatchExportRunner {
         try verifyDestination(directory)
         job.started = true; job.interrupted = false; job.cancelled = false; job.failure = nil
         try save(job, to: journal, onQuarantine: onQuarantine)
-        do {
-            for i in job.items.indices {
-                let item = job.items[i]
-                guard item.selected, item.status != .succeeded, scope != .failed || item.status == .failed else { continue }
-                if shouldCancel() { job.cancelled = true; break }
-                guard FileManager.default.isWritableFile(atPath: directory.path) else { throw BatchExportFailure.destination }
-                job.items[i].status = .running; job.items[i].error = nil
-                try save(job, to: journal, onQuarantine: onQuarantine); didUpdate(job)
-                try export(i, job: &job, journal: journal, directory: directory, resolveX3fMode: resolveX3fMode, shouldCancel: shouldCancel, onQuarantine: onQuarantine, render: render)
-                didUpdate(job)
-                if shouldCancel() { job.cancelled = true; break }
+
+        let eligibleIndices = job.items.indices.filter { index in
+            let item = job.items[index]
+            return item.selected && item.status != .succeeded && (scope != .failed || item.status == .failed)
+        }
+        guard !eligibleIndices.isEmpty else {
+            try save(job, to: journal, onQuarantine: onQuarantine); didUpdate(job); return
+        }
+
+        let resolvedBudget = budget ?? BatchPipelineBudget.fromCoreExecutor()
+        let inFlightLimit = max(1, min(eligibleIndices.count, resolvedBudget.maxInFlight))
+        let inFlightSem = DispatchSemaphore(value: inFlightLimit)
+        let stage1Sem = DispatchSemaphore(value: resolvedBudget.stage1Concurrency)
+        let stage2Sem = DispatchSemaphore(value: resolvedBudget.stage2Concurrency)
+        let stage3Sem = DispatchSemaphore(value: resolvedBudget.stage3Concurrency)
+        let stage1Queue = DispatchQueue(label: "com.rawlab.batch.mac.stage1", qos: .userInitiated, attributes: .concurrent)
+        let stage2Queue = DispatchQueue(label: "com.rawlab.batch.mac.stage2", qos: .userInitiated, attributes: .concurrent)
+        let stage3Queue = DispatchQueue(label: "com.rawlab.batch.mac.stage3", qos: .userInitiated, attributes: .concurrent)
+        let stage1OrderGates = (0..<eligibleIndices.count).map { _ in DispatchSemaphore(value: 0) }
+        stage1OrderGates[0].signal()
+        let group = DispatchGroup()
+        let stateLock = NSLock()
+
+        var stopScheduling = false
+        var cancelledTriggered = false
+        var fatalError: Error? = nil
+        var reservedOutputs = Set<URL>()
+        var sharedJob = job
+
+        withoutActuallyEscaping(resolveX3fMode) { escapingResolveX3fMode in
+        withoutActuallyEscaping(prepare ?? { _, _ in }) { escapingPrepare in
+            withoutActuallyEscaping(shouldCancel) { escapingShouldCancel in
+                withoutActuallyEscaping(didUpdate) { escapingDidUpdate in
+                    withoutActuallyEscaping(onQuarantine) { escapingOnQuarantine in
+                        withoutActuallyEscaping(render) { escapingRender in
+                            var dispatchedPos = 0
+                            for pos in eligibleIndices.indices {
+                                let index = eligibleIndices[pos]
+                                let abortOuter = stateLock.withLock { () -> Bool in
+                                    if stopScheduling { return true }
+                                    if escapingShouldCancel() {
+                                        stopScheduling = true
+                                        cancelledTriggered = true
+                                        return true
+                                    }
+                                    return false
+                                }
+                                if abortOuter { break }
+
+                                inFlightSem.wait()
+                                let abortAfterWait = stateLock.withLock { () -> Bool in
+                                    if stopScheduling { return true }
+                                    if escapingShouldCancel() {
+                                        stopScheduling = true
+                                        cancelledTriggered = true
+                                        return true
+                                    }
+                                    return false
+                                }
+                                if abortAfterWait {
+                                    inFlightSem.signal()
+                                    break
+                                }
+
+                                dispatchedPos = pos + 1
+                                group.enter()
+                                stage1Queue.async {
+                                    stage1Sem.wait()
+                                    let writable = FileManager.default.isWritableFile(atPath: directory.path)
+                                    let stage1Gate = stateLock.withLock { () -> (proceed: Bool, item: MacBatchExportItem, jobCopy: MacBatchExportJob)? in
+                                        if stopScheduling { return nil }
+                                        if escapingShouldCancel() {
+                                            stopScheduling = true
+                                            cancelledTriggered = true
+                                            return nil
+                                        }
+                                        if !writable {
+                                            stopScheduling = true
+                                            fatalError = BatchExportFailure.destination
+                                            return nil
+                                        }
+                                        sharedJob.items[index].status = .running
+                                        sharedJob.items[index].error = nil
+                                        do {
+                                            try save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                        } catch {
+                                            stopScheduling = true
+                                            fatalError = error
+                                            return nil
+                                        }
+                                        escapingDidUpdate(sharedJob)
+                                        return (true, sharedJob.items[index], sharedJob)
+                                    }
+                                    guard let gate = stage1Gate else {
+                                        stage1Sem.signal()
+                                        stage1OrderGates[pos].wait()
+                                        if pos + 1 < stage1OrderGates.count { stage1OrderGates[pos + 1].signal() }
+                                        inFlightSem.signal()
+                                        group.leave()
+                                        return
+                                    }
+
+                                    let item = gate.item
+                                    let jobCopy = gate.jobCopy
+                                    let snapshot: MacBatchFrozenSettings
+                                    let resolvedX3f: X3fMode?
+                                    do {
+                                        guard try OriginalFileIdentity(item.input) == item.identity else {
+                                            throw BatchExportFailure.changedInput
+                                        }
+                                        if jobCopy.mode == .perTargetFrozen {
+                                            guard try MacBatchExportItem.resourceKey(item.input) == item.resourceIdentifier else {
+                                                throw BatchExportFailure.changedInput
+                                            }
+                                        }
+                                        snapshot = try jobCopy.snapshot(for: item, resolveX3fMode: escapingResolveX3fMode)
+                                        if jobCopy.mode == .uniformFrozen {
+                                            resolvedX3f = BatchExportEnvironment.isX3fInput(item.input) ? snapshot.settings.x3fMode : nil
+                                        } else {
+                                            resolvedX3f = nil
+                                        }
+                                        if jobCopy.mode == .perTargetFrozen {
+                                            try snapshot.verifyLook()
+                                        }
+                                        try escapingPrepare(item.input, snapshot)
+                                    } catch {
+                                        stateLock.withLock {
+                                            if BatchExportEnvironment.isAICancelledError(error) && escapingShouldCancel() {
+                                                sharedJob.items[index].status = .waiting
+                                                sharedJob.items[index].error = nil
+                                                stopScheduling = true
+                                                cancelledTriggered = true
+                                                try? save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                escapingDidUpdate(sharedJob)
+                                            } else {
+                                                sharedJob.items[index].status = .failed
+                                                sharedJob.items[index].error = error.localizedDescription
+                                                try? save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                if isStorageFailure(error) {
+                                                    stopScheduling = true
+                                                    fatalError = error
+                                                } else {
+                                                    do { try verifyDestination(directory) }
+                                                    catch let destErr {
+                                                        stopScheduling = true
+                                                        fatalError = destErr
+                                                    }
+                                                }
+                                                escapingDidUpdate(sharedJob)
+                                            }
+                                        }
+                                        stage1Sem.signal()
+                                        stage1OrderGates[pos].wait()
+                                        if pos + 1 < stage1OrderGates.count { stage1OrderGates[pos + 1].signal() }
+                                        inFlightSem.signal()
+                                        group.leave()
+                                        return
+                                    }
+                                    stage1Sem.signal()
+                                    stage1OrderGates[pos].wait()
+
+                                    stage2Queue.async {
+                                        stage2Sem.wait()
+                                        if pos + 1 < stage1OrderGates.count { stage1OrderGates[pos + 1].signal() }
+                                        let stage2Abort = stateLock.withLock { () -> Bool in
+                                            if stopScheduling {
+                                                if sharedJob.items[index].status == .running {
+                                                    sharedJob.items[index].status = .waiting
+                                                    sharedJob.items[index].error = nil
+                                                }
+                                                return true
+                                            }
+                                            if escapingShouldCancel() {
+                                                stopScheduling = true
+                                                cancelledTriggered = true
+                                                sharedJob.items[index].status = .waiting
+                                                sharedJob.items[index].error = nil
+                                                return true
+                                            }
+                                            if resolvedX3f != nil {
+                                                sharedJob.items[index].resolvedX3fMode = resolvedX3f
+                                            }
+                                            return false
+                                        }
+                                        if stage2Abort {
+                                            stage2Sem.signal()
+                                            inFlightSem.signal()
+                                            group.leave()
+                                            return
+                                        }
+
+                                        let temp = directory.appendingPathComponent(".rawlab-\(jobCopy.id)-\(item.id).\(snapshot.outputFormat.suffix)")
+                                        var cleanupTemp: URL? = temp
+                                        do {
+                                            try escapingRender(item.input, snapshot, temp)
+                                        } catch {
+                                            try? FileManager.default.removeItem(at: temp)
+                                            cleanupTemp = nil
+                                            stateLock.withLock {
+                                                if BatchExportEnvironment.isAICancelledError(error) && escapingShouldCancel() {
+                                                    sharedJob.items[index].status = .waiting
+                                                    sharedJob.items[index].error = nil
+                                                    stopScheduling = true
+                                                    cancelledTriggered = true
+                                                    try? save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                    escapingDidUpdate(sharedJob)
+                                                } else {
+                                                    sharedJob.items[index].status = .failed
+                                                    sharedJob.items[index].error = error.localizedDescription
+                                                    try? save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                    if isStorageFailure(error) {
+                                                        stopScheduling = true
+                                                        fatalError = error
+                                                    } else {
+                                                        do { try verifyDestination(directory) }
+                                                        catch let destErr {
+                                                            stopScheduling = true
+                                                            fatalError = destErr
+                                                        }
+                                                    }
+                                                    escapingDidUpdate(sharedJob)
+                                                }
+                                            }
+                                            stage2Sem.signal()
+                                            inFlightSem.signal()
+                                            group.leave()
+                                            return
+                                        }
+                                        stage2Sem.signal()
+
+                                        stage3Queue.async {
+                                            stage3Sem.wait()
+                                            defer {
+                                                if let cleanupTemp {
+                                                    try? FileManager.default.removeItem(at: cleanupTemp)
+                                                }
+                                                stage3Sem.signal()
+                                                inFlightSem.signal()
+                                                group.leave()
+                                            }
+
+                                            let name = item.input.deletingPathExtension().lastPathComponent + "-" + safeName(snapshot.lookName ?? "")
+                                            let output: URL? = stateLock.withLock {
+                                                if fatalError != nil {
+                                                    if sharedJob.items[index].status == .running {
+                                                        sharedJob.items[index].status = .waiting
+                                                        sharedJob.items[index].error = nil
+                                                    }
+                                                    return nil
+                                                }
+                                                let candidate = uniqueOutput(
+                                                    directory: directory,
+                                                    name: name,
+                                                    suffix: snapshot.outputFormat.suffix,
+                                                    reserved: &reservedOutputs
+                                                )
+                                                sharedJob.items[index].output = candidate
+                                                sharedJob.items[index].completedIdentity = try? OriginalFileIdentity(temp)
+                                                sharedJob.items[index].status = .publishing
+                                                do {
+                                                    try save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                } catch {
+                                                    fatalError = error
+                                                    stopScheduling = true
+                                                    return nil
+                                                }
+                                                return candidate
+                                            }
+                                            guard let output else { return }
+
+                                            do {
+                                                try FileManager.default.moveItem(at: temp, to: output)
+                                                cleanupTemp = nil
+                                                stateLock.withLock {
+                                                    sharedJob.items[index].status = .succeeded
+                                                    sharedJob.items[index].error = nil
+                                                    try? save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                    escapingDidUpdate(sharedJob)
+                                                }
+                                            } catch {
+                                                stateLock.withLock {
+                                                    sharedJob.items[index].status = .failed
+                                                    sharedJob.items[index].error = error.localizedDescription
+                                                    try? save(sharedJob, to: journal, onQuarantine: escapingOnQuarantine)
+                                                    if isStorageFailure(error) {
+                                                        stopScheduling = true
+                                                        fatalError = error
+                                                    }
+                                                    escapingDidUpdate(sharedJob)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if dispatchedPos < stage1OrderGates.count {
+                                for remaining in dispatchedPos..<stage1OrderGates.count {
+                                    stage1OrderGates[remaining].signal()
+                                }
+                            }
+                            group.wait()
+                            stage1Queue.sync(flags: .barrier) {}
+                            stage2Queue.sync(flags: .barrier) {}
+                            stage3Queue.sync(flags: .barrier) {}
+                        }
+                    }
+                }
             }
-        } catch {
-            job.interrupted = true; job.failure = error.localizedDescription
-            try? save(job, to: journal, onQuarantine: onQuarantine); didUpdate(job); throw error
         }
-        try save(job, to: journal, onQuarantine: onQuarantine); didUpdate(job)
-    }
-    private static func export(_ index: Int, job: inout MacBatchExportJob, journal: MacBatchJournal, directory: URL,
-                               resolveX3fMode: MacBatchExportJob.X3fModeResolver, shouldCancel: () -> Bool,
-                               onQuarantine: (Error) -> Void, render: RenderSnapshot) throws {
-        let item = job.items[index], snapshot: MacBatchFrozenSettings, temp: URL
-        var cleanupTemp: URL?; defer { if let cleanupTemp { try? FileManager.default.removeItem(at: cleanupTemp) } }
-        do {
-            guard try OriginalFileIdentity(item.input) == item.identity else { throw BatchExportFailure.changedInput }
-            if job.mode == .perTargetFrozen { guard try MacBatchExportItem.resourceKey(item.input) == item.resourceIdentifier else { throw BatchExportFailure.changedInput } }
-            snapshot = try job.snapshot(for: item, resolveX3fMode: resolveX3fMode)
-            if job.mode == .uniformFrozen { job.items[index].resolvedX3fMode = BatchExportEnvironment.isX3fInput(item.input) ? snapshot.settings.x3fMode : nil }
-            if job.mode == .perTargetFrozen { try snapshot.verifyLook() }
-            temp = directory.appendingPathComponent(".rawlab-\(job.id)-\(item.id).\(snapshot.outputFormat.suffix)")
-            cleanupTemp = temp; try render(item.input, snapshot, temp)
-        } catch {
-            if BatchExportEnvironment.isAICancelledError(error) && shouldCancel() {
-                job.items[index].status = .waiting; job.items[index].error = nil; try save(job, to: journal, onQuarantine: onQuarantine); return
-            }
-            job.items[index].status = .failed; job.items[index].error = error.localizedDescription; try save(job, to: journal, onQuarantine: onQuarantine)
-            if isStorageFailure(error) { throw error }; try verifyDestination(directory); return
         }
-        let name = item.input.deletingPathExtension().lastPathComponent + "-" + safeName(snapshot.lookName ?? "")
-        let output = uniqueOutput(directory: directory, name: name, suffix: snapshot.outputFormat.suffix)
-        job.items[index].output = output; job.items[index].completedIdentity = try OriginalFileIdentity(temp)
-        job.items[index].status = .publishing; try save(job, to: journal, onQuarantine: onQuarantine)
-        do { try FileManager.default.moveItem(at: temp, to: output) }
-        catch {
-            job.items[index].status = .failed; job.items[index].error = error.localizedDescription; try save(job, to: journal, onQuarantine: onQuarantine)
-            if isStorageFailure(error) { throw error }; return
+
+        job = sharedJob
+        if let fatalError {
+            job.interrupted = true
+            job.failure = fatalError.localizedDescription
+            try? save(job, to: journal, onQuarantine: onQuarantine)
+            didUpdate(job)
+            throw fatalError
         }
-        job.items[index].status = .succeeded; job.items[index].error = nil; try save(job, to: journal, onQuarantine: onQuarantine)
+        if cancelledTriggered {
+            job.cancelled = true
+        }
+        try save(job, to: journal, onQuarantine: onQuarantine)
+        didUpdate(job)
     }
     public static func uniqueOutput(directory: URL, name: String, suffix: String) -> URL {
-        var number = 0; while true { let url = directory.appendingPathComponent(name + (number == 0 ? "" : "-\(number)") + "." + suffix); if !FileManager.default.fileExists(atPath: url.path) { return url }; number += 1 }
+        var empty = Set<URL>()
+        return uniqueOutput(directory: directory, name: name, suffix: suffix, reserved: &empty)
+    }
+    private static func uniqueOutput(directory: URL, name: String, suffix: String, reserved: inout Set<URL>) -> URL {
+        var number = 0
+        while true {
+            let url = directory.appendingPathComponent(name + (number == 0 ? "" : "-\(number)") + "." + suffix)
+            let canonical = url.standardizedFileURL
+            if !reserved.contains(canonical) && !FileManager.default.fileExists(atPath: url.path) {
+                reserved.insert(canonical)
+                return url
+            }
+            number += 1
+        }
     }
     private static func safeName(_ name: String) -> String { String(name.components(separatedBy: CharacterSet(charactersIn: "/\\:\n\r")).joined(separator: "-").prefix(80)) }
     private static func verifyDestination(_ directory: URL) throws {

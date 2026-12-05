@@ -45,15 +45,26 @@ data class AdjustmentSource(val identifier: String, val isRaw: Boolean, val proc
 }
 
 @ConsistentCopyVisibility
-data class AdjustmentPayload private constructor(val source: AdjustmentSource,
-    val values: Map<AdjustmentField, AdjustmentValue>, val payloadVersion: Int, val scopeVersion: Int) {
+data class AdjustmentPayload private constructor(
+    val source: AdjustmentSource,
+    val values: Map<AdjustmentField, AdjustmentValue>,
+    val payloadVersion: Int,
+    val scopeVersion: Int,
+) {
     constructor(source: AdjustmentSource, values: Map<AdjustmentField, AdjustmentValue>) :
         this(source, values.mapValues { it.value.frozen() }, if (source.isHDR) 2 else 1, if (source.isHDR) 2 else 1)
     val fields get() = values.keys
     operator fun get(field: AdjustmentField) = values[field]
-    init { validate() }
+    init {
+        if (skipNativeValidation.get() != true) validate() else validateLocally()
+    }
 
     fun validate() {
+        validateLocally()
+        DomainTransferNative.validatePayloadJson(encode())
+    }
+
+    private fun validateLocally() {
         if (!((payloadVersion == 1 && scopeVersion == 1 && !source.isHDR) ||
                 (payloadVersion == 2 && scopeVersion == 2 && source.isHDR)))
             throw AdjustmentTransferException(AdjustmentFailure.UNSUPPORTED_VERSION)
@@ -105,6 +116,7 @@ data class AdjustmentPayload private constructor(val source: AdjustmentSource,
     }
 
     companion object {
+        private val skipNativeValidation: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
         private fun valid(condition: Boolean, field: String) {
             if (!condition) throw AdjustmentTransferException(AdjustmentFailure.INVALID_PAYLOAD, field)
         }
@@ -123,8 +135,11 @@ data class AdjustmentPayload private constructor(val source: AdjustmentSource,
         private fun bool(value: Any?): Boolean { valid(value is Boolean, "boolean"); return value as Boolean }
         private fun objectValue(value: Any?): JSONObject { valid(value is JSONObject, "object"); return value as JSONObject }
         fun decode(json: String): AdjustmentPayload = try {
-            validateStrictJSON(json, setOf("payload_version", "scope_version", "processing_version", "settings_version"))
-            val root = JSONObject(json)
+            val integerKeys = setOf("payload_version", "scope_version", "processing_version", "settings_version")
+            validateStrictJSON(json, integerKeys)
+            val normalizedJson = DomainTransferNative.validatePayloadJson(json)
+            validateStrictJSON(normalizedJson, integerKeys)
+            val root = JSONObject(normalizedJson)
             rejectUnknown(root, setOf("payload_version", "scope_version", "source", "values"))
             val source = objectValue(root.get("source"))
             rejectUnknown(source, setOf("identifier", "is_raw", "processing_version", "recipe", "hdr_processing_version"))
@@ -134,12 +149,17 @@ data class AdjustmentPayload private constructor(val source: AdjustmentSource,
                 AdjustmentRecipeContext(text(value.get("id")), number(value.get("strength")), integer(value.get("settings_version")))
             }
             val values = objectValue(root.get("values"))
-            AdjustmentPayload(AdjustmentSource(text(source.get("identifier")), bool(source.get("is_raw")),
-                integer(source.get("processing_version")), recipe,
-                source.opt("hdr_processing_version")?.takeUnless { it == JSONObject.NULL }?.let(::integer)), keys(values).associate { id ->
-                val field = AdjustmentField.fromID(id) ?: throw AdjustmentTransferException(AdjustmentFailure.INVALID_PAYLOAD, id)
-                field to decodeValue(values.get(id))
-            }, integer(root.get("payload_version")), integer(root.get("scope_version")))
+            skipNativeValidation.set(true)
+            try {
+                AdjustmentPayload(AdjustmentSource(text(source.get("identifier")), bool(source.get("is_raw")),
+                    integer(source.get("processing_version")), recipe,
+                    source.opt("hdr_processing_version")?.takeUnless { it == JSONObject.NULL }?.let(::integer)), keys(values).associate { id ->
+                    val field = AdjustmentField.fromID(id) ?: throw AdjustmentTransferException(AdjustmentFailure.INVALID_PAYLOAD, id)
+                    field to decodeValue(values.get(id))
+                }, integer(root.get("payload_version")), integer(root.get("scope_version")))
+            } finally {
+                skipNativeValidation.set(false)
+            }
         } catch (error: AdjustmentTransferException) { throw error }
           catch (error: Exception) { throw AdjustmentTransferException(AdjustmentFailure.INVALID_PAYLOAD, error.message.orEmpty()) }
 

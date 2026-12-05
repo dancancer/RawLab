@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace sony2fuji {
@@ -81,6 +83,62 @@ private:
     std::array<double, 4> amps_{}; // shadows, darks, lights, highlights
     std::array<double, 3> splits_{0.25, 0.50, 0.75};
     bool active_ = false;
+};
+
+struct ToneCurveLut {
+    static constexpr int kTableSize = 4096;
+
+    bool active = false;
+    bool useLut = false;
+    float x0 = 0.0f;
+    float x1 = 1.0f;
+    float y0 = 0.0f;
+    float y1 = 1.0f;
+    float scale = 0.0f;
+    const ToneCurve* fallbackCurve = nullptr;
+    std::array<float, kTableSize + 1> table{};
+
+    ToneCurveLut() = default;
+    explicit ToneCurveLut(const ToneCurve& curve);
+
+    inline float apply(float v) const noexcept {
+        if (!active) return v;
+        if (!useLut) {
+            return static_cast<float>(fallbackCurve->evaluate(static_cast<double>(v)));
+        }
+        if (v <= x0) return y0;
+        if (v >= x1) return y1;
+        if (!std::isfinite(v)) return v;
+        const float scaled = (v - x0) * scale;
+        const int idx = std::clamp(static_cast<int>(scaled), 0, kTableSize - 1);
+        const float frac = scaled - static_cast<float>(idx);
+        const float lo = table[static_cast<size_t>(idx)];
+        const float hi = table[static_cast<size_t>(idx + 1)];
+        return lo + (hi - lo) * frac;
+    }
+};
+
+struct ToneCurveParametricLut {
+    static constexpr int kTableSize = 4096;
+
+    bool active = false;
+    std::array<float, kTableSize + 1> table{};
+
+    ToneCurveParametricLut() = default;
+    explicit ToneCurveParametricLut(const ToneCurveParametric& parametric);
+
+    inline float apply(float v) const noexcept {
+        if (!active) return v;
+        if (v <= 0.0f) return 0.0f;
+        if (v >= 1.0f) return 1.0f;
+        if (!std::isfinite(v)) return v;
+        const float scaled = v * static_cast<float>(kTableSize);
+        const int idx = std::clamp(static_cast<int>(scaled), 0, kTableSize - 1);
+        const float frac = scaled - static_cast<float>(idx);
+        const float lo = table[static_cast<size_t>(idx)];
+        const float hi = table[static_cast<size_t>(idx + 1)];
+        return lo + (hi - lo) * frac;
+    }
 };
 
 } // namespace sony2fuji

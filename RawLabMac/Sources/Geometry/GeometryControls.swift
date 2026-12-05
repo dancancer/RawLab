@@ -4,7 +4,7 @@ import SwiftUI
 
 struct GeometryControls: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     var tab: MacGeometryTab = .crop
     @State private var showsPreciseCrop = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -167,7 +167,7 @@ struct GeometryControls: View {
 }
 
 private struct CropDimensionField: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let parameter: GeometryParameter
     @State private var error: String?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

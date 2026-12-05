@@ -56,6 +56,8 @@ struct FakeContextData {
     GLuint nextObject = 1;
     GLuint boundTexture = 0;
     GLuint boundBuffer = 0;
+    GLuint boundCopyRead = 0;
+    GLuint boundCopyWrite = 0;
     GLuint ssboBinding0 = 0;
     GLint pixelCount = 0;
     GLint lutSize = 0;
@@ -246,6 +248,10 @@ void glCompileShader(GLuint) {}
 void glGetShaderiv(GLuint shader, GLenum pname, GLint* params) {
     if (params && pname == GL_COMPILE_STATUS) *params = shader ? GL_TRUE : GL_FALSE;
 }
+void glGetShaderInfoLog(GLuint, GLsizei bufSize, GLsizei* length, GLchar* infoLog) {
+    if (length) *length = 0;
+    if (infoLog && bufSize > 0) infoLog[0] = '\0';
+}
 void glDeleteShader(GLuint) {}
 
 GLuint glCreateProgram(void) {
@@ -255,8 +261,20 @@ GLuint glCreateProgram(void) {
 void glAttachShader(GLuint, GLuint) {}
 void glLinkProgram(GLuint) {}
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params) {
-    if (params && pname == GL_LINK_STATUS) *params = program ? GL_TRUE : GL_FALSE;
+    if (!params) return;
+    if (pname == GL_LINK_STATUS) *params = program ? GL_TRUE : GL_FALSE;
+    else if (pname == GL_PROGRAM_BINARY_LENGTH) *params = 0;
 }
+void glGetProgramInfoLog(GLuint, GLsizei bufSize, GLsizei* length, GLchar* infoLog) {
+    if (length) *length = 0;
+    if (infoLog && bufSize > 0) infoLog[0] = '\0';
+}
+void glProgramParameteri(GLuint, GLenum, GLint) {}
+void glGetProgramBinary(GLuint, GLsizei, GLsizei* length, GLenum* binaryFormat, void*) {
+    if (length) *length = 0;
+    if (binaryFormat) *binaryFormat = 0;
+}
+void glProgramBinary(GLuint, GLenum, const void*, GLsizei) {}
 void glDeleteProgram(GLuint) {}
 void glUseProgram(GLuint) {}
 
@@ -275,6 +293,13 @@ void glUniform1i(GLint location, GLint v0) {
     if (location == 1) ctx->lutSize = v0;
 }
 
+const GLubyte* glGetString(GLenum name) {
+    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>("RawLabFakeVendor");
+    if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>("RawLabFakeRenderer");
+    if (name == GL_VERSION) return reinterpret_cast<const GLubyte*>("OpenGL ES 3.1 Fake");
+    return reinterpret_cast<const GLubyte*>("");
+}
+
 void glGetIntegerv(GLenum pname, GLint* data) {
     auto* ctx = activeContext();
     if (!ctx || !data) return;
@@ -283,6 +308,7 @@ void glGetIntegerv(GLenum pname, GLint* data) {
     else if (pname == GL_MINOR_VERSION) *data = drv.minorVersion;
     else if (pname == GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS) *data = 256;
     else if (pname == GL_MAX_3D_TEXTURE_SIZE) *data = 65;
+    else if (pname == GL_NUM_PROGRAM_BINARY_FORMATS) *data = 0;
 }
 
 void glGetIntegeri_v(GLenum target, GLuint, GLint* data) {
@@ -347,8 +373,12 @@ void glGenBuffers(GLsizei n, GLuint* buffers) {
     for (GLsizei i = 0; i < n; ++i) buffers[i] = ctx->nextObject++;
 }
 
-void glBindBuffer(GLenum, GLuint buffer) {
-    if (auto* ctx = activeContext()) ctx->boundBuffer = buffer;
+void glBindBuffer(GLenum target, GLuint buffer) {
+    if (auto* ctx = activeContext()) {
+        if (target == GL_COPY_READ_BUFFER) ctx->boundCopyRead = buffer;
+        else if (target == GL_COPY_WRITE_BUFFER) ctx->boundCopyWrite = buffer;
+        else ctx->boundBuffer = buffer;
+    }
 }
 
 void glBindBufferBase(GLenum, GLuint index, GLuint buffer) {
@@ -376,6 +406,24 @@ void glBufferSubData(GLenum, GLintptr offset, GLsizeiptr size, const void* data)
         return;
     }
     std::memcpy(buf.data() + offset, data, static_cast<size_t>(size));
+}
+
+void glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
+    auto* ctx = activeContext();
+    if (!ctx) return;
+    const GLuint srcId = readTarget == GL_COPY_READ_BUFFER ? ctx->boundCopyRead
+        : (readTarget == GL_COPY_WRITE_BUFFER ? ctx->boundCopyWrite : ctx->boundBuffer);
+    const GLuint dstId = writeTarget == GL_COPY_WRITE_BUFFER ? ctx->boundCopyWrite
+        : (writeTarget == GL_COPY_READ_BUFFER ? ctx->boundCopyRead : ctx->boundBuffer);
+    auto& src = ctx->buffers[srcId];
+    auto& dst = ctx->buffers[dstId];
+    if (readOffset < 0 || writeOffset < 0 || size < 0 ||
+        static_cast<size_t>(readOffset + size) > src.size() ||
+        static_cast<size_t>(writeOffset + size) > dst.size()) {
+        ctx->error = GL_INVALID_VALUE;
+        return;
+    }
+    if (size > 0) std::memmove(dst.data() + writeOffset, src.data() + readOffset, static_cast<size_t>(size));
 }
 
 void* glMapBufferRange(GLenum, GLintptr offset, GLsizeiptr length, GLbitfield) {

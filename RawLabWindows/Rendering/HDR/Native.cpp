@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d9.h>
 #include <dxgi1_6.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -7,7 +8,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <mutex>
 #include <vector>
 using Microsoft::WRL::ComPtr;
 
@@ -142,6 +145,34 @@ struct Surface {
         D3D11_SUBRESOURCE_DATA data{rgba.data(),w*16,0};ComPtr<ID3D11Texture2D> texture;
         return SUCCEEDED(device->CreateTexture2D(&desc,&data,&texture)) && SUCCEEDED(device->CreateShaderResourceView(texture.Get(),nullptr,&images[index]));
     }
+    bool queryAdapterLuid(uint32_t& outLow, int32_t& outHigh) const {
+        outLow = 0; outHigh = 0;
+        if (!ready || !device) return false;
+        ComPtr<IDXGIDevice> dxgiDev;
+        if (FAILED(device.As(&dxgiDev)) || !dxgiDev) return false;
+        ComPtr<IDXGIAdapter> adapter;
+        if (FAILED(dxgiDev->GetAdapter(&adapter)) || !adapter) return false;
+        DXGI_ADAPTER_DESC desc{};
+        if (FAILED(adapter->GetDesc(&desc))) return false;
+        outLow = static_cast<uint32_t>(desc.AdapterLuid.LowPart);
+        outHigh = static_cast<int32_t>(desc.AdapterLuid.HighPart);
+        return true;
+    }
+    bool uploadShared(int index, HANDLE sharedHandle, unsigned w, unsigned h, uint32_t luidLow, int32_t luidHigh) {
+        if (!ready || !device || index < 0 || index > 1 || !sharedHandle || !w || !h || uint64_t(w) * h > 16000000) return false;
+        uint32_t devLow = 0; int32_t devHigh = 0;
+        if (!queryAdapterLuid(devLow, devHigh)) return false;
+        if ((luidLow != 0 || luidHigh != 0) && (devLow != luidLow || devHigh != luidHigh)) return false;
+        ComPtr<ID3D11Texture2D> texture;
+        if (FAILED(device->OpenSharedResource(sharedHandle, IID_PPV_ARGS(&texture))) || !texture) return false;
+        D3D11_TEXTURE2D_DESC td{};
+        texture->GetDesc(&td);
+        if (td.Width != w || td.Height != h || !(td.BindFlags & D3D11_BIND_SHADER_RESOURCE)) return false;
+        if (td.Format != DXGI_FORMAT_R16G16B16A16_FLOAT &&
+            td.Format != DXGI_FORMAT_B8G8R8A8_UNORM &&
+            td.Format != DXGI_FORMAT_R8G8B8A8_UNORM) return false;
+        return SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, &images[index]));
+    }
     void render() {
         parameters[4]=float(width);parameters[5]=float(height);parameters[6]=headroom;parameters[7]=whiteScale;
         context->UpdateSubresource(constants.Get(),0,nullptr,parameters.data(),0,0);
@@ -180,6 +211,154 @@ LRESULT CALLBACK procedure(HWND window,UINT message,WPARAM w,LPARAM l) {
     if(message==WM_TIMER && w==1){if(auto* value=surface(window))value->draw();return 0;}
     return DefWindowProcW(window,message,w,l);
 }
+
+struct DxgiDeviceCache {
+    std::mutex mutex;
+    ComPtr<ID3D11Device> d3d11Device;
+    ComPtr<ID3D11DeviceContext> d3d11Context;
+    uint32_t luidLow = 0;
+    int32_t luidHigh = 0;
+    bool hasD3D11 = false;
+
+    ComPtr<IDirect3D9Ex> d3d9;
+    ComPtr<IDirect3DDevice9Ex> d3d9Device;
+    uint32_t d3d9LuidLow = 0;
+    int32_t d3d9LuidHigh = 0;
+    HWND hiddenHwnd = nullptr;
+
+    ~DxgiDeviceCache() {
+        d3d9Device.Reset();
+        d3d9.Reset();
+        if (hiddenHwnd) {
+            DestroyWindow(hiddenHwnd);
+            hiddenHwnd = nullptr;
+        }
+        d3d11Context.Reset();
+        d3d11Device.Reset();
+    }
+
+    bool ensureD3D11Locked(uint32_t targetLow, int32_t targetHigh) {
+        if (hasD3D11 && d3d11Device && d3d11Context) {
+            if (SUCCEEDED(d3d11Device->GetDeviceRemovedReason())) {
+                if ((targetLow == 0 && targetHigh == 0) || (luidLow == targetLow && luidHigh == targetHigh)) {
+                    return true;
+                }
+            }
+            d3d11Context.Reset();
+            d3d11Device.Reset();
+            hasD3D11 = false;
+        }
+
+        ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) return false;
+
+        std::vector<std::pair<ComPtr<IDXGIAdapter1>, DXGI_ADAPTER_DESC1>> adapters;
+        for (UINT i = 0;; ++i) {
+            ComPtr<IDXGIAdapter1> adapter;
+            if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                if ((targetLow != 0 || targetHigh != 0) &&
+                    (static_cast<uint32_t>(desc.AdapterLuid.LowPart) != targetLow ||
+                     static_cast<int32_t>(desc.AdapterLuid.HighPart) != targetHigh)) {
+                    continue;
+                }
+                adapters.emplace_back(adapter, desc);
+            }
+        }
+        std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
+            return a.second.DedicatedVideoMemory > b.second.DedicatedVideoMemory;
+        });
+
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+        for (const auto& [adapter, desc] : adapters) {
+            if (SUCCEEDED(D3D11CreateDevice(
+                    adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    levels, 1, D3D11_SDK_VERSION, &d3d11Device, nullptr, &d3d11Context)) &&
+                d3d11Device && d3d11Context) {
+                luidLow = static_cast<uint32_t>(desc.AdapterLuid.LowPart);
+                luidHigh = static_cast<int32_t>(desc.AdapterLuid.HighPart);
+                hasD3D11 = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ensureD3D9ExLocked(uint32_t targetLow, int32_t targetHigh) {
+        if (d3d9Device && d3d9LuidLow == targetLow && d3d9LuidHigh == targetHigh) {
+            if (d3d9Device->CheckDeviceState(nullptr) == S_OK) {
+                return true;
+            }
+            d3d9Device.Reset();
+        }
+        if (!d3d9) {
+            if (FAILED(Direct3DCreate9Ex(D3D_SDK_VERSION, &d3d9)) || !d3d9) {
+                return false;
+            }
+        }
+        const UINT count = d3d9->GetAdapterCount();
+        UINT matched = D3DADAPTER_DEFAULT;
+        bool found = false;
+        for (UINT i = 0; i < count; ++i) {
+            LUID luid{};
+            if (SUCCEEDED(d3d9->GetAdapterLUID(i, &luid)) &&
+                static_cast<uint32_t>(luid.LowPart) == targetLow &&
+                static_cast<int32_t>(luid.HighPart) == targetHigh) {
+                matched = i;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+        if (!hiddenHwnd) {
+            hiddenHwnd = CreateWindowExW(
+                0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1,
+                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+            if (!hiddenHwnd) return false;
+        }
+        D3DPRESENT_PARAMETERS pp{};
+        pp.Windowed = TRUE;
+        pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+        pp.BackBufferWidth = 1;
+        pp.BackBufferHeight = 1;
+        pp.BackBufferFormat = D3DFMT_UNKNOWN;
+        pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+        pp.hDeviceWindow = hiddenHwnd;
+        if (FAILED(d3d9->CreateDeviceEx(
+                matched, D3DDEVTYPE_HAL, hiddenHwnd,
+                D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_MULTITHREADED | D3DCREATE_FPU_PRESERVE,
+                &pp, nullptr, &d3d9Device)) || !d3d9Device) {
+            d3d9Device.Reset();
+            return false;
+        }
+        d3d9LuidLow = targetLow;
+        d3d9LuidHigh = targetHigh;
+        return true;
+    }
+};
+
+DxgiDeviceCache& sharedDxgiCache() {
+    static DxgiDeviceCache cache;
+    return cache;
+}
+
+struct DxgiSharedSurface {
+    ComPtr<ID3D11Device> d3d11Device;
+    ComPtr<ID3D11DeviceContext> d3d11Context;
+    ComPtr<ID3D11Texture2D> texture11;
+    ComPtr<ID3D11Texture2D> staging11;
+    HANDLE sharedHandle = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    DXGI_FORMAT dxgiFormat = DXGI_FORMAT_UNKNOWN;
+    uint32_t strideBytes = 0;
+    uint32_t luidLow = 0;
+    int32_t luidHigh = 0;
+    ComPtr<IDirect3DDevice9Ex> d3d9Device;
+    ComPtr<IDirect3DTexture9> texture9;
+    ComPtr<IDirect3DSurface9> surface9;
+};
 }
 #define API extern "C" __declspec(dllexport)
 API HWND rawlab_hdr_create(HWND parent) noexcept {
@@ -198,6 +377,16 @@ API int rawlab_hdr_capabilities(HWND window,float* values) noexcept {
 API int rawlab_hdr_upload(HWND window,int index,const float* rgb,unsigned width,unsigned height) noexcept {
     try {auto* value=surface(window);return value && value->upload(index,rgb,width,height) ? 1 : 0;}catch(...){return 0;}
 }
+API int rawlab_hdr_adapter_luid(HWND window,uint32_t* luidLow,int32_t* luidHigh) noexcept {
+    try {
+        auto* value=surface(window);
+        if(!value || !luidLow || !luidHigh)return 0;
+        return value->queryAdapterLuid(*luidLow,*luidHigh) ? 1 : 0;
+    }catch(...){return 0;}
+}
+API int rawlab_hdr_upload_shared(HWND window,int index,HANDLE sharedHandle,unsigned width,unsigned height,uint32_t luidLow,int32_t luidHigh) noexcept {
+    try {auto* value=surface(window);return value && value->uploadShared(index,sharedHandle,width,height,luidLow,luidHigh) ? 1 : 0;}catch(...){return 0;}
+}
 API int rawlab_hdr_present(HWND window,const float* parameters,const RECT* exclusions,int count) noexcept {
     try {
         auto* value=surface(window);if(!value || !parameters || count<0 || count>32)return 0;
@@ -210,3 +399,150 @@ API int rawlab_hdr_present(HWND window,const float* parameters,const RECT* exclu
     }catch(...){if(auto* value=surface(window))value->reset();return 0;}
 }
 API void rawlab_hdr_hide(HWND window) noexcept {if(auto* value=surface(window)){KillTimer(window,1);value->pending=false;ShowWindow(window,SW_HIDE);}}
+
+API int rawlab_dxgi_create_shared_surface(
+    uint32_t width, uint32_t height, uint32_t pixelFormat,
+    uint32_t targetLuidLow, int32_t targetLuidHigh,
+    void** outSurface, void** outSharedHandle,
+    uint32_t* outStrideBytes, uint32_t* outLuidLow, int32_t* outLuidHigh) noexcept {
+    try {
+        if (!width || !height || width > 16384 || height > 16384 || !outSurface || !outSharedHandle) return 0;
+        *outSurface = nullptr;
+        *outSharedHandle = nullptr;
+        DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+        uint32_t bpp = 0;
+        if (pixelFormat == 3u) { fmt = DXGI_FORMAT_B8G8R8A8_UNORM; bpp = 4u; }
+        else if (pixelFormat == 1u) { fmt = DXGI_FORMAT_R8G8B8A8_UNORM; bpp = 4u; }
+        else if (pixelFormat == 2u) { fmt = DXGI_FORMAT_R16G16B16A16_FLOAT; bpp = 8u; }
+        else return 0;
+
+        auto& cache = sharedDxgiCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (!cache.ensureD3D11Locked(targetLuidLow, targetLuidHigh)) return 0;
+
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = width;
+        desc.Height = height;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = fmt;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+
+        ComPtr<ID3D11Texture2D> tex;
+        if (FAILED(cache.d3d11Device->CreateTexture2D(&desc, nullptr, &tex)) || !tex) return 0;
+
+        ComPtr<IDXGIResource> dxgiRes;
+        HANDLE sharedHandle = nullptr;
+        if (FAILED(tex.As(&dxgiRes)) || !dxgiRes || FAILED(dxgiRes->GetSharedHandle(&sharedHandle)) || !sharedHandle) {
+            return 0;
+        }
+
+        auto surf = std::make_unique<DxgiSharedSurface>();
+        surf->d3d11Device = cache.d3d11Device;
+        surf->d3d11Context = cache.d3d11Context;
+        surf->texture11 = tex;
+        surf->sharedHandle = sharedHandle;
+        surf->width = width;
+        surf->height = height;
+        surf->dxgiFormat = fmt;
+        surf->strideBytes = width * bpp;
+        surf->luidLow = cache.luidLow;
+        surf->luidHigh = cache.luidHigh;
+
+        *outSharedHandle = sharedHandle;
+        if (outStrideBytes) *outStrideBytes = surf->strideBytes;
+        if (outLuidLow) *outLuidLow = surf->luidLow;
+        if (outLuidHigh) *outLuidHigh = surf->luidHigh;
+        *outSurface = surf.release();
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+API int rawlab_dxgi_open_d3d9_surface(void* surfacePtr, void** outD3d9Surface) noexcept {
+    try {
+        if (!surfacePtr || !outD3d9Surface) return 0;
+        *outD3d9Surface = nullptr;
+        auto* s = static_cast<DxgiSharedSurface*>(surfacePtr);
+        if (s->dxgiFormat != DXGI_FORMAT_B8G8R8A8_UNORM || !s->sharedHandle) return 0;
+        if (s->surface9) {
+            *outD3d9Surface = s->surface9.Get();
+            return 1;
+        }
+
+        auto& cache = sharedDxgiCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (!cache.ensureD3D9ExLocked(s->luidLow, s->luidHigh)) return 0;
+
+        HANDLE handle = s->sharedHandle;
+        ComPtr<IDirect3DTexture9> tex9;
+        if (FAILED(cache.d3d9Device->CreateTexture(
+                s->width, s->height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                &tex9, &handle)) || !tex9) {
+            return 0;
+        }
+        ComPtr<IDirect3DSurface9> surf9;
+        if (FAILED(tex9->GetSurfaceLevel(0, &surf9)) || !surf9) return 0;
+
+        s->d3d9Device = cache.d3d9Device;
+        s->texture9 = tex9;
+        s->surface9 = surf9;
+        *outD3d9Surface = s->surface9.Get();
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+API int rawlab_dxgi_readback_bgra8(void* surfacePtr, void* dstBytes, uint32_t dstStrideBytes, uint32_t dstSizeBytes) noexcept {
+    try {
+        if (!surfacePtr || !dstBytes) return 0;
+        auto* s = static_cast<DxgiSharedSurface*>(surfacePtr);
+        if (s->dxgiFormat != DXGI_FORMAT_B8G8R8A8_UNORM || !s->d3d11Device || !s->d3d11Context || !s->texture11) return 0;
+        const uint64_t rowBytes = static_cast<uint64_t>(s->width) * 4u;
+        if (dstStrideBytes < rowBytes ||
+            static_cast<uint64_t>(s->height - 1u) * dstStrideBytes + rowBytes > dstSizeBytes) {
+            return 0;
+        }
+
+        auto& cache = sharedDxgiCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (!s->staging11) {
+            D3D11_TEXTURE2D_DESC sd{};
+            sd.Width = s->width;
+            sd.Height = s->height;
+            sd.MipLevels = 1;
+            sd.ArraySize = 1;
+            sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            sd.SampleDesc.Count = 1;
+            sd.Usage = D3D11_USAGE_STAGING;
+            sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(s->d3d11Device->CreateTexture2D(&sd, nullptr, &s->staging11)) || !s->staging11) {
+                return 0;
+            }
+        }
+
+        s->d3d11Context->CopyResource(s->staging11.Get(), s->texture11.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(s->d3d11Context->Map(s->staging11.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return 0;
+        const auto* src = static_cast<const uint8_t*>(mapped.pData);
+        auto* dst = static_cast<uint8_t*>(dstBytes);
+        for (uint32_t y = 0; y < s->height; ++y) {
+            std::memcpy(dst + static_cast<size_t>(y) * dstStrideBytes,
+                        src + static_cast<size_t>(y) * mapped.RowPitch,
+                        static_cast<size_t>(rowBytes));
+        }
+        s->d3d11Context->Unmap(s->staging11.Get(), 0);
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+API void rawlab_dxgi_release_surface(void* surfacePtr) noexcept {
+    delete static_cast<DxgiSharedSurface*>(surfacePtr);
+}

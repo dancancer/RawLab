@@ -161,7 +161,8 @@ sony2fuji_status sony2fuji_analyze_image(
 #if defined(SONY2FUJI_ENABLE_METAL)
         // These pixels already live on the CPU. Upload/readback costs more than
         // the optimized counting loop on measured Apple Silicon workloads.
-        const bool complete = mode == SONY2FUJI_GPU_FORCE && sony2fuji::computeImageStatsMetal(view, stats);
+        const bool complete = mode == SONY2FUJI_GPU_FORCE &&
+            sony2fuji::computeImageStatsMetal(view, stats, clipping_mask != nullptr);
         if (!complete) {
             if (mode == SONY2FUJI_GPU_FORCE) return SONY2FUJI_STATUS_PROCESSING_ERROR;
             if (!sony2fuji::computeImageStatsCPU(view, stats, clipping_mask != nullptr)) {

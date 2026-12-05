@@ -237,6 +237,49 @@ internal static class HDRDisplay
           buffer.StrideBytes < (ulong)buffer.Width * 12 ||
           buffer.SizeBytes < (ulong)(buffer.Height - 1) * buffer.StrideBytes + (ulong)buffer.Width * 12);
 
+    internal static bool TryRenderSharedSurface(
+        HDRFloatImage image,
+        uint targetLuidLow,
+        int targetLuidHigh,
+        out DxgiSharedSurfaceHandle? surface)
+    {
+        surface = null;
+        if (image.Width <= 0 || image.Height <= 0 ||
+            (ulong)image.RGB.Length < (ulong)image.Width * (ulong)image.Height * 3u)
+        {
+            return false;
+        }
+
+        var created = DxgiSharedSurfaceHandle.TryCreate(
+            image.Width, image.Height, Native.PixelFormatRgba16, targetLuidLow, targetLuidHigh);
+        if (created == null) return false;
+
+        GCHandle pin = default;
+        try
+        {
+            pin = GCHandle.Alloc(image.RGB, GCHandleType.Pinned);
+            var hdrBuffer = FloatBuffer(image, pin.AddrOfPinnedObject(), 0, image.Height);
+            var surfaceDesc = created.ToGpuSurfaceDesc();
+            if (!HDRNative.TryDisplaySurface(
+                    ref hdrBuffer, IntPtr.Zero, 65504f, 65504f, 0u, ref surfaceDesc))
+            {
+                created.Dispose();
+                return false;
+            }
+            surface = created;
+            return true;
+        }
+        catch
+        {
+            created.Dispose();
+            return false;
+        }
+        finally
+        {
+            if (pin.IsAllocated) pin.Free();
+        }
+    }
+
     private static unsafe HDRFloatImage Copy(Native.HDRBuffer buffer)
     {
         if (!IsReadable(buffer)) throw new InvalidDataException("Invalid HDR float buffer");

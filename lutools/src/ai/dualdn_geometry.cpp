@@ -1,6 +1,8 @@
 #include "dualdn_geometry.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <vector>
 
 namespace sony2fuji::ai {
 namespace {
@@ -25,6 +27,36 @@ int reflectIndex(int position, int length) {
     const int64_t period = 2 * int64_t(length - 1);
     const int64_t folded = ((int64_t(position) % period) + period) % period;
     return int(folded < length ? folded : period - folded);
+}
+
+void extractReflectedTilePlane(const float* srcPlane, int srcWidth, int srcHeight,
+                               int top, int left, int side, int halo, float* dst) {
+    if (!srcPlane || !dst || srcWidth < 1 || srcHeight < 1 || side < 1)
+        throw std::invalid_argument("invalid DualDn tile extraction arguments");
+    const bool xInterior = (left >= halo) && (left + side - halo <= srcWidth);
+    if (xInterior) {
+        const int srcLeft = left - halo;
+        for (int y = 0; y < side; ++y) {
+            const int row = reflectIndex(top + y - halo, srcHeight);
+            std::memcpy(dst + size_t(y) * side, srcPlane + size_t(row) * srcWidth + srcLeft,
+                        size_t(side) * sizeof(float));
+        }
+        return;
+    }
+    int stackCols[2048];
+    std::vector<int> heapCols;
+    int* cols = stackCols;
+    if (side > 2048) {
+        heapCols.resize(size_t(side));
+        cols = heapCols.data();
+    }
+    for (int x = 0; x < side; ++x) cols[x] = reflectIndex(left + x - halo, srcWidth);
+    for (int y = 0; y < side; ++y) {
+        const int row = reflectIndex(top + y - halo, srcHeight);
+        const float* srcRow = srcPlane + size_t(row) * srcWidth;
+        float* dstRow = dst + size_t(y) * side;
+        for (int x = 0; x < side; ++x) dstRow[x] = srcRow[cols[x]];
+    }
 }
 
 void validateTensor(const Tensor& tensor) {
@@ -121,15 +153,12 @@ Tensor runTiles(const Tensor& input, TileGeometry geometry, int outputChannels,
     const size_t plane = size_t(input.width) * input.height;
     output.values.resize(plane * outputChannels);
     Tensor tile{side, side, input.channels, std::vector<float>(size_t(side) * side * input.channels)};
+    const size_t tilePlane = size_t(side) * side;
     for (int top = 0; top < input.height; top += core) for (int left = 0; left < input.width; left += core) {
         check();
-        for (int c = 0; c < input.channels; ++c) for (int y = 0; y < side; ++y) {
-            const int row = reflectIndex(top + y - geometry.halo, input.height);
-            for (int x = 0; x < side; ++x) {
-                const int col = reflectIndex(left + x - geometry.halo, input.width);
-                tile.values[(size_t(c) * side + y) * side + x] =
-                    input.values[size_t(c) * plane + size_t(row) * input.width + col];
-            }
+        for (int c = 0; c < input.channels; ++c) {
+            extractReflectedTilePlane(input.values.data() + size_t(c) * plane, input.width, input.height,
+                                      top, left, side, geometry.halo, tile.values.data() + size_t(c) * tilePlane);
         }
         auto result = predict(tile);
         try { validateTensor(result); }

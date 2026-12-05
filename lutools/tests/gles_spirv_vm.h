@@ -33,8 +33,12 @@ namespace rawlabtest {
 
 struct GlesVmConfig {
     int maxComputeWorkGroupCount = 65535;
+    int maxComputeWorkGroupSize = 256;
+    int maxComputeWorkGroupInvocations = 256;
     int64_t maxSsboBytes = 64 * 1024 * 1024;
     int maxTexture3DSize = 256;
+    int maxComputeSharedMemorySize = 32768;
+    int numProgramBinaryFormats = 1;
     int failCreateContextRemaining = 0;
     GLenum injectNextGlError = GL_NO_ERROR;
     EGLint injectNextMakeCurrentError = EGL_SUCCESS;
@@ -42,6 +46,7 @@ struct GlesVmConfig {
     bool failNextTexImage3DOom = false;
     GLenum failNextMapBufferError = GL_NO_ERROR;
     GLenum failNextUnmapBufferError = GL_NO_ERROR;
+    bool failNextProgramBinary = false;
 };
 
 struct GlesVmStats {
@@ -56,6 +61,8 @@ struct GlesVmStats {
     size_t totalBufferSubDataBytes = 0;
     size_t dispatchCalls = 0;
     size_t texImage3DCalls = 0;
+    size_t compileShaderCalls = 0;
+    size_t programBinaryCalls = 0;
     size_t createContextCalls = 0;
     size_t destroyContextCalls = 0;
     GLint lastTexUnpackAlignment = 0;
@@ -80,6 +87,8 @@ struct GlesVmStats {
         totalBufferSubDataBytes = 0;
         dispatchCalls = 0;
         texImage3DCalls = 0;
+        compileShaderCalls = 0;
+        programBinaryCalls = 0;
         createContextCalls = 0;
         destroyContextCalls = 0;
         lastTexUnpackAlignment = 0;
@@ -152,6 +161,7 @@ constexpr uint16_t ConstantTrue = 41;
 constexpr uint16_t ConstantFalse = 42;
 constexpr uint16_t Constant = 43;
 constexpr uint16_t ConstantComposite = 44;
+constexpr uint16_t ConstantNull = 46;
 constexpr uint16_t Function = 54;
 constexpr uint16_t FunctionParameter = 55;
 constexpr uint16_t FunctionEnd = 56;
@@ -165,6 +175,8 @@ constexpr uint16_t MemberDecorate = 72;
 constexpr uint16_t VectorShuffle = 79;
 constexpr uint16_t CompositeConstruct = 80;
 constexpr uint16_t CompositeExtract = 81;
+constexpr uint16_t CompositeInsert = 82;
+constexpr uint16_t CopyObject = 83;
 constexpr uint16_t ImageFetch = 95;
 constexpr uint16_t Image = 100;
 constexpr uint16_t ConvertFToU = 109;
@@ -210,10 +222,14 @@ constexpr uint16_t FOrdGreaterThan = 186;
 constexpr uint16_t FOrdLessThanEqual = 188;
 constexpr uint16_t FOrdGreaterThanEqual = 190;
 constexpr uint16_t ShiftRightLogical = 194;
+constexpr uint16_t ShiftRightArithmetic = 195;
 constexpr uint16_t ShiftLeftLogical = 196;
 constexpr uint16_t BitwiseOr = 197;
 constexpr uint16_t BitwiseXor = 198;
 constexpr uint16_t BitwiseAnd = 199;
+constexpr uint16_t ControlBarrier = 224;
+constexpr uint16_t MemoryBarrier = 225;
+constexpr uint16_t AtomicIAdd = 234;
 constexpr uint16_t Phi = 245;
 constexpr uint16_t LoopMerge = 246;
 constexpr uint16_t SelectionMerge = 247;
@@ -236,14 +252,21 @@ namespace sc {
 constexpr uint32_t UniformConstant = 0;
 constexpr uint32_t Input = 1;
 constexpr uint32_t Uniform = 2;
+constexpr uint32_t Workgroup = 4;
 constexpr uint32_t Function = 7;
 constexpr uint32_t StorageBuffer = 12;
 } // namespace sc
 
 namespace glsl450 {
+constexpr uint32_t Round = 1;
+constexpr uint32_t RoundEven = 2;
+constexpr uint32_t Trunc = 3;
 constexpr uint32_t FAbs = 4;
 constexpr uint32_t FSign = 6;
 constexpr uint32_t Floor = 8;
+constexpr uint32_t Ceil = 9;
+constexpr uint32_t Sin = 13;
+constexpr uint32_t Cos = 14;
 constexpr uint32_t Pow = 26;
 constexpr uint32_t Exp = 27;
 constexpr uint32_t Log = 28;
@@ -255,14 +278,20 @@ constexpr uint32_t UMin = 38;
 constexpr uint32_t SMin = 39;
 constexpr uint32_t FMax = 40;
 constexpr uint32_t UMax = 41;
+constexpr uint32_t SMax = 42;
 constexpr uint32_t FClamp = 43;
+constexpr uint32_t UClamp = 44;
 constexpr uint32_t SClamp = 45;
 constexpr uint32_t FMix = 46;
+constexpr uint32_t Fma = 50;
+constexpr uint32_t NMin = 79;
+constexpr uint32_t NMax = 80;
+constexpr uint32_t NClamp = 81;
 } // namespace glsl450
 
 struct Val {
     uint32_t type = 0;
-    std::array<uint32_t, 16> w{};
+    std::array<uint32_t, 32> w{};
     uint8_t n = 0;
 };
 
@@ -310,6 +339,10 @@ struct RuntimeBindings {
     const std::unordered_map<std::string, std::vector<uint32_t>>* uniforms = nullptr;
     std::array<std::vector<uint8_t>*, 8> ssbo{};
     std::array<std::vector<uint8_t>*, 4> ubo{};
+    std::vector<std::vector<uint32_t>>* wgMem = nullptr;
+    std::array<uint32_t, 3> wgId{0, 0, 0};
+    std::array<uint32_t, 3> localId{0, 0, 0};
+    uint32_t localIndex = 0;
     Texture3DView tex3d;
 };
 
@@ -317,6 +350,7 @@ class Module {
 public:
     uint32_t entryPoint = 0;
     std::array<uint32_t, 3> localSize{1, 1, 1};
+    bool hasBarrier = false;
     std::vector<uint32_t> words;
     std::vector<TypeInfo> types;
     std::vector<Val> constants;
@@ -527,6 +561,16 @@ public:
                         m.hasConstant[id] = true;
                         break;
                     }
+                    case op::ConstantNull: {
+                        const uint32_t tid = m.words[pc + 1];
+                        const uint32_t id = m.words[pc + 2];
+                        Val v;
+                        v.type = tid;
+                        v.n = static_cast<uint8_t>(std::min<uint32_t>(32u, std::max<uint32_t>(1u, m.typeWords(tid))));
+                        m.constants[id] = v;
+                        m.hasConstant[id] = true;
+                        break;
+                    }
                     case op::Variable: {
                         GlobalVar g;
                         g.id = m.words[pc + 2];
@@ -561,6 +605,8 @@ public:
                     currentFunc->bodyStart = pc + wc;
                 } else if (opcode == op::Label) {
                     currentFunc->labelToWord[m.words[pc + 1]] = pc;
+                } else if (opcode == op::ControlBarrier) {
+                    m.hasBarrier = true;
                 } else if (opcode == op::FunctionEnd) {
                     currentFunc->endWord = pc;
                     currentFunc = nullptr;
@@ -587,25 +633,178 @@ public:
             ptr.w[3] = g.pointeeType;
             ssa[g.id] = ptr;
         }
+        std::vector<std::vector<uint32_t>> wgMem;
         std::vector<std::vector<uint32_t>> locals;
-        for (GLuint wz = 0; wz < groupsZ; ++wz) {
-            for (GLuint wy = 0; wy < groupsY; ++wy) {
-                for (GLuint wx = 0; wx < groupsX; ++wx) {
-                    for (uint32_t lz = 0; lz < localSize[2]; ++lz) {
-                        for (uint32_t ly = 0; ly < localSize[1]; ++ly) {
-                            for (uint32_t lx = 0; lx < localSize[0]; ++lx) {
-                                std::array<uint32_t, 3> gid{
-                                    wx * localSize[0] + lx,
-                                    wy * localSize[1] + ly,
-                                    wz * localSize[2] + lz};
-                                locals.clear();
-                                runFunction(entryPoint, {}, gid, bindings, ssa, locals);
+        if (!hasBarrier) {
+            for (GLuint wz = 0; wz < groupsZ; ++wz) {
+                for (GLuint wy = 0; wy < groupsY; ++wy) {
+                    for (GLuint wx = 0; wx < groupsX; ++wx) {
+                        wgMem.assign(globals.size(), {});
+                        for (size_t gi = 0; gi < globals.size(); ++gi) {
+                            if (globals[gi].storageClass == sc::Workgroup) {
+                                wgMem[gi].assign(std::max<uint32_t>(1u, typeWords(globals[gi].pointeeType)), 0u);
+                            }
+                        }
+                        bindings.wgMem = &wgMem;
+                        bindings.wgId = {wx, wy, wz};
+                        for (uint32_t lz = 0; lz < localSize[2]; ++lz) {
+                            for (uint32_t ly = 0; ly < localSize[1]; ++ly) {
+                                for (uint32_t lx = 0; lx < localSize[0]; ++lx) {
+                                    std::array<uint32_t, 3> gid{
+                                        wx * localSize[0] + lx,
+                                        wy * localSize[1] + ly,
+                                        wz * localSize[2] + lz};
+                                    bindings.localId = {lx, ly, lz};
+                                    bindings.localIndex = (lz * localSize[1] + ly) * localSize[0] + lx;
+                                    locals.clear();
+                                    runFunction(entryPoint, {}, gid, bindings, ssa, locals);
+                                }
                             }
                         }
                     }
                 }
             }
+            bindings.wgMem = nullptr;
+            return;
         }
+
+        // Cooperative barrier-aware execution across all invocations in each workgroup
+        struct Frame {
+            uint32_t funcId = 0;
+            size_t pc = 0;
+            uint32_t prevLabel = 0;
+            uint32_t curLabel = 0;
+            size_t localsMark = 0;
+            uint32_t retType = 0;
+            uint32_t retId = 0;
+        };
+        struct InvState {
+            std::array<uint32_t, 3> gid{};
+            std::array<uint32_t, 3> lid{};
+            uint32_t localIndex = 0;
+            std::vector<Val> ssa;
+            std::vector<std::vector<uint32_t>> locals;
+            std::vector<Frame> stack;
+            bool done = false;
+        };
+        const uint32_t nThreads = localSize[0] * localSize[1] * localSize[2];
+        for (GLuint wz = 0; wz < groupsZ; ++wz) {
+            for (GLuint wy = 0; wy < groupsY; ++wy) {
+                for (GLuint wx = 0; wx < groupsX; ++wx) {
+                    wgMem.assign(globals.size(), {});
+                    for (size_t gi = 0; gi < globals.size(); ++gi) {
+                        if (globals[gi].storageClass == sc::Workgroup) {
+                            wgMem[gi].assign(std::max<uint32_t>(1u, typeWords(globals[gi].pointeeType)), 0u);
+                        }
+                    }
+                    bindings.wgMem = &wgMem;
+                    bindings.wgId = {wx, wy, wz};
+                    std::vector<InvState> invs(nThreads);
+                    uint32_t tidx = 0;
+                    for (uint32_t lz = 0; lz < localSize[2]; ++lz) {
+                        for (uint32_t ly = 0; ly < localSize[1]; ++ly) {
+                            for (uint32_t lx = 0; lx < localSize[0]; ++lx) {
+                                auto& iv = invs[tidx++];
+                                iv.gid = {wx * localSize[0] + lx, wy * localSize[1] + ly, wz * localSize[2] + lz};
+                                iv.lid = {lx, ly, lz};
+                                iv.localIndex = tidx - 1u;
+                                iv.ssa = ssa;
+                                const auto& entryFn = functions.at(entryPoint);
+                                iv.stack.push_back(Frame{entryPoint, entryFn.bodyStart, 0, 0, 0, 0, 0});
+                            }
+                        }
+                    }
+                    while (true) {
+                        bool anyAlive = false;
+                        for (auto& iv : invs) {
+                            if (iv.done) continue;
+                            bindings.localId = iv.lid;
+                            bindings.localIndex = iv.localIndex;
+                            while (!iv.stack.empty()) {
+                                auto& fr = iv.stack.back();
+                                const auto& fn = functions.at(fr.funcId);
+                                if (fr.pc >= fn.endWord) {
+                                    iv.locals.resize(fr.localsMark);
+                                    iv.stack.pop_back();
+                                    continue;
+                                }
+                                const uint32_t hdr = words[fr.pc];
+                                const uint16_t wc = static_cast<uint16_t>(hdr >> 16);
+                                const uint16_t opcode = static_cast<uint16_t>(hdr & 0xFFFFu);
+                                if (opcode == op::ControlBarrier) {
+                                    fr.pc += wc;
+                                    anyAlive = true;
+                                    break;
+                                }
+                                if (opcode == op::Label) {
+                                    fr.curLabel = words[fr.pc + 1];
+                                    fr.pc += wc;
+                                    std::vector<std::pair<uint32_t, Val>> phiUpdates;
+                                    while (fr.pc < fn.endWord && (words[fr.pc] & 0xFFFFu) == op::Phi) {
+                                        const uint16_t pwc = static_cast<uint16_t>(words[fr.pc] >> 16);
+                                        const uint32_t resType = words[fr.pc + 1];
+                                        const uint32_t resId = words[fr.pc + 2];
+                                        for (uint16_t k = 3; k + 1 < pwc; k += 2) {
+                                            if (words[fr.pc + k + 1] == fr.prevLabel) {
+                                                Val chosen = iv.ssa[words[fr.pc + k]];
+                                                chosen.type = resType;
+                                                phiUpdates.emplace_back(resId, chosen);
+                                                break;
+                                            }
+                                        }
+                                        fr.pc += pwc;
+                                    }
+                                    for (const auto& kv : phiUpdates) iv.ssa[kv.first] = kv.second;
+                                    continue;
+                                }
+                                if (opcode == op::Branch) {
+                                    fr.prevLabel = fr.curLabel;
+                                    fr.pc = fn.labelToWord.at(words[fr.pc + 1]);
+                                    continue;
+                                }
+                                if (opcode == op::BranchConditional) {
+                                    fr.prevLabel = fr.curLabel;
+                                    fr.pc = fn.labelToWord.at(iv.ssa[words[fr.pc + 1]].w[0] ? words[fr.pc + 2] : words[fr.pc + 3]);
+                                    continue;
+                                }
+                                if (opcode == op::FunctionCall) {
+                                    const uint32_t rType = words[fr.pc + 1];
+                                    const uint32_t rId = words[fr.pc + 2];
+                                    const uint32_t calleeId = words[fr.pc + 3];
+                                    const auto& calleeFn = functions.at(calleeId);
+                                    for (uint16_t k = 4; k < wc && (k - 4) < calleeFn.params.size(); ++k) {
+                                        iv.ssa[calleeFn.params[k - 4]] = iv.ssa[words[fr.pc + k]];
+                                    }
+                                    fr.pc += wc;
+                                    iv.stack.push_back(Frame{calleeId, calleeFn.bodyStart, 0, 0, iv.locals.size(), rType, rId});
+                                    continue;
+                                }
+                                if (opcode == op::Return || opcode == op::ReturnValue) {
+                                    Val retVal;
+                                    const bool hasRet = (opcode == op::ReturnValue);
+                                    if (hasRet) retVal = iv.ssa[words[fr.pc + 1]];
+                                    const uint32_t rt = fr.retType;
+                                    const uint32_t ri = fr.retId;
+                                    iv.locals.resize(fr.localsMark);
+                                    iv.stack.pop_back();
+                                    if (hasRet && !iv.stack.empty()) {
+                                        retVal.type = rt;
+                                        iv.ssa[ri] = retVal;
+                                    }
+                                    continue;
+                                }
+                                execBasicInstr(fr.pc, wc, opcode, iv.gid, bindings, iv.ssa, iv.locals);
+                                fr.pc += wc;
+                            }
+                            if (iv.stack.empty()) iv.done = true;
+                            else anyAlive = true;
+                        }
+                        if (!anyAlive) break;
+                    }
+                }
+            }
+        }
+        bindings.wgMem = nullptr;
     }
 
 private:
@@ -669,11 +868,29 @@ private:
             for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < buf.size()) ? buf[wordOff + k] : 0u;
             return out;
         }
+        if (storage == sc::Workgroup) {
+            if (!bindings.wgMem || slot >= bindings.wgMem->size()) throw std::runtime_error("loadPtr Workgroup slot OOB");
+            const auto& buf = (*bindings.wgMem)[slot];
+            for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < buf.size()) ? buf[wordOff + k] : 0u;
+            return out;
+        }
         if (slot >= globals.size()) throw std::runtime_error("loadPtr global slot OOB");
         const auto& g = globals[slot];
         if (storage == sc::Input) {
+            if (g.hasBuiltIn && g.builtIn == 26) { // WorkgroupId
+                for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < 3) ? bindings.wgId[wordOff + k] : 0u;
+                return out;
+            }
+            if (g.hasBuiltIn && g.builtIn == 27) { // LocalInvocationId
+                for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < 3) ? bindings.localId[wordOff + k] : 0u;
+                return out;
+            }
             if (g.hasBuiltIn && g.builtIn == 28) { // GlobalInvocationId
                 for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < 3) ? gid[wordOff + k] : 0u;
+                return out;
+            }
+            if (g.hasBuiltIn && g.builtIn == 29) { // LocalInvocationIndex
+                out.w[0] = bindings.localIndex;
                 return out;
             }
         }
@@ -727,6 +944,15 @@ private:
             }
             return;
         }
+        if (storage == sc::Workgroup) {
+            if (!bindings.wgMem || slot >= bindings.wgMem->size()) throw std::runtime_error("storePtr Workgroup slot OOB");
+            auto& buf = (*bindings.wgMem)[slot];
+            const uint32_t wordOff = byteOff / 4u;
+            for (uint8_t k = 0; k < val.n; ++k) {
+                if (wordOff + k < buf.size()) buf[wordOff + k] = val.w[k];
+            }
+            return;
+        }
         const auto& g = globals.at(slot);
         if (g.isSsbo && bindings.ssbo.at(g.binding)) {
             auto* buf = bindings.ssbo.at(g.binding);
@@ -741,50 +967,9 @@ private:
         throw std::runtime_error("OpStore to read-only storage class");
     }
 
-    Val runFunction(uint32_t funcId, const std::vector<Val>& args, const std::array<uint32_t, 3>& gid,
-                    RuntimeBindings& bindings, std::vector<Val>& ssa,
-                    std::vector<std::vector<uint32_t>>& locals) const {
-        const auto& fn = functions.at(funcId);
-        const size_t localsMark = locals.size();
-        auto cleanup = [&]() { locals.resize(localsMark); };
-        struct FrameGuard {
-            decltype(cleanup)& fn;
-            ~FrameGuard() { fn(); }
-        } guard{cleanup};
-        for (size_t i = 0; i < fn.params.size() && i < args.size(); ++i) ssa[fn.params[i]] = args[i];
-
-        size_t pc = fn.bodyStart;
-        uint32_t prevLabel = 0;
-        uint32_t curLabel = 0;
-
-        while (pc < fn.endWord) {
-            const uint32_t hdr = words[pc];
-            const uint16_t wc = static_cast<uint16_t>(hdr >> 16);
-            const uint16_t opcode = static_cast<uint16_t>(hdr & 0xFFFFu);
-
-            if (opcode == op::Label) {
-                curLabel = words[pc + 1];
-                pc += wc;
-                // Commit all consecutive OpPhi instructions atomically before storing into ssa.
-                std::vector<std::pair<uint32_t, Val>> phiUpdates;
-                while (pc < fn.endWord && (words[pc] & 0xFFFFu) == op::Phi) {
-                    const uint16_t pwc = static_cast<uint16_t>(words[pc] >> 16);
-                    const uint32_t resType = words[pc + 1];
-                    const uint32_t resId = words[pc + 2];
-                    for (uint16_t k = 3; k + 1 < pwc; k += 2) {
-                        if (words[pc + k + 1] == prevLabel) {
-                            Val chosen = ssa[words[pc + k]];
-                            chosen.type = resType;
-                            phiUpdates.emplace_back(resId, chosen);
-                            break;
-                        }
-                    }
-                    pc += pwc;
-                }
-                for (const auto& kv : phiUpdates) ssa[kv.first] = kv.second;
-                continue;
-            }
-
+    void execBasicInstr(size_t pc, uint16_t wc, uint16_t opcode, const std::array<uint32_t, 3>& gid,
+                        RuntimeBindings& bindings, std::vector<Val>& ssa,
+                        std::vector<std::vector<uint32_t>>& locals) const {
             switch (opcode) {
                 case op::Variable: {
                     const uint32_t ptrType = words[pc + 1];
@@ -822,6 +1007,38 @@ private:
                 case op::Store:
                     storePtr(ssa[words[pc + 1]], ssa[words[pc + 2]], bindings, locals);
                     break;
+                case op::AtomicIAdd: {
+                    Val oldVal;
+                    oldVal.type = words[pc + 1];
+                    oldVal.n = 1;
+                    const Val& ptr = ssa[words[pc + 3]];
+                    const uint32_t delta = ssa[words[pc + 6]].w[0];
+                    const uint32_t storage = ptr.w[0];
+                    const uint32_t slot = ptr.w[1];
+                    const uint32_t byteOff = ptr.w[2];
+                    if (storage == sc::Workgroup) {
+                        auto& buf = (*bindings.wgMem).at(slot);
+                        const uint32_t wordOff = byteOff / 4u;
+                        const uint32_t prev = wordOff < buf.size() ? buf[wordOff] : 0u;
+                        if (wordOff < buf.size()) buf[wordOff] = prev + delta;
+                        oldVal.w[0] = prev;
+                    } else {
+                        const auto& g = globals.at(slot);
+                        auto* buf = bindings.ssbo.at(g.binding);
+                        uint32_t prev = 0u;
+                        if (buf && static_cast<size_t>(byteOff) + 4u <= buf->size()) {
+                            std::memcpy(&prev, buf->data() + byteOff, 4u);
+                            const uint32_t next = prev + delta;
+                            std::memcpy(buf->data() + byteOff, &next, 4u);
+                        }
+                        oldVal.w[0] = prev;
+                    }
+                    ssa[words[pc + 2]] = oldVal;
+                    break;
+                }
+                case op::MemoryBarrier:
+                case op::ControlBarrier:
+                    break;
                 case op::CompositeConstruct: {
                     Val out;
                     out.type = words[pc + 1];
@@ -853,6 +1070,21 @@ private:
                         out.n = 1;
                         out.w[0] = comp.w[idx];
                     }
+                    ssa[words[pc + 2]] = out;
+                    break;
+                }
+                case op::CompositeInsert: {
+                    Val out = ssa[words[pc + 4]];
+                    out.type = words[pc + 1];
+                    const Val& ins = ssa[words[pc + 3]];
+                    const uint32_t idx = words[pc + 5];
+                    if (idx < out.n) out.w[idx] = ins.w[0];
+                    ssa[words[pc + 2]] = out;
+                    break;
+                }
+                case op::CopyObject: {
+                    Val out = ssa[words[pc + 3]];
+                    out.type = words[pc + 1];
                     ssa[words[pc + 2]] = out;
                     break;
                 }
@@ -892,14 +1124,6 @@ private:
                         out.w.fill(0);
                     }
                     ssa[words[pc + 2]] = out;
-                    break;
-                }
-                case op::FunctionCall: {
-                    std::vector<Val> callArgs;
-                    for (uint16_t k = 4; k < wc; ++k) callArgs.push_back(ssa[words[pc + k]]);
-                    Val ret = runFunction(words[pc + 3], callArgs, gid, bindings, ssa, locals);
-                    ret.type = words[pc + 1];
-                    ssa[words[pc + 2]] = ret;
                     break;
                 }
                 case op::Bitcast: {
@@ -1035,7 +1259,8 @@ private:
                     break;
                 }
                 case op::IAdd: case op::ISub: case op::IMul: case op::UDiv: case op::SDiv:
-                case op::UMod: case op::SMod: case op::ShiftRightLogical: case op::ShiftLeftLogical:
+                case op::UMod: case op::SMod: case op::ShiftRightLogical: case op::ShiftRightArithmetic:
+                case op::ShiftLeftLogical:
                 case op::BitwiseOr: case op::BitwiseXor: case op::BitwiseAnd:
                 case op::LogicalOr: case op::LogicalAnd:
                 case op::IEqual: case op::INotEqual:
@@ -1058,6 +1283,7 @@ private:
                             case op::UMod: out.w[k] = ub ? (ua % ub) : 0u; break;
                             case op::SMod: out.w[k] = intToBits(sMod(ia, ib)); break;
                             case op::ShiftRightLogical: out.w[k] = ua >> (ub & 31u); break;
+                            case op::ShiftRightArithmetic: out.w[k] = intToBits(ia >> (ub & 31u)); break;
                             case op::ShiftLeftLogical: out.w[k] = ua << (ub & 31u); break;
                             case op::BitwiseOr: out.w[k] = ua | ub; break;
                             case op::BitwiseXor: out.w[k] = ua ^ ub; break;
@@ -1088,24 +1314,40 @@ private:
                     for (uint8_t k = 0; k < a.n; ++k) {
                         const float fa = bitsToFloat(a.w[k]);
                         switch (extOp) {
+                            case glsl450::Round: out.w[k] = floatToBits(std::round(fa)); break;
+                            case glsl450::RoundEven: out.w[k] = floatToBits(std::nearbyint(fa)); break;
+                            case glsl450::Trunc: out.w[k] = floatToBits(std::trunc(fa)); break;
                             case glsl450::FAbs: out.w[k] = floatToBits(std::fabs(fa)); break;
                             case glsl450::FSign: out.w[k] = floatToBits(fa > 0.f ? 1.f : (fa < 0.f ? -1.f : 0.f)); break;
                             case glsl450::Floor: out.w[k] = floatToBits(std::floor(fa)); break;
+                            case glsl450::Ceil: out.w[k] = floatToBits(std::ceil(fa)); break;
+                            case glsl450::Sin: out.w[k] = floatToBits(std::sin(fa)); break;
+                            case glsl450::Cos: out.w[k] = floatToBits(std::cos(fa)); break;
                             case glsl450::Exp: out.w[k] = floatToBits(std::exp(fa)); break;
                             case glsl450::Log: out.w[k] = floatToBits(std::log(fa)); break;
                             case glsl450::Exp2: out.w[k] = floatToBits(std::exp2(fa)); break;
                             case glsl450::Log2: out.w[k] = floatToBits(std::log2(fa)); break;
                             case glsl450::Sqrt: out.w[k] = floatToBits(std::sqrt(fa)); break;
                             case glsl450::Pow: out.w[k] = floatToBits(std::pow(fa, bitsToFloat(ssa[words[pc + 6]].w[k]))); break;
-                            case glsl450::FMin: out.w[k] = floatToBits(std::min(fa, bitsToFloat(ssa[words[pc + 6]].w[k]))); break;
-                            case glsl450::FMax: out.w[k] = floatToBits(std::max(fa, bitsToFloat(ssa[words[pc + 6]].w[k]))); break;
+                            case glsl450::FMin:
+                            case glsl450::NMin: out.w[k] = floatToBits(std::min(fa, bitsToFloat(ssa[words[pc + 6]].w[k]))); break;
+                            case glsl450::FMax:
+                            case glsl450::NMax: out.w[k] = floatToBits(std::max(fa, bitsToFloat(ssa[words[pc + 6]].w[k]))); break;
                             case glsl450::SMin: out.w[k] = intToBits(std::min(bitsToInt(a.w[k]), bitsToInt(ssa[words[pc + 6]].w[k]))); break;
+                            case glsl450::SMax: out.w[k] = intToBits(std::max(bitsToInt(a.w[k]), bitsToInt(ssa[words[pc + 6]].w[k]))); break;
                             case glsl450::UMin: out.w[k] = std::min(a.w[k], ssa[words[pc + 6]].w[k]); break;
                             case glsl450::UMax: out.w[k] = std::max(a.w[k], ssa[words[pc + 6]].w[k]); break;
-                            case glsl450::FClamp: {
+                            case glsl450::FClamp:
+                            case glsl450::NClamp: {
                                 const float lo = bitsToFloat(ssa[words[pc + 6]].w[k]);
                                 const float hi = bitsToFloat(ssa[words[pc + 7]].w[k]);
                                 out.w[k] = floatToBits(std::clamp(fa, lo, hi));
+                                break;
+                            }
+                            case glsl450::UClamp: {
+                                const uint32_t lo = ssa[words[pc + 6]].w[k];
+                                const uint32_t hi = ssa[words[pc + 7]].w[k];
+                                out.w[k] = std::clamp(a.w[k], lo, hi);
                                 break;
                             }
                             case glsl450::SClamp: {
@@ -1120,6 +1362,12 @@ private:
                                 out.w[k] = floatToBits(fa + (fb - fa) * ft);
                                 break;
                             }
+                            case glsl450::Fma: {
+                                const float fb = bitsToFloat(ssa[words[pc + 6]].w[k]);
+                                const float fc = bitsToFloat(ssa[words[pc + 7]].w[k]);
+                                out.w[k] = floatToBits(std::fma(fa, fb, fc));
+                                break;
+                            }
                             default:
                                 throw std::runtime_error("Unhandled GLSLstd450 opcode " + std::to_string(extOp));
                         }
@@ -1130,21 +1378,75 @@ private:
                 case op::LoopMerge:
                 case op::SelectionMerge:
                     break;
-                case op::Branch:
-                    prevLabel = curLabel;
-                    pc = fn.labelToWord.at(words[pc + 1]);
-                    continue;
-                case op::BranchConditional:
-                    prevLabel = curLabel;
-                    pc = fn.labelToWord.at(ssa[words[pc + 1]].w[0] ? words[pc + 2] : words[pc + 3]);
-                    continue;
-                case op::Return:
-                    return {};
-                case op::ReturnValue:
-                    return ssa[words[pc + 1]];
                 default:
                     throw std::runtime_error("Unhandled SPIR-V opcode " + std::to_string(opcode));
             }
+    }
+
+    Val runFunction(uint32_t funcId, const std::vector<Val>& args, const std::array<uint32_t, 3>& gid,
+                    RuntimeBindings& bindings, std::vector<Val>& ssa,
+                    std::vector<std::vector<uint32_t>>& locals) const {
+        const auto& fn = functions.at(funcId);
+        const size_t localsMark = locals.size();
+        auto cleanup = [&]() { locals.resize(localsMark); };
+        struct FrameGuard {
+            decltype(cleanup)& fn;
+            ~FrameGuard() { fn(); }
+        } guard{cleanup};
+        for (size_t i = 0; i < fn.params.size() && i < args.size(); ++i) ssa[fn.params[i]] = args[i];
+
+        size_t pc = fn.bodyStart;
+        uint32_t prevLabel = 0;
+        uint32_t curLabel = 0;
+
+        while (pc < fn.endWord) {
+            const uint32_t hdr = words[pc];
+            const uint16_t wc = static_cast<uint16_t>(hdr >> 16);
+            const uint16_t opcode = static_cast<uint16_t>(hdr & 0xFFFFu);
+
+            if (opcode == op::Label) {
+                curLabel = words[pc + 1];
+                pc += wc;
+                std::vector<std::pair<uint32_t, Val>> phiUpdates;
+                while (pc < fn.endWord && (words[pc] & 0xFFFFu) == op::Phi) {
+                    const uint16_t pwc = static_cast<uint16_t>(words[pc] >> 16);
+                    const uint32_t resType = words[pc + 1];
+                    const uint32_t resId = words[pc + 2];
+                    for (uint16_t k = 3; k + 1 < pwc; k += 2) {
+                        if (words[pc + k + 1] == prevLabel) {
+                            Val chosen = ssa[words[pc + k]];
+                            chosen.type = resType;
+                            phiUpdates.emplace_back(resId, chosen);
+                            break;
+                        }
+                    }
+                    pc += pwc;
+                }
+                for (const auto& kv : phiUpdates) ssa[kv.first] = kv.second;
+                continue;
+            }
+            if (opcode == op::FunctionCall) {
+                std::vector<Val> callArgs;
+                for (uint16_t k = 4; k < wc; ++k) callArgs.push_back(ssa[words[pc + k]]);
+                Val ret = runFunction(words[pc + 3], callArgs, gid, bindings, ssa, locals);
+                ret.type = words[pc + 1];
+                ssa[words[pc + 2]] = ret;
+                pc += wc;
+                continue;
+            }
+            if (opcode == op::Branch) {
+                prevLabel = curLabel;
+                pc = fn.labelToWord.at(words[pc + 1]);
+                continue;
+            }
+            if (opcode == op::BranchConditional) {
+                prevLabel = curLabel;
+                pc = fn.labelToWord.at(ssa[words[pc + 1]].w[0] ? words[pc + 2] : words[pc + 3]);
+                continue;
+            }
+            if (opcode == op::Return) return {};
+            if (opcode == op::ReturnValue) return ssa[words[pc + 1]];
+            execBasicInstr(pc, wc, opcode, gid, bindings, ssa, locals);
             pc += wc;
         }
         return {};
@@ -1186,6 +1488,8 @@ struct GlContextState {
     std::array<GLuint, 8> boundTex3D{};
     GLuint boundArraySsbo = 0;
     GLuint boundArrayUbo = 0;
+    GLuint boundCopyRead = 0;
+    GLuint boundCopyWrite = 0;
     std::array<GLuint, 8> boundSsbo{};
     std::array<GLuint, 4> boundUbo{};
     GLint unpackAlignment = 4;
@@ -1292,12 +1596,17 @@ inline const spv_vm::Module& compileGlslToSpv(const std::string& source, std::st
 
 inline GLuint boundBufferFor(GLenum target) {
     auto& c = ctxState();
-    return target == GL_UNIFORM_BUFFER ? c.boundArrayUbo : c.boundArraySsbo;
+    if (target == GL_UNIFORM_BUFFER) return c.boundArrayUbo;
+    if (target == GL_COPY_READ_BUFFER) return c.boundCopyRead;
+    if (target == GL_COPY_WRITE_BUFFER) return c.boundCopyWrite;
+    return c.boundArraySsbo;
 }
 
 inline void setBoundBufferFor(GLenum target, GLuint buf) {
     auto& c = ctxState();
     if (target == GL_UNIFORM_BUFFER) c.boundArrayUbo = buf;
+    else if (target == GL_COPY_READ_BUFFER) c.boundCopyRead = buf;
+    else if (target == GL_COPY_WRITE_BUFFER) c.boundCopyWrite = buf;
     else c.boundArraySsbo = buf;
 }
 
@@ -1422,6 +1731,7 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* str, cons
 }
 void glCompileShader(GLuint shader) {
     auto& s = detail::state();
+    ++s.stats.compileShaderCalls;
     try {
         std::string log;
         (void)detail::compileGlslToSpv(s.shaderSources.at(shader), log);
@@ -1464,7 +1774,74 @@ void glLinkProgram(GLuint program) {
     p.linked = (p.module.entryPoint != 0);
 }
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params) {
-    if (pname == GL_LINK_STATUS && params) *params = detail::state().programs[program].linked ? GL_TRUE : GL_FALSE;
+    if (!params) return;
+    const auto& s = detail::state();
+    auto it = s.programs.find(program);
+    const bool valid = (it != s.programs.end());
+    if (pname == GL_LINK_STATUS) {
+        *params = (valid && it->second.linked) ? GL_TRUE : GL_FALSE;
+    } else if (pname == GL_PROGRAM_BINARY_LENGTH) {
+        if (valid && it->second.linked && s.config.numProgramBinaryFormats > 0 && !it->second.module.words.empty()) {
+            *params = static_cast<GLint>((2u + it->second.module.words.size()) * sizeof(uint32_t));
+        } else {
+            *params = 0;
+        }
+    }
+}
+void glGetProgramInfoLog(GLuint, GLsizei bufSize, GLsizei* length, GLchar* infoLog) {
+    if (length) *length = 0;
+    if (infoLog && bufSize > 0) infoLog[0] = '\0';
+}
+void glProgramParameteri(GLuint, GLenum, GLint) {}
+void glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary) {
+    const auto& s = detail::state();
+    auto it = s.programs.find(program);
+    if (it == s.programs.end() || !it->second.linked || s.config.numProgramBinaryFormats <= 0 || it->second.module.words.empty()) {
+        if (length) *length = 0;
+        return;
+    }
+    const uint32_t wordCount = static_cast<uint32_t>(it->second.module.words.size());
+    const size_t need = (2u + wordCount) * sizeof(uint32_t);
+    if (bufSize < static_cast<GLsizei>(need) || !binary) {
+        if (length) *length = 0;
+        return;
+    }
+    auto* out = static_cast<uint32_t*>(binary);
+    out[0] = 0x53505631u; // 'SPV1'
+    out[1] = wordCount;
+    std::memcpy(out + 2, it->second.module.words.data(), wordCount * sizeof(uint32_t));
+    if (binaryFormat) *binaryFormat = 0x8E20u;
+    if (length) *length = static_cast<GLsizei>(need);
+}
+void glProgramBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length) {
+    auto& s = detail::state();
+    ++s.stats.programBinaryCalls;
+    auto& p = s.programs[program];
+    p.linked = false;
+    if (s.config.failNextProgramBinary) {
+        s.config.failNextProgramBinary = false;
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    if (s.config.numProgramBinaryFormats <= 0 || binaryFormat != 0x8E20u || !binary || length < 8 ||
+        (length % 4) != 0) {
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    const auto* w = static_cast<const uint32_t*>(binary);
+    const uint32_t wordCount = w[1];
+    if (w[0] != 0x53505631u || static_cast<size_t>(length) != (2u + wordCount) * sizeof(uint32_t)) {
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    try {
+        std::vector<uint32_t> spv(w + 2, w + 2 + wordCount);
+        p.module = spv_vm::Module::parse(std::move(spv));
+        p.linked = (p.module.entryPoint != 0);
+    } catch (...) {
+        p.linked = false;
+        s.lastError = GL_INVALID_VALUE;
+    }
 }
 void glDeleteProgram(GLuint program) { detail::state().programs.erase(program); }
 void glUseProgram(GLuint program) { detail::ctxState().activeProgram = program; }
@@ -1546,6 +1923,7 @@ void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean, const GLfloat* val)
 }
 
 const GLubyte* glGetString(GLenum name) {
+    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>("RawLabTestVendor");
     if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>("RawLab-SPIRV-VM");
     if (name == GL_VERSION) return reinterpret_cast<const GLubyte*>("OpenGL ES 3.1 RawLabTest");
     return reinterpret_cast<const GLubyte*>("");
@@ -1556,16 +1934,21 @@ void glGetIntegerv(GLenum pname, GLint* data) {
     switch (pname) {
         case GL_MAJOR_VERSION: *data = 3; break;
         case GL_MINOR_VERSION: *data = 1; break;
-        case GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS: *data = 128; break;
+        case GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS: *data = cfg.maxComputeWorkGroupInvocations; break;
         case GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS: *data = 8; break;
         case GL_MAX_TEXTURE_SIZE: *data = 8192; break;
+        case GL_MAX_COMPUTE_SHARED_MEMORY_SIZE: *data = cfg.maxComputeSharedMemorySize; break;
         case GL_MAX_3D_TEXTURE_SIZE: *data = cfg.maxTexture3DSize; break;
+        case GL_NUM_PROGRAM_BINARY_FORMATS: *data = cfg.numProgramBinaryFormats; break;
+        case GL_PROGRAM_BINARY_FORMATS:
+            if (cfg.numProgramBinaryFormats > 0) *data = 0x8E20;
+            break;
         default: *data = 0; break;
     }
 }
 void glGetIntegeri_v(GLenum target, GLuint, GLint* data) {
     if (!data) return;
-    if (target == GL_MAX_COMPUTE_WORK_GROUP_SIZE) *data = 128;
+    if (target == GL_MAX_COMPUTE_WORK_GROUP_SIZE) *data = detail::state().config.maxComputeWorkGroupSize;
     else if (target == GL_MAX_COMPUTE_WORK_GROUP_COUNT) *data = detail::state().config.maxComputeWorkGroupCount;
     else *data = 0;
 }
@@ -1711,6 +2094,25 @@ void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void
         std::memcpy(b.bytes.data() + offset, data, static_cast<size_t>(size));
     } else if (offset < 0 || size_t(offset) + size_t(size) > b.bytes.size()) {
         s.lastError = GL_INVALID_VALUE;
+    }
+}
+void glCopyBufferSubData(GLenum readTarget, GLenum writeTarget, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
+    auto& s = detail::state();
+    if (readOffset < 0 || writeOffset < 0 || size < 0) {
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    const GLuint srcId = detail::boundBufferFor(readTarget);
+    const GLuint dstId = detail::boundBufferFor(writeTarget);
+    auto& src = s.buffers[srcId];
+    auto& dst = s.buffers[dstId];
+    if (size_t(readOffset) + size_t(size) > src.bytes.size() ||
+        size_t(writeOffset) + size_t(size) > dst.bytes.size()) {
+        s.lastError = GL_INVALID_VALUE;
+        return;
+    }
+    if (size > 0) {
+        std::memmove(dst.bytes.data() + writeOffset, src.bytes.data() + readOffset, static_cast<size_t>(size));
     }
 }
 void* glMapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield) {

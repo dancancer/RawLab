@@ -110,11 +110,19 @@ internal sealed class LUTPreviewWorker : IDisposable
         var options = RenderOptions(source, DisplayInput ? display : null);
         var output = new Native.Buffer();
         try {
-            Native.Check(configuration == null
-                ? Native.sony2fuji_session_render(session, ref options, CanonicalEditRecipe.ProcessingStateJson(2, "scene"), out output, IntPtr.Zero)
-                : Native.sony2fuji_preview_lut_compatibility_json(session, ref options,
+            int status;
+            if (configuration == null)
+            {
+                Native.Check(Native.sony2fuji_apply_params_json(session, CanonicalEditRecipe.ProcessingStateJson(2, "scene")), session);
+                status = Native.sony2fuji_session_render_committed(session, ref options, out output, IntPtr.Zero);
+            }
+            else
+            {
+                status = Native.sony2fuji_preview_lut_compatibility_json(session, ref options,
                     CanonicalEditRecipe.CompatibilityPreviewStateJson(2, "scene", lut, 1.0),
-                    configuration.PreviewRequest(), ref output), session);
+                    configuration.PreviewRequest(), ref output);
+            }
+            Native.Check(status, session);
             return LUTPreviewFrame.From(output);
         } finally { Native.sony2fuji_release_buffer(ref output); }
     }
@@ -130,7 +138,8 @@ internal sealed class LUTPreviewWorker : IDisposable
             }
             else Native.CheckWithoutSession(Native.sony2fuji_load_display_image(file, ref input));
             var options = RenderOptions(null, input);
-            Native.Check(Native.sony2fuji_session_render(session, ref options, CanonicalEditRecipe.ProcessingStateJson(2, "scene"), out output, IntPtr.Zero), session);
+            Native.Check(Native.sony2fuji_apply_params_json(session, CanonicalEditRecipe.ProcessingStateJson(2, "scene")), session);
+            Native.Check(Native.sony2fuji_session_render_committed(session, ref options, out output, IntPtr.Zero), session);
             return LUTPreviewFrame.From(output);
         } finally { if (hdrInput == null) Native.sony2fuji_release_buffer(ref input); hdrInput?.Dispose(); Native.sony2fuji_release_buffer(ref output); }
     }

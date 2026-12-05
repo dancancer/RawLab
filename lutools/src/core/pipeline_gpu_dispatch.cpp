@@ -1,0 +1,483 @@
+#include "core/pipeline_field_caches.h"
+
+#include "core/lut_compatibility.h"
+#include "core/photo_pipeline_stages.h"
+#include "core/pipeline_raw_cache.h"
+#include "core/pipeline_runtime.h"
+#include "core/pipeline_state.h"
+#include "core/pipeline_viewport_cache.h"
+#include "gpu/compute_denoise.h"
+#include "gpu/denoise.h"
+#include "gpu/photo_gpu.h"
+#include "sony2fuji/sony2fuji.h"
+
+#ifdef SONY2FUJI_ENABLE_AI_DENOISE
+#include "ai/ai_session.h"
+#endif
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+
+namespace sony2fuji {
+#if defined(SONY2FUJI_ENABLE_GLES)
+namespace {
+constexpr bool kGlesGeometrySupported = true;
+} // namespace
+#endif
+
+RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* outBuffer) {
+    try {
+        beginAiOperation("render");
+        // 取消对预览到缓冲区、以及 FINAL 导出（文件或缓冲区）都生效。编码器在替换目标文件
+        // 之前还有一次提交点检查，所以 FINAL 取消既不会留下半成品，也不会覆盖已有目标。
+        const bool cancellable =
+            params.outputTarget == RenderOutputTarget::Buffer ||
+            params.outputTarget == RenderOutputTarget::GpuSurface ||
+            params.intent == RenderIntent::Final;
+        ProcessingCancellationScope scope(cancellable ? fieldCaches_->cancellation : ProcessingCancellation{});
+        return processImpl(params, outBuffer);
+    } catch (const ProcessingCancelled&) {
+        return RenderStatus::Cancelled;
+    } catch (const std::bad_alloc& error) {
+        return recordAiError(RenderStatus::OutOfMemory, error.what());
+#ifdef SONY2FUJI_ENABLE_AI_DENOISE
+    } catch (const ai::NotReady& error) {
+        return recordAiError(RenderStatus::AiNotReady, error.what());
+    } catch (const ai::Unsupported& error) {
+        return recordAiError(RenderStatus::Unsupported, error.what());
+#endif
+    } catch (const std::exception& error) {
+        return recordAiError(RenderStatus::ProcessingError, error.what());
+    } catch (...) {
+        return recordAiError(RenderStatus::ProcessingError, "Unknown native AI failure");
+    }
+}
+
+RenderStatus Pipeline::processToImageData(const RenderParams& params, ImageData& outImage) {
+    outImage = {};
+    try {
+        beginAiOperation("render");
+        const bool cancellable =
+            params.outputTarget == RenderOutputTarget::Buffer ||
+            params.outputTarget == RenderOutputTarget::GpuSurface ||
+            params.intent == RenderIntent::Final;
+        ProcessingCancellationScope scope(cancellable ? fieldCaches_->cancellation : ProcessingCancellation{});
+        return processImpl(params, nullptr, nullptr, nullptr, nullptr, &outImage);
+    } catch (const ProcessingCancelled&) {
+        return RenderStatus::Cancelled;
+    } catch (const std::bad_alloc& error) {
+        return recordAiError(RenderStatus::OutOfMemory, error.what());
+#ifdef SONY2FUJI_ENABLE_AI_DENOISE
+    } catch (const ai::NotReady& error) {
+        return recordAiError(RenderStatus::AiNotReady, error.what());
+    } catch (const ai::Unsupported& error) {
+        return recordAiError(RenderStatus::Unsupported, error.what());
+#endif
+    } catch (const std::exception& error) {
+        return recordAiError(RenderStatus::ProcessingError, error.what());
+    } catch (...) {
+        return recordAiError(RenderStatus::ProcessingError, "Unknown native AI failure");
+    }
+}
+
+RenderStatus Pipeline::previewLutCompatibility(
+    const RenderParams& params,
+    const char* configuration,
+    OwnedPixelBuffer& outBuffer
+) {
+    outBuffer.reset();
+    if (!configuration || !*configuration || params.lutPath.empty() ||
+        params.intent != RenderIntent::Preview || params.outputTarget != RenderOutputTarget::Buffer ||
+        params.previewLongEdge < 1 || params.previewLongEdge > 1024) {
+        return RenderStatus::InvalidArgument;
+    }
+    try {
+        auto lut = loadLUTCompatibilityPreview(params.lutPath.c_str(), configuration);
+        return processImpl(params, &outBuffer, nullptr, std::move(lut));
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (const std::filesystem::filesystem_error&) {
+        return RenderStatus::IoError;
+    } catch (const std::exception&) {
+        return RenderStatus::Unsupported;
+    } catch (...) {
+        return RenderStatus::ProcessingError;
+    }
+}
+
+RenderStatus PipelineRenderEngine::run() {
+    auto* runtime = pipeline_.runtime_.get();
+    if (runtime && !runtime->filterContext) {
+        runtime->filterContext = std::make_unique<FilterExecutionContext>();
+    }
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (runtime && runtime->filterContext && runtime->glesRenderer) {
+        void* dpy = runtime->glesRenderer->glesDisplayHandle();
+        void* ctx = runtime->glesRenderer->glesContextHandle();
+        void* surf = runtime->glesRenderer->glesSurfaceHandle();
+        if (dpy && ctx && surf &&
+            (runtime->filterContext->nativeDevice != dpy ||
+             runtime->filterContext->nativeQueue != ctx ||
+             runtime->filterContext->nativeSurface != surf)) {
+            runtime->filterContext->device.reset();
+            runtime->filterContext->eawDevice.reset();
+            runtime->filterContext->nativeDevice = dpy;
+            runtime->filterContext->nativeQueue = ctx;
+            runtime->filterContext->nativeSurface = surf;
+        }
+    }
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (runtime && runtime->filterContext && runtime->d3dRenderer) {
+        void* dev = runtime->d3dRenderer->d3d11DeviceHandle();
+        void* ctx = runtime->d3dRenderer->d3d11ContextHandle();
+        if (dev && ctx &&
+            (runtime->filterContext->nativeDevice != dev ||
+             runtime->filterContext->nativeQueue != ctx)) {
+            runtime->filterContext->device.reset();
+            runtime->filterContext->eawDevice.reset();
+            runtime->filterContext->nativeDevice = dev;
+            runtime->filterContext->nativeQueue = ctx;
+        }
+    }
+#endif
+    ScopedFilterContext filterScope(runtime ? runtime->filterContext.get() : nullptr);
+
+    RenderStatus status = preflightAndResolveSource();
+    if (status != RenderStatus::Ok) return status;
+
+    status = loadLookAndAdmitGpu();
+    if (status != RenderStatus::Ok) return status;
+
+    if (roiActive_) {
+        return pipeline_.processPreviewRoi(
+            local_, outBuffer_, std::move(lut_), std::move(dcp_),
+            displayInput_, normalX3f_, features_.wavelet, c5Wavelet_, gpuPipeline_,
+            chromaMode_, basicV3_, exposure_, wb_);
+    }
+
+    status = prepareWorkingPixelsAndFieldCaches();
+    if (status != RenderStatus::Ok) return status;
+
+    if (const auto finished = dispatchGpuOrCpuStages()) {
+        return *finished;
+    }
+
+    return finalizeAndWriteOutput();
+}
+
+std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
+    auto& state = *pipeline_.state_;
+    auto& caches = *pipeline_.fieldCaches_;
+
+    const bool waveletActive = features_.wavelet;
+    const bool effectsActive = features_.effects;
+    const bool neighborhoodActive = features_.neighborhood();
+    const bool geometryActive = features_.geometry;
+
+    if (local_.outputTarget == RenderOutputTarget::GpuSurface && !gpuPipeline_) {
+        if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
+            caches.unsupportedReason = UnsupportedReason::ForceGpu;
+        }
+        return RenderStatus::Unsupported;
+    }
+
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+    auto& rawCache = *pipeline_.rawCache_;
+    auto& viewport = *pipeline_.viewportCache_;
+    auto* runtime = pipeline_.runtime_.get();
+    // 后端直接读取 RAW 或视口 RAW 缓存；Auto 回退时再从缓存恢复 CPU 工作图。
+    const GpuSourceSpan activeGpuSourceSpan = gpuSourceIsViewportRaw_ ? viewport.viewportRawCache.sourceSpan()
+        : (gpuSourceIsFullRaw_ ? rawCache.rawCache.sourceSpan() : GpuSourceSpan::fromImageData(image_));
+    const uint64_t activeGpuRevision = !previewToBuffer_ ? 0
+        : (gpuSourceIsViewportRaw_ ? viewport.viewportRawRevision
+            : (gpuSourceIsFullRaw_ && runtime ? runtime->rawRevision : 0));
+    // 运行一个编译进来的 GPU 后端并统一处理结果：成功即出图；显存不足直接失败；Force 不伪装成功；
+    // Auto 恢复 CPU 工作图后返回 nullopt，继续走 CPU 链。
+    auto runGpuBackend = [&](RenderBackend backend, bool moveLargeRawCache, bool handlesGeometry, auto&& render)
+        -> std::optional<RenderStatus> {
+        checkProcessingCancellation();
+        uint32_t width = static_cast<uint32_t>(activeGpuSourceSpan.width);
+        uint32_t height = static_cast<uint32_t>(activeGpuSourceSpan.height);
+        if (handlesGeometry && geometryActive) {
+            const RenderStatus status = computeTargetSize(local_, nativeWidth_, nativeHeight_, &width, &height);
+            if (status != RenderStatus::Ok) return status;
+        } else if (!geometryActive) {
+            const RenderStatus status = computeTargetSize(local_, width, height, &width, &height);
+            if (status != RenderStatus::Ok) return status;
+        }
+        ImageData rendered;
+        const GpuRenderOutcome outcome = render(activeGpuSourceSpan, width, height, rendered);
+        if (outcome.succeeded()) {
+            caches.lastBackend = backend;
+            caches.gpuFallbackReason = GpuFallbackReason::None;
+            caches.gpuErrorDetail.clear();
+            image_ = std::move(rendered);
+            return finalizeAndWriteOutput(
+                outcome.appliedGeometry, outcome.appliedOutputSharpening, outcome.wroteDirectBuffer);
+        }
+        caches.gpuFallbackReason = fallbackReasonFromFault(outcome.fault);
+        caches.gpuErrorDetail = outcome.message;
+        if (outcome.failure == GpuFailureKind::OutOfMemory) {
+            if (runtime) {
+                runtime->releaseGpuSourceCaches();
+                runtime->releaseGpuWorkspaces();
+            }
+            return RenderStatus::OutOfMemory;
+        }
+        if (outcome.failure == GpuFailureKind::LicenseRequired) return RenderStatus::LicenseRequired;
+        if (outcome.failure == GpuFailureKind::Cancelled) return RenderStatus::Cancelled;
+        if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
+            if (outcome.failure == GpuFailureKind::Unsupported) {
+                caches.unsupportedReason = UnsupportedReason::ForceGpu;
+                return RenderStatus::Unsupported;
+            }
+            return RenderStatus::ProcessingError;
+        }
+        if (gpuSourceIsViewportRaw_) {
+            image_ = viewport.viewportRawCache.toImageData();
+        } else if (gpuSourceIsFullRaw_) {
+            if (moveLargeRawCache &&
+                rawCache.rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget &&
+                !previewToBuffer_ && !state.retainCachesAcrossExactRender) {
+                image_ = rawCache.rawCache.toImageData();
+                rawCache.rawCache.reset();
+                viewport.clearViewportRawCache();
+                if (runtime) {
+                    runtime->releaseGpuSourceCaches();
+                    runtime->releaseGpuWorkspaces();
+                }
+            } else {
+                image_ = rawCache.rawCache.toImageData();
+            }
+        }
+        return std::nullopt;
+    };
+#endif
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (gpuPipeline_) {
+        local_.geometry = state.geometry;
+        local_.applyGeometryOnGpu = geometryActive;
+        local_.applyOutputSharpeningOnGpu =
+            local_.outputFormat != RenderOutputFormat::DNG && local_.outputSharpening != OutputSharpening::Off;
+        local_.directOutBuffer = (local_.outputTarget == RenderOutputTarget::Buffer &&
+                                  local_.outputFormat != RenderOutputFormat::DNG &&
+                                  !outImage_ && !migrationFrame_ &&
+                                  (local_.outputFormat == RenderOutputFormat::RGB8 ||
+                                   local_.outputFormat == RenderOutputFormat::RGBA8))
+            ? outBuffer_ : nullptr;
+        const auto finished = runGpuBackend(RenderBackend::Metal, true, true,
+            [&](const GpuSourceSpan& source, uint32_t width, uint32_t height, ImageData& rendered) {
+                if (!runtime->metalRenderer) runtime->metalRenderer = std::make_unique<MetalPhotoRenderer>();
+                if (runtime->filterContext) {
+                    runtime->filterContext->nativeDevice = runtime->metalRenderer->metalDeviceHandle();
+                    runtime->filterContext->nativeQueue = runtime->metalRenderer->metalCommandQueueHandle();
+                }
+                return runtime->metalRenderer->renderWithOutcome(source, colorSpace_, local_, width, height,
+                    activeGpuRevision, rendered);
+            });
+        if (finished) return *finished;
+        local_.applyGeometryOnGpu = false;
+        local_.applyOutputSharpeningOnGpu = false;
+        local_.directOutBuffer = nullptr;
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (gpuPipeline_) {
+        local_.geometry = state.geometry;
+        local_.applyGeometryOnGpu = geometryActive;
+        local_.applyOutputSharpeningOnGpu =
+            local_.outputFormat != RenderOutputFormat::DNG && local_.outputSharpening != OutputSharpening::Off;
+        local_.directOutBuffer = (local_.outputTarget == RenderOutputTarget::Buffer &&
+                                  local_.outputFormat != RenderOutputFormat::DNG &&
+                                  !outImage_ && !migrationFrame_ &&
+                                  (local_.outputFormat == RenderOutputFormat::RGB8 ||
+                                   local_.outputFormat == RenderOutputFormat::RGBA8))
+            ? outBuffer_ : nullptr;
+        const auto finished = runGpuBackend(RenderBackend::Gles, false, kGlesGeometrySupported,
+            [&](const GpuSourceSpan& source, uint32_t width, uint32_t height, ImageData& rendered) {
+                if (!runtime->glesRenderer) runtime->glesRenderer = std::make_unique<GlesPhotoRenderer>();
+                auto syncGlesFilterCtx = [&]() {
+                    if (!runtime->filterContext) return;
+                    void* dpy = runtime->glesRenderer->glesDisplayHandle();
+                    void* ctx = runtime->glesRenderer->glesContextHandle();
+                    void* surf = runtime->glesRenderer->glesSurfaceHandle();
+                    if (dpy && ctx && surf &&
+                        (runtime->filterContext->nativeDevice != dpy ||
+                         runtime->filterContext->nativeQueue != ctx ||
+                         runtime->filterContext->nativeSurface != surf)) {
+                        runtime->filterContext->device.reset();
+                        runtime->filterContext->nativeDevice = dpy;
+                        runtime->filterContext->nativeQueue = ctx;
+                        runtime->filterContext->nativeSurface = surf;
+                    }
+                };
+                syncGlesFilterCtx();
+                GpuRenderOutcome glesOutcome;
+                if (local_.outputTarget == RenderOutputTarget::GpuSurface && local_.gpuSurface != nullptr) {
+                    if (width != local_.gpuSurface->width || height != local_.gpuSurface->height) {
+                        glesOutcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                            "Target GPU surface dimensions do not match render target size"};
+                    } else {
+                        glesOutcome = runtime->glesRenderer->renderToSurface(
+                            source, colorSpace_, local_, *local_.gpuSurface, local_.gpuStats, activeGpuRevision);
+                    }
+                } else {
+                    glesOutcome = runtime->glesRenderer->renderWithOutcome(
+                        source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                }
+                syncGlesFilterCtx();
+                return glesOutcome;
+            });
+        if (finished) return *finished;
+        local_.applyGeometryOnGpu = false;
+        local_.applyOutputSharpeningOnGpu = false;
+        local_.directOutBuffer = nullptr;
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+    if (gpuPipeline_) {
+        local_.geometry = state.geometry;
+        local_.applyGeometryOnGpu = geometryActive;
+        local_.applyOutputSharpeningOnGpu =
+            local_.outputFormat != RenderOutputFormat::DNG && local_.outputSharpening != OutputSharpening::Off;
+        local_.directOutBuffer = (local_.outputTarget == RenderOutputTarget::Buffer &&
+                                  local_.outputFormat != RenderOutputFormat::DNG &&
+                                  !outImage_ && !migrationFrame_ &&
+                                  (local_.outputFormat == RenderOutputFormat::RGB8 ||
+                                   local_.outputFormat == RenderOutputFormat::RGBA8))
+            ? outBuffer_ : nullptr;
+        const auto finished = runGpuBackend(RenderBackend::D3d11, true, true,
+            [&](const GpuSourceSpan& source, uint32_t width, uint32_t height, ImageData& rendered) {
+                if (!runtime->d3dRenderer) runtime->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
+                if (runtime->filterContext) {
+                    void* dev = runtime->d3dRenderer->d3d11DeviceHandle();
+                    void* ctx = runtime->d3dRenderer->d3d11ContextHandle();
+                    if (runtime->filterContext->nativeDevice != dev || runtime->filterContext->nativeQueue != ctx) {
+                        runtime->filterContext->device.reset();
+                        runtime->filterContext->eawDevice.reset();
+                        runtime->filterContext->nativeDevice = dev;
+                        runtime->filterContext->nativeQueue = ctx;
+                    }
+                }
+                GpuRenderOutcome res;
+                if (local_.outputTarget == RenderOutputTarget::GpuSurface && local_.gpuSurface != nullptr) {
+                    if (width != local_.gpuSurface->width || height != local_.gpuSurface->height) {
+                        res = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                            "Target GPU surface dimensions do not match render target size"};
+                    } else {
+                        res = runtime->d3dRenderer->renderToSurface(
+                            source, colorSpace_, local_, *local_.gpuSurface, local_.gpuStats, activeGpuRevision);
+                    }
+                } else {
+                    res = runtime->d3dRenderer->renderWithOutcome(
+                        source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                }
+                if (runtime->filterContext) {
+                    void* dev = runtime->d3dRenderer->d3d11DeviceHandle();
+                    void* ctx = runtime->d3dRenderer->d3d11ContextHandle();
+                    if (runtime->filterContext->nativeDevice != dev || runtime->filterContext->nativeQueue != ctx) {
+                        runtime->filterContext->device.reset();
+                        runtime->filterContext->eawDevice.reset();
+                        runtime->filterContext->nativeDevice = dev;
+                        runtime->filterContext->nativeQueue = ctx;
+                    }
+                }
+                return res;
+            });
+        if (finished) return *finished;
+        local_.applyGeometryOnGpu = false;
+        local_.applyOutputSharpeningOnGpu = false;
+        local_.directOutBuffer = nullptr;
+    }
+#endif
+
+    if (local_.outputTarget == RenderOutputTarget::GpuSurface) {
+        if (pipeline_.gpuConfig_.mode == GpuMode::Force) {
+            caches.unsupportedReason = UnsupportedReason::ForceGpu;
+        }
+        return RenderStatus::Unsupported;
+    }
+
+    // A pixel-radius filter must run at source resolution for preview/export parity.
+    if (!neighborhoodActive && !geometryActive && local_.intent == RenderIntent::Preview && local_.sharpening <= 0.0f &&
+        local_.noiseReduction <= 0.0f && !state.defringe.active() && chromaMode_ == 0 && !effectsActive && (!waveletActive || fastWavelet_)) {
+        uint32_t width = 0, height = 0;
+        const RenderStatus status = computeTargetSize(local_, static_cast<uint32_t>(image_.width), static_cast<uint32_t>(image_.height), &width, &height);
+        if (status != RenderStatus::Ok) return status;
+        if (width != static_cast<uint32_t>(image_.width) || height != static_cast<uint32_t>(image_.height))
+            image_ = resizeBilinear(image_, width, height);
+    }
+
+    const auto cpuToSrgb = local_.hasCustomToSrgb
+        ? local_.customToSrgb
+        : ColorConverter::getConversionMatrix(colorSpace_, ColorSpace::sRGB);
+    const bool applyMatrix = local_.hasCustomToSrgb || colorSpace_ != ColorSpace::sRGB;
+    auto lookConfig = pipeline_.gpuConfig_;
+    if (cpuAnalysis_ || contractCPU_ || gpuPipeline_ || features_.stagedOperatorActive() ||
+        features_.defringe || features_.sharpenV2Luminance) {
+        lookConfig.mode = GpuMode::Off;
+    }
+    CpuStagePass pass;
+    pass.basicV3 = basicV3_;
+    pass.basicTone = basicTone_;
+    pass.applyMatrix = applyMatrix;
+    pass.toSrgb = cpuToSrgb;
+    pass.exposureWB = RGB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
+    pass.displayInput = displayInput_;
+    pass.lookConfig = lookConfig;
+    pass.analysisWidth = atmosphereSourceWidth_;
+    pass.analysisHeight = atmosphereSourceHeight_;
+    pass.stopBeforeHsl = preHsl_ != nullptr;
+    pass.dehaze = &caches.dehazeAnalysis;
+    pass.clarity = &caches.clarityField;
+    if (local_.basicToneField && !local_.basicToneField->empty() &&
+        image_.width == basicFieldSourceWidth_ && image_.height == basicFieldSourceHeight_) {
+        pass.basicField = local_.basicToneField.get();
+    }
+    colorSpace_ = ColorSpace::sRGB;
+    RenderStatus status = runCpuStageChain(image_, local_, pass);
+    if (status != RenderStatus::Ok) return status;
+    if (preHsl_) {
+        status = pipeline_.finishGeometry(local_, image_, nativeWidth_, nativeHeight_);
+        if (status == RenderStatus::Ok) *preHsl_ = std::move(image_);
+        return status;
+    }
+
+    return std::nullopt;
+}
+
+RenderStatus PipelineRenderEngine::finalizeAndWriteOutput(
+    bool gpuAppliedGeometry,
+    bool gpuAppliedOutputSharpening,
+    bool gpuWroteDirectBuffer
+) {
+    return pipeline_.finishOutput(
+        local_,
+        image_,
+        outBuffer_,
+        nativeWidth_,
+        nativeHeight_,
+        migrationFrame_,
+        outImage_,
+        gpuAppliedGeometry,
+        gpuAppliedOutputSharpening,
+        gpuWroteDirectBuffer);
+}
+
+RenderStatus Pipeline::processImpl(
+    const RenderParams& params,
+    OwnedPixelBuffer* outBuffer,
+    ImageData* preHsl,
+    std::shared_ptr<LUT3D> previewLut,
+    MigrationFrame* migrationFrame,
+    ImageData* outImage
+) {
+    PipelineRenderEngine engine(*this, params, outBuffer, preHsl, std::move(previewLut), migrationFrame, outImage);
+    return engine.run();
+}
+
+} // namespace sony2fuji

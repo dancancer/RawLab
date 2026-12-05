@@ -1,6 +1,7 @@
 package com.rawlab.android.adjustments
 
 import com.rawlab.android.adjustments.AdjustmentField.*
+import org.json.JSONObject
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.util.Locale
@@ -9,6 +10,10 @@ import kotlin.math.abs
 class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Locale = Locale.getDefault(),
     private val text: (String) -> String = { it }) {
     data class Group(val id: String, val fields: List<AdjustmentField>)
+
+    val nativeSummary: JSONObject by lazy {
+        JSONObject(DomainTransferNative.summarizePayloadJson(payload.encode()))
+    }
 
     // 保持共享摘要顺序，不改变本端参数枚举的 ordinal。
     private val fieldOrder = AdjustmentField.entries.filterNot { it.isHDRRelative || it == CLARITY || it == DEHAZE }.flatMap {
@@ -21,8 +26,8 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
     val groups get() = listOf("looks", "light", "color", "effects", "detail", "geometry").mapNotNull { id ->
         fieldOrder.filter { it.group == id && it in payload.fields }.takeIf { it.isNotEmpty() }?.let { Group(id, it) }
     }
-    val count get() = payload.fields.size
-    val includesGeometry get() = payload.fields.any { it.group == "geometry" }
+    val count get() = nativeSummary.optInt("count", payload.fields.size)
+    val includesGeometry get() = nativeSummary.optBoolean("includes_geometry", payload.fields.any { it.group == "geometry" })
     val recipeNote get() = payload.source.recipe?.let {
         format("以下为配方逻辑值；强度为 %s。部分范围会按此强度换算。", number(it.strength * 100) + "%")
     }

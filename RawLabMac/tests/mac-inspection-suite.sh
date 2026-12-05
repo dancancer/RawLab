@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_test_init
 rawlab_mac_make_temp_dir OUT rawlab-mac-inspection-suite
-for source in core/photo_geometry core/inspection_overlay ffi/inspection_c; do
+for source in core/cpu_executor core/photo_geometry core/inspection_overlay ffi/inspection_c; do
     rawlab_mac_clangxx -std=c++17 -O2 \
         -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \
         -c "$ROOT/lutools/src/$source.cpp" -o "$OUT/$(basename "$source").o"

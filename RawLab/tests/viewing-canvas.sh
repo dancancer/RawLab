@@ -11,7 +11,7 @@ python3 - "$OUT/ViewingCanvas.app" <<'PY'
 import pathlib,plistlib,sys
 app=pathlib.Path(sys.argv[1]);plistlib.dump({'CFBundleExecutable':'viewing-canvas','CFBundleIdentifier':'com.rawlab.tests.viewing-canvas','CFBundlePackageType':'APPL','CFBundleVersion':'1','MinimumOSVersion':'18.0'},(app/'Info.plist').open('wb'))
 PY
-for source in core/photo_geometry core/inspection_overlay ffi/inspection_c; do
+for source in core/cpu_executor core/photo_geometry core/inspection_overlay ffi/inspection_c; do
     xcrun --sdk iphonesimulator clang++ -std=c++17 -O2 \
         -target "$RAWLAB_IOS_SIM_TARGET" -isysroot "$RAWLAB_IOS_SIM_SDK" \
         -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

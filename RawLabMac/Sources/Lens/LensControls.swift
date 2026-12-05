@@ -2,7 +2,7 @@ import RawLabKit
 import SwiftUI
 
 struct LensControls: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @State private var choosingProfile = false
 
     private var settings: LensCorrectionSettings { model.lensDraftSettings }

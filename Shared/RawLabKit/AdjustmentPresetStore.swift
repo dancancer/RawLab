@@ -76,28 +76,88 @@ public final class AdjustmentPresetStore {
     }
     public let directory: URL
     private let writeData: (Data, URL) throws -> Void
+    private let hasCustomWriteData: Bool
+    private let coreStore: CorePresetStoreInstance?
+    private let coreOpenError: Error?
     private let makeID: () -> String
     private let clock: () -> Int64
     private var file: URL { directory.appendingPathComponent("presets.json") }
+    private var notifyFile: URL { directory.appendingPathComponent(".presets.notify") }
     private let readabilityLock = NSLock()
+    private let coreWriteLock = NSLock()
     private var cachedReadability: (probe: ReadabilityProbe, readable: Bool)?
     private let writeFingerprintLock = NSLock()
     private var _lastWriteFingerprint: FileStatFingerprint?
+    private var _lastWriteNotifySequence: UInt64?
     public var lastWriteFingerprint: FileStatFingerprint? {
         writeFingerprintLock.lock()
         defer { writeFingerprintLock.unlock() }
         return _lastWriteFingerprint
     }
+    public var lastWriteNotifySequence: UInt64? {
+        writeFingerprintLock.lock()
+        defer { writeFingerprintLock.unlock() }
+        return _lastWriteNotifySequence
+    }
+    public func currentNotifySequence() -> UInt64? {
+        try? coreStore?.notifySequence()
+    }
+    public func isSelfWrite(changedPath: String) -> Bool {
+        let notifyPath = ExternalStoreFileWatcher.canonicalTargetPath(for: notifyFile)
+        if changedPath == notifyPath, let coreStore {
+            writeFingerprintLock.lock()
+            let recordedSeq = _lastWriteNotifySequence
+            writeFingerprintLock.unlock()
+            if let recordedSeq, let currentSeq = try? coreStore.notifySequence(), currentSeq == recordedSeq {
+                return true
+            }
+            return false
+        }
+        let currentFP = FileStatFingerprint(resolvedPath: changedPath)
+        writeFingerprintLock.lock()
+        let recordedFP = _lastWriteFingerprint
+        writeFingerprintLock.unlock()
+        return recordedFP != nil && currentFP != nil && recordedFP == currentFP
+    }
     public private(set) var diskReadCount = 0
 
     public init(directory: URL = AdjustmentPresetStore.defaultDirectory,
-         writeData: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) },
+         writeData: ((Data, URL) throws -> Void)? = nil,
          makeID: @escaping () -> String = { UUID().uuidString.lowercased() },
          clock: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
-        self.directory = directory; self.writeData = writeData; self.makeID = makeID; self.clock = clock
+        self.directory = directory
+        self.hasCustomWriteData = writeData != nil
+        self.writeData = writeData ?? { try $0.write(to: $1, options: .atomic) }
+        self.makeID = makeID
+        self.clock = clock
+        if writeData == nil, let factory = RawLabCoreBackends.presetStore {
+            do {
+                self.coreStore = try factory.open(directory: directory)
+                self.coreOpenError = nil
+            } catch {
+                self.coreStore = nil
+                self.coreOpenError = error
+            }
+        } else {
+            self.coreStore = nil
+            self.coreOpenError = nil
+        }
     }
 
     public var isReadable: Bool {
+        if let coreOpenError {
+            _ = coreOpenError
+            return false
+        }
+        if coreStore != nil {
+            let dbURL = directory.appendingPathComponent("presets.db")
+            let hasDB = FileManager.default.fileExists(atPath: dbURL.path)
+            let hasJSON = FileManager.default.fileExists(atPath: file.path)
+            if !hasDB && !hasJSON {
+                return Self.probeReadability(for: dbURL.resolvingSymlinksInPath().standardizedFileURL.path) == .missing
+            }
+            return (try? read()) != nil
+        }
         let resolvedPath = file.resolvingSymlinksInPath().standardizedFileURL.path
         let probe = Self.probeReadability(for: resolvedPath)
         readabilityLock.lock()
@@ -142,6 +202,27 @@ public final class AdjustmentPresetStore {
     public func create(name: String, payload: AdjustmentTransferPayload) throws -> AdjustmentPreset {
         let name = try validatedName(name)
         try payload.validate()
+        if let coreOpenError { throw coreOpenError }
+        if let coreStore {
+            coreWriteLock.lock(); defer { coreWriteLock.unlock() }
+            let registry = try read()
+            try requireAvailableName(name, in: registry)
+            var id: String?
+            for _ in 0..<8 {
+                let candidate = makeID()
+                if UUID(uuidString: candidate)?.uuidString.lowercased() == candidate,
+                   !registry.retiredIDs.contains(candidate),
+                   !registry.presets.contains(where: { $0.id == candidate }),
+                   !registry.unreadable.contains(where: { $0.id == candidate }) { id = candidate; break }
+            }
+            guard let id else { throw AdjustmentPresetError.identityCollision }
+            let now = max(0, clock())
+            let preset = AdjustmentPreset(id: id, name: name, createdAt: now, updatedAt: now,
+                payload: try independentPayload(payload, id: id))
+            try upsertCorePreset(coreStore, preset: preset, overwrite: false)
+            recordCoreWriteFingerprint(coreStore)
+            return preset
+        }
         return try withWriteLock {
             var registry = try read()
             try requireAvailableName(name, in: registry)
@@ -172,6 +253,16 @@ public final class AdjustmentPresetStore {
     }
 
     public func delete(_ expected: AdjustmentPreset) throws {
+        if let coreOpenError { throw coreOpenError }
+        if let coreStore {
+            coreWriteLock.lock(); defer { coreWriteLock.unlock() }
+            let registry = try read()
+            _ = try matchingIndex(expected, in: registry)
+            let retireID = !registry.unreadable.contains(where: { $0.id == expected.id })
+            _ = try coreStore.deletePreset(id: expected.id, retireID: retireID)
+            recordCoreWriteFingerprint(coreStore)
+            return
+        }
         try withWriteLock {
             var registry = try read()
             let index = try matchingIndex(expected, in: registry)
@@ -184,6 +275,23 @@ public final class AdjustmentPresetStore {
 
     // 删除读不懂的条目：按 ID + 原文精确匹配，防止误删同名或同 ID 的另一条。
     public func delete(_ expected: UnreadablePreset) throws {
+        if let coreOpenError { throw coreOpenError }
+        if let coreStore {
+            coreWriteLock.lock(); defer { coreWriteLock.unlock() }
+            let registry = try read()
+            guard let index = registry.unreadable.firstIndex(where: { $0.id == expected.id && $0.json == expected.json })
+            else { throw AdjustmentPresetError.changed }
+            let removed = registry.unreadable[index]
+            let stillUsed = registry.presets.contains { $0.id == removed.id } ||
+                registry.unreadable.enumerated().contains { $0.offset != index && $0.element.id == removed.id }
+            if let id = removed.id {
+                let shouldRetire = UUID(uuidString: id)?.uuidString.lowercased() == id &&
+                    !stillUsed && !registry.retiredIDs.contains(id)
+                _ = try coreStore.deletePreset(id: id, retireID: shouldRetire)
+            }
+            recordCoreWriteFingerprint(coreStore)
+            return
+        }
         try withWriteLock {
             var registry = try read()
             guard let index = registry.unreadable.firstIndex(where: { $0.id == expected.id && $0.json == expected.json })
@@ -199,6 +307,26 @@ public final class AdjustmentPresetStore {
 
     private func update(_ expected: AdjustmentPreset, name: String, payload: AdjustmentTransferPayload) throws -> AdjustmentPreset {
         let payload = try independentPayload(payload, id: expected.id)
+        if let coreOpenError { throw coreOpenError }
+        if let coreStore {
+            coreWriteLock.lock(); defer { coreWriteLock.unlock() }
+            let registry = try read()
+            _ = try matchingIndex(expected, in: registry)
+            try requireAvailableName(name, in: registry, excluding: expected.id)
+            if expected.name == name && expected.payload == payload { return expected }
+            guard expected.updatedAt < Int64.max else { throw AdjustmentPresetError.corruptLibrary }
+            let modified = max(clock(), expected.updatedAt + 1)
+            let updated = AdjustmentPreset(id: expected.id, name: name, createdAt: expected.createdAt,
+                updatedAt: modified, payload: payload)
+            if expected.name == name {
+                try upsertCorePreset(coreStore, preset: updated, overwrite: true)
+            } else {
+                _ = try coreStore.deletePreset(id: expected.id, retireID: false)
+                try upsertCorePreset(coreStore, preset: updated, overwrite: false)
+            }
+            recordCoreWriteFingerprint(coreStore)
+            return updated
+        }
         return try withWriteLock {
             var registry = try read()
             let index = try matchingIndex(expected, in: registry)
@@ -238,7 +366,82 @@ public final class AdjustmentPresetStore {
         // 坏条目的名字保留：宁可提示重名，也不悄悄造出两条同名预设。
         if registry.unreadable.contains(where: { $0.name == name }) { throw AdjustmentPresetError.duplicateName(nil) }
     }
+    private func upsertCorePreset(_ coreStore: CorePresetStoreInstance, preset: AdjustmentPreset, overwrite: Bool) throws {
+        let payloadData = try JSONEncoder().encode(preset.payload)
+        let payloadObj = try JSONSerialization.jsonObject(with: payloadData)
+        let reqObj: [String: Any] = [
+            "id": preset.id,
+            "name": preset.name,
+            "created_at": preset.createdAt,
+            "updated_at": preset.updatedAt,
+            "overwrite": overwrite,
+            "payload": payloadObj
+        ]
+        let reqData = try JSONSerialization.data(withJSONObject: reqObj, options: [.sortedKeys])
+        _ = try coreStore.upsertPreset(requestJSON: String(decoding: reqData, as: UTF8.self))
+    }
+
+    private func recordCoreWriteFingerprint(_ coreStore: CorePresetStoreInstance) {
+        readabilityLock.lock()
+        cachedReadability = nil
+        readabilityLock.unlock()
+        let seq = try? coreStore.notifySequence()
+        let resolvedNotify = notifyFile.resolvingSymlinksInPath().standardizedFileURL.path
+        let notifyFP = FileStatFingerprint(resolvedPath: resolvedNotify)
+        let jsonFP = FileStatFingerprint(resolvedPath: file.resolvingSymlinksInPath().standardizedFileURL.path)
+        writeFingerprintLock.lock()
+        _lastWriteNotifySequence = seq
+        _lastWriteFingerprint = notifyFP ?? jsonFP
+        writeFingerprintLock.unlock()
+    }
+
+    private func readCorePresets(_ coreStore: CorePresetStoreInstance) throws -> Registry {
+        readabilityLock.lock()
+        diskReadCount += 1
+        readabilityLock.unlock()
+        let data = try coreStore.listPresets()
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AdjustmentPresetError.corruptLibrary
+        }
+        guard (root["registry_version"] as? NSNumber)?.intValue == 1 else {
+            throw AdjustmentPresetError.unsupportedVersion
+        }
+        var registry = Registry()
+        if let retired = root["retired_ids"] as? [String] {
+            registry.retiredIDs = retired
+        }
+        if let rawPresets = root["presets"] as? [[String: Any]] {
+            let decoder = JSONDecoder()
+            for item in rawPresets {
+                let itemData = try JSONSerialization.data(withJSONObject: item, options: [.sortedKeys])
+                if let decoded = try? decoder.decode(AdjustmentPreset.self, from: itemData) {
+                    registry.presets.append(decoded)
+                } else {
+                    registry.unreadable.append(UnreadablePreset(
+                        id: item["id"] as? String,
+                        name: item["name"] as? String,
+                        json: String(decoding: itemData, as: UTF8.self)
+                    ))
+                }
+            }
+        }
+        if let rawUnusable = root["unusable_raw"] as? [String] {
+            for raw in rawUnusable {
+                var id: String?
+                var name: String?
+                if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+                    id = obj["id"] as? String
+                    name = obj["name"] as? String
+                }
+                registry.unreadable.append(UnreadablePreset(id: id, name: name, json: raw))
+            }
+        }
+        return registry
+    }
+
     private func read() throws -> Registry {
+        if let coreOpenError { throw coreOpenError }
+        if let coreStore { return try readCorePresets(coreStore) }
         if !FileManager.default.fileExists(atPath: file.path) {
             let resolvedPath = file.resolvingSymlinksInPath().standardizedFileURL.path
             if Self.probeReadability(for: resolvedPath) == .missing {

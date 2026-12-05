@@ -4,7 +4,7 @@ import SwiftUI
 
 struct MacAnalogDarkroomControls: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
 
     @State private var showDiffusionAdvanced = false
     @State private var showFilmAdvanced = false

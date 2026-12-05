@@ -76,6 +76,14 @@ void applyExposureAndWhiteBalance(RGB& pixel, float exposureScale, const RGB& wb
 RGB sampleBilinear(const ImageData& image, double x, double y);
 
 ImageData resizeBilinear(
+    const RGB* pixels,
+    int srcWidth,
+    int srcHeight,
+    uint32_t targetWidth,
+    uint32_t targetHeight
+);
+
+ImageData resizeBilinear(
     const ImageData& source,
     uint32_t targetWidth,
     uint32_t targetHeight

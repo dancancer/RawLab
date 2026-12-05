@@ -59,6 +59,12 @@ jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHsl(
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(
     JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject);
 jfloatArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativePlane(JNIEnv*, jclass, jlong, jboolean);
+jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(JNIEnv*, jclass, jlong);
+jint JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeAnalyzePairLuminance(JNIEnv*, jclass, jlong, jintArray, jfloatArray);
+jboolean JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
+    JNIEnv*, jclass, jlong, jfloat, jfloat, jint, jobject, jobject);
+jboolean JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(
+    JNIEnv*, jclass, jfloatArray, jfloatArray, jint, jint, jfloat, jfloat, jint, jobject, jobject);
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSdrBitmap(JNIEnv*, jclass, jlong, jobject);
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(JNIEnv*, jclass, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeMetadata(JNIEnv*, jclass, jlong);
@@ -82,6 +88,15 @@ jboolean JNICALL Java_com_rawlab_android_editor_inspection_InspectionNative_nati
     JNIEnv*, jclass, jobject, jobject, jint);
 jboolean JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsFastFullResGpu(
     JNIEnv*, jobject, jlong, jint, jint, jint, jint, jstring, jstring);
+jboolean JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsHardwareBufferDisplay(
+    JNIEnv*, jclass);
+jint JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRecommendedBatchConcurrency(
+    JNIEnv*, jclass, jint);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
+    JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jint,
+    jboolean, jboolean, jint, jint, jboolean, jintArray, jfloatArray, jintArray, jintArray, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderHdrHardwareBuffer(
+    JNIEnv*, jclass, jlong, jfloat, jfloat, jint, jobject);
 jint JNICALL Java_com_rawlab_android_editor_canvas_ViewportNative_nativePyramidLevel(
     JNIEnv*, jclass, jdouble, jdouble);
 jdoubleArray JNICALL Java_com_rawlab_android_editor_canvas_ViewportNative_nativePyramidTiles(
@@ -94,6 +109,29 @@ jboolean JNICALL Java_com_rawlab_android_editor_canvas_ViewportNative_nativeDeta
     jdouble, jdouble, jdouble, jdouble, jdouble);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSharpenMaskPreview(
     JNIEnv*, jclass, jobject, jfloat, jfloat, jobject);
+void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsJson(JNIEnv*, jobject, jlong, jstring);
+void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(JNIEnv*, jobject, jlong, jbyteArray);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jstring, jint, jint, jint, jboolean, jboolean, jobject, jlong, jintArray);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeProcessRoiCommitted(
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jfloat, jfloat, jfloat, jfloat, jint, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHslCommitted(
+    JNIEnv*, jobject, jlong, jstring, jobject, jint, jint, jint, jint, jboolean, jlong, jlong, jfloat, jfloat, jlong);
+jintArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeGeometryCommitted(JNIEnv*, jclass, jlong, jint, jint);
+jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecodeCameraRawCommitted(
+    JNIEnv*, jclass, jlong, jstring, jint, jlong, jobject);
+jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderCommitted(
+    JNIEnv*, jclass, jlong, jlong, jint, jlong, jobject);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderRoiCommitted(
+    JNIEnv*, jclass, jlong, jlong, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderCameraRawRoiCommitted(
+    JNIEnv*, jclass, jlong, jstring, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderFileRoiCommitted(
+    JNIEnv*, jclass, jlong, jstring, jbyteArray, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat, jlong);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRoiSourceBoundsCommitted(
+    JNIEnv*, jclass, jlong, jint, jint, jint, jfloat, jfloat, jfloat, jfloat, jint, jfloat);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHslCommitted(
+    JNIEnv*, jclass, jlong, jlong, jint, jlong, jlong, jfloat, jfloat, jlong);
 }
 
 namespace {
@@ -149,6 +187,7 @@ struct FakeJObject {
     uint32_t bitmapWidth = 0;
     uint32_t bitmapHeight = 0;
     uint32_t bitmapStride = 0;
+    int32_t bitmapFormat = ANDROID_BITMAP_FORMAT_RGBA_8888;
     std::vector<uint8_t> bitmapPixels;
     int bitmapLockCount = 0;
     int bitmapUnlockCount = 0;
@@ -191,6 +230,8 @@ uint32_t gMockHdrPlaneStridePaddingFloats = 0;
 bool gMockLensAppliedDistortion = false;
 bool gMockLensAppliedTca = false;
 bool gMockLensAppliedVignetting = false;
+int gCancelRunnableCallsRemaining = 0;
+int gRunnableCallCount = 0;
 
 struct ThreadJniException {
     bool active = false;
@@ -306,6 +347,17 @@ jobject makeFakeBitmap(uint32_t width, uint32_t height, uint32_t extraStrideByte
     obj->bitmapWidth = width;
     obj->bitmapHeight = height;
     obj->bitmapStride = width * 4u + extraStrideBytes;
+    obj->bitmapFormat = ANDROID_BITMAP_FORMAT_RGBA_8888;
+    obj->bitmapPixels.assign(static_cast<size_t>(obj->bitmapStride) * height, 0xAA);
+    return reinterpret_cast<jobject>(obj);
+}
+
+jobject makeFakeF16Bitmap(uint32_t width, uint32_t height, uint32_t extraStrideBytes = 0) {
+    auto* obj = reinterpret_cast<FakeJObject*>(allocObj(FakeObjKind::Bitmap));
+    obj->bitmapWidth = width;
+    obj->bitmapHeight = height;
+    obj->bitmapStride = width * 8u + extraStrideBytes;
+    obj->bitmapFormat = ANDROID_BITMAP_FORMAT_RGBA_F16;
     obj->bitmapPixels.assign(static_cast<size_t>(obj->bitmapStride) * height, 0xAA);
     return reinterpret_cast<jobject>(obj);
 }
@@ -327,12 +379,20 @@ jobject JNICALL mockCallStaticObjectMethodV(JNIEnv*, jclass, jmethodID method, v
     return nullptr;
 }
 
-void JNICALL mockCallVoidMethodV(JNIEnv*, jobject, jmethodID method, va_list args) {
+void JNICALL mockCallVoidMethodV(JNIEnv* env, jobject, jmethodID method, va_list args) {
     auto* mid = reinterpret_cast<FakeMethodId*>(method);
     if (mid && mid->className == "com/rawlab/android/engine/HDRProgressListener" && mid->name == "onProgress") {
         const jint permille = va_arg(args, jint);
         std::lock_guard<std::mutex> lock(gJniMutex);
         gRecordedHdrProgress.push_back(permille);
+    } else if (mid && mid->className == "java/lang/Runnable" && mid->name == "run") {
+        gRunnableCallCount++;
+        if (gCancelRunnableCallsRemaining > 0 && --gCancelRunnableCallsRemaining == 0) {
+            gTlsException.active = true;
+            gTlsException.className = "java/lang/IllegalStateException";
+            gTlsException.message = "cancelled";
+        }
+        (void)env;
     }
 }
 
@@ -490,6 +550,15 @@ jint JNICALL mockThrowNew(JNIEnv*, jclass clazz, const char* msg) {
 }
 
 jboolean JNICALL mockExceptionCheck(JNIEnv*) { return gTlsException.active ? JNI_TRUE : JNI_FALSE; }
+jthrowable JNICALL mockExceptionOccurred(JNIEnv*) {
+    if (!gTlsException.active) return nullptr;
+    auto* obj = reinterpret_cast<FakeJObject*>(allocObj(FakeObjKind::Throwable));
+    obj->text = gTlsException.className.empty() ? "java/lang/Throwable" : gTlsException.className;
+    obj->strArg = gTlsException.message;
+    obj->intArg = gTlsException.status;
+    obj->secondIntArg = gTlsException.unsupportedReason;
+    return reinterpret_cast<jthrowable>(obj);
+}
 void JNICALL mockExceptionClear(JNIEnv*) { gTlsException = {}; }
 void JNICALL mockDeleteLocalRef(JNIEnv*, jobject) {}
 
@@ -619,6 +688,22 @@ jbyte* JNICALL mockGetByteArrayElements(JNIEnv*, jbyteArray arr, jboolean* isCop
 
 void JNICALL mockReleaseByteArrayElements(JNIEnv*, jbyteArray, jbyte*, jint) {}
 
+void* JNICALL mockGetPrimitiveArrayCritical(JNIEnv*, jarray arr, jboolean* isCopy) {
+    if (isCopy) *isCopy = JNI_FALSE;
+    if (!arr) return nullptr;
+    auto* obj = asFake(arr);
+    switch (obj->kind) {
+        case FakeObjKind::FloatArray: return obj->floats.data();
+        case FakeObjKind::IntArray: return obj->ints.data();
+        case FakeObjKind::ByteArray: return obj->bytes.data();
+        case FakeObjKind::DoubleArray: return obj->doubles.data();
+        case FakeObjKind::BooleanArray: return obj->booleans.data();
+        default: return nullptr;
+    }
+}
+
+void JNICALL mockReleasePrimitiveArrayCritical(JNIEnv*, jarray, void*, jint) {}
+
 jobject JNICALL mockNewDirectByteBuffer(JNIEnv*, void* address, jlong capacity) {
     auto* obj = reinterpret_cast<FakeJObject*>(allocObj(FakeObjKind::DirectBuffer));
     obj->directAddress = address;
@@ -643,6 +728,7 @@ JNINativeInterface_ makeEnvTable() {
     t.Throw = mockThrow;
     t.ThrowNew = mockThrowNew;
     t.ExceptionCheck = mockExceptionCheck;
+    t.ExceptionOccurred = mockExceptionOccurred;
     t.ExceptionClear = mockExceptionClear;
     t.DeleteLocalRef = mockDeleteLocalRef;
     t.GetMethodID = mockGetMethodID;
@@ -683,6 +769,8 @@ JNINativeInterface_ makeEnvTable() {
     t.NewDirectByteBuffer = mockNewDirectByteBuffer;
     t.GetDirectBufferAddress = mockGetDirectBufferAddress;
     t.GetDirectBufferCapacity = mockGetDirectBufferCapacity;
+    t.GetPrimitiveArrayCritical = mockGetPrimitiveArrayCritical;
+    t.ReleasePrimitiveArrayCritical = mockReleasePrimitiveArrayCritical;
     return t;
 }
 
@@ -710,7 +798,7 @@ int hostBitmapGetInfo(JNIEnv*, jobject bitmap, AndroidBitmapInfo* info) {
     info->width = obj->bitmapWidth;
     info->height = obj->bitmapHeight;
     info->stride = obj->bitmapStride;
-    info->format = ANDROID_BITMAP_FORMAT_RGBA_8888;
+    info->format = obj->bitmapFormat;
     info->flags = 0;
     return ANDROID_BITMAP_RESULT_SUCCESS;
 }
@@ -887,6 +975,8 @@ void resetMocks() {
     gMockLensAppliedDistortion = false;
     gMockLensAppliedTca = false;
     gMockLensAppliedVignetting = false;
+    gCancelRunnableCallsRemaining = 0;
+    gRunnableCallCount = 0;
     std::lock_guard<std::mutex> lock(gCoreMutex);
     gMockSessions.clear();
     gMockPairs.clear();
@@ -1606,6 +1696,195 @@ sony2fuji_status sony2fuji_hdr_create_hsl_probe_json(sony2fuji_session* s, const
     *out = new sony2fuji_hsl_probe{};
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status sony2fuji_apply_params_json(sony2fuji_session* s, const char* edit_state_json) {
+    SessionCallScope scope(s);
+    if (!edit_state_json || !*edit_state_json) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_apply_params_binary(sony2fuji_session* s, const void* frame_bytes, size_t byte_size) {
+    SessionCallScope scope(s);
+    if (!frame_bytes || byte_size < 12) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    const auto* b = static_cast<const uint8_t*>(frame_bytes);
+    if (b[0] != 'R' || b[1] != 'F' || b[2] != 'B' || b[3] != '1') return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_session_render_committed(sony2fuji_session* s,
+    const sony2fuji_render_options_v1* options, sony2fuji_buffer* out, sony2fuji_viewport_roi_result* roi) {
+    return sony2fuji_session_render(s, options, "{\"committed\":true}", out, roi);
+}
+sony2fuji_status sony2fuji_gpu_query_surface_caps(uint32_t, sony2fuji_gpu_surface_caps_v1* out_caps) {
+    if (!out_caps) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    out_caps->supported_surface_kinds = 0u;
+    return SONY2FUJI_STATUS_OK;
+}
+uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind) {
+    if (stage_kind == SONY2FUJI_EXECUTOR_STAGE_DEVELOP) return 1u;
+    return 2u;
+}
+sony2fuji_status sony2fuji_session_render_surface(sony2fuji_session* s,
+    const sony2fuji_render_options_v1* options, const char* edit_state_json,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1*, sony2fuji_viewport_roi_result*) {
+    SessionCallScope scope(s);
+    if (!options || !target_surface || !edit_state_json || !*edit_state_json) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+sony2fuji_status sony2fuji_session_render_surface_committed(sony2fuji_session* s,
+    const sony2fuji_render_options_v1* options,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats, sony2fuji_viewport_roi_result* out_roi) {
+    return sony2fuji_session_render_surface(s, options, "{\"committed\":true}", target_surface, out_stats, out_roi);
+}
+sony2fuji_status sony2fuji_hdr_display_surface(
+    const sony2fuji_hdr_buffer_v1*, const sony2fuji_hdr_buffer_v1*,
+    float, float, uint32_t, const sony2fuji_gpu_surface_desc_v1*) {
+    return SONY2FUJI_STATUS_UNSUPPORTED;
+}
+sony2fuji_status sony2fuji_session_create_hsl_probe_committed(sony2fuji_session* s,
+    const sony2fuji_render_options_v1*, uint64_t, uint64_t, sony2fuji_hsl_probe** out) {
+    SessionCallScope scope(s);
+    if (!out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *out = new sony2fuji_hsl_probe{};
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_geometry_size_committed(const sony2fuji_session* s,
+    uint32_t nw, uint32_t nh, const sony2fuji_hdr_render_options_v1*, uint32_t* w, uint32_t* h,
+    sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    if (!w || !h || nw == 0 || nh == 0) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *w = nw; *h = nh;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_decode_camera_raw_committed(sony2fuji_session* s, const char* file,
+    const sony2fuji_hdr_decode_options_v1*, sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(s);
+    if (!file || !*file || !result) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *result = makeMockPair();
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_render_committed(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options, sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diag) {
+    return sony2fuji_hdr_render_json(s, source, options, "{\"committed\":true}", result, diag);
+}
+sony2fuji_status sony2fuji_hdr_render_roi_committed(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options, const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_roi_result_v1* out_roi, sony2fuji_hdr_diagnostic_v1* diag) {
+    fillMockHdrRoiResult(out_roi);
+    (void)roi;
+    return sony2fuji_hdr_render_json(s, source, options, "{\"committed\":true}", result, diag);
+}
+sony2fuji_status sony2fuji_hdr_render_camera_raw_roi_committed(sony2fuji_session* s, const char* file,
+    const sony2fuji_hdr_render_options_v1* options, const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_roi_result_v1* out_roi, sony2fuji_hdr_diagnostic_v1* diag) {
+    return sony2fuji_hdr_render_camera_raw_roi_json(s, file, options, "{\"committed\":true}", roi, result, out_roi, diag);
+}
+sony2fuji_status sony2fuji_hdr_render_file_roi_committed(sony2fuji_session* s, const char* file,
+    const sony2fuji_hdr_render_options_v1* options, const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_roi_result_v1* out_roi, sony2fuji_hdr_diagnostic_v1* diag) {
+    return sony2fuji_hdr_render_file_roi_json(s, file, options, "{\"committed\":true}", roi, result, out_roi, diag);
+}
+sony2fuji_status sony2fuji_hdr_roi_source_bounds_committed(const sony2fuji_session* s,
+    uint32_t w, uint32_t h, const sony2fuji_hdr_render_options_v1*, const sony2fuji_hdr_roi_v1*,
+    sony2fuji_hdr_roi_source_bounds_v1* out_bounds, sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(const_cast<sony2fuji_session*>(s));
+    if (!out_bounds || w == 0 || h == 0) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    out_bounds->native_x0 = 0; out_bounds->native_y0 = 0;
+    out_bounds->native_x1 = w; out_bounds->native_y1 = h;
+    out_bounds->full_native_width = w; out_bounds->full_native_height = h;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_create_hsl_probe_committed(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1*,
+    const sony2fuji_hdr_render_options_v1*, uint64_t, uint64_t, sony2fuji_hsl_probe** out,
+    sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(s);
+    if (!out) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    *out = new sony2fuji_hsl_probe{};
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_analyze_luminance(
+    const sony2fuji_hdr_buffer_v1* source,
+    uint32_t out_bins[SONY2FUJI_HDR_LUMINANCE_BINS],
+    uint32_t* out_above_white_count,
+    float* out_peak_luminance) {
+    if (!source || !source->data || !out_bins || !out_above_white_count || !out_peak_luminance ||
+        source->width == 0 || source->height == 0 ||
+        source->pixel_format != SONY2FUJI_HDR_RGB32F_LINEAR ||
+        source->stride_bytes < static_cast<uint64_t>(source->width) * 3u * sizeof(float)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    std::fill_n(out_bins, SONY2FUJI_HDR_LUMINANCE_BINS, 0u);
+    uint32_t above = 0;
+    float peak = 1.0f;
+    for (uint32_t y = 0; y < source->height; ++y) {
+        const auto* row = reinterpret_cast<const float*>(
+            static_cast<const uint8_t*>(source->data) + static_cast<size_t>(y) * source->stride_bytes);
+        for (uint32_t x = 0; x < source->width; ++x) {
+            const float r = row[x * 3 + 0];
+            const float g = row[x * 3 + 1];
+            const float b = row[x * 3 + 2];
+            if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) {
+                return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+            }
+            const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            if (lum > 1.0f) above++;
+            if (lum > peak) peak = lum;
+            out_bins[lum > 1.0f ? 160 : 128]++;
+        }
+    }
+    *out_above_white_count = above;
+    *out_peak_luminance = peak;
+    return SONY2FUJI_STATUS_OK;
+}
+
+sony2fuji_status sony2fuji_hdr_display_into(
+    const sony2fuji_hdr_buffer_v1* hdr,
+    const sony2fuji_hdr_buffer_v1* sdr,
+    float display_headroom,
+    float content_headroom,
+    uint32_t flags,
+    void* dst,
+    uint64_t dst_size_bytes,
+    uint64_t dst_stride_bytes) {
+    (void)display_headroom;
+    (void)content_headroom;
+    (void)flags;
+    if (!hdr || !hdr->data || !sdr || !sdr->data || !dst ||
+        hdr->width == 0 || hdr->height == 0 ||
+        sdr->width != hdr->width || sdr->height != hdr->height ||
+        hdr->pixel_format != SONY2FUJI_HDR_RGB32F_LINEAR ||
+        sdr->pixel_format != SONY2FUJI_HDR_RGB32F_LINEAR ||
+        hdr->stride_bytes < static_cast<uint64_t>(hdr->width) * 3u * sizeof(float) ||
+        sdr->stride_bytes < static_cast<uint64_t>(sdr->width) * 3u * sizeof(float) ||
+        dst_stride_bytes < static_cast<uint64_t>(hdr->width) * 8u) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    const uint64_t needed = static_cast<uint64_t>(hdr->height - 1u) * dst_stride_bytes +
+        static_cast<uint64_t>(hdr->width) * 8u;
+    if (dst_size_bytes < needed) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    for (uint32_t y = 0; y < hdr->height; ++y) {
+        const auto* hdrRow = reinterpret_cast<const float*>(
+            static_cast<const uint8_t*>(hdr->data) + static_cast<size_t>(y) * hdr->stride_bytes);
+        const auto* sdrRow = reinterpret_cast<const float*>(
+            static_cast<const uint8_t*>(sdr->data) + static_cast<size_t>(y) * sdr->stride_bytes);
+        auto* dstRow = reinterpret_cast<uint16_t*>(
+            static_cast<uint8_t*>(dst) + static_cast<size_t>(y) * dst_stride_bytes);
+        for (uint32_t x = 0; x < hdr->width; ++x) {
+            for (int c = 0; c < 3; ++c) {
+                const float hv = hdrRow[x * 3 + c];
+                const float sv = sdrRow[x * 3 + c];
+                if (!std::isfinite(hv) || !std::isfinite(sv)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+                if (hv > 65504.0f || hv < -65504.0f) return SONY2FUJI_STATUS_PROCESSING_ERROR;
+                dstRow[x * 4 + c] = static_cast<uint16_t>(std::max(0.0f, std::min(65535.0f, hv * 100.0f + 0.5f)));
+            }
+            dstRow[x * 4 + 3] = 0x3c00u;
+        }
+    }
+    return SONY2FUJI_STATUS_OK;
+}
+
 sony2fuji_status sony2fuji_hdr_encode_rgba8_into(
     const sony2fuji_hdr_buffer_v1* source, void* dst, uint64_t dst_size_bytes, uint64_t dst_stride_bytes) {
     if (!source || !source->data || !dst || source->width == 0 || source->height == 0) {
@@ -3106,6 +3385,216 @@ void testSharpenMaskPreviewJniRoundTrip() {
     std::cout << "PASS: testSharpenMaskPreviewJniRoundTrip" << std::endl;
 }
 
+void testHdrDisplayDirectBitmapAndRetain() {
+    resetMocks();
+    LocalEnv env;
+    gMockHdrPlaneStridePaddingFloats = 6;
+    const jlong p1 = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(
+        env.ptr(), nullptr, 0, makeJString("hdr-direct.jpg"), 0, -1, nullptr);
+    require(p1 > 0 && !consumeException().active, "Decode HDR pair for direct output");
+
+    const jlong p2 = Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(env.ptr(), nullptr, p1);
+    auto ex = consumeException();
+    require(p2 > 0 && p2 != p1 && !ex.active, "nativeRetain returns distinct handle");
+
+    // Releasing original handle must keep retained handle valid.
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, p1);
+    require(gHdrPairReleaseCount == 0, "Original nativeRelease does not destroy retained HdrPairOwner");
+
+    jintArray bins = makeJIntArray(std::vector<jint>(SONY2FUJI_HDR_LUMINANCE_BINS, 0));
+    jfloatArray peak = makeJFloatArray(std::vector<jfloat>(1, 0.0f));
+    const jint above = Java_com_rawlab_android_engine_NativeHDRBridge_nativeAnalyzePairLuminance(
+        env.ptr(), nullptr, p2, bins, peak);
+    ex = consumeException();
+    require(!ex.active && above >= 2 && asFake(peak)->floats[0] > 1.0f,
+        "nativeAnalyzePairLuminance computes stats directly on padded pair without FloatArray");
+
+    // Wrong bitmap format (RGBA_8888) must fail cleanly without locking.
+    jobject wrongBmp = makeFakeBitmap(2, 2, 0);
+    const jboolean wrongOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
+        env.ptr(), nullptr, p2, 2.0f, 2.0f, 0, wrongBmp, nullptr);
+    ex = consumeException();
+    require(wrongOk == JNI_FALSE && ex.active && ex.className == "java/lang/IllegalArgumentException" &&
+            asFake(wrongBmp)->bitmapLockCount == 0,
+        "nativeDisplayPairBitmap rejects non-RGBA_F16 bitmap");
+
+    // Padded-stride RGBA_F16 direct write preserves padding bytes and unlocks symmetrically.
+    jobject f16Bmp = makeFakeF16Bitmap(2, 2, 16);
+    const jboolean ok = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
+        env.ptr(), nullptr, p2, 2.0f, 2.0f, 0, f16Bmp, nullptr);
+    ex = consumeException();
+    require(ok == JNI_TRUE && !ex.active, "nativeDisplayPairBitmap succeeds on padded RGBA_F16 bitmap");
+    require(asFake(f16Bmp)->bitmapLockCount == 1 && asFake(f16Bmp)->bitmapUnlockCount == 1,
+        "nativeDisplayPairBitmap locks and unlocks bitmap symmetrically");
+    const uint32_t f16Stride = asFake(f16Bmp)->bitmapStride;
+    const auto* row1 = reinterpret_cast<const uint16_t*>(asFake(f16Bmp)->bitmapPixels.data() + f16Stride);
+    require(row1[0] == 125 && row1[3] == 0x3c00u && row1[4] == 135 && row1[7] == 0x3c00u,
+        "nativeDisplayPairBitmap writes padded row pixels accurately");
+    require(asFake(f16Bmp)->bitmapPixels[16] == 0xAA,
+        "nativeDisplayPairBitmap leaves bitmap row padding bytes untouched");
+
+    // Release retained handle -> HdrPairOwner is finally released.
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, p2);
+    require(gHdrPairReleaseCount == 1, "Releasing retained handle destroys HdrPairOwner");
+
+    // Synthetic float path: 3x40 multi-band cancellation unlocks bitmap symmetrically.
+    const int w = 3, h = 40;
+    jfloatArray hdrFloats = makeJFloatArray(std::vector<jfloat>(static_cast<size_t>(w) * h * 3, 2.0f));
+    jfloatArray sdrFloats = makeJFloatArray(std::vector<jfloat>(static_cast<size_t>(w) * h * 3, 0.5f));
+    jobject cancelBmp = makeFakeF16Bitmap(w, h, 8);
+    jobject runnable = makeStruct("java/lang/Runnable");
+    gCancelRunnableCallsRemaining = 2;
+    gRunnableCallCount = 0;
+    const jboolean cancelOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(
+        env.ptr(), nullptr, hdrFloats, sdrFloats, w, h, 2.0f, 2.0f, 0, cancelBmp, runnable);
+    ex = consumeException();
+    require(cancelOk == JNI_FALSE && ex.active &&
+            ex.className == "java/lang/IllegalStateException" && ex.message == "cancelled" &&
+            gRunnableCallCount == 2 &&
+            asFake(cancelBmp)->bitmapLockCount == 1 && asFake(cancelBmp)->bitmapUnlockCount == 1,
+        "nativeDisplayFloatBitmap mid-band cancellation stops at band 2, preserves exception, and unlocks bitmap symmetrically");
+
+    // Pair path cancellation also unlocks F16BitmapLock via ExceptionOccurred and preserves pending exception.
+    const jlong pCancel = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(
+        env.ptr(), nullptr, 0, makeJString("hdr-direct.jpg"), 0, -1, nullptr);
+    require(pCancel > 0 && !consumeException().active, "Decode HDR pair for cancellation check");
+    jobject pairCancelBmp = makeFakeF16Bitmap(2, 2, 0);
+    gCancelRunnableCallsRemaining = 1;
+    gRunnableCallCount = 0;
+    const jboolean pairCancelOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
+        env.ptr(), nullptr, pCancel, 2.0f, 2.0f, 0, pairCancelBmp, runnable);
+    ex = consumeException();
+    require(pairCancelOk == JNI_FALSE && ex.active &&
+            ex.className == "java/lang/IllegalStateException" && ex.message == "cancelled" &&
+            gRunnableCallCount == 1 &&
+            asFake(pairCancelBmp)->bitmapLockCount == 1 && asFake(pairCancelBmp)->bitmapUnlockCount == 1,
+        "nativeDisplayPairBitmap cancellation preserves pending exception across F16BitmapLock unlock");
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, pCancel);
+
+    // Unrepresentable value (>65504) returns JNI_FALSE without exception; NaN throws IllegalArgumentException.
+    jfloatArray overFloats = makeJFloatArray(std::vector<jfloat>(12, 70000.0f));
+    jfloatArray sdrSmall = makeJFloatArray(std::vector<jfloat>(12, 0.5f));
+    jobject smallBmp = makeFakeF16Bitmap(2, 2, 0);
+    const jboolean overOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(
+        env.ptr(), nullptr, overFloats, sdrSmall, 2, 2, 2.0f, 2.0f, 0, smallBmp, nullptr);
+    ex = consumeException();
+    require(overOk == JNI_FALSE && !ex.active &&
+            asFake(smallBmp)->bitmapLockCount == 1 && asFake(smallBmp)->bitmapUnlockCount == 1,
+        "nativeDisplayFloatBitmap returns JNI_FALSE cleanly on unrepresentable values");
+
+    jfloatArray nanFloats = makeJFloatArray(std::vector<jfloat>(12, std::numeric_limits<float>::quiet_NaN()));
+    const jboolean nanOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayFloatBitmap(
+        env.ptr(), nullptr, nanFloats, sdrSmall, 2, 2, 2.0f, 2.0f, 0, smallBmp, nullptr);
+    ex = consumeException();
+    require(nanOk == JNI_FALSE && ex.active && ex.className == "java/lang/IllegalArgumentException" &&
+            asFake(smallBmp)->bitmapLockCount == 2 && asFake(smallBmp)->bitmapUnlockCount == 2,
+        "nativeDisplayFloatBitmap throws IllegalArgumentException on NaN and unlocks bitmap");
+
+    std::cout << "PASS: testHdrDisplayDirectBitmapAndRetain" << std::endl;
+}
+
+void testParamsCommittedJniRoundTrip() {
+    LocalEnv env;
+    const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 0);
+    require(s > 0 && !consumeException().active, "Create SDR session for params committed check");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsJson(
+        env.ptr(), nullptr, s, makeJString("{\"schema_version\":5}"));
+    require(!consumeException().active, "nativeApplyParamsJson succeeded");
+
+    const std::vector<jbyte> goodFrame{'R', 'F', 'B', '1', 1, 0, 1, 0, 0, 0, 0, 0};
+    Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(
+        env.ptr(), nullptr, s, makeJByteArray(goodFrame));
+    require(!consumeException().active, "nativeApplyParamsBinary accepted valid RFB1 header");
+
+    const std::vector<jbyte> badFrame{'B', 'A', 'D', '!', 1, 0, 1, 0, 0, 0, 0, 0};
+    Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsBinary(
+        env.ptr(), nullptr, s, makeJByteArray(badFrame));
+    auto ex = consumeException();
+    require(ex.active && ex.className == "java/lang/IllegalArgumentException",
+        "nativeApplyParamsBinary rejects invalid magic");
+
+    jobject frame = Java_com_rawlab_android_engine_NativeProcessor_nativeProcessCommitted(
+        env.ptr(), nullptr, s, makeJString("/tmp/committed.arw"), nullptr, 0, 0, 0, nullptr, 0, 400, 0,
+        JNI_FALSE, JNI_FALSE, nullptr, -1L, nullptr);
+    ex = consumeException();
+    require(frame != nullptr && !ex.active, "nativeProcessCommitted succeeded: " + ex.message);
+
+    jobject hsl = Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHslCommitted(
+        env.ptr(), nullptr, s, makeJString("/tmp/committed.arw"), nullptr, 0, 0, 0, 400, JNI_TRUE,
+        1L, 1L, 0.5f, 0.5f, -1L);
+    ex = consumeException();
+    require(hsl != nullptr && !ex.active, "nativeSampleHslCommitted succeeded: " + ex.message);
+
+    jintArray geom = Java_com_rawlab_android_engine_NativeHDRBridge_nativeGeometryCommitted(
+        env.ptr(), nullptr, s, 640, 480);
+    ex = consumeException();
+    require(geom != nullptr && asFake(geom)->ints.size() == 2 && asFake(geom)->ints[0] == 640 &&
+            !ex.active, "nativeGeometryCommitted succeeded");
+
+    const jlong srcPair = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecodeCameraRawCommitted(
+        env.ptr(), nullptr, s, makeJString("/tmp/hdr.arw"), 1200, -1L, nullptr);
+    ex = consumeException();
+    require(srcPair > 0 && !ex.active, "nativeDecodeCameraRawCommitted succeeded: " + ex.message);
+
+    const jlong outPair = Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderCommitted(
+        env.ptr(), nullptr, s, srcPair, 800, -1L, nullptr);
+    ex = consumeException();
+    require(outPair > 0 && !ex.active, "nativeRenderCommitted succeeded: " + ex.message);
+
+    jobject hdrHsl = Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHslCommitted(
+        env.ptr(), nullptr, s, srcPair, 800, 1L, 2L, 0.5f, 0.5f, -1L);
+    ex = consumeException();
+    require(hdrHsl != nullptr && !ex.active, "HDR nativeSampleHslCommitted succeeded: " + ex.message);
+
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, outPair);
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, srcPair);
+    Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(env.ptr(), nullptr, s);
+    std::cout << "PASS: testParamsCommittedJniRoundTrip" << std::endl;
+}
+
+void testSdrDisplayHardwareBufferAndConcurrencyJni() {
+    LocalEnv env;
+    require(Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsHardwareBufferDisplay(env.ptr(), nullptr) == JNI_FALSE,
+        "Host non-Android nativeSupportsHardwareBufferDisplay returns false");
+    require(Java_com_rawlab_android_engine_NativeProcessor_nativeRecommendedBatchConcurrency(
+        env.ptr(), nullptr, SONY2FUJI_EXECUTOR_STAGE_DECODE) == 2,
+        "Decode stage recommended concurrency forwarded");
+    require(Java_com_rawlab_android_engine_NativeProcessor_nativeRecommendedBatchConcurrency(
+        env.ptr(), nullptr, SONY2FUJI_EXECUTOR_STAGE_DEVELOP) == 1,
+        "Develop stage recommended concurrency forwarded");
+
+    const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 1);
+    jintArray statusArr = env.ptr()->NewIntArray(1);
+    const jint initStatus = -1;
+    env.ptr()->SetIntArrayRegion(statusArr, 0, 1, &initStatus);
+
+    jobject buf = Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
+        env.ptr(), nullptr, s, nullptr, makeJString("/tmp/sdr.arw"), nullptr, 0, 0, 0,
+        400, 0, JNI_FALSE, JNI_FALSE, 400, 300, JNI_TRUE, nullptr, nullptr, nullptr, statusArr, -1L);
+    auto ex = consumeException();
+    require(buf == nullptr && !ex.active, "Host Auto UNSUPPORTED falls back cleanly without throwing");
+    require(asFake(statusArr)->ints[0] == SONY2FUJI_STATUS_UNSUPPORTED, "statusOut populated with UNSUPPORTED");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeCancelPreview(env.ptr(), nullptr, s);
+    buf = Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
+        env.ptr(), nullptr, s, nullptr, makeJString("/tmp/sdr.arw"), nullptr, 0, 0, 0,
+        400, 0, JNI_FALSE, JNI_FALSE, 400, 300, JNI_FALSE, nullptr, nullptr, nullptr, statusArr, 0L);
+    ex = consumeException();
+    require(buf == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/NativeProcessingException" &&
+            ex.status == SONY2FUJI_STATUS_CANCELLED,
+        "Stale cancellationGeneration aborts nativeRenderSdrHardwareBuffer with NativeProcessingException(CANCELLED)");
+
+    jobject hdrBuf = Java_com_rawlab_android_engine_NativeHDRBridge_nativeRenderHdrHardwareBuffer(
+        env.ptr(), nullptr, 0L, 4.0f, 4.0f, 0, nullptr);
+    ex = consumeException();
+    require(hdrBuf == nullptr && !ex.active, "Host non-Android nativeRenderHdrHardwareBuffer returns null cleanly");
+
+    Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(env.ptr(), nullptr, s);
+    std::cout << "PASS: testSdrDisplayHardwareBufferAndConcurrencyJni" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -3137,6 +3626,9 @@ int main() {
         {"testInspectionJniRoundTripAndPaddedBitmapHooks", testInspectionJniRoundTripAndPaddedBitmapHooks},
         {"testViewportJniRoundTripAndSessionGuard", testViewportJniRoundTripAndSessionGuard},
         {"testSharpenMaskPreviewJniRoundTrip", testSharpenMaskPreviewJniRoundTrip},
+        {"testHdrDisplayDirectBitmapAndRetain", testHdrDisplayDirectBitmapAndRetain},
+        {"testParamsCommittedJniRoundTrip", testParamsCommittedJniRoundTrip},
+        {"testSdrDisplayHardwareBufferAndConcurrencyJni", testSdrDisplayHardwareBufferAndConcurrencyJni},
     };
     int failures = 0;
     for (const auto& c : cases) {

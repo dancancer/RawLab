@@ -150,13 +150,36 @@ public static class SLSDiagnosticWebTracking
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public static string GenerateReportId(DateTimeOffset now) =>
-        $"RL-{now.UtcDateTime:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+    public static string GenerateReportId(DateTimeOffset now)
+    {
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob blob = default;
+            var st = Native.sony2fuji_diag_generate_report_id(now.ToUnixTimeSeconds(), ref blob);
+            var id = Native.ConsumeBlobUtf8(ref blob);
+            if (st == 0 && !string.IsNullOrEmpty(id))
+                return id;
+        }
+        return $"RL-{now.UtcDateTime:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+    }
 
-    public static bool IsValidReportId(string? id) => !string.IsNullOrEmpty(id) && ReportIdRegex.IsMatch(id);
+    public static bool IsValidReportId(string? id) =>
+        Native.IsNativeLibraryAvailable()
+            ? Native.sony2fuji_diag_is_valid_report_id(id) != 0
+            : !string.IsNullOrEmpty(id) && ReportIdRegex.IsMatch(id);
 
     public static Uri ValidateEndpoint(string? raw, bool allowLoopback = false)
     {
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob urlBlob = default, errBlob = default;
+            var st = Native.sony2fuji_diag_validate_sls_endpoint(raw, allowLoopback ? 1 : 0, ref urlBlob, ref errBlob);
+            var normalized = Native.ConsumeBlobUtf8(ref urlBlob);
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            if (st != 0 || string.IsNullOrEmpty(normalized))
+                throw new DiagnosticUploadException(DiagnosticUploadFailure.Unavailable);
+            return new Uri(normalized, UriKind.Absolute);
+        }
         var target = string.IsNullOrWhiteSpace(raw) ? ProductionUrl : raw.Trim();
         if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
             !string.IsNullOrEmpty(uri.UserInfo) ||
@@ -635,6 +658,10 @@ public sealed class DiagnosticSessionStore
 
             var cleanedNote = CleanUserNote(userNote);
             var (appVersion, build, osVersion, deviceModel) = EnvironmentSummary();
+            if (Native.IsNativeLibraryAvailable())
+            {
+                return BuildNativeReportPackageLocked(reportId, cleanedNote, now, appVersion, build, osVersion, deviceModel);
+            }
             var manifest = new JsonObject
             {
                 ["schemaVersion"] = 1,
@@ -682,6 +709,103 @@ public sealed class DiagnosticSessionStore
         }
     }
 
+    private IntPtr CreateNativeDiagStoreLocked(string appVersion, string build, string osVersion, string deviceModel)
+    {
+        var envJson = JsonSerializer.Serialize(new
+        {
+            platform = "windows",
+            appVersion,
+            build,
+            osVersion,
+            deviceModel
+        }, CompactRelaxedJson);
+        var st = Native.sony2fuji_diag_store_create(envJson, (nuint)MaxBreadcrumbs, (nuint)MaxBreadcrumbBytes, (nuint)MaxRecentErrors, out var handle);
+        if (st != 0 || handle == IntPtr.Zero)
+            throw new InvalidOperationException("Cannot create native diagnostic session store.");
+        try
+        {
+            _ = Native.sony2fuji_diag_store_set_extra_paths_json(handle, BuildExtraPathsJson());
+            if (!string.IsNullOrEmpty(sessionId) && startedAt is { } start)
+            {
+                _ = Native.sony2fuji_diag_store_set_session_meta(handle, sessionId, start.UtcDateTime.ToString("O"), expiresAt != null ? 1 : 0);
+            }
+            foreach (var bc in breadcrumbs)
+            {
+                var ctx = bc.Context.Count > 0 ? JsonSerializer.Serialize(bc.Context, CompactRelaxedJson) : null;
+                _ = Native.sony2fuji_diag_store_add_breadcrumb(handle, bc.Level, bc.Category, bc.Stage, bc.Message, ctx, bc.Timestamp);
+            }
+            foreach (var err in recentErrors)
+            {
+                var ctx = new Dictionary<string, string>(err.Context);
+                if (!string.IsNullOrEmpty(err.Message)) ctx.TryAdd("message", err.Message);
+                var errJson = JsonSerializer.Serialize(new
+                {
+                    operation = err.Operation,
+                    stage = err.Stage,
+                    domain = err.ErrorType,
+                    code = 0,
+                    context = ctx,
+                    timestamp = err.Timestamp
+                }, CompactRelaxedJson);
+                _ = Native.sony2fuji_diag_store_record_error(handle, errJson);
+            }
+            return handle;
+        }
+        catch
+        {
+            Native.sony2fuji_diag_store_destroy(handle);
+            throw;
+        }
+    }
+
+    private DiagnosticReportPackage BuildNativeReportPackageLocked(
+        string reportId,
+        string? cleanedNote,
+        DateTimeOffset now,
+        string appVersion,
+        string build,
+        string osVersion,
+        string deviceModel)
+    {
+        var storeHandle = CreateNativeDiagStoreLocked(appVersion, build, osVersion, deviceModel);
+        try
+        {
+            Native.DcpBlob bundleBlob = default, errBlob = default;
+            var st = Native.sony2fuji_diag_store_build_bundle_json(
+                storeHandle,
+                cleanedNote,
+                reportId,
+                now.UtcDateTime.ToString("O"),
+                ref bundleBlob,
+                ref errBlob);
+            var bundleJson = Native.ConsumeBlobUtf8(ref bundleBlob);
+            if (st != 0 || string.IsNullOrWhiteSpace(bundleJson))
+            {
+                var (_, msg) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw new DiagnosticUploadException(
+                    st == 2 || msg.Contains("empty", StringComparison.OrdinalIgnoreCase)
+                        ? DiagnosticUploadFailure.Empty
+                        : DiagnosticUploadFailure.Unavailable);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            using var doc = JsonDocument.Parse(bundleJson);
+            var root = doc.RootElement;
+            return new DiagnosticReportPackage(
+                root.GetProperty("reportId").GetString() ?? reportId,
+                root.GetProperty("manifestJson").GetString() ?? "{}",
+                root.GetProperty("breadcrumbsJsonl").GetString() ?? "",
+                root.GetProperty("recentErrorsJson").GetString() ?? "[]",
+                root.GetProperty("readmeText").GetString() ?? "",
+                breadcrumbs.Count,
+                droppedBreadcrumbs,
+                cleanedNote);
+        }
+        finally
+        {
+            Native.sony2fuji_diag_store_destroy(storeHandle);
+        }
+    }
+
     public async Task<string> UploadAsync(
         string? userNote = null,
         IDiagnosticUploadTransport? transport = null,
@@ -692,7 +816,42 @@ public sealed class DiagnosticSessionStore
             () => BuildReportPackage(userNote, stopActiveRecording: true, consumeReportId: false),
             cancellationToken).ConfigureAwait(false);
         var (appVersion, build, osVersion, deviceModel) = EnvironmentSummary();
-        var body = SLSDiagnosticWebTracking.BuildPayload(package, appVersion, build, osVersion, deviceModel);
+        byte[] body;
+        if (Native.IsNativeLibraryAvailable())
+        {
+            body = await Task.Run(() =>
+            {
+                lock (gate)
+                {
+                    EnsureLoadedLocked();
+                    var handle = CreateNativeDiagStoreLocked(appVersion, build, osVersion, deviceModel);
+                    try
+                    {
+                        Native.DcpBlob slsBlob = default, errBlob = default;
+                        var st = Native.sony2fuji_diag_store_build_sls_payload_json(
+                            handle,
+                            package.UserNote,
+                            package.ReportId,
+                            clock().UtcDateTime.ToString("O"),
+                            ref slsBlob,
+                            ref errBlob);
+                        var slsJson = Native.ConsumeBlobUtf8(ref slsBlob);
+                        _ = Native.ConsumeBlobUtf8(ref errBlob);
+                        if (st != 0 || string.IsNullOrWhiteSpace(slsJson))
+                            throw new DiagnosticUploadException(DiagnosticUploadFailure.PayloadTooLarge);
+                        return Encoding.UTF8.GetBytes(slsJson);
+                    }
+                    finally
+                    {
+                        Native.sony2fuji_diag_store_destroy(handle);
+                    }
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            body = SLSDiagnosticWebTracking.BuildPayload(package, appVersion, build, osVersion, deviceModel);
+        }
         var endpoint = endpointOverride ?? SLSDiagnosticWebTracking.ValidateEndpoint(
             Environment.GetEnvironmentVariable("RAWLAB_DIAGNOSTIC_UPLOAD_URL"));
         var sender = transport ?? new HttpClientDiagnosticUploadTransport();
@@ -707,6 +866,15 @@ public sealed class DiagnosticSessionStore
         lock (gate)
         {
             EnsureLoadedLocked();
+            if (Native.IsNativeLibraryAvailable())
+            {
+                if (Native.sony2fuji_diag_store_create(null, (nuint)MaxBreadcrumbs, (nuint)MaxBreadcrumbBytes, (nuint)MaxRecentErrors, out var tmp) == 0 &&
+                    tmp != IntPtr.Zero)
+                {
+                    try { _ = Native.sony2fuji_diag_store_clear(tmp); }
+                    finally { Native.sony2fuji_diag_store_destroy(tmp); }
+                }
+            }
             sessionId = null;
             pendingReportId = null;
             startedAt = null;
@@ -726,9 +894,32 @@ public sealed class DiagnosticSessionStore
         }
     }
 
+    private static string BuildExtraPathsJson()
+    {
+        var entries = new (string Path, string Token)[]
+        {
+            (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "<user>"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "<localappdata>"),
+            (AppContext.BaseDirectory, "<app>"),
+            (Path.GetTempPath(), "<temp>"),
+        }
+        .Where(p => !string.IsNullOrWhiteSpace(p.Path) && p.Path.Trim('/', '\\').Length > 1)
+        .Select(p => new[] { p.Path.Trim('/', '\\'), p.Token })
+        .ToArray();
+        return JsonSerializer.Serialize(entries, CompactRelaxedJson);
+    }
+
     public static string CleanText(string? input, int maxLength = 512)
     {
         if (string.IsNullOrEmpty(input)) return "";
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob blob = default;
+            var st = Native.sony2fuji_diag_redact_text(input, (nuint)Math.Max(0, maxLength), BuildExtraPathsJson(), ref blob);
+            var redacted = Native.ConsumeBlobUtf8(ref blob);
+            if (st == 0)
+                return redacted;
+        }
         var text = FileUriRegex.Replace(input, "<uri>");
         var replacements = new (string Path, string Token)[]
         {

@@ -101,6 +101,18 @@ extension ContentView {
     }
 
     var currentPreviewImage: UIImage? { viewModel.previewImage ?? viewModel.basePreviewImage }
+    var currentPreviewSurface: IOSurfaceFrame? { viewModel.previewSurface ?? viewModel.basePreviewSurface }
+    var hasCurrentPreviewFrame: Bool {
+        viewModel.previewSurface != nil
+            || viewModel.basePreviewSurface != nil
+            || viewModel.canvasState.storedPreviewImage != nil
+            || viewModel.canvasState.storedBasePreviewImage != nil
+    }
+    var currentPreviewPixelSize: CGSize? {
+        if let s = currentPreviewSurface { return CGSize(width: s.width, height: s.height) }
+        if let img = currentPreviewImage { return img.size }
+        return nil
+    }
 
     var currentHistogram: Sony2FujiProcessor.RGBHistogram? {
         showingBefore ? viewModel.baseHistogram : viewModel.histogram

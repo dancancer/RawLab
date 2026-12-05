@@ -317,7 +317,61 @@ internal static partial class Native
         public float CropScale;
     }
     internal const int PixelFormatRgba8 = 1;
+    internal const int PixelFormatRgba16 = 2;
     internal const int PixelFormatBgra8 = 3;
+    internal const int OutputTargetFile = 0;
+    internal const int OutputTargetBuffer = 1;
+    internal const int OutputTargetGpuSurface = 2;
+    internal const uint GpuSurfaceDescVersion = 1u;
+    internal const uint GpuSurfaceCapsVersion = 1u;
+    internal const uint ImageStatsResultVersion = 1u;
+    internal const uint StatsHistogramFlag = 1u;
+    internal const uint StatsClippingFlag = 2u;
+
+    internal enum GpuSurfaceKind
+    {
+        None = 0,
+        MetalIosurface = 1,
+        D3d11SharedHandle = 2,
+        AndroidHardwareBuffer = 3,
+    }
+
+    internal enum ExecutorStageKind
+    {
+        All = 0,
+        Decode = 1,
+        Develop = 2,
+        Encode = 3,
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GpuSurfaceDesc
+    {
+        public uint Version, StructSize, SurfaceKind, PixelFormat;
+        public uint Width, Height, StrideBytes, Flags;
+        public IntPtr NativeHandle;
+        public ulong ResourceOffset;
+        public uint UsageFlags, AdapterLuidLow;
+        public int AdapterLuidHigh;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GpuSurfaceCaps
+    {
+        public uint Version, StructSize, SupportedSurfaceKinds, AdapterLuidLow;
+        public int AdapterLuidHigh;
+        public uint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ImageStatsResult
+    {
+        public uint Version, StructSize, Flags, Width, Height;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 768)] public uint[] Bins;
+        public uint Shadows, Highlights, ClippingComputed;
+        public Buffer ClippingMask;
+    }
+
     internal const uint InspectionSampleVersion = 1u;
 
     internal enum InspectionOverlayMode
@@ -653,4 +707,483 @@ internal static partial class Native
     internal static extern void sony2fuji_analog_trim_memory();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
+
+    // ── Native availability & UTF-8 blob helpers ─────────────────────────────────
+
+    internal const int StorePlatformWindows = 3;
+    internal const uint StoreNotifyDomainEdits = 0;
+    internal const uint StoreNotifyDomainPresets = 1;
+
+    private static int s_nativeAvailableState = -1; // -1=unknown, 0=unavailable, 1=available
+
+    internal static bool IsNativeLibraryAvailable()
+    {
+        var cached = Volatile.Read(ref s_nativeAvailableState);
+        if (cached >= 0) return cached == 1;
+        bool loaded = NativeLibrary.TryLoad(Dll, typeof(Native).Assembly, null, out var handle);
+        if (loaded && handle != IntPtr.Zero)
+            NativeLibrary.Free(handle);
+        Volatile.Write(ref s_nativeAvailableState, loaded ? 1 : 0);
+        return loaded;
+    }
+
+    internal static string ConsumeBlobUtf8(ref DcpBlob blob)
+    {
+        try
+        {
+            if (blob.Data == IntPtr.Zero || blob.SizeBytes == 0)
+                return string.Empty;
+            var length = checked((int)blob.SizeBytes);
+            var bytes = new byte[length];
+            Marshal.Copy(blob.Data, bytes, 0, length);
+            return System.Text.Encoding.UTF8.GetString(bytes);
+        }
+        finally
+        {
+            if (blob.Data != IntPtr.Zero)
+                ReleaseBlob(ref blob);
+            blob = default;
+        }
+    }
+
+    internal static string ConsumeErrorBlob(ref DcpBlob errorBlob, string fallback = "Native operation failed.")
+    {
+        var text = ConsumeBlobUtf8(ref errorBlob);
+        return string.IsNullOrWhiteSpace(text) ? fallback : text;
+    }
+
+    // ── F15: Unified Store (SQLite WAL + legacy migration + edits + presets) ────
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_store_open(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? dataDir,
+        int platform,
+        out IntPtr outStore);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_store_close(IntPtr store);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr sony2fuji_store_last_error(IntPtr store);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_store_migrate_legacy(IntPtr store, ref DcpBlob outReportJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_store_notify_sequence(
+        IntPtr store, uint domain, out ulong outSeq);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_upsert(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string recordJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_get(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        int includeTombstone,
+        out int outFound,
+        ref DcpBlob outRecordJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_delete(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        int writeTombstone,
+        int clearMigration);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_list(IntPtr store, ref DcpBlob outRecordsJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_export_snapshot(IntPtr store, ref DcpBlob outSnapshotJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_upsert_migration(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string receiptJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edits_get_migration(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string photoKey,
+        out int outFound,
+        ref DcpBlob outReceiptJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_presets_upsert(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string presetJson,
+        ref DcpBlob outResultJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_presets_get(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string idOrName,
+        int byName,
+        out int outFound,
+        ref DcpBlob outPresetJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_presets_list(IntPtr store, ref DcpBlob outListJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_presets_delete(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string id,
+        int retireId,
+        out int outDeleted);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_presets_retire(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string id);
+
+    // ── F16: Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model) ─────
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_validate_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string payloadJson,
+        ref DcpBlob outNormalizedJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_capture_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson,
+        ref DcpBlob outPayloadJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_prepare_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string payloadJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string targetJson,
+        ref DcpBlob outResultJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_hdr_prepare_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string payloadJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string targetJson,
+        int cameraRaw,
+        ref DcpBlob outResultJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_hdr_capture_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string requestJson,
+        ref DcpBlob outPayloadJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_hdr_legacy_payload_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string payloadJson,
+        ref DcpBlob outLegacyJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_summarize_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string payloadJson,
+        ref DcpBlob outSummaryJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_transfer_refinement_scale_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string fieldId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string valueJson,
+        double strength,
+        ref DcpBlob outScaledJson,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edit_recipe_validate_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string recipeJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edit_recipe_canonicalize_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string recipeJson,
+        ref DcpBlob outCanonicalJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_edit_recipe_to_transfer_payload_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string recipeJson,
+        ref DcpBlob outPayloadJson,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_open(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string directoryUtf8,
+        out IntPtr outJournal);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_batch_journal_close(IntPtr journal);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_validate_job_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jobJson,
+        ref DcpBlob outNormalizedJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_is_future_bytes(
+        [In] byte[] data,
+        nuint len,
+        int maxJobVersion);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint sony2fuji_batch_journal_crc32([In] byte[] data, nuint len);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_save_json(
+        IntPtr journal,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jobJson,
+        ref DcpBlob outGenerationUtf8);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_record_row_json(
+        IntPtr journal,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jobJson,
+        nuint rowIndex);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_load_json(
+        IntPtr journal,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jobId,
+        ref DcpBlob outJobJson,
+        out int outFound);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_pending_json(
+        IntPtr journal,
+        ref DcpBlob outIdsJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_quarantine(
+        IntPtr journal,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jobId,
+        ref DcpBlob outPathsJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_batch_journal_discard(
+        IntPtr journal,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jobId);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr sony2fuji_batch_journal_last_error(IntPtr journal);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_generate_report_id(
+        long epochSeconds,
+        ref DcpBlob outIdUtf8);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_is_valid_report_id(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? reportId);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_redact_text(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string input,
+        nuint maxLength,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? extraPathsJson,
+        ref DcpBlob outRedactedUtf8);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_create(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? envJson,
+        nuint maxBreadcrumbs,
+        nuint maxBreadcrumbBytes,
+        nuint errorCapacity,
+        out IntPtr outStore);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void sony2fuji_diag_store_destroy(IntPtr store);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_set_session_meta(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string sessionId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string startedAtIso,
+        int recordingActive);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_set_extra_paths_json(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? extraPathsJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_add_breadcrumb(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string level,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string category,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string stage,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string message,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? contextJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? timestampIso);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_record_error(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string errorJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_clear(IntPtr store);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_build_bundle_json(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? userNote,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? reportIdOverride,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? createdAtIso,
+        ref DcpBlob outBundleJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_validate_sls_endpoint(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? url,
+        int allowLoopback,
+        ref DcpBlob outNormalizedUrlUtf8,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_diag_store_build_sls_payload_json(
+        IntPtr store,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? userNote,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? reportIdOverride,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? createdAtIso,
+        ref DcpBlob outPayloadJson,
+        ref DcpBlob outErrorBlob);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_ai_model_validate_catalog_json(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string catalogJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? platformOpt,
+        int allowLoopbackHttp,
+        ref DcpBlob outNormalizedJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_ai_model_verify_archive(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string archivePathUtf8,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string descriptorJson,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_ai_model_verify_package(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string packageDirUtf8,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string descriptorJson,
+        int verifySha256Hashes,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_ai_model_check_disk_space(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string storageRootUtf8,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string descriptorJson,
+        ulong marginBytes,
+        out int outSufficient,
+        out ulong outRequiredBytes,
+        out ulong outAvailableBytes,
+        ref DcpBlob outErrorBlob);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_ai_model_cleanup_stale_temp(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string rootDirUtf8,
+        ref DcpBlob outRemovedPathsJson);
+
+    // ── F17: Binary TLV + JSON Applied Parameters & Committed Render ───────────
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_apply_params_json(
+        Session session,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string editStateJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_apply_params_binary(
+        Session session,
+        [In] byte[] frameBytes,
+        nuint byteSize);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_render_committed(
+        Session session,
+        ref RenderOptions options,
+        out Buffer outBuffer,
+        IntPtr outRoi);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_create_hsl_probe_committed(
+        Session session,
+        ref RenderOptions options,
+        ulong sourceRevision,
+        ulong requestRevision,
+        out IntPtr outProbe);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_committed(
+        Session session,
+        ref HDRImagePair source,
+        ref HDRRenderOptions options,
+        ref HDRImagePair result,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_roi_committed(
+        Session session,
+        ref HDRImagePair source,
+        ref HDRRenderOptions options,
+        IntPtr roi,
+        ref HDRImagePair result,
+        IntPtr outRoi,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_camera_raw_roi_committed(
+        Session session,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string file,
+        ref HDRRenderOptions options,
+        IntPtr roi,
+        ref HDRImagePair result,
+        IntPtr outRoi,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_file_roi_committed(
+        Session session,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string file,
+        ref HDRRenderOptions options,
+        IntPtr roi,
+        ref HDRImagePair result,
+        IntPtr outRoi,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_decode_camera_raw_committed(
+        IntPtr session,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string file,
+        ref HDRDecodeOptions options,
+        ref HDRImagePair result,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_geometry_size_committed(
+        Session session,
+        uint nativeWidth,
+        uint nativeHeight,
+        ref HDRRenderOptions options,
+        out uint width,
+        out uint height,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_roi_source_bounds_committed(
+        Session session,
+        uint fullSourceWidth,
+        uint fullSourceHeight,
+        ref HDRRenderOptions options,
+        IntPtr roi,
+        IntPtr outBounds,
+        ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_create_hsl_probe_committed(
+        Session session,
+        ref HDRImagePair source,
+        ref HDRRenderOptions options,
+        ulong sourceRevision,
+        ulong requestRevision,
+        out IntPtr outProbe,
+        ref HDRDiagnostic diagnostic);
+
+    // ── M5: GPU Surface Display, Resident Stats & Bounded Batch Concurrency ──
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_gpu_query_surface_caps(
+        uint gpuMode,
+        ref GpuSurfaceCaps outCaps);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_render_surface(
+        Session session,
+        ref RenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
+        ref GpuSurfaceDesc targetSurface,
+        IntPtr outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = nameof(sony2fuji_session_render_surface))]
+    internal static extern int sony2fuji_session_render_surface_with_stats(
+        Session session,
+        ref RenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
+        ref GpuSurfaceDesc targetSurface,
+        ref ImageStatsResult outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_session_render_surface_committed(
+        Session session,
+        ref RenderOptions options,
+        ref GpuSurfaceDesc targetSurface,
+        IntPtr outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = nameof(sony2fuji_session_render_surface_committed))]
+    internal static extern int sony2fuji_session_render_surface_committed_with_stats(
+        Session session,
+        ref RenderOptions options,
+        ref GpuSurfaceDesc targetSurface,
+        ref ImageStatsResult outStats,
+        IntPtr outRoi);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint sony2fuji_executor_recommended_concurrency(uint stageKind);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_display_surface(
+        ref HDRBuffer hdrPlane,
+        IntPtr sdrPlane,
+        float displayHeadroom,
+        float contentHeadroom,
+        uint flags,
+        ref GpuSurfaceDesc targetSurface);
 }

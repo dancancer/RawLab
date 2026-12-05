@@ -20,6 +20,7 @@ from .errors import AdapterError
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
 OPTIONAL_COMMANDS = {"analyze", "print_transfer", "save_preset", "sync_photo_edit"}
 COMMANDS = REQUIRED_COMMANDS | OPTIONAL_COMMANDS
+_WORKER_COMMANDS = {"validate_recipe", "info", "preview", "export", "analyze", "save_preset", "sync_photo_edit", "print_transfer"}
 RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}
 MAX_JSON_BYTES = 4 * 1024 * 1024
 IO_ERROR_STATUS = 3
@@ -110,6 +111,10 @@ class CliAdapter:
         self.environment = {**os.environ, **(environment or {})}
         self.capabilities = None
         self._processes = set()
+        self._worker = None
+        self._worker_stderr_task = None
+        self._worker_lock = asyncio.Lock()
+        self._supports_worker = False
         self._closed = False
 
     async def start(self):
@@ -125,6 +130,7 @@ class CliAdapter:
         if (not isinstance(commands, list) or any(not isinstance(c, str) for c in commands)
                 or not REQUIRED_COMMANDS.issubset(commands)):
             raise AdapterError("CLI is missing a required command")
+        self._supports_worker = result.get("worker_protocol") == 1
         supported = tuple(sorted(RECIPE_VERSIONS.intersection(versions)))
         result = {**result, "recipe_versions": list(supported),
                   "commands": [c for c in commands if c in COMMANDS]}
@@ -133,6 +139,7 @@ class CliAdapter:
 
     async def close(self):
         self._closed = True
+        await self._stop_worker()
         for process in tuple(self._processes):
             await self._stop(process)
 
@@ -159,7 +166,135 @@ class CliAdapter:
                         pass
                     await process.wait()
 
+    @staticmethod
+    async def _drain_stderr(stream):
+        if stream is None:
+            return
+        try:
+            while line := await stream.readline():
+                text = line.decode("utf-8", errors="replace").rstrip()
+                if text:
+                    logger.info("CLI diagnostics: %s", text)
+        except Exception:
+            pass
+
+    async def _stop_worker(self, worker=None):
+        with anyio.CancelScope(shield=True):
+            target = worker if worker is not None else self._worker
+            if target is not None:
+                await self._stop(target)
+                self._processes.discard(target)
+                if self._worker is target:
+                    self._worker = None
+            if self._worker_stderr_task is not None and (worker is None or worker is self._worker or self._worker is None):
+                self._worker_stderr_task.cancel()
+                await asyncio.gather(self._worker_stderr_task, return_exceptions=True)
+                self._worker_stderr_task = None
+
+    async def _ensure_worker(self):
+        if self._worker is not None and self._worker.returncode is None:
+            return self._worker
+        if self._worker is not None:
+            await self._stop_worker(self._worker)
+        launch = asyncio.create_task(asyncio.create_subprocess_exec(
+            str(self.config.cli), "--worker",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=self.environment,
+            start_new_session=os.name == "posix",
+            limit=MAX_JSON_BYTES,
+        ))
+        try:
+            worker = await asyncio.shield(launch)
+        except asyncio.CancelledError:
+            with anyio.CancelScope(shield=True):
+                worker = await launch
+                await self._stop(worker)
+            raise
+        self._processes.add(worker)
+        if self._closed:
+            await self._stop(worker)
+            self._processes.discard(worker)
+            raise AdapterError("Server is shutting down", "processing_error")
+        self._worker = worker
+        self._worker_stderr_task = asyncio.create_task(self._drain_stderr(worker.stderr))
+        return worker
+
+    @staticmethod
+    def _parse_envelope(raw_bytes, command, *, returncode=None):
+        try:
+            value = json.loads(raw_bytes)
+        except (ValueError, UnicodeError) as e:
+            raise AdapterError("CLI returned invalid JSON", "processing_error") from e
+        if (not isinstance(value, dict) or set(value) != {"protocol_version", "command", "ok", "result", "error"}
+                or type(value.get("protocol_version")) is not int
+                or value["protocol_version"] != 1 or value.get("command") != command
+                or type(value.get("ok")) is not bool):
+            raise AdapterError("CLI protocol or command mismatch", "processing_error")
+        if value["ok"]:
+            if (returncode is not None and returncode != 0) or not isinstance(value.get("result"), dict) or value.get("error") is not None:
+                raise AdapterError("CLI success envelope contradicts its exit status", "processing_error")
+            return Envelope(command, True, value["result"])
+        error = value.get("error")
+        if ((returncode is not None and returncode == 0) or value.get("result") is not None or not isinstance(error, dict)
+                or set(error) != {"code", "message", "status"}
+                or not isinstance(error.get("code"), str)
+                or error.get("code") not in {"invalid_argument", "unsupported", "io_error", "processing_error",
+                                              "out_of_memory", "output_io_error", "invalid_recipe",
+                                              "cancelled", "ai_not_ready", "license_required"}
+                or not isinstance(error.get("message"), str)
+                or (error.get("status") is not None and (type(error["status"]) is not int or not 1 <= error["status"] <= 9))):
+            raise AdapterError("CLI returned an invalid error envelope", "processing_error")
+        return Envelope(command, False, error=Error(error["code"], error["message"], error.get("status")))
+
+    async def _run_worker(self, command, args):
+        async with self._worker_lock:
+            if self._closed:
+                raise AdapterError("Server is shutting down", "processing_error")
+            try:
+                worker = await self._ensure_worker()
+            except OSError as e:
+                raise AdapterError(f"Could not execute CLI: {e}", "processing_error") from e
+            payload = (json.dumps(
+                {"protocol_version": 1, "args": [str(a) for a in args]},
+                ensure_ascii=False, allow_nan=False,
+            ) + "\n").encode("utf-8")
+            try:
+                async with asyncio.timeout(self.config.timeout):
+                    worker.stdin.write(payload)
+                    await worker.stdin.drain()
+                    line = await worker.stdout.readuntil(b"\n")
+                if len(line) > MAX_JSON_BYTES:
+                    raise AdapterError("CLI output exceeds the size limit", "processing_error")
+                return self._parse_envelope(line, command, returncode=None)
+            except asyncio.CancelledError:
+                await self._stop_worker(worker)
+                raise
+            except TimeoutError as e:
+                await self._stop_worker(worker)
+                raise AdapterError("CLI task timed out", "processing_error") from e
+            except asyncio.LimitOverrunError as e:
+                await self._stop_worker(worker)
+                raise AdapterError("CLI output exceeds the size limit", "processing_error") from e
+            except (asyncio.IncompleteReadError, BrokenPipeError, ConnectionResetError) as e:
+                await self._stop_worker(worker)
+                raise AdapterError("CLI worker exited unexpectedly", "processing_error") from e
+            except OSError as e:
+                await self._stop_worker(worker)
+                raise AdapterError(f"Could not communicate with CLI worker: {e}", "processing_error") from e
+            except AdapterError:
+                await self._stop_worker(worker)
+                raise
+
     async def _run(self, command, args):
+        if self._closed:
+            raise AdapterError("Server is shutting down", "processing_error")
+        if self._supports_worker and command in _WORKER_COMMANDS:
+            return await self._run_worker(command, args)
+        return await self._run_oneshot(command, args)
+
+    async def _run_oneshot(self, command, args):
         if self._closed:
             raise AdapterError("Server is shutting down", "processing_error")
         process = None
@@ -197,30 +332,7 @@ class CliAdapter:
                     group.create_task(process.wait())
             if stderr.result():
                 logger.info("CLI diagnostics: %s", stderr.result().decode("utf-8", errors="replace"))
-            try:
-                value = json.loads(stdout.result())
-            except (ValueError, UnicodeError) as e:
-                raise AdapterError("CLI returned invalid JSON", "processing_error") from e
-            if (not isinstance(value, dict) or set(value) != {"protocol_version", "command", "ok", "result", "error"}
-                    or type(value.get("protocol_version")) is not int
-                    or value["protocol_version"] != 1 or value.get("command") != command
-                    or type(value.get("ok")) is not bool):
-                raise AdapterError("CLI protocol or command mismatch", "processing_error")
-            if value["ok"]:
-                if process.returncode != 0 or not isinstance(value.get("result"), dict) or value.get("error") is not None:
-                    raise AdapterError("CLI success envelope contradicts its exit status", "processing_error")
-                return Envelope(command, True, value["result"])
-            error = value.get("error")
-            if (process.returncode == 0 or value.get("result") is not None or not isinstance(error, dict)
-                    or set(error) != {"code", "message", "status"}
-                    or not isinstance(error.get("code"), str)
-                    or error.get("code") not in {"invalid_argument", "unsupported", "io_error", "processing_error",
-                                                  "out_of_memory", "output_io_error", "invalid_recipe",
-                                                  "cancelled", "ai_not_ready", "license_required"}
-                    or not isinstance(error.get("message"), str)
-                    or (error.get("status") is not None and (type(error["status"]) is not int or not 1 <= error["status"] <= 9))):
-                raise AdapterError("CLI returned an invalid error envelope", "processing_error")
-            return Envelope(command, False, error=Error(error["code"], error["message"], error.get("status")))
+            return self._parse_envelope(stdout.result(), command, returncode=process.returncode)
         except TimeoutError as e:
             raise AdapterError("CLI task timed out", "processing_error") from e
         except ExceptionGroup as e:

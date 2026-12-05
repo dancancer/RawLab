@@ -30,6 +30,9 @@ import AppKit
         model.settings.set(.temperature, to: 8000); wait()
         check(model.neutral!.image === original, "WB never replaces the original")
         model.fullResolution = true; wait()
+        while model.detailLoading && Date() < Date().addingTimeInterval(30) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
         let exact = model.result!.image
         model.setInteracting(true)
         model.settings.setDenoiseParameter(.chroma, to: 68)
@@ -39,6 +42,10 @@ import AppKit
         }
         check(model.result?.image !== exact && model.neutral!.image === original, "Proxy publishes without changing original")
         model.setInteracting(false); wait()
-        check(model.result!.isFullResolution && model.neutral!.image === original, "Exact render retains original and native output")
+        while model.detailLoading && Date() < Date().addingTimeInterval(30) {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        check((!model.detailTiles.isEmpty || model.result!.isFullResolution) && model.neutral!.image === original,
+              "Exact render retains original and 1:1 tiled output")
     }
 }

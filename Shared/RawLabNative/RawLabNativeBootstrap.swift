@@ -1,0 +1,21 @@
+import Foundation
+import RawLabKit
+
+public enum RawLabNativeBootstrap {
+    private static let lock = NSLock()
+    private static var registered = false
+
+    public static func registerAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !registered else { return }
+        registered = true
+        RawLabCoreBackends.editStore = CoreEditStoreFactoryImpl()
+        RawLabCoreBackends.presetStore = CorePresetStoreFactoryImpl()
+        RawLabCoreBackends.transfer = CoreTransferBackendImpl()
+        RawLabCoreBackends.editRecipe = CoreEditRecipeBackendImpl()
+        RawLabCoreBackends.batchJournal = CoreBatchJournalBackendImpl()
+        RawLabCoreBackends.diagnostics = CoreDiagnosticsBackendImpl()
+        RawLabCoreBackends.aiModelPackage = CoreAIModelPackageBackendImpl()
+    }
+}

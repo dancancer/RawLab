@@ -3,7 +3,7 @@ import PhotosUI
 import SwiftUI
 
 struct IOSAdjustmentTransferView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     let kind: IOSAdjustmentSheet
     let settings: RawSettings
     var preset: AdjustmentPreset?

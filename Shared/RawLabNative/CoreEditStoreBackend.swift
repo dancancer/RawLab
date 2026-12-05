@@ -1,0 +1,256 @@
+import CSony2Fuji
+import Foundation
+import RawLabKit
+
+private func takeBlobData(_ blob: inout sony2fuji_blob) -> Data {
+    guard let bytes = blob.data, blob.size_bytes > 0 else { return Data() }
+    return Data(bytes: bytes, count: blob.size_bytes)
+}
+
+private func storeError(status: sony2fuji_status, store: OpaquePointer?) -> CoreBackendError {
+    let msg: String
+    if let store, let cStr = sony2fuji_store_last_error(store) {
+        let s = String(cString: cStr)
+        msg = s.isEmpty ? String(cString: sony2fuji_status_message(status)) : s
+    } else {
+        msg = String(cString: sony2fuji_status_message(status))
+    }
+    return CoreBackendError(status: Int32(status.rawValue), reason: "store", message: msg)
+}
+
+private final class NativeEditStoreInstance: CoreEditStoreInstance {
+    private let store: OpaquePointer
+    private let lock = NSLock()
+
+    init(dataDir: URL, isMac: Bool) throws {
+        var handle: OpaquePointer?
+        let platform = isMac ? SONY2FUJI_STORE_PLATFORM_MACOS : SONY2FUJI_STORE_PLATFORM_IOS
+        let status = dataDir.path.withCString { sony2fuji_store_open($0, platform, &handle) }
+        guard status == SONY2FUJI_STATUS_OK, let handle else {
+            throw CoreBackendError(
+                status: Int32(status.rawValue),
+                reason: "store_open",
+                message: String(cString: sony2fuji_status_message(status))
+            )
+        }
+        self.store = handle
+        // Warm the Edits domain (EditStoreSqlite::open initializes and migrates both Edits/edits.db and Presets/presets.db).
+        _ = try listEdits()
+    }
+
+    deinit {
+        sony2fuji_store_close(store)
+    }
+
+    func notifySequence() throws -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        var seq: UInt64 = 0
+        let status = sony2fuji_store_notify_sequence(store, 0, &seq)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return seq
+    }
+
+    func getEdit(photoKey: String, includeTombstone: Bool) throws -> CoreEditStoreEntry? {
+        lock.lock(); defer { lock.unlock() }
+        var found: Int32 = 0
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = photoKey.withCString { keyPtr in
+            sony2fuji_edits_get(store, keyPtr, includeTombstone ? 1 : 0, &found, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        guard found != 0 else { return nil }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue), reason: "corrupt", message: "Invalid edit entry JSON")
+        }
+        let identityObj = obj["identity"] ?? [String: Any]()
+        let stateObj = obj["state"] ?? [String: Any]()
+        let unknownObj = obj["unknown_slices"] ?? [String: Any]()
+        let identityData = try JSONSerialization.data(withJSONObject: identityObj, options: [.sortedKeys])
+        let stateData = try JSONSerialization.data(withJSONObject: stateObj, options: [.sortedKeys])
+        let unknownData = try JSONSerialization.data(withJSONObject: unknownObj, options: [.sortedKeys])
+        return CoreEditStoreEntry(
+            photoKey: obj["photo_key"] as? String ?? photoKey,
+            platformKind: obj["platform_kind"] as? String ?? "",
+            identityJSON: identityData,
+            stateJSON: stateData,
+            unknownSlicesJSON: unknownData,
+            rawUnusableBlob: obj["raw_unusable_blob"] as? String ?? "",
+            isUnusable: obj["is_unusable"] as? Bool ?? false,
+            deletedTombstone: obj["deleted_tombstone"] as? Bool ?? false,
+            updatedAtMs: (obj["updated_at_ms"] as? NSNumber)?.int64Value ?? 0
+        )
+    }
+
+    func upsertEdit(photoKey: String, recordJSON: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        let status = photoKey.withCString { keyPtr in
+            recordJSON.withCString { jsonPtr in
+                sony2fuji_edits_upsert(store, keyPtr, jsonPtr)
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+    }
+
+    func deleteEdit(photoKey: String, writeTombstone: Bool, clearMigration: Bool) throws {
+        lock.lock(); defer { lock.unlock() }
+        let status = photoKey.withCString { keyPtr in
+            sony2fuji_edits_delete(store, keyPtr, writeTombstone ? 1 : 0, clearMigration ? 1 : 0)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+    }
+
+    func listEdits() throws -> CoreEditStoreList {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = sony2fuji_edits_list(store, &blob)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue), reason: "corrupt", message: "Invalid edit list JSON")
+        }
+        return CoreEditStoreList(
+            keys: obj["keys"] as? [String] ?? [],
+            deleted: obj["deleted"] as? [String] ?? [],
+            unusable: obj["unusable"] as? [String] ?? []
+        )
+    }
+
+    func exportSnapshot() throws -> Data {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = sony2fuji_edits_export_snapshot(store, &blob)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return takeBlobData(&blob)
+    }
+
+    func getMigration(photoKey: String) throws -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        var found: Int32 = 0
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = photoKey.withCString { keyPtr in
+            sony2fuji_edits_get_migration(store, keyPtr, &found, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        guard found != 0 else { return nil }
+        return takeBlobData(&blob)
+    }
+
+    func upsertMigration(photoKey: String, migrationJSON: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        let status = photoKey.withCString { keyPtr in
+            migrationJSON.withCString { migPtr in
+                sony2fuji_edits_upsert_migration(store, keyPtr, migPtr)
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+    }
+}
+
+private final class NativePresetStoreInstance: CorePresetStoreInstance {
+    private let store: OpaquePointer
+    private let lock = NSLock()
+
+    init(dataDir: URL) throws {
+        var handle: OpaquePointer?
+        #if os(macOS)
+        let platform = SONY2FUJI_STORE_PLATFORM_MACOS
+        #elseif os(iOS)
+        let platform = SONY2FUJI_STORE_PLATFORM_IOS
+        #else
+        let platform = SONY2FUJI_STORE_PLATFORM_MACOS
+        #endif
+        let status = dataDir.path.withCString { sony2fuji_store_open($0, platform, &handle) }
+        guard status == SONY2FUJI_STATUS_OK, let handle else {
+            throw CoreBackendError(
+                status: Int32(status.rawValue),
+                reason: "store_open",
+                message: String(cString: sony2fuji_status_message(status))
+            )
+        }
+        self.store = handle
+        // Warm the Presets domain (EditStoreSqlite::open initializes and migrates both Edits/edits.db and Presets/presets.db).
+        _ = try listPresets()
+    }
+
+    deinit {
+        sony2fuji_store_close(store)
+    }
+
+    func notifySequence() throws -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        var seq: UInt64 = 0
+        let status = sony2fuji_store_notify_sequence(store, 1, &seq)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return seq
+    }
+
+    func upsertPreset(requestJSON: String) throws -> Data {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = requestJSON.withCString { reqPtr in
+            sony2fuji_presets_upsert(store, reqPtr, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return takeBlobData(&blob)
+    }
+
+    func getPreset(id: String) throws -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        var found: Int32 = 0
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = id.withCString { idPtr in
+            sony2fuji_presets_get(store, idPtr, 0, &found, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        guard found != 0 else { return nil }
+        return takeBlobData(&blob)
+    }
+
+    func listPresets() throws -> Data {
+        lock.lock(); defer { lock.unlock() }
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = sony2fuji_presets_list(store, &blob)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return takeBlobData(&blob)
+    }
+
+    func deletePreset(id: String, retireID: Bool) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        var deleted: Int32 = 0
+        let status = id.withCString { idPtr in
+            sony2fuji_presets_delete(store, idPtr, retireID ? 1 : 0, &deleted)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        return deleted != 0
+    }
+
+    func retirePresetID(_ id: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        let status = id.withCString { sony2fuji_presets_retire(store, $0) }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+    }
+}
+
+final class CoreEditStoreFactoryImpl: CoreEditStoreFactory {
+    func open(directory: URL, isMac: Bool) throws -> CoreEditStoreInstance? {
+        let resolved = directory.standardizedFileURL.resolvingSymlinksInPath()
+        guard resolved.lastPathComponent == "Edits" else { return nil }
+        return try NativeEditStoreInstance(dataDir: resolved.deletingLastPathComponent(), isMac: isMac)
+    }
+}
+
+final class CorePresetStoreFactoryImpl: CorePresetStoreFactory {
+    func open(directory: URL) throws -> CorePresetStoreInstance? {
+        let resolved = directory.standardizedFileURL.resolvingSymlinksInPath()
+        guard resolved.lastPathComponent == "Presets" else { return nil }
+        return try NativePresetStoreInstance(dataDir: resolved.deletingLastPathComponent())
+    }
+}

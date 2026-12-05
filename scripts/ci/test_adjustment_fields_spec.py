@@ -185,7 +185,7 @@ class AdjustmentFieldsSpecTests(unittest.TestCase):
         doc = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
         validate_spec_document(doc)
         over = copy.deepcopy(doc)
-        over["divergence_policy"]["max_divergent_fields"] = 59
+        over["divergence_policy"]["max_divergent_fields"] = doc["summary"]["divergent_fields"] - 1
         with self.assertRaisesRegex(AssertionError, r"exceeds max_divergent_fields"):
             validate_spec_document(over)
         missing_exp = copy.deepcopy(doc)

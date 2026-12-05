@@ -19,29 +19,33 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
     const bool reportsFallback = !facts.cpuAnalysis && facts.gpuMode != GpuMode::Off;
     GpuAdmission admission;
 
-    if (facts.displayInput && (facts.rawNoiseReduction || facts.unsupportedDisplayLens || force)) {
+    // 1. 显示输入（DisplayBuffer 与普通 X3F）的非 GPU 约束（RAW FBDD 降噪 / 不支持的镜头校正）
+    //    在任何 GPU 模式下都必须于输入阶段拒绝，并保留上一次的 lastBackend_。
+    if (facts.displayInput && (facts.rawNoiseReduction || facts.unsupportedDisplayLens)) {
         if (facts.normalX3f) {
             admission.x3fError = facts.rawNoiseReduction ? X3fAdmissionError::RawNoiseReduction
-                : facts.unsupportedDisplayLens ? X3fAdmissionError::LensCorrection
-                : X3fAdmissionError::ForceGpu;
+                : X3fAdmissionError::LensCorrection;
         }
         admission.unsupported = true;
         admission.rejectedAtInput = true;
-        if (!facts.rawNoiseReduction && !facts.unsupportedDisplayLens && force) {
-            admission.unsupportedReason = UnsupportedReason::ForceGpu;
-            admission.fallbackReason = GpuFallbackReason::DisplayInput;
-        }
         return admission;
     }
-    if (facts.displayInput && reportsFallback) {
-        admission.fallbackReason = GpuFallbackReason::DisplayInput;
+    // 2. 普通 X3F 仍沿用 CPU 参考滤镜路径；DisplayBuffer（JPEG/PNG/HEIC/TIFF）在有 GPU 后端时准入 GPU。
+    if (facts.normalX3f) {
+        if (force) {
+            admission.x3fError = X3fAdmissionError::ForceGpu;
+            admission.unsupported = true;
+            admission.rejectedAtInput = true;
+            admission.unsupportedReason = UnsupportedReason::ForceGpu;
+            admission.fallbackReason = GpuFallbackReason::DisplayInput;
+            return admission;
+        }
+        if (reportsFallback) {
+            admission.fallbackReason = GpuFallbackReason::DisplayInput;
+        }
     }
-    if (f.geometry && force) {
+    if (f.geometry && !facts.geometryGpuSupported && force) {
         admission.fallbackReason = GpuFallbackReason::Geometry;
-        return rejectForceGpu(admission);
-    }
-    if (facts.roiActive && force) {
-        admission.fallbackReason = GpuFallbackReason::UnsupportedCapability;
         return rejectForceGpu(admission);
     }
 
@@ -61,10 +65,11 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
             if (f.basicControls) return GpuFallbackReason::BasicV3Controls;
         }
         if (curvesGpuUnsupported) return GpuFallbackReason::Curves;
-        if (facts.c5Wavelet) return GpuFallbackReason::C5Wavelet;
+        if (facts.c5Wavelet && !facts.c5WaveletGpuSupported) return GpuFallbackReason::C5Wavelet;
         return GpuFallbackReason::GpuDisabled;
     };
-    if ((admission.cpuOnlyStages || facts.c5Wavelet) && force) {
+    const bool c5WaveletCpuOnly = facts.c5Wavelet && !facts.c5WaveletGpuSupported;
+    if ((admission.cpuOnlyStages || c5WaveletCpuOnly) && force) {
         admission.fallbackReason = cpuStageFallbackReason();
         return rejectForceGpu(admission);
     }
@@ -104,8 +109,8 @@ GpuAdmission admitGpuAfterLook(const GpuAdmissionFacts& facts, GpuAdmission admi
     } else {
         admission.sessionGpuPipeline = !admission.cpuOnlyStages && facts.gpuMode != GpuMode::Off;
     }
-    // 显示参考输入沿用参考 CPU 阶段；场景参考的 GPU 着色器契约不变。
-    if (facts.displayInput) admission.sessionGpuPipeline = false;
+    // 普通 X3F 仍沿用 CPU 参考路径；DisplayBuffer 与 ViewportROI 在有 GPU 后端时准入 GPU。
+    if (facts.normalX3f) admission.sessionGpuPipeline = false;
     if (look.lutRequiresCpu) {
         reportIfFirst(GpuFallbackReason::LutContract);
         if (force) {
@@ -114,7 +119,7 @@ GpuAdmission admitGpuAfterLook(const GpuAdmissionFacts& facts, GpuAdmission admi
         }
         admission.sessionGpuPipeline = false;
     }
-    admission.gpuPipeline = !facts.cpuAnalysis && admission.sessionGpuPipeline && !facts.roiActive;
+    admission.gpuPipeline = !facts.cpuAnalysis && admission.sessionGpuPipeline;
     return admission;
 }
 

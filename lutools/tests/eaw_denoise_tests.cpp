@@ -117,11 +117,21 @@ static void tiledChecks() {
         WaveletDenoiseDiagnostics diagnostics;
         require(applyWaveletDenoise(cached,options,&diagnostics,GpuMode::Auto,&cache,"odd-fixture")==ErrorCode::Success,
                 "cached C5 filtering");
-        require(diagnostics.applied && !diagnostics.gpuUsed,"Auto C5 uses CPU");
-        require(difference(cached,expected)<2e-6,"odd dimensions and corners match full-frame C5");
+        const bool gpuAvailable = eawGpuAvailable();
+        require(diagnostics.applied && diagnostics.gpuUsed == gpuAvailable,
+                "Auto C5 uses GPU when available and CPU otherwise");
+        const double cachedDiff = difference(cached, expected);
+        // 779x539 fixture normalizes base=1.2 to o.x~78 (1 ULP=7.63e-6) with energy~sigma^2 at scale 2.
+        const double gpuTol = gpuAvailable ? 2.5e-5 : 2e-6;
+        require(cachedDiff < gpuTol, "odd dimensions and corners match full-frame C5");
         auto fresh=source;
         require(applyWaveletDenoise(fresh,options)==ErrorCode::Success,"fresh C5 filtering");
-        require(difference(cached,fresh)==0,"changed strengths reuse only input statistics");
+        if (!gpuAvailable) {
+            require(difference(cached,fresh)==0,"changed strengths reuse only input statistics");
+        } else {
+            require(difference(fresh,expected)<2e-6,"CPU C5 matches reference within < 2e-6 NORM_INF");
+            require(difference(cached,fresh)<gpuTol,"GPU C5 matches CPU C5 within tolerance");
+        }
     }
     const WaveletDenoiseOptions options{true,10,72,100};
     const auto expected=reference(source,options);
@@ -133,13 +143,19 @@ static void tiledChecks() {
     }
     auto forced=source, automatic=source;
     WaveletDenoiseDiagnostics diagnostics;
-    require(applyWaveletDenoise(forced,options,&diagnostics,GpuMode::Force)==ErrorCode::Unsupported,
-            "C5 Force must reject unsupported GPU");
-    require(difference(forced,source)==0 && diagnostics.outcome==WaveletDenoiseOutcome::GpuFailure,
-            "Force failure is atomic");
+    if (eawGpuAvailable()) {
+        require(applyWaveletDenoise(forced,options,&diagnostics,GpuMode::Force)==ErrorCode::Success &&
+                diagnostics.applied && diagnostics.gpuUsed && difference(forced,expected)<2.5e-5,
+                "C5 Force executes on GPU within tolerance");
+    } else {
+        require(applyWaveletDenoise(forced,options,&diagnostics,GpuMode::Force)==ErrorCode::Unsupported,
+                "C5 Force must reject unsupported GPU");
+        require(difference(forced,source)==0 && diagnostics.outcome==WaveletDenoiseOutcome::GpuFailure,
+                "Force failure is atomic");
+    }
     require(applyWaveletDenoise(automatic,options,&diagnostics,GpuMode::Auto)==ErrorCode::Success &&
-            difference(automatic,expected)<2e-6,
-            "C5 Auto retains CPU fallback");
+            difference(automatic,expected)<(eawGpuAvailable() ? 2.5e-5 : 2e-6),
+            "C5 Auto retains parity across GPU/CPU fallback");
     auto zero=source;
     require(applyWaveletDenoise(zero,{true,0,0,100})==ErrorCode::Success && difference(zero,source)==0,
             "zero strengths preserve exact input");
@@ -154,6 +170,64 @@ static void tiledChecks() {
         require(std::abs(eaw::noiseScale(noiseModel)-std::clamp((relative-.02f)/.02f,0.f,1.f))<1e-6,
                 "low-noise strength ramp is continuous");
     }
+}
+
+static void retainedPyramidAndCancellationChecks() {
+    require(eaw::RetainedPyramid::fitsBudget({1024, 1024}), "1MP image fits 128 MiB RetainedPyramid budget");
+    require(!eaw::RetainedPyramid::fitsBudget({4096, 3072}), "12.5MP image exceeds 128 MiB RetainedPyramid budget");
+
+    ImageData source(779, 539);
+    std::mt19937 random(20261203);
+    std::normal_distribution<float> noise(0, 1);
+    for (int y = 0; y < source.height; ++y) {
+        for (int x = 0; x < source.width; ++x) {
+            const float base = x < 300 ? 0.12f : 0.65f;
+            const float sigma = std::sqrt(0.002f * base + 0.00002f);
+            source.at(x, y) = {base + sigma * noise(random), base + sigma * noise(random), base + sigma * noise(random)};
+        }
+    }
+    const cv::Mat rgb(source.height, source.width, CV_32FC3, source.pixels.data());
+    WaveletNoiseEstimateDiagnostics estimate;
+    const auto samples = flatSamples(rgb, estimate);
+    require(samples.size() >= 8, "retained pyramid fixture needs calibration");
+    const auto model = fitNoise(samples);
+    const WaveletDenoiseOptions options{true, 35, 65, 80};
+
+    for (int ts : {193, 512}) {
+        eaw::RetainedPyramid retained;
+        require(eaw::RetainedPyramid::fitsBudget(rgb.size()), "779x539 fits RetainedPyramid budget");
+        retained.allocate(rgb.size());
+        const auto analysisRetained = eaw::analyze(rgb, model, samples, ts, &retained);
+        const auto analysisTwoPass = eaw::analyze(rgb, model, samples, ts, nullptr);
+        const auto filteredRetained = eaw::filter(rgb, model, analysisRetained, options, 1.0f, ts, &retained);
+        const auto filteredTwoPass = eaw::filter(rgb, model, analysisTwoPass, options, 1.0f, ts, nullptr);
+        const double pyramidDiff = cv::norm(filteredRetained, filteredTwoPass, cv::NORM_INF);
+        require(pyramidDiff == 0.0, "single-pass RetainedPyramid must match two-pass EAW bit-identically");
+    }
+
+    // Verify ProcessingCancellation propagates cleanly out of parallel outer tiles
+    std::atomic<bool> cancelFlag{true};
+    std::atomic<bool> cancelLatch{false};
+    struct CancelGuard {
+        ProcessingCancellation prev;
+        CancelGuard(std::atomic<bool>& flag, std::atomic<bool>& latch) : prev(processingCancellation) {
+            processingCancellation = ProcessingCancellation{
+                +[](void* ctx) -> int32_t {
+                    return static_cast<std::atomic<bool>*>(ctx)->load(std::memory_order_acquire) ? 1 : 0;
+                },
+                &flag,
+                &latch
+            };
+        }
+        ~CancelGuard() { processingCancellation = prev; }
+    } guard(cancelFlag, cancelLatch);
+    bool caughtCancel = false;
+    try {
+        (void)eaw::analyze(rgb, model, samples, 256, nullptr);
+    } catch (const ProcessingCancelled&) {
+        caughtCancel = true;
+    }
+    require(caughtCancel, "ProcessingCancellation must propagate from outer EAW tile workers");
 }
 
 int main() {
@@ -171,6 +245,7 @@ int main() {
         require(error<2e-6,"v2 must reproduce the independent C5 reference");
         viewportSourceChecks();
         tiledChecks();
+        retainedPyramidAndCancellationChecks();
         return 0;
     } catch (const std::exception& error) {
         std::cerr<<error.what()<<'\n';

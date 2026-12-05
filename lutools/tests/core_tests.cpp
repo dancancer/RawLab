@@ -812,8 +812,15 @@ int main(int argc, char** argv) {
         checkPass(overflowRejected, "ImageData rejects unrepresentable pixel byte counts");
     }
 
+    auto createCpuSession = [](sony2fuji_session** out) {
+        sony2fuji_session_create(out);
+        if (out && *out) {
+            sony2fuji_gpu_config cfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cfg), SONY2FUJI_GPU_OFF};
+            sony2fuji_session_set_gpu_config(*out, &cfg);
+        }
+    };
     sony2fuji_session* session=nullptr;
-    sony2fuji_session_create(&session);
+    createCpuSession(&session);
     const unsigned char dngPixels[3] = {128, 70, 220};
     const std::string linearDngFixture = std::string(TEST_SOURCE_DIR) + "/tests/fixtures/linear-uncompressed.dng";
     {
@@ -1484,15 +1491,15 @@ int main(int argc, char** argv) {
             expectRejected(dualBigReq, "Dual-IFD BigTIFF traverses 8-byte nextIfdOffset to IFD1 primary");
         }
 
-        // SHOULD-FIX 1: parseExifOrientation must require count == 1 (count=3 with valueOffset=8 must not transpose as Orientation=8).
-        auto writeExifOrientJpg = [&](const std::filesystem::path& target, uint32_t orientCount, uint32_t orientValOrOffset) {
+        // SHOULD-FIX 1: parseExifOrientation must require count == 1 and accept SHORT(3)/LONG(4), mapping 0 -> 1.
+        auto writeExifOrientJpg = [&](const std::filesystem::path& target, uint32_t orientCount, uint32_t orientValOrOffset, uint16_t orientType = 3u) {
             std::vector<uint8_t> b = {0xFF, 0xD8, 0xFF, 0xE1};
             std::vector<uint8_t> app1 = {'E', 'x', 'i', 'f', 0x00, 0x00, 'I', 'I'};
             append16(app1, 42u, true);
             append32(app1, 8u, true);
             append16(app1, 1u, true);
             append16(app1, 0x0112u, true); // Orientation tag
-            append16(app1, 3u, true);      // SHORT
+            append16(app1, orientType, true);
             append32(app1, orientCount, true);
             append32(app1, orientValOrOffset, true);
             append32(app1, 0u, true);
@@ -1511,8 +1518,12 @@ int main(int argc, char** argv) {
         };
         const auto exifCount3Jpg = dir / "jpeg-exif-orient-count3-2000x1000.jpg";
         const auto exifCount1Jpg = dir / "jpeg-exif-orient-count1-2000x1000.jpg";
-        writeExifOrientJpg(exifCount3Jpg, 3u, 8u); // count=3, valueOffset=8 -> must NOT be read as Orientation=8
-        writeExifOrientJpg(exifCount1Jpg, 1u, 8u); // count=1, inline value=8 -> true Orientation=8 transpose
+        const auto exifLong8Jpg = dir / "jpeg-exif-orient-long8-2000x1000.jpg";
+        const auto exifLong0Jpg = dir / "jpeg-exif-orient-long0-2000x1000.jpg";
+        writeExifOrientJpg(exifCount3Jpg, 3u, 8u, 3u); // count=3, valueOffset=8 -> must NOT be read as Orientation=8
+        writeExifOrientJpg(exifCount1Jpg, 1u, 8u, 3u); // count=1, inline SHORT=8 -> true Orientation=8 transpose
+        writeExifOrientJpg(exifLong8Jpg, 1u, 8u, 4u);  // count=1, inline LONG=8 -> true Orientation=8 transpose
+        writeExifOrientJpg(exifLong0Jpg, 1u, 0u, 4u);  // count=1, inline LONG=0 -> normalized to 1 (no transpose)
         {
             sony2fuji_session* orientSession = nullptr;
             sony2fuji_session_create(&orientSession);
@@ -1533,11 +1544,21 @@ int main(int argc, char** argv) {
             checkPass(exifCount3St != SONY2FUJI_STATUS_OK && exifCount3St != SONY2FUJI_STATUS_INVALID_ARGUMENT,
                   "Exif Orientation with count=3 and offset=8 is ignored instead of transposing 2000x1000");
 
+            const std::string exifLong0JpgStr = exifLong0Jpg.string();
+            exifReq.input_path = exifLong0JpgStr.c_str();
+            const auto exifLong0St = sony2fuji_process(orientSession, &exifReq, nullptr);
+            checkPass(exifLong0St != SONY2FUJI_STATUS_OK && exifLong0St != SONY2FUJI_STATUS_INVALID_ARGUMENT,
+                  "Exif LONG Orientation=0 normalizes to 1 without transposing 2000x1000");
+
             const std::string exifCount1JpgStr = exifCount1Jpg.string();
             exifReq.input_path = exifCount1JpgStr.c_str();
             exifReq.lut_path = absentLut.c_str();
             exifReq.lut_strength = 1.0f;
             expectRejected(exifReq, "Exif Orientation with count=1 and value=8 still transposes 2000x1000 in preflight", orientSession);
+
+            const std::string exifLong8JpgStr = exifLong8Jpg.string();
+            exifReq.input_path = exifLong8JpgStr.c_str();
+            expectRejected(exifReq, "Exif LONG Orientation=8 transposes 2000x1000 in preflight", orientSession);
             sony2fuji_session_destroy(orientSession);
         }
 
@@ -2405,7 +2426,7 @@ int main(int argc, char** argv) {
     checkPass(sony2fuji_process(session,&r,&out)==SONY2FUJI_STATUS_INVALID_ARGUMENT,"Non-finite exposure is rejected");
     sony2fuji_release_buffer(&out);
     sony2fuji_session_destroy(session);
-    sony2fuji_session_create(&session);
+    createCpuSession(&session);
     std::vector<unsigned char> detail(16*16*3);
     for (int y=0;y<16;++y) for (int x=0;x<16;++x) for (int c=0;c<3;++c)
         detail[(y*16+x)*3+c]=static_cast<unsigned char>((x*37+y*19+c*23)%220+10);

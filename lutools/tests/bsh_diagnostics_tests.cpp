@@ -348,6 +348,53 @@ int main() {
         REQUIRE(readPx(1, 1, 0) == 32768 && readPx(1, 1, 1) == 16384 && readPx(1, 1, 2) == 0);
     }
 
+    // 11. Large parallel (>65536 samples/pixels) determinism for diagnosePixelBuffer and encodeRgba16BufferFromFloatRgb
+    {
+        constexpr uint32_t w = 320, h = 256;
+        constexpr uint32_t rgbaStride = w * 4 + 12;
+        std::vector<uint8_t> px(static_cast<size_t>(rgbaStride) * h, 0);
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t off = static_cast<size_t>(y) * rgbaStride + x * 4u;
+                px[off + 0] = static_cast<uint8_t>((x * 3u + y) & 0xFFu);
+                px[off + 1] = static_cast<uint8_t>((x + y * 5u) & 0xFFu);
+                px[off + 2] = static_cast<uint8_t>((x * 7u + y * 2u) & 0xFFu);
+                px[off + 3] = 255;
+            }
+        }
+        auto buf = makeRgba8Buffer(px, w, h, rgbaStride);
+        sony2fuji_bsh_diagnose_options opts{SONY2FUJI_BSH_DIAGNOSIS_VERSION, sizeof(opts), 1, 0};
+        auto diagA = initDiag();
+        auto diagB = initDiag();
+        REQUIRE(sony2fuji_diagnose_image(&buf, &opts, &diagA) == SONY2FUJI_STATUS_OK);
+        REQUIRE(sony2fuji_diagnose_image(&buf, &opts, &diagB) == SONY2FUJI_STATUS_OK);
+        REQUIRE(diagA.sampled_pixels == uint64_t(w) * h);
+        REQUIRE(std::memcmp(&diagA, &diagB, sizeof(diagA)) == 0);
+
+        const uint64_t srcStride = static_cast<uint64_t>(w) * 12u + 16u;
+        std::vector<uint8_t> fStorage(static_cast<size_t>(srcStride) * h, 0);
+        for (uint32_t y = 0; y < h; ++y) {
+            float* row = reinterpret_cast<float*>(fStorage.data() + static_cast<size_t>(y) * srcStride);
+            for (uint32_t x = 0; x < w; ++x) {
+                row[x * 3 + 0] = float((x * 13 + y) % 256) / 255.0f;
+                row[x * 3 + 1] = float((x + y * 17) % 256) / 255.0f;
+                row[x * 3 + 2] = float((x * 5 + y * 11) % 256) / 255.0f;
+            }
+        }
+        auto enc16 = sony2fuji::encodeRgba16BufferFromFloatRgb(
+            reinterpret_cast<const float*>(fStorage.data()), w, h, srcStride, true);
+        REQUIRE(enc16.data != nullptr && enc16.width == w && enc16.height == h);
+        const uint8_t* outBytes = static_cast<const uint8_t*>(enc16.data);
+        const uint32_t tx = 319, ty = 255;
+        const float* lastSrcRow = reinterpret_cast<const float*>(fStorage.data() + static_cast<size_t>(ty) * srcStride);
+        const float vr = lastSrcRow[tx * 3 + 0];
+        const float expectedSrgb = vr <= 0.0031308f ? 12.92f * vr : 1.055f * std::pow(vr, 1.0f / 2.4f) - 0.055f;
+        const uint16_t expected16 = static_cast<uint16_t>(expectedSrgb * 65535.0f + 0.5f);
+        const size_t outOff = static_cast<size_t>(ty) * enc16.strideBytes + tx * 8u;
+        const uint16_t got16 = static_cast<uint16_t>(outBytes[outOff]) | (static_cast<uint16_t>(outBytes[outOff + 1]) << 8);
+        REQUIRE(std::abs(int(got16) - int(expected16)) <= 1);
+    }
+
     std::cout << "bsh_diagnostics_tests passed\n";
     return 0;
 }

@@ -10,6 +10,8 @@ struct EffectsParams {
     float grainAmount, grainSize, grainRoughness;
     uint grainToneCurve, grainFormatPreset;
     uint rowOffset, rows;
+    uint fullWidth, fullHeight;
+    float roiOffsetX, roiOffsetY, roiScaleX, roiScaleY;
 };
 
 float effectsSmooth(float value) {
@@ -51,21 +53,30 @@ kernel void photoEffects(
     device packed_float3* destination [[buffer(2)]],
     uint gid [[thread_position_in_grid]]) {
     if (gid >= params.width * params.rows) return;
-    const uint x = gid % params.width, y = gid / params.width + params.rowOffset;
+    const uint lx = gid % params.width, ly = gid / params.width + params.rowOffset;
+    const uint effW = params.fullWidth > 0u ? params.fullWidth : params.width;
+    const uint effH = params.fullHeight > 0u ? params.fullHeight : params.height;
+    uint x = lx, y = ly;
+    if (params.fullWidth > 0u && params.fullHeight > 0u) {
+        const float u = params.roiOffsetX + ((float(lx) + 0.5f) / float(params.width)) * params.roiScaleX;
+        const float v = params.roiOffsetY + ((float(ly) + 0.5f) / float(params.height)) * params.roiScaleY;
+        x = uint(clamp(int(floor(u * float(effW))), 0, int(effW) - 1));
+        y = uint(clamp(int(floor(v * float(effH))), 0, int(effH) - 1));
+    }
     float3 pixel = float3(source[gid]);
     if (params.vignetteAmount != 0) {
         const float circle = max(0.f, params.vignetteRoundness / 100);
-        const float shortSide = float(min(params.width, params.height));
-        const float axisX = (params.width * (1 - circle) + shortSide * circle) * 0.5f;
-        const float axisY = (params.height * (1 - circle) + shortSide * circle) * 0.5f;
+        const float shortSide = float(min(effW, effH));
+        const float axisX = (float(effW) * (1 - circle) + shortSide * circle) * 0.5f;
+        const float axisY = (float(effH) * (1 - circle) + shortSide * circle) * 0.5f;
         const float power = 2 + max(0.f, -params.vignetteRoundness / 100) * 6;
         const float radius = 0.35f + params.vignetteMidpoint * 0.01f;
         const float feather = params.vignetteFeather / 100;
         const float inner = radius * (1 - feather * 0.8f);
         const float outer = radius + feather * 0.4f;
         const float transition = max(outer - inner, 2.f / shortSide);
-        const float nx = abs((x + 0.5f - params.width * 0.5f) / axisX);
-        const float ny = abs((y + 0.5f - params.height * 0.5f) / axisY);
+        const float nx = abs((float(x) + 0.5f - float(effW) * 0.5f) / axisX);
+        const float ny = abs((float(y) + 0.5f - float(effH) * 0.5f) / axisY);
         const float distance = power == 2 ? sqrt(nx * nx + ny * ny) :
             pow(pow(nx, power) + pow(ny, power), 1 / power);
         float mask = effectsSmooth((distance - inner) / transition);

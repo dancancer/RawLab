@@ -690,6 +690,91 @@ sony2fuji_status sony2fuji_hdr_create_hsl_probe_json(
     sony2fuji_hdr_diagnostic_v1* diagnostic
 );
 
+sony2fuji_status sony2fuji_hdr_render_committed(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_roi_committed(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options,
+    const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_roi_result_v1* out_roi,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_camera_raw_roi_committed(
+    sony2fuji_session* session,
+    const char* file,
+    const sony2fuji_hdr_render_options_v1* options,
+    const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_roi_result_v1* out_roi,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_file_roi_committed(
+    sony2fuji_session* session,
+    const char* file,
+    const sony2fuji_hdr_render_options_v1* options,
+    const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_roi_result_v1* out_roi,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_decode_camera_raw_committed(
+    sony2fuji_session* session,
+    const char* file,
+    const sony2fuji_hdr_decode_options_v1* options,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_geometry_size_committed(
+    const sony2fuji_session* session,
+    uint32_t native_width,
+    uint32_t native_height,
+    const sony2fuji_hdr_render_options_v1* options,
+    uint32_t* width,
+    uint32_t* height,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_roi_source_bounds_committed(
+    const sony2fuji_session* session,
+    uint32_t full_source_width,
+    uint32_t full_source_height,
+    const sony2fuji_hdr_render_options_v1* options,
+    const sony2fuji_hdr_roi_v1* roi,
+    sony2fuji_hdr_roi_source_bounds_v1* out_bounds,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_create_hsl_probe_committed(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* options,
+    uint64_t source_revision,
+    uint64_t request_revision,
+    sony2fuji_hsl_probe** out_probe,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_display_surface(
+    const sony2fuji_hdr_buffer_v1* hdrPlane,
+    const sony2fuji_hdr_buffer_v1* sdrPlane,
+    float display_headroom,
+    float content_headroom,
+    uint32_t flags,
+    const sony2fuji_gpu_surface_desc_v1* target_surface
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -114,5 +114,21 @@ internal static class AdjustmentTransferRefinement
             return first.Mode == second.Mode && (first.IsIdentity && second.IsIdentity || first.Points.Count == second.Points.Count &&
                 first.Points.Zip(second.Points).All(pair => Math.Abs(pair.First.X - pair.Second.X) <= 1e-12 && Math.Abs(pair.First.Y - pair.Second.Y) <= 1e-12));
         });
+    internal static string ScaleValueJson(F field, System.Text.Json.JsonElement value, double strength)
+    {
+        if (!Native.IsNativeLibraryAvailable())
+            return value.GetRawText();
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_transfer_refinement_scale_json(field.ID(), value.GetRawText(), strength, ref outBlob, ref errBlob);
+        var scaledJson = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+            throw NativeDomainHelpers.MapTransferException(reason, message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+        return scaledJson;
+    }
+
     private static AdjustmentTransferException Unrepresentable(F field) => new(AdjustmentFailure.Unrepresentable, field.ID());
 }

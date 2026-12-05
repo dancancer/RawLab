@@ -1,6 +1,7 @@
 #include "sony2fuji/gpu/lut_gpu.h"
 
 #include "gpu/lut_gpu_internal.h"
+#include "gpu/gles_program_cache.h"
 
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>
@@ -29,7 +30,8 @@ struct GlesContext {
     bool ready = false;
 };
 
-std::mutex gles_mutex;
+// Thread-local GLES contexts eliminate cross-thread gles_mutex contention
+// while honoring EGL's one-thread-per-current-context constraint.
 
 const char* kComputeShaderSource =
     "#version 310 es\n"
@@ -69,42 +71,8 @@ const char* kComputeShaderSource =
     "    data[base + 2u] = outc.b;\n"
     "}\n";
 
-GLuint compileShader(GLenum type, const char* source) {
-    GLuint shader = glCreateShader(type);
-    if (shader == 0) {
-        return 0;
-    }
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-    GLint compiled = 0;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (compiled == GL_FALSE) {
-        glDeleteShader(shader);
-        return 0;
-    }
-    return shader;
-}
-
 GLuint createProgram() {
-    GLuint shader = compileShader(GL_COMPUTE_SHADER, kComputeShaderSource);
-    if (!shader) {
-        return 0;
-    }
-    GLuint program = glCreateProgram();
-    if (program == 0) {
-        glDeleteShader(shader);
-        return 0;
-    }
-    glAttachShader(program, shader);
-    glLinkProgram(program);
-    glDeleteShader(shader);
-    GLint linked = 0;
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    if (linked == GL_FALSE) {
-        glDeleteProgram(program);
-        return 0;
-    }
-    return program;
+    return sony2fuji::gles_detail::compileAndLinkComputeProgramCached("lut3d", kComputeShaderSource);
 }
 
 struct Binding {
@@ -228,11 +196,34 @@ sony2fuji::ErrorCode initContext(GlesContext& context) {
     return sony2fuji::ErrorCode::Success;
 }
 
+struct ThreadOwnedGlesContext {
+    GlesContext value;
+    ~ThreadOwnedGlesContext() {
+        if (value.display == EGL_NO_DISPLAY) return;
+        if (value.program != 0 && value.context != EGL_NO_CONTEXT && value.surface != EGL_NO_SURFACE) {
+            Binding binding(value);
+            if (binding.bound) {
+                glDeleteProgram(value.program);
+            }
+            value.program = 0;
+        }
+        if (value.context != EGL_NO_CONTEXT) {
+            eglDestroyContext(value.display, value.context);
+            value.context = EGL_NO_CONTEXT;
+        }
+        if (value.surface != EGL_NO_SURFACE) {
+            eglDestroySurface(value.display, value.surface);
+            value.surface = EGL_NO_SURFACE;
+        }
+        value = GlesContext{};
+    }
+};
+
 GlesContext* getGlesContext(sony2fuji::ErrorCode& status) {
-    static GlesContext context;
+    static thread_local ThreadOwnedGlesContext tlsContext;
+    GlesContext& context = tlsContext.value;
     status = sony2fuji::ErrorCode::Success;
-    // 调用方持有 gles_mutex。失败不缓存比 TTL 少一套计时状态，下一次调用即可重试；
-    // 释放失败尝试的资源，避免连续失败耗尽 EGL 资源后无法恢复。
+    // Thread-local context needs no global gles_mutex. 失败不缓存，下一次调用即可重试并释放失败尝试的资源。
     if (!context.ready) {
         status = initContext(context);
         if (status != sony2fuji::ErrorCode::Success) {
@@ -332,7 +323,6 @@ ErrorCode applyLutGlesStatus(const LUT3D& lut, ImageData& image, size_t* complet
         *completedPixels = 0;
     }
     size_t completed = 0;
-    std::lock_guard<std::mutex> lock(gles_mutex);
     ErrorCode initStatus = ErrorCode::Success;
     GlesContext* context = getGlesContext(initStatus);
     if (!context) {

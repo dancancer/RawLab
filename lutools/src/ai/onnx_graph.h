@@ -22,11 +22,17 @@ GraphSignature graphSignature(GraphKind kind, int tileSize);
 // 会话由后台任务单线程持有；只接受固定协议中的图。
 class OnnxGraph {
 public:
+    static constexpr int kRingSlots = 4;
+
     OnnxGraph(const std::string& path, GraphKind kind, int tileSize, Backend backend = Backend::Cpu, AIExecution execution = {});
     ~OnnxGraph();
     OnnxGraph(const OnnxGraph&) = delete;
     OnnxGraph& operator=(const OnnxGraph&) = delete;
     std::vector<float> run(const std::vector<std::vector<float>>& inputs);
+    float* inputSlotData(int slot, size_t inputIndex);
+    const float* runSlot(int slot, const std::vector<const float*>& externalInputs = {});
+    void runInto(const std::vector<const float*>& externalInputs, float* output, int slot = 0);
+    size_t outputElementCount() const noexcept;
     std::string backend() const;
     static std::string runtimeVersion();
 private:

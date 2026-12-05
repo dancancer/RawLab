@@ -79,7 +79,7 @@ extension EditorModel {
         let preview = geometryPreviewSettings
         let interactive = geometryDraft == nil && scheduler.interacting && !forceExact && preview.geometrySettings.isIdentity
         let work = renderWork(file: file, preview: preview,
-                              edge: interactive || !fullResolution ? renderPreviewLongEdge : nil,
+                              edge: renderPreviewLongEdge,
                               pass: interactive ? .interactive : .exact)
         exactPreviewCache.useScope(work.previewScope)
         _ = scheduler.submit(work, fileID: file.standardizedFileURL.path, pass: work.pass)
@@ -106,7 +106,15 @@ extension EditorModel {
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
         return RenderWork(file: file, settings: preview, source: source, lut: effectiveLUT,
                           edge: edge, pass: pass,
-                          draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil, previewScope: scope)
+                          draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
+                          previewScope: scope, includeClipping: clippingOverlayEnabled)
+    }
+
+    func setClippingOverlayEnabled(_ enabled: Bool) {
+        guard clippingOverlayEnabled != enabled else { return }
+        clippingOverlayEnabled = enabled
+        guard enabled, file != nil, !settings.isHDREditing, geometryDraft == nil, result?.clipping == nil else { return }
+        schedule(forceExact: !scheduler.interacting)
     }
 
     func launchNextRender() {
@@ -160,7 +168,8 @@ extension EditorModel {
                     self.originalCache = nil
                     self.geometryReferenceCache = nil
                     if let original = try activeEngine.render(work.file, settings: work.settings.neutralSettings, lut: nil, edge: nil,
-                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap) {
+                                                              referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                              includeClipping: false) {
                         self.originalCache = (originalKey, original)
                     }
                 }
@@ -178,16 +187,18 @@ extension EditorModel {
                 } else {
                     neutral = try activeEngine.render(work.file, settings: work.settings.neutralGeometrySettings,
                                                       lut: nil, edge: nil,
-                                                      referenceLongEdge: MacReferenceFramePolicy.longEdgeCap)
+                                                      referenceLongEdge: MacReferenceFramePolicy.longEdgeCap,
+                                                      includeClipping: false)
                     if let neutral { self.geometryReferenceCache = (key, neutral) }
                 }
                 let result = try activeEngine.render(work.file, settings: work.settings, lut: work.lut,
                                                      edge: work.edge, output: nil,
                                                      interactive: work.pass == .interactive,
-                                                     viewportPreview: work.edge != nil)
+                                                     viewportPreview: work.edge != nil,
+                                                     includeClipping: work.includeClipping)
                 let origSize: CGSize? = self.originalCache.map {
-                    CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.image.width),
-                           height: CGFloat($0.frame.nativeHeight ?? $0.frame.image.height))
+                    CGSize(width: CGFloat($0.frame.nativeWidth ?? $0.frame.pixelWidth),
+                           height: CGFloat($0.frame.nativeHeight ?? $0.frame.pixelHeight))
                 }
                 DispatchQueue.main.async {
                     self.finish(request, neutral: neutral, result: result, failure: nil, originalSourceSize: origSize)
@@ -249,8 +260,8 @@ extension EditorModel {
                     self.sourceNativeSize = originalSourceSize
                 } else if request.value.settings.geometrySettings.isIdentity {
                     self.sourceNativeSize = CGSize(
-                        width: CGFloat(result.nativeWidth ?? result.image.width),
-                        height: CGFloat(result.nativeHeight ?? result.image.height)
+                        width: CGFloat(result.nativeWidth ?? result.pixelWidth),
+                        height: CGFloat(result.nativeHeight ?? result.pixelHeight)
                     )
                 }
                 if request.value.settings.isHDREditing { self.error = request.value.settings.hdr?.missingResourceMessage }
@@ -295,20 +306,21 @@ extension EditorModel {
                 hslAcceptedRequest = request
                 hslAcceptedSettings = settings
                 if completion == .publishInteractive {
-                    statusState = .interactive(result.image.width, result.image.height)
+                    statusState = .interactive(result.pixelWidth, result.pixelHeight)
                 } else {
                     DiagnosticCenter.recordBreadcrumb(
                         category: "preview",
                         stage: "exactPreviewRendered",
                         message: "Exact preview rendered",
                         context: [
-                            "width": String(result.image.width),
-                            "height": String(result.image.height),
+                            "width": String(result.pixelWidth),
+                            "height": String(result.pixelHeight),
                             "fullResolution": String(result.isFullResolution),
                             "hdr": String(request.value.settings.isHDREditing),
                         ]
                     )
-                    statusState = .preview(result.image.width, result.image.height, original: result.isFullResolution)
+                    statusState = .preview(result.pixelWidth, result.pixelHeight, original: result.isFullResolution)
+                    scheduleDetailTilesIfNeeded()
                 }
             }
         case .discard, .ignored:
@@ -346,6 +358,7 @@ struct MacExactPreviewCache {
     func frames(for work: EditorModel.RenderWork) -> (neutral: RenderedImage, result: RenderedImage)? {
         guard work.pass == .exact, scope != nil, work.previewScope == scope,
               let entry = entries.first(where: { $0.edge == work.edge }) else { return nil }
+        if work.includeClipping && entry.result.clipping == nil { return nil }
         return (entry.neutral, entry.result)
     }
 
@@ -366,7 +379,7 @@ struct MacExactPreviewCache {
         var countedNeutrals = Set<ObjectIdentifier>()
         return entries.reduce(0) { $0 + $1.bytes }
             + entries.reduce(into: 0) { total, entry in
-                if countedNeutrals.insert(ObjectIdentifier(entry.neutral.image)).inserted {
+                if countedNeutrals.insert(ObjectIdentifier(entry.neutral.storageIdentity)).inserted {
                     total += Self.bytes(entry.neutral)
                 }
             }
@@ -374,6 +387,210 @@ struct MacExactPreviewCache {
 
     static func bytes(_ frame: RenderedImage) -> Int {
         let mask = frame.clipping.map { $0.bytesPerRow * $0.height } ?? 0
-        return frame.image.bytesPerRow * frame.image.height + mask + (frame.hdr?.image.byteCount ?? 0)
+        return frame.estimatedByteCount + mask + (frame.hdr?.image.byteCount ?? 0)
+    }
+}
+
+final class MacViewportTileEngine {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "rawlab.mac.viewport.tiles", qos: .userInitiated)
+    private let cache = ViewportTileCache(byteBudget: 112 * 1024 * 1024, maxCount: 36)
+    private var tileEngine: RenderEngine?
+    private var generation: UInt64 = 0
+
+    var cachedBytes: Int { lock.withLock { cache.totalBytes } }
+    var cachedTileCount: Int { lock.withLock { cache.tiles.count } }
+
+    func reset(forNewSource: Bool) {
+        lock.withLock {
+            generation &+= 1
+            _ = cache.resetIfFrameChanged(nil)
+            if forNewSource {
+                tileEngine?.releaseSurfaceCaches()
+                tileEngine = nil
+            }
+        }
+    }
+
+    func request(
+        file: URL,
+        settings: Adjustments,
+        lut: URL?,
+        nativeSize: CGSize,
+        request: PhotoDetailRequest,
+        renderID: UUID,
+        completion: @escaping ([PhotoDetailOverlay], Bool) -> Void
+    ) {
+        let specs = ViewportNative.pyramidTiles(
+            visibleRect: request.overscanRect,
+            fullNativeSize: nativeSize,
+            zoomScale: request.zoomScale,
+            baseScale: request.baseScale,
+            tileSize: ViewportNative.defaultTileSize,
+            overscanRing: 0
+        )
+        guard !specs.isEmpty else {
+            if Thread.isMainThread { completion([], false) }
+            else { DispatchQueue.main.async { completion([], false) } }
+            return
+        }
+
+        let (expectedGen, cachedOverlays, missingSpecs): (UInt64, [PhotoDetailOverlay], [PhotoDetailTileSpec]) = lock.withLock {
+            generation &+= 1
+            let gen = generation
+            _ = cache.resetIfFrameChanged(renderID)
+            var hits: [PhotoDetailOverlay] = []
+            var missing: [PhotoDetailTileSpec] = []
+            var hitKeys: [PhotoDetailTileKey] = []
+            for spec in specs {
+                if let overlay = cache.tiles[spec.key] {
+                    hits.append(overlay)
+                    hitKeys.append(spec.key)
+                } else {
+                    missing.append(spec)
+                }
+            }
+            cache.touch(hitKeys)
+            return (gen, hits, missing)
+        }
+
+        if missingSpecs.isEmpty {
+            if Thread.isMainThread { completion(cachedOverlays, false) }
+            else { DispatchQueue.main.async { completion(cachedOverlays, false) } }
+            return
+        }
+
+        if Thread.isMainThread { completion(cachedOverlays, true) }
+        else { DispatchQueue.main.async { completion(cachedOverlays, true) } }
+        let keepKeys = Set(specs.map(\.key))
+        queue.async { [weak self] in
+            guard let self else { return }
+            var currentOverlays = cachedOverlays
+            for spec in missingSpecs {
+                let stillValid = self.lock.withLock { self.generation == expectedGen }
+                guard stillValid else { return }
+                do {
+                    let activeTileEngine: RenderEngine = try self.lock.withLock {
+                        if let existing = self.tileEngine,
+                           existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+                            return existing
+                        }
+                        let created = try RenderEngine()
+                        self.tileEngine = created
+                        return created
+                    }
+                    let rendered = try activeTileEngine.renderViewportTile(
+                        file,
+                        settings: settings,
+                        lut: lut,
+                        normalizedRect: spec.normalizedRect,
+                        maxOutputLongEdge: spec.maxOutputLongEdge
+                    )
+                    let stillCurrent = self.lock.withLock { self.generation == expectedGen }
+                    guard stillCurrent else { return }
+                    let overlay = PhotoDetailOverlay(
+                        cgImage: rendered.image,
+                        beforeCGImage: nil,
+                        hdr: nil,
+                        beforeHDR: nil,
+                        normalizedRect: rendered.normalizedRect,
+                        pixelSize: CGSize(width: rendered.image.width, height: rendered.image.height),
+                        fullNativeSize: rendered.fullNativeSize,
+                        renderID: renderID,
+                        tileKey: spec.key
+                    )
+                    self.lock.withLock {
+                        _ = self.cache.store(overlay, keepKeys: keepKeys)
+                    }
+                    currentOverlays.removeAll { $0.tileKey == spec.key }
+                    currentOverlays.append(overlay)
+                } catch {
+                    continue
+                }
+            }
+            let finishedCurrent = self.lock.withLock { self.generation == expectedGen }
+            guard finishedCurrent else { return }
+            DispatchQueue.main.async { completion(currentOverlays, false) }
+        }
+    }
+}
+
+extension EditorModel {
+    func clearDetailTiles(evictCache: Bool = false) {
+        if evictCache {
+            viewportTileEngine.reset(forNewSource: false)
+        }
+        detailTiles = []
+        detailLoading = false
+        detailScale = 1
+    }
+
+    func updateDetailRequest(_ request: PhotoDetailRequest?) {
+        activeDetailRequest = request
+        guard let request else {
+            if !fullResolution {
+                clearDetailTiles()
+            }
+            return
+        }
+        scheduleDetailTilesIfNeeded(explicitRequest: request)
+    }
+
+    func scheduleDetailTilesIfNeeded(explicitRequest: PhotoDetailRequest? = nil) {
+        guard let file,
+              let result,
+              !settings.isHDREditing,
+              geometryDraft == nil,
+              !scheduler.interacting else {
+            clearDetailTiles()
+            return
+        }
+        let nativeW = CGFloat(result.nativeWidth ?? result.pixelWidth)
+        let nativeH = CGFloat(result.nativeHeight ?? result.pixelHeight)
+        guard nativeW > 0, nativeH > 0 else {
+            clearDetailTiles()
+            return
+        }
+        let effectiveRequest: PhotoDetailRequest
+        if let req = explicitRequest ?? activeDetailRequest {
+            effectiveRequest = req
+        } else if fullResolution, max(Int(nativeW), Int(nativeH)) > max(result.pixelWidth, result.pixelHeight) {
+            let nativeLong = max(nativeW, nativeH)
+            let baseLong = CGFloat(max(1, max(result.pixelWidth, result.pixelHeight)))
+            let baseScale = baseLong / max(1, nativeLong)
+            effectiveRequest = PhotoDetailRequest(
+                visibleRect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5),
+                overscanRect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5),
+                zoomScale: 1.0,
+                baseScale: baseScale,
+                maxOutputLongEdge: ViewportNative.defaultTileSize
+            )
+        } else {
+            clearDetailTiles()
+            return
+        }
+        let lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url
+        let expectedFile = file.standardizedFileURL
+        let expectedEditRev = editRevision
+        let expectedDraftRev = geometryDraftRevision
+        viewportTileEngine.request(
+            file: file,
+            settings: settings,
+            lut: lut,
+            nativeSize: CGSize(width: nativeW, height: nativeH),
+            request: effectiveRequest,
+            renderID: editRevision
+        ) { [weak self] overlays, loading in
+            guard let self else { return }
+            guard self.file?.standardizedFileURL == expectedFile,
+                  self.editRevision == expectedEditRev,
+                  self.geometryDraftRevision == expectedDraftRev,
+                  (self.fullResolution || self.activeDetailRequest != nil) else {
+                return
+            }
+            self.detailTiles = overlays
+            self.detailLoading = loading
+            self.detailScale = effectiveRequest.zoomScale
+        }
     }
 }

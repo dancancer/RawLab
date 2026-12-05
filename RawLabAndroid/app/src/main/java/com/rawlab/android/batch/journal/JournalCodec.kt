@@ -25,7 +25,7 @@ internal object JournalCodec {
     const val VERSION = 4
 
     fun snapshot(job: BatchJob, generation: String) = Properties().apply {
-        job.validate()
+        job.validateWithNative()
         setProperty("journal.version", VERSION.toString())
         setProperty("settings_mode", job.settingsMode.persisted)
         setProperty("journal.generation", generation)

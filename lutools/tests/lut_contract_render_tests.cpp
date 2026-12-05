@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lut_parser.h"
@@ -96,14 +97,33 @@ int main() {
     r.input_type=SONY2FUJI_INPUT_DISPLAY_BUFFER;r.input_is_linear=0;
     check(render(session,r,SONY2FUJI_GPU_OFF)==std::vector<unsigned char>(pixels.begin(),pixels.end()),"Source-display identity preserves already rendered input");
     {
+        sony2fuji_status contractForceStatus = SONY2FUJI_STATUS_OK;
+        check(render(session, r, SONY2FUJI_GPU_FORCE, &contractForceStatus).empty() &&
+                  contractForceStatus == SONY2FUJI_STATUS_UNSUPPORTED &&
+                  sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU &&
+                  sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_LUT_CONTRACT,
+              "Display buffer with CPU-only source-display contract LUT under Force returns UNSUPPORTED (LutContract)");
+
         auto displayNoLut = r;
         displayNoLut.lut_path = nullptr;
         displayNoLut.lut_strength = 0;
         sony2fuji_status displayForceStatus = SONY2FUJI_STATUS_OK;
-        check(render(session, displayNoLut, SONY2FUJI_GPU_FORCE, &displayForceStatus).empty() &&
+        const auto displayForceOut = render(session, displayNoLut, SONY2FUJI_GPU_FORCE, &displayForceStatus);
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+        if (displayForceStatus == SONY2FUJI_STATUS_OK) {
+            check(displayForceOut == std::vector<unsigned char>(pixels.begin(), pixels.end()),
+                  "Display buffer without LUT under Force succeeds on GPU with exact identity");
+        } else {
+            check(displayForceStatus == SONY2FUJI_STATUS_UNSUPPORTED &&
+                      sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
+                  "Display buffer without LUT under Force fails cleanly when no hardware GPU is available");
+        }
+#else
+        check(displayForceOut.empty() &&
                   displayForceStatus == SONY2FUJI_STATUS_UNSUPPORTED &&
                   sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU,
-              "Display buffer without LUT under Force returns UNSUPPORTED with Force GPU reason");
+              "Display buffer without LUT under Force without GPU backend returns UNSUPPORTED with Force GPU reason");
+#endif
     }
     write(path,contract("vlog-vgamut"));render(session,r,SONY2FUJI_GPU_OFF,&status);
     check(status==SONY2FUJI_STATUS_UNSUPPORTED,"Scene Log contract cannot recover scene light from a display image");
@@ -258,10 +278,16 @@ int main() {
             c5Req.lut_strength = 0;
             c5Req.input_type = SONY2FUJI_INPUT_BUFFER;
             c5Req.input_is_linear = 1;
-            sony2fuji_status c5ForceStatus = SONY2FUJI_STATUS_OK;
-            check(render(c5Session, c5Req, SONY2FUJI_GPU_FORCE, &c5ForceStatus).empty() &&
-                      c5ForceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
-                  "BasicV3 C5 wavelet under Force returns UNSUPPORTED across GPU=ON and GPU=OFF");
+            sony2fuji_status c5ForceStatus = SONY2FUJI_STATUS_PROCESSING_ERROR;
+            const auto c5ForceBytes = render(c5Session, c5Req, SONY2FUJI_GPU_FORCE, &c5ForceStatus);
+            if (rawlabtest::nativeGpuAvailable()) {
+                check(!c5ForceBytes.empty() && c5ForceStatus == SONY2FUJI_STATUS_OK &&
+                          sony2fuji_session_get_last_backend(c5Session) == rawlabtest::nativeBackend,
+                      "BasicV3 C5 wavelet under Force executes on native GPU");
+            } else {
+                check(c5ForceBytes.empty() && c5ForceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
+                      "BasicV3 C5 wavelet under Force returns UNSUPPORTED when native GPU is unavailable");
+            }
             sony2fuji_status c5AutoStatus = SONY2FUJI_STATUS_PROCESSING_ERROR;
             check(!render(c5Session, c5Req, SONY2FUJI_GPU_AUTO, &c5AutoStatus).empty() &&
                       c5AutoStatus == SONY2FUJI_STATUS_OK,

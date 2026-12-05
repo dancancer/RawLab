@@ -1014,6 +1014,32 @@ void runAppleTests() {
     if (const char* gainMap = std::getenv("RAWLAB_TEST_GAIN_MAP"); gainMap && *gainMap)
         expectUnsupported(gainMap, "External verified HDR gain-map JPEG", true);
 
+    {
+        // 单流 SDR JPEG 残留孤立 hdrgm / GContainer GainMap XMP（如微信压缩去掉了副图 GainMap）应按普通 SDR 正常解码。
+        const auto plainSdr = root / "plain-for-orphan-xmp.jpg";
+        checkPass(fixture.image && writeImage(plainSdr, CFSTR("public.jpeg"), fixture.image),
+                  "Generate baseline SDR JPEG for orphan XMP check");
+        std::ifstream plainIn(plainSdr, std::ios::binary);
+        std::vector<uint8_t> orphanBytes((std::istreambuf_iterator<char>(plainIn)), std::istreambuf_iterator<char>());
+        const std::string orphanXmp = std::string("http://ns.adobe.com/xap/1.0/\0", 29) +
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+            "<rdf:Description xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" "
+            "xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" hdrgm:Version=\"1.0\" Item:Semantic=\"GainMap\"/>"
+            "</rdf:RDF></x:xmpmeta>";
+        const uint16_t segLen = static_cast<uint16_t>(orphanXmp.size() + 2);
+        std::vector<uint8_t> app1{0xff, 0xe1, static_cast<uint8_t>(segLen >> 8), static_cast<uint8_t>(segLen & 0xff)};
+        app1.insert(app1.end(), orphanXmp.begin(), orphanXmp.end());
+        orphanBytes.insert(orphanBytes.begin() + 2, app1.begin(), app1.end());
+        const auto orphanPath = root / "orphan-hdrgm-sdr.jpg";
+        std::ofstream(orphanPath, std::ios::binary).write(
+            reinterpret_cast<const char*>(orphanBytes.data()), static_cast<std::streamsize>(orphanBytes.size()));
+        sony2fuji_buffer orphanBuf{};
+        checkPass(sony2fuji_load_display_image(orphanPath.u8string().c_str(), &orphanBuf) == SONY2FUJI_STATUS_OK &&
+                  orphanBuf.width > 0 && orphanBuf.height > 0,
+                  "Single-stream JPEG with orphan hdrgm/GContainer XMP decodes as SDR");
+        sony2fuji_release_buffer(&orphanBuf);
+    }
+
     const auto dng = root / "not-a-dng.dng";
     checkPass(fixture.image && writeImage(dng, CFSTR("public.tiff"), fixture.image),
           "Generate TIFF bytes with a DNG extension");

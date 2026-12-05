@@ -1,4 +1,7 @@
 #include "compute_denoise.h"
+#include "eaw_gpu.h"
+#include "gles_eaw_shader.h"
+#include "gles_program_cache.h"
 #include "gles_recovery.h"
 #include "compute_denoise_shader.h"
 #include "photo_film_optics_shader.h"
@@ -66,6 +69,8 @@ layout(std140, binding = 0) uniform Parameters {
     uint direction;
     uint sourceRow, outputRow, baseIndex, firmThreshold;
     vec4 vignette, grain;
+    vec4 roiRect;
+    uvec4 roiFullSize;
 };
 float readA(uint i) { return sourceA[i]; }
 float readB(uint i) { return sourceB[i]; }
@@ -77,6 +82,8 @@ class Device final : public FilterDevice {
     EGLDisplay display = EGL_NO_DISPLAY;
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
+    bool ownsContext = true;
+    bool ownsSurface = true;
     GLuint program = 0, constants = 0;
     FilterBufferPtr dummy;
     FilterBufferPool pool;
@@ -106,29 +113,48 @@ public:
                     program = 0;
                 }
             } catch (...) { }
-            eglDestroyContext(display, context);
+            if (ownsContext) {
+                eglDestroyContext(display, context);
+            }
             context = EGL_NO_CONTEXT;
         }
         if (surface != EGL_NO_SURFACE) {
-            eglDestroySurface(display, surface);
+            if (ownsSurface) {
+                eglDestroySurface(display, surface);
+            }
             surface = EGL_NO_SURFACE;
         }
         // Never terminate Android's process-wide display, shared with HWUI.
     }
-    void initialize() {
-        display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) throw GpuUnavailableError("EGL filter display unavailable");
-        const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
-        EGLConfig config{}; EGLint count = 0;
-        if (!eglChooseConfig(display, attributes, &config, 1, &count) || count == 0) throw GpuUnavailableError("EGL filter config unavailable");
-        const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-        surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
-        const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-        const auto previousApi = eglQueryAPI();
-        if (eglBindAPI(EGL_OPENGL_ES_API)) {
-            context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttributes);
+    void initialize(EGLDisplay nativeDisplay = EGL_NO_DISPLAY, EGLContext nativeContext = EGL_NO_CONTEXT,
+                    EGLSurface nativeSurface = EGL_NO_SURFACE) {
+        if (nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT && nativeSurface != EGL_NO_SURFACE) {
+            display = nativeDisplay;
+            context = nativeContext;
+            surface = nativeSurface;
+            ownsContext = false;
+            ownsSurface = false;
+        } else {
+            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
+                throw GpuUnavailableError("EGL filter display unavailable");
+            }
+            const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
+            EGLConfig config{}; EGLint count = 0;
+            if (!eglChooseConfig(display, attributes, &config, 1, &count) || count == 0) {
+                throw GpuUnavailableError("EGL filter config unavailable");
+            }
+            const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+            surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
+            ownsSurface = true;
+            const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+            const auto previousApi = eglQueryAPI();
+            if (eglBindAPI(EGL_OPENGL_ES_API)) {
+                context = eglCreateContext(display, config, nativeContext, contextAttributes);
+            }
+            if (previousApi != EGL_NONE) eglBindAPI(previousApi);
+            ownsContext = true;
         }
-        if (previousApi != EGL_NONE) eglBindAPI(previousApi);
         auto scope = activate();
         GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0;
         GLint64 bytes = 0;
@@ -144,17 +170,12 @@ public:
         dispatchLimit = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(groups) * groupSize, UINT32_MAX));
         const std::string source = std::string(prefix) + kFilmOpticsSharedShaderBody + filterShaderBody() +
             "\nvoid main() { filterPixel(baseIndex + gl_GlobalInvocationID.x); }\n";
-        const char* text = source.c_str();
-        const auto shader = glCreateShader(GL_COMPUTE_SHADER);
-        glShaderSource(shader, 1, &text, nullptr); glCompileShader(shader);
-        GLint ok = 0; glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            char log[4096]{}; glGetShaderInfoLog(shader, sizeof(log), nullptr, log); glDeleteShader(shader);
-            throw std::runtime_error(std::string("GLES filter shader: ") + log);
+        std::string shaderError;
+        program = gles_detail::compileAndLinkComputeProgramCached("denoise", source.c_str(), nullptr, &shaderError);
+        if (!program) {
+            throw std::runtime_error(shaderError.empty() ? "GLES filter shader compile/link failed"
+                : std::string("GLES filter shader: ") + shaderError);
         }
-        program = glCreateProgram(); glAttachShader(program, shader); glLinkProgram(program); glDeleteShader(shader);
-        glGetProgramiv(program, GL_LINK_STATUS, &ok);
-        if (!ok) throw std::runtime_error("GLES filter shader link failed");
         glGenBuffers(1, &constants); glBindBuffer(GL_UNIFORM_BUFFER, constants);
         glBufferData(GL_UNIFORM_BUFFER, sizeof(FilterParams), nullptr, GL_DYNAMIC_DRAW);
         dummy = createBuffer(1, nullptr);
@@ -221,8 +242,416 @@ public:
         } catch (...) {}
     }
 };
+
+class GlesEawDevice final : public EawDevice {
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLContext context = EGL_NO_CONTEXT;
+    EGLSurface surface = EGL_NO_SURFACE;
+    bool ownsContext = true;
+    bool ownsSurface = true;
+    GLuint programs[static_cast<int>(GlesEawKernel::Count)]{};
+    GLuint constants = 0;
+    FilterBufferPtr dummy;
+    FilterBufferPool pool;
+    size_t blockLimit = 0;
+    uint32_t dispatchLimit = 0;
+
+    FilterBufferPtr createBuffer(size_t count, const float* input) {
+        if (!count || count > blockLimit / sizeof(float)) {
+            throw GpuCapabilityLimitError("GLES C5 EAW buffer exceeds device limit");
+        }
+        auto buffer = std::make_unique<Buffer>();
+        glGenBuffers(1, &buffer->name);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer->name);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, static_cast<GLsizeiptr>(count * sizeof(float)), input, GL_DYNAMIC_COPY);
+        checked();
+        return buffer;
+    }
+
+    static EawShaderParams makeBaseParams(const EawGpuModel& model, const float opp3[3]) {
+        EawShaderParams p{};
+        for (int c = 0; c < 3; ++c) {
+            p.normA[c] = model.a[c];
+            p.normB[c] = model.b[c];
+            p.normR[c] = model.r[c];
+            p.sqrtB[c] = model.sqrtB[c];
+            p.opp[c] = opp3[c];
+        }
+        return p;
+    }
+
+    void runProgramThreads(GlesEawKernel kernel, EawShaderParams params, size_t totalItems,
+                           FilterBuffer* in0, FilterBuffer* in1, FilterBuffer* out0, FilterBuffer* out1) {
+        if (totalItems == 0) return;
+        glUseProgram(programs[static_cast<int>(kernel)]);
+        FilterBuffer* buffers[] = {
+            in0 ? in0 : dummy.get(),
+            in1 ? in1 : dummy.get(),
+            out0 ? out0 : dummy.get(),
+            out1 ? out1 : dummy.get()
+        };
+        for (GLuint i = 0; i < 4; ++i) {
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, static_cast<Buffer&>(buffers[i]->underlying()).name);
+        }
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, constants);
+        const uint32_t total = static_cast<uint32_t>(totalItems);
+        for (uint32_t offset = 0; offset < total;) {
+            const uint32_t chunk = std::min(dispatchLimit, total - offset);
+            params.extra = offset;
+            glBindBuffer(GL_UNIFORM_BUFFER, constants);
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(params), &params);
+            glDispatchCompute((chunk + groupSize - 1u) / groupSize, 1, 1);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            checked();
+            offset += chunk;
+        }
+        for (GLuint i = 0; i < 4; ++i) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
+    }
+
+    void runProgramGroups(GlesEawKernel kernel, const EawShaderParams& params, uint32_t numGroups,
+                          FilterBuffer* in0, FilterBuffer* out0) {
+        if (numGroups == 0) return;
+        glUseProgram(programs[static_cast<int>(kernel)]);
+        FilterBuffer* buffers[] = {
+            in0 ? in0 : dummy.get(),
+            dummy.get(),
+            out0 ? out0 : dummy.get(),
+            dummy.get()
+        };
+        for (GLuint i = 0; i < 4; ++i) {
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, static_cast<Buffer&>(buffers[i]->underlying()).name);
+        }
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, constants);
+        glBindBuffer(GL_UNIFORM_BUFFER, constants);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(params), &params);
+        glDispatchCompute(numGroups, 1, 1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+        checked();
+        for (GLuint i = 0; i < 4; ++i) glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
+    }
+
+public:
+    ~GlesEawDevice() override {
+        if (context != EGL_NO_CONTEXT) {
+            try {
+                auto scope = activate();
+                pool.clear();
+                dummy.reset();
+                if (constants) {
+                    glDeleteBuffers(1, &constants);
+                    constants = 0;
+                }
+                for (GLuint& prog : programs) {
+                    if (prog) {
+                        glDeleteProgram(prog);
+                        prog = 0;
+                    }
+                }
+            } catch (...) {}
+            if (ownsContext) {
+                eglDestroyContext(display, context);
+            }
+            context = EGL_NO_CONTEXT;
+        }
+        if (surface != EGL_NO_SURFACE) {
+            if (ownsSurface) {
+                eglDestroySurface(display, surface);
+            }
+            surface = EGL_NO_SURFACE;
+        }
+    }
+
+    void initialize(EGLDisplay nativeDisplay = EGL_NO_DISPLAY, EGLContext nativeContext = EGL_NO_CONTEXT,
+                    EGLSurface nativeSurface = EGL_NO_SURFACE) {
+        if (nativeDisplay != EGL_NO_DISPLAY && nativeContext != EGL_NO_CONTEXT && nativeSurface != EGL_NO_SURFACE) {
+            display = nativeDisplay;
+            context = nativeContext;
+            surface = nativeSurface;
+            ownsContext = false;
+            ownsSurface = false;
+        } else {
+            display = nativeDisplay != EGL_NO_DISPLAY ? nativeDisplay : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            if (display == EGL_NO_DISPLAY || (nativeDisplay == EGL_NO_DISPLAY && !eglInitialize(display, nullptr, nullptr))) {
+                throw GpuUnavailableError("EGL C5 EAW display unavailable");
+            }
+            const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE};
+            EGLConfig config{};
+            EGLint count = 0;
+            if (!eglChooseConfig(display, attributes, &config, 1, &count) || count == 0) {
+                throw GpuUnavailableError("EGL C5 EAW config unavailable");
+            }
+            const EGLint surfaceAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+            surface = eglCreatePbufferSurface(display, config, surfaceAttributes);
+            ownsSurface = true;
+            const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+            const auto previousApi = eglQueryAPI();
+            if (eglBindAPI(EGL_OPENGL_ES_API)) {
+                context = eglCreateContext(display, config, nativeContext, contextAttributes);
+            }
+            if (previousApi != EGL_NONE) eglBindAPI(previousApi);
+            ownsContext = true;
+        }
+        auto scope = activate();
+        GLint major = 0, minor = 0, invocations = 0, size = 0, groups = 0, blocks = 0, shmem = 0;
+        GLint64 bytes = 0;
+        glGetIntegerv(GL_MAJOR_VERSION, &major);
+        glGetIntegerv(GL_MINOR_VERSION, &minor);
+        glGetIntegerv(GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &invocations);
+        glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_SIZE, 0, &size);
+        glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &groups);
+        glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &blocks);
+        glGetIntegerv(GL_MAX_COMPUTE_SHARED_MEMORY_SIZE, &shmem);
+        glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &bytes);
+        if (major < 3 || (major == 3 && minor < 1) || invocations < int(groupSize) || size < int(groupSize) ||
+            groups <= 0 || blocks < 4 || shmem < 3072 || bytes <= 0) {
+            throw GpuUnavailableError("GLES 3.1 C5 EAW limits unavailable");
+        }
+        blockLimit = static_cast<size_t>(bytes);
+        dispatchLimit = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(groups) * groupSize, UINT32_MAX));
+
+        static const char* kProgramNames[static_cast<int>(GlesEawKernel::Count)] = {
+            "eaw_normalize",
+            "eaw_filter_scale",
+            "eaw_energy_reduce1",
+            "eaw_energy_reduce2",
+            "eaw_extract_patch",
+            "eaw_inv_opp_diff",
+            "eaw_gauss_h",
+            "eaw_gauss_v",
+            "eaw_restore_center"
+        };
+        for (int k = 0; k < static_cast<int>(GlesEawKernel::Count); ++k) {
+            const std::string src = glesEawShaderSource(static_cast<GlesEawKernel>(k));
+            std::string shaderError;
+            programs[k] = gles_detail::compileAndLinkComputeProgramCached(
+                kProgramNames[k], src.c_str(), nullptr, &shaderError);
+            if (!programs[k]) {
+                throw std::runtime_error(shaderError.empty() ? "GLES C5 EAW shader compile/link failed"
+                    : std::string("GLES C5 EAW shader: ") + shaderError);
+            }
+        }
+        glGenBuffers(1, &constants);
+        glBindBuffer(GL_UNIFORM_BUFFER, constants);
+        glBufferData(GL_UNIFORM_BUFFER, sizeof(EawShaderParams), nullptr, GL_DYNAMIC_DRAW);
+        dummy = createBuffer(1, nullptr);
+        checked();
+    }
+
+    std::unique_ptr<FilterContext> activate() override {
+        if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) {
+            throw std::runtime_error("GLES C5 EAW initialization failed");
+        }
+        return std::make_unique<Binding>(
+            display, surface, context,
+            [](void* ctx) { static_cast<FilterBufferPool*>(ctx)->trimIdleToBudget(); },
+            &pool);
+    }
+
+    size_t maxBufferFloats() const override { return blockLimit / sizeof(float); }
+    void trimPool() override { pool.trimIdleToBudget(); }
+
+    FilterBufferPtr allocate(size_t count, const float* input = nullptr) override {
+        if (!count || count > blockLimit / sizeof(float)) {
+            throw GpuCapabilityLimitError("GLES C5 EAW buffer exceeds device limit");
+        }
+        return pool.acquire(count, input,
+            [this](size_t n, const float* data) { return createBuffer(n, data); },
+            [this](FilterBuffer& buf, size_t n, const float* data) { write(buf, n, data); });
+    }
+
+    void write(FilterBuffer& buffer, size_t count, const float* input) override {
+        if (!count || count > blockLimit / sizeof(float)) {
+            throw GpuCapabilityLimitError("GLES C5 EAW buffer exceeds device limit");
+        }
+        if (!input) return;
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, static_cast<Buffer&>(buffer.underlying()).name);
+        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(float)), input);
+        checked();
+    }
+
+    void read(FilterBuffer& buffer, size_t count, float* output) override {
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, static_cast<Buffer&>(buffer.underlying()).name);
+        const auto bytes = static_cast<GLsizeiptr>(count * sizeof(float));
+        const auto mapped = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, bytes, GL_MAP_READ_BIT);
+        if (!mapped) {
+            checked();
+            throw std::runtime_error("GLES C5 EAW readback failed");
+        }
+        std::memcpy(output, mapped, static_cast<size_t>(bytes));
+        if (!glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)) {
+            checked();
+            throw std::runtime_error("GLES C5 EAW buffer contents lost");
+        }
+        checked();
+    }
+
+    void clearErrors() override {
+        try {
+            auto scope = activate();
+            while (glGetError() != GL_NO_ERROR) {}
+        } catch (...) {}
+    }
+
+    void dispatchNormalizeOpponent(
+        FilterBuffer& srcRgb, FilterBuffer& coarse,
+        int srcWidth, int regionX, int regionY, int regionW, int regionH,
+        const EawGpuModel& model, const float opp3[3]) override
+    {
+        auto p = makeBaseParams(model, opp3);
+        p.srcWidth = uint32_t(srcWidth);
+        p.outWidth = uint32_t(regionW);
+        p.outHeight = uint32_t(regionH);
+        p.regionX = uint32_t(regionX);
+        p.regionY = uint32_t(regionY);
+        runProgramThreads(GlesEawKernel::NormalizeOpponent, p, size_t(regionW) * size_t(regionH),
+                          &srcRgb, nullptr, &coarse, nullptr);
+    }
+
+    void dispatchFilterScale(
+        FilterBuffer& coarse, FilterBuffer& next,
+        FilterBuffer* detail, FilterBuffer* filtered,
+        int inW, int inH, int outW, int outH,
+        int offsetX, int offsetY, int step, const float invVar[3],
+        int restoredOffsetX, int restoredOffsetY, int restoredW, int restoredH,
+        const float thresholds[3], uint32_t flags) override
+    {
+        EawShaderParams p{};
+        p.inWidth = uint32_t(inW);
+        p.inHeight = uint32_t(inH);
+        p.outWidth = uint32_t(outW);
+        p.outHeight = uint32_t(outH);
+        p.offsetX = offsetX;
+        p.offsetY = offsetY;
+        p.step = uint32_t(step);
+        p.restoredOffsetX = restoredOffsetX;
+        p.restoredOffsetY = restoredOffsetY;
+        p.restoredWidth = uint32_t(restoredW);
+        p.restoredHeight = uint32_t(restoredH);
+        p.flags = flags;
+        for (int c = 0; c < 3; ++c) {
+            p.invVar[c] = invVar[c];
+            p.thresholds[c] = thresholds[c];
+        }
+        FilterBuffer* out1 = (flags & 1u) ? detail : filtered;
+        runProgramThreads(GlesEawKernel::FilterScale, p, size_t(outW) * size_t(outH),
+                          &coarse, nullptr, &next, out1);
+    }
+
+    void dispatchEnergyReduce(
+        FilterBuffer& detail, FilterBuffer& partial, FilterBuffer& tileEnergyOut,
+        int detailW, int detailH, int centerOffsetX, int centerOffsetY, int centerW, int centerH,
+        size_t outFloatOffset) override
+    {
+        (void)detailH;
+        const uint32_t count = uint32_t(centerW) * uint32_t(centerH);
+        const uint32_t numWg = (count + 127u) / 128u;
+        EawShaderParams p1{};
+        p1.inWidth = uint32_t(detailW);
+        p1.outWidth = uint32_t(centerW);
+        p1.offsetX = centerOffsetX;
+        p1.offsetY = centerOffsetY;
+        p1.count = count;
+        runProgramGroups(GlesEawKernel::EnergyReduce1, p1, numWg, &detail, &partial);
+
+        EawShaderParams p2{};
+        p2.count = numWg;
+        p2.extra = static_cast<uint32_t>(outFloatOffset);
+        runProgramGroups(GlesEawKernel::EnergyReduce2, p2, 1u, &partial, &tileEnergyOut);
+    }
+
+    void dispatchExtractPatch(
+        FilterBuffer& detail, FilterBuffer& patchOut,
+        int detailW, int srcOffsetX, int srcOffsetY,
+        int dstOffsetX, int dstOffsetY, int copyW, int copyH,
+        size_t patchBaseFloats) override
+    {
+        EawShaderParams p{};
+        p.inWidth = uint32_t(detailW);
+        p.outWidth = uint32_t(copyW);
+        p.outHeight = uint32_t(copyH);
+        p.offsetX = srcOffsetX;
+        p.offsetY = srcOffsetY;
+        p.outBaseX = uint32_t(dstOffsetX);
+        p.outBaseY = uint32_t(dstOffsetY);
+        p.extra = static_cast<uint32_t>(patchBaseFloats);
+        runProgramGroups(GlesEawKernel::ExtractPatch, p, (uint32_t(copyW) * uint32_t(copyH) + 127u) / 128u,
+                         &detail, &patchOut);
+    }
+
+    void dispatchInvOpponentAndDiff(
+        FilterBuffer& filtered, FilterBuffer& srcRgb,
+        FilterBuffer& normOut, FilterBuffer& diffOut,
+        int srcWidth, int regionX, int regionY, int restoredW, int restoredH,
+        const EawGpuModel& model, const float opp3[3]) override
+    {
+        auto p = makeBaseParams(model, opp3);
+        p.srcWidth = uint32_t(srcWidth);
+        p.regionX = uint32_t(regionX);
+        p.regionY = uint32_t(regionY);
+        p.restoredWidth = uint32_t(restoredW);
+        p.restoredHeight = uint32_t(restoredH);
+        runProgramThreads(GlesEawKernel::InvOpponentAndDiff, p, size_t(restoredW) * size_t(restoredH),
+                          &filtered, &srcRgb, &normOut, &diffOut);
+    }
+
+    void dispatchGaussianBlurH(
+        FilterBuffer& diffIn, FilterBuffer& tmpOut,
+        int width, int height) override
+    {
+        EawShaderParams p{};
+        p.inWidth = uint32_t(width);
+        p.inHeight = uint32_t(height);
+        runProgramThreads(GlesEawKernel::GaussianBlurH, p, size_t(width) * size_t(height),
+                          &diffIn, nullptr, &tmpOut, nullptr);
+    }
+
+    void dispatchGaussianBlurV(
+        FilterBuffer& tmpIn, FilterBuffer& varOut,
+        int width, int height) override
+    {
+        EawShaderParams p{};
+        p.inWidth = uint32_t(width);
+        p.inHeight = uint32_t(height);
+        runProgramThreads(GlesEawKernel::GaussianBlurV, p, size_t(width) * size_t(height),
+                          &tmpIn, nullptr, &varOut, nullptr);
+    }
+
+    void dispatchRestoreCenter(
+        FilterBuffer& normIn, FilterBuffer& varIn, FilterBuffer& centerOut,
+        int restoredW, int centerOffsetX, int centerOffsetY, int centerW, int centerH,
+        const EawGpuModel& model, int outWidth, int outX, int outY) override
+    {
+        const float zeroOpp[3]{};
+        auto p = makeBaseParams(model, zeroOpp);
+        p.restoredWidth = uint32_t(restoredW);
+        p.outWidth = uint32_t(centerW);
+        p.outHeight = uint32_t(centerH);
+        p.offsetX = centerOffsetX;
+        p.offsetY = centerOffsetY;
+        p.outStrideWidth = uint32_t(outWidth);
+        p.outBaseX = uint32_t(outX);
+        p.outBaseY = uint32_t(outY);
+        runProgramThreads(GlesEawKernel::RestoreCenter, p, size_t(centerW) * size_t(centerH),
+                          &normIn, &varIn, &centerOut, nullptr);
+    }
+};
 } // namespace
-std::unique_ptr<FilterDevice> createGlesFilterDevice() {
-    auto device = std::make_unique<Device>(); device->initialize(); return device;
+std::unique_ptr<FilterDevice> createGlesFilterDevice(
+    void* nativeDisplay, void* nativeContext, void* nativeSurface) {
+    auto device = std::make_unique<Device>();
+    device->initialize(
+        nativeDisplay ? static_cast<EGLDisplay>(nativeDisplay) : EGL_NO_DISPLAY,
+        nativeContext ? static_cast<EGLContext>(nativeContext) : EGL_NO_CONTEXT,
+        nativeSurface ? static_cast<EGLSurface>(nativeSurface) : EGL_NO_SURFACE);
+    return device;
+}
+std::unique_ptr<EawDevice> createGlesEawDevice(
+    void* nativeDisplay, void* nativeContext, void* nativeSurface) {
+    auto device = std::make_unique<GlesEawDevice>();
+    device->initialize(
+        nativeDisplay ? static_cast<EGLDisplay>(nativeDisplay) : EGL_NO_DISPLAY,
+        nativeContext ? static_cast<EGLContext>(nativeContext) : EGL_NO_CONTEXT,
+        nativeSurface ? static_cast<EGLSurface>(nativeSurface) : EGL_NO_SURFACE);
+    return device;
 }
 } // namespace sony2fuji

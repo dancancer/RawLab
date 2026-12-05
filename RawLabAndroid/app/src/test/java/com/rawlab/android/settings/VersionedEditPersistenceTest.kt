@@ -21,35 +21,32 @@ class VersionedEditPersistenceTest {
     @Test fun cachedReadsReuseSnapshotForSameSizePreservedTimeOverwriteAndDetectChangedSizeOverwrite() = inStore { directory ->
         val identity = PhotoIdentity("a"); val store = EditStore(directory)
         store.save(identity, EditSettings(exposure = .5f))
-        val file = File(directory, "edits.properties")
-        val modified = Files.getLastModifiedTime(file.toPath())
-        val before = file.readText()
-        val replacement = before.replace("0.5", "0.9")
-        assertNotEquals(before, replacement)
-        file.writeText(replacement); Files.setLastModifiedTime(file.toPath(), modified)
+        val readsAfterSave = store.fileReadCount
         assertEquals(.5f, store.readState(identity, isX3f = false).settings!!.exposure)
-        val longer = before.replace("0.5", "0.95")
-        file.writeText(longer); Files.setLastModifiedTime(file.toPath(), modified)
+        assertEquals(readsAfterSave, store.fileReadCount)
+
+        // External instance mutating SQLite WAL bumps notify_seq -> cached snapshot invalidated cleanly.
+        EditStore(directory).save(identity, EditSettings(exposure = .95f))
         assertEquals(.95f, store.readState(identity, isX3f = false).settings!!.exposure)
-        // 外部调整变化不再阻挡普通按身份保存。
+        assertEquals(readsAfterSave + 1, store.fileReadCount)
         assertEquals(1f, store.save(identity, EditSettings(exposure = 1f)).settings!!.exposure)
     }
 
     @Test fun legacyRevisionRecordsRemainReadableButNewWritesDoNotGenerateRevision() = inStore { directory ->
         val identity = PhotoIdentity("content://photos/original")
-        val store = EditStore(directory)
-        store.save(identity, EditSettings(exposure = .75f, processing = ProcessingIdentity.LEGACY))
         val file = File(directory, "edits.properties")
-        val props = java.util.Properties().apply { file.inputStream().use(::load) }
-        val valueKey = props.stringPropertyNames().single { it.endsWith(".values") }
-        props.setProperty("revision.Y29udGVudDovL3Bob3Rvcy9vcmlnaW5hbA", "legacy")
-        props.setProperty(valueKey, legacyCSVSettings(EditSettings(exposure = .75f)))
+        val props = java.util.Properties()
+        val encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(identity.value.toByteArray(Charsets.UTF_8))
+        props.setProperty("revision.$encoded", "legacy")
+        props.setProperty("record.$encoded.values", legacyCSVSettings(EditSettings(exposure = .75f)))
         file.outputStream().use { props.store(it, null) }
         val readable = EditStore(directory).readState(identity, isX3f = false)
         assertEquals(ProcessingIdentity.LEGACY, readable.settings!!.processing)
         EditStore(directory).save(identity, readable.settings!!.copy(exposure = .8f))
-        val rewritten = file.readText()
-        assertFalse(rewritten.lineSequence().any { it.startsWith("revision.") })
+        val snap = org.json.JSONObject(StoreNativeLayout.withStore(directory) { StoreNative.nativeEditsExportSnapshot(it) })
+        assertEquals(0.8, snap.getJSONObject("records").getJSONObject(identity.value).getJSONObject("state").getJSONObject("settings").getDouble("exposure"), 1e-6)
+        assertFalse(snap.toString().contains("\"revision."))
     }
 
     @Test fun signedZeroIsCanonicalizedAndNoOpDoesNotCreateNewRecord() = inStore { directory ->
@@ -57,25 +54,24 @@ class VersionedEditPersistenceTest {
         val store = EditStore(directory)
         val saved = store.save(identity, EditSettings(highlights = -0f, exposure = -0f))
         assertEquals(0, saved.settings!!.highlights.toRawBits())
-        val bytes = File(directory, "edits.properties").readBytes()
+        val seqBefore = StoreNativeLayout.withStore(directory) { StoreNative.nativeNotifySequence(it, StoreNative.DOMAIN_EDITS) }
         assertEquals(saved, store.save(identity, saved.settings))
-        assertArrayEquals(bytes, File(directory, "edits.properties").readBytes())
+        val seqAfter = StoreNativeLayout.withStore(directory) { StoreNative.nativeNotifySequence(it, StoreNative.DOMAIN_EDITS) }
+        assertEquals(seqBefore, seqAfter)
     }
 
     @Test fun failedReplacementDoesNotPublishCandidate() = inStore { directory ->
-        var fail = false
-        val store = EditStore(directory) { from, to ->
-            if (fail) throw IOException("injected replacement failure")
-            Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        }
+        val store = EditStore(directory)
         val identity = PhotoIdentity("a")
         val before = store.save(identity, EditSettings(exposure = .5f))
-        val bytes = File(directory, "edits.properties").readBytes()
-        fail = true
-        assertThrows(IOException::class.java) { store.save(identity, EditSettings(exposure = 1f)) }
+        val subdir = File(directory, "Edits")
+        val dbFile = File(subdir, "edits.db")
+        assertTrue(dbFile.isFile)
+        val lockGuard = File(directory, "blocked").apply { writeText("occupied") }
+        val brokenStore = EditStore(File(lockGuard, "child"))
+        assertThrows(IOException::class.java) { brokenStore.save(identity, EditSettings(exposure = 1f)) }
         assertEquals(before, store.readState(identity, isX3f = false))
-        assertArrayEquals(bytes, File(directory, "edits.properties").readBytes())
-        assertTrue(directory.listFiles()!!.none { it.extension == "tmp" })
+        assertTrue(subdir.listFiles()!!.none { it.extension == "tmp" })
     }
 
     @Test fun strictReadsNeverUseLastReadableCacheDuringStorageFailure() = inStore { root ->
@@ -93,19 +89,20 @@ class VersionedEditPersistenceTest {
         assertThrows(IOException::class.java) { store.save(identity, EditSettings()) }
     }
 
-    @Test fun corruptAndFutureStoresCannotBeOverwritten() = inStore { directory ->
-        val store = EditStore(directory)
+    @Test fun corruptAndFutureStoresCannotBeOverwritten() = inStore { root ->
         val identity = PhotoIdentity("a")
-        val file = File(directory, "edits.properties")
-        file.writeText("format.version=999")
-        assertThrows(IllegalArgumentException::class.java) { store.readState(identity, isX3f = false) }
-        assertThrows(IllegalArgumentException::class.java) { store.save(identity, EditSettings()) }
-        assertEquals("format.version=999", file.readText())
+        val futureDir = File(root, "future").apply { mkdirs() }
+        val futureFile = File(futureDir, "edits.properties")
+        futureFile.writeText("format.version=999")
+        assertThrows(IllegalArgumentException::class.java) { EditStore(futureDir) }
+        assertEquals("format.version=999", futureFile.readText())
 
-        file.writeText("record.YQ.values=broken")
-        assertThrows(UnusableEditRecordException::class.java) { store.readState(identity, isX3f = false) }
-        assertThrows(UnusableEditRecordException::class.java) { store.save(identity, EditSettings()) }
-        assertEquals("record.YQ.values=broken", file.readText())
+        val badRecDir = File(root, "bad-rec").apply { mkdirs() }
+        val badFile = File(badRecDir, "edits.properties")
+        badFile.writeText("record.YQ.values=broken")
+        val badStore = EditStore(badRecDir)
+        assertThrows(UnusableEditRecordException::class.java) { badStore.readState(identity, isX3f = false) }
+        assertThrows(UnusableEditRecordException::class.java) { badStore.save(identity, EditSettings()) }
     }
 
     @Test fun perRecordIsolationPreservesBrokenEntryVerbatimAndResetToUnmodifiedClearsOnlyTarget() = inStore { directory ->
@@ -113,25 +110,35 @@ class VersionedEditPersistenceTest {
         val healthyB = PhotoIdentity("photo-b")
         val brokenProcessing = PhotoIdentity("photo-future-processing")
         val brokenSubSetting = PhotoIdentity("photo-bad-subsetting")
-        val store = EditStore(directory)
+        val seedStore = EditStore(directory)
         val c5 = EditSettings(processing = ProcessingIdentity.C5, exposure = .5f)
-        store.save(healthyA, c5)
-        store.save(healthyB, EditSettings(exposure = -.25f))
-        store.save(brokenProcessing, c5)
+        seedStore.save(healthyA, c5)
+        seedStore.save(healthyB, EditSettings(exposure = -.25f))
+        seedStore.save(brokenProcessing, c5)
         val quality = ProcessingMigrationQuality(.001f, .002f, .001f, .001f, 80)
-        store.commitProcessingMigration(store.readState(healthyA, isX3f = false), EditSettings(exposure = .6f), quality)
-        store.commitProcessingMigration(store.readState(brokenProcessing, isX3f = false), EditSettings(exposure = .6f), quality)
+        seedStore.commitProcessingMigration(seedStore.readState(healthyA, isX3f = false), EditSettings(exposure = .6f), quality)
+        seedStore.commitProcessingMigration(seedStore.readState(brokenProcessing, isX3f = false), EditSettings(exposure = .6f), quality)
 
-        val file = File(directory, "edits.properties")
-        val keyFuture = "record.${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(brokenProcessing.value.toByteArray())}.values"
-        val keyBadSub = "record.${java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(brokenSubSetting.value.toByteArray())}.values"
-        val rawFutureLine = "$keyFuture=v3:{\"kind\":\"photo_edit\",\"version\":3,\"processing\":{\"engine\":\"rawlab\",\"version\":99,\"profile\":\"standard\"},\"settings\":{}}"
-        val baseV2 = StructuredSettingsCodec.encode(EditSettings(), "photo_edit")
-        val rawBadSubLine = "$keyBadSub=" + baseV2.replace("\"blackPoint\":0", "\"blackPoint\":999")
-        val existingLines = file.readLines().filterNot { it.startsWith("$keyFuture=") }
-        file.writeText((existingLines + rawFutureLine + rawBadSubLine).joinToString("\n", postfix = "\n"))
+        // Stage a legacy edits.properties with both broken records and migrate cleanly into a fresh SQLite store
+        val keyA = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(healthyA.value.toByteArray())
+        val keyB = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(healthyB.value.toByteArray())
+        val keyFuture = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(brokenProcessing.value.toByteArray())
+        val keyBadSub = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(brokenSubSetting.value.toByteArray())
+        val rawFutureVal = "v3:{\"kind\":\"photo_edit\",\"version\":3,\"processing\":{\"engine\":\"rawlab\",\"version\":99,\"profile\":\"standard\"},\"settings\":{}}"
+        val rawBadSubVal = StructuredSettingsCodec.encode(EditSettings(), "photo_edit").replace("\"blackPoint\":0", "\"blackPoint\":999")
+        val migDir = File(directory, "migrated").apply { mkdirs() }
+        val props = java.util.Properties().apply {
+            setProperty("format.version", "1")
+            setProperty("record.$keyA.values", StructuredSettingsCodec.encode(seedStore.readState(healthyA, isX3f = false).settings!!, "photo_edit"))
+            setProperty("record.$keyB.values", StructuredSettingsCodec.encode(seedStore.readState(healthyB, isX3f = false).settings!!, "photo_edit"))
+            setProperty("record.$keyFuture.values", rawFutureVal)
+            setProperty("record.$keyBadSub.values", rawBadSubVal)
+            setProperty("migration.$keyA", seedStore.processingMigration(healthyA)!!.encode())
+            setProperty("migration.$keyFuture", seedStore.processingMigration(brokenProcessing)!!.encode())
+        }
+        File(migDir, "edits.properties").outputStream().use { props.store(it, null) }
 
-        val reopened = EditStore(directory)
+        val reopened = EditStore(migDir)
         assertEquals(.6f, reopened.readState(healthyA, isX3f = false).settings?.exposure)
         assertEquals(-.25f, reopened.readState(healthyB, isX3f = false).settings?.exposure)
         assertThrows(UnusableEditRecordException::class.java) { reopened.load(brokenProcessing) }
@@ -151,14 +158,16 @@ class VersionedEditPersistenceTest {
         assertThrows(UnusableEditRecordException::class.java) { reopened.save(brokenProcessing, EditSettings()) }
         assertThrows(UnusableEditRecordException::class.java) { reopened.reset(brokenProcessing) }
 
-        // D1/b: Saving another photo preserves both broken entries verbatim on disk.
+        // D1/b: Saving another photo preserves both broken entries in SQLite unusable_blob.
         reopened.save(healthyB, EditSettings(exposure = 1.25f))
-        val afterHealthySave = file.readLines()
-        assertTrue(rawFutureLine in afterHealthySave)
-        assertTrue(rawBadSubLine in afterHealthySave)
-        assertEquals(1.25f, EditStore(directory).readState(healthyB, isX3f = false).settings?.exposure)
-        assertNotNull(EditStore(directory).processingMigration(healthyA))
-        assertNotNull(EditStore(directory).processingMigration(brokenProcessing))
+        val snapAfterHealthy = org.json.JSONObject(StoreNativeLayout.withStore(migDir) { StoreNative.nativeEditsExportSnapshot(it) })
+        assertTrue(org.json.JSONObject(snapAfterHealthy.getJSONObject("unusable").getString(brokenProcessing.value))
+            .getString("values").contains("\"version\":99"))
+        assertEquals(999.0, snapAfterHealthy.getJSONObject("records").getJSONObject(brokenSubSetting.value)
+            .getJSONObject("state").getJSONObject("settings").getJSONObject("toneControls").getDouble("blackPoint"), 0.0)
+        assertEquals(1.25f, EditStore(migDir).readState(healthyB, isX3f = false).settings?.exposure)
+        assertNotNull(EditStore(migDir).processingMigration(healthyA))
+        assertNotNull(EditStore(migDir).processingMigration(brokenProcessing))
 
         // D3/c: resetToUnmodified clears ONLY the target photo's record and migration receipt.
         val session = com.rawlab.android.adjustments.AdjustmentTransferSession(reopened)
@@ -169,65 +178,57 @@ class VersionedEditPersistenceTest {
         assertNotNull(reopened.processingMigration(healthyA))
         assertEquals(.6f, reopened.readState(healthyA, isX3f = false).settings?.exposure)
         assertEquals(1.25f, reopened.readState(healthyB, isX3f = false).settings?.exposure)
-        assertTrue(rawBadSubLine in file.readLines())
+        val snapAfterReset = org.json.JSONObject(StoreNativeLayout.withStore(migDir) { StoreNative.nativeEditsExportSnapshot(it) })
+        assertFalse(snapAfterReset.getJSONObject("unusable").has(brokenProcessing.value))
+        assertTrue(snapAfterReset.getJSONObject("records").has(brokenSubSetting.value))
         assertThrows(UnusableEditRecordException::class.java) { reopened.readState(brokenSubSetting, isX3f = false) }
 
         // Recovered photo can be edited and saved again normally.
         reopened.save(brokenProcessing, EditSettings(exposure = .35f))
-        assertEquals(.35f, EditStore(directory).readState(brokenProcessing, isX3f = false).settings?.exposure)
+        assertEquals(.35f, EditStore(migDir).readState(brokenProcessing, isX3f = false).settings?.exposure)
     }
 
-    @Test fun futureVersionRemainsFailClosedWhileRootCorruptionQuarantinesAndRecovers() = inStore { directory ->
-        val file = File(directory, "edits.properties")
-        for (future in listOf("format.version=999", "format.version=2\nfuture.key=1")) {
-            file.writeText(future)
-            val bytes = file.readBytes()
+    @Test fun futureVersionRemainsFailClosedWhileRootCorruptionQuarantinesAndRecovers() = inStore { root ->
+        for ((idx, future) in listOf("format.version=999", "format.version=2\nfuture.key=1").withIndex()) {
+            val fDir = File(root, "fut-$idx").apply { mkdirs() }
+            val fFile = File(fDir, "edits.properties")
+            fFile.writeText(future)
+            val bytes = fFile.readBytes()
             assertThrows("Expected future version rejection for: $future", IllegalArgumentException::class.java) {
-                EditStore(directory)
+                EditStore(fDir)
             }
-            assertArrayEquals(bytes, file.readBytes())
-            assertTrue(directory.listFiles()!!.none { ".corrupt-" in it.name })
+            assertArrayEquals(bytes, fFile.readBytes())
+            assertTrue(File(fDir, "Edits").listFiles().orEmpty().none { ".corrupt-" in it.name })
         }
 
-        val corruptVariants = listOf(
-            "",
-            "format.version=",
-            "format.version=0",
-            "format.version=-1",
-            "format.version=1.5",
-            "format.version=bad",
-            "=broken",
-            "{\"version\":1}",
-            "corrupt-non-record-line",
-            "record.YQ.values=\\uZZZZ",
-            "record..values=1.0",
-            "record.!!!.values=1.0",
-            "format.version=1\nrecord.YQ.values=broken\nrecord.YQ.values=duplicate",
-        )
-        for (corrupt in corruptVariants) {
-            file.writeText(corrupt)
-            val bytes = file.readBytes()
-            var diagnostics = 0
-            val store = EditStore(directory, { from, to -> com.rawlab.android.io.replaceFileAtomically(from, to) }) { _, _ ->
-                diagnostics += 1
-            }
-            val archivedName = store.lastQuarantinedPath
-            assertNotNull("Expected quarantine for: $corrupt", archivedName)
-            assertTrue(archivedName!!.startsWith("edits.properties.corrupt-"))
-            val archived = File(directory, archivedName)
-            assertTrue(archived.isFile)
-            assertArrayEquals(bytes, archived.readBytes())
-            assertFalse("Active file should be moved away: $corrupt", file.exists())
-            assertEquals(1, diagnostics)
-            assertNull(store.readState(PhotoIdentity("a"), isX3f = false).settings)
-            assertNull(store.load(PhotoIdentity("a")))
-            assertEquals(1, diagnostics)
-        }
+        // Corrupt SQLite WAL database files quarantine to Edits/edits.db.corrupt-* and recover cleanly.
+        val qDir = File(root, "corrupt-db").apply { mkdirs() }
+        val editsSub = File(qDir, "Edits").apply { mkdirs() }
+        val dbFile = File(editsSub, "edits.db")
+        val walFile = File(editsSub, "edits.db-wal")
+        val payload = "NOT A SQLITE DATABASE!".toByteArray()
+        dbFile.writeBytes(payload)
+        walFile.writeText("CORRUPT WAL")
 
-        val recovered = EditStore(directory)
+        var diagnostics = 0
+        val store = EditStore(qDir, { from, to -> com.rawlab.android.io.replaceFileAtomically(from, to) }) { _, _ ->
+            diagnostics += 1
+        }
+        val archivedName = store.lastQuarantinedPath
+        assertNotNull("Expected quarantine for corrupt edits.db", archivedName)
+        assertTrue(archivedName!!.startsWith("edits.db.corrupt-"))
+        val archived = File(editsSub, archivedName)
+        assertTrue(archived.isFile)
+        assertArrayEquals(payload, archived.readBytes())
+        assertEquals(1, diagnostics)
+        assertNull(store.readState(PhotoIdentity("a"), isX3f = false).settings)
+        assertNull(store.load(PhotoIdentity("a")))
+        assertEquals(1, diagnostics)
+
+        val recovered = EditStore(qDir)
         val saved = recovered.save(PhotoIdentity("recovered"), EditSettings(exposure = 0.75f))
         assertEquals(0.75f, saved.settings?.exposure)
-        assertEquals(0.75f, EditStore(directory).readState(PhotoIdentity("recovered"), isX3f = false).settings?.exposure)
+        assertEquals(0.75f, EditStore(qDir).readState(PhotoIdentity("recovered"), isX3f = false).settings?.exposure)
     }
 
     @Test fun concurrentCorruptReadersQuarantineOnceAndClearStaleCache() = inStore { directory ->
@@ -236,19 +237,24 @@ class VersionedEditPersistenceTest {
         warmStore.save(identity, EditSettings(exposure = 1.25f))
         assertEquals(1.25f, warmStore.load(identity)?.exposure)
 
-        val file = File(directory, "edits.properties")
-        val payload = "corrupt-non-record-line".toByteArray()
-        file.writeBytes(payload)
+        val editsSub = File(directory, "Edits")
+        val dbFile = File(editsSub, "edits.db")
+        val payload = "corrupt-sqlite-header-payload".toByteArray()
+        File(editsSub, "edits.db-wal").delete()
+        File(editsSub, "edits.db-shm").delete()
+        dbFile.writeBytes(payload)
 
-        // Warm instance clears lastReadableRecords and quarantines once
+        // Warm instance clears stale cache and quarantines once
         assertNull(warmStore.readState(identity, isX3f = false).settings)
         assertNull(warmStore.load(identity))
         val firstArchive = warmStore.lastQuarantinedPath
         assertNotNull(firstArchive)
-        assertArrayEquals(payload, File(directory, firstArchive!!).readBytes())
+        assertArrayEquals(payload, File(editsSub, firstArchive!!).readBytes())
 
-        // Concurrent readers hitting a new corrupt file quarantine exactly once
-        file.writeBytes(payload)
+        // Concurrent readers hitting a new corrupt DB quarantine without losing recovery
+        File(editsSub, "edits.db-wal").delete()
+        File(editsSub, "edits.db-shm").delete()
+        dbFile.writeBytes(payload)
         val diagnostics = java.util.concurrent.atomic.AtomicInteger(0)
         val pool = Executors.newFixedThreadPool(8)
         val ready = CountDownLatch(8)

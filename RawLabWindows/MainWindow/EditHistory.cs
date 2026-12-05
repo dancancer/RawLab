@@ -1,138 +1,141 @@
-using System.IO;
 using System.Windows;
-using System.Windows.Controls.Primitives;
 
 namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private AdjustmentTransferSession? adjustmentSession => persistence.AdjustmentSession;
-    private PhotoEditState? currentEditRecord => persistence.CurrentRecord;
-    private sealed record EditGesture(string Path,long OpenRevision,SavedEdit Before,bool WasDirty);
-    private EditGesture? editGesture;
-    private AdjustmentTransferSession TransferSession => persistence.EnsureTransferSession();
+    private AdjustmentTransferSession TransferSession => documentController.TransferSession;
+
     private void InitializeAdjustmentHistory()
     {
-        AdjustmentPanel.AddHandler(ParameterRow.GestureStartedEvent,new RoutedEventHandler((_,_)=>BeginEditGesture()));
-        AdjustmentPanel.AddHandler(ParameterRow.GestureCancelledEvent,new RoutedEventHandler((_,_)=>CancelEditGesture()));
-        AdjustmentPanel.AddHandler(ParameterRow.GestureCompletedEvent,new RoutedEventHandler((_,_)=>{
-            editGesture=null;
-            var wasInteracting=interacting;
-            if(!transform.Active)interacting=false;
-            if(wasInteracting && !interacting)RefreshControls();
+        AdjustmentPanel.AddHandler(ParameterRow.GestureStartedEvent, new RoutedEventHandler((_, _) => BeginEditGesture()));
+        AdjustmentPanel.AddHandler(ParameterRow.GestureCancelledEvent, new RoutedEventHandler((_, _) => CancelEditGesture()));
+        AdjustmentPanel.AddHandler(ParameterRow.GestureCompletedEvent, new RoutedEventHandler((_, _) =>
+        {
+            documentController.EditGesture = null;
+            var wasInteracting = documentController.Interacting;
+            if (!canvasController.Transform.Active) documentController.Interacting = false;
+            if (wasInteracting && !documentController.Interacting) RefreshControls();
         }));
     }
-    private void BeginEditGesture()
-    {
-        if(!ready || syncing || file==null || transform.Active || closing || exporting)return;
-        if(editGesture!=null)CancelEditGesture();
-        try {editGesture=new(file,openRevision,CaptureCurrentEdit(),editDirty);}
-        catch(Exception error) {SetSaveNotice("调整未保存 · 重试",error.Message,true);}
-    }
-    private void CancelEditGesture()
-    {
-        var wasInteracting = interacting;
-        interacting = false;
-        if (editGesture is not {} gesture)
-        {
-            if (wasInteracting) RefreshControls();
-            return;
-        }
-        editGesture = null; editSaveTimer.Stop();
-        if(file!=gesture.Path || openRevision!=gesture.OpenRevision)return;
-        var aiEnabled=settings.ActiveAIDenoise;
-        var aiChanged=aiEnabled!=gesture.Before.Settings.ActiveAIDenoise;
-        settings=gesture.Before.Settings.Restore();settings.ActiveAIDenoise=aiEnabled;lut=ResolveLook(gesture.Before);
-        persistence.RevertGesture(gesture.WasDirty, aiChanged);
-        ClearTransferNoticesOnUserEdit();RefreshControls();Schedule();
-        if(aiChanged && !closing)EnqueueSaveEdits();
-    }
-    private AdjustmentOutcome CommitCurrentEdit(AdjustmentSnapshot snapshot)
-    {
-        if(file==null)throw new InvalidOperationException("No photo is open.");
-        var candidate=new SavedEdit(CurrentOrReadViewSource(),snapshot,CurrentLookIdentity());
-        var before=currentEditRecord ?? new PhotoEditState(candidate.Identity,null);
-        SavedEdit? defaultEdit=null;
-        if(before.Edit==null) {
-            var defaults=PhotoInput.PrepareDefaultSettings(file);defaults.ResolveWhiteBalance(settings.AsShot);
-            defaultEdit=new(candidate.Identity,defaults.Capture(),null);
-        }
-        return persistence.CommitSynchronously(
-            candidate,
-            defaultEdit,
-            clearMigrationReceipt: false,
+
+    private void BeginEditGesture() =>
+        documentController.BeginEditGesture(
+            canvasController.Transform.Active,
+            CancelEditGesture,
+            () => CurrentOrReadViewSource(),
+            inspectorController.LookLibrary,
+            SetSaveNotice);
+
+    private void CancelEditGesture() =>
+        documentController.CancelEditGesture(
+            inspectorController.LookLibrary,
+            () => editSaveTimer.Stop(),
+            ClearTransferNoticesOnUserEdit,
+            RefreshControls,
+            () => Schedule(),
+            EnqueueSaveEdits);
+
+    private AdjustmentOutcome CommitCurrentEdit(AdjustmentSnapshot snapshot) =>
+        documentController.CommitCurrentEdit(
+            snapshot,
+            () => CurrentOrReadViewSource(),
+            inspectorController.LookLibrary,
             OnEditSaveApplied,
             OnEditSaveFailed,
             FlushDeferredExternalEditsCheckIfNeeded);
-    }
-    private string? ResolveLook(SavedEdit saved)
-    {
-        if(saved.Settings.MasterRecipeID is {} recipe)return MasterRecipe.Find(recipe)?.LutPath;
-        if(saved.Look?.StartsWith("recipe-lut:",StringComparison.Ordinal)==true)
-            return MasterRecipe.Find(saved.Look[11..])?.LutPath ?? saved.Look;
-        if(saved.Look?.StartsWith("builtin:",StringComparison.Ordinal)==true)
-            return Path.Combine(AppContext.BaseDirectory,"LUTs",Path.GetFileName(saved.Look[8..]));
-        return lookLibrary?.ResolveIdentity(saved.Look) ?? saved.Look;
-    }
+
+    private string? ResolveLook(SavedEdit saved) =>
+        documentController.ResolveLook(saved, inspectorController.LookLibrary);
+
     private void AdoptSavedEdit(PhotoEditState saved)
     {
-        var previous = persistence.AdoptSavedEdit(saved, transform.Active || editGesture != null);
+        var previous = documentController.Persistence.AdoptSavedEdit(
+            saved,
+            canvasController.Transform.Active || documentController.EditGesture != null);
         if (previous == null) return;
         ApplyAdoptedEditToUi(saved, previous);
     }
 
     private void ApplyAdoptedEditToUi(PhotoEditState saved, PhotoEditState? previous)
     {
-        if (file == null) return;
-        var calibration=settings.AsShot;
-        var previousLook=previous?.Edit?.Look;
-        var restored=saved.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(file);
-        if(calibration!=null)restored.ResolveWhiteBalance(calibration);
-        var restoredLook=saved.Edit is {} edit ? ResolveLook(edit) : null;
-        settings=restored;lut=restoredLook;
+        if (documentController.File == null) return;
+        var calibration = documentController.Settings.AsShot;
+        var previousLook = previous?.Edit?.Look;
+        var restored = saved.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(documentController.File);
+        if (calibration != null) restored.ResolveWhiteBalance(calibration);
+        var restoredLook = saved.Edit is { } edit ? ResolveLook(edit) : null;
+        documentController.Settings = restored;
+        documentController.Lut = restoredLook;
         ResetAITask();
-        if(lut!=null && !films.Any(f=>StringComparer.OrdinalIgnoreCase.Equals(f.Path,lut))) {
-            var managed=lookLibrary?.Looks.FirstOrDefault(look=>StringComparer.OrdinalIgnoreCase.Equals(look.Path,lut));
-            films.Add(new(managed?.Name ?? lookLibrary?.DisplayName(lut,Path.GetFileNameWithoutExtension(lut)) ?? Path.GetFileNameWithoutExtension(lut),lut,null,
-                AppearanceUnverified:managed?.AppearanceUnverified ?? false,CompatibilityMode:managed?.CompatibilityMode ?? 0));BuildFilms();
-        }
-        RecordRecentLook(previousLook,saved.Edit?.Look);
-        RefreshControls();Schedule();
+        if (inspectorController.EnsureLookEntryForPath(documentController.Lut))
+            BuildFilms();
+        RecordRecentLook(previousLook, saved.Edit?.Look);
+        RefreshControls();
+        Schedule();
     }
+
     private bool PrepareAdjustmentCommand()
     {
         CancelCanvasProbeInputs();
-        if(file==null || exporting || closing || aiJob.State.IsRunning)return false;
-        foreach(var row in ParameterRows(AdjustmentPanel).Where(row=>row.IsVisible && row.IsEnabled)) {
-            if(row.Commit())continue;
-            row.Number.Focus();return false;
+        if (documentController.File == null || documentController.Exporting || documentController.Closing ||
+            workspaceController.AiJob.State.IsRunning) return false;
+        foreach (var row in ParameterRows(AdjustmentPanel).Where(row => row.IsVisible && row.IsEnabled))
+        {
+            if (row.Commit()) continue;
+            row.Number.Focus();
+            return false;
         }
-        if(editGesture!=null)return false;
+        if (documentController.EditGesture != null) return false;
         return ResolveTransformDraft() && SaveEdits();
     }
+
     private async Task<bool> PrepareAdjustmentCommandAsync()
     {
         CancelCanvasProbeInputs();
-        if(file==null || exporting || closing || aiJob.State.IsRunning)return false;
-        foreach(var row in ParameterRows(AdjustmentPanel).Where(row=>row.IsVisible && row.IsEnabled)) {
-            if(row.Commit())continue;
-            row.Number.Focus();return false;
+        if (documentController.File == null || documentController.Exporting || documentController.Closing ||
+            workspaceController.AiJob.State.IsRunning) return false;
+        foreach (var row in ParameterRows(AdjustmentPanel).Where(row => row.IsVisible && row.IsEnabled))
+        {
+            if (row.Commit()) continue;
+            row.Number.Focus();
+            return false;
         }
-        if(editGesture!=null)return false;
+        if (documentController.EditGesture != null) return false;
         return ResolveTransformDraft() && await FlushSaveEditsAsync();
     }
-    private bool HistoryTargetIsCurrent(string path)=>!StringComparer.OrdinalIgnoreCase.Equals(path,file) ||
-        !editDirty && !transform.Active && editGesture==null && !exporting && !closing && !aiJob.State.IsRunning;
+
+    private bool HistoryTargetIsCurrent(string path) =>
+        !StringComparer.OrdinalIgnoreCase.Equals(path, documentController.File) ||
+        (!documentController.EditDirty && !canvasController.Transform.Active && documentController.EditGesture == null &&
+         !documentController.Exporting && !documentController.Closing && !workspaceController.AiJob.State.IsRunning);
 
     internal bool ReloadCurrentAdjustments()
     {
-        if(file==null)return false;
-        try {
-            _=editStore!.ReadState(file);
-            editGesture=null;persistence.DiscardDirtyState();interacting=false;
-            if(transform.Active){transform.Cancel();EndTransform();}
-            editNoticeTimer.Stop();SaveState.Text="";saveNoticeKey=null;RetrySave.Visibility=Visibility.Collapsed;
-            var opened=openRevision;OpenFile(file);return openRevision!=opened;
-        }catch(Exception error){ShowAdjustmentError(error);return false;}
+        if (documentController.File == null) return false;
+        try
+        {
+            _ = documentController.EditStore!.ReadState(documentController.File);
+            documentController.EditGesture = null;
+            documentController.Persistence.DiscardDirtyState();
+            documentController.Interacting = false;
+            if (canvasController.Transform.Active)
+            {
+                canvasController.Transform.Cancel();
+                EndTransform();
+            }
+            editNoticeTimer.Stop();
+            SaveState.Text = "";
+            documentController.SaveNoticeKey = null;
+            RetrySave.Visibility = Visibility.Collapsed;
+            var opened = documentController.OpenRevision;
+            OpenFile(documentController.File);
+            return documentController.OpenRevision != opened;
+        }
+        catch (Exception error)
+        {
+            ShowAdjustmentError(error);
+            return false;
+        }
     }
 }

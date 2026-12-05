@@ -1,4 +1,5 @@
 #include "platform/hdr_heif.h"
+#include "core/cpu_executor.h"
 #include "core/parallel_pixels.h"
 #include "platform/hdr_metadata.h"
 #include "platform/hdr_heif_color.h"
@@ -49,7 +50,7 @@ Context contextFromMemory(const void* data,size_t size) {
     if (!context) throw std::bad_alloc();
     auto* limits=heif_context_get_security_limits(context.get());
     limits->max_image_size_pixels=128000000;
-    heif_context_set_max_decoding_threads(context.get(),int(std::min(6u,std::max(1u,std::thread::hardware_concurrency()))));
+    heif_context_set_max_decoding_threads(context.get(), CpuExecutor::subBudget());
     checked(heif_context_read_from_memory_without_copy(context.get(),data,size,nullptr));
     return context;
 }
@@ -121,19 +122,21 @@ bool findISO(File& file) {
 }
 std::vector<uint8_t> exif(const heif_image_handle* handle) {
     const int count=heif_image_handle_get_number_of_metadata_blocks(handle,"Exif");
-    if (!count) return {};
-    if (count!=1) invalid("HEIF contains ambiguous EXIF blocks");
-    heif_item_id id{};
-    if (heif_image_handle_get_list_of_metadata_block_IDs(handle,"Exif",&id,1)!=1) invalid("Missing HEIF EXIF item");
-    const size_t size=heif_image_handle_get_metadata_size(handle,id);
-    if (size<4 || size>1024*1024) invalid("Invalid HEIF EXIF item size");
-    std::vector<uint8_t> bytes(size); checked(heif_image_handle_get_metadata(handle,id,bytes.data()));
-    const size_t offset=size_t(bytes[0])<<24|size_t(bytes[1])<<16|size_t(bytes[2])<<8|bytes[3];
-    if (offset>size-4) invalid("Invalid HEIF TIFF offset");
-    size_t at=4+offset;
-    if (size-at>=6 && std::memcmp(bytes.data()+at,"Exif\0\0",6)==0) at+=6;
-    std::vector<uint8_t> result(bytes.begin()+at,bytes.end());
-    exifOrientation(result.data(),result.size()); return result;
+    if (count<=0) return {};
+    std::vector<heif_item_id> ids(static_cast<size_t>(std::min(count,32)));
+    const int got=heif_image_handle_get_list_of_metadata_block_IDs(handle,"Exif",ids.data(),int(ids.size()));
+    for (int i=0;i<got;++i) {
+        const size_t size=heif_image_handle_get_metadata_size(handle,ids[i]);
+        if (size<4 || size>1024*1024) continue;
+        std::vector<uint8_t> bytes(size);
+        if (heif_image_handle_get_metadata(handle,ids[i],bytes.data()).code!=heif_error_Ok) continue;
+        const size_t offset=size_t(bytes[0])<<24|size_t(bytes[1])<<16|size_t(bytes[2])<<8|bytes[3];
+        if (offset>size-4) continue;
+        size_t at=4+offset;
+        if (size-at>=6 && std::memcmp(bytes.data()+at,"Exif\0\0",6)==0) at+=6;
+        if (size-at>=8) return {bytes.begin()+at,bytes.end()};
+    }
+    return {};
 }
 uint32_t orientation(const heif_context* context,const heif_image_handle* handle) {
     const auto id=heif_image_handle_get_item_id(handle);

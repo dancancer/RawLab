@@ -13,12 +13,20 @@ OnnxGraph::~OnnxGraph() = default;
 std::string OnnxGraph::backend() const { return "CPU"; }
 std::string OnnxGraph::runtimeVersion() { return "test-ort"; }
 std::vector<float> OnnxGraph::run(const std::vector<std::vector<float>>&) { return {}; }
+float* OnnxGraph::inputSlotData(int, size_t) { return nullptr; }
+const float* OnnxGraph::runSlot(int, const std::vector<const float*>&) { return nullptr; }
+void OnnxGraph::runInto(const std::vector<const float*>&, float*, int) {}
+size_t OnnxGraph::outputElementCount() const noexcept { return 0; }
 struct CoreMLGraph::Impl {};
 CoreMLGraph::CoreMLGraph(const std::string&, GraphKind, int) { throw std::runtime_error("GPU unavailable"); }
 CoreMLGraph::~CoreMLGraph() = default;
 bool CoreMLGraph::available() { return false; }
 std::string CoreMLGraph::runtimeVersion() { return "test-coreml"; }
 std::vector<float> CoreMLGraph::run(const std::vector<std::vector<float>>&) { return {}; }
+float* CoreMLGraph::inputSlotData(int, size_t) { return nullptr; }
+const float* CoreMLGraph::runSlot(int, const std::vector<const float*>&) { return nullptr; }
+size_t CoreMLGraph::outputElementCount() const noexcept { return 0; }
+bool CoreMLGraph::lastOutputZeroCopy() const noexcept { return false; }
 std::string directMLRuntimeVersion(const DirectMLAdapter*) { return "test-directml"; }
 }
 int main() {

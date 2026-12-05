@@ -6,7 +6,7 @@ import SwiftUI
 struct BatchExportView: View {
     @Environment(\.locale) private var localizationLocale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var model: BatchExportModel
+    @Bindable var model: BatchExportModel
     @Environment(\.dismiss) private var dismiss
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showingFileImporter = false
@@ -328,11 +328,11 @@ struct BatchExportView: View {
 
 private struct TargetEffectInspectionView: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: BatchExportModel
+    @Bindable var model: BatchExportModel
     let target: BatchTarget
     @Environment(\.dismiss) private var dismiss
     @State private var preview: BatchExportModel.Preview?
-    @StateObject private var hdrDisplay=HDRDisplayState()
+    @State private var hdrDisplay=HDRDisplayState()
     @State private var error: String?
 
     var body: some View {

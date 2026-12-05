@@ -2,7 +2,7 @@ import RawLabKit
 import SwiftUI
 
 struct IOSQuickPresetView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     let requestAction: (IOSAdjustmentAction) -> Void
     let manage: () -> Void
     let undo: () -> Void

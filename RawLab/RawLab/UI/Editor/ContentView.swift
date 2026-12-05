@@ -39,10 +39,10 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.displayScale) var displayScale
     @Environment(\.scenePhase) var scenePhase
-    @StateObject var viewModel: RawEditorViewModel
-    @StateObject var hdrDisplay = HDRDisplayState()
+    @State var viewModel: RawEditorViewModel
+    @State var hdrDisplay = HDRDisplayState()
     @StateObject var photoPreviews = IOSPhotoPreviewLibrary()
-    @StateObject var coordinator: EditorCoordinator
+    @State var coordinator: EditorCoordinator
     let testHooks: EditorTestHooks
     @State var photoComparisonControlBounds = CGRect.zero
     @ScaledMetric(relativeTo: .caption) var toolHeight = 44.0
@@ -56,8 +56,8 @@ struct ContentView: View {
         coordinator: @MainActor @autoclosure @escaping () -> EditorCoordinator? = nil,
         testHooks: EditorTestHooks = EditorTestHooks()
     ) {
-        _viewModel = StateObject(wrappedValue: viewModel())
-        _coordinator = StateObject(wrappedValue: coordinator() ?? EditorCoordinator())
+        _viewModel = State(initialValue: viewModel())
+        _coordinator = State(initialValue: coordinator() ?? EditorCoordinator())
         self.testHooks = testHooks
     }
 

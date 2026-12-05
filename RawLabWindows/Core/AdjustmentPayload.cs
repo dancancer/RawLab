@@ -439,6 +439,32 @@ public sealed class AdjustmentPayload
     }
     public static AdjustmentPayload Parse(string json)
     {
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob normBlob = default, errBlob = default;
+            var status = Native.sony2fuji_transfer_validate_json(json, ref normBlob, ref errBlob);
+            var normalizedJson = Native.ConsumeBlobUtf8(ref normBlob);
+            if (status != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapTransferException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            return ParseCore(string.IsNullOrWhiteSpace(normalizedJson) ? json : normalizedJson, skipNativeValidation: true);
+        }
+        return ParseCore(json, skipNativeValidation: false);
+    }
+
+    private AdjustmentPayload(AdjustmentSource source, IDictionary<AdjustmentField, JsonElement> values, int payloadVersion, int scopeVersion, bool validateLocallyOnly)
+    {
+        if (source.IsHDR && payloadVersion == 1 && scopeVersion == 1) { payloadVersion = 2; scopeVersion = 2; }
+        Source = source; PayloadVersion = payloadVersion; ScopeVersion = scopeVersion;
+        Values = new ReadOnlyDictionary<AdjustmentField, JsonElement>(values.ToDictionary(p => p.Key, p => p.Value.Clone()));
+        ValidateLocally();
+    }
+
+    internal static AdjustmentPayload ParseCore(string json, bool skipNativeValidation)
+    {
         try {
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement; Keys(root, "payload_version", "scope_version", "source", "values");
@@ -451,8 +477,11 @@ public sealed class AdjustmentPayload
             foreach (var property in root.GetProperty("values").EnumerateObject())
                 if (!values.TryAdd(AdjustmentFields.Parse(property.Name), property.Value)) throw Invalid("duplicate field");
             var hdrVersion = source.TryGetProperty("hdr_processing_version", out var hv) && hv.ValueKind != JsonValueKind.Null ? hv.GetInt32() : (int?)null;
-            return new(new(source.GetProperty("identifier").GetString()!,source.GetProperty("is_raw").GetBoolean(),source.GetProperty("processing_version").GetInt32(),recipe,hdrVersion),
-                values,root.GetProperty("payload_version").GetInt32(),root.GetProperty("scope_version").GetInt32());
+            var payload = new AdjustmentSource(source.GetProperty("identifier").GetString()!, source.GetProperty("is_raw").GetBoolean(),
+                source.GetProperty("processing_version").GetInt32(), recipe, hdrVersion);
+            return skipNativeValidation
+                ? new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), true)
+                : new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32());
         } catch (AdjustmentTransferException) { throw; }
           catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { throw Invalid("JSON"); }
     }
@@ -463,6 +492,23 @@ public sealed class AdjustmentPayload
         if (keys.Distinct().Count()!=keys.Length || keys.Any(k => !allowed.Contains(k))) throw Invalid("unknown/duplicate field");
     }
     public void Validate()
+    {
+        ValidateLocally();
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob normBlob = default, errBlob = default;
+            var status = Native.sony2fuji_transfer_validate_json(ToJson(), ref normBlob, ref errBlob);
+            _ = Native.ConsumeBlobUtf8(ref normBlob);
+            if (status != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapTransferException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+        }
+    }
+
+    private void ValidateLocally()
     {
         if (Source.IsHDR ? PayloadVersion != 2 || ScopeVersion != 2 || Source.HdrProcessingVersion is not (>= 1 and <= 10)
             : PayloadVersion != 1 || ScopeVersion != 1)

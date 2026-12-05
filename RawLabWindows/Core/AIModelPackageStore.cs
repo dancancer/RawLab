@@ -54,6 +54,7 @@ internal sealed class AIModelPackageStore
 
     private readonly bool allowLoopbackHttp;
     private readonly Func<string, ulong> availableSpaceProvider;
+    private readonly bool usesDefaultAvailableSpaceProvider;
     private readonly Action? onBeforeUnpack;
     private readonly Action? onBeforeCommit;
     private readonly Func<HttpClient>? httpClientFactory;
@@ -74,6 +75,7 @@ internal sealed class AIModelPackageStore
         Descriptor = descriptor;
         this.allowLoopbackHttp = allowLoopbackHttp;
         DiskSpaceMarginBytes = diskSpaceMarginBytes;
+        this.usesDefaultAvailableSpaceProvider = availableSpaceProvider == null;
         this.availableSpaceProvider = availableSpaceProvider ?? VolumeAvailableBytes;
         this.onBeforeUnpack = onBeforeUnpack;
         this.onBeforeCommit = onBeforeCommit;
@@ -110,6 +112,27 @@ internal sealed class AIModelPackageStore
 
     internal void CheckDiskSpace(AIModelPackageDescriptor descriptor)
     {
+        if (usesDefaultAvailableSpaceProvider && Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob errBlob = default;
+            var st = Native.sony2fuji_ai_model_check_disk_space(
+                StorageRoot,
+                AIModelCatalog.SerializeDescriptorJson(descriptor),
+                DiskSpaceMarginBytes,
+                out var sufficient,
+                out var requiredBytes,
+                out var availableBytes,
+                ref errBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapAIModelException(reason, message, requiredBytes, availableBytes);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            if (sufficient == 0)
+                throw new AIModelPackageException(AIModelPackageErrorCode.InsufficientDiskSpace, requiredBytes: requiredBytes, availableBytes: availableBytes);
+            return;
+        }
         ulong required;
         try { checked { required = descriptor.ArchiveBytes + descriptor.UnpackedBytes + DiskSpaceMarginBytes; } }
         catch (OverflowException)
@@ -246,6 +269,19 @@ internal sealed class AIModelPackageStore
 
     internal static void VerifyArchiveFile(string archivePath, AIModelPackageDescriptor descriptor, CancellationToken cancellationToken)
     {
+        ThrowIfCancelled(cancellationToken);
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob errBlob = default;
+            var st = Native.sony2fuji_ai_model_verify_archive(archivePath, AIModelCatalog.SerializeDescriptorJson(descriptor), ref errBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapAIModelException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            return;
+        }
         var info = new FileInfo(archivePath);
         if (!info.Exists || TempCleanup.IsReparsePoint(info))
             throw new AIModelPackageException(AIModelPackageErrorCode.FileSystemError, "Downloaded archive missing");
@@ -369,6 +405,18 @@ internal sealed class AIModelPackageStore
         AIModelPackageDescriptor descriptor,
         CancellationToken cancellationToken)
     {
+        ThrowIfCancelled(cancellationToken);
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob errBlob = default;
+            var st = Native.sony2fuji_ai_model_verify_package(stagingDir, AIModelCatalog.SerializeDescriptorJson(descriptor), 1, ref errBlob);
+            if (st != 0)
+            {
+                var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapAIModelException(reason, message);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+        }
         var expectedByPath = descriptor.Entries.ToDictionary(e => e.Path, StringComparer.Ordinal);
         var visited = new HashSet<string>(StringComparer.Ordinal);
 
@@ -610,6 +658,13 @@ internal sealed class AIModelPackageStore
 
     private void CleanupStaleTempItems()
     {
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob removedBlob = default;
+            _ = Native.sony2fuji_ai_model_cleanup_stale_temp(StorageRoot, ref removedBlob);
+            _ = Native.ConsumeBlobUtf8(ref removedBlob);
+            return;
+        }
         if (!Directory.Exists(StorageRoot)) return;
         FileSystemInfo[] items;
         try { items = new DirectoryInfo(StorageRoot).GetFileSystemInfos(); }
@@ -666,6 +721,13 @@ internal sealed class AIModelPackageStore
 
     private static bool MatchesInstalledStructure(string directory, AIModelPackageDescriptor descriptor)
     {
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob errBlob = default;
+            var st = Native.sony2fuji_ai_model_verify_package(directory, AIModelCatalog.SerializeDescriptorJson(descriptor), 0, ref errBlob);
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+            if (st != 0) return false;
+        }
         var rootInfo = new DirectoryInfo(directory);
         if (!rootInfo.Exists || TempCleanup.IsReparsePoint(rootInfo)) return false;
         foreach (var entry in descriptor.Entries)

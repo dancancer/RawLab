@@ -4,10 +4,63 @@ import RawLabNativeTypes
 import CoreGraphics
 import Foundation
 import ImageIO
+import IOSurface
 import UIKit
 import UniformTypeIdentifiers
 
 struct Sony2FujiProcessor {
+    private final class SurfaceSizeCache {
+        struct DimensionKey: Hashable {
+            let sourceID: String
+            let geometrySignature: String
+            let edge: Int?
+            let viewportPreview: Bool
+        }
+        struct NativeKey: Hashable {
+            let sourceID: String
+            let geometrySignature: String
+        }
+        private let lock = NSLock()
+        private var dims: [DimensionKey: (width: Int, height: Int)] = [:]
+        private var natives: [NativeKey: (width: Int, height: Int)] = [:]
+
+        func predict(dimKey: DimensionKey, nativeKey: NativeKey, isRaster: Bool, edge: Int?) -> (width: Int, height: Int)? {
+            lock.withLock {
+                if let exact = dims[dimKey] { return exact }
+                guard !isRaster, let native = natives[nativeKey] else { return nil }
+                let maxEdge = max(native.width, native.height)
+                guard maxEdge > 0 else { return nil }
+                guard let edge else { return native }
+                let w = max(1, Int((UInt64(native.width) * UInt64(edge) + UInt64(maxEdge / 2)) / UInt64(maxEdge)))
+                let h = max(1, Int((UInt64(native.height) * UInt64(edge) + UInt64(maxEdge / 2)) / UInt64(maxEdge)))
+                return (w, h)
+            }
+        }
+
+        func record(dimKey: DimensionKey, nativeKey: NativeKey, width: Int, height: Int, nativeSize: CGSize?, isRaster: Bool) {
+            guard width > 0, height > 0 else { return }
+            lock.withLock {
+                if dims.count >= 64 { dims.removeAll(keepingCapacity: true) }
+                dims[dimKey] = (width, height)
+                if !isRaster, let nativeSize, nativeSize.width > 0, nativeSize.height > 0 {
+                    if natives.count >= 64 { natives.removeAll(keepingCapacity: true) }
+                    natives[nativeKey] = (Int(nativeSize.width.rounded()), Int(nativeSize.height.rounded()))
+                }
+            }
+        }
+
+        func invalidate(dimKey: DimensionKey) {
+            lock.withLock { _ = dims.removeValue(forKey: dimKey) }
+        }
+
+        func clear() {
+            lock.withLock {
+                dims.removeAll()
+                natives.removeAll()
+            }
+        }
+    }
+
     let gpuMode: sony2fuji_gpu_mode
     let lensDatabaseURL: URL?
     let lensCatalog = LensCatalogCache()
@@ -19,7 +72,12 @@ struct Sony2FujiProcessor {
     }
 
     private let previewSession = PreviewSession()
+    private let surfaceSizes = SurfaceSizeCache()
     private let hdrSources=HDRSourceCache.shared
+
+    func clearSurfaceCaches() {
+        surfaceSizes.clear()
+    }
 
     enum HDRPhotoFormat { case sdrJPEG, sdrPNG, hdrJPEG, hdrHEIF }
 
@@ -153,6 +211,7 @@ struct Sony2FujiProcessor {
                     outputSharpening: OutputSharpening = .off,
                     processing: ProcessingIdentity = .current,
                     proRAWDecodeVersion: Int? = nil,
+                    interactive: Bool = false,
                     sessionOverride: OpaquePointer? = nil,
                     progress: ((Double) -> Void)? = nil,
                     cancelled: () -> Bool = { false }) throws -> HDRImage {
@@ -168,7 +227,8 @@ struct Sony2FujiProcessor {
             if previewLongEdge == nil, info.isProRAW { hdrSources.clear() }
             let inputType = info.isCameraRAW ? SONY2FUJI_INPUT_RAW : SONY2FUJI_INPUT_DISPLAY_BUFFER
             let effectiveSharpening: OutputSharpening = previewLongEdge == nil ? outputSharpening : .off
-            let run: (OpaquePointer) throws -> HDRImage = { session in
+            let useBinaryChannel = interactive && previewLongEdge != nil && exportLongEdge == nil
+            let run: (OpaquePointer, RFB1SessionChannelState) throws -> HDRImage = { session, paramChannel in
                 let decodeWeight = 0.4
                 let source = try previewLongEdge.map {
                     try hdrPreviewSource(url, info: info, settings: settings, edge: $0, session: session, cancelled: cancelled)
@@ -182,18 +242,20 @@ struct Sony2FujiProcessor {
                     progress?(1.0)
                     return source
                 }
+                if !useBinaryChannel { paramChannel.invalidate() }
                 let result = try source.rendered(
                     session:session, settings:settings,
                     intent:previewLongEdge==nil ? SONY2FUJI_INTENT_FINAL : SONY2FUJI_INTENT_PREVIEW,
                     longEdge:previewLongEdge ?? exportLongEdge,
                     outputSharpening: effectiveSharpening,
                     cancelled: cancelled,
-                    progress: progress.map { report in { report(decodeWeight + $0 * (1.0 - decodeWeight)) } })
+                    progress: progress.map { report in { report(decodeWeight + $0 * (1.0 - decodeWeight)) } },
+                    paramChannel: useBinaryChannel ? paramChannel : nil)
                 if cancelled() { throw CancellationError() }
                 return result
             }
-            if let sessionOverride { return try run(sessionOverride) }
-            return try withRawSession(reuse: false, inputType: inputType, body: run)
+            if let sessionOverride { return try run(sessionOverride, RFB1SessionChannelState()) }
+            return try withRawSessionChannel(reuse: false, inputType: inputType, body: run)
         }
     }
 
@@ -249,6 +311,7 @@ struct Sony2FujiProcessor {
 
     func sampleHDRHSL(url: URL, settings: HDRSettings, processing: ProcessingIdentity,
                       proRAWDecodeVersion: Int?, previewLongEdge: Int,
+                      interactive: Bool = false,
                       revision: HSLTargetRevision, point: CGPoint) throws -> HSLTargetSample {
         guard gpuMode != SONY2FUJI_GPU_FORCE else {
             throw HDRNativeError(status: SONY2FUJI_STATUS_UNSUPPORTED,
@@ -259,9 +322,28 @@ struct Sony2FujiProcessor {
         }
         if info.isProRAW { try HDRSourceInfo.validatedProRAWDecodeVersion(proRAWDecodeVersion) }
         let inputType = info.isCameraRAW ? SONY2FUJI_INPUT_RAW : SONY2FUJI_INPUT_DISPLAY_BUFFER
-        return try withRawSession(reuse: false, inputType: inputType) { session in
+        return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
             let source = try hdrPreviewSource(url, info: info, settings: settings, edge: previewLongEdge, session: session)
             var options = try HDRImage.makeRenderOptions(intent: SONY2FUJI_INTENT_PREVIEW, longEdge: previewLongEdge)
+            if interactive {
+                let snapshot: RFB1Snapshot
+                do {
+                    snapshot = try RFB1Snapshot.hdr(settings)
+                } catch {
+                    throw HDRNativeError.invalidSettings
+                }
+                let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else {
+                    throw HDRNativeError(status: applyStatus, reason: 0, field: 0)
+                }
+                return source.withPair {
+                    HSLTargetSample.captureCommitted(session: session, pair: $0, options: &options,
+                                                     revision: revision, x: point.x, y: point.y)
+                }
+            }
+            paramChannel.invalidate()
             let editStateJSON = try HDRImage.hdrEditStateJSON(settings: settings)
             return source.withPair {
                 HSLTargetSample.capture(session: session, pair: $0, options: &options, editStateJSON: editStateJSON,
@@ -273,24 +355,31 @@ struct Sony2FujiProcessor {
     private final class PreviewSession {
         private let lock = NSLock()
         private var session: OpaquePointer?
+        private let paramChannel = RFB1SessionChannelState()
 
         deinit { if let session { sony2fuji_session_destroy(session) } }
 
         func use<T>(reuse: Bool, create: () throws -> OpaquePointer,
-                    body: (OpaquePointer) throws -> T) throws -> T {
+                    body: (OpaquePointer, RFB1SessionChannelState) throws -> T) throws -> T {
             lock.lock()
             defer { lock.unlock() }
             if !reuse {
                 // 导出与预览共享这把锁，先释放预览 RAW 再创建临时 session。
+                paramChannel.invalidate()
                 if let session { sony2fuji_session_destroy(session) }
                 session = nil
                 let temporary = try create()
                 defer { sony2fuji_session_destroy(temporary) }
-                return try body(temporary)
+                let temporaryChannel = RFB1SessionChannelState()
+                return try body(temporary, temporaryChannel)
             }
-            if session == nil { session = try create() }
-            do { return try body(session!) }
+            if session == nil {
+                paramChannel.invalidate()
+                session = try create()
+            }
+            do { return try body(session!, paramChannel) }
             catch {
+                paramChannel.invalidate()
                 if let session { sony2fuji_session_destroy(session) }
                 session = nil
                 throw error
@@ -307,6 +396,13 @@ struct Sony2FujiProcessor {
     }
 
     func withRawSession<T>(reuse: Bool, inputType: sony2fuji_input_type = SONY2FUJI_INPUT_RAW, body: (OpaquePointer) throws -> T) throws -> T {
+        try withRawSessionChannel(reuse: reuse, inputType: inputType) { session, paramChannel in
+            paramChannel.invalidate()
+            return try body(session)
+        }
+    }
+
+    private func withRawSessionChannel<T>(reuse: Bool, inputType: sony2fuji_input_type = SONY2FUJI_INPUT_RAW, body: (OpaquePointer, RFB1SessionChannelState) throws -> T) throws -> T {
         let create = { () throws -> OpaquePointer in
             let session = try createSession()
             do { try loadLensDatabase(session, inputType: inputType) }
@@ -389,6 +485,15 @@ struct Sony2FujiProcessor {
         let orientation: CGImagePropertyOrientation?
         let rawWhiteBalance: RawWhiteBalance?
         var lensInfo: LensInfo? = nil
+    }
+
+    struct SurfacePreviewOutput {
+        let surface: IOSurfaceFrame
+        let histogram: RGBHistogram?
+        let nativeSize: CGSize?
+        let rawWhiteBalance: RawWhiteBalance?
+        var lensInfo: LensInfo? = nil
+        let orientation: CGImagePropertyOrientation?
     }
 
     struct RGBHistogram: Equatable {
@@ -514,10 +619,9 @@ struct Sony2FujiProcessor {
             inputType = semanticInputType(for: buffer)
             width = UInt32(buffer.width); height = UInt32(buffer.height)
         } else { throw ProcessorError.rasterDecodeFailed }
-        return try withRawSession(reuse: url != nil, inputType: inputType) { session in
+        return try withRawSessionChannel(reuse: url != nil, inputType: inputType) { session, paramChannel in
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer?.sourceLensMetadata, settings: settings.lensSettings)
-            let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
             var options = makeRenderOptions(
                 inputType: inputType,
                 width: width,
@@ -527,6 +631,35 @@ struct Sony2FujiProcessor {
                 interactive: interactive,
                 viewportPreview: true
             )
+            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
+            if interactive && !hasAnalog {
+                let snapshot = try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path)
+                let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+                guard applyStatus == SONY2FUJI_STATUS_OK else {
+                    return HSLTargetSample(revision: revision, availability: .failed, rgb: [], weights: [], preview: true)
+                }
+                if let url {
+                    return url.path.withCString { path in
+                        options.input_path = path
+                        return HSLTargetSample.captureCommitted(session: session, options: &options,
+                                                                revision: revision, x: point.x, y: point.y)
+                    }
+                }
+                guard let buffer else {
+                    return HSLTargetSample(revision: revision, availability: .failed, rgb: [], weights: [], preview: true)
+                }
+                options.input_width = UInt32(buffer.width); options.input_height = UInt32(buffer.height)
+                options.input_pixel_format = buffer.pixelFormat; options.input_color_space = SONY2FUJI_COLOR_SRGB
+                return buffer.data.withUnsafeBytes { bytes in
+                    options.input_pixels = bytes.baseAddress
+                    return HSLTargetSample.captureCommitted(session: session, options: &options,
+                                                            revision: revision, x: point.x, y: point.y)
+                }
+            }
+            paramChannel.invalidate()
+            let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
             if let url {
                 return url.path.withCString { path in
                     options.input_path = path
@@ -662,7 +795,8 @@ struct Sony2FujiProcessor {
         if cancelled() { throw CancellationError() }
         // 原生/缩放尺寸由 sony2fuji_process 在同一次 session 解包中确定，避免导出前二次读头/解包。
         _ = try url.checkResourceIsReachable()
-        return try withRawSession(reuse: previewLongEdge != nil && exportLongEdge == nil) { session in
+        let isInteractivePreview = interactive && previewLongEdge != nil && exportLongEdge == nil
+        return try withRawSessionChannel(reuse: previewLongEdge != nil && exportLongEdge == nil) { session, paramChannel in
             try withoutActuallyEscaping(cancelled) { escapingCancelled in
                 final class CancellationBox {
                     let check: () -> Bool
@@ -680,13 +814,21 @@ struct Sony2FujiProcessor {
                     if box.check() { throw CancellationError() }
                     try configureGPU(session)
                     let effectiveSharpening: OutputSharpening = (previewLongEdge == nil || exportLongEdge != nil) ? outputSharpening : .off
-                    let editStateJSON = try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
-                                                               outputSharpening: effectiveSharpening)
+                    let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                    if !useBinary { paramChannel.invalidate() }
+                    let editStateJSON = useBinary
+                        ? ""
+                        : try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
+                                                 outputSharpening: effectiveSharpening)
+                    let binarySnapshot = useBinary
+                        ? try encodeSessionSnapshot(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path,
+                                                    outputSharpening: effectiveSharpening)
+                        : nil
                     var options = makeRenderOptions(
                         inputType: SONY2FUJI_INPUT_RAW,
                         previewLongEdge: previewLongEdge,
                         exportLongEdge: exportLongEdge,
-                        interactive: interactive && previewLongEdge != nil && exportLongEdge == nil,
+                        interactive: isInteractivePreview,
                         viewportPreview: viewportPreview && previewLongEdge != nil && exportLongEdge == nil
                     )
 
@@ -697,7 +839,9 @@ struct Sony2FujiProcessor {
                         options: &options,
                         editStateJSON: editStateJSON,
                         inputPath: url.path,
-                        outBuffer: &buffer
+                        outBuffer: &buffer,
+                        paramChannel: isInteractivePreview ? paramChannel : nil,
+                        binarySnapshot: binarySnapshot
                     )
                     if status == SONY2FUJI_STATUS_CANCELLED || box.check() {
                         throw CancellationError()
@@ -712,9 +856,158 @@ struct Sony2FujiProcessor {
                     let normalX3f = isNormalX3f(url, settings: settings)
                     var output = try takeBuffer(&buffer, semantic: normalX3f ? .display : .legacy)
                     output.nativeSize = geometrySize(session)
+                    if exportLongEdge == nil {
+                        let edgeVal = previewLongEdge.map { max(1, Int($0.rounded())) }
+                        let vp = viewportPreview && previewLongEdge != nil
+                        let sourceID = url.standardizedFileURL.path
+                        let geomSig = "\(settings.geometrySettings)|\(settings.lensSettings)|\(settings.x3fMode)"
+                        surfaceSizes.record(
+                            dimKey: SurfaceSizeCache.DimensionKey(sourceID: sourceID, geometrySignature: geomSig, edge: edgeVal, viewportPreview: vp),
+                            nativeKey: SurfaceSizeCache.NativeKey(sourceID: sourceID, geometrySignature: geomSig),
+                            width: output.width,
+                            height: output.height,
+                            nativeSize: output.nativeSize,
+                            isRaster: false
+                        )
+                    }
                     let rawWhiteBalance = readRawWhiteBalance(from: session)
                     return ProcessResult(buffer: output, orientation: .up, rawWhiteBalance: rawWhiteBalance, lensInfo: normalX3f ? nil : try readLens(session, url: url))
                 }
+            }
+        }
+    }
+
+    func surfaceCapsSupported() -> Bool {
+        guard gpuMode != SONY2FUJI_GPU_OFF else { return false }
+        var caps = sony2fuji_gpu_surface_caps_v1()
+        caps.version = UInt32(SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION)
+        caps.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_surface_caps_v1>.size)
+        guard sony2fuji_gpu_query_surface_caps(UInt32(gpuMode.rawValue), &caps) == SONY2FUJI_STATUS_OK else {
+            return false
+        }
+        return (caps.supported_surface_kinds & (1 << SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE.rawValue)) != 0
+    }
+
+    private func histogramFromNativeStats(_ stats: sony2fuji_image_stats_result_v1) -> RGBHistogram? {
+        let w = Int(stats.width), h = Int(stats.height)
+        guard w > 0, h > 0 else { return nil }
+        let counts: [UInt32] = withUnsafeBytes(of: stats.bins) { raw in
+            Array(raw.bindMemory(to: UInt32.self).prefix(768))
+        }
+        return RGBHistogram(width: w, height: h, counts: counts)
+    }
+
+    func processRawSurfacePreview(
+        url: URL,
+        settings: RawSettings,
+        previewLongEdge: CGFloat,
+        lutURL: URL?,
+        interactive: Bool,
+        viewportPreview: Bool = true,
+        includeHistogram: Bool,
+        cancelled: () -> Bool = { false }
+    ) throws -> SurfacePreviewOutput? {
+        guard surfaceCapsSupported() else { return nil }
+        let edgeVal = max(1, Int(previewLongEdge.rounded()))
+        let sourceID = url.standardizedFileURL.path
+        let geomSig = "\(settings.geometrySettings)|\(settings.lensSettings)|\(settings.x3fMode)"
+        let dimKey = SurfaceSizeCache.DimensionKey(sourceID: sourceID, geometrySignature: geomSig, edge: edgeVal, viewportPreview: viewportPreview)
+        let nativeKey = SurfaceSizeCache.NativeKey(sourceID: sourceID, geometrySignature: geomSig)
+        guard let targetSize = surfaceSizes.predict(dimKey: dimKey, nativeKey: nativeKey, isRaster: false, edge: edgeVal),
+              let surfaceFrame = IOSurfaceDisplaySupport.makeSurfaceFrame(
+                  width: targetSize.width,
+                  height: targetSize.height,
+                  pixelFormatCode: IOSurfaceDisplaySupport.bgra8PixelFormatCode,
+                  corePixelFormat: SONY2FUJI_PIXEL_BGRA8.rawValue
+              ) else {
+            return nil
+        }
+        if cancelled() { throw CancellationError() }
+        _ = try url.checkResourceIsReachable()
+        return try withRawSessionChannel(reuse: true) { session, paramChannel in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+                if isCancelled() { throw CancellationError() }
+                try configureGPU(session)
+                let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                let editStateJSON = useBinary
+                    ? ""
+                    : try encodeSessionState(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path)
+                let binarySnapshot = useBinary
+                    ? try encodeSessionSnapshot(settings, inputType: SONY2FUJI_INPUT_RAW, lutPath: lutURL?.path)
+                    : nil
+                var options = makeRenderOptions(
+                    inputType: SONY2FUJI_INPUT_RAW,
+                    previewLongEdge: previewLongEdge,
+                    interactive: interactive,
+                    viewportPreview: viewportPreview,
+                    outputTarget: SONY2FUJI_TARGET_GPU_SURFACE
+                )
+                var surfaceDesc = sony2fuji_gpu_surface_desc_v1()
+                surfaceDesc.version = UInt32(SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION)
+                surfaceDesc.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_surface_desc_v1>.size)
+                surfaceDesc.surface_kind = UInt32(SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE.rawValue)
+                surfaceDesc.pixel_format = SONY2FUJI_PIXEL_BGRA8.rawValue
+                surfaceDesc.width = UInt32(surfaceFrame.width)
+                surfaceDesc.height = UInt32(surfaceFrame.height)
+                surfaceDesc.stride_bytes = UInt32(surfaceFrame.bytesPerRow)
+                surfaceDesc.native_handle = Unmanaged.passUnretained(surfaceFrame.surface).toOpaque()
+
+                var nativeStats = sony2fuji_image_stats_result_v1()
+                nativeStats.version = UInt32(SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION)
+                nativeStats.struct_size = UInt32(MemoryLayout<sony2fuji_image_stats_result_v1>.size)
+                // F3 invariant: NEVER request SONY2FUJI_STATS_CLIPPING on iOS surface renders.
+                nativeStats.flags = includeHistogram ? UInt32(SONY2FUJI_STATS_HISTOGRAM.rawValue) : 0
+                defer { sony2fuji_release_buffer(&nativeStats.clipping_mask) }
+
+                let status: sony2fuji_status = url.path.withCString { inputPtr in
+                    options.input_path = inputPtr
+                    options.output_path = nil
+                    if let binarySnapshot {
+                        let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                            sony2fuji_apply_params_binary(session, ptr, count)
+                        }
+                        guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                        if includeHistogram {
+                            return sony2fuji_session_render_surface_committed(session, &options, &surfaceDesc, &nativeStats, nil)
+                        }
+                        return sony2fuji_session_render_surface_committed(session, &options, &surfaceDesc, nil, nil)
+                    }
+                    paramChannel.invalidate()
+                    return editStateJSON.withCString { jsonPtr in
+                        if includeHistogram {
+                            return sony2fuji_session_render_surface(session, &options, jsonPtr, &surfaceDesc, &nativeStats, nil)
+                        }
+                        return sony2fuji_session_render_surface(session, &options, jsonPtr, &surfaceDesc, nil, nil)
+                    }
+                }
+                if status == SONY2FUJI_STATUS_CANCELLED || isCancelled() {
+                    throw CancellationError()
+                }
+                if status == SONY2FUJI_STATUS_UNSUPPORTED {
+                    surfaceSizes.invalidate(dimKey: dimKey)
+                    paramChannel.invalidate()
+                    return nil
+                }
+                guard status == SONY2FUJI_STATUS_OK else {
+                    if let failure = masterRecipeFailureIfNeeded(status, settings: settings, inputType: SONY2FUJI_INPUT_RAW, session: session) {
+                        throw failure
+                    }
+                    throw processingFailure(status, session: session)
+                }
+                let normalX3f = isNormalX3f(url, settings: settings)
+                let nativeSize = geometrySize(session)
+                surfaceSizes.record(dimKey: dimKey, nativeKey: nativeKey, width: surfaceFrame.width, height: surfaceFrame.height, nativeSize: nativeSize, isRaster: false)
+                let histogram = includeHistogram ? histogramFromNativeStats(nativeStats) : nil
+                let rawWhiteBalance = readRawWhiteBalance(from: session)
+                let lensInfo = normalX3f ? nil : try readLens(session, url: url)
+                return SurfacePreviewOutput(
+                    surface: surfaceFrame,
+                    histogram: histogram,
+                    nativeSize: nativeSize,
+                    rawWhiteBalance: rawWhiteBalance,
+                    lensInfo: lensInfo,
+                    orientation: .up
+                )
             }
         }
     }
@@ -911,19 +1204,28 @@ struct Sony2FujiProcessor {
             throw ProcessorError.invalidExportSize
         }
         let inputType = semanticInputType(for: buffer)
-        return try withRawSession(reuse: false, inputType: inputType) { session in
+        let isInteractivePreview = interactive && previewLongEdge != nil && exportLongEdge == nil
+        return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
             try configureGPU(session)
             try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
             let effectiveSharpening: OutputSharpening = (previewLongEdge == nil || exportLongEdge != nil) ? outputSharpening : .off
-            let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path,
-                                                       outputSharpening: effectiveSharpening)
+            let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+            if !useBinary { paramChannel.invalidate() }
+            let editStateJSON = useBinary
+                ? ""
+                : try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path,
+                                         outputSharpening: effectiveSharpening)
+            let binarySnapshot = useBinary
+                ? try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path,
+                                            outputSharpening: effectiveSharpening)
+                : nil
             var options = makeRenderOptions(
                 inputType: inputType,
                 width: UInt32(buffer.width),
                 height: UInt32(buffer.height),
                 previewLongEdge: previewLongEdge,
                 exportLongEdge: exportLongEdge,
-                interactive: interactive && previewLongEdge != nil && exportLongEdge == nil,
+                interactive: isInteractivePreview,
                 viewportPreview: viewportPreview && previewLongEdge != nil && exportLongEdge == nil
             )
 
@@ -934,7 +1236,9 @@ struct Sony2FujiProcessor {
                 options: &options,
                 editStateJSON: editStateJSON,
                 buffer: buffer,
-                outBuffer: &outBuffer
+                outBuffer: &outBuffer,
+                paramChannel: isInteractivePreview ? paramChannel : nil,
+                binarySnapshot: binarySnapshot
             )
             guard status == SONY2FUJI_STATUS_OK else {
                 throw processingFailure(status, session: session)
@@ -945,10 +1249,140 @@ struct Sony2FujiProcessor {
                 output.nativeSize=try hdrNativeGeometrySize(native,geometry:settings.geometrySettings)
             } else { output.nativeSize=geometrySize(session) }
             output.isProxy = buffer.isProxy
+            if exportLongEdge == nil {
+                let edgeVal = previewLongEdge.map { max(1, Int($0.rounded())) }
+                let vp = viewportPreview && previewLongEdge != nil
+                let sourceID = buffer.sourceLensMetadata?.sourceURL.standardizedFileURL.path ?? "buffer:\(buffer.width)x\(buffer.height)"
+                let geomSig = "\(settings.geometrySettings)|\(settings.lensSettings)|\(settings.x3fMode)"
+                surfaceSizes.record(
+                    dimKey: SurfaceSizeCache.DimensionKey(sourceID: sourceID, geometrySignature: geomSig, edge: edgeVal, viewportPreview: vp),
+                    nativeKey: SurfaceSizeCache.NativeKey(sourceID: sourceID, geometrySignature: geomSig),
+                    width: output.width,
+                    height: output.height,
+                    nativeSize: output.nativeSize,
+                    isRaster: true
+                )
+            }
             if let metadata = buffer.sourceLensMetadata {
                 output.lensInfo = try readLens(session, url: metadata.sourceURL, metadata: metadata.overriding(settings.lensSettings))
             }
             return output
+        }
+    }
+
+    func processBufferSurfacePreview(
+        buffer: Buffer,
+        settings: RawSettings,
+        previewLongEdge: CGFloat,
+        lutURL: URL?,
+        interactive: Bool,
+        viewportPreview: Bool = true,
+        includeHistogram: Bool
+    ) throws -> SurfacePreviewOutput? {
+        guard surfaceCapsSupported() else { return nil }
+        let inputType = semanticInputType(for: buffer)
+        let edgeVal = max(1, Int(previewLongEdge.rounded()))
+        let sourceID = buffer.sourceLensMetadata?.sourceURL.standardizedFileURL.path ?? "buffer:\(buffer.width)x\(buffer.height)"
+        let geomSig = "\(settings.geometrySettings)|\(settings.lensSettings)|\(settings.x3fMode)"
+        let dimKey = SurfaceSizeCache.DimensionKey(sourceID: sourceID, geometrySignature: geomSig, edge: edgeVal, viewportPreview: viewportPreview)
+        let nativeKey = SurfaceSizeCache.NativeKey(sourceID: sourceID, geometrySignature: geomSig)
+        guard let targetSize = surfaceSizes.predict(dimKey: dimKey, nativeKey: nativeKey, isRaster: true, edge: edgeVal),
+              let surfaceFrame = IOSurfaceDisplaySupport.makeSurfaceFrame(
+                  width: targetSize.width,
+                  height: targetSize.height,
+                  pixelFormatCode: IOSurfaceDisplaySupport.bgra8PixelFormatCode,
+                  corePixelFormat: SONY2FUJI_PIXEL_BGRA8.rawValue
+              ) else {
+            return nil
+        }
+        return try withRawSessionChannel(reuse: false, inputType: inputType) { session, paramChannel in
+            try configureGPU(session)
+            try configureDisplayLens(session, metadata: buffer.sourceLensMetadata, settings: settings.lensSettings)
+            let useBinary = interactive && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+            let editStateJSON = useBinary
+                ? ""
+                : try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
+            let binarySnapshot = useBinary
+                ? try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path)
+                : nil
+            var options = makeRenderOptions(
+                inputType: inputType,
+                width: UInt32(buffer.width),
+                height: UInt32(buffer.height),
+                previewLongEdge: previewLongEdge,
+                interactive: interactive,
+                viewportPreview: viewportPreview,
+                outputTarget: SONY2FUJI_TARGET_GPU_SURFACE
+            )
+            var surfaceDesc = sony2fuji_gpu_surface_desc_v1()
+            surfaceDesc.version = UInt32(SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION)
+            surfaceDesc.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_surface_desc_v1>.size)
+            surfaceDesc.surface_kind = UInt32(SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE.rawValue)
+            surfaceDesc.pixel_format = SONY2FUJI_PIXEL_BGRA8.rawValue
+            surfaceDesc.width = UInt32(surfaceFrame.width)
+            surfaceDesc.height = UInt32(surfaceFrame.height)
+            surfaceDesc.stride_bytes = UInt32(surfaceFrame.bytesPerRow)
+            surfaceDesc.native_handle = Unmanaged.passUnretained(surfaceFrame.surface).toOpaque()
+
+            var nativeStats = sony2fuji_image_stats_result_v1()
+            nativeStats.version = UInt32(SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION)
+            nativeStats.struct_size = UInt32(MemoryLayout<sony2fuji_image_stats_result_v1>.size)
+            nativeStats.flags = includeHistogram ? UInt32(SONY2FUJI_STATS_HISTOGRAM.rawValue) : 0
+            defer { sony2fuji_release_buffer(&nativeStats.clipping_mask) }
+
+            let status: sony2fuji_status = buffer.data.withUnsafeBytes { bytes in
+                options.input_pixels = bytes.baseAddress
+                options.input_width = UInt32(buffer.width)
+                options.input_height = UInt32(buffer.height)
+                options.input_pixel_format = buffer.pixelFormat
+                options.input_color_space = SONY2FUJI_COLOR_SRGB
+                options.input_is_linear = 0
+                options.output_path = nil
+                if let binarySnapshot {
+                    let applyStatus = paramChannel.apply(binarySnapshot) { ptr, count in
+                        sony2fuji_apply_params_binary(session, ptr, count)
+                    }
+                    guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+                    if includeHistogram {
+                        return sony2fuji_session_render_surface_committed(session, &options, &surfaceDesc, &nativeStats, nil)
+                    }
+                    return sony2fuji_session_render_surface_committed(session, &options, &surfaceDesc, nil, nil)
+                }
+                paramChannel.invalidate()
+                return editStateJSON.withCString { jsonPtr in
+                    if includeHistogram {
+                        return sony2fuji_session_render_surface(session, &options, jsonPtr, &surfaceDesc, &nativeStats, nil)
+                    }
+                    return sony2fuji_session_render_surface(session, &options, jsonPtr, &surfaceDesc, nil, nil)
+                }
+            }
+            if status == SONY2FUJI_STATUS_UNSUPPORTED {
+                surfaceSizes.invalidate(dimKey: dimKey)
+                paramChannel.invalidate()
+                return nil
+            }
+            guard status == SONY2FUJI_STATUS_OK else {
+                throw processingFailure(status, session: session)
+            }
+            let nativeSize: CGSize?
+            if buffer.isProxy, let native = buffer.nativeSize {
+                nativeSize = try hdrNativeGeometrySize(native, geometry: settings.geometrySettings)
+            } else {
+                nativeSize = geometrySize(session)
+            }
+            surfaceSizes.record(dimKey: dimKey, nativeKey: nativeKey, width: surfaceFrame.width, height: surfaceFrame.height, nativeSize: nativeSize, isRaster: true)
+            let histogram = includeHistogram ? histogramFromNativeStats(nativeStats) : nil
+            let lensInfo: LensInfo? = try buffer.sourceLensMetadata.map {
+                try readLens(session, url: $0.sourceURL, metadata: $0.overriding(settings.lensSettings))
+            }
+            return SurfacePreviewOutput(
+                surface: surfaceFrame,
+                histogram: histogram,
+                nativeSize: nativeSize,
+                rawWhiteBalance: nil,
+                lensInfo: lensInfo,
+                orientation: .up
+            )
         }
     }
 

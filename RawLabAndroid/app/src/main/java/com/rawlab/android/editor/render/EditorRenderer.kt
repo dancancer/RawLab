@@ -5,6 +5,7 @@ import android.system.Os
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.engine.HDRProgressListener
 import com.rawlab.android.engine.NativeHDRBridge
+import com.rawlab.android.engine.NativeHDRPairRef
 import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.engine.NativeHDRImage
 import com.rawlab.android.engine.requireAsset
@@ -77,6 +78,16 @@ internal class EditorRenderer(
             inputKind: PhotoInputKind,
             cancellationGeneration: Long = -1L,
         ): NativeFrame
+        fun preview(
+            input: File,
+            lut: File?,
+            settings: EditSettings,
+            edge: Int,
+            interactive: Boolean,
+            inputKind: PhotoInputKind,
+            cancellationGeneration: Long = -1L,
+            preferHardwareBuffer: Boolean,
+        ): NativeFrame = preview(input, lut, settings, edge, interactive, inputKind, cancellationGeneration)
         fun previewRoi(
             input: File,
             lut: File?,
@@ -174,6 +185,16 @@ internal class EditorRenderer(
             progress: HDRProgressListener?,
             outputSharpening: OutputSharpening,
         ): HdrImageHandle = renderHDR(source, settings, edge, cancellationGeneration, lookDirectory, progress)
+        fun renderHDR(
+            source: HdrImageHandle,
+            settings: HDRSettings,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            interactive: Boolean,
+        ): HdrImageHandle = renderHDR(source, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
         fun renderHDRRoi(
             source: HdrImageHandle,
             settings: HDRSettings,
@@ -332,6 +353,19 @@ internal class EditorRenderer(
             inputKind: PhotoInputKind,
             cancellationGeneration: Long,
         ): NativeFrame = native.preview(input, lut, settings, edge, interactive, inputKind, cancellationGeneration)
+        override fun preview(
+            input: File,
+            lut: File?,
+            settings: EditSettings,
+            edge: Int,
+            interactive: Boolean,
+            inputKind: PhotoInputKind,
+            cancellationGeneration: Long,
+            preferHardwareBuffer: Boolean,
+        ): NativeFrame = native.preview(
+            input, lut, settings, edge, interactive, inputKind, cancellationGeneration,
+            preferHardwareBuffer = preferHardwareBuffer,
+        )
         override fun previewRoi(
             input: File,
             lut: File?,
@@ -433,8 +467,18 @@ internal class EditorRenderer(
             lookDirectory: File?,
             progress: HDRProgressListener?,
             outputSharpening: OutputSharpening,
+        ): HdrImageHandle = renderHDR(source, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening, false)
+        override fun renderHDR(
+            source: HdrImageHandle,
+            settings: HDRSettings,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            interactive: Boolean,
         ): HdrImageHandle = NativeHdrImageHandle(
-            native.renderHDR((source as NativeHdrImageHandle).underlying, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening)
+            native.renderHDR((source as NativeHdrImageHandle).underlying, settings, edge, cancellationGeneration, lookDirectory, progress, outputSharpening, interactive),
         )
         override fun renderHDRRoi(
             source: HdrImageHandle,
@@ -667,6 +711,7 @@ internal class EditorRenderer(
     }
     fun releaseDecodedRaster() {
         previews.clear(); previewScope = null
+        original = null; transformedNeutral = null
         processor?.clearHDRSessionCache()
         processor?.releaseRasterCache(); releaseHDRSource()
     }
@@ -835,20 +880,23 @@ internal class EditorRenderer(
     private fun previewBytes(pairs: List<PreviewPair>): Long {
         val bitmaps = IdentityHashMap<Bitmap, Unit>()
         val planes = IdentityHashMap<FloatArray, Unit>()
+        val nativePairs = IdentityHashMap<NativeHDRPairRef, Unit>()
         for (pair in pairs) {
             bitmaps[pair.neutral] = Unit
             bitmaps[pair.result] = Unit
             pair.hdr?.let {
                 for (frame in listOf(it.neutral, it.result)) {
-                    planes[frame.hdr] = Unit
-                    planes[frame.sdr] = Unit
+                    frame.nativePair?.let { ref -> nativePairs[ref] = Unit }
+                    frame.hdr?.let { hdr -> planes[hdr] = Unit }
+                    frame.sdr?.let { sdr -> planes[sdr] = Unit }
                 }
             }
         }
         // 原图由现有参考缓存持有。其他共用的对照帧只计算一次实际分配。
         original?.second?.bitmap?.let(bitmaps::remove)
         return bitmaps.keys.sumOf { it.allocationByteCount.toLong() } +
-            planes.keys.sumOf { it.size.toLong() * Float.SIZE_BYTES }
+            planes.keys.sumOf { it.size.toLong() * Float.SIZE_BYTES } +
+            nativePairs.keys.sumOf { it.byteCount }
     }
 
     private fun performSDR(work: Work.Preview, lut: File?, generation: Long): PreviewPair {
@@ -856,8 +904,9 @@ internal class EditorRenderer(
         val edge = work.edge
         val native = engine()
         native.setGpuMode(work.gpuMode)
+        val preferHw = work.preferHardwareBuffer && work.gpuMode != NativeProcessor.CPU
         if (!work.includeNeutral) {
-            val film = native.preview(work.photo.file, lut, work.edits, edge, work.interactive, work.photo.inputKind, generation)
+            val film = native.preview(work.photo.file, lut, work.edits, edge, work.interactive, work.photo.inputKind, generation, preferHw)
             val resultBitmap = film.bitmap()
             val dimensions = comparisonDimensions(film.geometryWidth, film.geometryHeight)
             return PreviewPair(resultBitmap, resultBitmap, film.temperature, film.tint, film.lens,
@@ -869,7 +918,7 @@ internal class EditorRenderer(
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation)
+            val source = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, x3fMode = work.edits.x3fMode), 1600, false, work.photo.inputKind, generation, preferHw)
             originalAspect = source.geometryWidth.toFloat() / source.geometryHeight
             original = sourceKey to ReferenceFrame(source.bitmap(), source.histogram)
         }
@@ -879,12 +928,12 @@ internal class EditorRenderer(
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
                 val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, x3fMode = work.edits.x3fMode)
-                val frame = native.preview(work.photo.file, null, comparison, edge, work.interactive, work.photo.inputKind, generation)
+                val frame = native.preview(work.photo.file, null, comparison, edge, work.interactive, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
             transformedNeutral!!.second
         }
-        val film = native.preview(work.photo.file, lut, work.edits, edge, work.interactive, work.photo.inputKind, generation)
+        val film = native.preview(work.photo.file, lut, work.edits, edge, work.interactive, work.photo.inputKind, generation, preferHw)
         val dimensions = comparisonDimensions(film.geometryWidth, film.geometryHeight)
         return PreviewPair(neutral.bitmap, film.bitmap(), film.temperature, film.tint, film.lens,
             dimensions.first, dimensions.second, originalAspect, neutral.histogram, film.histogram,
@@ -937,6 +986,8 @@ internal class EditorRenderer(
     }
 
     private fun performHDR(work: Work.Preview, stamp: FileStamp?, generation: Long): PreviewPair {
+        original = null
+        transformedNeutral = null
         if (work.gpuMode == NativeProcessor.FORCE)
             throw com.rawlab.android.engine.HDRProcessingException(2,13,6)
         val info = hdrSourceInfo(work.photo, work.edits)
@@ -949,7 +1000,7 @@ internal class EditorRenderer(
         val originalAspect = if (info.orientation >= 5) info.height.toFloat() / info.width else info.width.toFloat() / info.height
         if (!work.includeNeutral) {
             val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings)
-            native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory).use { result ->
+            native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
                 val resultBitmap = result.sdrBitmap()
                 val dimensions = comparisonDimensions(result.outputNativeWidth, result.outputNativeHeight)
                 return PreviewPair(
@@ -967,7 +1018,7 @@ internal class EditorRenderer(
             }
         }
         val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings)
-        native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory).use { result ->
+        native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
             val resultFrame = result.snapshot()
             val resultBitmap = result.sdrBitmap()
             val dimensions = comparisonDimensions(resultFrame.nativeWidth, resultFrame.nativeHeight)

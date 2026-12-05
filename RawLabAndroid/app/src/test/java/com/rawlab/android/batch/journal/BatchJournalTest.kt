@@ -229,16 +229,15 @@ class BatchJournalTest {
     @Test fun runnerPersistsUriBeforePublishingAndKeepsCancelAndGlobalFailureSnapshots() {
         val original = job()
         val journal = BatchJournal(root)
-        var published = 0
-        val cancelled = BatchRunner.run(original, { _, _ -> Unit }, { _, _, _ -> }, journal = journal,
-            shouldCancel = { published == 1 },
+        var rendered = 0
+        val cancelled = BatchRunner.run(original, { _, _ -> rendered++; Unit }, { _, _, _ -> }, journal = journal,
+            shouldCancel = { rendered == 1 },
             publish = { _, _, _, checkpoint ->
                 checkpoint("content://output/first")
                 val persisted = BatchJournal(root).load(original.id)!!.rows.first()
                 assertEquals(BatchRowStatus.NEEDS_CONFIRMATION, persisted.status)
                 assertEquals("content://output/first", persisted.outputUri)
                 assertFalse(persisted.outputReady)
-                published++
             })
         assertEquals(listOf(BatchRowStatus.SUCCESS, BatchRowStatus.CANCELLED), cancelled.rows.map { it.status })
         assertEquals(cancelled, BatchJournal(root).load(original.id))
@@ -526,6 +525,7 @@ class BatchJournalTest {
                 checkpoint("content://output/${target.id}")
                 if (target.id == "target-0") syncsRightAfterFirstUri = syncCount
             },
+            stage3Concurrency = 1,
         )
         assertEquals(5 * count + 1, updates)
         assertEquals(1, openCount)

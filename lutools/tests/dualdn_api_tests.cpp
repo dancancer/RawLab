@@ -2,9 +2,13 @@
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
 #include "ai/dualdn_cache.h"
+#include "ai/dualdn_runtime.h"
 #include "ai/model_package.h"
 #include "ai/network_graph.h"
 #include "ai/directml_device.h"
+#include "core/cpu_executor.h"
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -232,6 +236,67 @@ int main(int argc, char** argv) {
                 require(b75 != b50, "AI blend=0.75 must differ from 0.5");
                 require(sony2fuji_session_set_ai_denoise_blend(session, 1.0f) == SONY2FUJI_STATUS_OK, "restore AI blend");
                 request.contrast = 0;
+            }
+            if (gpuAvailable) {
+                sony2fuji::RAWBayerSource synth;
+                synth.width = 768;
+                synth.height = 512;
+                synth.pattern = {0, 1, 3, 2};
+                synth.black = {64.0f, 64.0f, 64.0f, 64.0f};
+                synth.white = 4095.0f;
+                synth.whiteBalance = {2.0f, 1.0f, 1.5f, 1.0f};
+                synth.cameraCalibration = {{{0.7f, 0.2f, 0.1f}, {0.15f, 0.75f, 0.1f}, {0.04f, 0.2f, 0.76f}}};
+                synth.pixels.resize(size_t(synth.width) * synth.height);
+                for (int y = 0; y < synth.height; ++y) {
+                    for (int x = 0; x < synth.width; ++x) {
+                        const uint32_t v = uint32_t((y * 13 + x * 7) % 1200) + (((x ^ y) & 3) * 40);
+                        synth.pixels[size_t(y) * synth.width + x] = uint16_t(128 + v);
+                    }
+                }
+                const NoiseParameters noise{0.0003f, 1e-6f};
+                RuntimeReport reportSingle, reportMulti;
+                sony2fuji::RAWBayerOverride rawSingle, rawMulti;
+                Tensor rgbSingle, rgbMulti;
+                {
+                    sony2fuji::CpuExecutor::ScopedMaxThreads limit(1);
+                    rawSingle = denoiseRaw(synth, package, noise, Backend::Auto, reportSingle);
+                    rgbSingle = denoiseRgb(synth, rawSingle, package, noise, Backend::Auto,
+                                           RGBOutput::CameraCorrection, reportSingle);
+                }
+                {
+                    sony2fuji::CpuExecutor::ScopedMaxThreads limit(4);
+                    rawMulti = denoiseRaw(synth, package, noise, Backend::Auto, reportMulti);
+                    rgbMulti = denoiseRgb(synth, rawMulti, package, noise, Backend::Auto,
+                                          RGBOutput::CameraCorrection, reportMulti);
+                }
+                require((reportMulti.backend.find("CoreML") != std::string::npos ||
+                         reportMulti.backend.find("DirectML") != std::string::npos) &&
+                        reportMulti.fallbackReason.empty(),
+                        "heterogeneous GPU runtime fell back to CPU");
+                require(rawSingle.normalizedMosaic.size() == rawMulti.normalizedMosaic.size() &&
+                        !rawMulti.normalizedMosaic.empty(), "denoiseRaw output size mismatch");
+                double rawMax = 0.0, rawSum = 0.0;
+                for (size_t i = 0; i < rawSingle.normalizedMosaic.size(); ++i) {
+                    const double d = std::abs(double(rawMulti.normalizedMosaic[i]) - rawSingle.normalizedMosaic[i]);
+                    rawMax = std::max(rawMax, d);
+                    rawSum += d;
+                }
+                require(rawMax <= 1e-4 && rawSum / rawSingle.normalizedMosaic.size() <= 1e-5,
+                        "heterogeneous denoiseRaw parity exceeded threshold");
+                require(rgbSingle.values.size() == rgbMulti.values.size() && !rgbMulti.values.empty(),
+                        "denoiseRgb output size mismatch");
+                double rgbMax = 0.0, rgbSum = 0.0;
+                for (size_t i = 0; i < rgbSingle.values.size(); ++i) {
+                    require(std::isfinite(rgbMulti.values[i]), "denoiseRgb produced nonfinite value");
+                    const double d = std::abs(double(rgbMulti.values[i]) - rgbSingle.values[i]);
+                    rgbMax = std::max(rgbMax, d);
+                    rgbSum += d;
+                }
+                require(rgbMax <= 1e-4 && rgbSum / rgbSingle.values.size() <= 1e-5,
+                        "heterogeneous denoiseRgb parity exceeded threshold");
+                std::cout << "heterogeneous denoiseRaw max_abs=" << rawMax
+                          << " denoiseRgb max_abs=" << rgbMax
+                          << " backend=" << reportMulti.backend << '\n';
             }
             std::filesystem::remove_all(argv[3]);
 #endif

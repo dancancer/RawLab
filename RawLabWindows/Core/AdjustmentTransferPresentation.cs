@@ -116,4 +116,20 @@ internal static class AdjustmentTransferPresentation
         AdjustmentTransferException=>"无法读取这份调整，请重新复制。",
         _=>"保存失败，请检查文件和存储位置后重试。"
     });
+
+    internal static string SummarizePayloadJson(AdjustmentPayload payload)
+    {
+        if (!Native.IsNativeLibraryAvailable())
+            return string.Join(", ", payload.Fields.Select(f => f.ID()));
+        Native.DcpBlob outBlob = default, errBlob = default;
+        var st = Native.sony2fuji_transfer_summarize_json(payload.ToJson(), ref outBlob, ref errBlob);
+        var summaryJson = Native.ConsumeBlobUtf8(ref outBlob);
+        if (st != 0)
+        {
+            var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+            throw NativeDomainHelpers.MapTransferException(reason, message);
+        }
+        _ = Native.ConsumeBlobUtf8(ref errBlob);
+        return summaryJson;
+    }
 }

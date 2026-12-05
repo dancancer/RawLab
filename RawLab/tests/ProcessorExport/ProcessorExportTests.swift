@@ -227,11 +227,15 @@ struct ProcessorExportTests {
               "iOS display Auto falls back to the CPU reference for full edits")
         check(displayFinal.data == displayRepeat.data && displayFinal.width > 0 && displayFinal.height > 0,
               "iOS display FINAL is deterministic and applies geometry after source decode")
+        let displayForced = try forcedProcessor.processBuffer(buffer: displayBuffer, settings: .default,
+                                                              previewLongEdge: nil, lutURL: nil)
+        check(Self.maximumDifference(displayForced.data, displayNeutral.data) <= 2,
+              "iOS display input Force GPU succeeds on Metal and matches display-sRGB reference")
         do {
-            _ = try forcedProcessor.processBuffer(buffer: displayBuffer, settings: .default,
+            _ = try forcedProcessor.processBuffer(buffer: raster.buffer, settings: displaySettings,
                                                   previewLongEdge: nil, lutURL: nil)
-            check(false, "iOS display input rejects Force GPU instead of changing semantics")
-        } catch { check(true, "iOS display input rejects Force GPU instead of changing semantics") }
+            check(false, "iOS display input with active geometry/wavelet rejects Force GPU")
+        } catch { check(true, "iOS display input with active geometry/wavelet rejects Force GPU") }
         let hslPreview = try processor.processBuffer(buffer: buffer, settings: hsl, previewLongEdge: 3, lutURL: nil)
         let hslExport = try processor.processBuffer(buffer: buffer, settings: hsl, previewLongEdge: nil, lutURL: nil)
         check(hslPreview.data == hslExport.data && hslExport.data != neutral.data,

@@ -106,6 +106,18 @@ class AgentCommands(unittest.TestCase):
         hdr=sys.platform!="darwin" or tuple(map(int,platform.mac_ver()[0].split(".")[:2]))>=(15,0)
         declared = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         proraw = "proraw" in declared["input_types"]
+        gpu_disabled = False
+        cmake_cache = CLI.parent / "CMakeCache.txt"
+        if cmake_cache.is_file():
+            cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
+            if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
+                gpu_disabled = True
+        if not gpu_disabled and sys.platform == "darwin":
+            expected_gpu_backend, expected_gpu_force = "metal", "supported"
+        elif not gpu_disabled and sys.platform == "win32":
+            expected_gpu_backend, expected_gpu_force = "d3d11", "supported"
+        else:
+            expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
             "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21],
             "commands": [
@@ -141,6 +153,8 @@ class AgentCommands(unittest.TestCase):
                     self.assertEqual(capabilities["detail_adjustments"], ["sharpening", "clarity", "dehaze", "denoise"])
                     self.assertEqual(capabilities["look_recipe_version"], 13)
                     self.assertEqual(capabilities["look_profile"], "display-linear-srgb-v1")
+                    self.assertEqual(capabilities["backend"], expected_gpu_backend)
+                    self.assertEqual(capabilities["gpu_force"], expected_gpu_force)
                 x3f = result["result"]["x3f"]
                 self.assertIs(type(x3f["normal_available"]), bool)
                 self.assertEqual(x3f["recipe_min_version"], 7)
@@ -166,8 +180,8 @@ class AgentCommands(unittest.TestCase):
                 self.assertEqual(result["result"]["output_sharpening"], ["off", "low", "standard", "high"])
                 self.assertEqual(result["result"]["atmosphere"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
-                    "fields": ["effects.clarity", "effects.dehaze"], "backend": "cpu",
-                    "gpu_force": "unsupported", "preview": "complete_source",
+                    "fields": ["effects.clarity", "effects.dehaze"], "backend": expected_gpu_backend,
+                    "gpu_force": expected_gpu_force, "preview": "complete_source",
                 })
                 if sys.platform in ("darwin", "win32"):
                     self.assertEqual(result["result"]["raster_input"]["max_pixels"], 128_000_000)
@@ -855,6 +869,75 @@ class AgentCommands(unittest.TestCase):
         pt_empty = self.envelope(self.run_cli("--recipe", v21_empty, "--print-transfer", "--json"), "print_transfer")["result"]
         self.assertIsNone(pt_empty["values"]["looks.optical_diffusion"])
         self.assertIsNone(pt_empty["values"]["looks.film_emulsion"])
+
+    def test_gpu_flag_and_worker_session_reuse(self):
+        caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
+        self.assertEqual(caps.get("worker_protocol"), 1)
+
+        source = pathlib.Path(__file__).parent / "fixtures/linear-uncompressed.dng"
+        recipe = self.root / "worker-recipe.json"
+        recipe.write_text(json.dumps({
+            "schema_version": 5,
+            "processing": {"family": "rawlab", "version": 2, "quality": "standard"},
+            "input": {"path": str(source)},
+            "edits": {"exposure": {"mode": "scene", "ev": 0.25}},
+            "output": {"path": str(self.root / "worker-export.png"), "format": "png"},
+        }), encoding="utf-8")
+
+        bad_gpu = self.run_cli("--recipe", recipe, "--preview", self.root / "bad.png", "--gpu", "bogus", "--json")
+        self.envelope(bad_gpu, "preview", error="invalid_argument")
+
+        proc = subprocess.Popen(
+            [str(CLI), "--worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            def send(payload):
+                line_in = payload if isinstance(payload, str) else json.dumps(payload)
+                proc.stdin.write(line_in + "\n")
+                proc.stdin.flush()
+                line_out = proc.stdout.readline()
+                self.assertTrue(line_out, "worker exited unexpectedly")
+                return json.loads(line_out)
+
+            cap_env = send({"protocol_version": 1, "args": ["--capabilities", "--json"]})
+            self.assertTrue(cap_env["ok"])
+            self.assertEqual(cap_env["command"], "capabilities")
+            self.assertEqual(cap_env["result"].get("worker_protocol"), 1)
+
+            preview_off = self.root / "worker-off.png"
+            env_off = send({"protocol_version": 1, "args": [
+                "--recipe", str(recipe), "--preview", str(preview_off), "--long-edge", "128", "--gpu", "off", "--json",
+            ]})
+            self.assertTrue(env_off["ok"], env_off)
+            self.assertEqual(env_off["command"], "preview")
+            self.assertTrue(preview_off.is_file())
+
+            preview_auto = self.root / "worker-auto.png"
+            env_auto = send({"protocol_version": 1, "args": [
+                "--recipe", str(recipe), "--preview", str(preview_auto), "--long-edge", "128", "--json",
+            ]})
+            self.assertTrue(env_auto["ok"], env_auto)
+            self.assertTrue(preview_auto.is_file())
+
+            bad_req = send("{malformed")
+            self.assertFalse(bad_req["ok"])
+            self.assertEqual(bad_req["error"]["code"], "invalid_argument")
+
+            info_env = send({"protocol_version": 1, "args": ["--info", str(source), "--json"]})
+            self.assertTrue(info_env["ok"], info_env)
+            self.assertEqual(info_env["command"], "info")
+
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=10), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 if __name__ == "__main__":
