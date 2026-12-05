@@ -9,8 +9,6 @@ from pathlib import Path
 import struct
 from typing import Sequence
 
-from PIL import Image
-
 
 @dataclass(frozen=True)
 class PixelCompareResult:
@@ -50,6 +48,8 @@ def decode_image_rgb8(path: Path) -> tuple[int, int, bytes]:
     """Decode PNG/JPEG/TIFF/PPM/WEBP to packed RGB8 bytes `(width, height, rgb_bytes)`."""
     if path.suffix.lower() == ".ppm":
         return _decode_ppm(path)
+    from PIL import Image
+
     with Image.open(path) as img:
         rgb = img.convert("RGB")
         w, h = rgb.size
@@ -187,6 +187,8 @@ def compute_mean_and_rms_rgb8(rgb_bytes: bytes) -> tuple[list[float], list[float
 
 
 def inspect_exif_tags(path: Path) -> dict[int, object]:
+    from PIL import Image
+
     with Image.open(path) as img:
         exif = img.getexif()
         return dict(exif.items())

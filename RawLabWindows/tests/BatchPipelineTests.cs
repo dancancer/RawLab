@@ -352,11 +352,11 @@ public sealed class BatchPipelineTests
             var maxDiskRanks = new int[count];
             var regressions = new List<string>();
 
-            void SampleDisk()
+            BatchJob? SampleDisk()
             {
                 lock (sampleLock)
                 {
-                    if (!File.Exists(jobJsonPath)) return;
+                    if (!File.Exists(jobJsonPath)) return null;
                     var disk = AtomicJson.Read<BatchJob>(jobJsonPath);
                     for (var i = 0; i < count; i++)
                     {
@@ -370,6 +370,7 @@ public sealed class BatchPipelineTests
                             maxDiskRanks[i] = rank;
                         }
                     }
+                    return disk;
                 }
             }
 
@@ -379,7 +380,7 @@ public sealed class BatchPipelineTests
                 while (!stopPoller.IsCancellationRequested)
                 {
                     SampleDisk();
-                    Thread.Sleep(1);
+                    Thread.Sleep(5);
                 }
             });
 
@@ -392,10 +393,10 @@ public sealed class BatchPipelineTests
                     CancellationToken.None,
                     (snapshot, _) =>
                     {
-                        SampleDisk();
+                        var disk = SampleDisk();
+                        if (disk is null) return;
                         lock (sampleLock)
                         {
-                            var disk = AtomicJson.Read<BatchJob>(jobJsonPath);
                             for (var i = 0; i < count; i++)
                             {
                                 if (snapshot.Items[i].Status == BatchStatus.Succeeded &&

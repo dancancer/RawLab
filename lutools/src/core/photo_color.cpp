@@ -79,7 +79,7 @@ RGB applyHsl(const RGB& pixel, const HslOptions& options) {
     hue = std::fmod(hue + dh*.3f + 360, 360);
     saturation = std::clamp(saturation*(1+ds*.01f), 0.0f, 1.0f);
     lightness = std::clamp(lightness+dl*.005f, 0.0f, 1.0f);
-    const float chroma = (1-std::abs(2*lightness-1))*saturation;
+    const float chroma = (2.0f * std::min(lightness, 1.0f - lightness)) * saturation;
     const float x = chroma*(1-std::abs(std::fmod(hue/60,2)-1));
     const float offset = lightness-chroma*.5f;
     RGB rgb;
@@ -89,7 +89,10 @@ RGB applyHsl(const RGB& pixel, const HslOptions& options) {
     else if (hue < 240) rgb = RGB(0,x,chroma);
     else if (hue < 300) rgb = RGB(x,0,chroma);
     else rgb = RGB(chroma,0,x);
-    return RGB(rgb.r+offset+residual.r,rgb.g+offset+residual.g,rgb.b+offset+residual.b);
+    return RGB(
+        std::clamp(rgb.r + offset, 0.0f, 1.0f) + residual.r,
+        std::clamp(rgb.g + offset, 0.0f, 1.0f) + residual.g,
+        std::clamp(rgb.b + offset, 0.0f, 1.0f) + residual.b);
 }
 
 void applyHsl(ImageData& image, const HslOptions& options) {

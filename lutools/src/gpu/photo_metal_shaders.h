@@ -383,12 +383,12 @@ inline float3 applyHsl(float3 pixel, constant Params& params) {
     hue = fmod(hue + dh * 0.3f + 360.0f, 360.0f);
     saturation = clamp(saturation * (1.0f + ds * 0.01f), 0.0f, 1.0f);
     lightness = clamp(lightness + dl * 0.005f, 0.0f, 1.0f);
-    float chroma = (1.0f - abs(2.0f * lightness - 1.0f)) * saturation;
+    float chroma = (2.0f * min(lightness, 1.0f - lightness)) * saturation;
     float x = chroma * (1.0f - abs(fmod(hue / 60.0f, 2.0f) - 1.0f));
     float3 rgb = hue < 60.0f ? float3(chroma,x,0) : hue < 120.0f ? float3(x,chroma,0) :
         hue < 180.0f ? float3(0,chroma,x) : hue < 240.0f ? float3(0,x,chroma) :
         hue < 300.0f ? float3(x,0,chroma) : float3(chroma,0,x);
-    return rgb + (lightness - chroma * 0.5f) + residual;
+    return clamp(rgb + (lightness - chroma * 0.5f), 0.0f, 1.0f) + residual;
 }
 
 float3 applyGrading(float3 pixel, constant Params& params) {

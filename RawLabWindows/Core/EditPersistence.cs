@@ -149,7 +149,7 @@ public sealed record OriginalIdentity(string Path, long Length, long Modified, l
 public static class AtomicJson
 {
     // Windows 上替换正被打开的文件会短暂失败（访问被拒绝或共享冲突）；只在这个短窗口内重试。
-    private static readonly TimeSpan TransientLimit = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan TransientLimit = TimeSpan.FromSeconds(5);
 
     public static void Write<T>(string path, T value)
     {

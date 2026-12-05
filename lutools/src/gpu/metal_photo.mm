@@ -983,6 +983,15 @@ bool dispatch1D(
     return true;
 }
 
+inline NSUInteger clampPow2Threads(id<MTLComputePipelineState> pipeline, NSUInteger desired) noexcept {
+    const NSUInteger maxT = pipeline ? pipeline.maxTotalThreadsPerThreadgroup : 0;
+    const NSUInteger limit = std::min(desired, maxT);
+    if (limit == 0) return 0;
+    NSUInteger p = 1;
+    while ((p << 1) <= limit) p <<= 1;
+    return p;
+}
+
 template<typename P>
 bool dispatchGroups(
     id<MTLComputeCommandEncoder> encoder,
@@ -2075,14 +2084,21 @@ bool renderPhotoMetalImpl(
                     ap.totalPixels = static_cast<uint32_t>(atmoCount);
                     ap.numGroups = kNumAirGroups;
 
+                    const NSUInteger histTg = std::min<NSUInteger>(
+                        256u, context.atmoDarkHistogramPipeline.maxTotalThreadsPerThreadgroup);
+                    const NSUInteger histGroups = histTg > 0
+                        ? (static_cast<NSUInteger>(atmoCount) + histTg - 1u) / histTg
+                        : 0u;
+                    const NSUInteger airTg = clampPow2Threads(context.atmoSumAirlightPartialsPipeline, 256u);
                     if (!dispatch1D(activeEnc, context.atmoAnalysisImagePipeline, ap,
                             {current, analysisBuf, darkBuf, lumaBuf}, atmoCount) ||
                         !dispatch1D(activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
                         !dispatch1D(activeEnc, context.atmoMinVPipeline, ap, {tmp1Buf, darkBuf}, atmoCount) ||
-                        !dispatch1D(activeEnc, context.atmoDarkHistogramPipeline, ap, {darkBuf, histBuf}, atmoCount) ||
+                        !dispatchGroups(activeEnc, context.atmoDarkHistogramPipeline, ap,
+                            {darkBuf, histBuf}, histGroups, histTg) ||
                         !dispatchGroups(activeEnc, context.atmoFindAirlightThresholdPipeline, ap, {histBuf, stateBuf}, 1u, 1u) ||
                         !dispatchGroups(activeEnc, context.atmoSumAirlightPartialsPipeline, ap,
-                            {analysisBuf, darkBuf, stateBuf, partialsBuf}, kNumAirGroups, 256u) ||
+                            {analysisBuf, darkBuf, stateBuf, partialsBuf}, kNumAirGroups, airTg) ||
                         !dispatchGroups(activeEnc, context.atmoFinalizeAirlightPipeline, ap,
                             {stateBuf, partialsBuf, dehazeFieldBuffer}, 1u, 1u) ||
                         !dispatch1D(activeEnc, context.atmoDehazeNormDarkPipeline, ap,
@@ -2232,9 +2248,10 @@ bool renderPhotoMetalImpl(
             cp.radius = 3u;
             fillChromaGaussianHalfWeights(0.7f, 3, cp.weights);
 
+            const NSUInteger chromaPatchTg = clampPow2Threads(context.chromaEstimatePatchPipeline, 256u);
             if (!dispatch1D(activeEnc, context.chromaRgbToLabPipeline, cp, {current, labBuf}, processingCount) ||
                 !dispatchGroups(activeEnc, context.chromaEstimatePatchPipeline, cp,
-                    {labBuf, patchWorkBuf, tileNoiseBuf}, pCount, 256u) ||
+                    {labBuf, patchWorkBuf, tileNoiseBuf}, pCount, chromaPatchTg) ||
                 !dispatchGroups(activeEnc, context.chromaBuildProfilePipeline, cp,
                     {tileNoiseBuf, profileBuf}, 1u, 1u) ||
                 !dispatch1D(activeEnc, context.chromaExtractAndBlurGuideHPipeline, cp,

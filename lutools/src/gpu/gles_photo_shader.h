@@ -185,12 +185,12 @@ vec3 applyHsl(vec3 pixel) {
     hue = mod(hue + dh * 0.3 + 360.0, 360.0);
     saturation = clamp(saturation * (1.0 + ds * 0.01), 0.0, 1.0);
     lightness = clamp(lightness + dl * 0.005, 0.0, 1.0);
-    float chroma = (1.0 - abs(2.0 * lightness - 1.0)) * saturation;
+    float chroma = (2.0 * min(lightness, 1.0 - lightness)) * saturation;
     float x = chroma * (1.0 - abs(mod(hue / 60.0, 2.0) - 1.0));
     vec3 rgb = hue < 60.0 ? vec3(chroma,x,0) : hue < 120.0 ? vec3(x,chroma,0) :
         hue < 180.0 ? vec3(0,chroma,x) : hue < 240.0 ? vec3(0,x,chroma) :
         hue < 300.0 ? vec3(x,0,chroma) : vec3(chroma,0,x);
-    return rgb + (lightness - chroma * 0.5) + residual;
+    return clamp(rgb + (lightness - chroma * 0.5), 0.0, 1.0) + residual;
 }
 
 vec2 sampleBasicToneField(uvec2 coord, uvec2 coordSize) {

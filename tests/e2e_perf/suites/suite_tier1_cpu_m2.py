@@ -10,7 +10,6 @@ import struct
 import subprocess
 from typing import Any
 
-from PIL import Image
 import pytest
 
 
@@ -433,6 +432,8 @@ def test_t1_f06_04(cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> None:
     curve_res = cabi_driver.run_json_payload("tone-curve", {"points": pts, "xs": xs}, e2e_tmp)
     assert curve_res.ok, curve_res.data
     sampled_ys = curve_res.data["ys"]
+
+    from PIL import Image
 
     ramp_in = e2e_tmp / "ramp.png"
     ramp_out = e2e_tmp / "ramp_out.png"
