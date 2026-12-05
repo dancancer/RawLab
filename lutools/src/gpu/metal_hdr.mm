@@ -272,7 +272,12 @@ bool runMetalPlanePipeline(
     id<MTLBuffer> errBuf = allocShared(ctx.device, 16u);
     std::memset(errBuf.contents, 0, 16u);
 
-    const NSUInteger tpg = std::min<NSUInteger>(256u, ctx.editPipe.maxTotalThreadsPerThreadgroup);
+    const NSUInteger tpg = clampMetalPow2Threads(ctx.editPipe, 256u);
+    if (tpg == 0u) {
+        outUnsupported = true;
+        outErr = "Metal HDR edit pipeline reported zero threadgroup capacity";
+        return false;
+    }
     const NSUInteger editGroups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((editCount + tpg - 1u) / tpg));
     id<MTLBuffer> peakBuf = allocShared(ctx.device, static_cast<size_t>(editGroups) * sizeof(float));
     if (!peakBuf) {
@@ -588,7 +593,11 @@ bool metalHdrAnalyzeLuminance(
         const size_t count = static_cast<size_t>(width) * height;
         id<MTLBuffer> srcBuf = allocShared(ctx.device, count * sizeof(RGB), packedRgb);
         id<MTLBuffer> binsBuf = allocShared(ctx.device, 258u * sizeof(uint32_t));
-        const NSUInteger tpg = std::min<NSUInteger>(256u, ctx.analyzePipe.maxTotalThreadsPerThreadgroup);
+        const NSUInteger tpg = clampMetalPow2Threads(ctx.analyzePipe, 256u);
+        if (tpg == 0u) {
+            outcome = {false, false, HdrGpuBackend::Metal, "Metal HDR analyze pipeline reported zero threadgroup capacity"};
+            return false;
+        }
         const NSUInteger groups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((count + tpg - 1u) / tpg));
         id<MTLBuffer> peakBuf = allocShared(ctx.device, static_cast<size_t>(groups) * sizeof(float));
         if (!srcBuf || !binsBuf || !peakBuf) {

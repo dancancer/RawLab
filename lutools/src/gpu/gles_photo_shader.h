@@ -1079,7 +1079,7 @@ layout(local_size_x = 128) in;
 
 layout(std430, binding = 0) buffer ChromaBuf0 { float cBuf0[]; };
 layout(std430, binding = 1) buffer ChromaBuf1 { float cBuf1[]; };
-layout(std430, binding = 2) buffer ChromaBuf2 { float cBuf2[]; };
+layout(std430, binding = 2) coherent buffer ChromaBuf2 { float cBuf2[]; };
 layout(std430, binding = 3) buffer ChromaBuf3 { float cBuf3[]; };
 
 layout(std140, binding = 0) uniform ChromaParams {
@@ -1233,6 +1233,7 @@ float wgMadBuf2(uint lid, uint base, uint srcBase, uint count) {
     for (uint i = lid; i < count; i += 128u) {
         cBuf2[base + i] = abs(cBuf2[srcBase + i] - center);
     }
+    memoryBarrierBuffer();
     barrier();
     return wgQuantileBuf2(lid, base, count, 0.5) / 0.67448975;
 }
@@ -1336,6 +1337,7 @@ void main() {
             cBuf2[wBase + 4096u + i] = cBuf1[gIdx * 2u];
             cBuf2[wBase + 8192u + i] = cBuf1[gIdx * 2u + 1u];
         }
+        memoryBarrierBuffer();
         barrier();
 
         uint scratch = wBase + 3u * 4096u;
@@ -1361,6 +1363,7 @@ void main() {
                     float v2 = cBuf2[planeBase + uint(ly + oy) * pw + uint(lx + ox)];
                     cBuf2[scratch + i] = (v0 - 2.0 * v1 + v2) * invSqrt6;
                 }
+                memoryBarrierBuffer();
                 barrier();
                 bestSig = min(bestSig, wgMadBuf2(lid, scratchMad, scratch, diffN));
             }
@@ -1376,6 +1379,7 @@ void main() {
                 float a11 = cBuf2[planeBase + (ly + 1u) * pw + lx + 1u];
                 cBuf2[scratch + i] = (a00 - a10 - a01 + a11) * 0.5;
             }
+            memoryBarrierBuffer();
             barrier();
             bestSig = min(bestSig, wgMadBuf2(lid, scratchMad, scratch, hn));
             sigmas[c] = bestSig;
@@ -1400,6 +1404,7 @@ void main() {
             cBuf2[resABase + i] = cBuf2[wBase + 4096u + i] - sumA / cnt;
             cBuf2[resBBase + i] = cBuf2[wBase + 8192u + i] - sumB / cnt;
         }
+        memoryBarrierBuffer();
         barrier();
 
         uint dftCols = pw / 2u + 1u;
@@ -1408,6 +1413,7 @@ void main() {
         uint tmpIm = wBase + 4u * 4096u;
         uint powBase = wBase + 7u * 4096u;
         for (uint i = lid; i < dftN; i += 128u) cBuf2[powBase + i] = 0.0;
+        memoryBarrierBuffer();
         barrier();
         float twoPi = 6.28318530718;
         for (uint ch = 0u; ch < 2u; ++ch) {
@@ -1428,6 +1434,7 @@ void main() {
                 cBuf2[tmpRe + idx] = re;
                 cBuf2[tmpIm + idx] = im;
             }
+            memoryBarrierBuffer();
             barrier();
             for (uint idx = lid; idx < ph * dftCols; idx += 128u) {
                 uint v = idx / dftCols;
@@ -1445,6 +1452,7 @@ void main() {
                 }
                 cBuf2[powBase + idx] += re * re + im * im;
             }
+            memoryBarrierBuffer();
             barrier();
         }
         float localTot = 0.0;
@@ -1509,6 +1517,7 @@ void main() {
                 }
                 cBuf2[tmpRe + i] = acc;
             }
+            memoryBarrierBuffer();
             barrier();
             for (uint i = lid; i < nPix; i += 128u) {
                 int lx = int(i % pw);
@@ -1520,6 +1529,7 @@ void main() {
                 }
                 cBuf2[tmpIm + i] = acc;
             }
+            memoryBarrierBuffer();
             barrier();
             for (uint i = lid; i < gradN; i += 128u) {
                 uint lx = (i % gradW) + 1u;
@@ -1529,6 +1539,7 @@ void main() {
                 float gy = abs(val - cBuf2[tmpIm + (ly - 1u) * pw + lx]);
                 cBuf2[powBase + i] = max(gx, gy);
             }
+            memoryBarrierBuffer();
             barrier();
             float q90 = wgQuantileBuf2(lid, powBase, gradN, 0.9);
             if (q90 >= max(0.3, sigmas[c] * 0.5)) isFlat = false;
@@ -1595,6 +1606,7 @@ void main() {
                 }
             }
         }
+        memoryBarrierBuffer();
         barrier();
         float sigma = wgQuantileBuf2(lid, bPow, nValid, 0.5);
         float medA = wgQuantileBuf2(lid, bA, nValid, 0.5);
@@ -1627,6 +1639,7 @@ void main() {
                 }
                 gsLt[0] = gc;
             }
+            memoryBarrierBuffer();
             barrier();
             gc = gsLt[0];
             barrier();
@@ -1639,6 +1652,7 @@ void main() {
                 cBuf2[bGA + i] = abs(cBuf2[bGA + i] - cA);
                 cBuf2[bGB + i] = abs(cBuf2[bGB + i] - cB);
             }
+            memoryBarrierBuffer();
             barrier();
             float spA = wgQuantileBuf2(lid, bGA, gc, 0.5) / max(cA, 0.15);
             float spB = wgQuantileBuf2(lid, bGB, gc, 0.5) / max(cB, 0.15);
@@ -1649,6 +1663,7 @@ void main() {
                 cBuf2[2176u + levelCnt] = spB;
             }
             ++levelCnt;
+            memoryBarrierBuffer();
             barrier();
         }
         uint spCnt = levelCnt;
@@ -1657,6 +1672,7 @@ void main() {
                 cBuf2[bA + i] = abs(cBuf2[bA + i] - medA);
                 cBuf2[bB + i] = abs(cBuf2[bB + i] - medB);
             }
+            memoryBarrierBuffer();
             barrier();
             float spA = wgQuantileBuf2(lid, bA, nValid, 0.5) / max(medA, 0.15);
             float spB = wgQuantileBuf2(lid, bB, nValid, 0.5) / max(medB, 0.15);
@@ -1665,6 +1681,7 @@ void main() {
                 cBuf2[2176u] = spB;
             }
             spCnt = 1u;
+            memoryBarrierBuffer();
             barrier();
         }
         float qSpA = wgQuantileBuf2(lid, 2048u, spCnt, 0.5);

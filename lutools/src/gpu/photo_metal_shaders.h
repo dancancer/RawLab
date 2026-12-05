@@ -1605,7 +1605,9 @@ inline float tgMad(threadgroup float* arr, uint count, uint tid, uint threads) {
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     tgBitonicSort4096(arr, count, tid, threads);
-    return tgQuantile(arr, count, 0.5f) / 0.67448975f;
+    float res = tgQuantile(arr, count, 0.5f) / 0.67448975f;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    return res;
 }
 
 kernel void chromaEstimatePatch(
@@ -1813,6 +1815,7 @@ kernel void chromaEstimatePatch(
         threadgroup_barrier(mem_flags::mem_threadgroup);
         tgBitonicSort4096(sharedVals, gradCount, tid, threads);
         float q90 = tgQuantile(sharedVals, gradCount, 0.9f);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
         if (q90 >= max(0.3f, sig[ch] * 0.5f)) {
             flat = false;
         }

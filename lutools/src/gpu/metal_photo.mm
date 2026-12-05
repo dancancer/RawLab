@@ -983,15 +983,6 @@ bool dispatch1D(
     return true;
 }
 
-inline NSUInteger clampPow2Threads(id<MTLComputePipelineState> pipeline, NSUInteger desired) noexcept {
-    const NSUInteger maxT = pipeline ? pipeline.maxTotalThreadsPerThreadgroup : 0;
-    const NSUInteger limit = std::min(desired, maxT);
-    if (limit == 0) return 0;
-    NSUInteger p = 1;
-    while ((p << 1) <= limit) p <<= 1;
-    return p;
-}
-
 template<typename P>
 bool dispatchGroups(
     id<MTLComputeCommandEncoder> encoder,
@@ -2089,7 +2080,7 @@ bool renderPhotoMetalImpl(
                     const NSUInteger histGroups = histTg > 0
                         ? (static_cast<NSUInteger>(atmoCount) + histTg - 1u) / histTg
                         : 0u;
-                    const NSUInteger airTg = clampPow2Threads(context.atmoSumAirlightPartialsPipeline, 256u);
+                    const NSUInteger airTg = sony2fuji::clampMetalPow2Threads(context.atmoSumAirlightPartialsPipeline, 256u);
                     if (!dispatch1D(activeEnc, context.atmoAnalysisImagePipeline, ap,
                             {current, analysisBuf, darkBuf, lumaBuf}, atmoCount) ||
                         !dispatch1D(activeEnc, context.atmoMinHPipeline, ap, {darkBuf, tmp1Buf}, atmoCount) ||
@@ -2248,7 +2239,7 @@ bool renderPhotoMetalImpl(
             cp.radius = 3u;
             fillChromaGaussianHalfWeights(0.7f, 3, cp.weights);
 
-            const NSUInteger chromaPatchTg = clampPow2Threads(context.chromaEstimatePatchPipeline, 256u);
+            const NSUInteger chromaPatchTg = sony2fuji::clampMetalPow2Threads(context.chromaEstimatePatchPipeline, 256u);
             if (!dispatch1D(activeEnc, context.chromaRgbToLabPipeline, cp, {current, labBuf}, processingCount) ||
                 !dispatchGroups(activeEnc, context.chromaEstimatePatchPipeline, cp,
                     {labBuf, patchWorkBuf, tileNoiseBuf}, pCount, chromaPatchTg) ||

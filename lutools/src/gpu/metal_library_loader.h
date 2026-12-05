@@ -8,6 +8,7 @@
 #include <TargetConditionals.h>
 #include <dispatch/dispatch.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -234,6 +235,15 @@ inline bool commitMetalBinaryArchive(MetalLibraryLoadResult& loaded) {
         return ok;
     }
     return false;
+}
+
+inline NSUInteger clampMetalPow2Threads(id<MTLComputePipelineState> pipeline, NSUInteger desired) noexcept {
+    const NSUInteger maxT = pipeline ? pipeline.maxTotalThreadsPerThreadgroup : 0;
+    const NSUInteger limit = std::min(desired, maxT);
+    if (limit == 0) return 0;
+    NSUInteger p = 1;
+    while (p <= (limit >> 1)) p <<= 1;
+    return p;
 }
 
 } // namespace sony2fuji
