@@ -11,7 +11,7 @@ Cross-platform RAW/photo editor (`lutools` C++17 core, `Shared/RawLabKit` Swift,
 ## Gitflow & Workspace
 
 - Long-lived branches: `main` (released), `development` (default PR target). Refresh `origin/*` before branching; do not rewrite or delete legacy `codex/*` branches.
-- Feature: `feature/<short-name>` from `origin/development` in `../rawtools-worktrees/<short-name>`. Release: `release/<version>` from `origin/development` per [release-packaging-guide.md](docs/process/release-packaging-guide.md) (each candidate package requires real local launch smoke; private host manifests live in `~/.config/rawlab/`); backport release fixes to `development`. Hotfix: `hotfix/<short-name>` from `origin/main`, backport to `development`.
+- Feature: `feature/<short-name>` from `origin/development` in `../rawtools-worktrees/<short-name>`. Release: `release/<version>` from `origin/development` per [release-packaging-guide.md](docs/process/release-packaging-guide.md) (each candidate package requires real local launch smoke; private host manifests live in `~/.config/rawlab/`); backport release fixes to `development`. Hotfix: `hotfix/<short-name>` from `origin/main`, backport to `development` and sync affected active `release/*` branches.
 - Put ephemeral files in system temp or `.cache/tmp/<task>/`; share read-only fixtures via `.cache/shared/`; clean temporary outputs when done; never run `git clean -fdx`. Track live task status and per-PR evidence in GitHub Issues/Projects and PR descriptions.
 
 ## Cross-Platform & Rendering Invariants

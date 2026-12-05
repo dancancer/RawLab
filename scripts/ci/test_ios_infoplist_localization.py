@@ -50,12 +50,15 @@ def strip_strings_comments(text: str) -> str:
             while i < n and text[i] != "\n":
                 i += 1
         elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            start_line = text.count("\n", 0, i) + 1
             i += 2
             while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
                 if text[i] == "\n":
                     out.append("\n")
                 i += 1
-            i = i + 2 if i + 1 < n else n
+            if i + 1 >= n:
+                raise ValueError(f"line {start_line}: unterminated /* comment")
+            i += 2
         else:
             out.append(ch)
             i += 1
@@ -66,7 +69,11 @@ def parse_infoplist_strings(text: str) -> tuple[dict[str, str], list[str]]:
     """Parse `.strings` lines into `(entries, errors)` detecting duplicates and syntax errors."""
     entries: dict[str, str] = {}
     errors: list[str] = []
-    for lineno, raw_line in enumerate(strip_strings_comments(text).splitlines(), start=1):
+    try:
+        stripped = strip_strings_comments(text)
+    except ValueError as exc:
+        return entries, [str(exc)]
+    for lineno, raw_line in enumerate(stripped.splitlines(), start=1):
         line = raw_line.strip()
         if not line:
             continue
@@ -167,6 +174,13 @@ class IosInfoPlistLocalizationTests(unittest.TestCase):
             '"NSCameraUsageDescription" = "A";\n"NSPhotoLibraryUsageDescription" = "B";\n"NSLocationUsageDescription" = "C";\n',
         )
         self.assertTrue(any("orphan key" in v for v in orphan))
+
+        unclosed = check_locale_parity(
+            expected,
+            "en",
+            '"NSCameraUsageDescription" = "A";\n"NSPhotoLibraryUsageDescription" = "B";\n/* dangling comment\n',
+        )
+        self.assertTrue(any("unterminated /* comment" in v for v in unclosed))
 
 
 if __name__ == "__main__":

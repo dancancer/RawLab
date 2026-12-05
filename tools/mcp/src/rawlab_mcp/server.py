@@ -215,7 +215,7 @@ def create_server(adapter: CliAdapter) -> Server:
                 envelope = failure(command, AdapterError(str(error)))
         value = envelope.as_dict()
         return CallToolResult(
-            content=[TextContent(type="text", text=json.dumps(value, ensure_ascii=False))],
+            content=[TextContent(type="text", text=json.dumps(value, ensure_ascii=False, allow_nan=False))],
             structured_content=value,
             is_error=not envelope.ok,
         )

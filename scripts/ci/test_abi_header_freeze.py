@@ -50,8 +50,14 @@ FROZEN_SESSION_SETTERS = frozenset({
 MAX_FROZEN_HDR_REQUEST_VERSION = 9
 HDR_REQUEST_VER_RE = re.compile(r"\bsony2fuji_hdr_request_v(\d+)\b")
 SETTER_DECL_RE = re.compile(r"\b(sony2fuji_session_set_[A-Za-z0-9_]+)\s*\(")
+_AI_ENABLED_EXPR = r"config\.enabled"
+_AI_CPU_EQ_EXPR = (
+    r"(?:config\.backend\s*==\s*AiBackendPreference::Cpu"
+    r"|AiBackendPreference::Cpu\s*==\s*config\.backend)"
+)
 AI_CPU_REJECT_RE = re.compile(
-    r"if\s*\(\s*config\.enabled\s*&&\s*config\.backend\s*==\s*AiBackendPreference::Cpu\s*\)\s*\{\s*return\s+RenderStatus::Unsupported\s*;\s*\}",
+    rf"\bif\s*\(\s*(?:{_AI_ENABLED_EXPR}\s*&&\s*{_AI_CPU_EQ_EXPR}|{_AI_CPU_EQ_EXPR}\s*&&\s*{_AI_ENABLED_EXPR})\s*\)\s*"
+    r"(?:\{\s*return\s+RenderStatus::Unsupported\s*;\s*\}|return\s+RenderStatus::Unsupported\s*;)",
     re.S,
 )
 
@@ -118,6 +124,11 @@ class AbiHeaderFreezeTests(unittest.TestCase):
         comment_only = find_header_freeze_violations("c.h", "// Do not add sony2fuji_hdr_request_v10\n")
         self.assertEqual(comment_only, [])
 
+        self.assertTrue(
+            has_ai_cpu_rejection(
+                "if (AiBackendPreference::Cpu == config.backend &&\n    config.enabled)\n    return RenderStatus::Unsupported;\n"
+            )
+        )
         self.assertFalse(has_ai_cpu_rejection("if (config.enabled) { return RenderStatus::Ok; }"))
 
 

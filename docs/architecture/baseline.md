@@ -1,7 +1,7 @@
 # RawLab 架构基线（Architecture Baseline）
 
 > **同步基线**：`origin/development` @ `079a60a7b`（同时为 `release/0.15.0` 的切出基线；`development` 上 [Shared/version.json](../../Shared/version.json) 仍为 `0.14.1` / build `27`，待 0.15.0 发版回合后更新）。  
-> **维护原则**：本文档只记录无法从单一文件直观看到的跨模块结构、协议边界与权威真源入口。具体字段枚举、资源数量、版本号与脚本清单直接以仓库内机器可读规格和 `scripts/ci/` 契约测试为准，避免正文与代码漂移。
+> **维护原则**：本文档只记录无法从单一文件直观看到的跨模块结构、协议边界与权威真源入口；文中出现的目录文件数、测试套件数与清单条目数均为 `079a60a7b` 基线快照。具体字段枚举、资源数量、版本号与脚本清单直接以仓库内机器可读规格和 `scripts/ci/` 契约测试为准，避免正文与代码漂移。
 
 ## 1. 总体分层与仓库拓扑
 
@@ -23,7 +23,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
 ├───────────────────────────────────────────────────────────────────────────┤
 │  Shared C++17 Core (lutools/)                                             │
 │  core/ (176) · gpu/ (65) · ai/ (33) · ffi/ (15) · platform/ (15) · cli/   │
-│  + Rust staticlib x3f-bridge/ (rawlab-x3f, Rust 1.88 / edition 2021)      │
+│  + Rust staticlib x3f-bridge/ (rawlab-x3f, Rust MSRV 1.88 / edition 2021) │
 │  + Vendored/pinned deps: LibRaw, Adobe DNG SDK, Lensfun, SQLite 3.54.1,   │
 │    Highway SIMD, libspng, libultrahdr, nlohmann/json                      │
 └───────────────────────────────────────────────────────────────────────────┘
@@ -32,8 +32,8 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
 | 层级 | 目录 / 入口 | 职责与技术栈 |
 | --- | --- | --- |
 | 共享核心 | [lutools/CMakeLists.txt](../../lutools/CMakeLists.txt) | C++17 显影管线、SDR/HDR 解码与渲染、GPU 后端、DualDn AI 降噪、SQLite WAL 存储、Sony PTP/IP 会话驱动与 `sony2fuji` CLI |
-| X3F 桥接 | [lutools/x3f-bridge/Cargo.toml](../../lutools/x3f-bridge/Cargo.toml) | Rust `staticlib`（`rawlab-x3f`），封装 `x3fuse-core` 提供 Sigma X3F 普通模式解码（纯 CPU 路径） |
-| 规格与资源 | [Shared/specs/adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json)、[Shared/assets-manifest.json](../../Shared/assets-manifest.json) | 调整字段契约（`total_fields: 118` / `transfer_fields: 115` / `divergent_fields: 60`）、外置 LUT（59 个 `.cube`）与测试 RAW 校验清单、[大师配方](../../Shared/master-recipes.json)（14 款）、[内置外观目录](../../Shared/BundledLooks/catalog.json)（29 款）与 6 语种文案（[Shared/strings/README.md](../../Shared/strings/README.md)） |
+| X3F 桥接 | [lutools/x3f-bridge/Cargo.toml](../../lutools/x3f-bridge/Cargo.toml) | Rust `staticlib`（`rawlab-x3f`，MSRV `1.88`，CI 固定工具链 `1.99.1` 见 [prepare-rust.sh](../../scripts/ci/prepare-rust.sh)），封装 `x3fuse-core` 提供 Sigma X3F 普通模式解码（纯 CPU 路径） |
+| 规格与资源 | [Shared/specs/adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json)、[Shared/assets-manifest.json](../../Shared/assets-manifest.json) | 调整字段契约（`079a60a7b` 快照：`total_fields: 118` / `transfer_fields: 115` / `divergent_fields: 60`）、外置 LUT（59 个 `.cube`）与测试 RAW 校验清单、[大师配方](../../Shared/master-recipes.json)（14 款）、[内置外观目录](../../Shared/BundledLooks/catalog.json)（29 款）与 6 语种文案（[Shared/strings/README.md](../../Shared/strings/README.md)） |
 | Apple 共享层 | [Package.swift](../../Package.swift) | Swift 6.0 静态库（`macOS 14+` / `iOS 18+`）：`RawLabKit`、`RawLabNativeTypes`、`RawLabInspectionNative`、`RawLabNative` |
 | 四端原生壳 | [macOS](../../RawLabMac/README.md)、[iOS](../../lutools/platform/ios/README.md)、[Android](../../RawLabAndroid/README.md)、[Windows](../../RawLabWindows/README.md) | macOS（SwiftUI/AppKit）、iOS/iPadOS（SwiftUI/UIKit）、Android（Kotlin + Jetpack Compose，[build.gradle.kts](../../RawLabAndroid/app/build.gradle.kts)）、Windows x64（`.NET 8` + WPF + Velopack，[RawLabWindows.csproj](../../RawLabWindows/RawLabWindows.csproj)） |
 | MCP 服务 | [tools/mcp/README.md](../../tools/mcp/README.md) | Python 薄适配器（`rawlab_mcp`），调用 `sony2fuji` CLI / `--worker` 会话提供只读诊断与可选 `--enable-gui-sync` 桌面同步 |
@@ -78,7 +78,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
   - 兼容桥接（`savePresetWithJsonBridge` 等）在单次 `ScopedFileLock`（`.lock`）内校验外部 `edits.json` / `presets.json` SHA-256 变更、更新 SQLite WAL + `notify_seq` + `.notify` 标记，并回投兼容 JSON 快照，严格执行「读取-增量合并-保留未知与正交字段」契约。
 - **桌面热重载**：Apple 侧由 [ExternalStoreFileWatcher.swift](../../Shared/RawLabKit/ExternalStoreFileWatcher.swift)、Windows 侧由 [ExternalStoreWatcher.cs](../../RawLabWindows/Core/ExternalStoreWatcher.cs) 监听外部变更，与本地异步写盘串行排空或通过递增纪元作废在途旧写盘。
 - **MCP 协议与常驻 Worker（[adapter.py](../../tools/mcp/src/rawlab_mcp/adapter.py) / [server.py](../../tools/mcp/src/rawlab_mcp/server.py)）**：
-  - 统一 `protocol_version: 1` envelope（`{protocol_version, command, ok, result, error}`），状态码与错误码集合由 `scripts/ci/test_mcp_protocol_contract.py` 对齐 `sony2fuji_c.h` 与 CLI；所有请求 `json.dumps` 强制 `allow_nan=False`。
+  - 统一 `protocol_version: 1` envelope（`{protocol_version, command, ok, result, error}`），状态码与错误码集合由 `scripts/ci/test_mcp_protocol_contract.py` 对齐 `sony2fuji_c.h` 与 CLI；请求与响应 `json.dumps` 均强制 `allow_nan=False`。
   - 默认暴露 7 个只读工具（`capabilities`、`validate_recipe`、`image_info`、`render_preview`、`export_photo`、`diagnose_image`、`list_catalog_looks`）；仅在显式开启 `--enable-gui-sync` 时注册 `save_preset` 与 `sync_photo_edit`。
   - 当 CLI 能力协商返回 `worker_protocol == 1` 时，自动拉起 `sony2fuji --worker` 常驻进程复用解码与 GPU 缓存。
 
@@ -89,7 +89,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
   - [scripts/localization/generate.py](../../scripts/localization/generate.py)
   - [scripts/specs/generate.py](../../scripts/specs/generate.py)
   - [scripts/version/generate.py](../../scripts/version/generate.py)
-- **CI 静态契约测试**：`scripts/ci/test_*.py` 共 42 套测试（工作流定义见 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)），覆盖 ABI 冻结、单参数通道、字段规格棘轮（`divergence_policy`）、MCP 协议与跨端锁一致性、相对链接完整性（`test_doc_links.py`）、iOS InfoPlist 本地化、仓库卫生与 Apple shell 脚本归属清单（[apple-shell-manifest.json](../../scripts/ci/apple-shell-manifest.json)，76 条目）。
+- **CI 静态契约测试**：`scripts/ci/test_*.py`（`079a60a7b` 快照共 42 套；工作流定义见 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)），覆盖 ABI 冻结、单参数通道、字段规格棘轮（`divergence_policy`）、MCP 协议与跨端锁一致性、相对链接完整性（`test_doc_links.py`）、iOS InfoPlist 本地化、仓库卫生与 Apple shell 脚本归属清单（[apple-shell-manifest.json](../../scripts/ci/apple-shell-manifest.json)，76 条目）。
 - **高风险路径审批**：触及 [.github/CODEOWNERS](../../.github/CODEOWNERS) 所列路径的 PR 强制要求绑定当前 head/base SHA 的独立 / carbon 复核。
 
 ## 6. 权威文档索引

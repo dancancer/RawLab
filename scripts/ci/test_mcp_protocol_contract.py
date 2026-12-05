@@ -116,13 +116,64 @@ def find_forbidden_mcp_imports(rel_path: str, py_text: str) -> list[str]:
     return violations
 
 
-def _collect_store_path_vars(tree: ast.AST) -> set[str]:
-    """Track simple local/module variables bound to expressions mentioning `edits.json`/`presets.json`."""
-    tainted: set[str] = set()
+_SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _iter_direct_scope_nodes(scope: ast.AST) -> list[ast.AST]:
+    """Return AST nodes inside `scope` without descending into nested function/class bodies."""
+    nodes: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _SCOPE_NODES):
+            # Visit decorators/defaults in the enclosing scope, but keep the nested body isolated.
+            stack.extend(getattr(node, "decorator_list", ()))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                stack.extend(node.args.defaults)
+                stack.extend(d for d in node.args.kw_defaults if d is not None)
+            elif isinstance(node, ast.ClassDef):
+                stack.extend(node.bases)
+                stack.extend(kw.value for kw in node.keywords)
+            continue
+        nodes.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
+def _scope_bound_names(scope: ast.AST, direct_nodes: list[ast.AST]) -> set[str]:
+    """Return parameter and target names locally bound in `scope`."""
+    bound: set[str] = set()
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        args = scope.args
+        for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
+            bound.add(arg.arg)
+        if args.vararg:
+            bound.add(args.vararg.arg)
+        if args.kwarg:
+            bound.add(args.kwarg.arg)
+    for node in direct_nodes:
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    bound.add(tgt.id)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
+            bound.add(node.target.id)
+    return bound
+
+
+def _collect_store_path_vars(
+    scope: ast.AST,
+    inherited: frozenset[str] = frozenset(),
+    direct_nodes: list[ast.AST] | None = None,
+) -> set[str]:
+    """Track variables bound to expressions mentioning `edits.json`/`presets.json` within `scope`."""
+    nodes = _iter_direct_scope_nodes(scope) if direct_nodes is None else direct_nodes
+    # Drop inherited names shadowed by a local parameter or local assignment in this scope.
+    tainted: set[str] = set(inherited) - _scope_bound_names(scope, nodes)
     changed = True
     while changed:
         changed = False
-        for node in ast.walk(tree):
+        for node in nodes:
             targets: list[ast.expr] = []
             value: ast.expr | None = None
             if isinstance(node, ast.Assign):
@@ -143,12 +194,15 @@ def _collect_store_path_vars(tree: ast.AST) -> set[str]:
     return tainted
 
 
-def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
-    """Reject direct Python writes to `edits.json` or `presets.json` (must delegate to sony2fuji CLI)."""
-    tree = ast.parse(py_text, filename=rel_path)
-    tainted_vars = _collect_store_path_vars(tree)
-    violations: list[str] = []
-    for node in ast.walk(tree):
+def _check_scope_store_writes(
+    rel_path: str,
+    scope: ast.AST,
+    inherited: frozenset[str],
+    violations: list[str],
+) -> None:
+    direct_nodes = _iter_direct_scope_nodes(scope)
+    tainted_vars = _collect_store_path_vars(scope, inherited=inherited, direct_nodes=direct_nodes)
+    for node in direct_nodes:
         if not isinstance(node, ast.Call):
             continue
         src = ast.unparse(node)
@@ -177,6 +231,22 @@ def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
                     mode = kw.value.value
             if any(ch in mode for ch in ("w", "a", "x", "+")):
                 violations.append(f"{rel_path}:{node.lineno}: direct Path.open() write to desktop store")
+    # Recurse into child function/class scopes (class scopes do not lexically expose class attributes to methods).
+    child_inherited = inherited if isinstance(scope, ast.ClassDef) else frozenset(tainted_vars)
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        child = stack.pop()
+        if isinstance(child, _SCOPE_NODES):
+            _check_scope_store_writes(rel_path, child, child_inherited, violations)
+        else:
+            stack.extend(ast.iter_child_nodes(child))
+
+
+def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
+    """Reject direct Python writes to `edits.json` or `presets.json` (must delegate to sony2fuji CLI)."""
+    tree = ast.parse(py_text, filename=rel_path)
+    violations: list[str] = []
+    _check_scope_store_writes(rel_path, tree, frozenset(), violations)
     # Also forbid fcntl/msvcrt locking in rawlab_mcp since locking lives in lutools/src/core/edit_store_sqlite.cpp.
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -288,9 +358,9 @@ class McpProtocolContractTests(unittest.TestCase):
         self.assertEqual(missing, [], f"_V014_TRANSFER_FIELDS missing from adjustment-fields-v1.json: {missing}")
 
     def test_request_serialization_json_dumps_forbids_nan(self) -> None:
-        """Every CLI request/recipe `json.dumps` call in `gui_sync.py` and `adapter.py` must pass `allow_nan=False`."""
+        """Every request/response `json.dumps` call in `gui_sync.py`, `adapter.py`, and `server.py` must pass `allow_nan=False`."""
         checked = 0
-        for rel_name in ("gui_sync.py", "adapter.py"):
+        for rel_name in ("gui_sync.py", "adapter.py", "server.py"):
             path = MCP_PKG_DIR / rel_name
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel_name)
             for node in ast.walk(tree):
@@ -305,7 +375,7 @@ class McpProtocolContractTests(unittest.TestCase):
                         allow_nan and isinstance(allow_nan[0].value, ast.Constant) and allow_nan[0].value.value is False,
                         f"{rel_name}:{node.lineno}: json.dumps must specify allow_nan=False",
                     )
-        self.assertGreaterEqual(checked, 4, "Expected json.dumps calls in gui_sync.py and adapter.py")
+        self.assertGreaterEqual(checked, 5, "Expected json.dumps calls in gui_sync.py, adapter.py, and server.py")
 
     def test_cross_platform_store_lock_filenames_match(self) -> None:
         violations = find_store_lock_parity_violations(ROOT)
@@ -318,6 +388,28 @@ class McpProtocolContractTests(unittest.TestCase):
         self.assertTrue(find_direct_store_writes("bad.py", '(d / "presets.json").write_text("{}")\n'))
         self.assertTrue(find_direct_store_writes("bad.py", 'target = d / "edits.json"\ntarget.write_text("{}")\n'))
         self.assertTrue(find_direct_store_writes("bad.py", 'p = d / "presets.json"\nalias = p\nopen(alias, "w")\n'))
+        self.assertTrue(find_direct_store_writes("bad.py", 'STORE = d / "edits.json"\ndef f():\n    STORE.write_text("{}")\n'))
+        self.assertTrue(
+            find_direct_store_writes(
+                "bad.py",
+                'def outer(d):\n    p = d / "edits.json"\n    def inner():\n        p.write_text("{}")\n',
+            )
+        )
+        # Same bare variable name in a sibling function or shadowed parameter must not trigger false positives.
+        self.assertEqual(
+            find_direct_store_writes(
+                "ok.py",
+                'def f(d):\n    path = d / "edits.json"\n    return path\ndef g(path):\n    path.write_text("{}")\n',
+            ),
+            [],
+        )
+        self.assertEqual(
+            find_direct_store_writes(
+                "ok.py",
+                'path = d / "edits.json"\ndef g(d):\n    path = d / "other.json"\n    path.write_text("{}")\n',
+            ),
+            [],
+        )
         self.assertTrue(find_direct_store_writes("bad.py", "import fcntl\n"))
 
         drifted_header = """
