@@ -700,7 +700,12 @@ int main(int argc, char** argv) {
             reject(root / "mpf-type0-apple-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
                 "Type-0 MPF auxiliary carrying Apple HDRGainMap XMP is rejected");
 
-            const std::string gcontainer = xmpPrefix + "<rdf:Description Item:Semantic=\"GainMap\"/>";
+            const std::string gcontainer = xmpPrefix +
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+                "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" "
+                "Item:Semantic=\"GainMap\"/>"
+                "</rdf:RDF></x:xmpmeta>";
             auto gcBytes = read(jpeg);
             std::vector<uint8_t> gcApp1{0xff, 0xe1, static_cast<uint8_t>((gcontainer.size() + 2) >> 8), static_cast<uint8_t>((gcontainer.size() + 2) & 0xff)};
             gcApp1.insert(gcApp1.end(), gcontainer.begin(), gcontainer.end());

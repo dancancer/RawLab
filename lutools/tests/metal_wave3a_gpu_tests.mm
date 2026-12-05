@@ -366,22 +366,27 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
     require(!first.usedPrecompiled, "Empty embedded bytes used source fallback");
     id<MTLComputePipelineState> p1 = makeMetalComputePipeline(device, first, @"wave3aProbe", &err);
     require(p1 != nil, "First pipeline built");
-    require(commitMetalBinaryArchive(first), "Serialized persistent MTLBinaryArchive to disk");
+    if (metalDeviceAllowsPrecompiledAndArchive(device)) {
+        require(commitMetalBinaryArchive(first), "Serialized persistent MTLBinaryArchive to disk");
 
-    size_t archiveCount = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(tempDir.dir)) {
-        if (entry.path().extension() == ".metallibarchive" && entry.file_size() > 0) {
-            ++archiveCount;
+        size_t archiveCount = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(tempDir.dir)) {
+            if (entry.path().extension() == ".metallibarchive" && entry.file_size() > 0) {
+                ++archiveCount;
+            }
         }
-    }
-    require(archiveCount == 1, "Created 1 non-empty .metallibarchive on disk");
+        require(archiveCount == 1, "Created 1 non-empty .metallibarchive on disk");
 
-    auto second = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0, src,
-        createSafeMetalCompileOptions(true), &err);
-    require(second.library != nil, "Second load succeeded");
-    require(second.archiveLoadedFromDisk, "Second load reloaded warm MTLBinaryArchive from disk");
-    id<MTLComputePipelineState> p2 = makeMetalComputePipeline(device, second, @"wave3aProbe", &err);
-    require(p2 != nil, "Warm archive pipeline built cleanly");
+        auto second = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0, src,
+            createSafeMetalCompileOptions(true), &err);
+        require(second.library != nil, "Second load succeeded");
+        require(second.archiveLoadedFromDisk, "Second load reloaded warm MTLBinaryArchive from disk");
+        id<MTLComputePipelineState> p2 = makeMetalComputePipeline(device, second, @"wave3aProbe", &err);
+        require(p2 != nil, "Warm archive pipeline built cleanly");
+    } else {
+        require(first.binaryArchive == nil && !commitMetalBinaryArchive(first),
+            "Device without Metal architecture skips persistent MTLBinaryArchive safely");
+    }
 
     // Verify Renderer precompile metadata query matches host MetalToolchain availability safely.
     MetalPhotoRenderer renderer;

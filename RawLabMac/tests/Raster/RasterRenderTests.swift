@@ -80,10 +80,6 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let recipe = try inspectRasterRecipe(agentData, input: fixture.url, label: label)
     try check(!FileManager.default.fileExists(atPath: guiOutput.path),
               "\(label): agent recipe Data API has no output side effect")
-    let hasGeometry = settings.geometry.map { !$0.isIdentity } ?? false
-    let hasWavelet = settings.waveletNoiseReduction.enabled
-    let expectsForceRejection = hasGeometry || hasWavelet
-
     try renderReference(engine, input: fixture.url, settings: settings, output: guiOutput, edge: edge, lut: lut)
     let cliRecipe = try rewriteOutput(recipe, output: cliOutput)
     try writeJSON(cliRecipe, to: recipeURL)
@@ -99,13 +95,8 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let auto = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
     try renderReference(auto, input: fixture.url, settings: settings, output: autoOutput, edge: edge, lut: lut)
     try comparePNGClose(guiOutput, autoOutput, "\(label) GUI/Auto")
-    if hasGeometry {
-        try check(auto.lastBackend == SONY2FUJI_BACKEND_CPU,
-                  "\(label): Auto with active geometry reports CPU backend after trailing CPU geometry stage")
-    } else {
-        try check(auto.lastBackend == SONY2FUJI_BACKEND_METAL,
-                  "\(label): Auto executes display raster on Metal GPU")
-    }
+    try check(auto.lastBackend == SONY2FUJI_BACKEND_METAL,
+              "\(label): Auto executes display raster on Metal GPU")
 
     let preview = context.root.appendingPathComponent("\(label)-preview.png")
     let envelope = try runCLI(context.cli, recipe: recipeURL, preview: preview, edge: edge)
@@ -117,19 +108,10 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
 
     let forceOutput = context.root.appendingPathComponent("\(label)-force.png")
     let force = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
-    if expectsForceRejection {
-        var forceRejected = false
-        do {
-            _ = try force.render(fixture.url, settings: settings, lut: lut, edge: nil,
-                                 output: forceOutput, exportLongEdge: edge)
-        } catch { forceRejected = true }
-        try check(forceRejected, "\(label): forced GPU rejects display raster with active geometry/wavelet")
-    } else {
-        try renderReference(force, input: fixture.url, settings: settings, output: forceOutput, edge: edge, lut: lut)
-        try check(force.lastBackend == SONY2FUJI_BACKEND_METAL,
-                  "\(label): forced GPU executes display raster on Metal backend")
-        try comparePNGClose(guiOutput, forceOutput, "\(label) GUI/Force Metal")
-    }
+    try renderReference(force, input: fixture.url, settings: settings, output: forceOutput, edge: edge, lut: lut)
+    try check(force.lastBackend == SONY2FUJI_BACKEND_METAL,
+              "\(label): forced GPU executes display raster on Metal backend")
+    try comparePNGClose(guiOutput, forceOutput, "\(label) GUI/Force Metal")
 
     try assertMetadataAndThumbnail(fixture.url, output: guiOutput, label: label)
     return guiOutput

@@ -3,6 +3,82 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.15.0]
+
+### Added
+
+- **Full-Residency GPU Pipelines, Display/ROI Admission & Precompiled Metal (`#762`, `#763`, `#766`, `#772`)**:
+  Implemented session-owned full-residency SDR GPU rendering across Metal,
+  D3D11, and GLES 3.1 (merged command encoders, inline uniforms, cached
+  viewport RAW buffers and dehaze analysis, macOS 14 safe-math shader
+  fallbacks), admitted raster `DisplayBuffer` inputs (keeping normal X3F
+  CPU-only) and 1:1 `ViewportROI` zoomed tiles onto all three GPU backends,
+  and added embedded precompiled `.metallib` blobs, zero-copy physical-device
+  Metal uploads, GPU geometry/perspective/atmosphere shaders, Metal/D3D11/GLES 3.1
+  HDR GPU acceleration, direct Android HDR `RGBA16F` output, conditional macOS
+  highlight clipping masks, and batched Core ML / DirectML DualDn inference.
+- **Unified SQLite 3.54.1 WAL Persistence, `RFB1` Binary TLV ABI & Persistent CLI/MCP Worker (`#772`)**:
+  Vendored SQLite 3.54.1 (Public Domain) for incremental edit and preset
+  storage (`edits.db` / `presets.db`) with automatic one-time lossless
+  migration from legacy JSON stores across all four clients and CLI/MCP;
+  introduced `RFB1` binary TLV parameters, unified SDR/HDR session C ABI, and
+  persistent CLI/MCP worker sessions retaining caches across exact renders
+  (`worker_session.h`).
+- **GPU Display Surfaces & 3-Stage Desktop Batch Export (`#772`)**:
+  Added native GPU surface display paths (`IOSurface` / DXGI /
+  `AHardwareBuffer`, with lazy cached `UIImage` identity reuse on iOS) and a
+  3-stage concurrent batch export pipeline on macOS and Windows.
+- **Cross-Platform Opaque-Box E2E & Benchmark Suite (`#772`)**:
+  Added reproducible multi-platform verification and Before/After performance
+  harnesses under `tests/e2e_perf/`.
+
+### Changed
+
+- **CPU SIMD Vectorization, Strip-Mining & Multi-Core Decode (`#765`, `#772`)**:
+  Replaced full-frame float temporaries in SDR CPU spatial filters with 64-row
+  rolling ring buffers and portable NEON/SSE2 micro-kernels (`simd_float.h`),
+  added runtime dynamic-dispatch Google Highway SIMD (reusing the already-pinned
+  Adobe DNG SDK archive), unified `CpuExecutor` threading, parallelized LibRaw
+  decode and VNG demosaic, and accelerated 16-bit lossless PNG export
+  (`libspng` SUB filter + compression level 1).
+- **Core, Client & Process Modularization (`#770`, `#772`)**:
+  Decomposed `Pipeline`, Windows `MainWindow`, and Apple view-models; updated
+  third-party notices for vendored SQLite 3.54.1 and shared core Highway SIMD
+  reuse; added long-task / multi-stage execution efficiency guidance to
+  `AGENTS.md`.
+- **Persistence Downgrade Note**: SDR edit JSON schema stays at `20` (same as
+  `0.14.x`), while edits written after upgrading live in SQLite WAL stores
+  (`edits.db` / `presets.db`) and are not read back by `0.14.x` or earlier.
+
+### Fixed
+
+- **Phone Gain-Map HDR EXIF, Dual-Metadata XMP & Orphan Gain-Map JPEGs (`#771`)**:
+  Relaxed portable HDR EXIF/TIFF and JPEG marker gatekeeping for Xiaomi 15
+  Ultra, WeChat LivePhoto, and metadata-scrubbed phone HDR JPEGs, added
+  `<rdf:Seq><rdf:li>` 3-channel XMP support for dual-metadata GainMap JPEGs
+  (e.g., iOS 18/26), and imported complete single-stream JPEGs with orphan
+  GainMap tags as ordinary SDR while still rejecting multi-stream GainMap
+  JPEGs on SDR paths and flagging truncated secondary streams as
+  `MALFORMED_AUX`.
+- **EXIF-Scrubbed SDR MPF JPEGs (`#760`)**:
+  Anchored SDR MPF primary bounds to the actual JPEG EOI so Sony MPF JPEGs
+  with modified `APP1` sizes (e.g., WeChat `mmexport*.jpg`) avoid false
+  auxiliary-overlap errors or premature truncation.
+- **Android Sony SSH Single-Attempt Auth (`#769`)**:
+  Capped Android `SonySshTunnel` authentication to one credential attempt per
+  connection to prevent immediate `pam_tally2` lockout on cameras such as Sony
+  α7 V (`ILCE-7M5`).
+- **GPU Color Parity & Shader Synchronization (`#772`)**:
+  Fixed iOS banded Metal `BasicToneV3` field-height truncation (`9 DN → 1 DN`),
+  cross-dialect `applyHsl` float32 cancellation across CPU/Metal/D3D11/GLES,
+  Metal `tgQuantile` missing `threadgroup_barrier` synchronization, Metal HDR
+  non-power-of-2 threadgroup clamping, and GLES `ChromaBuf2` `coherent` /
+  `memoryBarrierBuffer()` ordering.
+
+Version `0.15.0`, build `28`. See the
+[release notes](docs/releases/v0.15/v0.15.0.md) for compatibility, known
+issues, and coverage.
+
 ## [0.14.1]
 
 ### Fixed

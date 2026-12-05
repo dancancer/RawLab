@@ -3,6 +3,12 @@
 The shared DCP compiler uses JSON for Modern C++ (Niels Lohmann), under MIT.
 Its original notice is included as `Licenses/nlohmann-JSON-MIT.txt`.
 
+Local edit and preset WAL persistence statically compiles the vendored SQLite
+3.54.1 amalgamation (`3540100`, Public Domain Dedication,
+https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip, SHA-256
+`0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`). Source
+provenance and dedication are retained in `lutools/third_party/sqlite3/NOTICE`.
+
 OpenCV 4.12.0 (core, imgproc, and ximgproc from opencv_contrib 4.12.0, with their
 calib3d, features2d, flann, imgcodecs and video dependencies) and wavelib are
 statically linked for linear-light wavelet and chroma denoising. OpenCV uses
@@ -59,7 +65,9 @@ Adobe DNG SDK 1.7.1 Build 2724 is statically linked through the shared DNG decod
 support DNG 1.7 JPEG XL-compressed images. Its source archive and checksum are
 pinned by `lutools/cmake/dng-sdk.cmake`; the SDK license and upstream notices are
 copied into the framework's `Licenses/dng-sdk/` directory, including JPEG XL,
-Brotli, Highway and skcms notices. A local extracted SDK
+Brotli, Highway and skcms notices (the bundled Google Highway library is also
+statically linked into the shared core for runtime dynamic-dispatch SIMD via
+`lutools/cmake/highway.cmake`). A local extracted SDK
 source may be supplied with
 `-DFETCHCONTENT_SOURCE_DIR_RAWLAB_DNG_SOURCE=/path/to/dng_sdk_1_7_1` when
 building, without changing the production script's source pin.

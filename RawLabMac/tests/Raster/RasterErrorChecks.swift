@@ -35,9 +35,24 @@ func assertMacFailureSemantics(_ context: RasterContext, raster: URL, engine: Re
     var geom = GeometrySettings()
     geom.straightenDegrees = 3.5
     geomSettings.geometry = geom
-    let unsupported = try message(input: raster, settings: geomSettings, renderer: force)
+    let forceGeomOut = context.root.appendingPathComponent("force-geom-raster.png")
+    let cpuGeomOut = context.root.appendingPathComponent("cpu-geom-raster.png")
+    _ = try force.render(raster, settings: geomSettings, lut: nil, edge: nil, output: forceGeomOut)
+    try check(force.lastBackend == SONY2FUJI_BACKEND_METAL,
+              "raster with active geometry executes Force GPU on Metal backend")
+    _ = try engine.render(raster, settings: geomSettings, lut: nil, edge: nil, output: cpuGeomOut)
+    try comparePNGClose(cpuGeomOut, forceGeomOut, "raster + geometry CPU/Force Metal")
+
+    // Steep custom tone curve (3 * dy / dx = 30 > 16) exceeds GPU Bezier derivative bound and
+    // must remain strictly rejected under Force GPU with the dedicated localized prompt.
+    var steepCurveSettings = Adjustments()
+    steepCurveSettings.curveSettings = ToneCurveSettings(
+        mode: .custom,
+        points: [.init(x: 0, y: 0), .init(x: 0.05, y: 0.5), .init(x: 1, y: 1)]
+    )
+    let unsupported = try message(input: raster, settings: steepCurveSettings, renderer: force)
     try check(unsupported == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
-              "unsupported Force GPU (raster + geometry) does not surface Force GPU prompt: \(unsupported)")
+              "unsupported Force GPU (raster + steep curve) does not surface Force GPU prompt: \(unsupported)")
 
     var invalid = Adjustments()
     invalid.exposure = .nan
