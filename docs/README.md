@@ -11,41 +11,41 @@ published packages, checksums and package provenance.
 - [Installation and published packages](guides/installation.md)
 - [iPhone installation](guides/ios-installation.md) and [Simplified Chinese guide](guides/ios-installation.zh-CN.md)
 - [macOS](../RawLabMac/README.md), [Windows](../RawLabWindows/README.md), [Android](../RawLabAndroid/README.md) and [iOS builds](../lutools/platform/ios/README.md)
-- [Core and CLI](../lutools/README.md), usage (`lutools/docs/usage-guide.md` in git history `185f0fcc1`) and look reference (`lutools/docs/look-reference.md` in git history `185f0fcc1`)
+- [Core and CLI](../lutools/README.md), usage (`lutools/docs/usage-guide.md` in git history `079a60a7b`) and look reference (`lutools/docs/look-reference.md` in git history `079a60a7b`)
 
 ## Process
 
 - [Repository instructions: Gitflow, release authority and documentation policy](../AGENTS.md)
 - [Unified release packaging guide](process/release-packaging-guide.md) and [desktop release packaging](process/desktop-release.md)
-- Multi-PR integration workflow (`docs/process/integration-workflow.md` in git history `185f0fcc1`)
-- Hosted CI policy and coverage boundaries (`docs/process/ci.md` in git history `185f0fcc1`; script registry in `scripts/ci/apple-shell-manifest.json`)
-- Localization (`docs/process/localization.md` in git history `185f0fcc1`)
+- [Multi-PR integration workflow](process/integration-workflow.md)
+- Hosted CI policy and coverage boundaries (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
+- Localization (`docs/process/localization.md` in git history `079a60a7b`)
 
 ## Reference
 
-- Color and rendering contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`), platform integration (`lutools/docs/platform-integration.md` in git history `185f0fcc1`) and [iOS API](../lutools/include/sony2fuji/ffi/sony2fuji_c.h)
-- Edit JSON and Agent interface (`lutools/docs/edit-json.md` in git history `185f0fcc1`)
-- Native DCP look (`docs/reference/formats/native-dcp-look.md` in git history `185f0fcc1`) and DCP HueSatMap/Metal (`docs/reference/formats/dcp-hsm-metal.md` in git history `185f0fcc1`)
-- Universal LUT contract (`docs/reference/formats/universal-lut.md` in git history `185f0fcc1`), LUT preparation (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`) and Fujifilm LUT compatibility (`docs/reference/formats/fuji-lut-compatibility.md` in git history `185f0fcc1`)
-- Native-client lens correction (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`)
-- RUM privacy, events and packaging contract (`docs/reference/rum-analytics.md` in git history `185f0fcc1`)
+- [Color and rendering contract](../lutools/docs/color-contract.md), platform integration (`lutools/docs/platform-integration.md` in git history `079a60a7b`) and iOS API (`lutools/docs/ios-api.md` in git history `079a60a7b`)
+- [Edit JSON and Agent interface](../lutools/docs/edit-json.md)
+- [Native DCP look](reference/formats/native-dcp-look.md) and [DCP HueSatMap/Metal](reference/formats/dcp-hsm-metal.md)
+- [Universal LUT contract](reference/formats/universal-lut.md), LUT preparation (`lutools/docs/lut-preparation.md` in git history `079a60a7b`) and [Fujifilm LUT compatibility](reference/formats/fuji-lut-compatibility.md)
+- Native-client lens correction (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)
+- RUM privacy, events and packaging contract (`docs/reference/rum-analytics.md` in git history `079a60a7b`)
 - [Bundled looks and source audit](luts/README.md), [licensing and attribution](reference/licensing.md)
 
 ## Architecture And Design
 
-- Sony Wi-Fi photo transfer design (`docs/design/camera-transfer/sony-wifi-design.md` in git history `185f0fcc1`), [experimental desktop tool](../tools/camera-transfer/README.md) and camera vendor SDK survey (`docs/design/camera-transfer/vendor-sdk-survey.md` in git history `185f0fcc1`): Sony α7C II protocol and macOS import experiment; other platforms and brands remain outside the implementation
-- UI/UX interaction contract (`docs/design/editor-workspace/ui-ux-interaction-contract.md` in git history `185f0fcc1`): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; iteration record (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `185f0fcc1`)
-- Edited-photo markers and previews (`docs/design/editor-workspace/edited-photo-previews.md` in git history `185f0fcc1`): four-platform pencil markers, saved-effect thumbnails, mobile filters and iOS Recently Opened
-- Product scope (`PRODUCT.md` in git history `185f0fcc1`), desktop design (`DESIGN.md` in git history `185f0fcc1`) and product roadmap (`docs/architecture/roadmap.md` in git history `185f0fcc1`)
-- Maintained design assets (`docs/design/README.md` in git history `185f0fcc1`), including the four-platform app prototype and coverage (`docs/design/editor-workspace/README.md` in git history `185f0fcc1`)
-- Iteration requirements (`docs/design/editing-iteration/requirements.md` in git history `185f0fcc1`) and technical design (`docs/design/editing-iteration/technical-design.md` in git history `185f0fcc1`): phase-one remaining work, all of phase two and desktop updates
-- Workspace sub-requirements (`docs/design/editor-workspace/requirements.md` in git history `185f0fcc1`) and native sub-design (`docs/design/editor-workspace/technical-design.md` in git history `185f0fcc1`), ITER-02 based on the r4 four-platform prototype
-- Active architecture and performance review, 2026-10-18 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `185f0fcc1`), with separate historical measurements and current-code static recheck
-- Active cross-camera preset roadmap (`docs/architecture/cross-camera-presets-roadmap.md` in git history `185f0fcc1`), including outstanding quality gates
-- Owner transformation ADR, 2026-11-19 (`docs/architecture/adr-2026-11-19-owner-transformation.md` in git history `185f0fcc1`): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
-- Edit memory and batch export design (`docs/design/2026-10-09-edit-memory-batch-export/README.md` in git history `185f0fcc1`)
-- Phone HDR photo design (`docs/design/hdr-photos/technical-design.md` in git history `185f0fcc1`) and Android/Windows scope (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`): four-client gain-map import, basic editing, HDR/SDR previews and compatible JPEG output; supported systems and remaining device coverage are listed in the [0.11.0 release notes](releases/v0.11/v0.11.0.md)
-- Normal X3F rendering (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
+- [Sony Wi-Fi photo transfer design](design/camera-transfer/sony-wifi-design.md), [experimental desktop tool](../tools/camera-transfer/README.md) and camera vendor SDK survey (`docs/design/camera-transfer/vendor-sdk-survey.md` in git history `079a60a7b`): Sony α7C II protocol and macOS import experiment; other platforms and brands remain outside the implementation
+- UI/UX interaction contract (`docs/design/editor-workspace/ui-ux-interaction-contract.md` in git history `079a60a7b`): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; iteration record (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `079a60a7b`)
+- Edited-photo markers and previews (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`): four-platform pencil markers, saved-effect thumbnails, mobile filters and iOS Recently Opened
+- [Product scope](../PRODUCT.md), [desktop design](../DESIGN.md) and product roadmap (`docs/architecture/roadmap.md` in git history `079a60a7b`)
+- Maintained design assets (`docs/design/README.md` in git history `079a60a7b`), including the four-platform app prototype and coverage (`docs/design/editor-workspace/README.md` in git history `079a60a7b`)
+- Iteration requirements (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`) and technical design (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`): phase-one remaining work, all of phase two and desktop updates
+- Workspace sub-requirements (`docs/design/editor-workspace/requirements.md` in git history `079a60a7b`) and native sub-design (`docs/design/editor-workspace/technical-design.md` in git history `079a60a7b`), ITER-02 based on the r4 four-platform prototype
+- Active architecture and performance review, 2026-10-18 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`), with separate historical measurements and current-code static recheck
+- Active cross-camera preset roadmap (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`), including outstanding quality gates
+- Owner transformation ADR, 2026-11-19 (`docs/architecture/adr-2026-11-19-owner-transformation.md` in git history `079a60a7b`): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
+- Edit memory and batch export design (`docs/design/2026-10-09-edit-memory-batch-export/README.md` in git history `079a60a7b`)
+- Phone HDR photo design (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) and Android/Windows scope (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`): four-client gain-map import, basic editing, HDR/SDR previews and compatible JPEG output; supported systems and remaining device coverage are listed in the [0.11.0 release notes](releases/v0.11/v0.11.0.md)
+- Normal X3F rendering (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
 
 ## Releases
 
@@ -73,7 +73,7 @@ deliverables.
 ## History
 
 - [Changelog](../CHANGELOG.md)
-- Cross-PR release acceptance, integration and review archive (`docs/archive/README.md` in git history `185f0fcc1`)
+- Cross-PR release acceptance, integration and review archive (`docs/archive/README.md` in git history `079a60a7b`)
 
 Single-PR verification, measurements, reproduction notes and readiness lists
 belong in PR descriptions, not new repository documents. Removed historical

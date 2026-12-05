@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tempfile
 import unittest
 
 
@@ -21,13 +22,24 @@ FORBIDDEN_SECRET_SUFFIXES = frozenset({".jks", ".key", ".keystore", ".p12", ".pe
 FORBIDDEN_OS_JUNK_NAMES = frozenset({".DS_Store", "Thumbs.db"})
 FORBIDDEN_DIR_SEGMENTS = frozenset({".agy-staff", ".superpowers", ".venv"})
 FORBIDDEN_LEDGER_NAMES = frozenset({".dsh-kanban.json", "PROJECT_SUMMARY.md"})
-FORBIDDEN_PREFIXES = ("build/", "docs/superpowers/", "docs/integration/", "docs/archive/", ".impeccable/review/")
+FORBIDDEN_PREFIXES = ("build/", "docs/superpowers/", "docs/integration/", ".impeccable/review/")
 FORBIDDEN_LEDGER_MD_RE = re.compile(r"(?:^|/)(?:.*task-table.*|pr\d+-alignment.*)\.md$", re.I)
 BUILD_SUBDIR_RE = re.compile(r"^lutools/build-[^/]+/")
 
 # Explicit non-secret version pin files using `.env` suffix.
 ALLOWED_ENV_FILES = frozenset({"RawLabAndroid/scripts/rum-sdk.env"})
 SECRET_KEY_RE = re.compile(r"(?i)(secret|token|password|api[_-]?key|private[_-]?key|credential)\s*=")
+CODEOWNERS_LINK_RE = re.compile(r"\[[^\]]*CODEOWNERS[^\]]*\]\((?:\.github/)?CODEOWNERS(?:#[^)]*)?\)")
+
+
+def list_tracked_paths(root: Path = ROOT) -> list[str]:
+    """List tracked paths with `-z` so non-ASCII filenames are never octal-quoted by core.quotepath."""
+    raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    return [
+        entry.decode("utf-8", errors="surrogateescape")
+        for entry in raw.split(b"\0")
+        if entry
+    ]
 
 
 def check_tracked_paths(paths: list[str]) -> list[str]:
@@ -40,7 +52,11 @@ def check_tracked_paths(paths: list[str]) -> list[str]:
 
         if name in FORBIDDEN_OS_JUNK_NAMES:
             violations.append(f"{rel}: OS metadata file must not be tracked")
-        if name in FORBIDDEN_LEDGER_NAMES or (name.lower().endswith(".json") and "kanban" in name.lower()) or FORBIDDEN_LEDGER_MD_RE.search(rel):
+        if (
+            name in FORBIDDEN_LEDGER_NAMES
+            or (name.lower().endswith(".json") and "kanban" in name.lower())
+            or FORBIDDEN_LEDGER_MD_RE.search(rel)
+        ):
             violations.append(f"{rel}: live kanban/ledger/obsolete summary file must not be tracked (use GitHub Issues/Projects)")
         if parts & FORBIDDEN_DIR_SEGMENTS:
             violations.append(f"{rel}: local tool/virtualenv directory must not be tracked")
@@ -66,19 +82,61 @@ def parse_codeowners_paths(text: str) -> list[str]:
 
 
 def extract_pr_template_codeowners_paths(template_text: str) -> list[str]:
-    """Return any backticked `/...` paths on the CODEOWNERS checklist line (empty if template delegates to file)."""
-    for line in template_text.splitlines():
+    """Collect inline backticked `/...` paths across the full CODEOWNERS checklist item (multi-line safe)."""
+    lines = template_text.splitlines()
+    collected: list[str] = []
+    in_block = False
+    base_indent = 0
+    for line in lines:
+        stripped = line.lstrip()
+        indent = len(line) - len(stripped)
         if "CODEOWNERS" in line:
-            return re.findall(r"`(/[^`]+)`", line)
-    return []
+            in_block = True
+            base_indent = indent
+            collected.extend(re.findall(r"`(/[^`]+)`", line))
+            continue
+        if in_block:
+            if not stripped or stripped.startswith("#"):
+                in_block = False
+                continue
+            if indent <= base_indent and re.match(r"^(?:[-*+]\s|\d+\.\s)", stripped):
+                in_block = False
+                continue
+            collected.extend(re.findall(r"`(/[^`]+)`", line))
+    return collected
+
+
+def validate_pr_template_codeowners(template_text: str, owner_paths: list[str]) -> list[str]:
+    """Require an explicit CODEOWNERS link in the PR template and ensure any inline path list matches."""
+    errors: list[str] = []
+    if not CODEOWNERS_LINK_RE.search(template_text):
+        errors.append("PR template must include a Markdown link to CODEOWNERS (e.g. [CODEOWNERS](CODEOWNERS))")
+    cited = extract_pr_template_codeowners_paths(template_text)
+    if cited and cited != owner_paths:
+        errors.append(f"PR template inline CODEOWNERS paths drifted: {cited} != {owner_paths}")
+    return errors
 
 
 class RepoGovernanceHygieneTests(unittest.TestCase):
     def test_no_forbidden_raw_secret_build_or_kanban_files_tracked(self) -> None:
-        tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
+        tracked = list_tracked_paths(ROOT)
         self.assertGreater(len(tracked), 100)
         violations = check_tracked_paths(tracked)
         self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_non_ascii_raw_filename_is_not_bypassed_by_core_quotepath(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rawlab-hygiene-utf8-") as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "core.quotepath", "true"], cwd=repo, check=True)
+            sample = repo / "样片.ARW"
+            sample.write_bytes(b"RAW")
+            subprocess.run(["git", "add", "样片.ARW"], cwd=repo, check=True)
+            listed = list_tracked_paths(repo)
+            self.assertIn("样片.ARW", listed)
+            violations = check_tracked_paths(listed)
+            self.assertEqual(len(violations), 1, violations)
+            self.assertIn("样片.ARW", violations[0])
 
     def test_allowed_env_files_contain_no_secrets(self) -> None:
         for rel in sorted(ALLOWED_ENV_FILES):
@@ -104,13 +162,33 @@ class RepoGovernanceHygieneTests(unittest.TestCase):
     def test_pr_template_codeowners_paths_never_drift(self) -> None:
         owner_paths = parse_codeowners_paths(CODEOWNERS.read_text(encoding="utf-8"))
         self.assertGreater(len(owner_paths), 0)
-        cited = extract_pr_template_codeowners_paths(PR_TEMPLATE.read_text(encoding="utf-8"))
-        if cited:
-            self.assertEqual(
-                cited,
-                owner_paths,
-                "PR template inline CODEOWNERS paths drifted from .github/CODEOWNERS",
+        errors = validate_pr_template_codeowners(PR_TEMPLATE.read_text(encoding="utf-8"), owner_paths)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_negative_pr_template_validator_catches_missing_link_and_multiline_drift(self) -> None:
+        owners = ["/lutools/include/", "/scripts/ci/"]
+        self.assertEqual(validate_pr_template_codeowners("- [ ] Check [CODEOWNERS](CODEOWNERS).\n", owners), [])
+        self.assertEqual(
+            validate_pr_template_codeowners(
+                "- [ ] Check [CODEOWNERS](CODEOWNERS):\n  - `/lutools/include/`\n  - `/scripts/ci/`\n",
+                owners,
+            ),
+            [],
+        )
+        self.assertTrue(validate_pr_template_codeowners("", owners))
+        self.assertTrue(validate_pr_template_codeowners("- [ ] Check CODEOWNERS without link\n", owners))
+        self.assertTrue(
+            validate_pr_template_codeowners(
+                "- [ ] Check [CODEOWNERS](CODEOWNERS) (`/lutools/include/`)\n",
+                owners,
             )
+        )
+        self.assertTrue(
+            validate_pr_template_codeowners(
+                "- [ ] Check [CODEOWNERS](CODEOWNERS):\n  - `/lutools/include/`\n  - `/stale/path/`\n",
+                owners,
+            )
+        )
 
     def test_negative_hygiene_detector_rejects_forbidden_artifacts(self) -> None:
         bad_samples = (
@@ -122,12 +200,11 @@ class RepoGovernanceHygieneTests(unittest.TestCase):
             "secrets/signing.p12",
             "certs/release.pem",
             "samples/DSC00001.ARW",
-            "samples/test.x3f",
+            "samples/中文样片.x3f",
             "lutools/build-macos/sony2fuji",
             "build/output.app",
             "docs/superpowers/plan.md",
             "docs/integration/editing-iteration/README.md",
-            "docs/archive/README.md",
             "Shared/strings/pr74-alignment.md",
             "docs/b-task-table.md",
             "lutools/PROJECT_SUMMARY.md",
@@ -142,6 +219,7 @@ class RepoGovernanceHygieneTests(unittest.TestCase):
             check_tracked_paths([
                 "RawLabAndroid/scripts/rum-sdk.env",
                 "lutools/tests/fixtures/synthetic.dng",
+                "docs/archive/snapshot.md",
                 "README.md",
             ]),
             [],

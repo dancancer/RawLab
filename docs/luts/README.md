@@ -75,7 +75,7 @@ Every new derivative explicitly declares:
 The core already accepts this native display-look contract: neutral display-sRGB
 is produced once, then the LUT is applied. No new core/C ABI, extra display
 curve, camera matrix, OS target or GPU implementation is introduced. See the
-color contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`) for backend behavior;
+[color contract](../../lutools/docs/color-contract.md) for backend behavior;
 unsupported GPU paths preserve Auto CPU fallback and do not pretend Force ran
 on a GPU.
 

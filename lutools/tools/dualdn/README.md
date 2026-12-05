@@ -3,7 +3,7 @@
 此工具把固定的 DualDn Big 权重转换为 RAW、官方 ISP、RGB 三个 ONNX 图。
 Python 只用于转换和核验。Mac 应用用原生 Core ML 执行可选的 RAW/RGB float32 网络，
 官方 ISP 通过 ONNX Runtime C++ API 执行；神经网络不支持 CPU 模式或 CPU 回退。
-设计和颜色边界见 原照片内降噪契约 (`docs/architecture/dualdn-inline-denoise.md` in git history `185f0fcc1`)。
+设计和颜色边界见 原照片内降噪契约 (`docs/architecture/dualdn-inline-denoise.md` in git history `079a60a7b`)。
 
 ## 准备模型
 
@@ -79,7 +79,7 @@ AI CPU 模式不受支持，也不属于产品验证矩阵；取消在分块边�
 
 普通 Bayer 不再按品牌、ISO 或位深设白名单：有匹配实测配置时使用配置，其余使用
 当前 RAW 的同相位 Haar/MAD 噪声估计。估计缺乏可信样本或颜色桥接不适用时转入
-通用 RGB 模型，不套用其他机型参数。完整规则见格式路由契约 (`docs/architecture/raw-ai-format-routing.md` in git history `185f0fcc1`)。
+通用 RGB 模型，不套用其他机型参数。完整规则见格式路由契约 (`docs/architecture/raw-ai-format-routing.md` in git history `079a60a7b`)。
 
 已有实测配置 ID 是 `sony-ilce-7cm2-20261022-bce08d93bc36`，该配置只匹配
 Sony `ILCE-7CM2`、14-bit、LibRaw Sony RAW type 4、7008×4672 有效尺寸、

@@ -165,7 +165,7 @@ compatibility boundaries and known limits.
   [separate noncommercial licenses](docs/reference/licensing.md).
 - Lens correction (distortion, TCA, vignetting), crop, rotate, straighten, flip
   and perspective correction, plus normal X3F rendering for supported Sigma
-  DP1S, Merrill and Quattro files (scope and limits (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)).
+  DP1S, Merrill and Quattro files (scope and limits (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)).
 
 </details>
 
@@ -186,7 +186,7 @@ compatibility boundaries and known limits.
   clients, keeping separate HDR and SDR edits.
 - HDR looks, HDR peak limit and separate controls for the SDR base image.
 - Export gain-map HDR JPEG, explicit SDR results, or HDR HEIF on macOS/iOS when
-  the system supports it. See the HDR scope (`docs/design/hdr-photos/camera-raw.md` in git history `185f0fcc1`).
+  the system supports it. See the HDR scope (`docs/design/hdr-photos/camera-raw.md` in git history `079a60a7b`).
 
 </details>
 
@@ -205,7 +205,7 @@ compatibility boundaries and known limits.
   settings, cancellation and retry.
 - Pencil markers and thumbnails showing your adjustments, 1:1 viewport ROI
   zoom, desktop Edit / Select / Preview workspaces, and opt-in redacted
-  diagnostic logging (contract (`docs/reference/diagnostic-logging.md` in git history `185f0fcc1`)).
+  diagnostic logging (contract (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`)).
 - System Open With, file drop and photo sharing; multiple photos open as a
   collection.
 - Six interface languages: English, 简体中文, 日本語, Deutsch, Español and
@@ -236,8 +236,8 @@ compatibility boundaries and known limits.
   desktop hot-reload transfer (`rawlab-transfer-v1.json`) and the
   [`rawlab_mcp`](tools/mcp/README.md) MCP server (read-only B→S→H diagnostics,
   catalog look lookup and gated `--enable-gui-sync`). See
-  Edit JSON and Agent interface (`lutools/docs/edit-json.md` in git history `185f0fcc1`).
-- A color and rendering contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`) shared by
+  [Edit JSON and Agent interface](lutools/docs/edit-json.md).
+- A [color and rendering contract](lutools/docs/color-contract.md) shared by
   every client.
 
 </details>
@@ -281,15 +281,15 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 
 - [Documentation index](docs/README.md): guides, references and design documents
 - [Release notes (v0.14.1)](docs/releases/v0.14/v0.14.1.md) and [changelog](CHANGELOG.md)
-- RAW format support (`docs/reference/raw-format-support.md` in git history `185f0fcc1`)
-- Product roadmap (Chinese) (`docs/architecture/roadmap.md` in git history `185f0fcc1`)
+- [RAW format support](docs/reference/raw-format-support.md)
+- Product roadmap (Chinese) (`docs/architecture/roadmap.md` in git history `079a60a7b`)
 
 ## Contributing
 
 Issues and pull requests are welcome. The project uses Gitflow: branch from
 `development` and open your PR against `development`. Before you start, read
-the [repository guidelines](AGENTS.md), the CI and verification SOP (`docs/process/ci.md` in git history `185f0fcc1`; script registry in `scripts/ci/apple-shell-manifest.json`)
-and the localization guide (`docs/process/localization.md` in git history `185f0fcc1`). Pull requests from
+the [repository guidelines](AGENTS.md), the CI and verification SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
+and the localization guide (`docs/process/localization.md` in git history `079a60a7b`). Pull requests from
 forks run on hosted CI.
 
 ## Privacy
@@ -297,11 +297,11 @@ forks run on hosted CI.
 Editing happens entirely on your device. Anonymous usage statistics are
 on by default and can be turned off in the app. They never include photos,
 previews, file names, paths or EXIF data. See the
-usage statistics contract (`docs/reference/rum-analytics.md` in git history `185f0fcc1`). Optional
+usage statistics contract (`docs/reference/rum-analytics.md` in git history `079a60a7b`). Optional
 diagnostic session recording is off by default, bounded to a 30-minute lease,
 redacts local paths and media file names, and stays offline unless you
 explicitly export or upload a bundle; see the
-diagnostic logging contract (`docs/reference/diagnostic-logging.md` in git history `185f0fcc1`).
+diagnostic logging contract (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`).
 
 ## License
 

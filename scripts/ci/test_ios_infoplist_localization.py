@@ -1,4 +1,8 @@
-"""Verify iOS Info.plist *UsageDescription keys stay aligned across all localized InfoPlist.strings."""
+"""Verify iOS Info.plist *UsageDescription keys stay aligned across all localized InfoPlist.strings.
+
+Note: `plutil -lint` executes when available (macOS); Linux Hosted CI relies on the pure-Python
+string-literal-aware parser and key-parity checks below.
+"""
 
 from __future__ import annotations
 
@@ -20,8 +24,42 @@ STRING_ENTRY_RE = re.compile(r'^\s*"((?:\\.|[^"\\])*)"\s*=\s*"((?:\\.|[^"\\])*)"
 
 
 def strip_strings_comments(text: str) -> str:
-    text = re.sub(r"/\*[\s\S]*?\*/", "", text)
-    return re.sub(r"//.*", "", text)
+    """Strip `/* ... */` and `// ...` comments only outside double-quoted string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i = i + 2 if i + 1 < n else n
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
 
 
 def parse_infoplist_strings(text: str) -> tuple[dict[str, str], list[str]]:
@@ -86,6 +124,15 @@ class IosInfoPlistLocalizationTests(unittest.TestCase):
                 if lint.returncode != 0:
                     violations.append(f"plutil -lint failed for {rel_strings}: {lint.stdout}{lint.stderr}")
         self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_comment_stripper_preserves_urls_and_comment_tokens_inside_quotes(self) -> None:
+        expected = {"NSCameraUsageDescription", "NSPhotoLibraryUsageDescription"}
+        sample = (
+            "/* Header comment */\n"
+            '"NSCameraUsageDescription" = "Learn more at https://example.com/privacy"; // trailing\n'
+            '"NSPhotoLibraryUsageDescription" = "Supports /* raw */ & \\"quoted\\" text";\n'
+        )
+        self.assertEqual(check_locale_parity(expected, "en", sample), [])
 
     def test_negative_parity_catches_missing_empty_duplicate_and_orphan_keys(self) -> None:
         expected = {"NSCameraUsageDescription", "NSPhotoLibraryUsageDescription"}

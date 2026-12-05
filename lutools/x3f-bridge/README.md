@@ -13,7 +13,7 @@ sources are pinned by `Cargo.lock`. The local
 [`x3f-sys` patch](vendor/x3f-sys/RAWLAB.md) retains that source revision and
 parallelizes Merrill work while preserving its ordered floating-point reductions.
 Build with CMake's `SONY2FUJI_ENABLE_X3F`
-option; the rendering contract (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`) defines admission,
+option; the rendering contract (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`) defines admission,
 color domains and platform limits. Cargo requires Rust 1.88 or newer. The actual
 build toolchain's `rust-docs` component supplies standard-library notices.
 

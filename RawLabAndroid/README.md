@@ -1,5 +1,5 @@
 # RawLab Android
-镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`)。
+镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)。
 源依赖构建当前支持 macOS/Linux 主机，需要 Python 3.11+、POSIX shell 和 make。Windows 主机的 GNU libiconv 交叉构建尚未支持；不要将 Windows 托管检查当作 Android 原生构建通过。
 
 
@@ -13,7 +13,7 @@ Native Kotlin / Jetpack Compose RAW editor using the shared C++ pipeline through
 
 新编辑使用处理身份 `rawlab/3/standard`（C5 与基础调节 v3），已有版本 1/2 保持原身份，
 旧记录缺少身份时按版本 1 恢复。新基础调节及普通曝光 ±5 EV 见
-基础调节契约 (`lutools/docs/basic-controls-v3.md` in git history `185f0fcc1`)。HDR 曝光保持 ±4 EV。
+基础调节契约 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)。HDR 曝光保持 ±4 EV。
 预览、导出、自动曝光和批量快照均携带身份。C5 在 CPU 上分块处理，保留现有预览尺寸策略；
 Auto 可接续 GLES 显示渲染，Force 不支持需要执行 C5 的滤波。亮度、色度、粗色斑强度可调，
 由用户取舍细节和降噪；资源不足时报错，不静默替换算法。构建通过不等于设备内存或 GPU 验证通过。
@@ -31,14 +31,14 @@ Auto 可接续 GLES 显示渲染，Force 不支持需要执行 C5 的滤波。�
   保持应用在前台完成传输；停止、断线或进入后台会保留已保存项，重连后从未完成文件开头重传。
   打开相机页保留当前编辑草稿，进入新照片时才执行既有草稿确认。不会删除相机中的照片。
   设备验证使用 Pixel XL / Android 10。α7C II 的 ARW、ZV-E10 的 ARW/JPEG 协议路径已实测；α7C II 的 JPEG 和其他设备尚未实测。
-  原件、任务恢复及编辑身份边界见Android 媒体库设计 (`docs/design/camera-transfer/android-media-library.md` in git history `185f0fcc1`)。
+  原件、任务恢复及编辑身份边界见Android 媒体库设计 (`docs/design/camera-transfer/android-media-library.md` in git history `079a60a7b`)。
 - 「联机拍摄」与选片导入共用一个相机会话，提供实时取景、单张快门、机身拍摄后的原件接收、构图网格和最近照片。
   竖屏使用底部中央快门，横屏使用侧栏；拍后审片可选，审片支持缩放，只有点“打开编辑”才离开相机页。
   驱动、曝光与对焦在机身设置；ZV-E10 连接前确认同时保存到手机和相机。读卡时暂时停止取景并重建遥控会话。
   退出、锁屏和后台会暂停联机；恢复只继续接收，绝不自动补拍。保存目的地在每次联机开始时冻结。
-  当前接收 ARW/JPEG，HEIF、视频、连拍及其他固件不在范围内。完整合同见无线联机拍摄 (`docs/design/camera-transfer/wireless-tethering.md` in git history `185f0fcc1`)。
+  当前接收 ARW/JPEG，HEIF、视频、连拍及其他固件不在范围内。完整合同见[无线联机拍摄](../docs/design/camera-transfer/wireless-tethering.md)。
 
-- 手机 HDR JPEG/HEIF 默认打开 HDR 编辑，提供曝光、相对色温/色偏、对比度、高光、阴影、饱和度及几何；预设、选择性同步、历史和批量导出保留独立 HDR 状态。HDR JPEG 重新生成增益图，显式 SDR JPEG/PNG16/DNG 使用 SDR rendition。切到 SDR 编辑后可使用 LUT 兼容向导。HDR 处理使用 CPU，FP16 硬件显示需 API 34+、HDR/SDR 比率和硬件加速窗口，条件不足显示 SDR；不支持 GPU Force。普通 SDR HEIF 的平台解码需 API 28+。范围见平台对齐设计 (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`)。
+- 手机 HDR JPEG/HEIF 默认打开 HDR 编辑，提供曝光、相对色温/色偏、对比度、高光、阴影、饱和度及几何；预设、选择性同步、历史和批量导出保留独立 HDR 状态。HDR JPEG 重新生成增益图，显式 SDR JPEG/PNG16/DNG 使用 SDR rendition。切到 SDR 编辑后可使用 LUT 兼容向导。HDR 处理使用 CPU，FP16 硬件显示需 API 34+、HDR/SDR 比率和硬件加速窗口，条件不足显示 SDR；不支持 GPU Force。普通 SDR HEIF 的平台解码需 API 28+。范围见平台对齐设计 (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`)。
   Phone HDR JPEG/HEIF defaults to HDR editing with seven basic adjustments and geometry. Presets, selective synchronization, history and batch snapshots preserve independent HDR state. HDR JPEG regenerates a gain map; explicit SDR exports use the SDR rendition. Switch to SDR editing for LUT compatibility previews. Processing uses the CPU; FP16 presentation requires API 34+, an available HDR/SDR ratio and a hardware-accelerated window, with SDR fallback. GPU Force is unsupported. Ordinary SDR HEIF decoding requires API 28+.
 
 - 几何面板支持百分比裁切、90° 旋转、水平/垂直翻转、±100% 水平/垂直透视及 ±45° 拉直；透视和拉直自动保留中心无黑边画面。所有操作在 RAW 方向校正之后、输出缩放之前执行，顺序为旋转/翻转→透视→拉直→裁切，裁切坐标基于变换后的画面。参数接入逐照片记忆与批量快照；旧基础几何记录保留原有设置并将透视设为零，无几何记录保持原图。原图对比使用同一几何，原始 RAW 不写回。当前几何在 CPU 执行，Auto 可回退，Force 不隐藏 CPU 混合处理。
@@ -78,7 +78,7 @@ v0.5.0 新增逐照片本机调整记忆和批量 RAW 导出。任务固定当�
   Single and batch rendered DNG exports retain current adjustments and final sizing. DNG uses documents/selected folders only, with streamed batch publication rather than full-file Java heap copies.
 - JPEG/PNG 导出保留可读取的相机、镜头、拍摄时间、快门、光圈、ISO 和 GPS 等拍摄 EXIF，更新成片方向、尺寸及 sRGB 标记，不复制旧缩略图或 RAW 专有 MakerNotes。
   JPEG/PNG exports retain readable capture EXIF, including camera, lens, date, exposure, ISO and GPS, and update output orientation, dimensions and sRGB tags without copying old thumbnails or opaque RAW MakerNotes.
-- 渲染型 DNG 固化外观，不是传感器 RAW，也不提供可恢复的调整滑块。不复制来源拍摄 EXIF；未压缩的 16 位整数 RGB 约占每像素 6 字节。格式和存储边界见渲染型 DNG 契约 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)。
+- 渲染型 DNG 固化外观，不是传感器 RAW，也不提供可恢复的调整滑块。不复制来源拍摄 EXIF；未压缩的 16 位整数 RGB 约占每像素 6 字节。格式和存储边界见[渲染型 DNG 契约](../lutools/docs/color-contract.md#rendered-dng)。
   Rendered DNG bakes appearance, not sensor RAW or reversible controls. It omits source capture EXIF and uses about 6 bytes per pixel for uncompressed 16-bit integer RGB. See the linked verification for runtime limits.
 
 支持 RAW、普通 JPEG/PNG 和受支持的手机 gain-map HDR JPEG/HEIF。原始文件不写回；编辑参数按原始资源身份在本机自动保存，重选同一资源可恢复。
@@ -88,7 +88,7 @@ Supports RAW, ordinary JPEG/PNG and supported phone gain-map HDR JPEG/HEIF. Orig
 Apple ProRAW 默认保留 SDR 编辑，可在编辑设置中显式开启 HDR。HDR 使用单独版本的 DNG SDK
 显影，支持独立模式参数、复制与预设、集合同步及批量导出；HDR JPEG 和普通 SDR JPEG 都从
 完整原片分块生成。色调可能与 Apple Core Image 不同，内存或临时空间不足会明确拒绝该次任务。
-取消后保留原片和已有输出，可重新尝试。解码边界见 ProRAW 契约 (`docs/design/hdr-photos/proraw.md` in git history `185f0fcc1`)。
+取消后保留原片和已有输出，可重新尝试。解码边界见 ProRAW 契约 (`docs/design/hdr-photos/proraw.md` in git history `079a60a7b`)。
 
 Apple ProRAW keeps SDR editing by default and supports explicit HDR mode. Its separately versioned
 DNG SDK rendition supports mode persistence, adjustment transfer, presets and batch export. Both
@@ -133,7 +133,7 @@ and host libclang. Install the `aarch64-linux-android` and `x86_64-linux-android
 targets plus `rust-docs`; set `LIBCLANG_PATH` when libclang is outside the standard
 search path. CMake selects the matching NDK compiler and API sysroot. The APK
 includes X3F dependency and Rust runtime notices. See the shared
-X3F contract (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`) for supported cameras/settings.
+X3F contract (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`) for supported cameras/settings.
 
 在 Android Studio 中打开此目录，或安装官方 SDK command-line tools 后执行：
 
@@ -255,7 +255,7 @@ contract on/off、IEEE denormal 模式允许通过；限制只作用于被检查
 `wavelet_denoise_tests` 也可作为 Android CMake 的独立 `EXCLUDE_FROM_ALL` 目标构建，
 在设备上执行现有的 SWT golden、纹理/颜色边缘、缓存和逐像素一致性测试；不打包进 APK。
 原尺寸 CPU 批处理仍以既有 240 秒用例验证，GPU 开关的模式约定和画质不变。
-热点证据、逐像素对照和真机结果见 CPU 性能验证 (`docs/archive/verification/android/cpu-denoise-performance-verification.md` in git history `185f0fcc1`)。
+热点证据、逐像素对照和真机结果见 CPU 性能验证 (`docs/archive/verification/android/cpu-denoise-performance-verification.md` in git history `079a60a7b`)。
 
 ```sh
 # Repository root: shared rendering regressions.
@@ -327,9 +327,9 @@ LD_LIBRARY_PATH=. ./rawlab_large_image_tests photo.RAF velvia.cube 100000000 exp
 
 设备测试通过 `RAWLAB_TEST_RAW` 或 `-PrawlabTestRaw=/path/to/photo.ARW` 使用外部样片，只将其放入测试 APK，不放入正式应用 APK。v0.2 使用 Sony 样片验证了 7008x4672 原尺寸 JPEG / 16-bit PNG 和 EXIF，并在正式签名 APK 上通过了 10 项模拟器测试。
 测试报告位于 `app/build/reports/`，APK 位于 `app/build/outputs/apk/debug/`。
-实际验证记录见 verification.md (`docs/archive/verification/android/verification.md` in git history `185f0fcc1`)。
+实际验证记录见 verification.md (`docs/archive/verification/android/verification.md` in git history `079a60a7b`)。
 
-Device tests use an external fixture through `RAWLAB_TEST_RAW` or `-PrawlabTestRaw=/path/to/photo.ARW`, packaged only into the test APK. v0.2 verified native 7008x4672 JPEG/16-bit PNG and EXIF with a Sony fixture, and passed 10 emulator tests against the release-signed APK. See verification.md (`docs/archive/verification/android/verification.md` in git history `185f0fcc1`) for coverage details.
+Device tests use an external fixture through `RAWLAB_TEST_RAW` or `-PrawlabTestRaw=/path/to/photo.ARW`, packaged only into the test APK. v0.2 verified native 7008x4672 JPEG/16-bit PNG and EXIF with a Sony fixture, and passed 10 emulator tests against the release-signed APK. See verification.md (`docs/archive/verification/android/verification.md` in git history `079a60a7b`) for coverage details.
 
 JPEG XL 原生回归使用已运行的本机模拟器，不安装应用，也不修改原始 RAW：
 
@@ -347,7 +347,7 @@ Stage2 GainMap、白平衡重载、解码器复用、损坏文件错误分类以
 
 - GLES 3.1 加速缩放、曝光/色彩转换、中性映射、胶片及强度、明暗处理、细节、暗角/颗粒、小波过滤和显示色度引导滤波。RAW 解码、去马赛克、噪声估计、OpenCV Lab 转换及文件编码仍在 CPU。
   GLES 3.1 accelerates resizing, exposure/matrices, neutral mapping, LUT/blending, tone, detail, vignette/grain, wavelet filtering and display-chroma guided filtering. RAW decoding/demosaic, noise estimation, OpenCV Lab conversion and encoding stay on CPU.
-- 暗角/颗粒的 8 项参数与 Mac/iOS/Windows 一致，预览、导出、编辑记忆和批量快照均传递完整配置。Auto 在 GPU 失败时回退 CPU；Force 不隐藏失败。新能力的真机范围见 [跨平台验证记录](https://github.com/dancancer/RawLab/blob/a38ac6065f747cc43ddbee1c8df232c049b288d2/docs/archive/verification/verification-cross-platform-effects-gpu-denoise-2026-10-10.md)，历史基线见 GPU 验证记录 (`docs/archive/verification/android/gpu-verification.md` in git history `185f0fcc1`)。
+- 暗角/颗粒的 8 项参数与 Mac/iOS/Windows 一致，预览、导出、编辑记忆和批量快照均传递完整配置。Auto 在 GPU 失败时回退 CPU；Force 不隐藏失败。新能力的真机范围见 [跨平台验证记录](https://github.com/dancancer/RawLab/blob/a38ac6065f747cc43ddbee1c8df232c049b288d2/docs/archive/verification/verification-cross-platform-effects-gpu-denoise-2026-10-10.md)，历史基线见 GPU 验证记录 (`docs/archive/verification/android/gpu-verification.md` in git history `079a60a7b`)。
   All eight effect parameters match Mac/iOS/Windows and survive preview, export, edit memory and batch snapshots. Auto retains CPU fallback; Force reports GPU failure. See the [cross-platform verification](https://github.com/dancancer/RawLab/blob/a38ac6065f747cc43ddbee1c8df232c049b288d2/docs/archive/verification/verification-cross-platform-effects-gpu-denoise-2026-10-10.md) for current coverage.
 - 全尺寸 RAW 显影需要较多 native 内存。低内存设备可能失败或被系统终止；没有验证所有相机和像素尺寸。
   Full-resolution RAW development is memory-intensive; low-memory devices may fail or be killed by the OS.
@@ -364,7 +364,7 @@ Stage2 GainMap、白平衡重载、解码器复用、损坏文件错误分类以
 - 通过 GitHub Release 提供签名 APK，尚未发布到应用商店；不承诺所有设备的性能。
   Signed APKs are distributed through GitHub Releases, not an app store; performance varies by device.
 
-颜色处理遵循 共享色彩约定 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)。许可可从空编辑页的“开源许可”查看，
+颜色处理遵循 [共享色彩约定](../lutools/docs/color-contract.md)。许可可从空编辑页的“开源许可”查看，
 具体来源见 `app/src/main/notices/ThirdPartyNotices.txt`。
 
-Rendering follows the shared color contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`). Notices are accessible from the empty editor.
+Rendering follows the [shared color contract](../lutools/docs/color-contract.md). Notices are accessible from the empty editor.

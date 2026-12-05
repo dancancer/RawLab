@@ -135,7 +135,7 @@
     "RawLab/tests/seed-sim-ui-fixtures.sh": {
       "platform": "ios",
       "kind": "local_simulator_helper",
-      "note": "Seed the simulator fixtures the EditorUITests / EditorV4UITests suites expect:"
+      "note": "Seeds the Photos library fixtures expected by EditorUITests / EditorV4UITests on a dedicated iOS simulator."
     },
     "RawLab/tests/subtool-menu-draft.sh": {
       "platform": "ios",
@@ -195,7 +195,7 @@
     "RawLabMac/tests/core-link.sh": {
       "platform": "macos",
       "kind": "local_targeted",
-      "note": "核心静态库的链接参数。发布包和完整 CI 在 Apple 芯片上以 AI 降噪构建核心，C ABI 会引用"
+      "note": "Shared link-flag helper for the native core static library (including Core ML AI denoise frameworks on Apple Silicon)."
     },
     "RawLabMac/tests/denoise-model.sh": {
       "platform": "macos",
@@ -330,7 +330,7 @@
     "RawLabMac/tests/native-env.sh": {
       "platform": "macos",
       "kind": "local_env_helper",
-      "note": "与原生 Swift 测试目标使用同一架构的已构建依赖。"
+      "note": "Configures macOS native Swift test targets to reuse built dependencies matching the target architecture."
     },
     "RawLabMac/tests/parameter-value.sh": {
       "platform": "macos",

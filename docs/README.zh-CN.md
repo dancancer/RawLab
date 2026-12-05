@@ -120,7 +120,7 @@
 - **色彩科学**：**相机校准**（阴影色调与 RGB 三原色色相/饱和度）、**点颜色**（最多 8 组色板）、**可选颜色**（9 组 CMYK 相对/绝对调节）、**经典黑白 8 通道混合器**、画布取样 HSL 与**色彩分级 v2**（分区明度、全局色轮、混合与平衡）。
 - **空间细节与胶片光学**：GPU 加速**纹理（Texture）**、**亮度锐化 USM v2**（半径 / 细节 / 边缘蒙版）、RAW 与普通图**紫/绿去边**、暗角、**光晕（Halation）**、**柔光（Bloom）**与**负片非对称颗粒**（`135` / `120` 画幅预设与自定义微粒）。
 - 线性光域小波降噪（亮度、色度与粗层色斑）及 Apple Silicon macOS（Core ML）/ Windows x64（DirectML）**按需下载硬件 GPU AI 降噪**（支持 0–100% DualDn 连续混合；首次使用时应用内显式下载，无 CPU 神经网络回退，Intel Mac 不含此功能，模型保留[独立非商用许可](reference/licensing.md)）。
-- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 X3F 显影说明 (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)）。
+- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 X3F 显影说明 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)）。
 
 </details>
 
@@ -137,7 +137,7 @@
 <summary><b>HDR 编辑与兼容导出</b></summary>
 
 - 全端支持手机增益图 HDR JPEG/HEIF、相机 RAW 与 Apple ProRAW 的 HDR 编辑，并独立保存 HDR 与 SDR 两组调整。
-- 支持 HDR 外观、HDR 亮度上限设置与独立 SDR 底图调节；见 相机 RAW HDR 范围 (`docs/design/hdr-photos/camera-raw.md` in git history `185f0fcc1`) 与 ProRAW 说明 (`docs/design/hdr-photos/proraw.md` in git history `185f0fcc1`)。
+- 支持 HDR 外观、HDR 亮度上限设置与独立 SDR 底图调节；见 相机 RAW HDR 范围 (`docs/design/hdr-photos/camera-raw.md` in git history `079a60a7b`) 与 ProRAW 说明 (`docs/design/hdr-photos/proraw.md` in git history `079a60a7b`)。
 - 可导出增益图 HDR JPEG 或明确的 SDR 成片；macOS/iOS 在系统支持时还可导出 HDR HEIF。
 
 </details>
@@ -148,7 +148,7 @@
 - Sony Wi-Fi 相机导入（二维码扫码直连、SSH 访问认证、双卡槽导入、断线增量续传与 JPEG 缩放）与无线联机实拍（点按对焦、对焦区域切换、α7C II 实测与 ZV-E10 优化流程），Android 端**正式支持**，iOS 端处于**预览**状态。
 - **量化取样与非破坏视觉检视套件**：实时局部 `RGB + HSB` 读数、直方图亮度游标、最多 4 个跟随几何变换的对比锚点，以及 5 种非破坏视口检视层（素描明度、冷暖黑白反差、过饱和热力图、肤色色相放大、50% 中性灰视觉休整层）。
 - 逐照片本机编辑记忆、照片集合与参数冻结的可恢复批量导出（支持取消和失败重试）。
-- 全平台「已编辑」铅笔标记与效果缩略图，1:1 视口分块缩放，桌面端「编辑 / 选片 / 纯预览」三模式工作区，以及默认关闭的脱敏故障诊断日志（契约说明 (`docs/reference/diagnostic-logging.md` in git history `185f0fcc1`)）。
+- 全平台「已编辑」铅笔标记与效果缩略图，1:1 视口分块缩放，桌面端「编辑 / 选片 / 纯预览」三模式工作区，以及默认关闭的脱敏故障诊断日志（契约说明 (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`)）。
 - 支持系统打开方式、文件拖放与系统分享（多选直接进入集合）。
 - 内置六种界面语言：简体中文、English、日本語、Deutsch、Español、Français。
 
@@ -157,7 +157,7 @@
 <details>
 <summary><b>导出格式与保护</b></summary>
 
-- 四端全平台均支持 JPEG（内嵌 `sRGB IEC61966-2.1` ICC 配置文件与确定性 8 位抖动消除色带）、无损 **16 位整数 RGB PNG** 以及 16 位渲染型 DNG（带内嵌预览图）；格式边界见 色彩与渲染契约 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)。
+- 四端全平台均支持 JPEG（内嵌 `sRGB IEC61966-2.1` ICC 配置文件与确定性 8 位抖动消除色带）、无损 **16 位整数 RGB PNG** 以及 16 位渲染型 DNG（带内嵌预览图）；格式边界见 [色彩与渲染契约](../lutools/docs/color-contract.md#rendered-dng)。
 - 支持原始尺寸或指定长边导出，内置缩放后**输出锐化**（关 / 低 / 标准 / 高），并保留可读 EXIF 拍摄元数据与方向信息。
 - 导出过程先写入临时文件，成功完成且未被取消后才替换目标文件。
 
@@ -167,8 +167,8 @@
 <summary><b>面向开发者与自动化</b></summary>
 
 - 共享 C++17 核心集成 Metal、Direct3D 11 与 OpenGL ES 硬件加速，并在失败或降级环境自动保留 CPU 回退。
-- 提供命令行工具 `sony2fuji`（支持 `--analyze`、`--sample`、`--print-transfer` 与统一 `gui_store` 同步）、Schema `20` Edit JSON、桌面热重载传输格式（`rawlab-transfer-v1.json`）及 [`rawlab_mcp`](../tools/mcp/README.md) MCP 服务（只读 B→S→H 诊断、内置外观查询与受控 `--enable-gui-sync` 桌面联动）；详见 Edit JSON 与 Agent 接口 (`lutools/docs/edit-json.md` in git history `185f0fcc1`) 及 LUT 准备工具 (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`)。
-- 全端共同遵循统一的 色彩与渲染契约 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)。
+- 提供命令行工具 `sony2fuji`（支持 `--analyze`、`--sample`、`--print-transfer` 与统一 `gui_store` 同步）、Schema `20` Edit JSON、桌面热重载传输格式（`rawlab-transfer-v1.json`）及 [`rawlab_mcp`](../tools/mcp/README.md) MCP 服务（只读 B→S→H 诊断、内置外观查询与受控 `--enable-gui-sync` 桌面联动）；详见 [Edit JSON 与 Agent 接口](../lutools/docs/edit-json.md) 及 LUT 准备工具 (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)。
+- 全端共同遵循统一的 [色彩与渲染契约](../lutools/docs/color-contract.md)。
 
 </details>
 
@@ -206,19 +206,19 @@ bash lutools/build.sh ios
 ## 相关文档与架构资料
 
 - [总文档索引](README.md) · [v0.14.1 发布说明（构建 27）](releases/v0.14/v0.14.1.md) · [更新日志](../CHANGELOG.md)
-- RAW 格式支持清单 (`docs/reference/raw-format-support.md` in git history `185f0fcc1`) · 格式契约 (`docs/reference/formats/` in git history `185f0fcc1`) · 镜头校正 (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`) · [LUT 来源审计](luts/README.md)
-- 产品路线图 (`docs/architecture/roadmap.md` in git history `185f0fcc1`) · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `185f0fcc1`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `185f0fcc1`)
-- 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `185f0fcc1`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `185f0fcc1`) · 四端设计资产 (`docs/design/README.md` in git history `185f0fcc1`)
-- 已编辑预览设计 (`docs/design/editor-workspace/edited-photo-previews.md` in git history `185f0fcc1`) · HDR 照片技术方案 (`docs/design/hdr-photos/technical-design.md` in git history `185f0fcc1`) · Android/Windows HDR 范围 (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`)
-- 过往发布与集成历史归档 (`docs/archive/README.md` in git history `185f0fcc1`)
+- [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · 镜头校正 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`) · [LUT 来源审计](luts/README.md)
+- 产品路线图 (`docs/architecture/roadmap.md` in git history `079a60a7b`) · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
+- 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
+- 已编辑预览设计 (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`) · HDR 照片技术方案 (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) · Android/Windows HDR 范围 (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`)
+- 过往发布与集成历史归档 (`docs/archive/README.md` in git history `079a60a7b`)
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、CI 与验证 SOP (`docs/process/ci.md` in git history `185f0fcc1`; script registry in `scripts/ci/apple-shell-manifest.json`)、[统一发版打包指南](process/release-packaging-guide.md)、迭代协作规范 (`docs/process/integration-workflow.md` in git history `185f0fcc1`)和多语言维护指南 (`docs/process/localization.md` in git history `185f0fcc1`)。
+欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、CI 与验证 SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)、[统一发版打包指南](process/release-packaging-guide.md)、[迭代协作规范](process/integration-workflow.md)和多语言维护指南 (`docs/process/localization.md` in git history `079a60a7b`)。
 
 ## 隐私声明
 
-所有照片显影与编辑均在你的设备本地完成。应用默认启用匿名使用统计（可在设置中随时关闭），统计事件绝不包含照片内容、预览图、文件名、路径或 EXIF 信息；详见使用统计契约 (`docs/reference/rum-analytics.md` in git history `185f0fcc1`)。可选的详细故障诊断日志录制默认关闭，开启后仅在 30 分钟租约内记录并自动擦除本地目录路径与媒体文件名，且仅在你主动导出或上传时离开本机；详见故障诊断日志契约 (`docs/reference/diagnostic-logging.md` in git history `185f0fcc1`)。
+所有照片显影与编辑均在你的设备本地完成。应用默认启用匿名使用统计（可在设置中随时关闭），统计事件绝不包含照片内容、预览图、文件名、路径或 EXIF 信息；详见使用统计契约 (`docs/reference/rum-analytics.md` in git history `079a60a7b`)。可选的详细故障诊断日志录制默认关闭，开启后仅在 30 分钟租约内记录并自动擦除本地目录路径与媒体文件名，且仅在你主动导出或上传时离开本机；详见故障诊断日志契约 (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`)。
 
 ## 开源许可
 

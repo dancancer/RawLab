@@ -95,8 +95,13 @@ class AppleShellOwnershipTests(unittest.TestCase):
             if not isinstance(entry, dict):
                 errors.append(f"{rel}: entry must be an object")
                 continue
+            expected_platform = (
+                "ios" if rel.startswith("RawLab/") else ("macos" if rel.startswith("RawLabMac/") else "shared")
+            )
             if entry.get("platform") not in VALID_MANIFEST_PLATFORMS:
                 errors.append(f"{rel}: invalid platform {entry.get('platform')!r}")
+            elif entry.get("platform") != expected_platform:
+                errors.append(f"{rel}: platform {entry.get('platform')!r} does not match directory ({expected_platform!r})")
             if not isinstance(entry.get("kind"), str) or not entry["kind"].strip():
                 errors.append(f"{rel}: missing non-empty kind")
             if not isinstance(entry.get("note"), str) or not entry["note"].strip():

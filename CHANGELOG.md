@@ -616,7 +616,7 @@ processing core is unchanged from 0.8.0.
 
 Version `0.8.0`, build `12`. See [release notes](docs/releases/v0.8/v0.8.0.md),
 [source rebuild instructions](docs/releases/v0.8/v0.8.0-source.md) and
-release acceptance (`docs/archive/releases/v0.8/preparation.md` in git history `185f0fcc1`). AI denoise/upscaling,
+release acceptance (`docs/archive/releases/v0.8/preparation.md` in git history `079a60a7b`). AI denoise/upscaling,
 HDR export, video generation and mobile Agent/MCP are not part of this release.
 
 ## [0.7.0] - 2026-10-14
@@ -652,7 +652,7 @@ HDR export, video generation and mobile Agent/MCP are not part of this release.
 Version `0.7.0`, build `11`. Available release packages include signed Android,
 ad-hoc signed macOS15 arm64 and Windows x64; iOS distribution signing is absent.
 See [release notes](docs/releases/v0.7/v0.7.0.md),
-release verification (`docs/archive/releases/v0.7/0.7.0-release.md` in git history `185f0fcc1`) and
+release verification (`docs/archive/releases/v0.7/0.7.0-release.md` in git history `079a60a7b`) and
 [corresponding-source instructions](docs/releases/v0.7/v0.7.0-source.md).
 
 ## [0.6.0] - 2026-10-12
@@ -696,10 +696,10 @@ Version `0.6.0`, build `10`, with all clients rebuilt from the release source.
 
 See the [v0.6.0 release notes](docs/releases/v0.6/v0.6.0.md),
 [source rebuild instructions](docs/releases/v0.6/v0.6.0-source.md),
-release verification (`docs/archive/releases/v0.6/0.6.0.md` in git history `185f0fcc1`),
+release verification (`docs/archive/releases/v0.6/0.6.0.md` in git history `079a60a7b`),
 [Chinese update notes](docs/releases/v0.6/master-recipes-update.md),
-cross-platform verification (`docs/archive/recipes/cross-platform-master-recipes-20261011.md` in git history `185f0fcc1`)
-and recipe HSL calibration (`docs/archive/recipes/master-recipes-hsl-20261011.md` in git history `185f0fcc1`).
+cross-platform verification (`docs/archive/recipes/cross-platform-master-recipes-20261011.md` in git history `079a60a7b`)
+and recipe HSL calibration (`docs/archive/recipes/master-recipes-hsl-20261011.md` in git history `079a60a7b`).
 
 ## [0.5.1] - 2026-10-10
 
@@ -722,7 +722,7 @@ and recipe HSL calibration (`docs/archive/recipes/master-recipes-hsl-20261011.md
 - Preserve the previous EGL context and correctly order GLES filter teardown.
 
 See [v0.5.1 release notes](docs/releases/v0.5/v0.5.1.md),
-release verification (`docs/archive/releases/v0.5/0.5.1.md` in git history `185f0fcc1`) and
+release verification (`docs/archive/releases/v0.5/0.5.1.md` in git history `079a60a7b`) and
 [the cross-platform implementation evidence](https://github.com/dancancer/RawLab/blob/a38ac6065f747cc43ddbee1c8df232c049b288d2/docs/archive/verification/verification-cross-platform-effects-gpu-denoise-2026-10-10.md).
 
 ## [0.5.0] - 2026-10-10
@@ -751,7 +751,7 @@ release verification (`docs/archive/releases/v0.5/0.5.1.md` in git history `185f
   source rather than reuse previous installers or native libraries.
 
 See [v0.5.0 release notes](docs/releases/v0.5/v0.5.0.md) and
-release verification (`docs/archive/releases/v0.5/0.5.0.md` in git history `185f0fcc1`).
+release verification (`docs/archive/releases/v0.5/0.5.0.md` in git history `079a60a7b`).
 
 ## v0.4.1 更新 / What's New
 
@@ -762,9 +762,9 @@ release verification (`docs/archive/releases/v0.5/0.5.0.md` in git history `185f
 - Windows 新增 Mac 发起的远程编译入口；iOS 新增可复现的三架构 XCFramework 构建。移动设备峰值内存及 Windows 真显卡验证的边界见发布说明。
   Adds remote Windows builds from Mac and reproducible three-architecture iOS frameworks. See release notes for mobile memory and Windows hardware-GPU validation limits.
 
-详见 [v0.4.1 发布说明](docs/releases/v0.4/v0.4.1.md)和逐机型兼容性记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`)。
+详见 [v0.4.1 发布说明](docs/releases/v0.4/v0.4.1.md)和逐机型兼容性记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`)。
 
-See the [v0.4.1 release notes](docs/releases/v0.4/v0.4.1.md) and camera compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`).
+See the [v0.4.1 release notes](docs/releases/v0.4/v0.4.1.md) and camera compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`).
 
 ## v0.4.0 更新 / Previous Features
 
@@ -790,7 +790,7 @@ See the [v0.4.0 release notes](docs/releases/v0.4/v0.4.0.md). Import support doe
 - v0.3.0 的 Mac 自定义外观导入支持 `.cube` 和 `.rlook`；该版本不包含移动端自定义外观导入、完整 Lightroom 渲染或全部 DCP 阶段。
   In v0.3.0, Mac imports `.cube` and `.rlook`; that release does not include mobile custom-look import, full Lightroom rendering or complete DCP-stage coverage.
 
-详见 [v0.3.0 发布说明](docs/releases/v0.3/v0.3.0.md)和 LUT 准备工具文档 (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`)。
+详见 [v0.3.0 发布说明](docs/releases/v0.3/v0.3.0.md)和 LUT 准备工具文档 (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)。
 
 ## [0.2.1]
 

@@ -116,15 +116,45 @@ def find_forbidden_mcp_imports(rel_path: str, py_text: str) -> list[str]:
     return violations
 
 
+def _collect_store_path_vars(tree: ast.AST) -> set[str]:
+    """Track simple local/module variables bound to expressions mentioning `edits.json`/`presets.json`."""
+    tainted: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            value: ast.expr | None = None
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+                value = node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets = [node.target]
+                value = node.value
+            if value is None:
+                continue
+            val_src = ast.unparse(value)
+            val_names = {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+            if any(name in val_src for name in STORE_FILENAMES) or (val_names & tainted):
+                for tgt in targets:
+                    if isinstance(tgt, ast.Name) and tgt.id not in tainted:
+                        tainted.add(tgt.id)
+                        changed = True
+    return tainted
+
+
 def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
     """Reject direct Python writes to `edits.json` or `presets.json` (must delegate to sony2fuji CLI)."""
     tree = ast.parse(py_text, filename=rel_path)
+    tainted_vars = _collect_store_path_vars(tree)
     violations: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         src = ast.unparse(node)
-        if not any(name in src for name in STORE_FILENAMES):
+        call_names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        references_store = any(name in src for name in STORE_FILENAMES) or bool(call_names & tainted_vars)
+        if not references_store:
             continue
         func = node.func
         if isinstance(func, ast.Name) and func.id == "open":
@@ -137,7 +167,7 @@ def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
             if any(ch in mode for ch in ("w", "a", "x", "+")) or mode in WRITE_MODES:
                 violations.append(f"{rel_path}:{node.lineno}: direct open() write to desktop store")
         elif isinstance(func, ast.Attribute) and func.attr in {"write_text", "write_bytes", "replace", "rename", "unlink"}:
-            violations.append(f"{rel_path}:{node.lineno}: direct Path.{func.attr}() mutation of desktop store")
+            violations.append(f"{rel_path}:{node.lineno}: direct .{func.attr}() mutation of desktop store")
         elif isinstance(func, ast.Attribute) and func.attr == "open":
             mode = "r"
             if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
@@ -147,14 +177,18 @@ def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
                     mode = kw.value.value
             if any(ch in mode for ch in ("w", "a", "x", "+")):
                 violations.append(f"{rel_path}:{node.lineno}: direct Path.open() write to desktop store")
-    # Also forbid os.replace/fcntl/msvcrt locking in rawlab_mcp since locking lives in gui_store.cpp.
+    # Also forbid fcntl/msvcrt locking in rawlab_mcp since locking lives in lutools/src/core/edit_store_sqlite.cpp.
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in {"fcntl", "msvcrt"}:
-                    violations.append(f"{rel_path}:{node.lineno}: OS file lock `{alias.name}` belongs in lutools gui_store")
+                    violations.append(
+                        f"{rel_path}:{node.lineno}: OS file lock `{alias.name}` belongs in lutools edit_store_sqlite.cpp"
+                    )
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in {"fcntl", "msvcrt"}:
-            violations.append(f"{rel_path}:{node.lineno}: OS file lock `{node.module}` belongs in lutools gui_store")
+            violations.append(
+                f"{rel_path}:{node.lineno}: OS file lock `{node.module}` belongs in lutools edit_store_sqlite.cpp"
+            )
     return violations
 
 
@@ -176,8 +210,8 @@ def find_store_lock_parity_violations(root: Path) -> list[str]:
         ("Shared/RawLabKit/AdjustmentPresetStore.swift", ('".presets.lock"',)),
         ("RawLabAndroid/app/src/main/java/com/rawlab/android/settings/EditPersistence.kt", ("runNativeStore(",)),
         ("RawLabAndroid/app/src/main/java/com/rawlab/android/presets/AdjustmentPresetStore.kt", ("StoreNativeLayout.withStore(",)),
-        ("RawLabWindows/Core/EditPersistence.cs", ('".lock"',)),
-        ("RawLabWindows/Core/AdjustmentPresetStore.cs", ('".lock"',)),
+        ("RawLabWindows/Core/EditPersistence.cs", (re.compile(r'path\s*\+\s*"\.lock"'),)),
+        ("RawLabWindows/Core/AdjustmentPresetStore.cs", (re.compile(r'path\s*\+\s*"\.lock"'),)),
     )
     violations: list[str] = []
     for rel, required_tokens in checks:
@@ -187,7 +221,10 @@ def find_store_lock_parity_violations(root: Path) -> list[str]:
             continue
         text = path.read_text(encoding="utf-8")
         for token in required_tokens:
-            if token not in text:
+            if isinstance(token, re.Pattern):
+                if not token.search(text):
+                    violations.append(f"{rel}: missing canonical lock pattern /{token.pattern}/")
+            elif token not in text:
                 violations.append(f"{rel}: missing canonical lock filename token {token}")
     return violations
 
@@ -217,7 +254,7 @@ class McpProtocolContractTests(unittest.TestCase):
         self.assertEqual(constants.get("RECIPE_VERSIONS"), schema_versions)
 
     def test_mcp_package_stays_thin_cli_adapter(self) -> None:
-        py_files = sorted(MCP_PKG_DIR.glob("*.py"))
+        py_files = sorted(MCP_PKG_DIR.rglob("*.py"))
         self.assertGreaterEqual(len(py_files), 6)
         violations: list[str] = []
         for path in py_files:
@@ -250,24 +287,25 @@ class McpProtocolContractTests(unittest.TestCase):
         missing = sorted(set(declared) - transferable)
         self.assertEqual(missing, [], f"_V014_TRANSFER_FIELDS missing from adjustment-fields-v1.json: {missing}")
 
-    def test_gui_sync_exposes_finite_json_guard_with_allow_nan_false(self) -> None:
-        gui_sync_text = (MCP_PKG_DIR / "gui_sync.py").read_text(encoding="utf-8")
-        tree = ast.parse(gui_sync_text)
-        func_names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-        self.assertIn("require_finite_json", func_names, "gui_sync.py must expose shared upfront finite-float guard")
-        self.assertIn("allow_nan=False", gui_sync_text, "gui_sync.py must serialize JSON with allow_nan=False")
-        # Every json.dumps call in rawlab_mcp request serialization must pass allow_nan=False.
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "dumps"
-            ):
-                allow_nan = [kw for kw in node.keywords if kw.arg == "allow_nan"]
-                self.assertTrue(
-                    allow_nan and isinstance(allow_nan[0].value, ast.Constant) and allow_nan[0].value.value is False,
-                    f"gui_sync.py:{node.lineno}: json.dumps must specify allow_nan=False",
-                )
+    def test_request_serialization_json_dumps_forbids_nan(self) -> None:
+        """Every CLI request/recipe `json.dumps` call in `gui_sync.py` and `adapter.py` must pass `allow_nan=False`."""
+        checked = 0
+        for rel_name in ("gui_sync.py", "adapter.py"):
+            path = MCP_PKG_DIR / rel_name
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel_name)
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "dumps"
+                ):
+                    checked += 1
+                    allow_nan = [kw for kw in node.keywords if kw.arg == "allow_nan"]
+                    self.assertTrue(
+                        allow_nan and isinstance(allow_nan[0].value, ast.Constant) and allow_nan[0].value.value is False,
+                        f"{rel_name}:{node.lineno}: json.dumps must specify allow_nan=False",
+                    )
+        self.assertGreaterEqual(checked, 4, "Expected json.dumps calls in gui_sync.py and adapter.py")
 
     def test_cross_platform_store_lock_filenames_match(self) -> None:
         violations = find_store_lock_parity_violations(ROOT)
@@ -278,6 +316,8 @@ class McpProtocolContractTests(unittest.TestCase):
         self.assertTrue(find_forbidden_mcp_imports("bad.py", "from PIL import Image\n"))
         self.assertTrue(find_direct_store_writes("bad.py", 'open("Edits/edits.json", "w").write("{}")\n'))
         self.assertTrue(find_direct_store_writes("bad.py", '(d / "presets.json").write_text("{}")\n'))
+        self.assertTrue(find_direct_store_writes("bad.py", 'target = d / "edits.json"\ntarget.write_text("{}")\n'))
+        self.assertTrue(find_direct_store_writes("bad.py", 'p = d / "presets.json"\nalias = p\nopen(alias, "w")\n'))
         self.assertTrue(find_direct_store_writes("bad.py", "import fcntl\n"))
 
         drifted_header = """

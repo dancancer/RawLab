@@ -38,7 +38,7 @@ v0.5.0 新增逐照片本机调整记忆和“使用当前调整批量导出”�
 The left pane is the neutral render and the right pane is Velvia. Film selection and exposure, tone, color, white balance and sharpening controls are grouped at the bottom.
 
 ## 构建和启动 / Build and Launch
-镜头工具提供独立的畸变矫正、横向色差校正、自动/手动匹配和自动裁边，默认关闭校正。配置随逐照片编辑保存，批量自动模式逐张匹配；中性对照不校正。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`)。紫绿去边暂未实现。
+镜头工具提供独立的畸变矫正、横向色差校正、自动/手动匹配和自动裁边，默认关闭校正。配置随逐照片编辑保存，批量自动模式逐张匹配；中性对照不校正。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)。紫绿去边暂未实现。
 
 
 v0.11.0 构建 20 引入 Processing v3（±5 EV SDR 曝光、局部明暗高光阴影及校验后可回滚升级）、浏览器的已编辑铅笔标记与效果缩略图、Sony RAW `4:3 / 16:9 / 1:1` 全传感器画幅显影、16 位渲染型 DNG 内嵌预览图、移动端 RGB 分通道曲线与镜头暗角开关的跨端保留，以及自动/手动存储清理、损坏存储隔离和编辑/更新可靠性修复。功能与限制见 [v0.11.0 发布说明](../docs/releases/v0.11/v0.11.0.md)。
@@ -92,9 +92,9 @@ The flat app icon uses overlapping yellow/cyan frames on charcoal to suggest the
 
 Rebuild third-party libraries from pinned upstream source archives and produce two separate apps without overwriting the default build. Requires CMake, pkg-config, make, Apple Command Line Tools, and curl. NASM optionally enables Intel libjpeg SIMD acceleration; decoding still works without it. OpenMP, JPEG, DNG deflate and LCMS are retained. LibRaw 0.22 no longer enables the legacy RedCine/JasPer path; prior JPEG2000 coverage is not promised.
 
-新版相机校准、R6 III 元数据、X2D II 裁切及 X-Trans 并发修复由 `lutools/cmake/patch-libraw.cmake` 应用到源码依赖。未打补丁的 Homebrew/系统 LibRaw 0.22.2 不包含这些修复；请使用下列源码构建和对应 `PKG_CONFIG_PATH`。逐样片结果及 HE* 限制见兼容性报告 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`)。
+新版相机校准、R6 III 元数据、X2D II 裁切及 X-Trans 并发修复由 `lutools/cmake/patch-libraw.cmake` 应用到源码依赖。未打补丁的 Homebrew/系统 LibRaw 0.22.2 不包含这些修复；请使用下列源码构建和对应 `PKG_CONFIG_PATH`。逐样片结果及 HE* 限制见兼容性报告 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`)。
 
-Camera calibration, R6 III metadata, X2D II crop and X-Trans concurrency fixes are applied to source dependencies by `lutools/cmake/patch-libraw.cmake`. Unpatched Homebrew/system LibRaw 0.22.2 does not include them; use the source build and matching `PKG_CONFIG_PATH` below. See the compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`) for per-sample results and HE* limitations.
+Camera calibration, R6 III metadata, X2D II crop and X-Trans concurrency fixes are applied to source dependencies by `lutools/cmake/patch-libraw.cmake`. Unpatched Homebrew/system LibRaw 0.22.2 does not include them; use the source build and matching `PKG_CONFIG_PATH` below. See the compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`) for per-sample results and HE* limitations.
 
 ```bash
 # Run independently on each target-architecture host.
@@ -126,9 +126,9 @@ Packaging checks verify the architecture, minimum OS, signature, and dependency 
 - 外观库保存于 `~/Library/Application Support/RawLab/Looks`，使用原子写入的 `registry.json` 保存稳定 ID、名称、格式和源文件名。DCP 由四端共用的 C++ 核心在后台转换成 RLOOK，无需 Python/OCIO，也不经过 RGB CUBE 烘焙；所有成品均通过共享 native 校验后安装。Mac/iOS 共用 Swift 文件适配器及外观库存储。原 DCP 不会被修改，删除外部原文件不影响外观，重启后会恢复。右键菜单支持重命名和删除托管副本，内置外观不受影响。XMP 仍不支持。
 
   The library manages looks in Application Support with a persistent registry. The cross-platform C++ compiler converts supported DCPs to RLOOK in the background without Python, OCIO or RGB-CUBE baking, then validates them through the shared core. Mac/iOS share the Swift file adapter and library storage. Sources remain unchanged; managed copies survive source removal and restart. Context menus rename or remove only managed copies. XMP execution is not implemented.
-- DCP 导入要求唯一且有效的显式 D65 ColorMatrix/ForwardMatrix。有内嵌曲线并指定无自动黑位的配置可直接导入。缺曲线时可选择 JSON 曲线文件。配置要求自动黑位时，可选择省略该步骤再导入。三光源 HueSatMap、空间/HDR/RGB 表等仍会报告具体错误。转换范围见 LUT Preparation (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`)。
+- DCP 导入要求唯一且有效的显式 D65 ColorMatrix/ForwardMatrix。有内嵌曲线并指定无自动黑位的配置可直接导入。缺曲线时可选择 JSON 曲线文件。配置要求自动黑位时，可选择省略该步骤再导入。三光源 HueSatMap、空间/HDR/RGB 表等仍会报告具体错误。转换范围见 LUT Preparation (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)。
 
-  DCP import requires one valid explicit D65 ColorMatrix/ForwardMatrix pair. Profiles with an embedded tone curve and automatic black disabled import directly. Supply a JSON tone curve if the profile has none. If the profile requests automatic black, you can omit that step and continue importing. Triple-illuminant HSM and spatial/HDR/RGB stages still report specific errors. See LUT Preparation (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`) for the supported conversion stages.
+  DCP import requires one valid explicit D65 ColorMatrix/ForwardMatrix pair. Profiles with an embedded tone curve and automatic black disabled import directly. Supply a JSON tone curve if the profile has none. If the profile requests automatic black, you can omit that step and continue importing. Triple-illuminant HSM and spatial/HDR/RGB stages still report specific errors. See LUT Preparation (`lutools/docs/lut-preparation.md` in git history `079a60a7b`) for the supported conversion stages.
 - 左侧文件树支持添加多个本地目录、按需展开子目录和点击 RAW 缩略图选片，可从工具栏收起。目录列表会保留；从侧栏移除目录不会删除原文件。缩略图只读取内嵌预览，不自动触发完整显影。
 
   Add multiple local directories, expand subdirectories on demand and select RAW thumbnails in the collapsible left file tree. The directory list persists; removing an entry never deletes files. Thumbnails use embedded previews rather than full RAW development.
@@ -222,14 +222,14 @@ failure. Legacy FBDD, RAW decoding and file encoding remain CPU operations.
 处理版本 2、3 使用 C5，亮度、色度和粗色斑强度均可调。提高强度会减少噪声，也可能压低弱纹理；
 低强度更适合保留细节。C5 在 CPU 上分块滤波，Auto 可继续使用 Metal 显示渲染；Force 不支持需要执行 C5 的请求。
 旧记录保留原版本，新编辑采用版本 3；重置调整不自动升级处理版本。
-版本 3 的基础调节和普通曝光 ±5 EV 见基础调节契约 (`lutools/docs/basic-controls-v3.md` in git history `185f0fcc1`)。
+版本 3 的基础调节和普通曝光 ±5 EV 见基础调节契约 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)。
 
 Processing versions 2 and 3 use tiled CPU C5 with adjustable luma, chroma and coarse strengths.
 Lower strengths retain more detail; stronger denoising may suppress weak texture. Auto can
 continue Metal display rendering, while Force rejects an active C5 filter request.
 Existing records retain their saved version; new edits use version 3.
 
-See the shared contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`).
+See the [shared contract](../lutools/docs/color-contract.md#gpu-denoising).
 
 ## 验证 / Verification
 
@@ -289,7 +289,7 @@ lutools/build-macos/render_benchmark RawLab/RawLab/Resources/Samples/DSC09067.AR
 
 具体工作空间、曝光约定、LUT 要求见 `../lutools/docs/color-contract.md`。相机颜色准确度仍需要受控光源/灰卡/色卡标定；能够处理 RAW 不等同于复刻 Fuji 机内 JPEG。
 
-See the color contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`) for working spaces, exposure and LUT requirements. Camera color accuracy still requires controlled lighting and gray/color-chart calibration; processing a RAW is not equivalent to reproducing Fuji in-camera JPEGs.
+See the [color contract](../lutools/docs/color-contract.md) for working spaces, exposure and LUT requirements. Camera color accuracy still requires controlled lighting and gray/color-chart calibration; processing a RAW is not equivalent to reproducing Fuji in-camera JPEGs.
 
 
 ## X3F 显影 / X3F rendering
@@ -297,7 +297,7 @@ See the color contract (`lutools/docs/color-contract.md` in git history `185f0fc
 新打开且没有旧编辑记录的 X3F 默认使用“正常显影”。“处理设置”可以切换到原有的伪红外模式，
 切换保留曝光、外观和其他调整。旧编辑记录缺少模式字段时仍使用旧模式，重置调整不会更换模式。
 正常模式支持 DP1S 的标定近似，以及 Merrill、Quattro 的已验证参数组合；尚未验证的机型或保存参数
-会报错，可以改用旧模式。具体范围见 X3F 显影契约 (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)。
+会报错，可以改用旧模式。具体范围见 X3F 显影契约 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)。
 
 Normal rendering is the default for fresh X3F edits. Processing Settings also offers
 the previous false-color mode, and old records retain that mode. The current renderer

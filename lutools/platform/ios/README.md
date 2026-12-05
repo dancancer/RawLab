@@ -40,7 +40,7 @@ not device acceptance. See [Apple's guidance](https://developer.apple.com/videos
 安装 `aarch64-apple-ios`、`aarch64-apple-ios-sim`、`x86_64-apple-ios` 目标及
 `rust-docs`；构建脚本为每个切片设置匹配的 Xcode SDK，许可随框架打包。
 `RAWLAB_IOS_SOURCE_CACHE` 可指向共享源码下载目录，编译结果仍按架构隔离。
-支持的机型和保存参数见 X3F 契约 (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)。
+支持的机型和保存参数见 X3F 契约 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)。
 
 需要 macOS、完整 Xcode/iOS SDK、CMake 和 curl。从仓库根目录运行以下入口，自动下载并校验 LibRaw 0.22.2、Adobe DNG SDK 1.7、应用共享相机补丁，编译三个架构并生成应用使用的 XCFramework。iOS 构建不再通过宿主机 `pkg-config` 查找 LibRaw。
 
@@ -185,13 +185,13 @@ Use `SONY2FUJI_INTENT_PREVIEW` and `preview_long_edge` for previews. Select BUFF
 | 输出尺寸无效 / Invalid output size | NATIVE 或正数 EXACT 尺寸 / NATIVE or positive EXACT dimensions |
 | 内存或延迟过高 / Excessive memory or latency | 有界预览、串行队列、释放缓冲 / Bounded previews, serial work and buffer release |
 
-[公共头文件](../../include/sony2fuji/ffi/sony2fuji_c.h)是当前接口依据；[C API 说明](../../include/sony2fuji/ffi/sony2fuji_c.h)中的历史示例应与头文件和本页核对。色彩约定 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)定义 LUT 输入及白平衡行为。
+[公共头文件](../../include/sony2fuji/ffi/sony2fuji_c.h)是当前接口依据；C API 说明 (`lutools/docs/ios-api.md` in git history `079a60a7b`)中的历史示例应与头文件和本页核对。[色彩约定](../../docs/color-contract.md)定义 LUT 输入及白平衡行为。
 
-The [public header](../../include/sony2fuji/ffi/sony2fuji_c.h) is the current interface reference. Cross-check historical examples in the [C API notes](../../include/sony2fuji/ffi/sony2fuji_c.h) against the header and this page. The color contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`) defines LUT input and white-balance behavior.
+The [public header](../../include/sony2fuji/ffi/sony2fuji_c.h) is the current interface reference. Cross-check historical examples in the C API notes (`lutools/docs/ios-api.md` in git history `079a60a7b`) against the header and this page. The [color contract](../../docs/color-contract.md) defines LUT input and white-balance behavior.
 
-2026-10-09 已完成三个架构的 XCFramework、模拟器 Debug 应用和未签名设备 Release 应用构建；iOS 模拟器上 9 款相机通过 RAW/白平衡回归，其中 3 款通过 Metal 回归，并通过真实 Sony RAW 的应用导出测试。Nikon HE* 样片按预期返回不支持错误。详见相机兼容性验证记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`)。设备构建通过不等于真机运行或内存验证。
+2026-10-09 已完成三个架构的 XCFramework、模拟器 Debug 应用和未签名设备 Release 应用构建；iOS 模拟器上 9 款相机通过 RAW/白平衡回归，其中 3 款通过 Metal 回归，并通过真实 Sony RAW 的应用导出测试。Nikon HE* 样片按预期返回不支持错误。详见相机兼容性验证记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`)。设备构建通过不等于真机运行或内存验证。
 
-On 2026-10-09, all three XCFramework architectures, the simulator Debug app and the unsigned device Release app built successfully. On the iOS simulator, nine cameras passed RAW/white-balance regressions, three passed Metal regressions, and the app export test passed with a real Sony RAW. A Nikon HE* fixture returned the expected unsupported error. See the compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`). Device build success does not establish physical-device runtime or memory coverage.
+On 2026-10-09, all three XCFramework architectures, the simulator Debug app and the unsigned device Release app built successfully. On the iOS simulator, nine cameras passed RAW/white-balance regressions, three passed Metal regressions, and the app export test passed with a real Sony RAW. A Nikon HE* fixture returned the expected unsupported error. See the compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`). Device build success does not establish physical-device runtime or memory coverage.
 
 ```bash
 # Use the UUID of a booted simulator and external RAW fixtures.

@@ -1,18 +1,18 @@
 # RawLab Windows
-镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`)。`build-remote.py --workspace C:/RawLabBuild/<feature>` 可隔离远程构建目录。
+镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)。`build-remote.py --workspace C:/RawLabBuild/<feature>` 可隔离远程构建目录。
 
 
 原生 WPF / .NET 8 Windows x64 客户端，复用 Mac 版的 C++ / LibRaw 显影管线。
 支持 Windows 10/11 x64，默认使用 Direct3D 11 硬件加速，失败自动回退 CPU。
 
-0.8 编辑器与 Agent 已合入集成源码。统一参数行、原生菜单、几何/镜头草稿及各轮验证边界见 Windows 0.8 验证记录 (`docs/archive/verification/windows/VERIFICATION-v08.md` in git history `185f0fcc1`)。实际发布状态、包版本和校验和以 GitHub Release 及随包 provenance 为准。
+0.8 编辑器与 Agent 已合入集成源码。统一参数行、原生菜单、几何/镜头草稿及各轮验证边界见 Windows 0.8 验证记录 (`docs/archive/verification/windows/VERIFICATION-v08.md` in git history `079a60a7b`)。实际发布状态、包版本和校验和以 GitHub Release 及随包 provenance 为准。
 
 Agent v08 接入了共享 v4 JSON/CLI、普通 JPEG/PNG/经典 TIFF 和默认单张预览。
 Windows 也可用随包 libheif 导入普通 SDR HEIF/HEIC。普通图像输入接受不透明的 8 位 SDR RGB 和 16 位整数 RGB PNG/经典 TIFF，
 源图上限为 1.28 亿像素。导入应用图像方向，并将带色彩标记的图像转为 sRGB。
 带增益图的 HDR HEIF 使用下述 HDR 入口。
 新窗口、重新打开及历史恢复默认关闭对比；同图手动选择的并排/滑动会保留到切图。
-Windows 各轮实测源码快照、限制及物理项目见 Agent v08 验证记录 (`docs/archive/verification/windows/VERIFICATION-agent-v08.md` in git history `185f0fcc1`)；历史源码验证不替代最终候选包验收。
+Windows 各轮实测源码快照、限制及物理项目见 Agent v08 验证记录 (`docs/archive/verification/windows/VERIFICATION-agent-v08.md` in git history `079a60a7b`)；历史源码验证不替代最终候选包验收。
 配方生成器 `AgentRecipe` 按整改决策 Q9 定位为测试工具：仅 `tests/AgentRecipe.cs` 与托管回归使用，
 不编译进应用，界面没有独立的复制配方入口。
 
@@ -28,7 +28,7 @@ HDR JPEG 重新生成 ISO/XMP 增益图；显式 SDR JPEG、PNG16、渲染型 DN
 HDR 处理使用 CPU 多核，GPU Force 明确拒绝。HDR 显示使用硬件 Direct3D 11 的 FP16
 scRGB swap chain，需要当前显示器启用 HDR；RDP、虚拟显示器及能力不足时显示 SDR。
 裁切和裁切警告叠层使用 SDR canvas 保留交互；真实 HDR 亮度需物理设备验收。
-来源指纹、双图、缓存和格式边界见平台对齐设计 (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`)。
+来源指纹、双图、缓存和格式边界见平台对齐设计 (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`)。
 
 Apple ProRAW DNG 仍按普通 RAW 打开并使用既有 SDR 显影；只有用户显式开启 HDR 编辑时，
 Windows 才要求严格的 ProRAW container4 探测并使用 portable decoder revision2。HDR 编辑中的
@@ -53,7 +53,7 @@ libtiff 4.7.1 源码。
 正常 X3F 显影还需要 Rust 1.88+（CI 使用 1.99.1）、`x86_64-pc-windows-msvc`
 目标、`rust-docs`、Python 3.11+ 和宿主 libclang。若 libclang 不在默认搜索路径，
 通过 `LIBCLANG_PATH` 指向 DLL 所在目录。构建会打包 X3F 依赖与 Rust 运行库许可；
-支持的机型、保存参数和旧版兼容边界见 X3F 契约 (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)。
+支持的机型、保存参数和旧版兼容边界见 X3F 契约 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)。
 
 ```powershell
 ./RawLabWindows/build.ps1 -Test
@@ -122,7 +122,7 @@ AI 准备、预览和导出失败时自动保存本地诊断，最近 20 份存�
 AI 不支持 CPU 模式。普通显影选择 CPU 时，AI 仍请求硬件 DirectML；Auto 和 Force
 的神经网络失败都直接报错，软件适配器和不可用硬件不能替代硬件 GPU。
 官方 ISP 始终使用 CPU。DirectML 要求可用的 D3D12 硬件和驱动；普通显影的 D3D11
-后端与 AI 推理后端分别记录。算法边界见接入契约 (`docs/architecture/dualdn-inline-denoise.md` in git history `185f0fcc1`)。
+后端与 AI 推理后端分别记录。算法边界见接入契约 (`docs/architecture/dualdn-inline-denoise.md` in git history `079a60a7b`)。
 
 带模型构建的 `-Test` 会加入 DirectML 数值检查及 AI 窗口生命周期检查。
 完整照片验证需要另行使用受支持样片运行 `dualdn_probe`，再执行测试程序的
@@ -162,7 +162,7 @@ python3 RawLabWindows/build-remote.py --profile <name> --verify --v08-only batch
 ./RawLabWindows/scripts/provision-build-tools.ps1 -InstallerDirectory 'D:\'
 ```
 
-平台实测范围见 RAW 兼容性验证记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`)；虚拟机编译结果不替代真机 GPU 和交互性能验收。
+平台实测范围见 RAW 兼容性验证记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`)；虚拟机编译结果不替代真机 GPU 和交互性能验收。
 
 ## 功能与 Mac 对齐
 
@@ -205,7 +205,7 @@ JPEG 和 PNG 导出自动保留可读取的相机、镜头、拍摄时间、快�
 目录（含 Perl、源码和许可证）；无需用户另行安装。请保留完整安装包目录。
 
 不支持任意输入色彩空间的 CUBE；需声明兼容的 Fuji F-Log/F-Log2/F-Log2C
-输入和 BT.709 显示或受支持的 Log 输出。RLOOK 使用 CPU 回退，不是 Direct3D 原生 DCP 加速；CUBE/RLOOK 导入仍逐文件验证并引用外部路径；DCP 由共享核心转换为托管 RLOOK、逐文件原生校验并报告失败，失败时保留共享编译器提供的具体原因。细节与色彩约定见 处理契约 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)。
+输入和 BT.709 显示或受支持的 Log 输出。RLOOK 使用 CPU 回退，不是 Direct3D 原生 DCP 加速；CUBE/RLOOK 导入仍逐文件验证并引用外部路径；DCP 由共享核心转换为托管 RLOOK、逐文件原生校验并报告失败，失败时保留共享编译器提供的具体原因。细节与色彩约定见 [处理契约](../lutools/docs/color-contract.md)。
 显示 Kelvin 是相机校准估计，不等同于 Lightroom 私有配置值。
 
 ## 打开、缩放与性能
@@ -221,7 +221,7 @@ LibRaw 去马赛克和 RAW 颜色转换启用多核 CPU，发行目录随附 Ope
 
 本机 Sony ARW 的前后测试中，首次出现画面从 1059 ms 降至 43 ms（相机内嵌预览），重复原尺寸放大从约 410 ms 降至 4 ms，拖动期间合成回调平均间隔从 60.7 ms 降至 31.5 ms。
 首次原尺寸细节仍约需 0.4 秒；测试使用本地文件且未清空文件缓存，远程显示为约 32 Hz，不能据此推断网络盘冷读取速度或本地高刷新率表现。
-测量方法、输出一致性与验证范围见 性能记录 (`docs/archive/verification/windows/performance.md` in git history `185f0fcc1`)。
+测量方法、输出一致性与验证范围见 性能记录 (`docs/archive/verification/windows/performance.md` in git history `079a60a7b`)。
 
 ## 硬件加速
 
@@ -353,7 +353,7 @@ journal 清理失败后的恢复与重试、Running 批量的当前项完成后�
 该验收默认仅 CPU；测试环境变量 `RAWLAB_COMPARISON_GPU=Cpu|Auto|Force` 可选择两次启动的加速模式，
 运行后应恢复原环境变量。Force 会核对 RAW 实际 GPU backend，PNG/JPEG 必须显示 CPU，返回 RAW 后恢复原模式。
 原生 UIA 本身仍不代表 Explorer/OLE 拖入、真实鼠标/触控笔、物理 GPU 或多显示器验收。
-VM 和 125 真实主机的原生通过结果、独立 PID/LUID 显存采样及未覆盖项目见 验证记录 (`docs/archive/verification/windows/VERIFICATION-agent-v08.md` in git history `185f0fcc1`)。
+VM 和 125 真实主机的原生通过结果、独立 PID/LUID 显存采样及未覆盖项目见 验证记录 (`docs/archive/verification/windows/VERIFICATION-agent-v08.md` in git history `079a60a7b`)。
 
 `editor-review` 还覆盖空闲批量窗口同步关闭失败时的 pending viewport resize：锁住私有 journal，
 分别保留和不保留前台导入，确认无需额外输入即可恢复精确预览，且独立 CPU 像素一致。
@@ -401,7 +401,7 @@ dotnet ./RawLabWindows/tests/bin/Release/net8.0-windows/RawLabWindows.Tests.dll 
 
 历史版本验证通过 119 项 Windows 检查；Sony/DJI 共 38 组输出像素哈希与优化前一致。共享核心当时 11 项 CTest 通过；这些结果不替代[本轮跨平台验证](https://github.com/dancancer/RawLab/blob/a38ac6065f747cc43ddbee1c8df232c049b288d2/docs/archive/verification/verification-cross-platform-effects-gpu-denoise-2026-10-10.md)。
 
-本机样片、GPU 像素差异和性能结果见 验证记录 (`docs/archive/verification/windows/verification.md` in git history `185f0fcc1`)。
+本机样片、GPU 像素差异和性能结果见 验证记录 (`docs/archive/verification/windows/verification.md` in git history `079a60a7b`)。
 
 ### 恢复、入口及资源回归
 

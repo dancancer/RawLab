@@ -119,5 +119,5 @@ go vet ./...
 对象变化、身份校验、文件事务、重复下载及发布恢复，不需要连接相机。
 当前仓库 Hosted CI 尚未执行本模块的 Go 检查，本地通过不能当作 CI 通过。
 
-长期设计见 Sony Wi-Fi 传图设计 (`docs/design/camera-transfer/sony-wifi-design.md` in git history `185f0fcc1`)。
+长期设计见 [Sony Wi-Fi 传图设计](../../docs/design/camera-transfer/sony-wifi-design.md)。
 协议参考和依赖声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
