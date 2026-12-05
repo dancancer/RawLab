@@ -1804,7 +1804,7 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         const auto storePlatform = currentHostPlatform().value_or(GuiStorePlatform::MacOS) == GuiStorePlatform::Windows
             ? StorePlatform::Windows
             : StorePlatform::MacOS;
-        auto store = EditStoreSqlite::open(dataDir, storePlatform);
+        auto store = EditStoreSqlite::openPresetsOnly(dataDir, storePlatform);
         PresetCallbacks callbacks{options.clockMillis, options.generateUuid};
         const auto outcome = store->savePresetWithJsonBridge(
             normalizedName,
@@ -1907,7 +1907,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
         const std::filesystem::path editsFile = platform::resolveControlledSubpath(dataDir, "Edits", "edits.json");
         const bool isWindows = (*target == GuiStorePlatform::Windows);
-        auto store = EditStoreSqlite::open(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
+        auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
 
         bool hadExisting = false;
         Json resultMeta;

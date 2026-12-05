@@ -112,9 +112,9 @@ final class RawEditorViewModel {
         set { canvasState.basePreviewSurface = newValue }
     }
 
-    func setPreviewSurfaceFrame(_ surface: IOSurfaceFrame?) {
+    func setPreviewSurfaceFrame(_ surface: IOSurfaceFrame?, cachedImage: UIImage? = nil) {
         canvasState.previewSurface = surface
-        canvasState.storedPreviewImage = nil
+        canvasState.storedPreviewImage = cachedImage
         if sharpenMaskPreviewActive {
             updateSharpenMaskPreviewIfNeeded(
                 radius: currentPreviewSettings.sharpenV2Settings.radius,
@@ -123,9 +123,9 @@ final class RawEditorViewModel {
         }
     }
 
-    func setBasePreviewSurfaceFrame(_ surface: IOSurfaceFrame?) {
+    func setBasePreviewSurfaceFrame(_ surface: IOSurfaceFrame?, cachedImage: UIImage? = nil) {
         canvasState.basePreviewSurface = surface
-        canvasState.storedBasePreviewImage = nil
+        canvasState.storedBasePreviewImage = cachedImage
     }
 
     var previewImage: UIImage? {
@@ -135,6 +135,7 @@ final class RawEditorViewModel {
                   let cg = IOSurfaceDisplaySupport.makeCGImage(from: surface) else { return nil }
             let image = UIImage(cgImage: cg, scale: 1, orientation: .up)
             canvasState.storedPreviewImage = image
+            viewportEngine.storeMaterializedPreviewImage(image, for: surface)
             return image
         }
         set {
@@ -211,6 +212,7 @@ final class RawEditorViewModel {
                   let cg = IOSurfaceDisplaySupport.makeCGImage(from: surface) else { return nil }
             let image = UIImage(cgImage: cg, scale: 1, orientation: .up)
             canvasState.storedBasePreviewImage = image
+            viewportEngine.storeMaterializedBasePreviewImage(image, for: surface)
             return image
         }
         set {
@@ -402,9 +404,9 @@ final class RawEditorViewModel {
 
     struct CompletedPreview {
         let key: PreviewCacheKey
-        let previewImage: UIImage?
+        var previewImage: UIImage?
         let previewSurface: IOSurfaceFrame?
-        let basePreviewImage: UIImage?
+        var basePreviewImage: UIImage?
         let basePreviewSurface: IOSurfaceFrame?
         var histogram: Sony2FujiProcessor.RGBHistogram?
         // CGImage retains the same pixel data; keep its buffer metadata until analysis finishes.

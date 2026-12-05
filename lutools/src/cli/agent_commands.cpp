@@ -4,6 +4,7 @@
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
 #include "sony2fuji/gui_store.h"
+#include "sony2fuji/worker_session.h"
 #include "nlohmann/json.hpp"
 #include <filesystem>
 #include <charconv>
@@ -187,6 +188,7 @@ struct WorkerSessionState {
                 session = nullptr;
                 return status;
             }
+            workerSessionRetainCachesAcrossExactRender(session, true);
         }
         if (requestedHasGpu && (!hasGpuOverride || gpuMode != requestedGpuMode)) {
             sony2fuji_gpu_config cfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cfg), requestedGpuMode};
@@ -460,6 +462,19 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty() ||
                 savePreset || syncPhotoEdit || !requestFile.empty() || seenGpu)
                 return fail("invalid_argument", "Capabilities cannot be combined with another command");
+#if defined(SONY2FUJI_ENABLE_METAL)
+            constexpr const char* kCompiledGpuBackend = "metal";
+            constexpr const char* kCompiledGpuForce = "supported";
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+            constexpr const char* kCompiledGpuBackend = "d3d11";
+            constexpr const char* kCompiledGpuForce = "supported";
+#elif defined(SONY2FUJI_ENABLE_GLES)
+            constexpr const char* kCompiledGpuBackend = "gles";
+            constexpr const char* kCompiledGpuForce = "supported";
+#else
+            constexpr const char* kCompiledGpuBackend = "cpu";
+            constexpr const char* kCompiledGpuForce = "unsupported";
+#endif
             Json inputs = {"raw"};
             Json raster = nullptr;
             Json versions={1,2,3,4,5},formats={"jpeg","png","dng"},hdr=nullptr;
@@ -474,7 +489,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                     {"output_formats",{"hdr_jpeg","jpeg","png","dng"}},
                     {"minimum_system",{{"macos","15.0"},{"ios","18.0"},{"android","26"},{"windows","10"}}},
                     {"protocols",{"apple_gain_map","iso_21496","ultra_hdr"}},
-                    {"working_format","rgb32f_extended_linear_srgb"},{"backend","cpu"},{"gpu_force","unsupported"},
+                    {"working_format","rgb32f_extended_linear_srgb"},{"backend",kCompiledGpuBackend},{"gpu_force",kCompiledGpuForce},
                     {"adjustments",{"exposure","relative_white_balance","contrast","highlights","shadows","saturation","geometry"}},
                     {"tone_adjustments",{"black_point","white_point","s_curve","curve"}},
                     {"color_adjustments",{"vibrance","hsl","color_grading"}},
@@ -535,8 +550,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                     {"parametric",{"highlights","lights","darks","shadows","split_shadow","split_midtone","split_highlight"}}}},
                 {"output_sharpening", {"off","low","standard","high"}},
                 {"atmosphere", {{"version",1},{"recipe_min_version",5},{"range",{-1,1}},
-                    {"fields",{"effects.clarity","effects.dehaze"}},{"backend","cpu"},
-                    {"gpu_force","unsupported"},{"preview","complete_source"}}},
+                    {"fields",{"effects.clarity","effects.dehaze"}},{"backend",kCompiledGpuBackend},
+                    {"gpu_force",kCompiledGpuForce},{"preview","complete_source"}}},
                 {"optional_features", optionalFeatures()}})) << '\n';
             return 0;
         }

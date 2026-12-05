@@ -146,9 +146,11 @@ set(CORE_SOURCES
     src/core/pipeline.cpp
     src/core/pipeline_helpers.cpp
     src/core/pipeline_state.cpp
+    src/core/pipeline_query.cpp
     src/core/pipeline_raw.cpp
     src/core/pipeline_roi.cpp
     src/core/pipeline_render.cpp
+    src/core/pipeline_gpu_dispatch.cpp
     src/core/pipeline_probes.cpp
     src/core/pipeline_lens.cpp
     src/core/pipeline_ai.cpp

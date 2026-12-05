@@ -156,7 +156,10 @@ def test_t2_f10_04(client_runners, phase):
             "Pass --win-profiles 207 to execute remote Windows WARP D3D11 check",
             "Remote Windows profile 207 not requested in this run",
         )
-    res = client_runners.run_windows_build_remote("207", verify_args=["--ctest-filter", "d3d11_warp|gpu_photo"])
+    res = client_runners.run_windows_build_remote(
+        "207",
+        verify_args=["--ctest-filter", "^(gpu_photo|d3d11_shader|d3d11_shader_cache|d3d11_wave3b_gpu)$"],
+    )
     assert res.ok, f"Windows 207 WARP verify failed:\n{res.stdout}\n{res.stderr}"
     phase.record_metrics(wall_ms=res.wall_ms, returncode=res.returncode)
 

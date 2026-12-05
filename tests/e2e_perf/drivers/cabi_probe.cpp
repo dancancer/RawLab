@@ -358,14 +358,11 @@ Json cmdCapabilities() {
             aiDevices = std::string(devPtr);
         }
     }
-    bool binaryParamsCompiled = false;
-    bool unifiedSessionCompiled = false;
-#ifdef SONY2FUJI_BINARY_PARAMS_V1_VERSION
-    binaryParamsCompiled = true;
-#endif
-#ifdef SONY2FUJI_UNIFIED_SESSION_V1_VERSION
-    unifiedSessionCompiled = true;
-#endif
+    // M4 F17 binary-params (sony2fuji_apply_params_binary / sony2fuji_session_render_committed)
+    // and unified SDR/HDR session (sony2fuji_hdr_render_committed) are unconditionally declared
+    // in the public C ABI headers linked into cabi_probe.
+    const bool binaryParamsCompiled = true;
+    const bool unifiedSessionCompiled = true;
     return Json{
         {"ok", true},
         {"x3f_available", sony2fuji_x3f_available() != 0},
@@ -686,6 +683,8 @@ Json cmdDragLoop(const CliArgs& args) {
     const std::string gpuStr = cfg.value("gpu", std::string("auto"));
     const uint32_t previewEdge = cfg.value("preview_long_edge", 1280u);
     const std::string lensDb = cfg.value("lens_db", std::string(""));
+    const bool interactivePreview = cfg.value("interactive_preview", false);
+    const bool viewportPreview = cfg.value("viewport_preview", false);
 
     SessionGuard sg;
     setGpu(sg.s, parseGpuMode(gpuStr));
@@ -701,6 +700,8 @@ Json cmdDragLoop(const CliArgs& args) {
         opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
         opts.long_edge = previewEdge;
         opts.preview_long_edge = previewEdge;
+        opts.interactive_preview = interactivePreview ? 1 : 0;
+        opts.viewport_preview = viewportPreview ? 1 : 0;
         opts.output_target = SONY2FUJI_TARGET_BUFFER;
         opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
         return opts;
@@ -1128,7 +1129,11 @@ Json cmdHdrDisplay(const CliArgs& args) {
 Json cmdHdrRender(const CliArgs& args) {
     if (args.input.empty()) throw std::invalid_argument("--input required");
     SessionGuard sg;
-    setGpu(sg.s, parseGpuMode(args.gpu));
+    const sony2fuji_gpu_mode requestedGpu = parseGpuMode(args.gpu);
+    // Decode stages (ProRAW DNG SDK / HDR raster / camera RAW decode) execute on CPU and reject
+    // SONY2FUJI_GPU_FORCE; run decode under AUTO when Force is requested, then switch to FORCE
+    // strictly before sony2fuji_hdr_render_json so the GPU HDR render stage is verified under Force.
+    setGpu(sg.s, requestedGpu == SONY2FUJI_GPU_FORCE ? SONY2FUJI_GPU_AUTO : requestedGpu);
 
     std::string editJson = args.editJson;
     if (!args.editJsonFile.empty()) editJson = readTextFile(args.editJsonFile);
@@ -1183,6 +1188,10 @@ Json cmdHdrRender(const CliArgs& args) {
     renderOpts.long_edge = (decOpts.intent == SONY2FUJI_INTENT_FINAL)
         ? args.longEdge
         : decOpts.long_edge;
+
+    if (requestedGpu == SONY2FUJI_GPU_FORCE) {
+        setGpu(sg.s, SONY2FUJI_GPU_FORCE);
+    }
 
     sony2fuji_status rendSt = SONY2FUJI_STATUS_OK;
     double lastMs = 0.0;
@@ -1798,48 +1807,516 @@ Json cmdSessionCycles(const CliArgs& args) {
     };
 }
 
-Json cmdBinaryParams() {
-#ifdef SONY2FUJI_BINARY_PARAMS_V1_VERSION
-    SessionGuard sg;
-    constexpr int kFrames = 120;
-    static constexpr const char* kDragPayloads[4] = {
-        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.10},"tone":{"contrast":1.05,"highlights":-0.10,"shadows":0.15}},"output":{"path":"o.png","format":"png"}})",
-        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.25},"tone":{"contrast":1.10,"highlights":-0.20,"shadows":0.20}},"output":{"path":"o.png","format":"png"}})",
-        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.40},"tone":{"contrast":1.15,"highlights":-0.30,"shadows":0.25}},"output":{"path":"o.png","format":"png"}})",
-        R"({"schema_version":5,"processing":{"family":"rawlab","version":3,"quality":"standard"},"input":{"path":"drag.png","type":"raster"},"edits":{"exposure":{"mode":"sensor","ev":0.55},"tone":{"contrast":1.20,"highlights":-0.40,"shadows":0.30}},"output":{"path":"o.png","format":"png"}})"
-    };
-    sony2fuji_status st = sony2fuji_apply_params(sg.s, kDragPayloads[0]);
-    if (st != SONY2FUJI_STATUS_OK) {
-        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(st)}, {"reason", "warmup_apply_failed"}};
+// Self-contained RFB1 TLV wire encoder matching the public M4 F17 binary-params
+// wire format (no private lutools/src/ headers included).
+class Rfb1FrameBuilder {
+public:
+    static constexpr uint16_t kWireVersion = 1u;
+    static constexpr uint16_t kOpFullSnapshot = 0u;
+    static constexpr uint16_t kOpIncrementalPatch = 1u;
+    static constexpr uint16_t kModeHdrBit = 0x0004u;
+
+    static constexpr uint8_t kTypeBool = 0u;
+    static constexpr uint8_t kTypeU32 = 1u;
+    static constexpr uint8_t kTypeF32 = 3u;
+
+    static constexpr uint16_t kTagSchemaVersion = 0x0001u;
+    static constexpr uint16_t kTagProcessingVersion = 0x0002u;
+    static constexpr uint16_t kTagExposureEv = 0x0200u;
+    static constexpr uint16_t kTagExposureMode = 0x0201u;
+    static constexpr uint16_t kTagContrast = 0x0203u;
+    static constexpr uint16_t kTagHighlights = 0x0204u;
+    static constexpr uint16_t kTagShadows = 0x0205u;
+    static constexpr uint16_t kTagSaturation = 0x0303u;
+    static constexpr uint16_t kTagHdrProcessingVersion = 0x0700u;
+
+    Rfb1FrameBuilder(uint16_t op, bool isHdr) : op_(op), isHdr_(isHdr) {}
+
+    void addRawRecord(uint16_t tag, uint8_t valueType, uint8_t flags, const void* data, uint32_t len) {
+        appendU16(payload_, tag);
+        payload_.push_back(valueType);
+        payload_.push_back(flags);
+        appendU32(payload_, len);
+        if (len > 0 && data != nullptr) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            payload_.insert(payload_.end(), bytes, bytes + len);
+        }
+        ++recordCount_;
     }
-    const auto t0 = Clock::now();
-    for (int i = 0; i < kFrames; ++i) {
-        st = sony2fuji_apply_params(sg.s, kDragPayloads[i & 3]);
-        if (st != SONY2FUJI_STATUS_OK) {
-            return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(st)}, {"frame", i}};
+
+    void addU32(uint16_t tag, uint32_t value) {
+        uint8_t buf[4];
+        buf[0] = static_cast<uint8_t>(value & 0xFFu);
+        buf[1] = static_cast<uint8_t>((value >> 8) & 0xFFu);
+        buf[2] = static_cast<uint8_t>((value >> 16) & 0xFFu);
+        buf[3] = static_cast<uint8_t>((value >> 24) & 0xFFu);
+        addRawRecord(tag, kTypeU32, 0u, buf, 4u);
+    }
+
+    void addF32(uint16_t tag, float value) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        uint8_t buf[4];
+        buf[0] = static_cast<uint8_t>(bits & 0xFFu);
+        buf[1] = static_cast<uint8_t>((bits >> 8) & 0xFFu);
+        buf[2] = static_cast<uint8_t>((bits >> 16) & 0xFFu);
+        buf[3] = static_cast<uint8_t>((bits >> 24) & 0xFFu);
+        addRawRecord(tag, kTypeF32, 0u, buf, 4u);
+    }
+
+    std::vector<uint8_t> build() const {
+        std::vector<uint8_t> out;
+        out.reserve(16u + payload_.size());
+        out.push_back('R');
+        out.push_back('F');
+        out.push_back('B');
+        out.push_back('1');
+        appendU16(out, kWireVersion);
+        const uint16_t modeFlags = static_cast<uint16_t>(op_ | (isHdr_ ? kModeHdrBit : 0u));
+        appendU16(out, modeFlags);
+        appendU32(out, recordCount_);
+        appendU32(out, static_cast<uint32_t>(payload_.size()));
+        out.insert(out.end(), payload_.begin(), payload_.end());
+        return out;
+    }
+
+private:
+    static void appendU16(std::vector<uint8_t>& dst, uint16_t v) {
+        dst.push_back(static_cast<uint8_t>(v & 0xFFu));
+        dst.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    }
+
+    static void appendU32(std::vector<uint8_t>& dst, uint32_t v) {
+        dst.push_back(static_cast<uint8_t>(v & 0xFFu));
+        dst.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        dst.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        dst.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    }
+
+    uint16_t op_ = 0u;
+    bool isHdr_ = false;
+    uint32_t recordCount_ = 0u;
+    std::vector<uint8_t> payload_;
+};
+
+std::vector<uint8_t> makeSyntheticSdrPixels(uint32_t w, uint32_t h) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4u, 255u);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t off = (static_cast<size_t>(y) * w + x) * 4u;
+            pixels[off + 0] = static_cast<uint8_t>(32u + (x * 6u) % 192u);
+            pixels[off + 1] = static_cast<uint8_t>(40u + (y * 7u) % 192u);
+            pixels[off + 2] = static_cast<uint8_t>(64u + ((x + y) * 3u) % 160u);
+            pixels[off + 3] = 255u;
         }
     }
-    const double totalMs = elapsedMs(t0, Clock::now());
+    return pixels;
+}
+
+sony2fuji_render_options_v1 makeSyntheticSdrOpts(const std::vector<uint8_t>& pixels, uint32_t w, uint32_t h) {
+    sony2fuji_render_options_v1 opts{};
+    opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+    opts.struct_size = sizeof(opts);
+    opts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+    opts.input_path = "synth.png";
+    opts.input_pixels = pixels.data();
+    opts.input_width = w;
+    opts.input_height = h;
+    opts.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+    opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    opts.input_is_linear = 0;
+    opts.intent = SONY2FUJI_INTENT_PREVIEW;
+    opts.size_mode = SONY2FUJI_SIZE_NATIVE;
+    opts.output_target = SONY2FUJI_TARGET_BUFFER;
+    opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+    return opts;
+}
+
+int maxAbsDiffBuffers(const sony2fuji_buffer& a, const sony2fuji_buffer& b) {
+    if (!a.data || !b.data || a.size_bytes == 0 || a.size_bytes != b.size_bytes ||
+        a.width != b.width || a.height != b.height) {
+        return 255;
+    }
+    const auto* pa = static_cast<const uint8_t*>(a.data);
+    const auto* pb = static_cast<const uint8_t*>(b.data);
+    int maxDiff = 0;
+    for (size_t i = 0; i < a.size_bytes; ++i) {
+        const int d = std::abs(static_cast<int>(pa[i]) - static_cast<int>(pb[i]));
+        if (d > maxDiff) maxDiff = d;
+    }
+    return maxDiff;
+}
+
+struct SyntheticHdrSourcePair {
+    std::vector<float> hdr;
+    std::vector<float> sdr;
+    sony2fuji_hdr_image_pair_v1 pair = initHdrStruct<sony2fuji_hdr_image_pair_v1>();
+
+    explicit SyntheticHdrSourcePair(uint32_t w = 32, uint32_t h = 24) {
+        hdr.resize(static_cast<size_t>(w) * h * 3u);
+        sdr.resize(static_cast<size_t>(w) * h * 3u);
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
+                const float r = 0.08f + 0.04f * static_cast<float>(x % 8u);
+                const float g = 0.12f + 0.03f * static_cast<float>(y % 8u);
+                const float b = 0.16f + 0.02f * static_cast<float>((x + y) % 8u);
+                hdr[idx + 0] = r * 2.5f;
+                hdr[idx + 1] = g * 2.0f;
+                hdr[idx + 2] = b * 1.5f;
+                sdr[idx + 0] = r;
+                sdr[idx + 1] = g;
+                sdr[idx + 2] = b;
+            }
+        }
+        for (auto* buffer : {&pair.hdr, &pair.sdr}) {
+            *buffer = initHdrStruct<sony2fuji_hdr_buffer_v1>();
+            buffer->width = w;
+            buffer->height = h;
+            buffer->stride_bytes = static_cast<uint64_t>(w) * 3u * sizeof(float);
+            buffer->size_bytes = hdr.size() * sizeof(float);
+            buffer->pixel_format = SONY2FUJI_HDR_RGB32F_LINEAR;
+            buffer->color_encoding = SONY2FUJI_HDR_LINEAR_SRGB;
+            buffer->headroom_kind = SONY2FUJI_HDR_HEADROOM_MEASURED;
+        }
+        pair.hdr.content_headroom = 4.0f;
+        pair.sdr.content_headroom = 1.0f;
+        pair.hdr.data = hdr.data();
+        pair.sdr.data = sdr.data();
+        pair.native_width = w;
+        pair.native_height = h;
+        pair.orientation_applied = 1;
+        pair.source_intent = SONY2FUJI_INTENT_FINAL;
+        pair.render_intent = SONY2FUJI_INTENT_FINAL;
+        pair.decode_revision = 101;
+        pair.source_headroom = 4.0f;
+        pair.source_headroom_kind = SONY2FUJI_HDR_HEADROOM_MEASURED;
+    }
+};
+
+Json cmdBinaryParams() {
+    constexpr uint32_t kW = 32;
+    constexpr uint32_t kH = 24;
+    const auto pixels = makeSyntheticSdrPixels(kW, kH);
+    const auto opts = makeSyntheticSdrOpts(pixels, kW, kH);
+
+    auto makeSdrJson = [](float ev, float contrast, float highlights, float shadows, float saturation) {
+        return Json{
+            {"schema_version", 20},
+            {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+            {"edits", {
+                {"exposure", {{"mode", "preview"}, {"ev", ev}}},
+                {"tone", {
+                    {"contrast", contrast},
+                    {"saturation", saturation},
+                    {"highlights", highlights},
+                    {"shadows", shadows},
+                }},
+            }},
+        }.dump();
+    };
+
+    SessionGuard sgBin;
+    SessionGuard sgJson;
+    setGpu(sgBin.s, SONY2FUJI_GPU_OFF);
+    setGpu(sgJson.s, SONY2FUJI_GPU_OFF);
+
+    // 1. FullSnapshot RFB1 commit + render_committed vs JSON sony2fuji_session_render parity.
+    Rfb1FrameBuilder snapFb(Rfb1FrameBuilder::kOpFullSnapshot, false);
+    snapFb.addU32(Rfb1FrameBuilder::kTagSchemaVersion, 20u);
+    snapFb.addU32(Rfb1FrameBuilder::kTagProcessingVersion, 3u);
+    snapFb.addF32(Rfb1FrameBuilder::kTagExposureEv, 0.25f);
+    snapFb.addU32(Rfb1FrameBuilder::kTagExposureMode, 1u);
+    snapFb.addF32(Rfb1FrameBuilder::kTagContrast, 1.12f);
+    snapFb.addF32(Rfb1FrameBuilder::kTagHighlights, -0.20f);
+    snapFb.addF32(Rfb1FrameBuilder::kTagShadows, 0.18f);
+    snapFb.addF32(Rfb1FrameBuilder::kTagSaturation, 1.08f);
+    const auto snapFrame = snapFb.build();
+
+    const auto stSnapApply = sony2fuji_apply_params_binary(sgBin.s, snapFrame.data(), snapFrame.size());
+    if (stSnapApply != SONY2FUJI_STATUS_OK) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stSnapApply)}, {"reason", "snapshot_apply_failed"}};
+    }
+
+    BufferGuard binSnapBuf, jsonSnapBuf;
+    const auto stBinSnap = sony2fuji_session_render_committed(sgBin.s, &opts, &binSnapBuf.buf, nullptr);
+    const std::string snapJson = makeSdrJson(0.25f, 1.12f, -0.20f, 0.18f, 1.08f);
+    const auto stJsonSnap = sony2fuji_session_render(sgJson.s, &opts, snapJson.c_str(), &jsonSnapBuf.buf, nullptr);
+    if (stBinSnap != SONY2FUJI_STATUS_OK || stJsonSnap != SONY2FUJI_STATUS_OK) {
+        return Json{
+            {"ok", false}, {"supported", true},
+            {"status", static_cast<int>(stBinSnap != SONY2FUJI_STATUS_OK ? stBinSnap : stJsonSnap)},
+            {"reason", "snapshot_render_failed"},
+        };
+    }
+    const int snapshotMaxDiff = maxAbsDiffBuffers(binSnapBuf.buf, jsonSnapBuf.buf);
+    const uint64_t snapHash = fnv1a64(binSnapBuf.buf.data, binSnapBuf.buf.size_bytes);
+
+    // 2. IncrementalPatch RFB1 updating EV + contrast while preserving highlights/shadows/saturation.
+    Rfb1FrameBuilder patchFb(Rfb1FrameBuilder::kOpIncrementalPatch, false);
+    patchFb.addF32(Rfb1FrameBuilder::kTagExposureEv, 0.60f);
+    patchFb.addF32(Rfb1FrameBuilder::kTagContrast, 1.24f);
+    const auto patchFrame = patchFb.build();
+
+    const auto stPatchApply = sony2fuji_apply_params_binary(sgBin.s, patchFrame.data(), patchFrame.size());
+    if (stPatchApply != SONY2FUJI_STATUS_OK) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stPatchApply)}, {"reason", "patch_apply_failed"}};
+    }
+
+    BufferGuard binPatchBuf, jsonPatchBuf;
+    const auto stBinPatch = sony2fuji_session_render_committed(sgBin.s, &opts, &binPatchBuf.buf, nullptr);
+    const std::string patchJson = makeSdrJson(0.60f, 1.24f, -0.20f, 0.18f, 1.08f);
+    const auto stJsonPatch = sony2fuji_session_render(sgJson.s, &opts, patchJson.c_str(), &jsonPatchBuf.buf, nullptr);
+    if (stBinPatch != SONY2FUJI_STATUS_OK || stJsonPatch != SONY2FUJI_STATUS_OK) {
+        return Json{
+            {"ok", false}, {"supported", true},
+            {"status", static_cast<int>(stBinPatch != SONY2FUJI_STATUS_OK ? stBinPatch : stJsonPatch)},
+            {"reason", "patch_render_failed"},
+        };
+    }
+    const int patchMaxDiff = maxAbsDiffBuffers(binPatchBuf.buf, jsonPatchBuf.buf);
+    const uint64_t patchHash = fnv1a64(binPatchBuf.buf.data, binPatchBuf.buf.size_bytes);
+    const bool patchChangedPixels = (patchHash != snapHash);
+
+    // 3. Atomic transactional rollback on truncated, unknown-tag, NaN, and bad-magic frames.
+    auto truncatedFrame = patchFrame;
+    truncatedFrame.pop_back();
+
+    Rfb1FrameBuilder unknownTagFb(Rfb1FrameBuilder::kOpIncrementalPatch, false);
+    unknownTagFb.addF32(0x7FFFu, 1.0f);
+    const auto unknownTagFrame = unknownTagFb.build();
+
+    Rfb1FrameBuilder nanFb(Rfb1FrameBuilder::kOpIncrementalPatch, false);
+    nanFb.addF32(Rfb1FrameBuilder::kTagExposureEv, std::numeric_limits<float>::quiet_NaN());
+    const auto nanFrame = nanFb.build();
+
+    auto badMagicFrame = patchFrame;
+    badMagicFrame[3] = '2';
+
+    const auto stTrunc = sony2fuji_apply_params_binary(sgBin.s, truncatedFrame.data(), truncatedFrame.size());
+    const auto stUnknown = sony2fuji_apply_params_binary(sgBin.s, unknownTagFrame.data(), unknownTagFrame.size());
+    const auto stNan = sony2fuji_apply_params_binary(sgBin.s, nanFrame.data(), nanFrame.size());
+    const auto stBadMagic = sony2fuji_apply_params_binary(sgBin.s, badMagicFrame.data(), badMagicFrame.size());
+    const bool invalidRejected =
+        stTrunc == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        stUnknown == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        stNan == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        stBadMagic == SONY2FUJI_STATUS_INVALID_ARGUMENT;
+
+    BufferGuard postRollbackBuf;
+    const auto stPostRollback = sony2fuji_session_render_committed(sgBin.s, &opts, &postRollbackBuf.buf, nullptr);
+    const int rollbackMaxDiff = (stPostRollback == SONY2FUJI_STATUS_OK)
+        ? maxAbsDiffBuffers(binPatchBuf.buf, postRollbackBuf.buf)
+        : 255;
+
+    // 4. Binary apply latency benchmark (120 incremental EV/contrast frames).
+    constexpr int kFrames = 120;
+    std::vector<std::vector<uint8_t>> dragFrames;
+    dragFrames.reserve(4);
+    constexpr float kEvs[4] = {0.10f, 0.25f, 0.40f, 0.55f};
+    constexpr float kContrasts[4] = {1.05f, 1.10f, 1.15f, 1.20f};
+    for (int j = 0; j < 4; ++j) {
+        Rfb1FrameBuilder fb(Rfb1FrameBuilder::kOpIncrementalPatch, false);
+        fb.addF32(Rfb1FrameBuilder::kTagExposureEv, kEvs[j]);
+        fb.addF32(Rfb1FrameBuilder::kTagContrast, kContrasts[j]);
+        dragFrames.push_back(fb.build());
+    }
+    if (sony2fuji_apply_params_binary(sgBin.s, dragFrames[0].data(), dragFrames[0].size()) != SONY2FUJI_STATUS_OK) {
+        return Json{{"ok", false}, {"supported", true}, {"status", 1}, {"reason", "bench_warmup_failed"}};
+    }
+
+    std::vector<double> samplesMs;
+    samplesMs.reserve(kFrames);
+    const auto tTotal0 = Clock::now();
+    for (int i = 0; i < kFrames; ++i) {
+        const auto& frame = dragFrames[static_cast<size_t>(i & 3)];
+        const auto t0 = Clock::now();
+        const auto st = sony2fuji_apply_params_binary(sgBin.s, frame.data(), frame.size());
+        const double dt = elapsedMs(t0, Clock::now());
+        if (st != SONY2FUJI_STATUS_OK) {
+            return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(st)}, {"frame", i}, {"reason", "bench_apply_failed"}};
+        }
+        samplesMs.push_back(dt);
+    }
+    const double totalMs = elapsedMs(tTotal0, Clock::now());
     const double perFrameMs = totalMs / static_cast<double>(kFrames);
+    const Json latencyStats = statsFromSamples(samplesMs);
+
+    const int maxDiff = std::max(snapshotMaxDiff, patchMaxDiff);
+    const bool allOk =
+        snapshotMaxDiff == 0 &&
+        patchMaxDiff == 0 &&
+        patchChangedPixels &&
+        invalidRejected &&
+        stPostRollback == SONY2FUJI_STATUS_OK &&
+        rollbackMaxDiff == 0;
+
     return Json{
-        {"ok", true},
+        {"ok", allOk},
         {"supported", true},
-        {"status", 0},
+        {"status", allOk ? 0 : 1},
+        {"max_diff", maxDiff},
+        {"snapshot_max_diff", snapshotMaxDiff},
+        {"patch_max_diff", patchMaxDiff},
+        {"patch_changed_pixels", patchChangedPixels},
+        {"invalid_rejected", invalidRejected},
+        {"invalid_statuses", {
+            static_cast<int>(stTrunc),
+            static_cast<int>(stUnknown),
+            static_cast<int>(stNan),
+            static_cast<int>(stBadMagic),
+        }},
+        {"rollback_max_diff", rollbackMaxDiff},
         {"frames", kFrames},
         {"total_ms", totalMs},
         {"per_frame_ms", perFrameMs},
+        {"median_ms", latencyStats["median_ms"]},
+        {"p95_ms", latencyStats["p95_ms"]},
+        {"max_ms", latencyStats["max_ms"]},
     };
-#else
-    return Json{{"ok", false}, {"supported", false}, {"status", 2}, {"reason", "symbol_absent_in_header"}};
-#endif
 }
 
 Json cmdUnifiedSession() {
-#ifdef SONY2FUJI_UNIFIED_SESSION_V1_VERSION
-    return Json{{"ok", true}, {"supported", true}, {"status", 0}};
-#else
-    return Json{{"ok", false}, {"supported", false}, {"status", 2}, {"reason", "symbol_absent_in_header"}};
-#endif
+    constexpr uint32_t kW = 32;
+    constexpr uint32_t kH = 24;
+    const auto sdrPixels = makeSyntheticSdrPixels(kW, kH);
+    const auto sdrOpts = makeSyntheticSdrOpts(sdrPixels, kW, kH);
+    SyntheticHdrSourcePair hdrSrc(kW, kH);
+
+    auto hdrOpts = initHdrStruct<sony2fuji_hdr_render_options_v1>();
+    hdrOpts.intent = SONY2FUJI_INTENT_FINAL;
+
+    const std::string sdrJson = Json{
+        {"schema_version", 20},
+        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+        {"edits", {
+            {"exposure", {{"mode", "preview"}, {"ev", 0.25}}},
+            {"tone", {{"contrast", 1.10}}},
+        }},
+    }.dump();
+
+    const std::string hdrJson = Json{
+        {"schema_version", 19},
+        {"processing", {{"family", "rawlab_hdr"}, {"version", 10}, {"quality", "standard"}}},
+        {"edits", {
+            {"exposure", {{"ev", 0.35}}},
+            {"tone", {{"contrast", 1.15}}},
+        }},
+    }.dump();
+
+    // Single unified sony2fuji_session* handle exercised across SDR -> HDR -> SDR.
+    SessionGuard sg;
+    setGpu(sg.s, SONY2FUJI_GPU_AUTO);
+
+    // Phase 1: Commit SDR RFB1 snapshot and render SDR on the session.
+    Rfb1FrameBuilder sdrFb(Rfb1FrameBuilder::kOpFullSnapshot, false);
+    sdrFb.addU32(Rfb1FrameBuilder::kTagSchemaVersion, 20u);
+    sdrFb.addU32(Rfb1FrameBuilder::kTagProcessingVersion, 3u);
+    sdrFb.addF32(Rfb1FrameBuilder::kTagExposureEv, 0.25f);
+    sdrFb.addU32(Rfb1FrameBuilder::kTagExposureMode, 1u);
+    sdrFb.addF32(Rfb1FrameBuilder::kTagContrast, 1.10f);
+    const auto sdrFrame = sdrFb.build();
+
+    const auto stSdrApply = sony2fuji_apply_params_binary(sg.s, sdrFrame.data(), sdrFrame.size());
+    if (stSdrApply != SONY2FUJI_STATUS_OK) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stSdrApply)}, {"reason", "sdr_apply_failed"}};
+    }
+
+    BufferGuard sdrBefore;
+    const auto stSdr1 = sony2fuji_session_render_committed(sg.s, &sdrOpts, &sdrBefore.buf, nullptr);
+    if (stSdr1 != SONY2FUJI_STATUS_OK || sdrBefore.buf.size_bytes == 0) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stSdr1)}, {"reason", "sdr_render_1_failed"}};
+    }
+
+    // Mode isolation: SDR-committed session must reject sony2fuji_hdr_render_committed with NOT_HDR.
+    HdrPairGuard hdrReject;
+    auto diagIsoHdr = initHdrStruct<sony2fuji_hdr_diagnostic_v1>();
+    const auto stIsoHdr = sony2fuji_hdr_render_committed(sg.s, &hdrSrc.pair, &hdrOpts, &hdrReject.pair, &diagIsoHdr);
+    const bool sdrBlocksHdrCommitted =
+        stIsoHdr == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        diagIsoHdr.reason == SONY2FUJI_HDR_REASON_NOT_HDR;
+
+    // Phase 2: Switch SAME session handle to HDR via render_json + RFB1 HDR render_committed.
+    HdrPairGuard hdrJsonOut;
+    auto diagHdrJson = initHdrStruct<sony2fuji_hdr_diagnostic_v1>();
+    const auto stHdrJson = sony2fuji_hdr_render_json(
+        sg.s, &hdrSrc.pair, &hdrOpts, hdrJson.c_str(), &hdrJsonOut.pair, &diagHdrJson);
+    if (stHdrJson != SONY2FUJI_STATUS_OK || hdrJsonOut.pair.hdr.size_bytes == 0) {
+        return Json{
+            {"ok", false}, {"supported", true},
+            {"status", static_cast<int>(stHdrJson)},
+            {"hdr_reason", diagHdrJson.reason},
+            {"reason", "hdr_render_json_failed"},
+        };
+    }
+
+    Rfb1FrameBuilder hdrFb(Rfb1FrameBuilder::kOpFullSnapshot, true);
+    hdrFb.addU32(Rfb1FrameBuilder::kTagSchemaVersion, 19u);
+    hdrFb.addU32(Rfb1FrameBuilder::kTagHdrProcessingVersion, 10u);
+    hdrFb.addF32(Rfb1FrameBuilder::kTagExposureEv, 0.35f);
+    hdrFb.addF32(Rfb1FrameBuilder::kTagContrast, 1.15f);
+    const auto hdrFrame = hdrFb.build();
+
+    const auto stHdrApply = sony2fuji_apply_params_binary(sg.s, hdrFrame.data(), hdrFrame.size());
+    if (stHdrApply != SONY2FUJI_STATUS_OK) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stHdrApply)}, {"reason", "hdr_apply_failed"}};
+    }
+
+    HdrPairGuard hdrBinOut;
+    auto diagHdrBin = initHdrStruct<sony2fuji_hdr_diagnostic_v1>();
+    const auto stHdrBin = sony2fuji_hdr_render_committed(
+        sg.s, &hdrSrc.pair, &hdrOpts, &hdrBinOut.pair, &diagHdrBin);
+    if (stHdrBin != SONY2FUJI_STATUS_OK || hdrBinOut.pair.hdr.size_bytes == 0) {
+        return Json{
+            {"ok", false}, {"supported", true},
+            {"status", static_cast<int>(stHdrBin)},
+            {"hdr_reason", diagHdrBin.reason},
+            {"reason", "hdr_render_committed_failed"},
+        };
+    }
+    const bool hdrBinaryParityOk =
+        hdrBinOut.pair.hdr.data != nullptr &&
+        hdrJsonOut.pair.hdr.data != nullptr &&
+        hdrBinOut.pair.sdr.data != nullptr &&
+        hdrJsonOut.pair.sdr.data != nullptr &&
+        hdrBinOut.pair.hdr.size_bytes > 0 &&
+        hdrBinOut.pair.sdr.size_bytes > 0 &&
+        hdrBinOut.pair.hdr.size_bytes == hdrJsonOut.pair.hdr.size_bytes &&
+        hdrBinOut.pair.sdr.size_bytes == hdrJsonOut.pair.sdr.size_bytes &&
+        std::memcmp(hdrBinOut.pair.hdr.data, hdrJsonOut.pair.hdr.data, hdrBinOut.pair.hdr.size_bytes) == 0 &&
+        std::memcmp(hdrBinOut.pair.sdr.data, hdrJsonOut.pair.sdr.data, hdrBinOut.pair.sdr.size_bytes) == 0;
+
+    // Mode isolation: HDR-committed session must reject sony2fuji_session_render_committed.
+    BufferGuard sdrReject;
+    const auto stIsoSdr = sony2fuji_session_render_committed(sg.s, &sdrOpts, &sdrReject.buf, nullptr);
+    const bool hdrBlocksSdrCommitted = (stIsoSdr == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+    // Phase 3: Switch SAME session handle back to SDR via sony2fuji_session_render and confirm parity.
+    BufferGuard sdrAfter;
+    const auto stSdr2 = sony2fuji_session_render(sg.s, &sdrOpts, sdrJson.c_str(), &sdrAfter.buf, nullptr);
+    if (stSdr2 != SONY2FUJI_STATUS_OK || sdrAfter.buf.size_bytes == 0) {
+        return Json{{"ok", false}, {"supported", true}, {"status", static_cast<int>(stSdr2)}, {"reason", "sdr_render_2_failed"}};
+    }
+    const int sdrRoundtripMaxDiff = maxAbsDiffBuffers(sdrBefore.buf, sdrAfter.buf);
+
+    const bool allOk =
+        sdrBlocksHdrCommitted &&
+        hdrBinaryParityOk &&
+        hdrBlocksSdrCommitted &&
+        sdrRoundtripMaxDiff == 0;
+
+    return Json{
+        {"ok", allOk},
+        {"supported", true},
+        {"status", allOk ? 0 : 1},
+        {"sdr_blocks_hdr_committed_not_hdr", sdrBlocksHdrCommitted},
+        {"hdr_blocks_sdr_committed", hdrBlocksSdrCommitted},
+        {"hdr_binary_parity_ok", hdrBinaryParityOk},
+        {"sdr_roundtrip_max_diff", sdrRoundtripMaxDiff},
+        {"sdr_before_fnv1a64", fnv1a64(sdrBefore.buf.data, sdrBefore.buf.size_bytes)},
+        {"sdr_after_fnv1a64", fnv1a64(sdrAfter.buf.data, sdrAfter.buf.size_bytes)},
+        {"hdr_fnv1a64", fnv1a64(hdrBinOut.pair.hdr.data, hdrBinOut.pair.hdr.size_bytes)},
+    };
 }
 
 } // namespace

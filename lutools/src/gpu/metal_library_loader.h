@@ -5,6 +5,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <Foundation/Foundation.h>
 #include <Metal/Metal.h>
+#include <TargetConditionals.h>
 #include <dispatch/dispatch.h>
 
 #include <cstdlib>
@@ -108,7 +109,14 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
 ) {
     MetalLibraryLoadResult result;
     if (!device) return result;
-    if (embeddedBytes && embeddedSize > 0) {
+#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
+    // Apple's iOS Simulator MTLDevice has nil architecture; calling newLibraryWithData: or
+    // MTLBinaryArchive triggers an abort in +[MTLLoader sliceIDForDevice:...]. Use source compile.
+    const bool allowPrecompiledAndArchive = false;
+#else
+    const bool allowPrecompiledAndArchive = true;
+#endif
+    if (allowPrecompiledAndArchive && embeddedBytes && embeddedSize > 0) {
         dispatch_data_t data = dispatch_data_create(
             embeddedBytes, embeddedSize, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
@@ -131,6 +139,7 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
     const char* shaderVal = std::getenv("MTL_SHADER_VALIDATION");
     const bool shaderValidationActive = shaderVal && shaderVal[0] == '1';
     const bool deviceSupportsArchive =
+        allowPrecompiledAndArchive &&
         [device respondsToSelector:@selector(newBinaryArchiveWithDescriptor:error:)] &&
         [device respondsToSelector:@selector(newComputePipelineStateWithDescriptor:options:reflection:error:)];
     if (!shaderValidationActive && deviceSupportsArchive) {

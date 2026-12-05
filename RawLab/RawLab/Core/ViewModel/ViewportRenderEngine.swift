@@ -115,9 +115,9 @@ final class ViewportRenderEngine {
               !key.settings.isHDREditing || key.settings.hdr?.missingResourceMessage == nil else { return }
         let entry = RawEditorViewModel.CompletedPreview(
             key: key,
-            previewImage: vm.previewSurface == nil ? vm.previewImage : nil,
+            previewImage: vm.canvasState.storedPreviewImage,
             previewSurface: vm.previewSurface,
-            basePreviewImage: vm.basePreviewSurface == nil ? vm.basePreviewImage : nil,
+            basePreviewImage: vm.canvasState.storedBasePreviewImage,
             basePreviewSurface: vm.basePreviewSurface,
             histogram: key.includeHistogram ? vm.histogram : nil,
             histogramInput: histogramInput,
@@ -157,6 +157,18 @@ final class ViewportRenderEngine {
         guard let index = completedPreviewCache.firstIndex(where: { $0.key == key }) else { return }
         completedPreviewCache[index].histogram = histogram
         completedPreviewCache[index].histogramInput = nil
+    }
+
+    func storeMaterializedPreviewImage(_ image: UIImage, for surface: IOSurfaceFrame) {
+        for index in completedPreviewCache.indices where completedPreviewCache[index].previewSurface === surface {
+            completedPreviewCache[index].previewImage = image
+        }
+    }
+
+    func storeMaterializedBasePreviewImage(_ image: UIImage, for surface: IOSurfaceFrame) {
+        for index in completedPreviewCache.indices where completedPreviewCache[index].basePreviewSurface === surface {
+            completedPreviewCache[index].basePreviewImage = image
+        }
     }
 
     // MARK: - Detail Lifecycle & Memory Reclamation

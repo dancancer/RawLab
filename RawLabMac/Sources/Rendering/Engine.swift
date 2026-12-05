@@ -789,6 +789,89 @@ final class RenderEngine {
         return Double(ev)
     }
 
+    private final class CancellationProbe: @unchecked Sendable {
+        let shouldCancel: () -> Bool
+        init(_ shouldCancel: @escaping () -> Bool) { self.shouldCancel = shouldCancel }
+    }
+
+    /// 批量导出 Stage 1 预解码：使用与 `render(..., output:)` 一致的显影会话参数预热
+    /// 本引擎的 RAW 缓存或栅格显示缓存，使 Stage 2 直接命中已解码帧，避免二次解码。
+    /// 非取消错误留给 Stage 2 `render()` 产出权威错误诊断。
+    func predecodeForBatch(_ url: URL, settings: Adjustments, exportFormat: ExportFormat? = nil,
+                           shouldCancel: (() -> Bool)? = nil) throws {
+        if shouldCancel?() == true { throw RenderError.aiCancelled }
+        guard !settings.isHDREditing else { return }
+        if let exportFormat, exportFormat.requiresHDR { return }
+
+        if Self.isRasterInput(url) {
+            do {
+                let key = try RawWhiteBalanceCacheKey(url)
+                if displayCache?.key != key || displayCache?.edge != nil {
+                    displayCache = (key, nil, try DisplayImage(url, edge: nil, sources: hdrSources))
+                }
+            } catch {
+                if shouldCancel?() == true { throw RenderError.aiCancelled }
+            }
+            return
+        }
+
+        let activeSettings = settings
+        guard !activeSettings.aiDenoiseEnabled || !Self.isNormalX3f(url, settings: activeSettings) else {
+            return
+        }
+        let editStateJSON: String
+        do {
+            let aiBlend = activeSettings.aiDenoiseEnabled ? (activeSettings.aiDenoiseStrength / 100.0) : 1.0
+            editStateJSON = try encodeSessionState(
+                activeSettings,
+                isRaster: false,
+                lut: nil,
+                includeDenoise: true,
+                aiDenoiseBlend: aiBlend
+            )
+            try configureAI(enabled: activeSettings.aiDenoiseEnabled)
+        } catch {
+            if shouldCancel?() == true { throw RenderError.aiCancelled }
+            return
+        }
+
+        var options = sony2fuji_render_options_v1()
+        options.version = UInt32(SONY2FUJI_RENDER_OPTIONS_V1_VERSION)
+        options.struct_size = UInt32(MemoryLayout<sony2fuji_render_options_v1>.size)
+        options.input_type = SONY2FUJI_INPUT_RAW
+        options.intent = SONY2FUJI_INTENT_FINAL
+        options.size_mode = SONY2FUJI_SIZE_NATIVE
+        options.output_target = SONY2FUJI_TARGET_BUFFER
+        options.output_format = SONY2FUJI_OUTPUT_RGBA8
+        options.jpeg_quality = 95
+
+        let probe = shouldCancel.map(CancellationProbe.init)
+        if let probe {
+            let context = Unmanaged.passUnretained(probe).toOpaque()
+            _ = sony2fuji_session_set_cancellation_callback(session, { pointer in
+                guard let pointer else { return 0 }
+                return Unmanaged<CancellationProbe>.fromOpaque(pointer).takeUnretainedValue().shouldCancel() ? 1 : 0
+            }, context)
+        }
+        defer {
+            if probe != nil {
+                _ = sony2fuji_session_set_cancellation_callback(session, nil, nil)
+            }
+        }
+
+        var ev: Float = 0
+        let status = url.path.withCString { path in
+            options.input_path = path
+            paramChannel.invalidate()
+            return editStateJSON.withCString { json in
+                sony2fuji_session_estimate_auto_exposure_json(session, &options, json, &ev)
+            }
+        }
+        if status == SONY2FUJI_STATUS_CANCELLED || shouldCancel?() == true {
+            throw RenderError.aiCancelled
+        }
+    }
+
     func resolvedRenderSettings(_ url: URL, settings: Adjustments) throws -> ResolvedRenderSettings {
         if Self.isRasterInput(url) {
             // 批量可混合两类输入；相机专属状态不解释成普通图像的 RGB 白平衡或镜头参数。

@@ -98,7 +98,7 @@ rawlab_mac_clangxx -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \\
     "{src_q}" \\
     "${{CORE_LINK[@]}}" \\
     "${{PKG_LIBS[@]}}" \\
-    -lc++ -lz -framework AppKit -framework ImageIO -framework Metal -framework MetalKit -framework Foundation \\
+    -lc++ -lz -framework AppKit -framework ImageIO -framework IOSurface -framework Metal -framework MetalKit -framework Foundation \\
     -o "{out_q}"
 '''
         proc = subprocess.run(

@@ -13,9 +13,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <limits>
 #include <sstream>
 #include <unordered_map>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 namespace sony2fuji {
 namespace store {
@@ -459,6 +463,11 @@ public:
 
     sqlite3_stmt* get() const noexcept { return stmt_; }
 
+    void reset() {
+        sqlite3_reset(stmt_);
+        sqlite3_clear_bindings(stmt_);
+    }
+
     void bindText(int idx, const std::string& val) {
         if (sqlite3_bind_text(stmt_, idx, val.data(), static_cast<int>(val.size()), SQLITE_TRANSIENT) != SQLITE_OK) {
             throw StoreError(6, "output_io_error", "SQLite bind text failed");
@@ -590,14 +599,61 @@ bool isSymlinkCheck(const std::filesystem::path& p) {
     return !ec && std::filesystem::is_symlink(st);
 }
 
-void writeBackupOnce(const std::filesystem::path& legacyFile, const std::filesystem::path& backupFile) {
+void writeBackupBytesOnce(const std::string& rawBytes, const std::filesystem::path& backupFile) {
     std::error_code ec;
     if (std::filesystem::exists(backupFile, ec) || isSymlinkCheck(backupFile)) {
         return;
     }
-    const std::string raw = platform::readFileBytes(legacyFile, 6, "output_io_error");
-    platform::atomicWriteBytes(backupFile, raw);
+    platform::atomicWriteBytes(backupFile, rawBytes);
 }
+
+bool hasSqliteHeader100(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return false;
+    char hdr[100]{};
+    in.read(hdr, sizeof(hdr));
+    if (in.gcount() < 100) return false;
+    static constexpr char kMagic[16] = {'S','Q','L','i','t','e',' ','f','o','r','m','a','t',' ','3','\0'};
+    return std::memcmp(hdr, kMagic, 16) == 0;
+}
+
+std::string readFileStatSignature(const std::filesystem::path& p, uint64_t& outSize) {
+    outSize = 0;
+#if !defined(_WIN32)
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) {
+        return "";
+    }
+    outSize = static_cast<uint64_t>(st.st_size);
+#if defined(__APPLE__)
+    const int64_t mSec = static_cast<int64_t>(st.st_mtimespec.tv_sec);
+    const int64_t mNsec = static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+    const int64_t cSec = static_cast<int64_t>(st.st_ctimespec.tv_sec);
+    const int64_t cNsec = static_cast<int64_t>(st.st_ctimespec.tv_nsec);
+#else
+    const int64_t mSec = static_cast<int64_t>(st.st_mtim.tv_sec);
+    const int64_t mNsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+    const int64_t cSec = static_cast<int64_t>(st.st_ctim.tv_sec);
+    const int64_t cNsec = static_cast<int64_t>(st.st_ctim.tv_nsec);
+#endif
+    return std::to_string(outSize) + ":" +
+           std::to_string(static_cast<uint64_t>(st.st_ino)) + ":" +
+           std::to_string(mSec) + "." + std::to_string(mNsec) + ":" +
+           std::to_string(cSec) + "." + std::to_string(cNsec);
+#else
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(p, ec);
+    if (ec) return "";
+    const auto mtime = std::filesystem::last_write_time(p, ec);
+    if (ec) return "";
+    outSize = static_cast<uint64_t>(sz);
+    return std::to_string(outSize) + ":" +
+           std::to_string(static_cast<int64_t>(mtime.time_since_epoch().count()));
+#endif
+}
+
+constexpr uint64_t kAlwaysHashBridgeThresholdBytes = 64u * 1024u;
+constexpr int kJsonBridgeMirrorMaxRecords = 128;
 
 // ---------------------------------------------------------------------------
 // Canonicalization helpers for 4 legacy edit formats
@@ -2798,6 +2854,28 @@ std::unique_ptr<EditStoreSqlite> EditStoreSqlite::open(
     return store;
 }
 
+std::unique_ptr<EditStoreSqlite> EditStoreSqlite::openEditsOnly(
+    const std::filesystem::path& dataDir,
+    StorePlatform platform) {
+    auto store = std::unique_ptr<EditStoreSqlite>(new EditStoreSqlite(dataDir, platform));
+    store->noCkptOnClose_ = true;
+    std::lock_guard<std::mutex> lk(store->editsMutex_);
+    ScopedFileLock fileLock(store->editsLockPath_);
+    store->ensureEditsOpenLocked(true);
+    return store;
+}
+
+std::unique_ptr<EditStoreSqlite> EditStoreSqlite::openPresetsOnly(
+    const std::filesystem::path& dataDir,
+    StorePlatform platform) {
+    auto store = std::unique_ptr<EditStoreSqlite>(new EditStoreSqlite(dataDir, platform));
+    store->noCkptOnClose_ = true;
+    std::lock_guard<std::mutex> lk(store->presetsMutex_);
+    ScopedFileLock fileLock(store->presetsLockPath_);
+    store->ensurePresetsOpenLocked(true);
+    return store;
+}
+
 EditStoreSqlite::EditStoreSqlite(std::filesystem::path dataDir, StorePlatform platform)
     : dataDir_(std::move(dataDir)), platform_(platform) {
 #if defined(_WIN32)
@@ -2917,21 +2995,14 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
 
     bool existedBeforeOpen = std::filesystem::exists(editsDbPath_, ec);
     const uintmax_t preSize = existedBeforeOpen ? std::filesystem::file_size(editsDbPath_, ec) : 0;
-    auto hasSqliteHeader = [&](const std::filesystem::path& p) -> bool {
-        try {
-            const std::string hdr = platform::readFileBytes(p, 6, "output_io_error");
-            static constexpr char kMagic[16] = {'S','Q','L','i','t','e',' ','f','o','r','m','a','t',' ','3','\0'};
-            return hdr.size() >= 100 && std::memcmp(hdr.data(), kMagic, 16) == 0;
-        } catch (...) {
-            return false;
-        }
-    };
-    if (existedBeforeOpen && (preSize < 100 || !hasSqliteHeader(editsDbPath_))) {
+    if (existedBeforeOpen && (preSize < 100 || !hasSqliteHeader100(editsDbPath_))) {
         quarantineDbFilesLocked(editsDbPath_, editsDb_, lastSummary_.quarantinedEditsPath);
         existedBeforeOpen = false;
     }
 
+    bool schemaReady = false;
     auto openAndValidate = [&]() -> bool {
+        schemaReady = false;
         const std::string utf8Path = platform::pathToUtf8(editsDbPath_);
         const int rc = sqlite3_open_v2(
             utf8Path.c_str(),
@@ -2942,15 +3013,12 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
             return false;
         }
         try {
+            if (noCkptOnClose_) {
+                sqlite3_db_config(editsDb_, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+            }
             execSql(editsDb_, "PRAGMA busy_timeout=5000;");
             execSql(editsDb_, "PRAGMA foreign_keys=ON;");
             if (existedBeforeOpen) {
-                {
-                    SqliteStmt qc(editsDb_, "PRAGMA quick_check(1);");
-                    if (!qc.stepRow(editsDb_) || qc.colText(0) != "ok") {
-                        return false;
-                    }
-                }
                 int totalTables = 0;
                 {
                     SqliteStmt stAll(editsDb_, "SELECT count(*) FROM sqlite_master WHERE type='table';");
@@ -2963,9 +3031,19 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
                     if (!stReq.stepRow(editsDb_) || stReq.colInt(0) != 3) {
                         return false;
                     }
+                    schemaReady = (getMetaValue(editsDb_, "schema_version") == "1");
                 }
             }
-            execSql(editsDb_, "PRAGMA journal_mode=WAL;");
+            bool alreadyWal = false;
+            if (existedBeforeOpen) {
+                SqliteStmt jm(editsDb_, "PRAGMA journal_mode;");
+                if (jm.stepRow(editsDb_)) {
+                    alreadyWal = (asciiLower(jm.colText(0)) == "wal");
+                }
+            }
+            if (!alreadyWal) {
+                execSql(editsDb_, "PRAGMA journal_mode=WAL;");
+            }
             execSql(editsDb_, "PRAGMA synchronous=NORMAL;");
             return true;
         } catch (const StoreError&) {
@@ -2979,6 +3057,10 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
         if (!openAndValidate()) {
             throw StoreError(6, "output_io_error", "Failed to initialize edits.db after quarantine");
         }
+    }
+
+    if (schemaReady && (!allowMigrate || getMetaValue(editsDb_, "legacy_migrated") == "1")) {
+        return;
     }
 
     SqliteTx tx(editsDb_);
@@ -3039,21 +3121,14 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
 
     bool existedBeforeOpen = std::filesystem::exists(presetsDbPath_, ec);
     const uintmax_t preSize = existedBeforeOpen ? std::filesystem::file_size(presetsDbPath_, ec) : 0;
-    auto hasSqliteHeader = [&](const std::filesystem::path& p) -> bool {
-        try {
-            const std::string hdr = platform::readFileBytes(p, 6, "output_io_error");
-            static constexpr char kMagic[16] = {'S','Q','L','i','t','e',' ','f','o','r','m','a','t',' ','3','\0'};
-            return hdr.size() >= 100 && std::memcmp(hdr.data(), kMagic, 16) == 0;
-        } catch (...) {
-            return false;
-        }
-    };
-    if (existedBeforeOpen && (preSize < 100 || !hasSqliteHeader(presetsDbPath_))) {
+    if (existedBeforeOpen && (preSize < 100 || !hasSqliteHeader100(presetsDbPath_))) {
         quarantineDbFilesLocked(presetsDbPath_, presetsDb_, lastSummary_.quarantinedPresetsPath);
         existedBeforeOpen = false;
     }
 
+    bool schemaReady = false;
     auto openAndValidate = [&]() -> bool {
+        schemaReady = false;
         const std::string utf8Path = platform::pathToUtf8(presetsDbPath_);
         const int rc = sqlite3_open_v2(
             utf8Path.c_str(),
@@ -3064,15 +3139,12 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
             return false;
         }
         try {
+            if (noCkptOnClose_) {
+                sqlite3_db_config(presetsDb_, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+            }
             execSql(presetsDb_, "PRAGMA busy_timeout=5000;");
             execSql(presetsDb_, "PRAGMA foreign_keys=ON;");
             if (existedBeforeOpen) {
-                {
-                    SqliteStmt qc(presetsDb_, "PRAGMA quick_check(1);");
-                    if (!qc.stepRow(presetsDb_) || qc.colText(0) != "ok") {
-                        return false;
-                    }
-                }
                 int totalTables = 0;
                 {
                     SqliteStmt stAll(presetsDb_, "SELECT count(*) FROM sqlite_master WHERE type='table';");
@@ -3085,9 +3157,19 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
                     if (!stReq.stepRow(presetsDb_) || stReq.colInt(0) != 3) {
                         return false;
                     }
+                    schemaReady = (getMetaValue(presetsDb_, "registry_version") == "1");
                 }
             }
-            execSql(presetsDb_, "PRAGMA journal_mode=WAL;");
+            bool alreadyWal = false;
+            if (existedBeforeOpen) {
+                SqliteStmt jm(presetsDb_, "PRAGMA journal_mode;");
+                if (jm.stepRow(presetsDb_)) {
+                    alreadyWal = (asciiLower(jm.colText(0)) == "wal");
+                }
+            }
+            if (!alreadyWal) {
+                execSql(presetsDb_, "PRAGMA journal_mode=WAL;");
+            }
             execSql(presetsDb_, "PRAGMA synchronous=NORMAL;");
             return true;
         } catch (const StoreError&) {
@@ -3101,6 +3183,10 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
         if (!openAndValidate()) {
             throw StoreError(6, "output_io_error", "Failed to initialize presets.db after quarantine");
         }
+    }
+
+    if (schemaReady && (!allowMigrate || getMetaValue(presetsDb_, "legacy_migrated") == "1")) {
+        return;
     }
 
     SqliteTx tx(presetsDb_);
@@ -3191,6 +3277,18 @@ void EditStoreSqlite::migrateLegacyEditsInTxLocked() {
         return;
     }
 
+    SqliteStmt insertEditStmt(editsDb_,
+        "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
+        "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
+        "deleted_tombstone, updated_at_ms) "
+        "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) "
+        "ON CONFLICT(photo_key) DO UPDATE SET "
+        "lookup_key=excluded.lookup_key, platform_kind=excluded.platform_kind, "
+        "identity_json=excluded.identity_json, canonical_state_json=excluded.canonical_state_json, "
+        "unknown_slices_json=excluded.unknown_slices_json, raw_unusable_blob=excluded.raw_unusable_blob, "
+        "is_unusable=excluded.is_unusable, deleted_tombstone=excluded.deleted_tombstone, "
+        "updated_at_ms=excluded.updated_at_ms;");
+
     auto insertEditRow = [&](const std::string& photoKey,
                              const std::string& lookupKey,
                              const std::string& platformKind,
@@ -3201,40 +3299,32 @@ void EditStoreSqlite::migrateLegacyEditsInTxLocked() {
                              bool isUnusable,
                              bool deletedTombstone,
                              int64_t updatedAtMs) {
-        SqliteStmt st(editsDb_,
-            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
-            "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
-            "deleted_tombstone, updated_at_ms) "
-            "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) "
-            "ON CONFLICT(photo_key) DO UPDATE SET "
-            "lookup_key=excluded.lookup_key, platform_kind=excluded.platform_kind, "
-            "identity_json=excluded.identity_json, canonical_state_json=excluded.canonical_state_json, "
-            "unknown_slices_json=excluded.unknown_slices_json, raw_unusable_blob=excluded.raw_unusable_blob, "
-            "is_unusable=excluded.is_unusable, deleted_tombstone=excluded.deleted_tombstone, "
-            "updated_at_ms=excluded.updated_at_ms;");
-        st.bindText(1, photoKey);
-        st.bindText(2, lookupKey);
-        st.bindText(3, platformKind);
-        st.bindText(4, identityJson);
-        st.bindText(5, canonicalStateJson);
-        st.bindText(6, unknownSlicesJson);
-        if (rawUnusableBlob.has_value()) st.bindText(7, *rawUnusableBlob);
-        else st.bindNull(7);
-        st.bindInt(8, isUnusable ? 1 : 0);
-        st.bindInt(9, deletedTombstone ? 1 : 0);
-        st.bindInt64(10, updatedAtMs);
-        st.stepDone(editsDb_);
+        insertEditStmt.reset();
+        insertEditStmt.bindText(1, photoKey);
+        insertEditStmt.bindText(2, lookupKey);
+        insertEditStmt.bindText(3, platformKind);
+        insertEditStmt.bindText(4, identityJson);
+        insertEditStmt.bindText(5, canonicalStateJson);
+        insertEditStmt.bindText(6, unknownSlicesJson);
+        if (rawUnusableBlob.has_value()) insertEditStmt.bindText(7, *rawUnusableBlob);
+        else insertEditStmt.bindNull(7);
+        insertEditStmt.bindInt(8, isUnusable ? 1 : 0);
+        insertEditStmt.bindInt(9, deletedTombstone ? 1 : 0);
+        insertEditStmt.bindInt64(10, updatedAtMs);
+        insertEditStmt.stepDone(editsDb_);
     };
 
+    SqliteStmt insertMigStmt(editsDb_,
+        "INSERT INTO processing_migrations(photo_key, lookup_key, migration_json) "
+        "VALUES(?1, ?2, ?3) "
+        "ON CONFLICT(photo_key) DO UPDATE SET lookup_key=excluded.lookup_key, migration_json=excluded.migration_json;");
+
     auto insertMigrationRow = [&](const std::string& photoKey, const std::string& lookupKey, const std::string& migJson) {
-        SqliteStmt st(editsDb_,
-            "INSERT INTO processing_migrations(photo_key, lookup_key, migration_json) "
-            "VALUES(?1, ?2, ?3) "
-            "ON CONFLICT(photo_key) DO UPDATE SET lookup_key=excluded.lookup_key, migration_json=excluded.migration_json;");
-        st.bindText(1, photoKey);
-        st.bindText(2, lookupKey);
-        st.bindText(3, migJson);
-        st.stepDone(editsDb_);
+        insertMigStmt.reset();
+        insertMigStmt.bindText(1, photoKey);
+        insertMigStmt.bindText(2, lookupKey);
+        insertMigStmt.bindText(3, migJson);
+        insertMigStmt.stepDone(editsDb_);
     };
 
     if (hasJson) {
@@ -3496,7 +3586,13 @@ void EditStoreSqlite::migrateLegacyEditsInTxLocked() {
 
         setMetaValue(editsDb_, "legacy_source_kind", lastSummary_.editsSourceKind);
         setMetaValue(editsDb_, "bridge_json_sha256", hash::sha256Bytes(rawBytes.data(), rawBytes.size()));
-        writeBackupOnce(editsJsonPath_, platform::pathFromUtf8(platform::pathToUtf8(editsJsonPath_) + ".migrated"));
+        uint64_t migratedJsonSize = 0;
+        const std::string migratedStat = readFileStatSignature(editsJsonPath_, migratedJsonSize);
+        if (!migratedStat.empty()) {
+            setMetaValue(editsDb_, "bridge_json_stat", migratedStat);
+        }
+        writeBackupBytesOnce(rawBytes, platform::pathFromUtf8(platform::pathToUtf8(editsJsonPath_) + ".bak"));
+        writeBackupBytesOnce(rawBytes, platform::pathFromUtf8(platform::pathToUtf8(editsJsonPath_) + ".migrated"));
         lastSummary_.editsMigrated = true;
     } else if (hasProps) {
         const std::string rawBytes = platform::readFileBytes(editsPropsPath_, 6, "output_io_error");
@@ -3611,7 +3707,8 @@ void EditStoreSqlite::migrateLegacyEditsInTxLocked() {
 
         lastSummary_.editsSourceKind = "android_properties";
         setMetaValue(editsDb_, "legacy_source_kind", lastSummary_.editsSourceKind);
-        writeBackupOnce(editsPropsPath_, platform::pathFromUtf8(platform::pathToUtf8(editsPropsPath_) + ".migrated"));
+        writeBackupBytesOnce(rawBytes, platform::pathFromUtf8(platform::pathToUtf8(editsPropsPath_) + ".bak"));
+        writeBackupBytesOnce(rawBytes, platform::pathFromUtf8(platform::pathToUtf8(editsPropsPath_) + ".migrated"));
         lastSummary_.editsMigrated = true;
     }
 
@@ -3733,7 +3830,8 @@ void EditStoreSqlite::migrateLegacyPresetsInTxLocked() {
 
     setMetaValue(presetsDb_, "legacy_migrated", "1");
     setMetaValue(presetsDb_, "bridge_json_sha256", hash::sha256Bytes(rawBytes.data(), rawBytes.size()));
-    writeBackupOnce(presetsJsonPath_, platform::pathFromUtf8(platform::pathToUtf8(presetsJsonPath_) + ".migrated"));
+    writeBackupBytesOnce(rawBytes, platform::pathFromUtf8(platform::pathToUtf8(presetsJsonPath_) + ".bak"));
+    writeBackupBytesOnce(rawBytes, platform::pathFromUtf8(platform::pathToUtf8(presetsJsonPath_) + ".migrated"));
     lastSummary_.presetsMigrated = true;
 }
 
@@ -4636,9 +4734,19 @@ void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
     if (!std::filesystem::exists(editsJsonPath_, ec)) {
         return;
     }
+    uint64_t fileSize = 0;
+    const std::string statSig = readFileStatSignature(editsJsonPath_, fileSize);
+    if (fileSize > kAlwaysHashBridgeThresholdBytes && !statSig.empty() &&
+        getMetaValue(editsDb_, "bridge_json_stat") == statSig) {
+        return;
+    }
     const std::string rawBytes = platform::readFileBytes(editsJsonPath_, 6, "output_io_error");
     const std::string sha = hash::sha256Bytes(rawBytes.data(), rawBytes.size());
     if (getMetaValue(editsDb_, "bridge_json_sha256") == sha) {
+        if (fileSize > kAlwaysHashBridgeThresholdBytes && !statSig.empty() &&
+            getMetaValue(editsDb_, "bridge_json_stat") != statSig) {
+            setMetaValue(editsDb_, "bridge_json_stat", statSig);
+        }
         return;
     }
 
@@ -4690,7 +4798,10 @@ void EditStoreSqlite::syncEditWithJsonBridge(
 
     uint64_t seq = 0;
     std::string encodedJson;
+    bool wroteJsonMirror = false;
     executeWithEditsCorruptRecoveryLocked([&]() {
+        wroteJsonMirror = false;
+        encodedJson.clear();
         reconcileExternalEditsJsonLocked(isWindows);
 
         EditSyncBridgeContext ctx;
@@ -4812,70 +4923,91 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                 upMig.stepDone(editsDb_);
             }
 
-            // Project compatible edits.json (preserving both usable raw slices and isolated unusable sibling blobs)
-            std::map<std::string, std::string> recordSlices;
+            // Bounded O(1) live-row check: project legacy edits.json compatibility mirror only for
+            // small stores (<= 128 records). Large stores rely solely on O(1) SQLite WAL + .edits.notify.
+            bool projectJsonMirror = false;
             {
-                SqliteStmt rdSt(editsDb_,
-                    "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, raw_unusable_blob "
-                    "FROM edit_records WHERE deleted_tombstone = 0;");
-                while (rdSt.stepRow(editsDb_)) {
-                    const std::string pk = rdSt.colText(0);
-                    if (rdSt.colInt(4) != 0) {
-                        if (!rdSt.colIsNull(5)) {
-                            recordSlices[pk] = rdSt.colText(5);
+                SqliteStmt cntSt(editsDb_,
+                    "SELECT count(*) FROM (SELECT 1 FROM edit_records WHERE deleted_tombstone = 0 LIMIT 129);");
+                if (cntSt.stepRow(editsDb_)) {
+                    projectJsonMirror = (cntSt.colInt(0) <= kJsonBridgeMirrorMaxRecords);
+                }
+            }
+            if (projectJsonMirror) {
+                // Project compatible edits.json (preserving both usable raw slices and isolated unusable sibling blobs)
+                std::map<std::string, std::string> recordSlices;
+                {
+                    SqliteStmt rdSt(editsDb_,
+                        "SELECT photo_key, unknown_slices_json, canonical_state_json, identity_json, is_unusable, raw_unusable_blob "
+                        "FROM edit_records WHERE deleted_tombstone = 0;");
+                    while (rdSt.stepRow(editsDb_)) {
+                        const std::string pk = rdSt.colText(0);
+                        if (rdSt.colInt(4) != 0) {
+                            if (!rdSt.colIsNull(5)) {
+                                recordSlices[pk] = rdSt.colText(5);
+                            }
+                            continue;
                         }
-                        continue;
+                        std::string slice;
+                        try {
+                            const Json u = Json::parse(rdSt.colText(1));
+                            if (u.is_object() && u.contains("raw_bridge_slice") && u.at("raw_bridge_slice").is_string()) {
+                                slice = u.at("raw_bridge_slice").get<std::string>();
+                            }
+                        } catch (...) {}
+                        if (slice.empty()) {
+                            const Json idJ = Json::parse(rdSt.colText(3));
+                            const Json stJ = Json::parse(rdSt.colText(2));
+                            if (isWindows) {
+                                slice = dumpCompactJson(buildWindowsFallbackRecordFromCanonical(idJ, stJ));
+                            } else {
+                                slice = dumpCompactJson(Json{{"identity", idJ}, {"state", stJ}});
+                            }
+                        }
+                        recordSlices[pk] = std::move(slice);
                     }
-                    std::string slice;
-                    try {
-                        const Json u = Json::parse(rdSt.colText(1));
-                        if (u.is_object() && u.contains("raw_bridge_slice") && u.at("raw_bridge_slice").is_string()) {
-                            slice = u.at("raw_bridge_slice").get<std::string>();
-                        }
-                    } catch (...) {}
-                    if (slice.empty()) {
-                        const Json idJ = Json::parse(rdSt.colText(3));
-                        const Json stJ = Json::parse(rdSt.colText(2));
-                        if (isWindows) {
-                            slice = dumpCompactJson(buildWindowsFallbackRecordFromCanonical(idJ, stJ));
-                        } else {
-                            slice = dumpCompactJson(Json{{"identity", idJ}, {"state", stJ}});
-                        }
+                }
+                std::map<std::string, std::string> migSlices;
+                {
+                    SqliteStmt mgSt(editsDb_, "SELECT photo_key, migration_json FROM processing_migrations;");
+                    while (mgSt.stepRow(editsDb_)) {
+                        migSlices[mgSt.colText(0)] = mgSt.colText(1);
                     }
-                    recordSlices[pk] = std::move(slice);
                 }
-            }
-            std::map<std::string, std::string> migSlices;
-            {
-                SqliteStmt mgSt(editsDb_, "SELECT photo_key, migration_json FROM processing_migrations;");
-                while (mgSt.stepRow(editsDb_)) {
-                    migSlices[mgSt.colText(0)] = mgSt.colText(1);
-                }
-            }
 
-            std::map<std::string, std::string> rootSlices = ctx.unknownRootSlices;
-            if (isWindows) {
-                if (!migSlices.empty()) {
-                    rootSlices["MigrationReceipts"] = encodeRawMapSorted(migSlices);
+                std::map<std::string, std::string> rootSlices = ctx.unknownRootSlices;
+                if (isWindows) {
+                    if (!migSlices.empty()) {
+                        rootSlices["MigrationReceipts"] = encodeRawMapSorted(migSlices);
+                    }
+                    rootSlices["Records"] = encodeRawMapSorted(recordSlices);
+                    rootSlices["Version"] = "1";
+                } else {
+                    rootSlices["records"] = encodeRawMapSorted(recordSlices);
+                    if (!migSlices.empty()) {
+                        rootSlices["processingMigrations"] = encodeRawMapSorted(migSlices);
+                    }
+                    rootSlices["version"] = "1";
                 }
-                rootSlices["Records"] = encodeRawMapSorted(recordSlices);
-                rootSlices["Version"] = "1";
-            } else {
-                rootSlices["records"] = encodeRawMapSorted(recordSlices);
-                if (!migSlices.empty()) {
-                    rootSlices["processingMigrations"] = encodeRawMapSorted(migSlices);
-                }
-                rootSlices["version"] = "1";
+                encodedJson = encodeRawMapSorted(rootSlices);
+                setMetaValue(editsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
+                wroteJsonMirror = true;
             }
-            encodedJson = encodeRawMapSorted(rootSlices);
-
-            setMetaValue(editsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
             seq = bumpNotifySeqInTxLocked(editsDb_);
             tx.commit();
         }
     });
 
-    platform::atomicWriteBytes(editsJsonPath_, encodedJson);
+    if (wroteJsonMirror) {
+        platform::atomicWriteBytes(editsJsonPath_, encodedJson);
+        if (encodedJson.size() > kAlwaysHashBridgeThresholdBytes) {
+            uint64_t writtenSize = 0;
+            const std::string statSig = readFileStatSignature(editsJsonPath_, writtenSize);
+            if (!statSig.empty()) {
+                setMetaValue(editsDb_, "bridge_json_stat", statSig);
+            }
+        }
+    }
     writeNotifyFileLocked(editsNotifyPath_, seq);
 }
 

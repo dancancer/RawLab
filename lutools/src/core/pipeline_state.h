@@ -54,6 +54,7 @@ struct PipelineEditState {
     ToneCurveParametricConfig parametricCurve{};
     float aiDenoiseBlend = 1.0f;
     bool hasCommittedEditState = false;
+    bool retainCachesAcrossExactRender = false;
     uint64_t editStateRevision = 0;
     CanonicalEditState committedEditState{};
     MasterRecipeWbConfig masterRecipeWb{};

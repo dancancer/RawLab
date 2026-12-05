@@ -44,6 +44,8 @@ GpuMode currentHdrGpuMode() noexcept;
 bool hasScopedHdrGpuMode() noexcept;
 bool hdrGpuAvailable() noexcept;
 HdrGpuBackend activeHdrGpuBackend() noexcept;
+HdrGpuBackend lastHdrRenderBackend() noexcept;
+void setLastHdrRenderBackend(HdrGpuBackend backend) noexcept;
 size_t hdrGpuAutoMinPixels() noexcept;
 
 struct alignas(16) HdrEditGpuParams {

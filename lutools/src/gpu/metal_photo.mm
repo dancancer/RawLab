@@ -783,12 +783,14 @@ size_t metalBandBudget(id<MTLDevice> device) {
     const size_t maxLen = static_cast<size_t>(device.maxBufferLength);
 #if TARGET_OS_IPHONE
     size_t target = 48u * 1024u * 1024u;
+    constexpr uint64_t kRecDivisor = 16u;
 #else
-    size_t target = 256u * 1024u * 1024u;
+    size_t target = 1024u * 1024u * 1024u;
+    constexpr uint64_t kRecDivisor = 12u;
 #endif
     const uint64_t rec = static_cast<uint64_t>(device.recommendedMaxWorkingSetSize);
     if (rec > 0) {
-        const size_t recShare = static_cast<size_t>(std::min<uint64_t>(rec / 16u, target));
+        const size_t recShare = static_cast<size_t>(std::min<uint64_t>(rec / kRecDivisor, target));
         target = std::max<size_t>(16u * 1024u * 1024u, recShare);
     }
     return std::min<size_t>(target, maxLen);
@@ -1628,11 +1630,17 @@ bool renderPhotoMetalImpl(
     if (fullResident) {
         sony2fuji::checkProcessingCancellation();
         id<MTLBuffer> srcBuf = nil;
+#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
+        // MTLSimDevice proxies newBufferWithBytesNoCopy: via _xpc_shmem_create_with_prot,
+        // which traps (_xpc_api_misuse) on posix_memalign/malloc-backed pages on iOS Simulator.
+        const bool canZeroCopy = false;
+#else
         const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(inputSpan.pixels);
         const size_t ps = inputSpan.pageSize > 0 ? inputSpan.pageSize : sony2fuji::hostPageSizeBytes();
         const bool canZeroCopy = inputSpan.owner != nullptr && ps > 0 && (srcAddr % ps) == 0 &&
             inputSpan.alignedBytes >= inputBytes && (inputSpan.alignedBytes % ps) == 0 &&
             inputSpan.alignedBytes <= budget;
+#endif
         if (session && sourceRevision != 0 && session->sourceBuffer != nil &&
             session->sourceRevision == sourceRevision &&
             session->sourceWidth == inputWidth && session->sourceHeight == inputHeight &&
@@ -3152,6 +3160,8 @@ bool renderPhotoMetalImpl(
         kStagePostClarity = kStageTexture | kStageFilmOptics | kStagePostOptics,
     };
 
+    uint32_t fallbackBasicFieldW = 0;
+    uint32_t fallbackBasicFieldH = 0;
     if (buildBasicFieldOnGpu) {
         const RGB unitWb = renderParams.basicToneGpuUnitWB;
         const float scalarExp = renderParams.basicToneGpuScalarExposure;
@@ -3167,6 +3177,8 @@ bool renderPhotoMetalImpl(
                 }, &prepCal, srcW, srcH)
             : sony2fuji::buildBasicToneV3Field(inputSpan.pixels, inputSpan.width, inputSpan.height,
                 toSRGB, exposureWb, srcW, srcH);
+        fallbackBasicFieldW = static_cast<uint32_t>(cpuFallbackField.width);
+        fallbackBasicFieldH = static_cast<uint32_t>(cpuFallbackField.height);
         const size_t fieldCount = cpuFallbackField.slope.size();
         const size_t fieldBytes = fieldCount * 2 * sizeof(float);
         basicFieldBuffer = session
@@ -3325,6 +3337,10 @@ bool renderPhotoMetalImpl(
                 const uint32_t bandRows = work.second - work.first;
                 auto params = makeParams(workWidth, bandRows, dstWidth, dstHeight,
                     toSRGB, toFGamut, renderParams, useLUT ? &cachedLUT : nullptr, lutStrength, true);
+                if (buildBasicFieldOnGpu && fallbackBasicFieldW > 0 && fallbackBasicFieldH > 0) {
+                    params.basicFieldWidth = fallbackBasicFieldW;
+                    params.basicFieldHeight = fallbackBasicFieldH;
+                }
                 params.srcRowOffset = work.first;
                 params.fullWorkHeight = workHeight;
                 auto run = [&](id<MTLComputePipelineState> pipeline, id<MTLTexture> texture,

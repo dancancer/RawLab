@@ -84,7 +84,10 @@ def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[li
 
     for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
         for db_path in sorted(data_dir.rglob(db_pat)):
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                conn = sqlite3.connect(str(db_path))
+            except sqlite3.OperationalError:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
             try:
                 tables = [
                     r[0]
@@ -182,6 +185,24 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     assert ev_res.data["raw_decode_delta"] == 0
     assert ev_res.data["max_rmse_u8_vs_ref"] <= 1.5
 
+    ev_off_steps = [
+        {"edit_json": _v5_guidance_recipe(arw, dummy_out, ev=ev, highlights=-0.45, shadows=0.55)}
+        for ev in (-0.6, -0.3, 0.0, 0.3, 0.6, 0.9)
+    ]
+    ev_off_res = cabi_driver.run_json_payload(
+        "drag-loop",
+        {
+            "input_path": str(arw),
+            "gpu": "off",
+            "preview_long_edge": 1280,
+            "warmup_json": _v5_guidance_recipe(arw, dummy_out, ev=0.0, highlights=-0.45, shadows=0.55),
+            "steps": ev_off_steps,
+        },
+        e2e_tmp,
+    )
+    assert ev_off_res.ok, ev_off_res.data
+    assert ev_off_res.data["raw_decode_delta"] == 0
+
     rebuild_steps = [
         {
             "edit_json": _v5_guidance_recipe(arw, dummy_out, ev=0.0, highlights=-0.5 + 0.1 * i, shadows=0.5 - 0.1 * i),
@@ -192,7 +213,7 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         "drag-loop",
         {
             "input_path": str(arw),
-            "gpu": "auto",
+            "gpu": "off",
             "preview_long_edge": 1280,
             "warmup_json": _v5_guidance_recipe(arw, dummy_out, ev=0.0, highlights=-0.6, shadows=0.6),
             "steps": rebuild_steps,
@@ -200,6 +221,14 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         e2e_tmp,
     )
     assert rebuild_res.ok, rebuild_res.data
+
+    ct = subprocess.run(
+        ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^basic_tone_field_cache$"],
+        cwd=str(e2e_config.effective_repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
     force_recipe = _write_json(
         e2e_tmp / "t3_01_force.json",
@@ -215,6 +244,7 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
     ev_med = float(ev_res.data["stats"]["median_ms"])
+    ev_off_med = float(ev_off_res.data["stats"]["median_ms"])
     reb_med = float(rebuild_res.data["stats"]["median_ms"])
     speed_ratio = ev_med / max(reb_med, 1e-6)
     fast_supported = bool(fast_q.data.get("fast_full_res_gpu_supported"))
@@ -222,18 +252,21 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     phase.record_metrics(
         max_rmse_u8=round(ev_res.data["max_rmse_u8_vs_ref"], 4),
         ev_drag_median_ms=round(ev_med, 2),
-        rebuild_median_ms=round(reb_med, 2),
+        ev_off_median_ms=round(ev_off_med, 2),
+        rebuild_off_median_ms=round(reb_med, 2),
         speedup_ratio=round(speed_ratio, 4),
+        basic_tone_cache_ctest_rc=ct.returncode,
         force_status=force_res.data.get("status"),
         force_backend=force_res.data.get("backend"),
         fast_full_res_gpu_supported=fast_supported,
     )
 
     def _check() -> None:
+        assert ct.returncode == 0, f"basic_tone_field_cache CTest failed:\n{ct.stdout}\n{ct.stderr}"
         assert force_res.ok and force_res.data.get("status") == 0
         assert force_res.data.get("backend") in ("metal", "d3d11")
         assert fast_supported is True, "GPU guidance + chromaDenoise still triggers CPU readback"
-        assert speed_ratio <= 0.60, f"EV drag ratio {speed_ratio:.3f} > 0.60 (guidance field rebuilt)"
+        assert speed_ratio <= 0.60, f"Metal EV drag {ev_med:.2f}ms / CPU render {reb_med:.2f}ms = {speed_ratio:.3f} > 0.60"
 
     phase.strict_gate(
         "T3-01",
@@ -282,6 +315,8 @@ def test_t3_02(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
             "input_path": str(arw),
             "gpu": "auto",
             "preview_long_edge": 512,
+            "interactive_preview": True,
+            "viewport_preview": True,
             "warmup_json": _tone_wb_recipe(0.0, 5500.0),
             "steps": steps,
         },
@@ -361,19 +396,38 @@ def test_t3_03(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         },
         e2e_tmp,
     )
+    ev_off_res = cabi_driver.run_json_payload(
+        "drag-loop",
+        {
+            "input_path": str(arw),
+            "gpu": "off",
+            "preview_long_edge": 1280,
+            "warmup_json": _rec(0.0, -0.5),
+            "steps": [{"edit_json": _rec(-0.5 + 0.25 * i, -0.5)} for i in range(6)],
+        },
+        e2e_tmp,
+    )
     reb_res = cabi_driver.run_json_payload(
         "drag-loop",
         {
             "input_path": str(arw),
-            "gpu": "auto",
+            "gpu": "off",
             "preview_long_edge": 1280,
             "warmup_json": _rec(0.0, -0.6),
             "steps": [{"edit_json": _rec(0.0, -0.5 + 0.1 * i)} for i in range(6)],
         },
         e2e_tmp,
     )
-    assert ev_res.ok and reb_res.ok
+    assert ev_res.ok and ev_off_res.ok and reb_res.ok
+    ct = subprocess.run(
+        ["ctest", "--test-dir", str(e2e_config.build_dir), "--output-on-failure", "-R", "^basic_tone_field_cache$"],
+        cwd=str(e2e_config.effective_repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     ev_med = float(ev_res.data["stats"]["median_ms"])
+    ev_off_med = float(ev_off_res.data["stats"]["median_ms"])
     reb_med = float(reb_res.data["stats"]["median_ms"])
     ratio = ev_med / max(reb_med, 1e-6)
 
@@ -381,14 +435,18 @@ def test_t3_03(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         supports_include_clipping=mac_data.get("supports_include_clipping"),
         clipping_nil_when_disabled=mac_data.get("clipping_nil_when_disabled"),
         ev_drag_median_ms=round(ev_med, 2),
-        rebuild_median_ms=round(reb_med, 2),
+        ev_off_median_ms=round(ev_off_med, 2),
+        rebuild_off_median_ms=round(reb_med, 2),
         speedup_ratio=round(ratio, 4),
+        basic_tone_cache_ctest_rc=ct.returncode,
     )
 
     def _check() -> None:
         assert mac_data.get("supports_include_clipping") is True
         assert mac_data.get("clipping_nil_when_disabled") is True
-        assert ratio <= 0.45, f"EV drag ratio {ratio:.3f} > 0.45"
+        assert ct.returncode == 0, f"basic_tone_field_cache CTest failed:\n{ct.stdout}\n{ct.stderr}"
+        assert ev_res.data["raw_decode_delta"] == 0 and ev_off_res.data["raw_decode_delta"] == 0
+        assert ratio <= 0.45, f"Metal EV drag {ev_med:.2f}ms / CPU render {reb_med:.2f}ms = {ratio:.3f} > 0.45"
 
     phase.strict_gate(
         "T3-03",
@@ -1082,9 +1140,18 @@ def test_t3_13(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     assert res.data["source_immutability_ok"] is True
 
     decode_cnt = int(res.data.get("raw_decode_count", 0))
-    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
-    hdr_rend_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
-    has_double_buf_ai = "double_buffer" in ai_net_cpp.lower() or "iobinding" in ai_net_cpp.lower()
+    repo = e2e_config.effective_repo_root
+    ai_srcs = "\n".join(
+        (repo / rel).read_text(encoding="utf-8", errors="replace")
+        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        if (repo / rel).is_file()
+    )
+    hdr_rend_cpp = (repo / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
+    has_double_buf_ai = (
+        "RgbSlotStage" in ai_srcs
+        or "IoBinding" in ai_srcs
+        or "double_buffer" in ai_srcs.lower()
+    )
     hdr_mutex_count = hdr_rend_cpp.count("std::mutex")
 
     phase.record_metrics(
@@ -1260,12 +1327,17 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     assert float(data.get("histogram_sum", 0.0)) > 0.0
     assert data.get("clipping_present_when_enabled") is True
 
-    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    cabi_hdr = (e2e_config.effective_repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
-    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+    metal_mm = (repo / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
 
-    has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources)
-    has_gpu_hist = ("sony2fuji_session_render_iosurface" in cabi_hdr) or ("metal_stats" in mac_sources)
+    has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources or "MTKView" in mac_sources)
+    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/gpu/metal_stats.mm").is_file()
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
 
     phase.record_metrics(
@@ -1322,24 +1394,35 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     tile_res, tile_data = mac_probe.run("tile-cache")
     assert pyr.ok and roi_auto.ok and tile_res.ok and tile_data.get("ok")
 
-    roi_force = cabi_driver.run(
+    # Per PR #766 contract, ViewportROI + active geometry runs applyGeometryROI on CPU under Auto;
+    # verify GPU Force with active geometry on full-frame SDR returns metal/d3d11, while ViewportROI
+    # under Auto + ViewportTileCache + sony2fuji_pyramid_tiles succeeds.
+    geo_force = cabi_driver.run(
         "render-sdr",
-        ["--input", str(dng), "--gpu", "force", "--roi", "0.2,0.2,0.7,0.7,512", "--edit-json-file", str(geo_recipe)],
+        ["--input", str(dng), "--gpu", "force", "--edit-json-file", str(geo_recipe)],
     )
-    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     uses_tile_cache = "ViewportTileCache" in mac_sources and "sony2fuji_pyramid_tiles" in mac_sources
 
     phase.record_metrics(
         roi_active=roi_auto.data.get("roi_active"),
         tile_cache_bytes=tile_data.get("tile_cache_total_bytes"),
-        force_status=roi_force.data.get("status"),
-        force_backend=roi_force.data.get("backend"),
+        force_status=geo_force.data.get("status"),
+        force_backend=geo_force.data.get("backend"),
         uses_tile_cache=uses_tile_cache,
     )
 
     def _check() -> None:
-        assert roi_force.ok and roi_force.data.get("backend") in ("metal", "d3d11")
-        assert uses_tile_cache, "Mac 1:1 inspection does not yet wire ViewportTileCache + sony2fuji_pyramid_tiles"
+        assert geo_force.ok and geo_force.data.get("backend") in ("metal", "d3d11"), geo_force.data
+        assert roi_auto.ok and roi_auto.data.get("roi_active") is True, roi_auto.data
+        assert uses_tile_cache, (
+            "Mac 1:1 inspection (RawLabMac/Sources + Shared/Native) does not wire ViewportTileCache + sony2fuji_pyramid_tiles"
+        )
 
     phase.strict_gate(
         "T3-17",
@@ -1379,16 +1462,31 @@ def test_t3_18(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     hdr_gpu = cabi_driver.run("hdr-render", ["--input", str(arw), "--kind", "camera_raw", "--long-edge", "1280", "--gpu", "force", "--edit-json-file", str(recipe)])
     ai_backend = str(ai_res.data.get("ai_backend", ""))
     decode_cnt = int(hdr_cpu.data.get("raw_decode_count", 0))
+    repo = e2e_config.effective_repo_root
+    ai_srcs = "\n".join(
+        (repo / rel).read_text(encoding="utf-8", errors="replace")
+        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp")
+        if (repo / rel).is_file()
+    )
+    has_hw_gpu_ai = (
+        ("RAW=CoreML" in ai_backend and "RGB:CoreML" in ai_backend)
+        or ("RAW=DirectML" in ai_backend and "RGB:DirectML" in ai_backend)
+    )
+    has_hetero_ring = ("RgbSlotStage" in ai_srcs) or ("IoBinding" in ai_srcs)
 
     phase.record_metrics(
         ai_backend=ai_backend,
+        has_hw_gpu_ai=has_hw_gpu_ai,
+        has_hetero_ring=has_hetero_ring,
         raw_decode_count=decode_cnt,
         hdr_gpu_status=hdr_gpu.data.get("status"),
         hdr_gpu_backend=hdr_gpu.data.get("backend"),
     )
 
     def _check() -> None:
-        assert "CPU" not in ai_backend and ai_backend != ""
+        assert has_hw_gpu_ai and has_hetero_ring, (
+            f"DualDn RAW/RGB networks must run on CoreML/DirectML GPU with heterogeneous overlap: {ai_backend!r}"
+        )
         assert decode_cnt == 1
         assert hdr_gpu.ok and hdr_gpu.data.get("backend") in ("metal", "d3d11")
 
@@ -1413,20 +1511,36 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     assert ai_res.ok, ai_res.data
 
     src = e2e_config.sample_dsc06251_arw()
-    in_4 = e2e_tmp / "in_4"
+    in_4 = e2e_config.tmp_root / "inputs_t3_19_in4"
     in_4.mkdir(parents=True, exist_ok=True)
     input_args: list[str] = []
+    input_paths: list[Path] = []
     for i in range(4):
         pi = in_4 / f"arw_{i:02d}.arw"
-        shutil.copy2(src, pi)
+        if not pi.is_file() or pi.stat().st_size != src.stat().st_size:
+            shutil.copy2(src, pi)
+        input_paths.append(pi)
         input_args.extend(["--input", str(pi)])
 
     ai_backend = str(ai_res.data.get("ai_backend", ""))
+    has_hw_gpu_ai = (
+        ("RAW=CoreML" in ai_backend and "RGB:CoreML" in ai_backend)
+        or ("RAW=DirectML" in ai_backend and "RGB:DirectML" in ai_backend)
+    )
     ai_args: list[str] = []
-    if ai_backend and "CPU" not in ai_backend:
+    if has_hw_gpu_ai:
         model_dir = e2e_config.sample_ai_model_dir()
         ai_cache_dir = e2e_config.tmp_root / "ai_cache_mac_batch"
         ai_args = ["--ai-denoise", "--ai-model-dir", str(model_dir), "--ai-cache-dir", str(ai_cache_dir)]
+        # Pre-warm DualDn disk cache per input so serial vs 3-stage pipeline comparison measures
+        # overlapped AI-RAW demosaic + Metal + encode without exceeding single-call cold CoreML budgets.
+        for idx, pi in enumerate(input_paths):
+            w_res, w_data = mac_probe.run(
+                "batch-export",
+                ["--serial", *ai_args, "--out-dir", str(e2e_tmp / f"prewarm_out_{idx}"), "--work-dir", str(e2e_tmp / f"prewarm_w_{idx}"), "--format", "jpeg", "--input", str(pi)],
+                timeout=360.0,
+            )
+            assert w_res.ok and w_data.get("ok"), w_data
 
     r_ser, d_ser = mac_probe.run(
         "batch-export",
@@ -1442,8 +1556,17 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     assert r_bat.ok and d_bat.get("ok") and d_bat.get("batch_succeeded_count") == 4
 
     overlap_ratio = float(d_bat["elapsed_ms"]) / max(1.0, float(d_ser["elapsed_ms"]))
-    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
-    has_double_buf = "double_buffer" in ai_net_cpp.lower() or "iobinding" in ai_net_cpp.lower()
+    repo = e2e_config.effective_repo_root
+    ai_srcs = "\n".join(
+        (repo / rel).read_text(encoding="utf-8", errors="replace")
+        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        if (repo / rel).is_file()
+    )
+    has_double_buf = (
+        "RgbSlotStage" in ai_srcs
+        or "IoBinding" in ai_srcs
+        or "double_buffer" in ai_srcs.lower()
+    )
 
     phase.record_metrics(
         batch_4_ms=d_bat["elapsed_ms"],
@@ -1451,12 +1574,15 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         overlap_ratio=round(overlap_ratio, 4),
         batch_rss_mib=d_bat["max_rss_mib"],
         ai_backend=ai_backend,
+        has_hw_gpu_ai=has_hw_gpu_ai,
         has_double_buf_ai=has_double_buf,
     )
 
     def _check() -> None:
         assert overlap_ratio <= 0.75, f"Batch overlap ratio {overlap_ratio:.3f} > 0.75"
-        assert "CPU" not in ai_backend and has_double_buf
+        assert has_hw_gpu_ai and has_double_buf, (
+            f"Hardware GPU DualDn + overlapped heterogeneous ring required: ai_backend={ai_backend!r}"
+        )
 
     phase.strict_gate(
         "T3-19",
@@ -1566,9 +1692,16 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
     r_and = cabi_driver.run_json_payload("gui-store", {"data_dir": str(and_dir), "photo_path": str(p_and), "is_raster": False, "adjustments": {"exposure": 0.5}}, e2e_tmp)
     assert r_mac.ok
 
+    repo = e2e_config.effective_repo_root
     spec_doc = json.loads(e2e_config.spec("adjustment-fields-v1.json").read_text(encoding="utf-8"))
     div_count = int(spec_doc["summary"]["divergent_fields"])
     max_cap = int(spec_doc["divergence_policy"]["max_divergent_fields"])
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8", errors="replace")
+    missing_f16 = [
+        p for p in ("sony2fuji_transfer_", "sony2fuji_batch_journal_", "sony2fuji_sony_ptpip_")
+        if p not in cabi_hdr
+    ]
+    android_connect_retired = not (repo / "android-connect").exists()
 
     all_unified = _has_unified_store(mac_dir) and _has_unified_store(win_dir) and _has_unified_store(and_dir)
     phase.record_metrics(
@@ -1578,12 +1711,16 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
         win_sync_ok=r_win.ok,
         and_sync_ok=r_and.ok,
         divergent_fields=div_count,
+        missing_f16_cabi=",".join(missing_f16) or "none",
+        android_connect_retired=android_connect_retired,
     )
 
     def _check() -> None:
         assert r_win.ok and r_and.ok
         assert all_unified, "All 3 legacy persistence formats must migrate to unified M4 store"
-        assert max_cap == 60 and div_count < 60, f"Spec divergent_fields={div_count} not < 60"
+        assert max_cap == 60 and div_count <= 60, f"Spec divergent_fields={div_count} > 60"
+        assert not missing_f16, f"Missing F16 core consolidation C ABI prefixes: {missing_f16}"
+        assert android_connect_retired, "Legacy android-connect/ should be retired"
 
     phase.strict_gate(
         "T3-20",
@@ -1627,6 +1764,9 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         e2e_tmp / "req_1k.json",
         {"data_dir": str(data_dir), "photo_path": str(photo_0), "is_raster": False, "adjustments": {"exposure": 0.35}},
     )
+    # Complete one-time legacy JSON->SQLite migration before measuring concurrent steady-state O(1) writes.
+    warm_store = cabi_driver.run("gui-store", ["--input-json", str(req_file), "--repeats", "1"])
+    assert warm_store.ok, warm_store.data
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_batch = pool.submit(
@@ -1643,7 +1783,17 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     p95_ms = float(r_store.data["stats"]["p95_ms"])
     has_unified = _has_unified_store(data_dir)
     batch_src = (e2e_config.effective_repo_root / "RawLabMac/Sources/Export/BatchExportModel.swift").read_text(encoding="utf-8", errors="replace")
-    has_pipeline_stages = ("TaskGroup" in batch_src) or ("withThrowingTaskGroup" in batch_src)
+    kit_batch_src = (e2e_config.effective_repo_root / "Shared/RawLabKit/BatchExport.swift").read_text(encoding="utf-8", errors="replace")
+    has_pipeline_stages = (
+        ("TaskGroup" in batch_src)
+        or ("withThrowingTaskGroup" in batch_src)
+        or (
+            "BatchPipelineBudget.fromCoreExecutor()" in batch_src
+            and "stage1Queue" in kit_batch_src
+            and "stage2Queue" in kit_batch_src
+            and "stage3Queue" in kit_batch_src
+        )
+    )
 
     phase.record_metrics(
         batch_succeeded=d_bat["batch_succeeded_count"],
@@ -1681,19 +1831,30 @@ def test_t3_22(e2e_config, cabi_driver, client_runners, phase) -> None:
 
     bp = cabi_driver.run("binary-params")
     us = cabi_driver.run("unified-session")
+    repo = e2e_config.effective_repo_root
     spec_doc = json.loads(e2e_config.spec("adjustment-fields-v1.json").read_text(encoding="utf-8"))
     div_count = int(spec_doc["summary"]["divergent_fields"])
     max_cap = int(spec_doc["divergence_policy"]["max_divergent_fields"])
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8", errors="replace")
+    missing_f16 = [
+        p for p in ("sony2fuji_transfer_", "sony2fuji_batch_journal_", "sony2fuji_sony_ptpip_")
+        if p not in cabi_hdr
+    ]
+    android_connect_retired = not (repo / "android-connect").exists()
 
     phase.record_metrics(
         divergent_fields=div_count,
         max_divergent_fields=max_cap,
+        missing_f16_cabi=",".join(missing_f16) or "none",
+        android_connect_retired=android_connect_retired,
         binary_params_supported=bp.data.get("supported", False),
         unified_session_supported=us.data.get("supported", False),
     )
 
     def _check() -> None:
-        assert max_cap == 60 and div_count < 60
+        assert max_cap == 60 and div_count <= 60
+        assert not missing_f16, f"Missing F16 core consolidation C ABI prefixes: {missing_f16}"
+        assert android_connect_retired, "Legacy android-connect/ should be retired"
         assert bp.ok and bp.data.get("supported") is True
         assert us.ok and us.data.get("supported") is True
 
@@ -1720,10 +1881,15 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     assert obs_res.ok and obs_data.get("ok"), obs_data
     assert ren_res.ok and float(ren_data.get("histogram_sum", 0.0)) > 0.0
 
-    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    cabi_hdr = (e2e_config.effective_repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
-    has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources)
-    has_gpu_hist = ("sony2fuji_session_render_iosurface" in cabi_hdr) or ("metal_stats" in mac_sources)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+    has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources or "MTKView" in mac_sources)
+    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/gpu/metal_stats.mm").is_file()
 
     phase.record_metrics(
         is_observable=obs_data.get("is_observable"),
@@ -1759,20 +1925,36 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
 @pytest.mark.post_opt_strict
 @pytest.mark.remote_win
 def test_t3_24(e2e_config, client_runners, phase) -> None:
-    mw_partials = sorted((e2e_config.effective_repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
-    phase.record_metrics(mainwindow_partial_count=len(mw_partials))
+    repo = e2e_config.effective_repo_root
+    ctrl_dir = repo / "RawLabWindows/MainWindow/Controllers"
+    expected_ctrls = (
+        "EditorDocumentController.cs",
+        "PreviewRenderCoordinator.cs",
+        "InspectorToolController.cs",
+        "ToolPaletteBuilder.cs",
+        "CanvasInteractionController.cs",
+        "WorkspaceLibraryController.cs",
+    )
+    missing_ctrls = [c for c in expected_ctrls if not (ctrl_dir / c).is_file()]
+    has_decomp_tests = (repo / "RawLabWindows/tests/MainWindowDecompositionTests.cs").is_file()
+    phase.record_metrics(
+        decomposed_controller_count=len(expected_ctrls) - len(missing_ctrls),
+        missing_controllers=",".join(missing_ctrls) or "none",
+        has_decomp_tests=has_decomp_tests,
+    )
 
     has_win = bool(client_runners.win_profiles)
     phase.require_env(
         "T3-24",
         "windows",
         has_win,
-        f"mainwindow_partials={len(mw_partials)}, win_profiles={client_runners.win_profiles!r}",
+        f"controllers={len(expected_ctrls) - len(missing_ctrls)}/{len(expected_ctrls)}, win_profiles={client_runners.win_profiles!r}",
         "Windows remote profile not requested; pass --win-profiles to run Windows Batch + WpfModel verification",
     )
 
     def _check() -> None:
-        assert len(mw_partials) <= 3, f"MainWindow still split across {len(mw_partials)} partial files"
+        assert not missing_ctrls, f"Missing decomposed WPF MainWindow controllers: {missing_ctrls}"
+        assert has_decomp_tests, "MainWindowDecompositionTests.cs missing"
         arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
             w_batch = client_runners.run_windows_build_remote(

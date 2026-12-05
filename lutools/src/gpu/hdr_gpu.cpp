@@ -20,6 +20,7 @@ namespace {
 
 thread_local bool gHasThreadGpuMode = false;
 thread_local GpuMode gThreadGpuMode = GpuMode::Auto;
+thread_local HdrGpuBackend gLastHdrRenderBackend = HdrGpuBackend::None;
 
 bool parseEnvGpuMode(GpuMode& outMode) noexcept {
     const char* env = std::getenv("SONY2FUJI_HDR_GPU");
@@ -193,6 +194,14 @@ HdrGpuBackend activeHdrGpuBackend() noexcept {
 
 bool hdrGpuAvailable() noexcept {
     return activeHdrGpuBackend() != HdrGpuBackend::None;
+}
+
+HdrGpuBackend lastHdrRenderBackend() noexcept {
+    return gLastHdrRenderBackend;
+}
+
+void setLastHdrRenderBackend(HdrGpuBackend backend) noexcept {
+    gLastHdrRenderBackend = backend;
 }
 
 bool hdrGpuSupportsRenderOptions(const HDRRenderOptions& options, std::string* unsupportedReason) {

@@ -493,12 +493,12 @@ extension RawEditorViewModel {
 
     func applyCachedPreview(_ cached: CompletedPreview, request: PreviewRequest, renderID: UUID) {
         if let surf = cached.previewSurface {
-            setPreviewSurfaceFrame(surf)
+            setPreviewSurfaceFrame(surf, cachedImage: cached.previewImage)
         } else {
             previewImage = cached.previewImage
         }
         if let baseSurf = cached.basePreviewSurface {
-            setBasePreviewSurfaceFrame(baseSurf)
+            setBasePreviewSurfaceFrame(baseSurf, cachedImage: cached.basePreviewImage)
         } else {
             basePreviewImage = cached.basePreviewImage
         }

@@ -17,7 +17,7 @@ rawlab_mac_clangxx -std=c++17 -O2 \
     "$ROOT/tests/e2e_perf/bench/rawlab_perf_driver.cpp" \
     "${CORE_LINK[@]}" \
     "${PKG_LIBS[@]}" \
-    -lc++ -lz -framework AppKit -framework ImageIO -framework Metal -framework MetalKit -framework Foundation \
+    -lc++ -lz -framework AppKit -framework ImageIO -framework IOSurface -framework Metal -framework MetalKit -framework Foundation \
     -o "$OUT_DIR/rawlab_perf_driver"
 
 echo "[build_bench] Compiling denoise_cache_benchmark (with -include shim, source unmodified) -> $OUT_DIR/denoise_cache_benchmark"
@@ -29,7 +29,7 @@ rawlab_mac_clangxx -std=c++17 -O2 \
     "$ROOT/lutools/tests/denoise_cache_benchmark.cpp" \
     "${CORE_LINK[@]}" \
     "${PKG_LIBS[@]}" \
-    -lc++ -lz -framework AppKit -framework ImageIO -framework Metal -framework MetalKit -framework Foundation \
+    -lc++ -lz -framework AppKit -framework ImageIO -framework IOSurface -framework Metal -framework MetalKit -framework Foundation \
     -o "$OUT_DIR/denoise_cache_benchmark"
 
 CLIPPING_FLAG=""

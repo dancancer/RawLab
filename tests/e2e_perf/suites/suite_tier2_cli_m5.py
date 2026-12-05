@@ -57,8 +57,12 @@ def test_t2_f18_02(mac_probe, e2e_config, phase):
     res_tile, data_tile = mac_probe.run("tile-cache")
     assert res_tile.ok and data_tile.get("ok"), f"tile-cache failed: {res_tile.stderr} {data_tile}"
 
-    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    has_iosurface = any("IOSurface" in p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    has_iosurface = any("IOSurface" in p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     phase.record_metrics(
         tile_cache_total_bytes=data_tile.get("tile_cache_total_bytes"),
         tile_cache_evicted=data_tile.get("tile_cache_evicted_count"),
@@ -66,7 +70,9 @@ def test_t2_f18_02(mac_probe, e2e_config, phase):
     )
 
     def _check():
-        assert has_iosurface, "Mac IOSurface zero-copy display pass-through not yet implemented in RawLabMac/Sources"
+        assert has_iosurface, (
+            "Mac IOSurface zero-copy display pass-through not found in RawLabMac/Sources or Shared/Native"
+        )
 
     phase.strict_gate("T2-F18-02", _check, "Mac IOSurface zero-copy display pass-through & eviction required")
 
@@ -79,8 +85,12 @@ def test_t2_f18_03(mac_probe, e2e_config, phase):
     res, data = mac_probe.run("tile-cache")
     assert res.ok and data.get("ok"), f"tile-cache failed: {res.stderr} {data}"
 
-    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    wired_in_mac = any("ViewportTileCache" in p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    wired_in_mac = any("ViewportTileCache" in p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     phase.record_metrics(
         tile_cache_total_bytes=data.get("tile_cache_total_bytes"),
         tile_cache_count=data.get("tile_cache_count"),

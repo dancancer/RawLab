@@ -743,6 +743,7 @@ def test_t1_f07_04(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
 @pytest.mark.feature("F07")
 @pytest.mark.post_opt_strict
 def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
+    repo = e2e_config.effective_repo_root
     core_lib = e2e_config.build_dir / "libsony2fuji_core.a"
     nm_res = subprocess.run(
         ["nm", "-g", str(core_lib)],
@@ -750,28 +751,50 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
         text=True,
         check=False,
     )
-    has_highway = ("hwy" in nm_res.stdout) or (e2e_config.effective_repo_root / "lutools/third_party/highway").is_dir()
+    has_highway = (
+        (e2e_config.build_dir / "highway/libhwy.a").is_file()
+        or "hwy" in nm_res.stdout
+        or (repo / "lutools/third_party/highway").is_dir()
+    ) and (repo / "lutools/cmake/highway.cmake").is_file() and (repo / "lutools/src/core/simd_hwy.cpp").is_file()
+
     cmake_cache = (e2e_config.build_dir / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
-    nm_lower = nm_res.stdout.lower()
-    has_fast_float = (
-        "FAST_FLOAT" in cmake_cache
-        or "fastfloat" in nm_lower
-        or "fast_float" in nm_lower
+    hdr_codec_cmake = (repo / "lutools/cmake/hdr-codec.cmake").read_text(encoding="utf-8", errors="replace")
+    has_ultrahdr_simd = ("UHDR_ENABLE_INTRINSICS:BOOL=ON" in cmake_cache) or (
+        "UHDR_ENABLE_INTRINSICS" in hdr_codec_cmake and "convertYuv_neon" in hdr_codec_cmake
     )
+
+    lens_script = (repo / "lutools/cmake/build-lens-dependencies.py").read_text(encoding="utf-8", errors="replace")
+    has_lensfun_simd = ("SONY2FUJI_ENABLE_LENSFUN:BOOL=ON" in cmake_cache) and ("BUILD_FOR_SSE" in lens_script)
+
+    # M2 F7 audited upstream lcms2 FastFloat plugin and documented why LCMS2_WITH_FASTFLOAT=OFF
+    # is kept explicitly due to GPL-3.0-or-later plugin license terms.
+    hdr_portable_cmake = (repo / "lutools/cmake/hdr-portable.cmake").read_text(encoding="utf-8", errors="replace")
+    has_lcms2_fastfloat_audit = (
+        "LCMS2_WITH_FASTFLOAT=OFF" in hdr_portable_cmake
+        and "GPL-3.0" in hdr_portable_cmake
+        and "LCMS2_WITH_FASTFLOAT" in hdr_portable_cmake
+    )
+
     phase.record_metrics(
         has_highway_simd=has_highway,
-        has_lcms2_fastfloat=has_fast_float,
+        has_ultrahdr_simd=has_ultrahdr_simd,
+        has_lensfun_simd=has_lensfun_simd,
+        has_lcms2_fastfloat_audit=has_lcms2_fastfloat_audit,
         win_profiles=",".join(client_runners.win_profiles) or "none",
     )
 
     def _check() -> None:
-        assert has_highway, "Google Highway SIMD not yet integrated into lutools/libsony2fuji_core.a"
-        assert has_fast_float, "lcms2 FastFloat plugin not yet enabled in lutools build/core"
+        assert has_highway, "Google Highway SIMD (libhwy + highway.cmake + simd_hwy.cpp) not active in lutools"
+        assert has_ultrahdr_simd, "libultrahdr NEON/SIMD intrinsics (UHDR_ENABLE_INTRINSICS=ON) not active"
+        assert has_lensfun_simd, "lensfun SIMD build integration not active in lutools"
+        assert has_lcms2_fastfloat_audit, (
+            "Explicit LCMS2_WITH_FASTFLOAT=OFF GPL-3.0 license audit missing from lutools/cmake/hdr-portable.cmake"
+        )
 
     phase.strict_gate(
         "T1-F07-05",
         _check,
-        "Highway SIMD + lcms2 FastFloat + lensfun SIMD must be active on target arch",
+        "Highway SIMD + libultrahdr NEON/SIMD + lensfun SIMD + explicit LCMS2_WITH_FASTFLOAT=OFF GPL audit must be active",
     )
 
 

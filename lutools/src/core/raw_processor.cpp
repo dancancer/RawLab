@@ -2068,7 +2068,10 @@ ErrorCode ImageEncoder::savePNG(
             return mapSpngError(err);
         }
 
-        if (int err = spng_set_option(ctx, SPNG_FILTER_CHOICE, SPNG_FILTER_CHOICE_ALL); err != 0) {
+        if (int err = spng_set_option(ctx, SPNG_FILTER_CHOICE, SPNG_FILTER_CHOICE_SUB); err != 0) {
+            return mapSpngError(err);
+        }
+        if (int err = spng_set_option(ctx, SPNG_IMG_COMPRESSION_LEVEL, 1); err != 0) {
             return mapSpngError(err);
         }
 

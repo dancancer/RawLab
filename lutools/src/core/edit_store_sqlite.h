@@ -133,6 +133,12 @@ public:
     static std::unique_ptr<EditStoreSqlite> open(
         const std::filesystem::path& dataDir,
         StorePlatform platform = StorePlatform::Canonical);
+    static std::unique_ptr<EditStoreSqlite> openEditsOnly(
+        const std::filesystem::path& dataDir,
+        StorePlatform platform = StorePlatform::Canonical);
+    static std::unique_ptr<EditStoreSqlite> openPresetsOnly(
+        const std::filesystem::path& dataDir,
+        StorePlatform platform = StorePlatform::Canonical);
 
     ~EditStoreSqlite();
     EditStoreSqlite(const EditStoreSqlite&) = delete;
@@ -220,6 +226,7 @@ private:
     std::mutex presetsMutex_;
     sqlite3* editsDb_ = nullptr;
     sqlite3* presetsDb_ = nullptr;
+    bool noCkptOnClose_ = false;
     StoreMigrationSummary lastSummary_{};
 
     void ensureEditsOpenLocked(bool allowMigrate = true);

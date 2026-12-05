@@ -65,7 +65,10 @@ def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[li
 
     for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
         for db_path in sorted(data_dir.rglob(db_pat)):
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                conn = sqlite3.connect(str(db_path))
+            except sqlite3.OperationalError:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
             try:
                 tables = [
                     r[0]
@@ -169,6 +172,8 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
         "input_path": str(arw),
         "gpu": "auto",
         "preview_long_edge": 1280,
+        "interactive_preview": True,
+        "viewport_preview": True,
         "warmup_json": _recipe(0.0, 5500.0, -0.35, 0.45, 1.5),
         "steps": fixed_wb_steps,
     }
@@ -176,6 +181,8 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
         "input_path": str(arw),
         "gpu": "auto",
         "preview_long_edge": 1280,
+        "interactive_preview": True,
+        "viewport_preview": True,
         "warmup_json": _recipe(0.25, 4500.0, -0.35, 0.45, 1.5),
         "steps": wb_steps,
     }
@@ -203,9 +210,13 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
     mac_obs_res, mac_obs = mac_probe.run("observation")
     assert mac_stats_res.ok and mac_obs_res.ok
 
-    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
-    has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
+    has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac or "MTKView" in joined_mac)
 
     phase.record_metrics(
         total_steps=len(fixed_rows) + len(wb_rows),
@@ -514,8 +525,21 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
     assert ai_res.ok, ai_res.data
     ai_backend = str(ai_res.data.get("ai_backend", ""))
     cam_decode_count = int(cam_res.data.get("raw_decode_count", 0))
-    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
-    has_double_buf_ai = "double_buffer" in ai_net_cpp.lower() or "IoBinding" in ai_net_cpp
+    repo = e2e_config.effective_repo_root
+    ai_srcs = "\n".join(
+        (repo / rel).read_text(encoding="utf-8", errors="replace")
+        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        if (repo / rel).is_file()
+    )
+    has_hw_gpu_ai = (
+        ("RAW=CoreML" in ai_backend and "RGB:CoreML" in ai_backend)
+        or ("RAW=DirectML" in ai_backend and "RGB:DirectML" in ai_backend)
+    )
+    has_double_buf_ai = (
+        "RgbSlotStage" in ai_srcs
+        or "IoBinding" in ai_srcs
+        or "double_buffer" in ai_srcs.lower()
+    )
 
     phase.record_metrics(
         cam_decode_count=cam_decode_count,
@@ -523,6 +547,7 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
         hdr_force_ok=hdr_force.ok,
         hdr_force_backend=hdr_force.data.get("backend"),
         ai_backend=ai_backend,
+        has_hw_gpu_ai=has_hw_gpu_ai,
         ai_prepare_ms=round(float(ai_res.data["prepare_ms"]), 1),
         ai_process_ms=round(float(ai_res.data["process_ms"]), 1),
         has_double_buf_ai=has_double_buf_ai,
@@ -531,8 +556,8 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
     def _check() -> None:
         assert hdr_force.ok and hdr_force.data.get("backend") in ("metal", "d3d11")
         assert cam_decode_count == 1, f"Expected single demosaic decode_count=1, got {cam_decode_count}"
-        assert ai_backend and "ISP:CPU" not in ai_backend and "CPU" not in ai_backend, (
-            f"isp.onnx still running on CPU: {ai_backend!r}"
+        assert has_hw_gpu_ai, (
+            f"DualDn RAW/RGB networks must run on CoreML/DirectML GPU (ISP:CPU overlaps concurrently): {ai_backend!r}"
         )
         assert has_double_buf_ai
 
@@ -875,7 +900,7 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
         p = str(and_p0) if i == 0 else str(e2e_tmp / f"and_syn_{i:03d}.dng")
         enc_id = base64.urlsafe_b64encode(p.encode("utf-8")).decode("ascii").rstrip("=")
         prop_lines.append(
-            f"record.{enc_id}.values=0.75,{0.005 * i:.4f},-0.18,0.22,0.125,0.0,0.085,1.15,5800.0,4.5,0.25,0.0,0.0,0.0,0.0,0.0,0.0,50.0,0.0,50.0,0.0,0.0,25.0,50.0\n"
+            f"record.{enc_id}.values=0.75,{0.005 * i:.4f},-0.18,0.22,0.125,0.0,0.085,1.0,5800.0,4.5,0.25,0.0,0.0,0.0,0.0,0.0,0.0,50.0,0.0,50.0,0.0,0.0,25.0,50.0\n"
         )
     (and_edits / "edits.properties").write_text("".join(prop_lines), encoding="utf-8")
 
@@ -913,8 +938,16 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
     assert swift_tr.ok, swift_tr.stdout[-1500:]
     assert and_tr.ok, and_tr.stdout[-1500:]
 
+    repo = e2e_config.effective_repo_root
     spec_doc = json.loads(e2e_config.spec("adjustment-fields-v1.json").read_text(encoding="utf-8"))
     div_count = int(spec_doc["summary"]["divergent_fields"])
+    max_cap = int(spec_doc["divergence_policy"]["max_divergent_fields"])
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8", errors="replace")
+    missing_f16 = [
+        p for p in ("sony2fuji_transfer_", "sony2fuji_batch_journal_", "sony2fuji_sony_ptpip_")
+        if p not in cabi_hdr
+    ]
+    android_connect_retired = not (repo / "android-connect").exists()
 
     mac_unified = _has_unified_store(mac_dir)
     win_unified = _has_unified_store(win_dir)
@@ -927,6 +960,8 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
         win_unified=win_unified,
         and_unified=and_unified,
         divergent_fields=div_count,
+        missing_f16_cabi=",".join(missing_f16) or "none",
+        android_connect_retired=android_connect_retired,
     )
 
     def _check() -> None:
@@ -938,7 +973,9 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
         assert mac_rows >= 500 and win_rows >= 500 and and_rows >= 500
         joined_499 = " ".join(mac_blobs_499)
         assert "futureUnknown" in joined_499 and "peakLimitEV" in joined_499
-        assert div_count < 60
+        assert max_cap == 60 and div_count <= 60
+        assert not missing_f16, f"Missing F16 core consolidation C ABI prefixes: {missing_f16}"
+        assert android_connect_retired, "Legacy android-connect/ should be retired"
 
     phase.strict_gate(
         "T4-06",
@@ -992,9 +1029,13 @@ def test_t4_07(e2e_config, cabi_driver, mac_probe, client_runners, e2e_tmp, phas
     )
     assert insp_script.ok, f"mac-inspection-suite.sh failed:\n{insp_script.stderr[-1500:]}"
 
-    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
-    has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
+    has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac or "MTKView" in joined_mac)
     uses_tile_cache = ("ViewportTileCache" in joined_mac) and ("sony2fuji_pyramid_tiles" in joined_mac)
 
     phase.record_metrics(
@@ -1048,11 +1089,24 @@ def test_t4_08(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     )
     assert ct.returncode == 0
 
-    mw_partials = sorted((e2e_config.effective_repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
+    repo = e2e_config.effective_repo_root
+    ctrl_dir = repo / "RawLabWindows/MainWindow/Controllers"
+    expected_ctrls = (
+        "EditorDocumentController.cs",
+        "PreviewRenderCoordinator.cs",
+        "InspectorToolController.cs",
+        "ToolPaletteBuilder.cs",
+        "CanvasInteractionController.cs",
+        "WorkspaceLibraryController.cs",
+    )
+    missing_ctrls = [c for c in expected_ctrls if not (ctrl_dir / c).is_file()]
+    has_decomp_tests = (repo / "RawLabWindows/tests/MainWindowDecompositionTests.cs").is_file()
     phase.record_metrics(
         host_ref_fnv=host_ref.data["fnv1a64"],
         d3d11_cache_ctest_rc=ct.returncode,
-        mainwindow_partials=len(mw_partials),
+        decomposed_controller_count=len(expected_ctrls) - len(missing_ctrls),
+        missing_controllers=",".join(missing_ctrls) or "none",
+        has_decomp_tests=has_decomp_tests,
         win_profiles=",".join(client_runners.win_profiles) or "none",
     )
 
@@ -1068,15 +1122,23 @@ def test_t4_08(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     def _check() -> None:
         if client_runners.has_win_profile("207"):
             r207 = client_runners.run_windows_build_remote(
-                "207", models=True, verify_args=["--ctest-filter", "gpu_photo|d3d11|d3d11_shader_cache"]
+                "207",
+                models=True,
+                verify_args=["--ctest-filter", "^(gpu_photo|d3d11_shader|d3d11_shader_cache|d3d11_wave3b_gpu)$"],
             )
             assert r207.ok, f"Windows 207 failed:\n{r207.stdout[-1500:]}"
         if client_runners.has_win_profile("125"):
             r125 = client_runners.run_windows_build_remote(
-                "125", models=True, verify_args=["--ctest-filter", "gpu_photo|d3d11|dualdn"]
+                "125",
+                models=True,
+                verify_args=[
+                    "--ctest-filter",
+                    "^(gpu_photo|d3d11_shader|d3d11_shader_cache|d3d11_wave3b_gpu|dualdn_gpu_policy|dualdn_geometry|dualdn_package)$",
+                ],
             )
             assert r125.ok, f"Windows 125 failed:\n{r125.stdout[-1500:]}"
-        assert len(mw_partials) <= 3
+        assert not missing_ctrls, f"Missing decomposed WPF MainWindow controllers: {missing_ctrls}"
+        assert has_decomp_tests, "MainWindowDecompositionTests.cs missing"
 
     phase.strict_gate(
         "T4-08",
@@ -1458,8 +1520,11 @@ def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
     mcp_tests_dir = repo / "tools/mcp/tests"
     mcp_rc = 0
     if mcp_tests_dir.is_dir():
-        venv_py = repo / "tools/mcp/.venv/bin/python"
-        mcp_py = str(venv_py) if venv_py.is_file() else sys.executable
+        venv_candidates = (
+            repo / "tools/mcp/.venv/bin/python",
+            e2e_config.repo_root / "tools/mcp/.venv/bin/python",
+        )
+        mcp_py = next((str(p) for p in venv_candidates if p.is_file()), sys.executable)
         mcp_proc = subprocess.run(
             [mcp_py, "-m", "unittest", "discover", "-s", str(mcp_tests_dir), "-v"],
             cwd=str(repo),

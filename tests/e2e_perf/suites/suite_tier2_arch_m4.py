@@ -113,7 +113,10 @@ def _read_unified_blobs(data_dir: Path, photo_path: Path) -> list[str]:
     blobs: list[str] = []
     for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
         for db_path in sorted(data_dir.rglob(db_pat)):
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                conn = sqlite3.connect(str(db_path))
+            except sqlite3.OperationalError:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
             try:
                 tables = [
                     r[0]

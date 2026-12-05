@@ -5,6 +5,7 @@
 #include "core/params_binary_tlv.h"
 #include "core/pipeline.h"
 #include "ffi/session_internal.h"
+#include "gpu/hdr_gpu.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -892,7 +893,14 @@ void testHdrJsonUnificationCrossModeAndGpuForce(const fs::path& dngPath) {
                     diag.reason == SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU,
                 (std::string(label) + " must reject SONY2FUJI_GPU_FORCE with UNSUPPORTED_GPU").c_str(), __FILE__, __LINE__);
         };
-        expectGpuUnsupported(sony2fuji_hdr_render_committed(hdrGpuForce.ptr, &src.pair, &execOpts, &out.value, &diag), "render_committed");
+        if (sony2fuji::hdr::hdrGpuAvailable()) {
+            HdrPairGuard gpuOut;
+            require(sony2fuji_hdr_render_committed(hdrGpuForce.ptr, &src.pair, &execOpts, &gpuOut.value, &diag) == SONY2FUJI_STATUS_OK &&
+                    sony2fuji_session_get_last_backend(hdrGpuForce.ptr) != SONY2FUJI_BACKEND_CPU,
+                "render_committed must execute on GPU under SONY2FUJI_GPU_FORCE when HDR GPU backend is available", __FILE__, __LINE__);
+        } else {
+            expectGpuUnsupported(sony2fuji_hdr_render_committed(hdrGpuForce.ptr, &src.pair, &execOpts, &out.value, &diag), "render_committed");
+        }
         expectGpuUnsupported(sony2fuji_hdr_render_roi_committed(hdrGpuForce.ptr, &src.pair, &execOpts, &roi, &out.value, &roiRes, &diag), "render_roi_committed");
         expectGpuUnsupported(sony2fuji_hdr_render_camera_raw_roi_committed(hdrGpuForce.ptr, dngStr.c_str(), &execOpts, &roi, &out.value, &roiRes, &diag), "render_camera_raw_roi_committed");
         expectGpuUnsupported(sony2fuji_hdr_render_file_roi_committed(hdrGpuForce.ptr, dngStr.c_str(), &execOpts, &roi, &out.value, &roiRes, &diag), "render_file_roi_committed");

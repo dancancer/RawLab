@@ -145,6 +145,15 @@ void requireCpuSession(const sony2fuji_session* h, SessionLease& lease, const ch
     requireSession(h, lease, allowNull);
     if (hdrSessionForcesGPU(lease)) fail(SONY2FUJI_HDR_REASON_UNSUPPORTED_GPU, SONY2FUJI_HDR_FIELD_SESSION, msg, SONY2FUJI_STATUS_UNSUPPORTED);
 }
+RenderBackend mapHdrGpuBackend(hdr::HdrGpuBackend backend) noexcept {
+    switch (backend) {
+        case hdr::HdrGpuBackend::Metal: return RenderBackend::Metal;
+        case hdr::HdrGpuBackend::D3D11: return RenderBackend::D3d11;
+        case hdr::HdrGpuBackend::Gles: return RenderBackend::Gles;
+        case hdr::HdrGpuBackend::None: return RenderBackend::Cpu;
+    }
+    return RenderBackend::Cpu;
+}
 size_t requestSize(uint32_t v) {
     constexpr size_t sizes[] = {0, sizeof(sony2fuji_hdr_request_v1), sizeof(sony2fuji_hdr_request_v2),
         sizeof(sony2fuji_hdr_request_v3), sizeof(sony2fuji_hdr_request_v4), sizeof(sony2fuji_hdr_request_v5),
@@ -392,7 +401,10 @@ sony2fuji_status decodeCameraRawEntry(sony2fuji_session* sessionHandle, const ch
         hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? profiled.profile_path : ""};
         publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
         reportHdrProgress(1000, 1000);
-        if (session) hdrSessionDidRenderCPU(session);
+        if (session) {
+            hdrSessionDidDecodeRaw(session);
+            hdrSessionDidRenderCPU(session);
+        }
     });
 }
 
@@ -1077,7 +1089,10 @@ sony2fuji_status sony2fuji_hdr_decode_proraw(sony2fuji_session* sessionHandle, c
         reportHdrProgress(0, 1000);
         publishDecoded(hdr::decodeProRAW(file, {options->intent, options->long_edge}, std::filesystem::u8path(temporaryRoot)), file, result);
         reportHdrProgress(1000, 1000);
-        if (session) hdrSessionDidRenderCPU(session);
+        if (session) {
+            hdrSessionDidDecodeRaw(session);
+            hdrSessionDidRenderCPU(session);
+        }
     });
 }
 
@@ -1487,7 +1502,7 @@ sony2fuji_status sony2fuji_hdr_render_json(
         }
         prepareOutput(result);
         SessionLease session;
-        requireCpuSession(sessionHandle, session, "HDR computation is CPU only");
+        requireSession(sessionHandle, session);
         auto input = readPair(source);
         std::string lookPath;
         const auto options = buildHdrRenderOptionsFromJson(exec_options, edit_state_json, &session, true, &lookPath);
@@ -1502,7 +1517,7 @@ sony2fuji_status sony2fuji_hdr_render_json(
         const float hdrH = rendered.editedHeadroom, sdrH = rendered.editedSdrHeadroom;
         publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result);
         reportHdrProgress(1000, 1000);
-        hdrSessionDidRenderCPU(session);
+        hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrRenderBackend()));
     });
 }
 
@@ -1666,7 +1681,10 @@ sony2fuji_status sony2fuji_hdr_decode_camera_raw_json(
         hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? std::move(profilePath) : ""};
         publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
         reportHdrProgress(1000, 1000);
-        if (session) hdrSessionDidRenderCPU(session);
+        if (session) {
+            hdrSessionDidDecodeRaw(session);
+            hdrSessionDidRenderCPU(session);
+        }
     });
 }
 
@@ -1901,7 +1919,7 @@ sony2fuji_status sony2fuji_hdr_render_committed(
         }
         prepareOutput(result);
         SessionLease session;
-        requireCpuSession(sessionHandle, session, "HDR computation is CPU only");
+        requireSession(sessionHandle, session);
         const auto state = resolveHdrEditStateForCommitted(session);
         auto input = readPair(source);
         std::string lookPath;
@@ -1917,7 +1935,7 @@ sony2fuji_status sony2fuji_hdr_render_committed(
         const float hdrH = rendered.editedHeadroom, sdrH = rendered.editedSdrHeadroom;
         publishPair(std::move(rendered), hdrH, sdrH, input->sourceHeadroomKind, std::move(meta), result);
         reportHdrProgress(1000, 1000);
-        hdrSessionDidRenderCPU(session);
+        hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrRenderBackend()));
     });
 }
 

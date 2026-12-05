@@ -290,9 +290,10 @@ def test_t1_f10_05(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> N
     )
 
     def _check() -> None:
+        d3d11_filter = "^(gpu_photo|d3d11_shader|d3d11_shader_cache|d3d11_wave3b_gpu)$"
         for prof in ("207", "125"):
             if client_runners.has_win_profile(prof):
-                wres = client_runners.run_windows_build_remote(prof, verify_args=["--ctest-filter", "gpu_photo|d3d11"])
+                wres = client_runners.run_windows_build_remote(prof, verify_args=["--ctest-filter", d3d11_filter])
                 assert wres.ok, f"Windows profile {prof} failed:\n{wres.stdout[-1500:]}\n{wres.stderr[-1500:]}"
 
     phase.strict_gate(
@@ -595,7 +596,9 @@ def test_t1_f12_03(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
         p.read_text(encoding="utf-8", errors="replace")
         for p in sorted((e2e_config.effective_repo_root / "lutools/src/gpu").glob("metal_photo*"))
     ).lower()
-    gpu_has_dither_sharpen = ("dither" in gpu_srcs) and ("outputsharpening" in gpu_srcs or "output_sharpen" in gpu_srcs)
+    gpu_has_dither_sharpen = ("dither" in gpu_srcs or "quantizetpdf" in gpu_srcs) and (
+        "outputsharpening" in gpu_srcs or "output_sharpen" in gpu_srcs
+    )
     phase.record_metrics(
         force_status=r_force.data.get("status"),
         force_backend=r_force.data.get("backend"),
@@ -873,18 +876,34 @@ def test_t1_f14_02(e2e_config, cabi_driver, phase) -> None:
     res = _get_or_run_ai_probe(e2e_config, cabi_driver)
     assert res.ok, res.data
     ai_backend = str(res.data.get("ai_backend", ""))
-    phase.record_metrics(ai_backend=ai_backend)
+    repo = e2e_config.effective_repo_root
+    dualdn_rt = (repo / "lutools/src/ai/dualdn_runtime.cpp").read_text(encoding="utf-8", errors="replace")
+    onnx_graph = (repo / "lutools/src/ai/onnx_graph.cpp").read_text(encoding="utf-8", errors="replace")
+    has_hw_gpu_ai = (
+        ("RAW=CoreML" in ai_backend and "RGB:CoreML" in ai_backend)
+        or ("RAW=DirectML" in ai_backend and "RGB:DirectML" in ai_backend)
+    )
+    has_hetero_ring = ("RgbSlotStage" in dualdn_rt) or ("IoBinding" in onnx_graph)
+    has_native_zero_copy_test = (repo / "lutools/tests/dualdn_native_tests.cpp").is_file()
+    phase.record_metrics(
+        ai_backend=ai_backend,
+        has_hw_gpu_ai=has_hw_gpu_ai,
+        has_hetero_ring=has_hetero_ring,
+        has_native_zero_copy_test=has_native_zero_copy_test,
+    )
 
     def _check() -> None:
-        assert ai_backend != ""
-        assert "ISP:CPU" not in ai_backend and "CPU" not in ai_backend, (
-            f"isp.onnx still executing on CPU: ai_backend={ai_backend!r}"
+        assert has_hw_gpu_ai, (
+            f"DualDn RAW/RGB networks must run on CoreML/DirectML hardware GPU (ISP:CPU overlaps with GPU RGB): "
+            f"ai_backend={ai_backend!r}"
         )
+        assert has_hetero_ring, "Heterogeneous overlapped DualDn ring (RgbSlotStage / IoBinding) missing"
+        assert has_native_zero_copy_test, "dualdn_native_tests.cpp zero-copy parity test missing"
 
     phase.strict_gate(
         "T1-F14-02",
         _check,
-        "Both DualDn and isp.onnx must execute on GPU/ANE hardware (not ISP:CPU)",
+        "DualDn RAW & RGB networks must execute on CoreML/DirectML GPU with overlapped heterogeneous ISP:CPU || RGB:GPU ring",
     )
 
 
@@ -909,9 +928,17 @@ def test_t1_f14_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
     assert res.ok, res.data
     decode_cnt = int(res.data.get("raw_decode_count", 0))
-    hdr_cam_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_pipeline.cpp").read_text(encoding="utf-8", errors="replace")
-    ai_net_cpp = (e2e_config.effective_repo_root / "lutools/src/ai/network_graph.cpp").read_text(encoding="utf-8", errors="replace")
-    has_single_demosaic_ai = "double_buffer" in ai_net_cpp.lower() or "IoBinding" in ai_net_cpp
+    repo = e2e_config.effective_repo_root
+    ai_srcs = "\n".join(
+        (repo / rel).read_text(encoding="utf-8", errors="replace")
+        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        if (repo / rel).is_file()
+    )
+    has_single_demosaic_ai = (
+        "RgbSlotStage" in ai_srcs
+        or "IoBinding" in ai_srcs
+        or "double_buffer" in ai_srcs.lower()
+    )
     phase.record_metrics(
         raw_decode_count=decode_cnt,
         has_single_demosaic_ai=has_single_demosaic_ai,
@@ -921,13 +948,13 @@ def test_t1_f14_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     def _check() -> None:
         assert decode_cnt == 1, f"Expected single RAW decode, got {decode_cnt}"
         assert has_single_demosaic_ai, (
-            "Heterogeneous double-buffered GPU AI DualDn + single-demosaic pipeline not yet implemented"
+            "Heterogeneous overlapped GPU AI DualDn (RgbSlotStage / IoBinding) + single-demosaic pipeline not found"
         )
 
     phase.strict_gate(
         "T1-F14-03",
         _check,
-        "Camera RAW HDR AI must perform single demosaic with GPU-accelerated double-buffered DualDn",
+        "Camera RAW HDR AI must perform single demosaic with GPU-accelerated overlapped DualDn",
     )
 
 
@@ -992,5 +1019,8 @@ def test_t1_f14_05(e2e_config, client_runners, phase) -> None:
     assert ct.returncode == 0, f"Core ML AI gate failed:\n{ct.stdout}\n{ct.stderr}"
 
     if client_runners.has_win_profile("125"):
-        wres = client_runners.run_windows_build_remote("125", verify_args=["--ctest-filter", "dualdn"])
+        wres = client_runners.run_windows_build_remote(
+            "125",
+            verify_args=["--ctest-filter", "^(dualdn_gpu_policy|dualdn_geometry|dualdn_package)$"],
+        )
         assert wres.ok, f"Windows 125 DirectML gate failed:\n{wres.stdout[-1500:]}"

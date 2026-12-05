@@ -311,13 +311,15 @@ RenderStatus Pipeline::finishOutput(
          params.outputTarget != RenderOutputTarget::GpuSurface)) {
         viewportCache_->roiGuideCache = {};
         clearViewportRawCache();
-        if (rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
-            rawCache_->rawCache.reset();
-            rawCache_->resetProcessorAndWbValidity();
-        }
-        if (runtime_) {
-            runtime_->releaseGpuSourceCaches();
-            runtime_->releaseGpuWorkspaces();
+        if (!state_->retainCachesAcrossExactRender) {
+            if (rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
+                rawCache_->rawCache.reset();
+                rawCache_->resetProcessorAndWbValidity();
+            }
+            if (runtime_) {
+                runtime_->releaseGpuSourceCaches();
+                runtime_->releaseGpuWorkspaces();
+            }
         }
     }
     if (!gpuAppliedGeometry && !gpuWroteDirectBuffer) {

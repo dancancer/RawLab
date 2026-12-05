@@ -25,6 +25,10 @@ uint64_t Pipeline::rawDecodeCount() const noexcept {
     return rawCache_->rawDecodeCount;
 }
 
+void Pipeline::didDecodeRaw() noexcept {
+    ++rawCache_->rawDecodeCount;
+}
+
 PreviewExposureDiagnostics Pipeline::previewExposureDiagnostics() const {
     return rawCache_->previewExposureCache.diagnostics();
 }

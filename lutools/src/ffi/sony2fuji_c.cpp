@@ -3,6 +3,7 @@
 #include "core/edit_recipe_params.h"
 #include "core/hdr_pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
+#include "sony2fuji/worker_session.h"
 
 #include "core/cpu_executor.h"
 #include "core/hsl_probe.h"
@@ -299,6 +300,23 @@ bool hdrSessionUsesLegacySonyCrop(const SessionLease& session) {
 void hdrSessionDidRenderCPU(const SessionLease& session) {
     if (auto* raw = session.raw()) raw->pipeline.didRenderCpu();
 }
+
+void hdrSessionDidRenderBackend(const SessionLease& session, sony2fuji::RenderBackend backend) {
+    if (auto* raw = session.raw()) raw->pipeline.didRenderBackend(backend);
+}
+
+void hdrSessionDidDecodeRaw(const SessionLease& session) {
+    if (auto* raw = session.raw()) raw->pipeline.didDecodeRaw();
+}
+
+namespace sony2fuji {
+void workerSessionRetainCachesAcrossExactRender(sony2fuji_session* handle, bool enabled) {
+    SessionLease lease;
+    if (SessionLease::acquire(handle, lease)) {
+        if (auto* raw = lease.raw()) raw->pipeline.setRetainCachesAcrossExactRender(enabled);
+    }
+}
+}  // namespace sony2fuji
 
 sony2fuji::ProcessingCancellation hdrSessionCancellation(const SessionLease& session) {
     const auto* raw = session.constRaw();

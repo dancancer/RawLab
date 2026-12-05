@@ -105,6 +105,18 @@ class AgentCommands(unittest.TestCase):
         hdr=sys.platform!="darwin" or tuple(map(int,platform.mac_ver()[0].split(".")[:2]))>=(15,0)
         declared = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         proraw = "proraw" in declared["input_types"]
+        gpu_disabled = False
+        cmake_cache = CLI.parent / "CMakeCache.txt"
+        if cmake_cache.is_file():
+            cache_text = cmake_cache.read_text(encoding="utf-8", errors="replace")
+            if "SONY2FUJI_ENABLE_GPU:BOOL=OFF" in cache_text:
+                gpu_disabled = True
+        if not gpu_disabled and sys.platform == "darwin":
+            expected_gpu_backend, expected_gpu_force = "metal", "supported"
+        elif not gpu_disabled and sys.platform == "win32":
+            expected_gpu_backend, expected_gpu_force = "d3d11", "supported"
+        else:
+            expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
             "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20],
             "commands": [
@@ -140,6 +152,8 @@ class AgentCommands(unittest.TestCase):
                     self.assertEqual(capabilities["detail_adjustments"], ["sharpening", "clarity", "dehaze", "denoise"])
                     self.assertEqual(capabilities["look_recipe_version"], 13)
                     self.assertEqual(capabilities["look_profile"], "display-linear-srgb-v1")
+                    self.assertEqual(capabilities["backend"], expected_gpu_backend)
+                    self.assertEqual(capabilities["gpu_force"], expected_gpu_force)
                 x3f = result["result"]["x3f"]
                 self.assertIs(type(x3f["normal_available"]), bool)
                 self.assertEqual(x3f["recipe_min_version"], 7)
@@ -165,8 +179,8 @@ class AgentCommands(unittest.TestCase):
                 self.assertEqual(result["result"]["output_sharpening"], ["off", "low", "standard", "high"])
                 self.assertEqual(result["result"]["atmosphere"], {
                     "version": 1, "recipe_min_version": 5, "range": [-1, 1],
-                    "fields": ["effects.clarity", "effects.dehaze"], "backend": "cpu",
-                    "gpu_force": "unsupported", "preview": "complete_source",
+                    "fields": ["effects.clarity", "effects.dehaze"], "backend": expected_gpu_backend,
+                    "gpu_force": expected_gpu_force, "preview": "complete_source",
                 })
                 if sys.platform in ("darwin", "win32"):
                     self.assertEqual(result["result"]["raster_input"]["max_pixels"], 128_000_000)

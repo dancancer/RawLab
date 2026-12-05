@@ -7,6 +7,7 @@
 #include "core/parallel_pixels.h"
 #include "core/photo_tone_curve.h"
 #include "gpu/hdr_gpu.h"
+#include "platform/hdr_image.h"
 
 #include <algorithm>
 #include <array>
@@ -453,15 +454,21 @@ HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o
 
 HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o, GpuMode gpuMode) {
     validateRenderInput(source, o);
+    hdr::setLastHdrRenderBackend(hdr::HdrGpuBackend::None);
     if (gpuMode != GpuMode::Off) {
         HDRImagePair gpuOut;
         hdr::HdrGpuOutcome outcome;
         if (hdr::hdrGpuRenderPair(source, nullptr, o, gpuMode, gpuOut, &outcome)) {
+            hdr::setLastHdrRenderBackend(outcome.backend);
             reportHdrProgress(1000, 1000);
             return gpuOut;
         }
         if (gpuMode == GpuMode::Force) {
-            throw std::runtime_error(outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message);
+            throw hdr::Error(
+                RenderStatus::Unsupported,
+                kHdrReasonUnsupportedGpu,
+                kHdrFieldSession,
+                outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message.c_str());
         }
     }
     HDRImagePair result;
@@ -534,15 +541,21 @@ HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& o) {
 
 HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& o, GpuMode gpuMode) {
     validateRenderInput(source, o);
+    hdr::setLastHdrRenderBackend(hdr::HdrGpuBackend::None);
     if (gpuMode != GpuMode::Off) {
         HDRImagePair gpuOut;
         hdr::HdrGpuOutcome outcome;
         if (hdr::hdrGpuRenderPair(source, &source, o, gpuMode, gpuOut, &outcome)) {
+            hdr::setLastHdrRenderBackend(outcome.backend);
             reportHdrProgress(1000, 1000);
             return gpuOut;
         }
         if (gpuMode == GpuMode::Force) {
-            throw std::runtime_error(outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message);
+            throw hdr::Error(
+                RenderStatus::Unsupported,
+                kHdrReasonUnsupportedGpu,
+                kHdrFieldSession,
+                outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message.c_str());
         }
     }
     return renderHDRPairOwned(std::move(source), o);

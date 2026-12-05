@@ -7,6 +7,7 @@
 #include "core/pipeline.h"
 #include "core/processing_cancellation.h"
 #include "core/wavelet_cache.h"
+#include "gpu/photo_gpu.h"
 #include "sony2fuji/lens_correction.h"
 
 #include <cstdint>
@@ -15,6 +16,20 @@
 #include <string>
 
 namespace sony2fuji {
+
+inline GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
+    switch (fault) {
+    case GpuBackendFault::GpuDisabled: return GpuFallbackReason::GpuDisabled;
+    case GpuBackendFault::NoAdapter: return GpuFallbackReason::NoAdapter;
+    case GpuBackendFault::Cooldown: return GpuFallbackReason::Cooldown;
+    case GpuBackendFault::FilterError: return GpuFallbackReason::FilterError;
+    case GpuBackendFault::UnsupportedCapability: return GpuFallbackReason::UnsupportedCapability;
+    case GpuBackendFault::DeviceError:
+    case GpuBackendFault::None:
+    default:
+        return GpuFallbackReason::DeviceError;
+    }
+}
 
 struct PipelineFieldCaches {
     struct BasicToneFieldCacheEntry {

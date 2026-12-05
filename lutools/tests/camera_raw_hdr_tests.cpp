@@ -714,9 +714,12 @@ int main(int argc, char** argv) {
         require(sony2fuji_session_set_gpu_config(session.value, &gpu) == SONY2FUJI_STATUS_OK,
               "could not configure GPU Auto");
         auto start = Clock::now();
+        const uint64_t rawDecodesBefore = sony2fuji_session_get_raw_decode_count(session.value);
         require(sony2fuji_hdr_decode_camera_raw(session.value, input, &options, &preview.value, &diagnostic)
                   == SONY2FUJI_STATUS_OK && sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
               "RAW preview failed to report its CPU fallback");
+        require(sony2fuji_session_get_raw_decode_count(session.value) == rawDecodesBefore + 1,
+              "camera RAW HDR decode did not increment session raw_decode_count");
         require(std::max(preview.value.hdr.width, preview.value.hdr.height) == options.long_edge && preview.value.is_proxy &&
               preview.value.native_width == info.width && preview.value.native_height == info.height &&
               preview.value.source_headroom_kind == SONY2FUJI_HDR_HEADROOM_UNKNOWN,

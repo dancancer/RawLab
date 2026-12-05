@@ -48,28 +48,42 @@ def test_t1_f18_01(e2e_config, mac_probe, cabi_driver, phase) -> None:
     res, data = mac_probe.run("render-stats", ["--input", str(arw), "--long-edge", "1280"])
     assert res.ok, data
 
-    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
-    has_iosurface_layer = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
+    has_iosurface_layer = ("IOSurface" in joined_mac) and (
+        "CAMetalLayer" in joined_mac or "MTKView" in joined_mac
+    )
 
-    cabi_hdr = (e2e_config.effective_repo_root / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
-    has_gpu_histogram_abi = "sony2fuji_session_render_iosurface" in cabi_hdr or "metal_stats" in joined_mac
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+    has_surface_abi = "sony2fuji_session_render_surface" in cabi_hdr
+    has_metal_stats = (repo / "lutools/src/gpu/metal_stats.mm").is_file()
+    has_gpu_histogram_abi = has_surface_abi and has_metal_stats
 
     phase.record_metrics(
         backend=data.get("backend"),
         histogram_sum=data.get("histogram_sum"),
         has_iosurface_layer=has_iosurface_layer,
+        has_surface_abi=has_surface_abi,
+        has_metal_stats=has_metal_stats,
         has_gpu_histogram_abi=has_gpu_histogram_abi,
     )
 
     def _check() -> None:
-        assert has_iosurface_layer, "RawLabMac does not yet use IOSurface + CAMetalLayer SDR display pass-through"
-        assert has_gpu_histogram_abi, "GPU histogram + IOSurface pass-through ABI not yet wired"
+        assert has_iosurface_layer, (
+            "RawLabMac/Sources + Shared/Native do not wire IOSurface + CAMetalLayer/MTKView SDR display pass-through"
+        )
+        assert has_gpu_histogram_abi, (
+            "M5 sony2fuji_session_render_surface C ABI or lutools/src/gpu/metal_stats.mm GPU histogram missing"
+        )
 
     phase.strict_gate(
         "T1-F18-01",
         _check,
-        "Mac must use IOSurface + CAMetalLayer SDR pass-through and metal_stats.mm GPU histogram",
+        "Mac must use IOSurface + CAMetalLayer/MTKView SDR pass-through, sony2fuji_session_render_surface, and metal_stats.mm",
     )
 
 
@@ -91,8 +105,12 @@ def test_t1_f18_02(e2e_config, mac_probe, client_runners, e2e_tmp, phase) -> Non
     )
     assert vp_res.ok, f"viewport-preview.sh failed:\n{vp_res.stderr[-1500:]}"
 
-    mac_sources = list((e2e_config.effective_repo_root / "RawLabMac/Sources").rglob("*.swift"))
-    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in mac_sources)
+    repo = e2e_config.effective_repo_root
+    apple_sources = [
+        *list((repo / "RawLabMac/Sources").rglob("*.swift")),
+        *list((repo / "Shared/Native").rglob("*.swift")),
+    ]
+    joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     inspection_uses_tile_cache = "ViewportTileCache" in joined_mac and "sony2fuji_pyramid_tiles" in joined_mac
     phase.record_metrics(
         tile_cache_bytes=data.get("tile_cache_total_bytes"),
@@ -102,7 +120,7 @@ def test_t1_f18_02(e2e_config, mac_probe, client_runners, e2e_tmp, phase) -> Non
 
     def _check() -> None:
         assert inspection_uses_tile_cache, (
-            "RawLabMac 1:1 inspection does not yet connect ViewportTileCache + sony2fuji_pyramid_tiles"
+            "RawLabMac/Sources + Shared/Native 1:1 inspection does not connect ViewportTileCache + sony2fuji_pyramid_tiles"
         )
 
     phase.strict_gate(
@@ -543,20 +561,36 @@ def test_t1_f20_04(mac_probe, phase) -> None:
 @pytest.mark.post_opt_strict
 @pytest.mark.remote_win
 def test_t1_f20_05(e2e_config, client_runners, phase) -> None:
-    mw_partials = sorted((e2e_config.effective_repo_root / "RawLabWindows").glob("**/MainWindow*.cs"))
-    phase.record_metrics(mainwindow_partial_count=len(mw_partials))
+    repo = e2e_config.effective_repo_root
+    ctrl_dir = repo / "RawLabWindows/MainWindow/Controllers"
+    expected_ctrls = (
+        "EditorDocumentController.cs",
+        "PreviewRenderCoordinator.cs",
+        "InspectorToolController.cs",
+        "ToolPaletteBuilder.cs",
+        "CanvasInteractionController.cs",
+        "WorkspaceLibraryController.cs",
+    )
+    missing_ctrls = [c for c in expected_ctrls if not (ctrl_dir / c).is_file()]
+    has_decomp_tests = (repo / "RawLabWindows/tests/MainWindowDecompositionTests.cs").is_file()
+    phase.record_metrics(
+        decomposed_controller_count=len(expected_ctrls) - len(missing_ctrls),
+        missing_controllers=",".join(missing_ctrls) or "none",
+        has_decomp_tests=has_decomp_tests,
+    )
 
     has_win = bool(client_runners.win_profiles)
     phase.require_env(
         "T1-F20-05",
         "windows",
         has_win,
-        f"mainwindow_partials={len(mw_partials)}, win_profiles={client_runners.win_profiles!r}",
+        f"controllers={len(expected_ctrls) - len(missing_ctrls)}/{len(expected_ctrls)}, win_profiles={client_runners.win_profiles!r}",
         "Windows remote profile not requested; pass --win-profiles to run WpfModel + UIA checks",
     )
 
     def _check() -> None:
-        assert len(mw_partials) <= 3
+        assert not missing_ctrls, f"Missing decomposed WPF MainWindow controllers: {missing_ctrls}"
+        assert has_decomp_tests, "MainWindowDecompositionTests.cs missing"
         arw = e2e_config.sample_dsc06251_arw()
         for prof in client_runners.win_profiles:
             wres = client_runners.run_windows_build_remote(

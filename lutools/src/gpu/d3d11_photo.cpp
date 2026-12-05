@@ -22,6 +22,9 @@
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+#ifdef RGB
+#undef RGB
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -354,7 +357,7 @@ struct D3D11PhotoRenderer::Impl {
                     const size_t vram = chosenDesc.DedicatedVideoMemory > 0
                         ? static_cast<size_t>(chosenDesc.DedicatedVideoMemory)
                         : static_cast<size_t>(chosenDesc.SharedSystemMemory);
-                    residentBudget = std::clamp<size_t>(vram / 16u, kPhotoTileBytes, size_t(256) * 1024 * 1024);
+                    residentBudget = std::clamp<size_t>(vram / 16u, kPhotoTileBytes, size_t(1024) * 1024 * 1024);
                 }
                 break;
             }
@@ -2307,7 +2310,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.sourceHeight = input.height;
             }
             if (buildBasicFieldOnGpu) {
-                const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB(1.0f, 1.0f, 1.0f);
+                const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
                 const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
                 c.buildBasicFieldGpu(c.source, inputW, inputH, gpuBasicFieldW, gpuBasicFieldH,
                     toSrgb, unitWb, scalarExp, revision, params);
@@ -2643,7 +2646,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         dc.slope.assign(f, f + atmoCount);
                         dc.intercept.assign(f + atmoCount, f + 2u * atmoCount);
                         dc.variance.assign(f + 2u * atmoCount, f + 3u * atmoCount);
-                        dc.airlight = RGB(f[3u * atmoCount], f[3u * atmoCount + 1u], f[3u * atmoCount + 2u]);
+                        dc.airlight = RGB{f[3u * atmoCount], f[3u * atmoCount + 1u], f[3u * atmoCount + 2u]};
                     });
                 }
                 if (builtGpuClarity && params.clarityCache && builtClarityKey != 0) {
@@ -2703,7 +2706,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             c.releaseSourceCache();
         }
         if (buildBasicFieldOnGpu) {
-            const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB(1.0f, 1.0f, 1.0f);
+            const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
             const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
             const RGB exposureWb(scalarExp * unitWb.r, scalarExp * unitWb.g, scalarExp * unitWb.b);
             const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : input.width;

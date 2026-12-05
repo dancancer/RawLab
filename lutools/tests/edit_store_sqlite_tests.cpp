@@ -178,6 +178,8 @@ void testMacLegacyMigrationAndX1Isolation() {
     assert(sum.editsSourceKind == "macos_json");
     assert(sum.migratedEditCount == 3);
     assert(sum.migratedMigrationCount == 1);
+    assert(std::filesystem::exists(dataDir / "Edits" / "edits.json.bak"));
+    assert(readRaw(dataDir / "Edits" / "edits.json.bak") == macRaw);
     assert(std::filesystem::exists(dataDir / "Edits" / "edits.json.migrated"));
     assert(readRaw(dataDir / "Edits" / "edits.json.migrated") == macRaw);
 
@@ -1547,6 +1549,62 @@ void testWindowsTombstoneThenMixedCaseBridgeSync() {
     assert(store->getEdit("c:\\photos\\img.arw", true, e) && e.deletedTombstone);
 }
 
+void testLargeStoreBridgeO1IncrementalSyncAndBackup() {
+    TempDirGuard guard("rawlab-sqlite-large-bridge-o1");
+    const auto dataDir = guard.dir / "data";
+    const auto editsJsonPath = dataDir / "Edits" / "edits.json";
+
+    Json recs = Json::object();
+    for (int i = 0; i < 300; ++i) {
+        const std::string p = "/Synthetic/Photo_" + std::to_string(i) + ".DNG";
+        recs[p] = {
+            {"identity", {{"path", p}, {"size", 4096}, {"modified", 750000000.0 + i}, {"fileNumber", 1000 + i}}},
+            {"state", {{"filmID", ""}, {"settings", {{"exposure", 0.0}}}}},
+        };
+    }
+    const std::string legacyRaw = Json{{"version", 1}, {"records", recs}}.dump();
+    writeRaw(editsJsonPath, legacyRaw);
+
+    // First open migrates legacy edits.json -> edits.db + creates lossless .bak and .migrated
+    {
+        auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        assert(std::filesystem::exists(dataDir / "Edits" / "edits.json.bak"));
+        assert(readRaw(dataDir / "Edits" / "edits.json.bak") == legacyRaw);
+        assert(std::filesystem::exists(dataDir / "Edits" / "edits.json.migrated"));
+    }
+
+    // Subsequent incremental bridge writes must stay O(1), update edits.db + .edits.notify,
+    // and NOT rewrite edits.json or clobber edits.db with stale legacy edits.json.
+    for (int iter = 0; iter < 5; ++iter) {
+        auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        const double expVal = 0.25 * (iter + 1);
+        store->syncEditWithJsonBridge(false, "/Synthetic/Photo_0.DNG",
+            [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+                assert(ctx.existingRecordJson.has_value());
+                EditStoreSqlite::EditSyncBridgeUpdate upd;
+                upd.identityJson = R"({"path":"/Synthetic/Photo_0.DNG","size":4096,"modified":750000000.0,"fileNumber":1000})";
+                upd.canonicalStateJson = Json{{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", expVal}}}}.dump();
+                upd.rawRecordSlice = Json{
+                    {"identity", {{"path", "/Synthetic/Photo_0.DNG"}, {"size", 4096}, {"modified", 750000000.0}, {"fileNumber", 1000}}},
+                    {"state", {{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", expVal}}}}}
+                }.dump();
+                upd.updatedAtMs = 1700000000000LL + iter;
+                return upd;
+            });
+    }
+
+    // Legacy edits.json remains untouched (no O(N) rewrite), while edits.db holds latest update.
+    assert(readRaw(editsJsonPath) == legacyRaw);
+    auto verifyStore = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    EditRecordEntry e0;
+    assert(verifyStore->getEdit("/Synthetic/Photo_0.DNG", false, e0));
+    const Json s0 = Json::parse(e0.canonicalStateJson);
+    assert(s0.at("filmID") == "builtin:provia");
+    assert(std::abs(s0.at("settings").at("exposure").get<double>() - 1.25) < 1e-9);
+    EditRecordEntry e299;
+    assert(verifyStore->getEdit("/Synthetic/Photo_299.DNG", false, e299));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1573,6 +1631,7 @@ int main(int argc, char** argv) {
     testMacV1EnglishSceneAndNegZeroIdentityRootUnknown();
     testMidSessionSqliteCorruptRecoveryAllOperations();
     testWindowsTombstoneThenMixedCaseBridgeSync();
+    testLargeStoreBridgeO1IncrementalSyncAndBackup();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

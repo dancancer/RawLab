@@ -43,7 +43,9 @@ def build_bench_ps(
     ws_q = br.ps_quote(settings["workspace"])
     inc_q = br.ps_quote(incoming)
     prof_q = br.ps_quote(profile_name)
-    warp_dir_q = br.ps_quote("C:/RawLabBuild/e2e-perf-baseline/d3d11-warp-build")
+    warp_parent = settings["workspace"].replace("\\", "/").rstrip("/")
+    warp_parent = warp_parent.rsplit("/", 1)[0] if "/" in warp_parent else "C:/RawLabBuild/e2e-perf-after"
+    warp_dir_q = br.ps_quote(f"{warp_parent}/d3d11-warp-build")
 
     return f"""
 $ErrorActionPreference = 'Stop'
@@ -341,7 +343,7 @@ def run_profile(
                 "--ai-denoise",
                 "--raw", str(raw_arw),
                 "--ctest-filter",
-                "^(d3d11_shader|gpu_photo|acceleration_DSC06251|acceleration_DJI_20250602164503_0444_D)$",
+                "^(d3d11_shader|gpu_photo|acceleration_sony_windows|acceleration_sony_bundled_2383|acceleration_DJI_20250602164503_0444_D)$",
             ]
         print(f"[Win:{profile_name}] Running build-remote.py --verify...", flush=True)
         t0 = time.perf_counter()

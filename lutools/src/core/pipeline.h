@@ -224,15 +224,18 @@ public:
 
     void setInteractivePreview(bool enabled) noexcept;
     void setViewportPreview(bool enabled) noexcept;
+    void setRetainCachesAcrossExactRender(bool enabled) noexcept;
     RenderStatus setViewportRoi(const ViewportRoiConfig& roi) noexcept;
     ViewportRoiResult viewportRoiResult() const noexcept;
 
     RenderBackend lastBackend() const noexcept;
     void didRenderCpu() noexcept;
+    void didRenderBackend(RenderBackend backend) noexcept;
     UnsupportedReason unsupportedReason() const noexcept;
     GpuFallbackReason gpuFallbackReason() const noexcept;
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
+    void didDecodeRaw() noexcept;
     uint64_t dehazeAnalysisBuilds() const noexcept;
     uint64_t clarityFieldBuilds() const noexcept;
     uint64_t viewportResizeBuilds() const noexcept;

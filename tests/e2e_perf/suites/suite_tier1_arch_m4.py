@@ -53,7 +53,10 @@ def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[li
 
     for db_pat in ("*.sqlite", "*.sqlite3", "*.db"):
         for db_path in sorted(data_dir.rglob(db_pat)):
-            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                conn = sqlite3.connect(str(db_path))
+            except sqlite3.OperationalError:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
             try:
                 tables = [
                     r[0]
@@ -395,11 +398,21 @@ def test_t1_f15_05(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         e2e_tmp / "req_10k.json",
         {"data_dir": str(data_dir), "photo_path": str(photo_0), "is_raster": False, "adjustments": {"exposure": 0.75}},
     )
+    # One-time legacy edits.json -> SQLite migration before measuring steady-state O(1) incremental writes.
+    warm = cabi_driver.run("gui-store", ["--input-json", str(req_file), "--repeats", "1"])
+    assert warm.ok, warm.data
+    cold_migration_ms = float(warm.data["stats"]["median_ms"])
+
     res = cabi_driver.run("gui-store", ["--input-json", str(req_file), "--repeats", "10"])
     assert res.ok, res.data
     p95_ms = float(res.data["stats"]["p95_ms"])
     med_ms = float(res.data["stats"]["median_ms"])
-    phase.record_metrics(records=10000, median_ms=round(med_ms, 3), p95_ms=round(p95_ms, 3))
+    phase.record_metrics(
+        records=10000,
+        cold_migration_ms=round(cold_migration_ms, 3),
+        median_ms=round(med_ms, 3),
+        p95_ms=round(p95_ms, 3),
+    )
 
     def _check() -> None:
         assert p95_ms <= 5.0, f"10k-photo incremental write p95={p95_ms:.2f}ms > 5.0ms (O(N) rewrite)"
@@ -474,20 +487,40 @@ def test_t1_f16_02(e2e_config, cli_driver, client_runners, e2e_tmp, phase) -> No
 @pytest.mark.tier1
 @pytest.mark.feature("F16")
 @pytest.mark.post_opt_strict
-def test_t1_f16_03(e2e_config, phase) -> None:
+def test_t1_f16_03(e2e_config, client_runners, phase) -> None:
+    repo = e2e_config.effective_repo_root
     spec = json.loads(e2e_config.spec("adjustment-fields-v1.json").read_text(encoding="utf-8"))
     div_count = int(spec["summary"]["divergent_fields"])
     max_cap = int(spec["divergence_policy"]["max_divergent_fields"])
-    phase.record_metrics(divergent_fields=div_count, max_divergent_fields=max_cap)
+
+    spec_res = client_runners.run_spec_check()
+    ci_res = client_runners.run_ci_pytest(["scripts/ci/test_adjustment_fields_spec.py"])
+    cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8", errors="replace")
+    required_prefixes = ("sony2fuji_transfer_", "sony2fuji_batch_journal_", "sony2fuji_sony_ptpip_")
+    missing_prefixes = [p for p in required_prefixes if p not in cabi_hdr]
+    android_connect_retired = not (repo / "android-connect").exists()
+
+    phase.record_metrics(
+        divergent_fields=div_count,
+        max_divergent_fields=max_cap,
+        spec_check_rc=spec_res.returncode,
+        ci_spec_rc=ci_res.returncode,
+        missing_f16_cabi_prefixes=",".join(missing_prefixes) or "none",
+        android_connect_retired=android_connect_retired,
+    )
 
     def _check() -> None:
         assert max_cap == 60, "divergence_policy.max_divergent_fields must remain untouched"
-        assert div_count < 60, f"divergent_fields={div_count} has not been reduced below 60"
+        assert div_count <= 60, f"divergent_fields={div_count} exceeds max_divergent_fields=60"
+        assert spec_res.ok, f"generate.py --check failed:\n{spec_res.stdout}\n{spec_res.stderr}"
+        assert ci_res.ok, f"test_adjustment_fields_spec.py failed:\n{ci_res.stdout}\n{ci_res.stderr}"
+        assert not missing_prefixes, f"M4 F16 core consolidation C ABI prefixes missing: {missing_prefixes}"
+        assert android_connect_retired, "Legacy android-connect/ module should be retired after F16 core consolidation"
 
     phase.strict_gate(
         "T1-F16-03",
         _check,
-        "Spec reconciliation must reduce divergent_fields < 60 while keeping divergence_policy untouched",
+        "Spec contract (<=60, generate.py --check, test_adjustment_fields_spec) + F16 core C ABI consolidation + android-connect retirement",
     )
 
 

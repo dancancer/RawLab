@@ -16,23 +16,6 @@
 #include <cstring>
 
 namespace sony2fuji {
-namespace {
-
-GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept {
-    switch (fault) {
-    case GpuBackendFault::GpuDisabled: return GpuFallbackReason::GpuDisabled;
-    case GpuBackendFault::NoAdapter: return GpuFallbackReason::NoAdapter;
-    case GpuBackendFault::Cooldown: return GpuFallbackReason::Cooldown;
-    case GpuBackendFault::FilterError: return GpuFallbackReason::FilterError;
-    case GpuBackendFault::UnsupportedCapability: return GpuFallbackReason::UnsupportedCapability;
-    case GpuBackendFault::DeviceError:
-    case GpuBackendFault::None:
-    default:
-        return GpuFallbackReason::DeviceError;
-    }
-}
-
-} // namespace
 
 bool PipelineViewportCache::acquireViewportRawResize(
     const PageAlignedRgbBuffer& rawCache,
