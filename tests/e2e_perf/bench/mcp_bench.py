@@ -13,8 +13,6 @@ import sys
 import tempfile
 import time
 
-from mcp import Client, StdioServerParameters
-
 
 def compute_stats(samples: list[float]) -> dict:
     if not samples:
@@ -34,6 +32,8 @@ def compute_stats(samples: list[float]) -> dict:
 
 
 async def run_bench(repo_root: Path, cli_path: Path, mode: str) -> dict:
+    from mcp import Client, StdioServerParameters
+
     samples_startup: list[float] = []
     capabilities_snapshot: dict = {}
 

@@ -11,12 +11,12 @@ import queue
 import sys
 import threading
 import time
-from typing import Any
-
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from typing import TYPE_CHECKING, Any
 
 from tests.e2e_perf.config import E2EConfig
+
+if TYPE_CHECKING:
+    from mcp import ClientSession
 
 _SPY_SCRIPT_BODY = """#!/usr/bin/env python3
 import json, os, sys, time
@@ -86,6 +86,8 @@ class McpSession:
             "RAWLAB_E2E_REAL_CLI": str(self.config.cli_bin),
             "RAWLAB_E2E_SPAWN_LOG": str(self.spawn_log_path),
         }
+        from mcp import StdioServerParameters
+
         venv_py = self.config.effective_repo_root / "tools/mcp/.venv/bin/python"
         server_python = str(venv_py) if venv_py.is_file() else sys.executable
         self._server_params = StdioServerParameters(
@@ -120,6 +122,9 @@ class McpSession:
 
             async def _lifecycle() -> None:
                 try:
+                    from mcp import ClientSession
+                    from mcp.client.stdio import stdio_client
+
                     async with stdio_client(self._server_params) as (read_stream, write_stream):
                         async with ClientSession(read_stream, write_stream) as client:
                             await client.initialize()
