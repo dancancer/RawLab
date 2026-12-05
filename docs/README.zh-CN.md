@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
-  <a href="releases/v0.14/v0.14.1.md">0.14.1 发布说明</a> ·
+  <a href="releases/v0.15/v0.15.0.md">0.15.0 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -37,17 +37,17 @@
 - **拍完无线直传，量化检视与全端同核同色。** Android 端**正式支持**（iOS 端为**预览**状态）通过二维码扫码 Wi-Fi、SSH 访问认证、双卡槽与增量导图以及实时联机取景直连 Sony 相机；内置量化 RGB/HSB 采样与 5 种非破坏视觉检视层，macOS、iOS/iPadOS、Android、Windows、CLI 与 MCP 共用同一套 C++17 核心。
 - **本机离线运行，自由开源。** 项目源码采用 `GPL-3.0-only` 许可，无账号体系、无云端上传、无订阅门槛，所有显影、调色与导出均在本机完成；桌面端可选按需下载仅硬件 GPU 运行的 AI 降噪模型。
 
-## 0.14 新特性
+## 0.15 新特性
 
 | | |
 | --- | --- |
-| 🎨 **全新色彩科学套件** | 全四端、GPU 后端及 CLI / MCP 同步上线**相机校准**（阴影色调与 RGB 三原色色相/饱和度）、**点颜色**（最多 8 组独立色板）、**可选颜色**（9 组 CMYK 相对/绝对调节）与**经典黑白 8 通道混合器**。 |
-| 🎞️ **物理感胶片光学** | 新增**光晕（Halation）**、**柔光（Bloom）**与**负片非对称颗粒**，内置 `135` / `120` 胶片画幅预设并支持自定义细腻微粒，呈现更自然的高光溢出与暗部颗粒过渡。 |
-| 🔍 **GPU 空间细节与去边** | 将空间细节滤波迁移至 GPU 管线，新增**纹理（Texture）**、**亮度锐化 USM v2**（半径 / 细节 / 边缘蒙版）以及同时支持 RAW 与普通图的**紫/绿去边（Defringe）**。 |
-| ⚡ **桌面端按需下载 AI 降噪模型** | Apple Silicon macOS 与 Windows x64 桌面安装包不再预捆 AI 降噪权重，显著瘦身；首次使用时由用户在应用内显式触发下载（Apple Silicon macOS 约 588 MB / Windows x64 约 294 MB；仅硬件 GPU 运行，模型限非商业用途）。 |
-| 📷 **Sony 扫码连 Wi-Fi 与四端一致性** | iOS / Android 新增 **Sony 相机二维码扫码连 Wi-Fi** 并理顺 ZV-E10 联机体验；统一四端参数复制/粘贴规则，自动修复旧版普通模式 X3F 记录，并修复 1:1 视口预览与导出差异。 |
+| ⚡ **全驻留 GPU 管线、HDR 与 1:1 视口加速** | **Metal、D3D11 与 GLES 3.1** 上线会话级全驻留 SDR 管线、预编译 `.metallib` 着色器库与物理设备零拷贝上传；普通光栅图（`DisplayBuffer`）与 1:1 缩放瓦片（`ViewportROI`）全面准入 GPU，同步提升 HDR GPU 管线与 Core ML / DirectML DualDn 批处理推理性能。 |
+| 🚀 **Highway SIMD、分条滤波与三阶段批导** | CPU 空间滤波改用 64 行滚动环形缓冲（24 MP 消除约 733 MiB 临时浮点平面），引入 **Google Highway** 动态派发 SIMD、统一 `CpuExecutor` 线程池、并行 LibRaw / VNG 解码、更快 16 位无损 PNG 导出、三端 GPU Surface 显示路径及 macOS / Windows **三阶段并发批导流水线**。 |
+| 🗄️ **SQLite WAL 持久化与常驻 CLI / MCP** | 内置 **SQLite 3.54.1**（公有领域）WAL 统一存储（`edits.db` / `presets.db`），支持旧版 JSON 编辑/预设库的首次自动无损迁移与增量写入；新增 `RFB1` 二进制 TLV C ABI 与常驻 CLI / MCP Worker（跨精确渲染保持缓存）。 |
+| 📱 **手机 HDR 与 MPF JPEG 兼容性** | 放宽小米 15 Ultra、微信实况图与去元数据 HDR JPEG 的 EXIF/TIFF 校验，支持 iOS 18/26 双元数据 `<rdf:Seq><rdf:li>` 三通道 XMP，单流孤儿增益图 JPEG 降级为普通 SDR 导入，并将 SDR MPF 主图边界锚定至真实 JPEG EOI。 |
+| 📷 **Sony SSH 防锁与 GPU 同色修复** | Android 端 Sony SSH 连接限制为单次凭据尝试，防止 α7 V 等机型触发 `pam_tally2` 锁定；修复 iOS 分带 Metal `BasicToneV3` 高度截断、跨后端 `applyHsl` 浮点精度与 Metal/GLES 着色器屏障同步问题。 |
 
-启用 `0.14.0` 新增 SDR 参数的编辑记录将写入 Edit JSON Schema `20`（`0.13.x` 及更早版本会按版本号拒读以避免误解析；未启用新参数时仍保持输出 Schema `<= 18`）。近期版本（`0.12`–`0.13`）还陆续带来了**色调曲线 v2**（自由端点 X/Y、明度曲线与 4 段参数曲线）、**色彩分级 v2**（含白平衡吸管与光栅图相对白平衡）、**量化取样与 5 种非破坏视觉检视层**、**DualDn AI 降噪 0–100% 连续混合**、**Sony SSH 访问认证与 α7M5 双卡槽导入**、iOS 16 位 PNG 导出以及默认关闭的脱敏故障诊断日志。完整条目、兼容边界与已知限制请参阅 [v0.14.1 发布说明](releases/v0.14/v0.14.1.md)（基线特性见 [v0.14.0](releases/v0.14/v0.14.0.md)）。
+SDR Edit JSON Schema 维持 `20`（启用 `0.14.0+` 参数的记录仍由 `0.13.x` 及更早版本按版本号拒读，未启用时继续输出 Schema `<= 18`）；升级后首次启动会自动将旧版 JSON 存储无损迁移至 SQLite WAL 数据库（`edits.db` / `presets.db`，降级回 `0.14.x` 及更早版本时不会回读新写入的 SQLite 记录）。近期 `0.14` 版本亦已上线**相机校准**、**点颜色**、**可选颜色**、**经典 8 通道黑白**、**光晕 / 柔光 / 负片非对称颗粒**、**GPU 空间细节与去边**、**桌面端按需下载 AI 降噪模型**与 **Sony 扫码连 Wi-Fi**。完整条目、兼容边界与已知限制请参阅 [v0.15.0 发布说明](releases/v0.15/v0.15.0.md)（基线特性见 [v0.14.0](releases/v0.14/v0.14.0.md)）。
 
 ## 界面预览
 
@@ -205,7 +205,7 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [总文档索引](README.md) · [v0.14.1 发布说明（构建 27）](releases/v0.14/v0.14.1.md) · [更新日志](../CHANGELOG.md)
+- [总文档索引](README.md) · [v0.15.0 发布说明（构建 28）](releases/v0.15/v0.15.0.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md) · [活动架构评审](architecture/architecture-and-performance-review-2026-10-18.md) · [跨相机路线图](architecture/cross-camera-presets-roadmap.md)
 - [编辑迭代总需求](design/editing-iteration/requirements.md)与[技术方案](design/editing-iteration/technical-design.md) · [四端设计资产](design/README.md)

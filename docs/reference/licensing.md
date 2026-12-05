@@ -97,6 +97,17 @@ Its source and license are retained in
 [the dependency directory](../../lutools/third_party/nlohmann/README.md).
 CLI installations include its MIT license; native clients do not link this adapter.
 
+Unified edit and preset WAL persistence statically compiles the vendored SQLite
+3.54.1 amalgamation (`3540100`, Public Domain Dedication, SHA-256
+`0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`). Source
+provenance and author dedication are retained in
+[the SQLite dependency directory](../../lutools/third_party/sqlite3/README.md)
+and [NOTICE](../../lutools/third_party/sqlite3/NOTICE). Runtime dynamic-dispatch
+SIMD kernels reuse Google Highway (`Apache-2.0` / `BSD-3-Clause`) from the
+already-pinned Adobe DNG SDK 1.7.1 Build 2724 source archive
+(`lutools/cmake/highway.cmake`), retaining `Highway-LICENSE.txt` and
+`Highway-LICENSE-BSD3.txt` alongside the DNG SDK notices.
+
 ## DualDn Models and Desktop Inference Runtimes
 
 Apple Silicon macOS and Windows release packages include the inference runtimes
