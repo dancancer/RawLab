@@ -13,15 +13,15 @@
 RAW/JPEG 协议传输已实测，蓝牙自动 Wi-Fi 交接尚未验证。α7C II 的 JPEG 原件、其他 Android 设备和固件仍未实测；
 iOS 已使用原生 Swift 协议与持久原件区接入相机 UI，模拟器验证不代表相机硬件验证。其他平台的完整产品相机 UI、跨平台统一相机 C ABI 与其他品牌尚未实现。
 单机结果不代表完整四端兼容；早期独立的 Android 实验程序（`tools/camera-transfer/android-connect/`）已退休清理，协议与设备验证统一维护在 [RawLab Android](../../../RawLabAndroid/README.md)。
-界面方案见 [Sony UI 与交互设计](ui-interaction.md) 和 [可点击原型](prototype/index.html)。
-移动端方案及实现边界见 [iOS / Android UI 与交互](mobile-ui-interaction.md) 及 [移动端原型](prototype/mobile.html)。
-Android 原件位置、拍摄日期分目录和相册重开遵循 [系统媒体库接入](android-media-library.md)。
+界面方案见 Sony UI 与交互设计 (`docs/design/camera-transfer/ui-interaction.md` in git history `079a60a7b`) 和 [可点击原型](prototype/index.html)。
+移动端方案及实现边界见 iOS / Android UI 与交互 (`docs/design/camera-transfer/mobile-ui-interaction.md` in git history `079a60a7b`) 及 [移动端原型](prototype/mobile.html)。
+Android 原件位置、拍摄日期分目录和相册重开遵循 系统媒体库接入 (`docs/design/camera-transfer/android-media-library.md` in git history `079a60a7b`)。
 
 ## 1. 目标与范围
 
 用户希望为 RawLab 增加 Sony 相机无线传图，尽量覆盖有无线传输能力的机型；长期希望扩展到其他品牌。
 用户进一步明确：**当前以 Sony 为主，其他品牌仅调研**。其他品牌的开放程度、SDK 与协议见
-[跨品牌调研](vendor-sdk-survey.md)，不进入本期交付范围。
+跨品牌调研 (`docs/design/camera-transfer/vendor-sdk-survey.md` in git history `079a60a7b`)，不进入本期交付范围。
 
 本设计建议让 Mac、Windows、iOS/iPadOS、Android 共用传输语义，逐平台、逐机型验证后开放。
 四端覆盖是长期设计建议；当前优先接入 Android。桌面工具与移动端分别验证协议、网络和文件生命周期，
@@ -158,7 +158,7 @@ FTP 不经过这套拉取协议探测，由用户显式开启本机接收并在�
 
 ## 4. 用户流程
 
-Mac 首版的具体窗口、交互与文案以 [UI 与交互设计](ui-interaction.md) 为准；
+Mac 首版的具体窗口、交互与文案以 UI 与交互设计 (`docs/design/camera-transfer/ui-interaction.md` in git history `079a60a7b`) 为准；
 下图保留跨机型、跨模式扩展的长期流程，首版不要求用户先选择品牌或协议。
 
 新增入口“从相机导入”，放在现有打开/导入菜单，沿用系统导航与 [RawLab 设计规则](../../../DESIGN.md)。
@@ -292,7 +292,7 @@ queued → connecting → transferring → verifying → publishPrepared → sav
 3. 收到协议成功终态，并校验可用的声明长度、实际长度、文件头及表示一致性，刷新文件后原子发布。
    单独计算本地 SHA-256 只能标识本地内容，不能宣称已经与相机原文件端到端校验；验收时需与读卡器副本比较。
 4. 持久任务记录和原件发布使用可恢复顺序：校验并记录 `publishPrepared` → 发布原件 → 记录 `saved` → 调用导入 → 更新导入结果。
-   Android 发布通过 MediaStore `IS_PENDING` 完成，任务记录媒体 URI；具体事务和恢复规则见[Android 媒体库设计](android-media-library.md)。
+   Android 发布通过 MediaStore `IS_PENDING` 完成，任务记录媒体 URI；具体事务和恢复规则见Android 媒体库设计 (`docs/design/camera-transfer/android-media-library.md` in git history `079a60a7b`)。
    重启时对孤立文件、未更新状态和部分文件进行一致性恢复；不会因重试重复创建编辑记录。
 5. 取消后关闭数据流，隔离晚到回调；只有仍属于当前 task/session generation 的回调可改变结果。
 6. 原生 socket 会话不承诺系统后台持续传输。移动端离开前台或被挂起后记录中断，回来重连；已保存项不重传。
@@ -447,7 +447,7 @@ SDK 升级须复核这些调用和空值分支。Apple 本地网络用途说明�
 相机断开后此流程仍可完成。覆盖 RAW/JPEG 表示提示、失败项重试、权限拒绝、网络切换、锁屏/回前台、相机休眠，
 以及当前照片有未应用草稿时完成下载但不替换画布。
 
-UI 实现后按 [验证 SOP](../../process/ci.md) 先运行受影响的本地 UI 测试，再做真实运行页面/原生应用交互验证。
+UI 实现后按 验证 SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`) 先运行受影响的本地 UI 测试，再做真实运行页面/原生应用交互验证。
 模拟器、mock、编译、UI 测试与实体相机网络验收分别报告，不能互相替代。
 性能记录实际机型、频段、距离、文件数量/字节、有效吞吐、内存峰值和电量影响；首轮测量前不承诺统一 MB/s。
 

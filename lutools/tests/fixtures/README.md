@@ -92,7 +92,7 @@ not perpetual blindness. Once a scene has informed a later algorithm or paramete
 change, treat it as regression data and acquire new holdouts for that candidate.
 The frequently inspected studio scenes in `denoise-raw-local.json` are tuning
 or regression inputs, not independent holdouts. See
-[`denoise-quality.md`](../../docs/denoise-quality.md) for the runner and reference
+`denoise-quality.md` (`lutools/docs/denoise-quality.md` in git history `079a60a7b`) for the runner and reference
 registration contract.
 
 ## Processing Version References

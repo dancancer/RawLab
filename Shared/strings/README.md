@@ -68,7 +68,7 @@ Apple 与 Android 文件带生成器提示。键按 Unicode 码点排序，文�
 ## 迁移审计
 
 迁移基线为 `c74e3ea`，所有翻译机械取自原目录，没有新写译文。
-数量、平台覆盖依据、检查结果及待协调冲突见 [迁移记录](migration.md)。
+数量、平台覆盖依据、检查结果及待协调冲突见 迁移记录 (`Shared/strings/migration.md` in git history `079a60a7b`)。
 基线提交在本地可用时，可重新生成完整审计文件：
 
 ```bash
