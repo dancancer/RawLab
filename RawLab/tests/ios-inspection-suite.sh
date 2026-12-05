@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/RawLab/tests/lib/ios-harness.sh"
 rawlab_ios_host_init
 rawlab_ios_make_temp_dir OUT rawlab-ios-inspection-suite
-for source in core/photo_geometry core/inspection_overlay ffi/inspection_c; do
+for source in core/cpu_executor core/photo_geometry core/inspection_overlay ffi/inspection_c; do
     clang++ -std=c++17 -O2 \
         -isysroot "$RAWLAB_IOS_HOST_SDK" -target "$RAWLAB_IOS_HOST_TARGET" \
         -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

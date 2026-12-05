@@ -261,9 +261,13 @@ SP_FN SP_V3 spDehazePixel(int x, int y SP_CTX_DECL) {
     float slopeVal = spSampleField(baseOff, fw, fh, ax, ay SP_CTX_ARG);
     float interVal = spSampleField(baseOff + planeSize, fw, fh, ax, ay SP_CTX_ARG);
     float varVal = spSampleField(baseOff + planeSize * 2u, fw, fh, ax, ay SP_CTX_ARG);
-    float minTrans = SP_AIRLIGHT.w;
+    float minTrans = SP_AIRLIGHT.w < 0.0 ? -SP_AIRLIGHT.w : SP_AIRLIGHT.w;
     float tVal = clamp(slopeVal * luma + interVal, minTrans, 1.0);
-    SP_V3 air = SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
+    SP_V3 air = SP_AIRLIGHT.w < 0.0
+        ? SP_V3C(SP_FIELD(baseOff + planeSize * 3u),
+                 SP_FIELD(baseOff + planeSize * 3u + 1u),
+                 SP_FIELD(baseOff + planeSize * 3u + 2u))
+        : SP_V3C(SP_AIRLIGHT.x, SP_AIRLIGHT.y, SP_AIRLIGHT.z);
     SP_V3 delta = SP_V3C(0.0, 0.0, 0.0);
     bool basicV3 = SP_FLAGS.x != 0u;
     if (SP_STRENGTH > 0.0) {

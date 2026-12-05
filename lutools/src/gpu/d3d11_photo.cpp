@@ -1,8 +1,11 @@
 #include "gpu/d3d11_photo.h"
 #include "gpu/d3d11_photo_shader.h"
+#include "gpu/image_stats.h"
 #include "gpu/photo_color_science_shader.h"
 #include "core/photo_atmosphere.h"
+#include "core/photo_basic_controls_v3.h"
 #include "core/photo_defringe.h"
+#include "core/photo_geometry.h"
 #include "core/photo_lut.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/chroma_denoise.h"
@@ -14,18 +17,26 @@
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/photo_bands.h"
 #include "gpu/photo_film_optics_shader.h"
+#include "gpu/photo_tone_curve_shader.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+#ifdef RGB
+#undef RGB
+#endif
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
 #include <cstring>
-#include <limits>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <new>
 #include <stdexcept>
-#include <cstddef>
+#include <thread>
+#include <type_traits>
 #include <vector>
 #if defined(RAWLAB_D3D11_TESTING)
 #include "d3d11_test_hooks.h"
@@ -36,6 +47,95 @@ namespace {
 using Microsoft::WRL::ComPtr;
 void checked(HRESULT result) {
     if (FAILED(result)) throw D3D11Failure(result);
+}
+bool checkedPixelCount(uint32_t w, uint32_t h, size_t* outCount) noexcept {
+    if (w == 0 || h == 0) return false;
+    const uint64_t p = uint64_t(w) * uint64_t(h);
+    if (p > uint64_t(std::numeric_limits<uint32_t>::max())) return false;
+    if (outCount) *outCount = static_cast<size_t>(p);
+    return true;
+}
+inline uint64_t fnvHashAppend(uint64_t h, const void* data, size_t bytes) noexcept {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < bytes; ++i) {
+        h ^= p[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+template <typename T>
+inline uint64_t fnvHashVal(uint64_t h, const T& value) noexcept {
+    static_assert(std::is_trivially_copyable_v<T>);
+    return fnvHashAppend(h, &value, sizeof(T));
+}
+void fillChromaGaussianHalfWeights(float sigma, int radius, float weights[7][4]) noexcept {
+    for (int i = 0; i < 7; ++i)
+        for (int j = 0; j < 4; ++j) weights[i][j] = 0.0f;
+    double sum = 1.0;
+    double raw[28]{};
+    raw[0] = 1.0;
+    const double invTwoVar = 0.5 / (static_cast<double>(sigma) * static_cast<double>(sigma));
+    for (int k = 1; k <= radius; ++k) {
+        const double w = std::exp(-static_cast<double>(k * k) * invTwoVar);
+        raw[k] = w;
+        sum += 2.0 * w;
+    }
+    const double invSum = 1.0 / sum;
+    for (int k = 0; k <= radius; ++k) {
+        weights[k >> 2][k & 3] = static_cast<float>(raw[k] * invSum);
+    }
+}
+struct D3DGeomCanvas {
+    uint32_t outWidth = 0;
+    uint32_t outHeight = 0;
+    D3DGeometryGpuParams params{};
+};
+D3DGeomCanvas buildD3DGeomCanvas(uint32_t srcW, uint32_t srcH, const GeometryOptions& opt) noexcept {
+    constexpr double kRad = 3.14159265358979323846 / 180.0;
+    const int rotW = (opt.quarter_turns % 2) ? static_cast<int>(srcH) : static_cast<int>(srcW);
+    const int rotH = (opt.quarter_turns % 2) ? static_cast<int>(srcW) : static_cast<int>(srcH);
+    const double cosine = std::cos(static_cast<double>(opt.straighten_degrees) * kRad);
+    const double sine = std::sin(static_cast<double>(opt.straighten_degrees) * kRad);
+    const double absSin = std::abs(sine);
+    const double perspScale = 1.0 / (1.0 + 0.25 * std::abs(opt.perspective_horizontal) +
+        0.25 * std::abs(opt.perspective_vertical));
+    const double w = std::max(1, static_cast<int>(std::floor(rotW * perspScale)));
+    const double h = std::max(1, static_cast<int>(std::floor(rotH * perspScale)));
+    const double scale = std::min(w / (w * cosine + h * absSin), h / (w * absSin + h * cosine));
+    const int cw = std::max(1, static_cast<int>(std::floor(w * scale)));
+    const int ch = std::max(1, static_cast<int>(std::floor(h * scale)));
+    const int left = static_cast<int>(std::floor(static_cast<double>(opt.crop_x) * cw));
+    const int top = static_cast<int>(std::floor(static_cast<double>(opt.crop_y) * ch));
+    const int right = std::min(cw, std::max(left + 1,
+        static_cast<int>(std::ceil(std::min(1.0, static_cast<double>(opt.crop_x) + opt.crop_width) * cw))));
+    const int bottom = std::min(ch, std::max(top + 1,
+        static_cast<int>(std::ceil(std::min(1.0, static_cast<double>(opt.crop_y) + opt.crop_height) * ch))));
+
+    D3DGeomCanvas res;
+    res.outWidth = static_cast<uint32_t>(right - left);
+    res.outHeight = static_cast<uint32_t>(bottom - top);
+    res.params.srcWidth = srcW;
+    res.params.srcHeight = srcH;
+    res.params.outWidth = res.outWidth;
+    res.params.outHeight = res.outHeight;
+    res.params.canvasLeft = left;
+    res.params.canvasTop = top;
+    res.params.canvasWidth = cw;
+    res.params.canvasHeight = ch;
+    res.params.rotatedWidth = rotW;
+    res.params.rotatedHeight = rotH;
+    res.params.quarterTurns = static_cast<uint32_t>(opt.quarter_turns);
+    res.params.flipH = opt.flip_horizontal ? 1u : 0u;
+    res.params.flipV = opt.flip_vertical ? 1u : 0u;
+    res.params.linearExact = (opt.straighten_degrees == 0.0f &&
+        opt.perspective_horizontal == 0.0f && opt.perspective_vertical == 0.0f) ? 1u : 0u;
+    res.params.cosHi = static_cast<float>(cosine);
+    res.params.cosLo = static_cast<float>(cosine - static_cast<double>(res.params.cosHi));
+    res.params.sinHi = static_cast<float>(sine);
+    res.params.sinLo = static_cast<float>(sine - static_cast<double>(res.params.sinHi));
+    res.params.perspH = opt.perspective_horizontal;
+    res.params.perspV = opt.perspective_vertical;
+    return res;
 }
 struct alignas(16) Parameters {
     uint32_t dimensions[4], control[4];
@@ -78,15 +178,139 @@ struct Buffer {
     size_t bytes = 0;
     size_t stride = 0;
 };
+struct alignas(16) D3DSurfaceParams {
+    uint32_t width;
+    uint32_t height;
+    uint32_t includeClipping;
+    uint32_t dispatchGroupsX;
+};
+static_assert(sizeof(D3DSurfaceParams) == 16);
+inline const char* kD3DSurfaceShaderSource = R"hlsl(
+cbuffer SurfaceCb : register(b0) {
+    uint surfWidth;
+    uint surfHeight;
+    uint surfIncludeClipping;
+    uint surfDispatchGroupsX;
+};
+StructuredBuffer<float3> srcRgb : register(t0);
+RWStructuredBuffer<uint> dstTotals : register(u0);
+RWByteAddressBuffer dstClipping : register(u1);
+
+uint surfaceQuantizeTpdfChannel(float value, uint x, uint y) {
+    if (!(value > 0.0)) return 0u;
+    if (value >= 1.0) return 255u;
+    uint h = x * 0x9E3779B1u ^ y * 0x85EBCA77u;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    float u1 = float(h & 0xFFFFu) * (1.0 / 65536.0);
+    float u2 = float(h >> 16) * (1.0 / 65536.0);
+    float dither = (u1 - u2) * 0.498;
+    int q = int(value * 255.0 + dither + 0.5);
+    return uint(clamp(q, 0, 255));
+}
+
+void surfaceVs(uint id : SV_VertexID, out float4 pos : SV_POSITION) {
+    float2 uv = float2((id << 1) & 2u, id & 2u);
+    pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+float4 surfacePs(float4 pos : SV_POSITION) : SV_TARGET {
+    uint x = min(uint(pos.x), surfWidth - 1u);
+    uint y = min(uint(pos.y), surfHeight - 1u);
+    float3 px = srcRgb[y * surfWidth + x];
+    float r = float(surfaceQuantizeTpdfChannel(px.x, x, y)) / 255.0;
+    float g = float(surfaceQuantizeTpdfChannel(px.y, x, y)) / 255.0;
+    float b = float(surfaceQuantizeTpdfChannel(px.z, x, y)) / 255.0;
+    return float4(r, g, b, 1.0);
+}
+
+groupshared uint gsTotals[770];
+
+[numthreads(256, 1, 1)]
+void surfaceStatsCs(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID) {
+    uint tid = gtId.x;
+    for (uint i = tid; i < 770u; i += 256u) {
+        gsTotals[i] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint totalPixels = surfWidth * surfHeight;
+    uint gid = (groupId.y * surfDispatchGroupsX + groupId.x) * 256u + tid;
+    if (gid < totalPixels) {
+        uint x = gid % surfWidth;
+        uint y = gid / surfWidth;
+        float3 px = srcRgb[gid];
+        uint r = surfaceQuantizeTpdfChannel(px.x, x, y);
+        uint g = surfaceQuantizeTpdfChannel(px.y, x, y);
+        uint b = surfaceQuantizeTpdfChannel(px.z, x, y);
+        uint dummy = 0u;
+        InterlockedAdd(gsTotals[r], 1u, dummy);
+        InterlockedAdd(gsTotals[256u + g], 1u, dummy);
+        InterlockedAdd(gsTotals[512u + b], 1u, dummy);
+        uint packedMask = 0u;
+        if (r == 255u || g == 255u || b == 255u) {
+            InterlockedAdd(gsTotals[769], 1u, dummy);
+            packedMask = 255u | (160u << 24u);
+        } else if (r == 0u && g == 0u && b == 0u) {
+            InterlockedAdd(gsTotals[768], 1u, dummy);
+            packedMask = (130u << 8u) | (255u << 16u) | (160u << 24u);
+        }
+        if (surfIncludeClipping != 0u) {
+            dstClipping.Store(gid * 4u, packedMask);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint j = tid; j < 770u; j += 256u) {
+        uint v = gsTotals[j];
+        if (v != 0u) {
+            uint dummy = 0u;
+            InterlockedAdd(dstTotals[j], v, dummy);
+        }
+    }
+}
+)hlsl";
 }
 struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11ComputeShader> shader, spatialShader, filterRgbShader, filterProxyShader;
-    ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, filterConstants, staging;
-    Buffer source, tileSource, processing[2], resized, film, basicField;
+    ComPtr<ID3D11ComputeShader> basicFieldShader, geometryShader, outputSharpenShader, quantizeTpdfShader;
+    ComPtr<ID3D11ComputeShader> atmoAnalysisShader, atmoMinHShader, atmoMinVShader, atmoDarkHistShader;
+    ComPtr<ID3D11ComputeShader> atmoFindThreshShader, atmoSumPartialsShader, atmoFinalizeAirShader;
+    ComPtr<ID3D11ComputeShader> atmoNormDarkShader, atmoTransShader, atmoBox4HShader, atmoBox4VShader;
+    ComPtr<ID3D11ComputeShader> atmoBox4HVecShader, atmoBox4VPackShader, atmoBox1HShader, atmoBox1VShader;
+    ComPtr<ID3D11ComputeShader> atmoSelfCoeffShader, atmoSelfVCoeffShader, atmoPackClarityShader;
+    ComPtr<ID3D11ComputeShader> chromaRgbToLabShader, chromaLabToRgbShader, chromaEstimatePatchShader;
+    ComPtr<ID3D11ComputeShader> chromaBuildProfileShader, chromaExtractBlurHShader, chromaBlurHShader;
+    ComPtr<ID3D11ComputeShader> chromaBlurVShader, chromaGuideProdShader, chromaGuideMeanRowsShader;
+    ComPtr<ID3D11ComputeShader> chromaGuideMeanColsShader, chromaGuideCoeffShader, chromaGuideReconstructShader;
+    ComPtr<ID3D11ComputeShader> chromaGaussHShader, chromaGaussVSubShader, chromaHighPassShader;
+    ComPtr<ID3D11ComputeShader> chromaFineUpdateShader, chromaCoarseDsShader, chromaCoarseUsShader;
+    ComPtr<ID3D11ComputeShader> chromaCoarseFinalizeShader;
+    ComPtr<ID3D11VertexShader> surfaceVs;
+    ComPtr<ID3D11PixelShader> surfacePs;
+    ComPtr<ID3D11ComputeShader> surfaceStatsCs;
+    ComPtr<ID3D11RasterizerState> surfaceRasterizer;
+    ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, filterConstants;
+    ComPtr<ID3D11Buffer> basicFieldConstants, atmoConstants, chromaConstants, geometryConstants, outputPostConstants;
+    ComPtr<ID3D11Buffer> surfaceConstants;
+    ComPtr<ID3D11Buffer> staging;
+    Buffer source, tileSource, processing[2], resized, geomOut, uint8Out, film, basicField;
+    Buffer basicBaseField, basicTmpField, basicScratchField;
     Buffer dcpData, dcpInvalid, spAux1, spAux2, spField;
     Buffer filterDummy, filterProxyA, filterProxyTmp, filterProxyCore, filterProxyTail, filterGlowCombined;
+    Buffer atmoAnalysis, atmoDark, atmoLuma, atmoTmp1, atmoTmp4A, atmoTmp4B;
+    Buffer atmoHist, atmoState, atmoPartials, dehazeField, clarityField;
+    Buffer chromaLab, chromaAb, chromaDelta, chromaCand, chromaTmp2, chromaTmp3;
+    Buffer chromaScA, chromaScB, chromaGuidedA, chromaGuidedB, chromaPatchWork, chromaTileNoise, chromaProfile;
+    Buffer surfaceStatsTotals, surfaceStatsClipDummy, surfaceStatsClipOut;
+    LUID adapterLuid{};
+    bool hasAdapterLuid = false;
+    bool isSoftwareAdapter = false;
     uint64_t revision = 0;
     int sourceWidth = 0, sourceHeight = 0;
     size_t stagingBytes = 0;
@@ -97,6 +321,12 @@ struct D3D11PhotoRenderer::Impl {
     std::shared_ptr<const DcpLook> cachedDcp;
     std::weak_ptr<const BasicToneV3Field> cachedBasicField;
     DcpGpuUniforms currentDcpUniforms{};
+    uint64_t basicFieldGpuKey = 0;
+    uint64_t dehazeGpuKey = 0;
+    uint64_t clarityGpuKey = 0;
+    SpatialGpuParams dehazeParamsCache{};
+    SpatialGpuParams clarityParamsCache{};
+    FilterExecutionContext ownedFilterCtx{};
 
     void initialize() {
 #if defined(RAWLAB_D3D11_TESTING)
@@ -120,20 +350,38 @@ struct D3D11PhotoRenderer::Impl {
         const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
         for (const auto& adapter : adapters) {
             // Hardware adapters only. WARP is never reported as GPU acceleration.
-            if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0,
-                levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
+            if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
                 DXGI_ADAPTER_DESC1 chosenDesc{};
                 if (SUCCEEDED(adapter->GetDesc1(&chosenDesc))) {
                     const size_t vram = chosenDesc.DedicatedVideoMemory > 0
                         ? static_cast<size_t>(chosenDesc.DedicatedVideoMemory)
                         : static_cast<size_t>(chosenDesc.SharedSystemMemory);
-                    residentBudget = std::clamp<size_t>(vram / 16u, kPhotoTileBytes, size_t(128) * 1024 * 1024);
+                    residentBudget = std::clamp<size_t>(vram / 16u, kPhotoTileBytes, size_t(1024) * 1024 * 1024);
                 }
                 break;
             }
         }
         if (!device) throw GpuUnavailableError("No Direct3D 11 hardware adapter");
 #endif
+        adapterLuid = {};
+        hasAdapterLuid = false;
+        isSoftwareAdapter = false;
+        ComPtr<IDXGIDevice> dxgiDevice;
+        if (device && SUCCEEDED(device.As(&dxgiDevice))) {
+            ComPtr<IDXGIAdapter> adapter;
+            if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && adapter) {
+                ComPtr<IDXGIAdapter1> adapter1;
+                DXGI_ADAPTER_DESC1 adesc{};
+                if (SUCCEEDED(adapter.As(&adapter1)) && adapter1 && SUCCEEDED(adapter1->GetDesc1(&adesc))) {
+                    adapterLuid = adesc.AdapterLuid;
+                    hasAdapterLuid = true;
+                    isSoftwareAdapter = (adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                }
+            }
+        }
+        ownedFilterCtx.nativeDevice = device.Get();
+        ownedFilterCtx.nativeQueue = context.Get();
         const auto bytecode = compileD3D11Shader(
             "RawLab photo shader", kD3DPhotoShader, "main", "cs_5_0",
             D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
@@ -151,6 +399,45 @@ struct D3D11PhotoRenderer::Impl {
         createCb(sizeof(DcpGpuUniforms), dcpConstants);
         createCb(sizeof(ColorScienceGpuParams), colorScienceConstants);
         createCb(sizeof(SpatialGpuParams), spatialConstants);
+    }
+    void createCbBuffer(UINT size, ComPtr<ID3D11Buffer>& outCb) {
+        if (outCb) return;
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = size; desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        checked(device->CreateBuffer(&desc, nullptr, &outCb));
+    }
+    void compileShaderEntry(ComPtr<ID3D11ComputeShader>& outShader, const char* name,
+                            const std::string& src, const char* entry) {
+        if (outShader) return;
+        const auto bytecode = compileD3D11Shader(
+            name, src, entry, "cs_5_0",
+            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+        checked(device->CreateComputeShader(bytecode.data(), bytecode.size(), nullptr, &outShader));
+    }
+    void allocateRawBytes(Buffer& buffer, size_t totalBytes) {
+        const size_t totalWords = std::max<size_t>(1u, (totalBytes + 3u) / 4u);
+        if (totalWords > std::numeric_limits<UINT>::max() / 4u) throw GpuCapabilityLimitError("GPU buffer too large");
+        const size_t bytes = totalWords * 4u;
+        if (buffer.bytes >= bytes && buffer.stride == 4u && buffer.uav) return;
+        buffer = {};
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = static_cast<UINT>(bytes);
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        checked(device->CreateBuffer(&desc, nullptr, &buffer.data));
+#if defined(RAWLAB_D3D11_TESTING)
+        d3d11_test::largestPhotoBuffer = std::max(d3d11_test::largestPhotoBuffer, bytes);
+#endif
+        D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+        uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+        uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        uavDesc.Buffer.FirstElement = 0;
+        uavDesc.Buffer.NumElements = static_cast<UINT>(totalWords);
+        uavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+        checked(device->CreateUnorderedAccessView(buffer.data.Get(), &uavDesc, &buffer.uav));
+        buffer.bytes = bytes;
+        buffer.stride = 4u;
     }
     void allocateTyped(Buffer& buffer, size_t count, size_t stride, bool writable) {
         if (!count || count > std::numeric_limits<UINT>::max() / stride) throw GpuCapabilityLimitError("GPU buffer too large");
@@ -196,11 +483,14 @@ struct D3D11PhotoRenderer::Impl {
                 packed[i * 2 + 1] = f.intercept[i];
             }
             cachedBasicField.reset();
+            basicFieldGpuKey = 0;
             allocateTyped(basicField, n, sizeof(float) * 2, false);
             writeBytes(basicField, packed.data(), packed.size() * sizeof(float));
             cachedBasicField = params.basicToneField;
         } else if (basicField.bytes == 0) {
             const float dummy[2]{0.0f, 0.0f};
+            cachedBasicField.reset();
+            basicFieldGpuKey = 0;
             allocateTyped(basicField, 1, sizeof(float) * 2, false);
             writeBytes(basicField, dummy, sizeof(dummy));
         }
@@ -334,7 +624,7 @@ struct D3D11PhotoRenderer::Impl {
     void read(Buffer& buffer, ImageData& output) {
         read(buffer, output.pixels.data(), output.pixels.size());
     }
-    void bands(const ImageData& input, uint32_t width, uint32_t height, Parameters params,
+    void bands(const GpuSourceSpan& input, uint32_t width, uint32_t height, Parameters params,
                uint32_t stage, ImageData& output, uint32_t evalPhase = 0) {
         const size_t dispatchLimit = std::min<size_t>(UINT32_MAX, size_t(width) * (65535 * 16));
         const PhotoBands plan(input.width, input.height, width, height, kPhotoTileBytes, dispatchLimit);
@@ -351,12 +641,16 @@ struct D3D11PhotoRenderer::Impl {
             checkProcessingCancellation();
             const auto band = plan.at(row);
             const auto count = size_t(band.last - band.first + 1) * input.width;
-            write(tileSource, input.pixels.data() + size_t(band.first) * input.width, count);
+            write(tileSource, input.pixels + size_t(band.first) * input.width, count);
             dispatch(tileSource, processing[0], params, stage, input.width, input.height, width, height,
                 band.first, row, band.rows, evalPhase);
             read(processing[0], output.pixels.data() + size_t(row) * width, size_t(band.rows) * width);
             row += band.rows;
         }
+    }
+    void bands(const ImageData& input, uint32_t width, uint32_t height, Parameters params,
+               uint32_t stage, ImageData& output, uint32_t evalPhase = 0) {
+        bands(GpuSourceSpan::fromImageData(input), width, height, params, stage, output, evalPhase);
     }
     void uploadSpField(const std::vector<float>* data) {
         if (data && !data->empty()) {
@@ -368,14 +662,16 @@ struct D3D11PhotoRenderer::Impl {
             writeBytes(spField, dummy, sizeof(dummy));
         }
     }
-    void dispatchSpatial(const SpatialGpuParams& sp, Buffer& srcBuf, Buffer& dstBuf, Buffer& auxBuf) {
+    void dispatchSpatial(const SpatialGpuParams& sp, Buffer& srcBuf, Buffer& dstBuf, Buffer& auxBuf,
+                         Buffer* fieldOverride = nullptr) {
         checkProcessingCancellation();
         allocate(dstBuf, static_cast<size_t>(sp.width) * sp.rows, true);
         context->UpdateSubresource(spatialConstants.Get(), 0, nullptr, &sp, 0, 0);
         context->CSSetShader(spatialShader.Get(), nullptr, 0);
         auto cb = spatialConstants.Get();
         context->CSSetConstantBuffers(0, 1, &cb);
-        ID3D11ShaderResourceView* views[3] = {srcBuf.srv.Get(), auxBuf.srv.Get(), spField.srv.Get()};
+        Buffer& fieldRef = fieldOverride ? *fieldOverride : spField;
+        ID3D11ShaderResourceView* views[3] = {srcBuf.srv.Get(), auxBuf.srv.Get(), fieldRef.srv.Get()};
         context->CSSetShaderResources(0, 3, views);
         auto uav = dstBuf.uav.Get();
         context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
@@ -593,14 +889,15 @@ struct D3D11PhotoRenderer::Impl {
         checked(d3d11DeviceStatus(*device.Get()));
     }
     void runSpatialResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h,
-                            SpatialGpuParams sp, const std::vector<float>* fieldData) {
-        uploadSpField(fieldData);
+                            SpatialGpuParams sp, const std::vector<float>* fieldData,
+                            Buffer* fieldOverride = nullptr) {
+        if (!fieldOverride) uploadSpField(fieldData);
         if (spAux1.bytes == 0) allocate(spAux1, 1, true);
         sp.width = w; sp.height = h;
         sp.rowOffset = 0u; sp.rows = h;
         sp.srcRowOffset = 0u; sp.auxRowOffset = 0u;
         sp.bandDims[0] = h; sp.bandDims[1] = h;
-        dispatchSpatial(sp, srcBuf, dstBuf, spAux1);
+        dispatchSpatial(sp, srcBuf, dstBuf, spAux1, fieldOverride);
     }
     void runTextureResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float sigma, float strength) {
         uploadSpField(nullptr);
@@ -818,19 +1115,742 @@ struct D3D11PhotoRenderer::Impl {
         dispatchFilterRgb(comp, srcBuf, glowBuf, dstBuf);
         return true;
     }
+
+    void ensureBasicFieldShader() {
+        compileShaderEntry(basicFieldShader, "RawLab basic field shader", kD3DBasicFieldShader, "main");
+        createCbBuffer(sizeof(D3DBasicFieldGpuParams), basicFieldConstants);
+    }
+    void dispatchBasicField(D3DBasicFieldGpuParams p, Buffer* srcRgb, Buffer* srcF2, Buffer& dstF2, uint32_t count) {
+        ensureBasicFieldShader();
+        context->CSSetShader(basicFieldShader.Get(), nullptr, 0);
+        auto cb = basicFieldConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* views[2] = {
+            srcRgb ? srcRgb->srv.Get() : nullptr,
+            srcF2 ? srcF2->srv.Get() : nullptr
+        };
+        auto uav = dstF2.uav.Get();
+        context->CSSetShaderResources(0, 2, views);
+        context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+        constexpr uint32_t kChunk = 65535u * 128u;
+        for (uint32_t off = 0; off < count; off += kChunk) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kChunk, count - off);
+            p.baseIndex = off;
+            context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+        }
+        ID3D11ShaderResourceView* emptyViews[2]{};
+        ID3D11UnorderedAccessView* emptyUav = nullptr;
+        context->CSSetShaderResources(0, 2, emptyViews);
+        context->CSSetUnorderedAccessViews(0, 1, &emptyUav, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void buildBasicFieldGpu(Buffer& srcRgb, uint32_t srcW, uint32_t srcH, uint32_t fw, uint32_t fh,
+                            const ColorConverter::Matrix3x3& toSrgb, const RGB& unitWb, float scalarExp,
+                            uint64_t sourceRev, const RenderParams& params) {
+        const size_t bfCount = static_cast<size_t>(fw) * fh;
+        allocateTyped(basicBaseField, bfCount, sizeof(float) * 2, true);
+        allocateTyped(basicField, bfCount, sizeof(float) * 2, true);
+        uint64_t bfKey = 0;
+        if (sourceRev != 0) {
+            bfKey = 14695981039346656037ull;
+            bfKey = fnvHashVal(bfKey, sourceRev);
+            bfKey = fnvHashVal(bfKey, srcW);
+            bfKey = fnvHashVal(bfKey, srcH);
+            bfKey = fnvHashVal(bfKey, fw);
+            bfKey = fnvHashVal(bfKey, fh);
+            bfKey = fnvHashVal(bfKey, toSrgb);
+            bfKey = fnvHashVal(bfKey, unitWb);
+        }
+        const bool bfHit = bfKey != 0 && bfKey == basicFieldGpuKey &&
+            basicBaseField.bytes >= bfCount * sizeof(float) * 2;
+        const uint32_t bfRadius = static_cast<uint32_t>(
+            std::max(1, static_cast<int>(std::lround(std::max(fw, fh) * 0.025))));
+        D3DBasicFieldGpuParams p{};
+        p.srcWidth = srcW;
+        p.srcHeight = srcH;
+        p.fieldWidth = fw;
+        p.fieldHeight = fh;
+        p.radius = bfRadius;
+        p.log2Exposure = std::log2(std::max(scalarExp, 1e-7f));
+        for (int r = 0; r < 3; ++r)
+            for (int col = 0; col < 3; ++col) p.matrixRows[r][col] = toSrgb[r][col];
+        p.wb[0] = unitWb.r; p.wb[1] = unitWb.g; p.wb[2] = unitWb.b;
+        const uint32_t total = static_cast<uint32_t>(bfCount);
+        if (!bfHit) {
+            allocateTyped(basicTmpField, bfCount, sizeof(float) * 2, true);
+            allocateTyped(basicScratchField, bfCount, sizeof(float) * 2, true);
+            p.stage = 0u; dispatchBasicField(p, &srcRgb, nullptr, basicTmpField, total);
+            p.stage = 1u; dispatchBasicField(p, nullptr, &basicTmpField, basicScratchField, total);
+            p.stage = 2u; dispatchBasicField(p, nullptr, &basicScratchField, basicTmpField, total);
+            p.stage = 1u; dispatchBasicField(p, nullptr, &basicTmpField, basicScratchField, total);
+            p.stage = 3u; dispatchBasicField(p, nullptr, &basicScratchField, basicBaseField, total);
+            basicFieldGpuKey = bfKey;
+            cachedBasicField.reset();
+            if (params.basicToneFieldBuildCounter) {
+                ++(*params.basicToneFieldBuildCounter);
+            }
+        }
+        p.stage = 4u;
+        dispatchBasicField(p, nullptr, &basicBaseField, basicField, total);
+    }
+
+    void ensureAtmoShaders() {
+        createCbBuffer(sizeof(D3DAtmoFieldGpuParams), atmoConstants);
+        compileShaderEntry(atmoAnalysisShader, "RawLab atmo shader", kD3DAtmoShader, "atmoAnalysisImage");
+        compileShaderEntry(atmoMinHShader, "RawLab atmo shader", kD3DAtmoShader, "atmoMinH");
+        compileShaderEntry(atmoMinVShader, "RawLab atmo shader", kD3DAtmoShader, "atmoMinV");
+        compileShaderEntry(atmoDarkHistShader, "RawLab atmo shader", kD3DAtmoShader, "atmoDarkHistogram");
+        compileShaderEntry(atmoFindThreshShader, "RawLab atmo shader", kD3DAtmoShader, "atmoFindAirlightThreshold");
+        compileShaderEntry(atmoSumPartialsShader, "RawLab atmo shader", kD3DAtmoShader, "atmoSumAirlightPartials");
+        compileShaderEntry(atmoFinalizeAirShader, "RawLab atmo shader", kD3DAtmoShader, "atmoFinalizeAirlight");
+        compileShaderEntry(atmoNormDarkShader, "RawLab atmo shader", kD3DAtmoShader, "atmoDehazeNormDark");
+        compileShaderEntry(atmoTransShader, "RawLab atmo shader", kD3DAtmoShader, "atmoDehazeTransmission");
+        compileShaderEntry(atmoBox4HShader, "RawLab atmo shader", kD3DAtmoShader, "atmoBoxMean4H");
+        compileShaderEntry(atmoBox4VShader, "RawLab atmo shader", kD3DAtmoShader, "atmoBoxMean4VCoeff");
+        compileShaderEntry(atmoBox4HVecShader, "RawLab atmo shader", kD3DAtmoShader, "atmoBoxMean4HVec");
+        compileShaderEntry(atmoBox4VPackShader, "RawLab atmo shader", kD3DAtmoShader, "atmoBoxMean4VPackDehaze");
+        compileShaderEntry(atmoBox1HShader, "RawLab atmo shader", kD3DAtmoShader, "atmoBoxMean1H");
+        compileShaderEntry(atmoBox1VShader, "RawLab atmo shader", kD3DAtmoShader, "atmoBoxMean1V");
+        compileShaderEntry(atmoSelfCoeffShader, "RawLab atmo shader", kD3DAtmoShader, "atmoSelfGuidedCoeff");
+        compileShaderEntry(atmoSelfVCoeffShader, "RawLab atmo shader", kD3DAtmoShader, "atmoSelfGuidedVCoeff");
+        compileShaderEntry(atmoPackClarityShader, "RawLab atmo shader", kD3DAtmoShader, "atmoPackClarityField");
+    }
+    void dispatchAtmo(ID3D11ComputeShader* sh, D3DAtmoFieldGpuParams p,
+                      const Buffer* srvs[6], const Buffer* uavs[5],
+                      uint32_t dispatchCount, uint32_t groupSize, bool explicitGroups) {
+        context->CSSetShader(sh, nullptr, 0);
+        auto cb = atmoConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* sViews[6]{};
+        for (int i = 0; i < 6; ++i) sViews[i] = srvs[i] ? srvs[i]->srv.Get() : nullptr;
+        ID3D11UnorderedAccessView* uViews[5]{};
+        for (int i = 0; i < 5; ++i) uViews[i] = uavs[i] ? uavs[i]->uav.Get() : nullptr;
+        context->CSSetShaderResources(0, 6, sViews);
+        context->CSSetUnorderedAccessViews(0, 5, uViews, nullptr);
+        if (explicitGroups) {
+            checkProcessingCancellation();
+            context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
+            context->Dispatch(dispatchCount, 1u, 1u);
+        } else {
+            const uint32_t kChunk = 65535u * groupSize;
+            for (uint32_t off = 0; off < dispatchCount; off += kChunk) {
+                checkProcessingCancellation();
+                const uint32_t chunk = std::min(kChunk, dispatchCount - off);
+                p.baseIndex = off;
+                context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
+                context->Dispatch((chunk + groupSize - 1u) / groupSize, 1u, 1u);
+            }
+        }
+        ID3D11ShaderResourceView* emptyS[6]{};
+        ID3D11UnorderedAccessView* emptyU[5]{};
+        context->CSSetShaderResources(0, 6, emptyS);
+        context->CSSetUnorderedAccessViews(0, 5, emptyU, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void buildDehazeAnalysisGpu(Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
+                                bool basicV3Atmo, SpatialGpuParams& outTemplate) {
+        ensureAtmoShaders();
+        const size_t atmoCount = static_cast<size_t>(aw) * ah;
+        constexpr uint32_t kNumAirGroups = 64u;
+        allocateTyped(atmoAnalysis, atmoCount, sizeof(RGB), true);
+        allocateTyped(atmoDark, atmoCount, sizeof(float), true);
+        allocateTyped(atmoLuma, atmoCount, sizeof(float), true);
+        allocateTyped(atmoTmp1, atmoCount, sizeof(float), true);
+        allocateTyped(atmoTmp4A, atmoCount, sizeof(float) * 4u, true);
+        allocateTyped(atmoTmp4B, atmoCount, sizeof(float) * 4u, true);
+        allocateTyped(atmoHist, 4096u, sizeof(uint32_t), true);
+        allocateTyped(atmoState, 4u, sizeof(uint32_t), true);
+        allocateTyped(atmoPartials, kNumAirGroups * 2u, sizeof(float) * 4u, true);
+        allocateTyped(dehazeField, atmoCount * 3u + 3u, sizeof(float), true);
+        std::vector<uint32_t> zeroHist(4096u, 0u);
+        writeBytes(atmoHist, zeroHist.data(), zeroHist.size() * sizeof(uint32_t));
+
+        const uint32_t dRadius = static_cast<uint32_t>(
+            std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.0075))));
+        D3DAtmoFieldGpuParams ap{};
+        ap.srcWidth = pw; ap.srcHeight = ph; ap.aw = aw; ap.ah = ah;
+        ap.radius = dRadius; ap.basicV3 = 0u; ap.epsilon = 0.001f;
+        ap.minTransmission = basicV3Atmo ? 0.2f : 0.5f;
+        ap.topCount = static_cast<uint32_t>(std::max<size_t>(1, atmoCount / 500u));
+        ap.totalPixels = static_cast<uint32_t>(atmoCount);
+        ap.numGroups = kNumAirGroups;
+        const uint32_t total = ap.totalPixels;
+
+        { const Buffer* s[6]{&currentRgb}; const Buffer* u[5]{&atmoDark, &atmoAnalysis, nullptr, nullptr, &atmoLuma};
+          dispatchAtmo(atmoAnalysisShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+          dispatchAtmo(atmoMinHShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
+          dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoHist};
+          dispatchAtmo(atmoDarkHistShader.Get(), ap, s, u, total, 256u, false); }
+        { const Buffer* s[6]{nullptr, nullptr, nullptr, nullptr, &atmoHist}; const Buffer* u[5]{nullptr, nullptr, nullptr, &atmoState};
+          dispatchAtmo(atmoFindThreshShader.Get(), ap, s, u, 1u, 1u, true); }
+        { const Buffer* s[6]{&atmoAnalysis, &atmoDark, nullptr, nullptr, &atmoState}; const Buffer* u[5]{nullptr, nullptr, &atmoPartials};
+          dispatchAtmo(atmoSumPartialsShader.Get(), ap, s, u, kNumAirGroups, 256u, true); }
+        { const Buffer* s[6]{nullptr, nullptr, &atmoPartials, nullptr, &atmoState}; const Buffer* u[5]{&dehazeField};
+          dispatchAtmo(atmoFinalizeAirShader.Get(), ap, s, u, 1u, 1u, true); }
+        { const Buffer* s[6]{&atmoAnalysis, nullptr, nullptr, &dehazeField}; const Buffer* u[5]{&atmoDark};
+          dispatchAtmo(atmoNormDarkShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+          dispatchAtmo(atmoMinHShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
+          dispatchAtmo(atmoMinVShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, &atmoDark}; const Buffer* u[5]{&atmoTmp1};
+          dispatchAtmo(atmoTransShader.Get(), ap, s, u, total, 128u, false); }
+        ap.radius = 2u * dRadius;
+        { const Buffer* s[6]{nullptr, &atmoLuma, nullptr, &atmoTmp1}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
+          dispatchAtmo(atmoBox4HShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4A}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4B};
+          dispatchAtmo(atmoBox4VShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4B}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
+          dispatchAtmo(atmoBox4HVecShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4A, nullptr, nullptr, &atmoTmp4B}; const Buffer* u[5]{&dehazeField};
+          dispatchAtmo(atmoBox4VPackShader.Get(), ap, s, u, total, 128u, false); }
+
+        outTemplate = {};
+        outTemplate.flags[0] = basicV3Atmo ? 1u : 0u;
+        outTemplate.flags[1] = aw;
+        outTemplate.flags[2] = ah;
+        outTemplate.flags[3] = 0u;
+        outTemplate.airlight[3] = -ap.minTransmission;
+    }
+    void buildClarityFieldGpu(Buffer& currentRgb, uint32_t pw, uint32_t ph, uint32_t aw, uint32_t ah,
+                              bool basicV3Atmo, SpatialGpuParams& outTemplate) {
+        ensureAtmoShaders();
+        const size_t atmoCount = static_cast<size_t>(aw) * ah;
+        allocateTyped(atmoAnalysis, atmoCount, sizeof(RGB), true);
+        allocateTyped(atmoDark, atmoCount, sizeof(float), true);
+        allocateTyped(atmoLuma, atmoCount, sizeof(float), true);
+        allocateTyped(atmoTmp1, atmoCount, sizeof(float), true);
+        allocateTyped(atmoTmp4A, atmoCount, sizeof(float) * 4u, true);
+        allocateTyped(atmoTmp4B, atmoCount, sizeof(float) * 4u, true);
+        allocateTyped(clarityField, atmoCount * 2u, sizeof(float), true);
+
+        const uint32_t cRadius = static_cast<uint32_t>(
+            std::max(1, static_cast<int>(std::lround(std::max(aw, ah) * 0.01))));
+        const uint32_t medRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(cRadius / 8u)));
+        D3DAtmoFieldGpuParams ap{};
+        ap.srcWidth = pw; ap.srcHeight = ph; ap.aw = aw; ap.ah = ah;
+        ap.radius = medRadius; ap.basicV3 = basicV3Atmo ? 1u : 0u;
+        ap.epsilon = basicV3Atmo ? 0.02f : 0.001f;
+        ap.totalPixels = static_cast<uint32_t>(atmoCount);
+        const uint32_t total = ap.totalPixels;
+
+        { const Buffer* s[6]{&currentRgb}; const Buffer* u[5]{&atmoDark, &atmoAnalysis, nullptr, nullptr, &atmoLuma};
+          dispatchAtmo(atmoAnalysisShader.Get(), ap, s, u, total, 128u, false); }
+        Buffer* mediumBuf = &atmoLuma;
+        if (!basicV3Atmo) {
+            { const Buffer* s[6]{nullptr, &atmoLuma}; const Buffer* u[5]{&atmoTmp1};
+              dispatchAtmo(atmoBox1HShader.Get(), ap, s, u, total, 128u, false); }
+            { const Buffer* s[6]{nullptr, &atmoTmp1}; const Buffer* u[5]{&atmoDark};
+              dispatchAtmo(atmoBox1VShader.Get(), ap, s, u, total, 128u, false); }
+            mediumBuf = &atmoDark;
+        }
+        ap.radius = cRadius;
+        { const Buffer* s[6]{nullptr, mediumBuf}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
+          dispatchAtmo(atmoSelfCoeffShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4A}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4B};
+          dispatchAtmo(atmoSelfVCoeffShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, nullptr, &atmoTmp4B}; const Buffer* u[5]{nullptr, nullptr, &atmoTmp4A};
+          dispatchAtmo(atmoBox4HVecShader.Get(), ap, s, u, total, 128u, false); }
+        { const Buffer* s[6]{nullptr, mediumBuf, &atmoTmp4A, nullptr, nullptr, &atmoTmp4B}; const Buffer* u[5]{&clarityField};
+          dispatchAtmo(atmoPackClarityShader.Get(), ap, s, u, total, 128u, false); }
+
+        outTemplate = {};
+        outTemplate.flags[0] = basicV3Atmo ? 1u : 0u;
+        outTemplate.flags[1] = aw;
+        outTemplate.flags[2] = ah;
+        outTemplate.flags[3] = 0u;
+    }
+
+    void ensureChromaShaders() {
+        createCbBuffer(sizeof(D3DChromaGpuParams), chromaConstants);
+        compileShaderEntry(chromaRgbToLabShader, "RawLab chroma shader", kD3DChromaShader, "chromaRgbToLab");
+        compileShaderEntry(chromaLabToRgbShader, "RawLab chroma shader", kD3DChromaShader, "chromaLabToRgb");
+        compileShaderEntry(chromaEstimatePatchShader, "RawLab chroma shader", kD3DChromaShader, "chromaEstimatePatch");
+        compileShaderEntry(chromaBuildProfileShader, "RawLab chroma shader", kD3DChromaShader, "chromaBuildProfile");
+        compileShaderEntry(chromaExtractBlurHShader, "RawLab chroma shader", kD3DChromaShader, "chromaExtractAndBlurGuideH");
+        compileShaderEntry(chromaBlurHShader, "RawLab chroma shader", kD3DChromaShader, "chromaBlurGuideH");
+        compileShaderEntry(chromaBlurVShader, "RawLab chroma shader", kD3DChromaShader, "chromaBlurGuideV");
+        compileShaderEntry(chromaGuideProdShader, "RawLab chroma shader", kD3DChromaShader, "chromaGuideProducts");
+        compileShaderEntry(chromaGuideMeanRowsShader, "RawLab chroma shader", kD3DChromaShader, "chromaGuideMeanRows");
+        compileShaderEntry(chromaGuideMeanColsShader, "RawLab chroma shader", kD3DChromaShader, "chromaGuideMeanCols");
+        compileShaderEntry(chromaGuideCoeffShader, "RawLab chroma shader", kD3DChromaShader, "chromaGuideCoefficients");
+        compileShaderEntry(chromaGuideReconstructShader, "RawLab chroma shader", kD3DChromaShader, "chromaGuideReconstructDelta");
+        compileShaderEntry(chromaGaussHShader, "RawLab chroma shader", kD3DChromaShader, "chromaGaussBlur2H");
+        compileShaderEntry(chromaGaussVSubShader, "RawLab chroma shader", kD3DChromaShader, "chromaGaussBlur2VSub");
+        compileShaderEntry(chromaHighPassShader, "RawLab chroma shader", kD3DChromaShader, "chromaHighPassPowerAndSmoothLH");
+        compileShaderEntry(chromaFineUpdateShader, "RawLab chroma shader", kD3DChromaShader, "chromaApplyFineUpdate");
+        compileShaderEntry(chromaCoarseDsShader, "RawLab chroma shader", kD3DChromaShader, "chromaCoarseDownsampleArea");
+        compileShaderEntry(chromaCoarseUsShader, "RawLab chroma shader", kD3DChromaShader, "chromaCoarseUpsampleAdd");
+        compileShaderEntry(chromaCoarseFinalizeShader, "RawLab chroma shader", kD3DChromaShader, "chromaCoarseFinalize");
+    }
+    void dispatchChroma(ID3D11ComputeShader* sh, D3DChromaGpuParams p,
+                        const Buffer* srvs[6], const Buffer* uavs[6],
+                        uint32_t dispatchCount, bool explicitGroups) {
+        context->CSSetShader(sh, nullptr, 0);
+        auto cb = chromaConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* sViews[6]{};
+        for (int i = 0; i < 6; ++i) sViews[i] = srvs[i] ? srvs[i]->srv.Get() : nullptr;
+        ID3D11UnorderedAccessView* uViews[6]{};
+        for (int i = 0; i < 6; ++i) uViews[i] = uavs[i] ? uavs[i]->uav.Get() : nullptr;
+        context->CSSetShaderResources(0, 6, sViews);
+        context->CSSetUnorderedAccessViews(0, 6, uViews, nullptr);
+        if (explicitGroups) {
+            checkProcessingCancellation();
+            context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
+            context->Dispatch(dispatchCount, 1u, 1u);
+        } else {
+            constexpr uint32_t kChunk = 65535u * 128u;
+            for (uint32_t off = 0; off < dispatchCount; off += kChunk) {
+                checkProcessingCancellation();
+                const uint32_t chunk = std::min(kChunk, dispatchCount - off);
+                p.baseIndex = off;
+                context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
+                context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+            }
+        }
+        ID3D11ShaderResourceView* emptyS[6]{};
+        ID3D11UnorderedAccessView* emptyU[6]{};
+        context->CSSetShaderResources(0, 6, emptyS);
+        context->CSSetUnorderedAccessViews(0, 6, emptyU, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void runChromaDenoiseGpu(Buffer& currentRgb, Buffer& scratchRgb, uint32_t cw, uint32_t ch, int mode) {
+        ensureChromaShaders();
+        const size_t pxCount = static_cast<size_t>(cw) * ch;
+        const uint32_t pCols = std::min<uint32_t>(12u, std::max<uint32_t>(1u, cw / 64u));
+        const uint32_t pRows = std::min<uint32_t>(12u, std::max<uint32_t>(1u, ch / 64u));
+        const uint32_t pCount = pCols * pRows;
+        constexpr size_t kGuidedMaxBytes = 16u * 1024u * 1024u;
+        const size_t guidedCapBytes = std::min(residentBudget, kGuidedMaxBytes);
+        const size_t guidedRowFloats17 = static_cast<size_t>(cw) * 17u;
+        const size_t guidedRowBytes17 = guidedRowFloats17 * sizeof(float);
+        const uint32_t maxStripHeight = guidedRowBytes17 > 0
+            ? static_cast<uint32_t>(std::max<size_t>(1u, guidedCapBytes / guidedRowBytes17))
+            : 1u;
+        const size_t guidedBufFloats = std::min<size_t>(
+            static_cast<size_t>(ch) * guidedRowFloats17,
+            static_cast<size_t>(maxStripHeight) * guidedRowFloats17);
+        const size_t guidedBufBytes = guidedBufFloats * sizeof(float);
+
+        allocateTyped(chromaLab, pxCount, sizeof(RGB), true);
+        allocateTyped(chromaAb, pxCount, sizeof(float) * 2u, true);
+        allocateTyped(chromaDelta, pxCount, sizeof(float) * 2u, true);
+        if (mode == 2) allocateTyped(chromaCand, pxCount, sizeof(float) * 2u, true);
+        allocateTyped(chromaTmp2, pxCount, sizeof(float) * 2u, true);
+        allocateTyped(chromaTmp3, pxCount, sizeof(RGB), true);
+        allocateTyped(chromaScA, pxCount, sizeof(float), true);
+        allocateTyped(chromaScB, pxCount, sizeof(float), true);
+        allocateTyped(chromaGuidedA, guidedBufFloats, sizeof(float), true);
+        allocateTyped(chromaGuidedB, guidedBufFloats, sizeof(float), true);
+        allocateTyped(chromaPatchWork, static_cast<size_t>(pCount) * 4096u * 9u, sizeof(float), true);
+        allocateTyped(chromaTileNoise, pCount, sizeof(D3DChromaTileNoiseGpu), true);
+        allocateTyped(chromaProfile, 1u, sizeof(D3DChromaNoiseProfileGpu), true);
+        allocate(scratchRgb, pxCount, true);
+
+        D3DChromaGpuParams cp{};
+        cp.width = cw; cp.height = ch; cp.coarse = 0u;
+        cp.patchCols = pCols; cp.patchRows = pRows; cp.patchCount = pCount;
+        cp.radius = 3u;
+        fillChromaGaussianHalfWeights(0.7f, 3, cp.weights);
+        const uint32_t total = static_cast<uint32_t>(pxCount);
+
+        { const Buffer* s[6]{&currentRgb}; const Buffer* u[6]{&chromaLab};
+          dispatchChroma(chromaRgbToLabShader.Get(), cp, s, u, total, false); }
+        { const Buffer* s[6]{&chromaLab}; const Buffer* u[6]{nullptr, nullptr, &chromaPatchWork, nullptr, &chromaTileNoise};
+          dispatchChroma(chromaEstimatePatchShader.Get(), cp, s, u, pCount, true); }
+        { const Buffer* s[6]{nullptr, nullptr, nullptr, nullptr, &chromaTileNoise}; const Buffer* u[6]{nullptr, nullptr, nullptr, nullptr, nullptr, &chromaProfile};
+          dispatchChroma(chromaBuildProfileShader.Get(), cp, s, u, 1u, true); }
+        { const Buffer* s[6]{&chromaLab, nullptr, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&chromaTmp3, &chromaAb};
+          dispatchChroma(chromaExtractBlurHShader.Get(), cp, s, u, total, false); }
+        { const Buffer* s[6]{&chromaTmp3, nullptr, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&scratchRgb};
+          dispatchChroma(chromaBlurVShader.Get(), cp, s, u, total, false); }
+
+        auto encodeGuidedStrips = [&](Buffer& gBuf, Buffer& inAb, Buffer& outDelta,
+                                      uint32_t gW, uint32_t gH, uint32_t radius, uint32_t isCoarse) {
+            const size_t stripRowBytes = static_cast<size_t>(gW) * 17u * sizeof(float);
+            const uint32_t maxBufH = static_cast<uint32_t>(std::max<size_t>(1u, guidedBufBytes / stripRowBytes));
+            const uint32_t halo = 2u * radius;
+            const uint32_t stepRows = (maxBufH > 2u * halo) ? (maxBufH - 2u * halo) : maxBufH;
+            for (uint32_t y0 = 0; y0 < gH; y0 += stepRows) {
+                const uint32_t tRows = std::min(stepRows, gH - y0);
+                const uint32_t srcY0 = (y0 > halo) ? (y0 - halo) : 0u;
+                const uint32_t srcY1 = std::min(gH, y0 + tRows + halo);
+                const uint32_t bH = srcY1 - srcY0;
+                D3DChromaGpuParams gp = cp;
+                gp.width = gW; gp.height = gH; gp.bufWidth = gW; gp.bufHeight = bH;
+                gp.tileOffsetY = y0; gp.tileRows = tRows; gp.srcOffsetY = srcY0;
+                gp.radius = radius; gp.coarse = isCoarse;
+                const uint32_t bufPx = gW * bH;
+                { const Buffer* s[6]{&gBuf, &inAb, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedA};
+                  dispatchChroma(chromaGuideProdShader.Get(), gp, s, u, bufPx, false); }
+                gp.channels = 17u;
+                { const Buffer* s[6]{nullptr, nullptr, &chromaGuidedA, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedB};
+                  dispatchChroma(chromaGuideMeanRowsShader.Get(), gp, s, u, bufPx * 17u, false); }
+                { const Buffer* s[6]{nullptr, nullptr, &chromaGuidedB, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedA};
+                  dispatchChroma(chromaGuideMeanColsShader.Get(), gp, s, u, bufPx * 17u, false); }
+                { const Buffer* s[6]{nullptr, nullptr, &chromaGuidedA, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedB};
+                  dispatchChroma(chromaGuideCoeffShader.Get(), gp, s, u, bufPx, false); }
+                gp.channels = 8u;
+                { const Buffer* s[6]{nullptr, nullptr, &chromaGuidedB, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedA};
+                  dispatchChroma(chromaGuideMeanRowsShader.Get(), gp, s, u, bufPx * 8u, false); }
+                { const Buffer* s[6]{nullptr, nullptr, &chromaGuidedA, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedB};
+                  dispatchChroma(chromaGuideMeanColsShader.Get(), gp, s, u, bufPx * 8u, false); }
+                { const Buffer* s[6]{&gBuf, &inAb, &chromaGuidedB, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &outDelta};
+                  dispatchChroma(chromaGuideReconstructShader.Get(), gp, s, u, gW * tRows, false); }
+            }
+        };
+
+        encodeGuidedStrips(scratchRgb, chromaAb, chromaDelta, cw, ch, 8u, 0u);
+        cp.radius = 24u;
+        fillChromaGaussianHalfWeights(6.0f, 24, cp.weights);
+        { const Buffer* s[6]{nullptr, &chromaDelta, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaTmp2};
+          dispatchChroma(chromaGaussHShader.Get(), cp, s, u, total, false); }
+        { const Buffer* s[6]{nullptr, &chromaTmp2, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaDelta};
+          dispatchChroma(chromaGaussVSubShader.Get(), cp, s, u, total, false); }
+
+        cp.radius = 12u;
+        fillChromaGaussianHalfWeights(3.0f, 12, cp.weights);
+        { const Buffer* s[6]{&chromaLab, &chromaAb, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaScA, &chromaScB};
+          dispatchChroma(chromaHighPassShader.Get(), cp, s, u, total, false); }
+        { const Buffer* s[6]{nullptr, &chromaDelta, &chromaScA, &chromaScB, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaAb};
+          dispatchChroma(chromaFineUpdateShader.Get(), cp, s, u, total, false); }
+
+        if (mode == 2) {
+            D3DChromaGpuParams copyP = cp;
+            copyP.radius = 0u;
+            fillChromaGaussianHalfWeights(0.7f, 0, copyP.weights);
+            copyP.weights[0][0] = 1.0f;
+            { const Buffer* s[6]{nullptr, &chromaAb, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaCand};
+              dispatchChroma(chromaGaussHShader.Get(), copyP, s, u, total, false); }
+            for (uint32_t scaleDiv : {4u, 16u}) {
+                const uint32_t dw = std::max<uint32_t>(4u, cw / scaleDiv);
+                const uint32_t dh = std::max<uint32_t>(4u, ch / scaleDiv);
+                const uint32_t dCount = dw * dh;
+                D3DChromaGpuParams dp = cp;
+                dp.width = cw; dp.height = ch; dp.bufWidth = dw; dp.bufHeight = dh;
+                { const Buffer* s[6]{&chromaLab, &chromaCand, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&chromaTmp3, &chromaTmp2};
+                  dispatchChroma(chromaCoarseDsShader.Get(), dp, s, u, dCount, false); }
+                D3DChromaGpuParams bp = dp;
+                bp.width = dw; bp.height = dh; bp.radius = 3u;
+                fillChromaGaussianHalfWeights(0.7f, 3, bp.weights);
+                { const Buffer* s[6]{&chromaTmp3, nullptr, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&scratchRgb};
+                  dispatchChroma(chromaBlurHShader.Get(), bp, s, u, dCount, false); }
+                { const Buffer* s[6]{&scratchRgb, nullptr, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&chromaTmp3};
+                  dispatchChroma(chromaBlurVShader.Get(), bp, s, u, dCount, false); }
+                encodeGuidedStrips(chromaTmp3, chromaTmp2, chromaDelta, dw, dh, 4u, 1u);
+                { const Buffer* s[6]{nullptr, &chromaDelta, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaCand};
+                  dispatchChroma(chromaCoarseUsShader.Get(), dp, s, u, total, false); }
+            }
+            { const Buffer* s[6]{nullptr, &chromaCand, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaAb};
+              dispatchChroma(chromaCoarseFinalizeShader.Get(), cp, s, u, total, false); }
+        }
+        { const Buffer* s[6]{&chromaLab, &chromaAb, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&currentRgb};
+          dispatchChroma(chromaLabToRgbShader.Get(), cp, s, u, total, false); }
+    }
+
+    void runGeometryResident(Buffer& srcBuf, Buffer& dstBuf, D3DGeometryGpuParams gp) {
+        compileShaderEntry(geometryShader, "RawLab geometry shader", kD3DGeometryShader, "main");
+        createCbBuffer(sizeof(D3DGeometryGpuParams), geometryConstants);
+        const uint32_t outCount = gp.outWidth * gp.outHeight;
+        allocate(dstBuf, outCount, true);
+        context->CSSetShader(geometryShader.Get(), nullptr, 0);
+        auto cb = geometryConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        auto srv = srcBuf.srv.Get();
+        auto uav = dstBuf.uav.Get();
+        context->CSSetShaderResources(0, 1, &srv);
+        context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+        constexpr uint32_t kChunk = 65535u * 128u;
+        for (uint32_t off = 0; off < outCount; off += kChunk) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kChunk, outCount - off);
+            gp.baseIndex = off;
+            context->UpdateSubresource(cb, 0, nullptr, &gp, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+        }
+        ID3D11ShaderResourceView* emptyS = nullptr;
+        ID3D11UnorderedAccessView* emptyU = nullptr;
+        context->CSSetShaderResources(0, 1, &emptyS);
+        context->CSSetUnorderedAccessViews(0, 1, &emptyU, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void ensureOutputPostShaders() {
+        createCbBuffer(sizeof(D3DOutputPostGpuParams), outputPostConstants);
+        compileShaderEntry(outputSharpenShader, "RawLab output post shader", kD3DOutputPostShader, "outputSharpen3x3");
+        compileShaderEntry(quantizeTpdfShader, "RawLab output post shader", kD3DOutputPostShader, "quantizeTpdfUint8");
+    }
+    void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength) {
+        ensureOutputPostShaders();
+        const uint32_t count = w * h;
+        allocate(dstBuf, count, true);
+        D3DOutputPostGpuParams op{};
+        op.width = w; op.height = h; op.strength = strength; op.channels = 3u;
+        context->CSSetShader(outputSharpenShader.Get(), nullptr, 0);
+        auto cb = outputPostConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        auto srv = srcBuf.srv.Get();
+        auto uav = dstBuf.uav.Get();
+        context->CSSetShaderResources(0, 1, &srv);
+        context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+        constexpr uint32_t kChunk = 65535u * 128u;
+        for (uint32_t off = 0; off < count; off += kChunk) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kChunk, count - off);
+            op.baseIndex = off;
+            context->UpdateSubresource(cb, 0, nullptr, &op, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+        }
+        ID3D11ShaderResourceView* emptyS = nullptr;
+        ID3D11UnorderedAccessView* emptyU = nullptr;
+        context->CSSetShaderResources(0, 1, &emptyS);
+        context->CSSetUnorderedAccessViews(0, 1, &emptyU, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    void runQuantizeTpdfResident(Buffer& srcBuf, uint32_t w, uint32_t h, uint32_t channels, OwnedPixelBuffer& outBuf) {
+        ensureOutputPostShaders();
+        const size_t totalBytes = static_cast<size_t>(w) * h * channels;
+        allocateRawBytes(uint8Out, totalBytes);
+        const uint32_t totalWords = static_cast<uint32_t>((totalBytes + 3u) / 4u);
+        D3DOutputPostGpuParams op{};
+        op.width = w; op.height = h; op.channels = channels;
+        context->CSSetShader(quantizeTpdfShader.Get(), nullptr, 0);
+        auto cb = outputPostConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        auto srv = srcBuf.srv.Get();
+        ID3D11UnorderedAccessView* uavs[2] = {nullptr, uint8Out.uav.Get()};
+        context->CSSetShaderResources(0, 1, &srv);
+        context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        constexpr uint32_t kChunk = 65535u * 128u;
+        for (uint32_t off = 0; off < totalWords; off += kChunk) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kChunk, totalWords - off);
+            op.baseIndex = off;
+            context->UpdateSubresource(cb, 0, nullptr, &op, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+        }
+        ID3D11ShaderResourceView* emptyS = nullptr;
+        ID3D11UnorderedAccessView* emptyU[2]{};
+        context->CSSetShaderResources(0, 1, &emptyS);
+        context->CSSetUnorderedAccessViews(0, 2, emptyU, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+
+        std::unique_ptr<void, decltype(&std::free)> hostBytes(std::malloc(totalBytes), std::free);
+        if (!hostBytes) throw std::bad_alloc();
+        withMappedRead(uint8Out, uint8Out.bytes, [&](const void* ptr) {
+            std::memcpy(hostBytes.get(), ptr, totalBytes);
+        });
+        ++readbacks;
+        outBuf.data = hostBytes.release();
+        outBuf.sizeBytes = totalBytes;
+        outBuf.width = w;
+        outBuf.height = h;
+        outBuf.strideBytes = w * channels;
+        outBuf.format = (channels == 4u) ? PixelBufferFormat::RGBA8 : PixelBufferFormat::RGB8;
+    }
+
+    void ensureSurfaceShaders() {
+        createCbBuffer(sizeof(D3DSurfaceParams), surfaceConstants);
+        if (!surfaceVs) {
+            const auto vsBc = compileD3D11Shader(
+                "RawLab surface vs", kD3DSurfaceShaderSource, "surfaceVs", "vs_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreateVertexShader(vsBc.data(), vsBc.size(), nullptr, &surfaceVs));
+        }
+        if (!surfacePs) {
+            const auto psBc = compileD3D11Shader(
+                "RawLab surface ps", kD3DSurfaceShaderSource, "surfacePs", "ps_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreatePixelShader(psBc.data(), psBc.size(), nullptr, &surfacePs));
+        }
+        if (!surfaceStatsCs) {
+            const auto csBc = compileD3D11Shader(
+                "RawLab surface stats cs", kD3DSurfaceShaderSource, "surfaceStatsCs", "cs_5_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
+            checked(device->CreateComputeShader(csBc.data(), csBc.size(), nullptr, &surfaceStatsCs));
+        }
+        if (!surfaceRasterizer) {
+            D3D11_RASTERIZER_DESC rd{};
+            rd.FillMode = D3D11_FILL_SOLID;
+            rd.CullMode = D3D11_CULL_NONE;
+            rd.DepthClipEnable = TRUE;
+            checked(device->CreateRasterizerState(&rd, &surfaceRasterizer));
+        }
+    }
+
+    void flushAndWait() {
+        D3D11_QUERY_DESC qd{};
+        qd.Query = D3D11_QUERY_EVENT;
+        ComPtr<ID3D11Query> fence;
+        checked(device->CreateQuery(&qd, &fence));
+        context->End(fence.Get());
+        context->Flush();
+        BOOL done = FALSE;
+        for (;;) {
+            const HRESULT hr = context->GetData(fence.Get(), &done, sizeof(done), 0);
+            if (hr == S_OK && done) break;
+            if (hr != S_FALSE) checked(hr);
+            checkProcessingCancellation();
+            std::this_thread::yield();
+        }
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+
+    void writeGpuSurfaceAndStats(
+        Buffer& srcBuf, uint32_t w, uint32_t h,
+        ID3D11Texture2D* sharedTex, const D3D11_TEXTURE2D_DESC& texDesc,
+        GpuRenderStatsRequest* stats) {
+        ensureSurfaceShaders();
+        const uint64_t totalPixels = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
+        const uint64_t groups = (totalPixels + 255u) / 256u;
+        const uint32_t gx = static_cast<uint32_t>(std::min<uint64_t>(std::max<uint64_t>(groups, 1u), 32768u));
+        const uint32_t gy = static_cast<uint32_t>((groups + gx - 1u) / gx);
+        const bool wantStats = stats && stats->output && (stats->computeHistogram || stats->computeClipping);
+        const bool wantClip = wantStats && stats->computeClipping;
+
+        ComPtr<ID3D11Texture2D> drawTex = sharedTex;
+        bool needCopyToShared = false;
+        if (!(texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)) {
+            D3D11_TEXTURE2D_DESC rtDesc{};
+            rtDesc.Width = w;
+            rtDesc.Height = h;
+            rtDesc.MipLevels = 1u;
+            rtDesc.ArraySize = 1u;
+            rtDesc.Format = texDesc.Format;
+            rtDesc.SampleDesc.Count = 1u;
+            rtDesc.Usage = D3D11_USAGE_DEFAULT;
+            rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            checked(device->CreateTexture2D(&rtDesc, nullptr, &drawTex));
+            needCopyToShared = true;
+        }
+
+        ComPtr<ID3D11RenderTargetView> rtv;
+        checked(device->CreateRenderTargetView(drawTex.Get(), nullptr, &rtv));
+
+        D3DSurfaceParams sp{};
+        sp.width = w;
+        sp.height = h;
+        sp.includeClipping = wantClip ? 1u : 0u;
+        sp.dispatchGroupsX = gx;
+        context->UpdateSubresource(surfaceConstants.Get(), 0, nullptr, &sp, 0, 0);
+
+        ID3D11Buffer* cb = surfaceConstants.Get();
+        ID3D11ShaderResourceView* srv = srcBuf.srv.Get();
+        ID3D11RenderTargetView* rtvs[1]{rtv.Get()};
+        D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(surfaceVs.Get(), nullptr, 0);
+        context->PSSetShader(surfacePs.Get(), nullptr, 0);
+        context->PSSetConstantBuffers(0, 1, &cb);
+        context->PSSetShaderResources(0, 1, &srv);
+        context->RSSetViewports(1, &vp);
+        context->RSSetState(surfaceRasterizer.Get());
+        context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+        context->OMSetDepthStencilState(nullptr, 0u);
+        context->OMSetRenderTargets(1, rtvs, nullptr);
+        context->Draw(3u, 0u);
+
+        ID3D11RenderTargetView* nullRtvs[1]{nullptr};
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        context->OMSetRenderTargets(1, nullRtvs, nullptr);
+        context->PSSetShaderResources(0, 1, &nullSrv);
+        if (needCopyToShared) {
+            context->CopyResource(sharedTex, drawTex.Get());
+        }
+
+        if (wantStats) {
+            constexpr size_t kCounterCount = 770u;
+            const uint32_t zeroCounters[kCounterCount]{};
+            allocateTyped(surfaceStatsTotals, kCounterCount, sizeof(uint32_t), true);
+            writeBytes(surfaceStatsTotals, zeroCounters, sizeof(zeroCounters));
+            if (wantClip) {
+                allocateRawBytes(surfaceStatsClipOut, static_cast<size_t>(totalPixels) * 4u);
+            } else if (surfaceStatsClipDummy.bytes == 0) {
+                allocateRawBytes(surfaceStatsClipDummy, 4u);
+            }
+            Buffer& clipBuf = wantClip ? surfaceStatsClipOut : surfaceStatsClipDummy;
+
+            context->CSSetShader(surfaceStatsCs.Get(), nullptr, 0);
+            context->CSSetConstantBuffers(0, 1, &cb);
+            context->CSSetShaderResources(0, 1, &srv);
+            ID3D11UnorderedAccessView* uavs[2]{surfaceStatsTotals.uav.Get(), clipBuf.uav.Get()};
+            context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+            context->Dispatch(gx, gy, 1u);
+
+            ID3D11UnorderedAccessView* nullUavs[2]{nullptr, nullptr};
+            context->CSSetShaderResources(0, 1, &nullSrv);
+            context->CSSetUnorderedAccessViews(0, 2, nullUavs, nullptr);
+
+            uint32_t hostTotals[kCounterCount]{};
+            withMappedRead(surfaceStatsTotals, sizeof(hostTotals), [&](const void* ptr) {
+                std::memcpy(hostTotals, ptr, sizeof(hostTotals));
+            });
+            for (size_t i = 0; i < 768u; ++i) {
+                stats->output->histogram[i] = hostTotals[i];
+            }
+            stats->output->shadows = hostTotals[768];
+            stats->output->highlights = hostTotals[769];
+            if (wantClip) {
+                const size_t clipBytes = static_cast<size_t>(totalPixels) * 4u;
+                stats->output->clipping.resize(clipBytes);
+                withMappedRead(surfaceStatsClipOut, clipBytes, [&](const void* ptr) {
+                    std::memcpy(stats->output->clipping.data(), ptr, clipBytes);
+                });
+            } else {
+                stats->output->clipping.clear();
+            }
+            stats->computed = true;
+            stats->clippingComputed = wantClip;
+        }
+
+        flushAndWait();
+    }
+
+    size_t workspaceBytes() const noexcept {
+        return tileSource.bytes + processing[0].bytes + processing[1].bytes + resized.bytes +
+            geomOut.bytes + uint8Out.bytes + film.bytes + basicField.bytes +
+            basicBaseField.bytes + basicTmpField.bytes + basicScratchField.bytes +
+            dcpData.bytes + dcpInvalid.bytes + spAux1.bytes + spAux2.bytes + spField.bytes +
+            filterDummy.bytes + filterProxyA.bytes + filterProxyTmp.bytes +
+            filterProxyCore.bytes + filterProxyTail.bytes + filterGlowCombined.bytes +
+            atmoAnalysis.bytes + atmoDark.bytes + atmoLuma.bytes + atmoTmp1.bytes +
+            atmoTmp4A.bytes + atmoTmp4B.bytes + atmoHist.bytes + atmoState.bytes +
+            atmoPartials.bytes + dehazeField.bytes + clarityField.bytes +
+            chromaLab.bytes + chromaAb.bytes + chromaDelta.bytes + chromaCand.bytes +
+            chromaTmp2.bytes + chromaTmp3.bytes + chromaScA.bytes + chromaScB.bytes +
+            chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
+            chromaTileNoise.bytes + chromaProfile.bytes +
+            surfaceStatsTotals.bytes + surfaceStatsClipDummy.bytes + surfaceStatsClipOut.bytes;
+    }
+
     void releaseSourceCache() noexcept {
         revision = 0;
         sourceWidth = 0;
         sourceHeight = 0;
         source = {};
+        basicFieldGpuKey = 0;
+        dehazeGpuKey = 0;
+        clarityGpuKey = 0;
     }
     void releaseWorkspace() noexcept {
         tileSource = {};
         processing[0] = {};
         processing[1] = {};
         resized = {};
+        geomOut = {};
+        uint8Out = {};
         basicField = {};
+        basicBaseField = {};
+        basicTmpField = {};
+        basicScratchField = {};
         cachedBasicField.reset();
+        basicFieldGpuKey = 0;
         dcpData = {};
         cachedDcp.reset();
         currentDcpUniforms = {};
@@ -843,6 +1863,37 @@ struct D3D11PhotoRenderer::Impl {
         filterProxyCore = {};
         filterProxyTail = {};
         filterGlowCombined = {};
+        atmoAnalysis = {};
+        atmoDark = {};
+        atmoLuma = {};
+        atmoTmp1 = {};
+        atmoTmp4A = {};
+        atmoTmp4B = {};
+        atmoHist = {};
+        atmoState = {};
+        atmoPartials = {};
+        dehazeField = {};
+        clarityField = {};
+        dehazeGpuKey = 0;
+        clarityGpuKey = 0;
+        dehazeParamsCache = {};
+        clarityParamsCache = {};
+        chromaLab = {};
+        chromaAb = {};
+        chromaDelta = {};
+        chromaCand = {};
+        chromaTmp2 = {};
+        chromaTmp3 = {};
+        chromaScA = {};
+        chromaScB = {};
+        chromaGuidedA = {};
+        chromaGuidedB = {};
+        chromaPatchWork = {};
+        chromaTileNoise = {};
+        chromaProfile = {};
+        surfaceStatsTotals = {};
+        surfaceStatsClipDummy = {};
+        surfaceStatsClipOut = {};
         staging.Reset();
         stagingBytes = 0;
     }
@@ -850,6 +1901,10 @@ struct D3D11PhotoRenderer::Impl {
 D3D11PhotoRenderer::D3D11PhotoRenderer() = default;
 D3D11PhotoRenderer::~D3D11PhotoRenderer() = default;
 GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const ImageData& input, ColorSpace inputSpace,
+    const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
+    return renderWithOutcome(GpuSourceSpan::fromImageData(input), inputSpace, params, width, height, revision, output);
+}
+GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
     GpuRenderOutcome outcome;
     try {
@@ -860,10 +1915,21 @@ GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const ImageData& input, C
     }
     return outcome;
 }
+GpuRenderOutcome D3D11PhotoRenderer::renderToSurface(const GpuSourceSpan& input, ColorSpace inputSpace,
+    const RenderParams& params, const GpuSurfaceDesc& surface, GpuRenderStatsRequest* stats, uint64_t revision) {
+    RenderParams copy = params;
+    copy.outputTarget = RenderOutputTarget::GpuSurface;
+    copy.outputFormat = RenderOutputFormat::RGBA8;
+    copy.directOutBuffer = nullptr;
+    copy.gpuSurface = &surface;
+    copy.gpuStats = stats;
+    ImageData unusedOutput;
+    return renderWithOutcome(input, inputSpace, copy, surface.width, surface.height, revision, unusedOutput);
+}
 bool D3D11PhotoRenderer::render(const ImageData& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
     GpuRenderOutcome outcome;
-    return renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
+    return renderImpl(GpuSourceSpan::fromImageData(input), inputSpace, params, width, height, revision, output, outcome);
 }
 
 bool D3D11PhotoRenderer::disabledByEnvironment() noexcept {
@@ -900,10 +1966,47 @@ uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
 bool D3D11PhotoRenderer::lastRenderResident() const noexcept {
     return impl_ ? impl_->lastResident : false;
 }
-bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpace,
+
+size_t D3D11PhotoRenderer::sourceCacheBytes() const noexcept {
+    return impl_ ? impl_->source.bytes : 0u;
+}
+
+size_t D3D11PhotoRenderer::workspaceBytes() const noexcept {
+    return impl_ ? impl_->workspaceBytes() : 0u;
+}
+
+void* D3D11PhotoRenderer::d3d11DeviceHandle() const noexcept {
+    return impl_ ? impl_->device.Get() : nullptr;
+}
+
+void* D3D11PhotoRenderer::d3d11ContextHandle() const noexcept {
+    return impl_ ? impl_->context.Get() : nullptr;
+}
+
+bool D3D11PhotoRenderer::adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept {
+    if (!impl_ || !impl_->hasAdapterLuid) {
+        outLow = 0u;
+        outHigh = 0;
+        return false;
+    }
+    outLow = static_cast<uint32_t>(impl_->adapterLuid.LowPart);
+    outHigh = static_cast<int32_t>(impl_->adapterLuid.HighPart);
+    return true;
+}
+
+bool D3D11PhotoRenderer::isHardwareAdapter() const noexcept {
+    return impl_ && impl_->device && !impl_->isSoftwareAdapter;
+}
+
+bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     outcome = {};
+    if (params.outputTarget == RenderOutputTarget::GpuSurface && params.gpuSurface == nullptr) {
+        outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            "Missing GPU surface descriptor"};
+        return false;
+    }
     if (params.lut && params.lut->requiresCPU()) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, "LUT requires CPU evaluation"};
         return false;
@@ -924,9 +2027,13 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();
-    if (input.width <= 0 || input.height <= 0 || width == 0 || height == 0 || width > 65535 || height > 65535 ||
+    size_t inputCount = 0;
+    size_t targetCount = 0;
+    if (!input.valid() || width == 0 || height == 0 || width > 65535 || height > 65535 ||
+        !checkedPixelCount(static_cast<uint32_t>(input.width), static_cast<uint32_t>(input.height), &inputCount) ||
+        !checkedPixelCount(width, height, &targetCount) ||
         (nativeFilters && (input.width > 65535 || input.height > 65535)) ||
-        input.pixels.size() != static_cast<size_t>(input.width) * input.height || !params.validForGpu()) {
+        !params.validForGpu()) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "Image dimensions or parameters exceed Direct3D 11 limits"};
         return false;
@@ -954,10 +2061,65 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         if (!impl_) { impl_=std::make_unique<Impl>();impl_->initialize(); }
         initializing = false;
         auto& c=*impl_;
+        ComPtr<ID3D11Texture2D> sharedTex;
+        D3D11_TEXTURE2D_DESC sharedTexDesc{};
+        if (params.gpuSurface != nullptr) {
+            const GpuSurfaceDesc* gs = params.gpuSurface;
+            if (gs->kind != GpuSurfaceKind::D3D11SharedHandle || gs->nativeHandle == nullptr ||
+                gs->width != width || gs->height != height ||
+                (gs->pixelFormat != 3u && gs->pixelFormat != 1u)) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "Unsupported target surface descriptor for Direct3D 11"};
+                return false;
+            }
+            if (c.isSoftwareAdapter) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::NoAdapter,
+                    "Direct3D 11 software/WARP adapter cannot share DXGI surfaces"};
+                return false;
+            }
+            if ((gs->adapterLuidLow != 0u || gs->adapterLuidHigh != 0) && c.hasAdapterLuid &&
+                (gs->adapterLuidLow != static_cast<uint32_t>(c.adapterLuid.LowPart) ||
+                 gs->adapterLuidHigh != static_cast<int32_t>(c.adapterLuid.HighPart))) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "DXGI shared surface adapter LUID mismatch"};
+                return false;
+            }
+            const HRESULT openHr = c.device->OpenSharedResource(
+                static_cast<HANDLE>(gs->nativeHandle), IID_PPV_ARGS(sharedTex.GetAddressOf()));
+            if (FAILED(openHr) || !sharedTex) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "Failed to open DXGI shared D3D11 surface handle"};
+                return false;
+            }
+            sharedTex->GetDesc(&sharedTexDesc);
+            const DXGI_FORMAT expectedFmt = (gs->pixelFormat == 3u)
+                ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+            if (sharedTexDesc.Width != width || sharedTexDesc.Height != height ||
+                sharedTexDesc.Format != expectedFmt) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "DXGI shared surface dimensions or pixel format mismatch"};
+                return false;
+            }
+        }
+        std::unique_ptr<ScopedFilterContext> localFilterScope;
+        if (auto* extCtx = ScopedFilterContext::current()) {
+            if (extCtx->nativeDevice != c.device.Get() || extCtx->nativeQueue != c.context.Get()) {
+                extCtx->device.reset();
+                extCtx->nativeDevice = c.device.Get();
+                extCtx->nativeQueue = c.context.Get();
+            }
+        } else {
+            c.ownedFilterCtx.nativeDevice = c.device.Get();
+            c.ownedFilterCtx.nativeQueue = c.context.Get();
+            localFilterScope = std::make_unique<ScopedFilterContext>(&c.ownedFilterCtx);
+        }
+
         Parameters p{};
+        const ColorConverter::Matrix3x3 identity{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
         const auto toSrgb = params.hasCustomToSrgb
             ? params.customToSrgb
-            : ColorConverter::getConversionMatrix(inputSpace,ColorSpace::sRGB);
+            : (inputSpace == ColorSpace::sRGB ? identity
+                : ColorConverter::getConversionMatrix(inputSpace, ColorSpace::sRGB));
         const auto toFilm=photoLUTInputMatrix(params.lut ? params.lut->inputTransfer() : LUTTransfer::FLog2);
         for (int row=0;row<3;++row) for (int col=0;col<3;++col) {
             p.toSrgb[row][col]=toSrgb[row][col];p.toFilm[row][col]=toFilm[row][col];
@@ -997,17 +2159,39 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         p.toneControls[2]=params.toneControls.vibrance;
         float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
         fillRoiNormalizedRect(params.roiMap, roiRect);
-        const bool bt = params.basicV3 && params.basicTone.active() &&
-            params.basicToneField && !params.basicToneField->empty();
+
+        bool buildBasicFieldOnGpu = false;
+        uint32_t gpuBasicFieldW = 1u;
+        uint32_t gpuBasicFieldH = 1u;
+        bool btActive = false;
+        if (params.basicV3 && params.basicTone.active()) {
+            btActive = true;
+            if (!params.computeBasicToneFieldOnGpu && params.basicToneField && !params.basicToneField->empty()) {
+                gpuBasicFieldW = static_cast<uint32_t>(params.basicToneField->width);
+                gpuBasicFieldH = static_cast<uint32_t>(params.basicToneField->height);
+                c.setBasicToneField(params);
+            } else {
+                buildBasicFieldOnGpu = true;
+                const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : input.width;
+                const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : input.height;
+                const double scale = std::min(1.0, 768.0 / std::max(1, std::max(diagW, diagH)));
+                gpuBasicFieldW = static_cast<uint32_t>(
+                    std::max(1, std::min(input.width, static_cast<int>(std::lround(diagW * scale)))));
+                gpuBasicFieldH = static_cast<uint32_t>(
+                    std::max(1, std::min(input.height, static_cast<int>(std::lround(diagH * scale)))));
+            }
+        } else {
+            c.setBasicToneField(params);
+        }
         p.basicV3[0] = params.basicV3 ? 1u : 0u;
-        p.basicV3[1] = bt ? 1u : 0u;
-        p.basicV3[2] = bt ? static_cast<uint32_t>(params.basicToneField->width) : 1u;
-        p.basicV3[3] = bt ? static_cast<uint32_t>(params.basicToneField->height) : 1u;
-        p.basicTone[0] = bt ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
-        p.basicTone[1] = bt ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
+        p.basicV3[1] = btActive ? 1u : 0u;
+        p.basicV3[2] = btActive ? gpuBasicFieldW : 1u;
+        p.basicV3[3] = btActive ? gpuBasicFieldH : 1u;
+        p.basicTone[0] = btActive ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
+        p.basicTone[1] = btActive ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
         p.basicTone[2] = roiRect[0];
         p.basicTone[3] = roiRect[1];
-        c.setBasicToneField(params);
+
         const ColorScienceGpuParams csParams = colorScienceGpuParameters(params);
         c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
         const auto grading=colorGradingParameters(params.colorGrading);
@@ -1049,61 +2233,197 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         } else {
             c.setDcp(nullptr);
         }
+
         c.lastResident = false;
-        const size_t srcBytes = input.pixels.size() * sizeof(RGB);
-        const uint64_t dstPixels64 = uint64_t(width) * height;
-        const bool fitsResident = srcBytes <= c.residentBudget &&
-            dstPixels64 <= c.residentBudget / sizeof(RGB);
-        if (nativeFilters && fitsResident) {
+        const uint32_t inputW = static_cast<uint32_t>(input.width);
+        const uint32_t inputH = static_cast<uint32_t>(input.height);
+        const bool doGeom = params.applyGeometryOnGpu && params.geometry.active();
+        const bool earlyResize = params.intent == RenderIntent::Preview && !nativeFilters && !doGeom &&
+            (width != inputW || height != inputH);
+        const uint32_t pw = earlyResize ? width : inputW;
+        const uint32_t ph = earlyResize ? height : inputH;
+        size_t processingCount = 0;
+        if (!checkedPixelCount(pw, ph, &processingCount)) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Processing pixel count exceeds Direct3D 11 32-bit limit"};
+            return false;
+        }
+        uint32_t geomW = pw, geomH = ph;
+        D3DGeomCanvas geomCanvas{};
+        if (doGeom) {
+            geomCanvas = buildD3DGeomCanvas(pw, ph, params.geometry);
+            geomW = geomCanvas.outWidth;
+            geomH = geomCanvas.outHeight;
+        }
+        size_t geomCount = 0;
+        if (!checkedPixelCount(geomW, geomH, &geomCount) || geomW > 65535 || geomH > 65535) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Geometry output dimensions exceed Direct3D 11 limits"};
+            return false;
+        }
+        const size_t srcBytes = inputCount * sizeof(RGB);
+        const size_t workBytes = processingCount * sizeof(RGB);
+        const size_t geomBytes = geomCount * sizeof(RGB);
+        const size_t dstBytes = targetCount * sizeof(RGB);
+        const uint32_t directChannels = (params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u;
+        const size_t directUint8Bytes = params.directOutBuffer != nullptr
+            ? targetCount * static_cast<size_t>(directChannels) : 0u;
+        size_t chromaPatchBytes = 0;
+        if (params.chromaDenoise != 0) {
+            const uint32_t pCols = std::min<uint32_t>(12u, std::max<uint32_t>(1u, pw / 64u));
+            const uint32_t pRows = std::min<uint32_t>(12u, std::max<uint32_t>(1u, ph / 64u));
+            chromaPatchBytes = static_cast<size_t>(pCols) * pRows * 4096u * 9u * sizeof(float);
+        }
+        const bool fullResident = srcBytes <= c.residentBudget && workBytes <= c.residentBudget &&
+            geomBytes <= c.residentBudget && dstBytes <= c.residentBudget &&
+            directUint8Bytes <= c.residentBudget && chromaPatchBytes <= c.residentBudget;
+
+        if (params.gpuSurface != nullptr && !fullResident) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Image exceeds Direct3D 11 resident surface budget"};
+            return false;
+        }
+
+        if (fullResident) {
             if (input.width > 65535 || input.height > 65535) {
                 outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                     "Source dimensions exceed Direct3D 11 65535 filter limit"};
                 OutputDebugStringA(outcome.message.c_str());
                 return false;
             }
-            const uint32_t pw = static_cast<uint32_t>(input.width);
-            const uint32_t ph = static_cast<uint32_t>(input.height);
-            const uint32_t stageMode = params.intent == RenderIntent::Preview ? 0u : 4u;
+            const uint32_t stageMode = earlyResize ? 0u : 4u;
             const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(pw);
             const int diagSrcH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(ph);
-            if (revision == 0 || revision != c.revision || input.width != c.sourceWidth || input.height != c.sourceHeight) {
+            const bool cacheHit = revision != 0 && revision == c.revision &&
+                input.width == c.sourceWidth && input.height == c.sourceHeight &&
+                c.source.bytes >= srcBytes;
+            if (!cacheHit) {
                 c.revision = 0;
-                c.allocate(c.source, input.pixels.size(), false);
-                c.write(c.source, input.pixels.data(), input.pixels.size());
+                c.basicFieldGpuKey = 0;
+                c.dehazeGpuKey = 0;
+                c.clarityGpuKey = 0;
+                c.allocate(c.source, inputCount, false);
+                c.write(c.source, input.pixels, inputCount);
                 ++c.sourceUploads;
                 c.revision = revision;
                 c.sourceWidth = input.width;
                 c.sourceHeight = input.height;
             }
+            if (buildBasicFieldOnGpu) {
+                const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
+                const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
+                c.buildBasicFieldGpu(c.source, inputW, inputH, gpuBasicFieldW, gpuBasicFieldH,
+                    toSrgb, unitWb, scalarExp, revision, params);
+            }
+
             Buffer* cur = &c.source;
             auto nextSlot = [&]() -> Buffer& {
                 return cur == &c.processing[0] ? c.processing[1] : c.processing[0];
             };
+
+            uint64_t sourceFingerprint = revision;
+            if (sourceFingerprint == 0 && (dehazeActive || clarityActive)) {
+                sourceFingerprint = 14695981039346656037ull;
+                sourceFingerprint = fnvHashVal(sourceFingerprint, input.width);
+                sourceFingerprint = fnvHashVal(sourceFingerprint, input.height);
+                const size_t step = inputCount <= 65536u ? 1u : std::max<size_t>(1u, inputCount / 4096u);
+                for (size_t i = 0; i < inputCount; i += step) {
+                    sourceFingerprint = fnvHashVal(sourceFingerprint, input.pixels[i]);
+                }
+                if (inputCount > 0) {
+                    sourceFingerprint = fnvHashVal(sourceFingerprint, input.pixels[inputCount - 1u]);
+                }
+                if (sourceFingerprint == 0) sourceFingerprint = 1u;
+            }
+            uint64_t dehazeKey = 0;
+            if (sourceFingerprint != 0 && (dehazeActive || clarityActive)) {
+                dehazeKey = 14695981039346656037ull;
+                dehazeKey = fnvHashVal(dehazeKey, sourceFingerprint);
+                dehazeKey = fnvHashVal(dehazeKey, pw);
+                dehazeKey = fnvHashVal(dehazeKey, ph);
+                dehazeKey = fnvHashVal(dehazeKey, diagSrcW);
+                dehazeKey = fnvHashVal(dehazeKey, diagSrcH);
+                dehazeKey = fnvHashVal(dehazeKey, params.processingVersion);
+                dehazeKey = fnvHashVal(dehazeKey, toSrgb);
+                dehazeKey = fnvHashVal(dehazeKey, toFilm);
+                dehazeKey = fnvHashVal(dehazeKey, exposure);
+                dehazeKey = fnvHashVal(dehazeKey, params.relativeWB);
+                dehazeKey = fnvHashVal(dehazeKey, params.displayInput);
+                dehazeKey = fnvHashVal(dehazeKey, params.calibration);
+                dehazeKey = fnvHashVal(dehazeKey, params.basicV3);
+                dehazeKey = fnvHashVal(dehazeKey, params.basicTone);
+                dehazeKey = fnvHashVal(dehazeKey, params.defringe);
+                dehazeKey = fnvHashVal(dehazeKey, params.roiMap);
+                const void* lutPtr = params.lut.get();
+                const void* dcpPtr = params.dcp.get();
+                dehazeKey = fnvHashVal(dehazeKey, lutPtr);
+                dehazeKey = fnvHashVal(dehazeKey, dcpPtr);
+                dehazeKey = fnvHashVal(dehazeKey, p.exposureStrength[3]);
+            }
+
+            bool builtGpuDehaze = false;
+            uint32_t builtDehazeAw = 0, builtDehazeAh = 0;
+            uint64_t builtDehazeKey = 0;
             auto applyDehazeResident = [&]() {
-                DehazeAnalysis dehazeScratch;
-                std::vector<float> dehazeData;
                 SpatialGpuParams spDehaze{};
                 spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
                 spDehaze.strength = params.atmosphere.dehaze;
+                Buffer* fieldOverride = nullptr;
+                std::vector<float> dehazeData;
                 if (params.precomputedDehaze && !params.precomputedDehaze->slope.empty()) {
                     packDehazeAnalysisBuffer(*params.precomputedDehaze, dehazeData, spDehaze);
                 } else {
-                    c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
-                        const auto& dehazeState = resolveDehazeAnalysis(
-                            static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
-                            params.dehazeCache, diagSrcW, diagSrcH, params.processingVersion, dehazeScratch);
-                        packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
-                    });
-                    checked(d3d11DeviceStatus(*c.device.Get()));
+                    const double scale = std::min(1.0, 1024.0 / std::max(1, std::max(diagSrcW, diagSrcH)));
+                    const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcW * scale))));
+                    const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
+                    const size_t atmoCount = static_cast<size_t>(aw) * ah;
+                    const size_t dehazeBytes = (atmoCount * 3u + 3u) * sizeof(float);
+                    const bool basicV3Atmo = params.processingVersion == ProcessingVersion::BasicV3;
+                    const bool gpuHit = dehazeKey != 0 && c.dehazeGpuKey == dehazeKey && c.dehazeField.bytes >= dehazeBytes;
+                    const bool cpuCacheHit = !gpuHit && params.dehazeCache && dehazeKey != 0 &&
+                        params.dehazeCache->fingerprint == dehazeKey &&
+                        params.dehazeCache->width == static_cast<int>(aw) &&
+                        params.dehazeCache->height == static_cast<int>(ah) &&
+                        params.dehazeCache->slope.size() == atmoCount &&
+                        params.dehazeCache->intercept.size() == atmoCount &&
+                        params.dehazeCache->variance.size() == atmoCount;
+                    if (gpuHit) {
+                        spDehaze = c.dehazeParamsCache;
+                        spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
+                        spDehaze.strength = params.atmosphere.dehaze;
+                        fieldOverride = &c.dehazeField;
+                    } else if (cpuCacheHit) {
+                        packDehazeAnalysisBuffer(*params.dehazeCache, dehazeData, spDehaze);
+                        c.allocateTyped(c.dehazeField, dehazeData.size(), sizeof(float), true);
+                        c.writeBytes(c.dehazeField, dehazeData.data(), dehazeData.size() * sizeof(float));
+                        c.dehazeGpuKey = dehazeKey;
+                        c.dehazeParamsCache = spDehaze;
+                        fieldOverride = &c.dehazeField;
+                    } else {
+                        c.buildDehazeAnalysisGpu(*cur, pw, ph, aw, ah, basicV3Atmo, spDehaze);
+                        spDehaze.stage = static_cast<uint32_t>(SpatialKernel::Dehaze);
+                        spDehaze.strength = params.atmosphere.dehaze;
+                        c.dehazeGpuKey = dehazeKey;
+                        c.dehazeParamsCache = spDehaze;
+                        fieldOverride = &c.dehazeField;
+                        if (params.dehazeCache) {
+                            ++params.dehazeCache->builds;
+                            builtGpuDehaze = true;
+                            builtDehazeAw = aw;
+                            builtDehazeAh = ah;
+                            builtDehazeKey = dehazeKey;
+                        }
+                    }
                 }
                 fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
                 Buffer& dst = nextSlot();
-                c.runSpatialResident(*cur, dst, pw, ph, spDehaze, &dehazeData);
+                c.runSpatialResident(*cur, dst, pw, ph, spDehaze, fieldOverride ? nullptr : &dehazeData, fieldOverride);
                 cur = &dst;
             };
+
             if (defringeActive) {
                 Buffer& preDst = nextSlot();
-                c.dispatch(*cur, preDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 1u);
+                c.dispatch(*cur, preDst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 1u);
                 cur = &preDst;
                 SpatialGpuParams spDefringe{};
                 spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
@@ -1127,7 +2447,7 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 cur = &toneDst;
             } else if (dehazeActive) {
                 Buffer& preDst = nextSlot();
-                c.dispatch(*cur, preDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 4u);
+                c.dispatch(*cur, preDst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 4u);
                 cur = &preDst;
                 if (useDcp && c.hasDcpInvalid()) {
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
@@ -1140,7 +2460,7 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 cur = &toneDst;
             } else {
                 Buffer& dst = nextSlot();
-                c.dispatch(*cur, dst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 0u);
+                c.dispatch(*cur, dst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 0u);
                 cur = &dst;
                 if (useDcp && c.hasDcpInvalid()) {
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
@@ -1148,34 +2468,10 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                     return false;
                 }
             }
-            auto failFilter = [&](const char* fallbackMessage, ErrorCode err = ErrorCode::ProcessingError) {
-                const auto filterOutcome = lastGpuFilterOutcome();
-                if (err == ErrorCode::OutOfMemory || filterOutcome.failure == GpuFailureKind::OutOfMemory) {
-                    outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::FilterError,
-                        filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
-                } else if (err == ErrorCode::Unsupported || filterOutcome.failure == GpuFailureKind::Unsupported) {
-                    outcome = {GpuFailureKind::Unsupported,
-                        filterOutcome.fault != GpuBackendFault::None ? filterOutcome.fault : GpuBackendFault::FilterError,
-                        filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
-                } else {
-                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError,
-                        filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
-                }
-                OutputDebugStringA(outcome.message.c_str());
-                return false;
-            };
+
             if (params.chromaDenoise != 0) {
-                ImageData chromaBuf(static_cast<int>(pw), static_cast<int>(ph));
-                c.read(*cur, chromaBuf);
-                lastGpuFilterOutcome() = {};
-                const auto chromaErr = applyChromaDenoiseWorking(chromaBuf, params.chromaDenoise, nullptr, GpuMode::Force);
-                if (chromaErr != ErrorCode::Success) {
-                    return failFilter("D3D11 chroma denoise failed", chromaErr);
-                }
-                Buffer& dst = nextSlot();
-                c.allocate(dst, chromaBuf.pixels.size(), true);
-                c.write(dst, chromaBuf.pixels.data(), chromaBuf.pixels.size());
-                cur = &dst;
+                Buffer& scratch = nextSlot();
+                c.runChromaDenoiseGpu(*cur, scratch, pw, ph, params.chromaDenoise);
             }
             bool usedFilterShader = false;
             if (params.noiseReduction > 0) {
@@ -1184,25 +2480,89 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 cur = &dst;
                 usedFilterShader = true;
             }
+
+            uint64_t clarityKey = 0;
+            if (clarityActive && dehazeKey != 0) {
+                clarityKey = dehazeKey;
+                clarityKey = fnvHashVal(clarityKey, params.atmosphere.dehaze);
+                clarityKey = fnvHashVal(clarityKey, params.highlights);
+                clarityKey = fnvHashVal(clarityKey, params.shadows);
+                clarityKey = fnvHashVal(clarityKey, params.contrast);
+                clarityKey = fnvHashVal(clarityKey, params.saturation);
+                clarityKey = fnvHashVal(clarityKey, params.toneCurve);
+                clarityKey = fnvHashVal(clarityKey, params.curveApplyToLuminosity);
+                clarityKey = fnvHashVal(clarityKey, params.toneControls);
+                clarityKey = fnvHashVal(clarityKey, params.hsl);
+                clarityKey = fnvHashVal(clarityKey, params.colorGrading);
+                clarityKey = fnvHashVal(clarityKey, params.calibration);
+                clarityKey = fnvHashVal(clarityKey, params.bw);
+                clarityKey = fnvHashVal(clarityKey, params.pointColor);
+                clarityKey = fnvHashVal(clarityKey, params.selectiveColor);
+                clarityKey = fnvHashVal(clarityKey, params.parametricCurve);
+                clarityKey = fnvHashVal(clarityKey, params.chromaDenoise);
+                clarityKey = fnvHashVal(clarityKey, params.noiseReduction);
+                clarityKey = fnvHashVal(clarityKey, custom);
+                for (const auto& cc : params.channelCurves) {
+                    const auto ccP = toneCurveGpuParameters(cc);
+                    clarityKey = fnvHashVal(clarityKey, ccP);
+                }
+            }
+            bool builtGpuClarity = false;
+            uint32_t builtClarityAw = 0, builtClarityAh = 0;
+            uint64_t builtClarityKey = 0;
             if (clarityActive) {
-                std::vector<float> clarityData;
                 SpatialGpuParams spClarity{};
                 spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
                 spClarity.strength = params.atmosphere.clarity;
+                Buffer* fieldOverride = nullptr;
+                std::vector<float> clarityData;
                 if (params.precomputedClarity && !params.precomputedClarity->empty()) {
                     packClarityFieldBuffer(*params.precomputedClarity, clarityData, spClarity);
                 } else {
-                    c.withMappedRead(*cur, srcBytes, [&](const void* ptr) {
-                        const auto clarityState = buildClarityField(
-                            static_cast<const RGB*>(ptr), static_cast<int>(pw), static_cast<int>(ph),
-                            diagSrcW, diagSrcH, params.processingVersion);
-                        packClarityFieldBuffer(clarityState, clarityData, spClarity);
-                    });
-                    checked(d3d11DeviceStatus(*c.device.Get()));
+                    const double scale = std::min(1.0, 1024.0 / std::max(1, std::max(diagSrcW, diagSrcH)));
+                    const uint32_t aw = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcW * scale))));
+                    const uint32_t ah = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(diagSrcH * scale))));
+                    const size_t atmoCount = static_cast<size_t>(aw) * ah;
+                    const size_t clarityBytes = atmoCount * 2u * sizeof(float);
+                    const bool basicV3Atmo = params.processingVersion == ProcessingVersion::BasicV3;
+                    const bool gpuHit = clarityKey != 0 && c.clarityGpuKey == clarityKey && c.clarityField.bytes >= clarityBytes;
+                    const bool cpuCacheHit = !gpuHit && params.clarityCache && clarityKey != 0 &&
+                        params.clarityCache->fingerprint == clarityKey &&
+                        params.clarityCache->width == static_cast<int>(aw) &&
+                        params.clarityCache->height == static_cast<int>(ah) &&
+                        params.clarityCache->medium.size() == atmoCount &&
+                        params.clarityCache->residual.size() == atmoCount;
+                    if (gpuHit) {
+                        spClarity = c.clarityParamsCache;
+                        spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+                        spClarity.strength = params.atmosphere.clarity;
+                        fieldOverride = &c.clarityField;
+                    } else if (cpuCacheHit) {
+                        packClarityFieldBuffer(*params.clarityCache, clarityData, spClarity);
+                        c.allocateTyped(c.clarityField, clarityData.size(), sizeof(float), true);
+                        c.writeBytes(c.clarityField, clarityData.data(), clarityData.size() * sizeof(float));
+                        c.clarityGpuKey = clarityKey;
+                        c.clarityParamsCache = spClarity;
+                        fieldOverride = &c.clarityField;
+                    } else {
+                        c.buildClarityFieldGpu(*cur, pw, ph, aw, ah, basicV3Atmo, spClarity);
+                        spClarity.stage = static_cast<uint32_t>(SpatialKernel::Clarity);
+                        spClarity.strength = params.atmosphere.clarity;
+                        c.clarityGpuKey = clarityKey;
+                        c.clarityParamsCache = spClarity;
+                        fieldOverride = &c.clarityField;
+                        if (params.clarityCache) {
+                            ++params.clarityCache->builds;
+                            builtGpuClarity = true;
+                            builtClarityAw = aw;
+                            builtClarityAh = ah;
+                            builtClarityKey = clarityKey;
+                        }
+                    }
                 }
                 fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
                 Buffer& dst = nextSlot();
-                c.runSpatialResident(*cur, dst, pw, ph, spClarity, &clarityData);
+                c.runSpatialResident(*cur, dst, pw, ph, spClarity, fieldOverride ? nullptr : &clarityData, fieldOverride);
                 cur = &dst;
             }
             if (textureActive) {
@@ -1237,49 +2597,161 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 cur = &dst;
                 usedFilterShader = true;
             }
-            if (pw != width || ph != height) {
-                c.dispatch(*cur, c.resized, p, 1u, pw, ph, width, height);
+
+            uint32_t curW = pw, curH = ph;
+            if (doGeom) {
+                Buffer& gDst = (cur != &c.processing[1]) ? c.processing[1] : c.geomOut;
+                c.runGeometryResident(*cur, gDst, geomCanvas.params);
+                cur = &gDst;
+                curW = geomW;
+                curH = geomH;
+                outcome.appliedGeometry = true;
+            } else if (params.applyGeometryOnGpu) {
+                outcome.appliedGeometry = true;
+            }
+            if (curW != width || curH != height) {
+                c.dispatch(*cur, c.resized, p, 1u, curW, curH, width, height);
                 cur = &c.resized;
             }
-            ImageData result(static_cast<int>(width), static_cast<int>(height));
-            c.read(*cur, result);
-            if (usedFilterShader) {
-                for (const auto& px : result.pixels) {
-                    if (!std::isfinite(px.r) || !std::isfinite(px.g) || !std::isfinite(px.b)) {
-                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError,
-                            "GPU filter produced non-finite output"};
-                        OutputDebugStringA(outcome.message.c_str());
-                        return false;
-                    }
+            if (params.applyOutputSharpeningOnGpu) {
+                float osStrength = 0.0f;
+                switch (params.outputSharpening) {
+                    case OutputSharpening::Low: osStrength = 0.20f; break;
+                    case OutputSharpening::Standard: osStrength = 0.40f; break;
+                    case OutputSharpening::High: osStrength = 0.70f; break;
+                    case OutputSharpening::Off: osStrength = 0.0f; break;
+                }
+                if (osStrength > 0.0f && width > 1u && height > 1u) {
+                    Buffer& sDst = (cur != &c.processing[0]) ? c.processing[0] : c.processing[1];
+                    c.runOutputSharpenResident(*cur, sDst, width, height, osStrength);
+                    cur = &sDst;
+                }
+                outcome.appliedOutputSharpening = true;
+            }
+            if (params.intent != RenderIntent::Preview) {
+                if (builtGpuDehaze && params.dehazeCache && builtDehazeKey != 0) {
+                    const size_t atmoCount = static_cast<size_t>(builtDehazeAw) * builtDehazeAh;
+                    const size_t dehazeBytes = (atmoCount * 3u + 3u) * sizeof(float);
+                    c.withMappedRead(c.dehazeField, dehazeBytes, [&](const void* ptr) {
+                        const auto* f = static_cast<const float*>(ptr);
+                        auto& dc = *params.dehazeCache;
+                        dc.processingVersion = params.processingVersion;
+                        dc.fingerprint = builtDehazeKey;
+                        dc.sourceWidth = diagSrcW;
+                        dc.sourceHeight = diagSrcH;
+                        dc.workingWidth = static_cast<int>(pw);
+                        dc.workingHeight = static_cast<int>(ph);
+                        dc.width = static_cast<int>(builtDehazeAw);
+                        dc.height = static_cast<int>(builtDehazeAh);
+                        dc.slope.assign(f, f + atmoCount);
+                        dc.intercept.assign(f + atmoCount, f + 2u * atmoCount);
+                        dc.variance.assign(f + 2u * atmoCount, f + 3u * atmoCount);
+                        dc.airlight = RGB{f[3u * atmoCount], f[3u * atmoCount + 1u], f[3u * atmoCount + 2u]};
+                    });
+                }
+                if (builtGpuClarity && params.clarityCache && builtClarityKey != 0) {
+                    const size_t atmoCount = static_cast<size_t>(builtClarityAw) * builtClarityAh;
+                    const size_t clarityBytes = atmoCount * 2u * sizeof(float);
+                    c.withMappedRead(c.clarityField, clarityBytes, [&](const void* ptr) {
+                        const auto* f = static_cast<const float*>(ptr);
+                        auto& cc = *params.clarityCache;
+                        cc.version = params.processingVersion;
+                        cc.fingerprint = builtClarityKey;
+                        cc.sourceWidth = diagSrcW;
+                        cc.sourceHeight = diagSrcH;
+                        cc.workingWidth = static_cast<int>(pw);
+                        cc.workingHeight = static_cast<int>(ph);
+                        cc.width = static_cast<int>(builtClarityAw);
+                        cc.height = static_cast<int>(builtClarityAh);
+                        cc.medium.assign(f, f + atmoCount);
+                        cc.residual.assign(f + atmoCount, f + 2u * atmoCount);
+                    });
                 }
             }
-            output = std::move(result);
+            if (params.gpuSurface != nullptr) {
+                c.writeGpuSurfaceAndStats(*cur, width, height, sharedTex.Get(), sharedTexDesc, params.gpuStats);
+                outcome.appliedGeometry = doGeom || params.applyGeometryOnGpu;
+                outcome.appliedOutputSharpening = params.applyOutputSharpeningOnGpu;
+                outcome.wroteDirectBuffer = true;
+            } else if (params.directOutBuffer != nullptr) {
+                c.runQuantizeTpdfResident(*cur, width, height, directChannels, *params.directOutBuffer);
+                outcome.appliedGeometry = doGeom || params.applyGeometryOnGpu;
+                outcome.appliedOutputSharpening = params.applyOutputSharpeningOnGpu;
+                outcome.wroteDirectBuffer = true;
+            } else {
+                ImageData result(static_cast<int>(width), static_cast<int>(height));
+                c.read(*cur, result);
+                if (usedFilterShader) {
+                    for (const auto& px : result.pixels) {
+                        if (!std::isfinite(px.r) || !std::isfinite(px.g) || !std::isfinite(px.b)) {
+                            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::FilterError,
+                                "GPU filter produced non-finite output"};
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
+                    }
+                }
+                output = std::move(result);
+            }
             c.lastResident = true;
             retry_.succeeded();
             initUnavailable_ = false;
             lastInitError_.clear();
             return true;
         }
-        if (nativeFilters || !fitsResident) {
-            if (nativeFilters && (input.width > 65535 || input.height > 65535)) {
-                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-                    "Source dimensions exceed Direct3D 11 65535 filter limit"};
-                OutputDebugStringA(outcome.message.c_str());
-                return false;
+
+        // Non-resident (> residentBudget) banded path: release stale unrelated source cache to free VRAM.
+        if (c.source.bytes > 0 && (revision == 0 || revision != c.revision ||
+                input.width != c.sourceWidth || input.height != c.sourceHeight)) {
+            c.releaseSourceCache();
+        }
+        if (buildBasicFieldOnGpu) {
+            const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
+            const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
+            const RGB exposureWb(scalarExp * unitWb.r, scalarExp * unitWb.g, scalarExp * unitWb.b);
+            const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : input.width;
+            const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : input.height;
+            const auto field = buildBasicToneV3Field(input.pixels, input.width, input.height, toSrgb, exposureWb, diagW, diagH);
+            const size_t n = field.slope.size();
+            std::vector<float> packed(n * 2u);
+            for (size_t i = 0; i < n; ++i) {
+                packed[i * 2u] = field.slope[i];
+                packed[i * 2u + 1u] = field.intercept[i];
             }
-            const uint32_t pw = nativeFilters ? input.width : width, ph = nativeFilters ? input.height : height;
+            c.cachedBasicField.reset();
+            c.basicFieldGpuKey = 0;
+            c.allocateTyped(c.basicField, n, sizeof(float) * 2u, false);
+            c.writeBytes(c.basicField, packed.data(), packed.size() * sizeof(float));
+            if (params.basicToneFieldBuildCounter) {
+                ++(*params.basicToneFieldBuildCounter);
+            }
+        }
+        const uint32_t bandOutW = doGeom ? inputW : width;
+        const uint32_t bandOutH = doGeom ? inputH : height;
+        if (!nativeFilters) {
+            const uint32_t stageMode = earlyResize ? 0u : 4u;
+            ImageData result(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
+            c.bands(input, bandOutW, bandOutH, p, stageMode, result);
+            output = std::move(result);
+            retry_.succeeded();
+            initUnavailable_ = false;
+            lastInitError_.clear();
+            return true;
+        }
+        {
+            const uint32_t bpw = inputW, bph = inputH;
             const uint32_t stageMode = params.intent == RenderIntent::Preview ? 0u : 4u;
-            const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(pw);
-            const int diagSrcH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(ph);
-            ImageData native(static_cast<int>(pw), static_cast<int>(ph));
-            if (nativeFilters && defringeActive) {
-                c.bands(input, pw, ph, p, stageMode, native, 1u);
+            const int diagSrcW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : static_cast<int>(bpw);
+            const int diagSrcH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : static_cast<int>(bph);
+            ImageData native(static_cast<int>(bpw), static_cast<int>(bph));
+            if (defringeActive) {
+                c.bands(input, bpw, bph, p, stageMode, native, 1u);
                 SpatialGpuParams spDefringe{};
                 spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
                 fillSpatialDefringeParams(params.defringe, spDefringe);
-                ImageData defringed(static_cast<int>(pw), static_cast<int>(ph));
+                ImageData defringed(static_cast<int>(bpw), static_cast<int>(bph));
                 c.spatialBands(native, defringed, spDefringe, 3u, nullptr);
-                c.bands(defringed, pw, ph, p, stageMode, native, 2u);
+                c.bands(defringed, bpw, bph, p, stageMode, native, 2u);
                 if (useDcp && c.hasDcpInvalid()) {
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
                     OutputDebugStringA(outcome.message.c_str());
@@ -1297,15 +2769,15 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                     spDehaze.strength = params.atmosphere.dehaze;
                     packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
                     fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
-                    ImageData dehazed(static_cast<int>(pw), static_cast<int>(ph));
+                    ImageData dehazed(static_cast<int>(bpw), static_cast<int>(bph));
                     c.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
                     native = std::move(dehazed);
                 }
-                ImageData toned(static_cast<int>(pw), static_cast<int>(ph));
-                c.bands(native, pw, ph, p, stageMode, toned, 3u);
+                ImageData toned(static_cast<int>(bpw), static_cast<int>(bph));
+                c.bands(native, bpw, bph, p, stageMode, toned, 3u);
                 native = std::move(toned);
-            } else if (nativeFilters && dehazeActive) {
-                c.bands(input, pw, ph, p, stageMode, native, 4u);
+            } else if (dehazeActive) {
+                c.bands(input, bpw, bph, p, stageMode, native, 4u);
                 if (useDcp && c.hasDcpInvalid()) {
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
                     OutputDebugStringA(outcome.message.c_str());
@@ -1322,11 +2794,11 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 spDehaze.strength = params.atmosphere.dehaze;
                 packDehazeAnalysisBuffer(dehazeState, dehazeData, spDehaze);
                 fillRoiNormalizedRect(params.roiMap, spDehaze.roiRect);
-                ImageData dehazed(static_cast<int>(pw), static_cast<int>(ph));
+                ImageData dehazed(static_cast<int>(bpw), static_cast<int>(bph));
                 c.spatialBands(native, dehazed, spDehaze, 0u, &dehazeData);
-                c.bands(dehazed, pw, ph, p, stageMode, native, 3u);
+                c.bands(dehazed, bpw, bph, p, stageMode, native, 3u);
             } else {
-                c.bands(input, pw, ph, p, stageMode, native, 0u);
+                c.bands(input, bpw, bph, p, stageMode, native, 0u);
                 if (useDcp && c.hasDcpInvalid()) {
                     outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
                     OutputDebugStringA(outcome.message.c_str());
@@ -1373,15 +2845,15 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 spClarity.strength = params.atmosphere.clarity;
                 packClarityFieldBuffer(clarityState, clarityData, spClarity);
                 fillRoiNormalizedRect(params.roiMap, spClarity.roiRect);
-                ImageData clarified(static_cast<int>(pw), static_cast<int>(ph));
+                ImageData clarified(static_cast<int>(bpw), static_cast<int>(bph));
                 c.spatialBands(native, clarified, spClarity, 0u, &clarityData);
                 native = std::move(clarified);
             }
             if (textureActive) {
                 const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
-                    static_cast<int>(pw), static_cast<int>(ph), params.roiMap);
+                    static_cast<int>(bpw), static_cast<int>(bph), params.roiMap);
                 const float texSigma = textureBlurSigma(texDiagW, texDiagH);
-                ImageData textured(static_cast<int>(pw), static_cast<int>(ph));
+                ImageData textured(static_cast<int>(bpw), static_cast<int>(bph));
                 c.spatialTextureBands(native, textured, texSigma, params.atmosphere.texture);
                 native = std::move(textured);
             }
@@ -1392,7 +2864,7 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                 }
             }
             if (sharpenV2Active) {
-                ImageData sharpened(static_cast<int>(pw), static_cast<int>(ph));
+                ImageData sharpened(static_cast<int>(bpw), static_cast<int>(bph));
                 c.spatialSharpenV2Bands(native, sharpened, params.sharpening, params.sharpenV2);
                 native = std::move(sharpened);
             } else if (params.sharpening > 0) {
@@ -1407,34 +2879,16 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
                     return failFilter("D3D11 photo effects failed");
                 }
             }
-            if (pw != width || ph != height) {
-                ImageData resized(static_cast<int>(width), static_cast<int>(height));
-                c.bands(native, width, height, p, 1, resized);
-                output = std::move(resized);
+            if (bpw != bandOutW || bph != bandOutH) {
+                ImageData resizedOut(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
+                c.bands(native, bandOutW, bandOutH, p, 1u, resizedOut);
+                output = std::move(resizedOut);
             } else output = std::move(native);
             retry_.succeeded();
             initUnavailable_ = false;
             lastInitError_.clear();
             return true;
         }
-        if (revision == 0 || revision != c.revision || input.width != c.sourceWidth || input.height != c.sourceHeight) {
-            c.revision = 0; c.allocate(c.source, input.pixels.size(), false);
-            c.write(c.source, input.pixels.data(), input.pixels.size());
-            ++c.sourceUploads;
-            c.revision = revision; c.sourceWidth = input.width; c.sourceHeight = input.height;
-        }
-        const bool early = params.intent == RenderIntent::Preview;
-        const uint32_t pw = early ? width : input.width, ph = early ? height : input.height;
-        c.dispatch(c.source, c.processing[0], p, 0, input.width, input.height, pw, ph);
-        if (useDcp && c.hasDcpInvalid()) {
-            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
-            OutputDebugStringA(outcome.message.c_str());
-            return false;
-        }
-        auto* final = &c.processing[0];
-        if (pw != width || ph != height) { c.dispatch(*final, c.resized, p, 1, pw, ph, width, height); final = &c.resized; }
-        ImageData result(static_cast<int>(width), static_cast<int>(height)); c.read(*final, result);
-        output = std::move(result); c.lastResident = true; retry_.succeeded(); initUnavailable_ = false; lastInitError_.clear(); return true;
     } catch (const ProcessingCancelled&) {
         // 取消交还调用方，不丢弃健康设备，也不进入重建退避。
         throw;
@@ -1445,6 +2899,11 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
         initUnavailable_ = true;
         lastInitError_ = error.what();
         retry_.failed(d3d11RetryNow());
+        if (auto* extCtx = ScopedFilterContext::current()) {
+            extCtx->device.reset();
+            extCtx->nativeDevice = nullptr;
+            extCtx->nativeQueue = nullptr;
+        }
         impl_.reset();
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::NoAdapter, error.what()};
         return false;
@@ -1459,10 +2918,74 @@ bool D3D11PhotoRenderer::renderImpl(const ImageData& input, ColorSpace inputSpac
             initUnavailable_ = false;
             lastInitError_ = error.what();
             retry_.failed(d3d11RetryNow());
+            if (auto* extCtx = ScopedFilterContext::current()) {
+                extCtx->device.reset();
+                extCtx->nativeDevice = nullptr;
+                extCtx->nativeQueue = nullptr;
+            }
             impl_.reset();
         }
         outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, error.what()};
         return false;
     }
+}
+
+bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noexcept {
+    outLuidLow = 0u;
+    outLuidHigh = 0;
+    if (D3D11PhotoRenderer::disabledByEnvironment()) {
+        return false;
+    }
+#if defined(RAWLAB_D3D11_TESTING)
+    return false;
+#else
+    try {
+        ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))) || !factory) {
+            return false;
+        }
+        std::vector<ComPtr<IDXGIAdapter1>> adapters;
+        for (UINT i = 0;; ++i) {
+            ComPtr<IDXGIAdapter1> adapter;
+            if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                adapters.push_back(adapter);
+            }
+        }
+        std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
+            DXGI_ADAPTER_DESC1 x{}, y{};
+            a->GetDesc1(&x);
+            b->GetDesc1(&y);
+            return x.DedicatedVideoMemory > y.DedicatedVideoMemory;
+        });
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+        for (const auto& adapter : adapters) {
+            ComPtr<ID3D11Device> device;
+            ComPtr<ID3D11DeviceContext> context;
+            if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context)) &&
+                device) {
+                ComPtr<IDXGIDevice> dxgiDevice;
+                ComPtr<IDXGIAdapter> chosenAdapter;
+                ComPtr<IDXGIAdapter1> chosenAdapter1;
+                DXGI_ADAPTER_DESC1 adesc{};
+                if (SUCCEEDED(device.As(&dxgiDevice)) && dxgiDevice &&
+                    SUCCEEDED(dxgiDevice->GetAdapter(&chosenAdapter)) && chosenAdapter &&
+                    SUCCEEDED(chosenAdapter.As(&chosenAdapter1)) && chosenAdapter1 &&
+                    SUCCEEDED(chosenAdapter1->GetDesc1(&adesc)) &&
+                    !(adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                    outLuidLow = static_cast<uint32_t>(adesc.AdapterLuid.LowPart);
+                    outLuidHigh = static_cast<int32_t>(adesc.AdapterLuid.HighPart);
+                    return true;
+                }
+            }
+        }
+    } catch (...) {
+        outLuidLow = 0u;
+        outLuidHigh = 0;
+    }
+    return false;
+#endif
 }
 }

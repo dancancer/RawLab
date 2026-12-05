@@ -39,6 +39,8 @@ inline RGB hueUnitRGB(float hue) {
 }
 RGB applyHsl(const RGB& pixel, const HslOptions& options);
 void applyHsl(ImageData& image, const HslOptions& options);
+bool estimateAutoExposure(const RGB* pixels, int width, int height, ColorSpace space, const RGB& whiteBalance, float& ev,
+    bool preserveBrightHighlights = false);
 bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& whiteBalance, float& ev,
     bool preserveBrightHighlights = false);
 

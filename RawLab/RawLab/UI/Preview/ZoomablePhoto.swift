@@ -10,8 +10,10 @@ import UIKit
 struct ZoomablePhoto: UIViewRepresentable {
     @Environment(\.locale) private var localizationLocale
     @Environment(\.displayScale) private var displayScale
-    let image: UIImage
+    let image: UIImage?
+    let surface: IOSurfaceFrame?
     let referenceImage: UIImage?
+    let referenceSurface: IOSurfaceFrame?
     let label: String
     @Binding var viewing: PhotoViewingState
     @Binding var viewport: PhotoViewport
@@ -37,7 +39,7 @@ struct ZoomablePhoto: UIViewRepresentable {
     var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
     var onInspectionPointChange: ((CGPoint) -> Void)? = nil
 
-    init(image: UIImage, referenceImage: UIImage?, label: String,
+    init(image: UIImage?, surface: IOSurfaceFrame? = nil, referenceImage: UIImage?, referenceSurface: IOSurfaceFrame? = nil, label: String,
          viewing: Binding<PhotoViewingState>, viewport: Binding<PhotoViewport>,
          isDraft: Bool = false, interactionEnabled: Bool = true, overlayAvoidanceRect: CGRect = .zero,
          onPreviewSizeChange: ((Int) -> Void)? = nil, hslTarget: HSLTargetCanvasInput? = nil, hslTargetPoint: CGPoint? = nil,
@@ -53,7 +55,9 @@ struct ZoomablePhoto: UIViewRepresentable {
          inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
          onInspectionPointChange: ((CGPoint) -> Void)? = nil) {
         self.image = image
+        self.surface = surface
         self.referenceImage = referenceImage
+        self.referenceSurface = referenceSurface
         self.label = label
         _viewing = viewing
         _viewport = viewport
@@ -95,7 +99,7 @@ struct ZoomablePhoto: UIViewRepresentable {
         view.onPreviewSizeChange = onPreviewSizeChange
         view.onDetailRequest = onDetailRequest
         view.onInspectionPointChange = onInspectionPointChange
-        view.configure(image: image, reference: referenceImage, label: label, state: viewing,
+        view.configure(image: image, surface: surface, reference: referenceImage, referenceSurface: referenceSurface, label: label, state: viewing,
                        viewport: viewport, displayScale: displayScale, overlayAvoidanceRect: overlayAvoidanceRect,
                        isDraft: isDraft, interactionEnabled: interactionEnabled, hslTarget: hslTarget, hslTargetPoint: hslTargetPoint,
                        nativePixelSize: nativePixelSize, previewSourceSize: previewSourceSize,
@@ -308,7 +312,7 @@ final class PhotoCanvasView: UIView {
     convenience init() { self.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(image: UIImage, reference imageBefore: UIImage?, label: String,
+    func configure(image: UIImage?, surface: IOSurfaceFrame? = nil, reference imageBefore: UIImage?, referenceSurface surfaceBefore: IOSurfaceFrame? = nil, label: String,
                    state: PhotoViewingState, viewport: PhotoViewport, displayScale: CGFloat, overlayAvoidanceRect: CGRect = .zero,
                    isDraft: Bool, interactionEnabled: Bool, hslTarget: HSLTargetCanvasInput? = nil,
                    hslTargetPoint: CGPoint? = nil, nativePixelSize: CGSize? = nil, previewSourceSize: CGSize? = nil,
@@ -326,19 +330,41 @@ final class PhotoCanvasView: UIView {
         }
         var displayState = state
         if interactionEnabled && !isDraft && hslTarget != nil { displayState.endTemporaryViewing() }
-        if imageBefore == nil {
+        if imageBefore == nil && surfaceBefore == nil {
             displayState.enabled = false
             displayState.endTemporaryViewing()
         }
-        let renderedPixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let renderedPixels: CGSize = if let image {
+            CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        } else if let surface {
+            CGSize(width: surface.width, height: surface.height)
+        } else {
+            .zero
+        }
         let pixels = nativePixelSize ?? renderedPixels
         let sideBySide = displayState.enabled && displayState.preferredMode == .sideBySide && !isDraft
         let wipeActive = displayState.enabled && displayState.preferredMode == .wipe && !isDraft
         let compareBeforeNeeded = wipeActive || sideBySide || displayState.holdingBefore
         let activeOverlay = isDraft ? .none : inspectionOverlay
-        let rawResultImage = displayState.holdingBefore ? imageBefore : image
-        unmaskedSampleImage = rawResultImage
-        let nextResultImage = displayImage(
+        let activeSurface = (activeOverlay == .none && hdr == nil) ? (displayState.holdingBefore ? surfaceBefore : surface) : nil
+        let activeBeforeSurface = (activeOverlay == .none && referenceHDR == nil && compareBeforeNeeded) ? surfaceBefore : nil
+        let resolvedFallbackResultImage: UIImage? = {
+            if let image { return image }
+            if let surface, let cg = IOSurfaceDisplaySupport.makeCGImage(from: surface) {
+                return UIImage(cgImage: cg, scale: 1, orientation: .up)
+            }
+            return nil
+        }()
+        let resolvedFallbackBeforeImage: UIImage? = {
+            if let imageBefore { return imageBefore }
+            if let surfaceBefore, let cg = IOSurfaceDisplaySupport.makeCGImage(from: surfaceBefore) {
+                return UIImage(cgImage: cg, scale: 1, orientation: .up)
+            }
+            return nil
+        }()
+        let rawResultImage: UIImage? = activeSurface == nil ? (displayState.holdingBefore ? resolvedFallbackBeforeImage : resolvedFallbackResultImage) : nil
+        unmaskedSampleImage = rawResultImage ?? resolvedFallbackResultImage
+        let nextResultImage = activeSurface != nil ? nil : displayImage(
             for: rawResultImage,
             hdr: displayState.holdingBefore ? referenceHDR : hdr,
             overlay: activeOverlay,
@@ -348,9 +374,9 @@ final class PhotoCanvasView: UIView {
             self.result.imageView.image = updated
         }
         let nextBeforeImage: UIImage?
-        if compareBeforeNeeded {
+        if compareBeforeNeeded && activeBeforeSurface == nil {
             nextBeforeImage = displayImage(
-                for: imageBefore,
+                for: resolvedFallbackBeforeImage,
                 hdr: referenceHDR,
                 overlay: activeOverlay,
                 slot: "before"
@@ -366,7 +392,7 @@ final class PhotoCanvasView: UIView {
         } else {
             overlayTokens["before"] = (overlayTokens["before"] ?? 0) &+ 1
             lastOverlayImages.removeValue(forKey: "before")
-            nextBeforeImage = imageBefore
+            nextBeforeImage = activeBeforeSurface != nil ? nil : resolvedFallbackBeforeImage
         }
         let nextAvoidance = displayState.enabled && !displayState.previewOnly && !isDraft ? overlayAvoidanceRect : .zero
         let anchorsChanged = self.inspectionAnchors.count != inspectionAnchors.count ||
@@ -415,9 +441,13 @@ final class PhotoCanvasView: UIView {
         let backingEdge = activeBacking.map { Int(max($0.pixelSize.width, $0.pixelSize.height).rounded()) } ?? 0
         let beforeBackingEdge = (activeBacking?.beforeCGImage != nil) ? backingEdge : 0
         let afterBaseEdge = max(Int(max(renderedPixels.width, renderedPixels.height).rounded()), backingEdge)
-        let beforeBaseEdge = imageBefore.map {
-            max(Int(max($0.size.width * $0.scale, $0.size.height * $0.scale).rounded()), beforeBackingEdge)
-        } ?? afterBaseEdge
+        let beforeBaseEdge: Int = if let imageBefore {
+            max(Int(max(imageBefore.size.width * imageBefore.scale, imageBefore.size.height * imageBefore.scale).rounded()), beforeBackingEdge)
+        } else if let surfaceBefore {
+            max(max(surfaceBefore.width, surfaceBefore.height), beforeBackingEdge)
+        } else {
+            afterBaseEdge
+        }
         result.baseLongEdge = displayState.holdingBefore ? beforeBaseEdge : afterBaseEdge
         reference.baseLongEdge = beforeBaseEdge
         let maxDetailEdge = hdr == nil ? 2048 : 1280
@@ -429,14 +459,19 @@ final class PhotoCanvasView: UIView {
             scroll.photoMargin = displayState.photoMargin
             scroll.targetMode = self.hslTarget != nil || self.inspectionProbeEnabled
             scroll.canvasActionsEnabled = interactionEnabled && !isDraft && self.hslTarget == nil && !self.inspectionProbeEnabled
-            scroll.holdEnabled = interactionEnabled && !isDraft && !displayState.enabled && imageBefore != nil && self.hslTarget == nil && !self.inspectionProbeEnabled
+            scroll.holdEnabled = interactionEnabled && !isDraft && !displayState.enabled && (imageBefore != nil || surfaceBefore != nil) && self.hslTarget == nil && !self.inspectionProbeEnabled
             scroll.previewOnly = displayState.previewOnly
             scroll.refreshAccessibilityActionsIfNeeded()
         }
-        if result.imageView.image !== nextResultImage {
-            result.imageView.image = nextResultImage
+        let resultUsingMetalSurface = result.setSDRSurface(
+            activeSurface,
+            beforeSurface: wipeActive ? activeBeforeSurface : nil
+        )
+        let effectiveResultImage: UIImage? = resultUsingMetalSurface.after ? nil : (nextResultImage ?? resolvedFallbackResultImage)
+        if result.imageView.image !== effectiveResultImage {
+            result.imageView.image = effectiveResultImage
         }
-        let nextComparison = wipeActive ? nextBeforeImage : nil
+        let nextComparison: UIImage? = (wipeActive && !resultUsingMetalSurface.before) ? (nextBeforeImage ?? resolvedFallbackBeforeImage) : nil
         if result.comparisonImage !== nextComparison {
             result.comparisonImage = nextComparison
         }
@@ -481,8 +516,10 @@ final class PhotoCanvasView: UIView {
         if result.accessibilityLabel != nextResultLabel {
             result.accessibilityLabel = nextResultLabel
         }
-        if reference.imageView.image !== nextBeforeImage {
-            reference.imageView.image = nextBeforeImage
+        let refUsingSurface = reference.setSDRSurface(sideBySide ? activeBeforeSurface : nil, beforeSurface: nil)
+        let effectiveRefImage: UIImage? = refUsingSurface.after ? nil : (nextBeforeImage ?? (sideBySide ? resolvedFallbackBeforeImage : nil))
+        if reference.imageView.image !== effectiveRefImage {
+            reference.imageView.image = effectiveRefImage
         }
         reference.setHDR(activeOverlay == .none ? referenceHDR : nil, before: nil, state: hdrDisplay)
         reference.setDetailBacking(sideBySide ? activeBacking : nil, showBefore: true, wipeBefore: false, overlay: activeOverlay)
@@ -834,6 +871,8 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
     private var beforeHDRHost: UIHostingController<HDRCanvas>?
     private var detailHDRHost: UIHostingController<HDRCanvas>?
     private var beforeDetailHDRHost: UIHostingController<HDRCanvas>?
+    private var sdrSurfaceView: SDRSurfaceUIContainerView?
+    private var beforeSDRSurfaceView: SDRSurfaceUIContainerView?
     private var afterBackingCGImage: CGImage?
     private var beforeBackingCGImage: CGImage?
     private var lastDetailInputs: (
@@ -907,6 +946,40 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
     func setHDR(_ presentation: HDRDisplayImage?, before: HDRDisplayImage?, state: HDRDisplayState?) {
         updateHDRHost(&hdrHost, image: presentation, state: state, container: imageView)
         updateHDRHost(&beforeHDRHost, image: before, state: state, container: beforeImageView)
+    }
+
+    @discardableResult
+    func setSDRSurface(_ surface: IOSurfaceFrame?, beforeSurface: IOSurfaceFrame?) -> (after: Bool, before: Bool) {
+        let afterActive = updateSDRSurfaceView(&sdrSurfaceView, surface: surface, container: imageView)
+        let beforeActive = updateSDRSurfaceView(&beforeSDRSurfaceView, surface: beforeSurface, container: beforeImageView)
+        return (afterActive, beforeActive)
+    }
+
+    private func updateSDRSurfaceView(
+        _ viewRef: inout SDRSurfaceUIContainerView?,
+        surface: IOSurfaceFrame?,
+        container: UIImageView
+    ) -> Bool {
+        guard let surface else {
+            if let existing = viewRef {
+                existing.releaseResources()
+                existing.removeFromSuperview()
+                viewRef = nil
+            }
+            return false
+        }
+        if let existing = viewRef {
+            existing.update(surface: surface)
+            return true
+        }
+        guard let created = SDRSurfaceUIContainerView(surface: surface) else {
+            return false
+        }
+        created.frame = container.bounds
+        created.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.insertSubview(created, at: 0)
+        viewRef = created
+        return true
     }
 
     func setDetailBacking(_ backing: PhotoDetailBacking?, showBefore: Bool, wipeBefore: Bool, overlay: InspectionOverlayMode = .none) {

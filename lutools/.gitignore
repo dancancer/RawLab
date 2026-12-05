@@ -13,6 +13,7 @@ cmake_install.cmake
 cmake-build-*/
 *.cmake
 !cmake/ThirdPartyDeps.cmake
+!cmake/highway.cmake
 !cmake/hdr-portable.cmake
 !cmake/hdr-codec.cmake
 !cmake/x3f.cmake
@@ -20,6 +21,7 @@ cmake-build-*/
 !cmake/libraw-cameras.cmake
 !cmake/raw-jpeg.cmake
 !cmake/raw-png.cmake
+!cmake/sqlite3.cmake
 !cmake/download-archive.cmake
 !cmake/tiff-dependencies.cmake
 !cmake/denoise-dependencies.cmake
@@ -114,6 +116,8 @@ third_party/*
 !third_party/nikon_he/**
 !third_party/nlohmann/
 !third_party/nlohmann/**
+!third_party/sqlite3/
+!third_party/sqlite3/**
 !cmake/lens-dependencies.cmake
 !third_party/dng-sdk/
 !third_party/dng-sdk/*.txt

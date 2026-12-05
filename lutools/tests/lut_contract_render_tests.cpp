@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lut_parser.h"
@@ -277,10 +278,16 @@ int main() {
             c5Req.lut_strength = 0;
             c5Req.input_type = SONY2FUJI_INPUT_BUFFER;
             c5Req.input_is_linear = 1;
-            sony2fuji_status c5ForceStatus = SONY2FUJI_STATUS_OK;
-            check(render(c5Session, c5Req, SONY2FUJI_GPU_FORCE, &c5ForceStatus).empty() &&
-                      c5ForceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
-                  "BasicV3 C5 wavelet under Force returns UNSUPPORTED across GPU=ON and GPU=OFF");
+            sony2fuji_status c5ForceStatus = SONY2FUJI_STATUS_PROCESSING_ERROR;
+            const auto c5ForceBytes = render(c5Session, c5Req, SONY2FUJI_GPU_FORCE, &c5ForceStatus);
+            if (rawlabtest::nativeGpuAvailable()) {
+                check(!c5ForceBytes.empty() && c5ForceStatus == SONY2FUJI_STATUS_OK &&
+                          sony2fuji_session_get_last_backend(c5Session) == rawlabtest::nativeBackend,
+                      "BasicV3 C5 wavelet under Force executes on native GPU");
+            } else {
+                check(c5ForceBytes.empty() && c5ForceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
+                      "BasicV3 C5 wavelet under Force returns UNSUPPORTED when native GPU is unavailable");
+            }
             sony2fuji_status c5AutoStatus = SONY2FUJI_STATUS_PROCESSING_ERROR;
             check(!render(c5Session, c5Req, SONY2FUJI_GPU_AUTO, &c5AutoStatus).empty() &&
                       c5AutoStatus == SONY2FUJI_STATUS_OK,

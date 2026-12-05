@@ -2,62 +2,20 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private readonly CanvasProbeCoordinator canvasProbes = new();
+    private void ActivateCanvasProbe(CanvasProbeMode mode) =>
+        canvasController.ActivateCanvasProbe(mode, CleanupDeactivatedProbe, EndHoldingBefore, RefreshInspection);
 
-    private void ActivateCanvasProbe(CanvasProbeMode mode)
-    {
-        var transition = canvasProbes.Activate(mode);
-        if (transition.Changed && transition.PreviousMode != CanvasProbeMode.None)
-            CleanupDeactivatedProbe(transition.PreviousMode);
-        EndHoldingBefore();
-        inspection.PinModeEnabled = false;
-        RefreshInspection();
-    }
+    private void CancelAllCanvasProbes(bool includeInspectionPin = false) =>
+        canvasController.CancelAllCanvasProbes(includeInspectionPin, CleanupDeactivatedProbe, RefreshInspection);
 
-    private void CancelAllCanvasProbes(bool includeInspectionPin = false)
-    {
-        var transition = canvasProbes.CancelAll();
-        if (transition.Changed)
-            CleanupDeactivatedProbe(transition.PreviousMode);
-        if (includeInspectionPin && inspection.PinModeEnabled)
-        {
-            inspection.PinModeEnabled = false;
-            RefreshInspection();
-        }
-    }
+    private void CancelCanvasProbeInputs() =>
+        canvasController.CancelCanvasProbeInputs(CleanupDeactivatedProbe, CancelHslTarget, CancelCurveTarget);
 
-    private void CancelCanvasProbeInputs()
-    {
-        var transition = canvasProbes.CancelTransient();
-        if (transition.Changed)
-        {
-            CleanupDeactivatedProbe(transition.PreviousMode);
-            return;
-        }
-        switch (canvasProbes.ActiveMode)
-        {
-            case CanvasProbeMode.HslTarget:
-                CancelHslTarget();
-                break;
-            case CanvasProbeMode.CurveTarget:
-                CancelCurveTarget();
-                break;
-        }
-    }
+    private void DeactivateCanvasProbeForTool(EditorAdjustmentTool tool) =>
+        canvasController.DeactivateCanvasProbeForTool(tool, CleanupDeactivatedProbe);
 
-    private void DeactivateCanvasProbeForTool(EditorAdjustmentTool tool)
-    {
-        var transition = canvasProbes.DeactivateForTool(tool);
-        if (transition.Changed)
-            CleanupDeactivatedProbe(transition.PreviousMode);
-    }
-
-    private bool TryHandleCanvasProbeEscape()
-    {
-        if (!canvasProbes.TryConsumeEscape(out var transition)) return false;
-        CleanupDeactivatedProbe(transition.PreviousMode);
-        return true;
-    }
+    private bool TryHandleCanvasProbeEscape() =>
+        canvasController.TryHandleCanvasProbeEscape(CleanupDeactivatedProbe);
 
     private void CleanupDeactivatedProbe(CanvasProbeMode mode)
     {
@@ -70,11 +28,11 @@ public partial class MainWindow
                 CancelCurveTarget();
                 break;
             case CanvasProbeMode.WhiteBalance:
-                ResetWbProbeState();
+                canvasController.ResetWbProbeState();
                 RefreshWbProbe();
                 break;
             case CanvasProbeMode.PointColor:
-                pointColorProbeNotice = null;
+                canvasController.PointColorProbeNotice = null;
                 RefreshPointColorPanel();
                 break;
         }

@@ -455,7 +455,9 @@ public partial class BatchExportWindow : Window
                             }
                         }
                         engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: work.Format, outputSharpening: outputSharpening);
-                    });
+                    },
+                    resolveX3fMode: null,
+                    prepareStage1: static (input, _, token) => PrefetchInputFile(input, token));
             });
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { work.Cancelled=true; }
@@ -475,6 +477,19 @@ public partial class BatchExportWindow : Window
             if (closeRequested && !Busy && IsLoaded) Close();
         }
         return true;
+    }
+
+    private static void PrefetchInputFile(string input, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        try
+        {
+            using var stream = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan);
+            var header = new byte[Math.Min(65536, (int)Math.Min(stream.Length, 65536))];
+            if (header.Length > 0) _ = stream.Read(header, 0, header.Length);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void SetRunJob(BatchJob value)

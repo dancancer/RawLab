@@ -309,8 +309,10 @@ int main() {
     checkPass(lut && lut->isValid() && lut->isPhotoLUT(), "custom photo LUT loads");
 
     sony2fuji_session* session = nullptr;
+    sony2fuji_gpu_config cpuConfig{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuConfig), SONY2FUJI_GPU_OFF};
     checkPass(
-        sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session,
+        sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session &&
+        sony2fuji_session_set_gpu_config(session, &cpuConfig) == SONY2FUJI_STATUS_OK,
         "CPU comparison session creates"
     );
 

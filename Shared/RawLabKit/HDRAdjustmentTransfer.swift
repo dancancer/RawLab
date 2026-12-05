@@ -187,6 +187,22 @@ public enum HDRAdjustmentTransfer {
     public static func legacyPayload(_ payload: AdjustmentTransferPayload) throws -> AdjustmentTransferPayload {
         try payload.validate()
         if !payload.source.isHDR { return payload }
+        if let backend = RawLabCoreBackends.transfer {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let payloadJSON = String(decoding: try encoder.encode(payload), as: UTF8.self)
+            do {
+                let legacyJSON = try backend.hdrToLegacyPayloadJSON(payloadJSON)
+                return try JSONDecoder().decode(AdjustmentTransferPayload.self, from: Data(legacyJSON.utf8))
+            } catch let error as CoreBackendError {
+                switch error.reason {
+                case "unsupported_version": throw AdjustmentTransferError.unsupportedVersion
+                case "empty_scope": throw AdjustmentTransferError.emptyScope
+                case "invalid_payload": throw AdjustmentTransferError.invalidPayload(error.message)
+                default: throw AdjustmentTransferError.incompatible(error.message)
+                }
+            }
+        }
         guard !payload.fields.contains(where: \.isHDRRelative) else {
             throw AdjustmentTransferError.incompatible("hdr.relative_white_balance")
         }

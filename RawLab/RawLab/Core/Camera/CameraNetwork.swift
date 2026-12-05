@@ -82,12 +82,7 @@ final class CameraTCPChannel: CameraByteChannel {
     }
 
     static func localIPv4(_ host: String) -> Bool {
-        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard fields.count == 4 else { return false }
-        let bytes = fields.compactMap { UInt8($0) }
-        guard bytes.count == 4 else { return false }
-        return bytes[0] == 10 || bytes[0] == 172 && (16...31).contains(bytes[1]) ||
-            bytes[0] == 192 && bytes[1] == 168 || bytes[0] == 169 && bytes[1] == 254
+        host.withCString { sony2fuji_sony_ssh_is_permitted_host_ipv4($0, 0) != 0 }
     }
 
     private func ensureOpen() throws {

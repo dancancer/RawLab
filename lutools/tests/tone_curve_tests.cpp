@@ -205,6 +205,71 @@ int main() {
             bad.splitHighlight = std::numeric_limits<float>::quiet_NaN();
             require(!bad.valid(), "rejects NaN split");
         }
+        {
+            // Wave 2B-SDR: Pre-baked 4096-entry ToneCurveLut & ToneCurveParametricLut verification
+            const ToneCurve inactiveCurve;
+            const ToneCurveLut inactiveLut(inactiveCurve);
+            require(!inactiveLut.active, "default ToneCurveLut inactive");
+            for (float v : {-0.35f, 0.0f, 0.5f, 1.0f, 1.85f}) {
+                require(inactiveLut.apply(v) == v, "inactive ToneCurveLut preserves <0 and >1 residuals verbatim");
+            }
+
+            const ToneCurve smoothCurve(config({{0.15, 0.08}, {0.35, 0.42}, {0.72, 0.78}, {0.88, 0.94}}), ToneCurveEndpoints::Free);
+            const ToneCurveLut smoothLut(smoothCurve);
+            require(smoothLut.active && smoothLut.useLut, "smooth wide-segment curve uses 4096-entry LUT");
+            require(smoothLut.apply(-0.25f) == static_cast<float>(smoothCurve.evaluate(-0.25)),
+                    "ToneCurveLut clamps below x0 to y0");
+            require(smoothLut.apply(0.15f) == static_cast<float>(smoothCurve.evaluate(0.15)),
+                    "ToneCurveLut exact at x0");
+            require(smoothLut.apply(0.88f) == static_cast<float>(smoothCurve.evaluate(0.88)),
+                    "ToneCurveLut exact at x1");
+            require(smoothLut.apply(1.50f) == static_cast<float>(smoothCurve.evaluate(1.50)),
+                    "ToneCurveLut clamps above x1 to y1");
+            float maxLutErr = 0.0f;
+            for (int k = 0; k <= 10000; ++k) {
+                const float x = -0.1f + 1.2f * (static_cast<float>(k) / 10000.0f);
+                const float got = smoothLut.apply(x);
+                const float exact = static_cast<float>(smoothCurve.evaluate(static_cast<double>(x)));
+                maxLutErr = std::max(maxLutErr, std::abs(got - exact));
+            }
+            require(maxLutErr < 2e-5f, "ToneCurveLut matches exact double evaluate within 2e-5");
+            const float nanVal = std::numeric_limits<float>::quiet_NaN();
+            require(std::isnan(smoothLut.apply(nanVal)), "ToneCurveLut propagates NaN safely");
+            require(smoothLut.apply(std::numeric_limits<float>::infinity()) == smoothLut.y1 &&
+                    smoothLut.apply(-std::numeric_limits<float>::infinity()) == smoothLut.y0,
+                    "ToneCurveLut handles +/-Inf endpoints safely");
+
+            // Near-step curve must fall back to exact evaluate(double) rather than quantizing the step
+            const ToneCurve steepCurve(config({{0.0, 0.0}, {0.5, 0.0}, {0.5005, 1.0}, {1.0, 1.0}}));
+            const ToneCurveLut steepLut(steepCurve);
+            require(steepLut.active && !steepLut.useLut, "near-step curve disables 4096 LUT quantization");
+            const float stepProbe = 0.50025f;
+            require(steepLut.apply(stepProbe) == static_cast<float>(steepCurve.evaluate(static_cast<double>(stepProbe))),
+                    "near-step ToneCurveLut falls back to exact double evaluation");
+
+            const ToneCurveParametric inactiveParam(zeroCustomSplits);
+            const ToneCurveParametricLut inactiveParamLut(inactiveParam);
+            require(!inactiveParamLut.active, "zero-band ToneCurveParametricLut inactive");
+            for (float v : {-0.4f, 0.0f, 0.42f, 1.0f, 2.25f}) {
+                require(inactiveParamLut.apply(v) == v, "inactive ToneCurveParametricLut preserves <0 and >1 residuals");
+            }
+
+            const ToneCurveParametric activeParam(extremeCases[0]);
+            const ToneCurveParametricLut activeParamLut(activeParam);
+            require(activeParamLut.active, "active ToneCurveParametricLut active");
+            require(activeParamLut.apply(-0.25f) == 0.0f && activeParamLut.apply(0.0f) == 0.0f &&
+                    activeParamLut.apply(1.0f) == 1.0f && activeParamLut.apply(1.75f) == 1.0f,
+                    "active ToneCurveParametricLut clamps outside [0,1]");
+            float maxParamErr = 0.0f;
+            for (int k = 0; k <= 8192; ++k) {
+                const float x = static_cast<float>(k) / 8192.0f;
+                const float got = activeParamLut.apply(x);
+                const float exact = static_cast<float>(activeParam.evaluate(static_cast<double>(x)));
+                maxParamErr = std::max(maxParamErr, std::abs(got - exact));
+            }
+            require(maxParamErr < 2e-5f, "ToneCurveParametricLut matches exact double evaluate within 2e-5");
+            require(std::isnan(activeParamLut.apply(nanVal)), "ToneCurveParametricLut propagates NaN safely");
+        }
         std::cout << "Tone curve checks passed\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n';return 1; }

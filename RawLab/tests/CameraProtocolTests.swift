@@ -148,6 +148,7 @@ import Foundation
         try testSlotSnapshotCodableAndKeys()
         try testLiveStreamOverInjectedChannel()
         try testResolveCameraAccessAuthStateMachine()
+        try testSonyPtpipSessionDriverLifecycleAndErrors()
     }
 
     static func mobileDeviceInfo() -> Data {
@@ -1408,6 +1409,225 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected authentication failure prompt preserving initialUser")
         }
         print("PASS: resolveCameraAccessAuth covers direct, prompt, timeout, localNetworkDenied, auto-login, fingerprint rotation, and bad password")
+    }
+
+    static func testSonyPtpipSessionDriverLifecycleAndErrors() throws {
+        final class MockPtpipEvtChannel: CameraByteChannel {
+            private var outgoing = Data()
+            private(set) var receivedInitEvt = false
+            private(set) var closed = false
+            func read(_ count: Int) throws -> Data {
+                guard !closed, outgoing.count >= count else { throw CameraProtocolError.disconnected }
+                let slice = Data(outgoing.prefix(count))
+                outgoing.removeFirst(count)
+                return slice
+            }
+            func write(_ data: Data) throws {
+                var r = CameraDataReader(data)
+                _ = try r.u32()
+                let type = try r.u32()
+                if type == 3 {
+                    receivedInitEvt = true
+                    outgoing.append(CameraWire.packet(4, Data()))
+                }
+            }
+            func close() { closed = true }
+        }
+
+        final class MockPtpipCmdChannel: CameraByteChannel {
+            let sampleJpeg: Data
+            let deviceInfo: Data
+            let remoteDescriptor: Data
+            var forcedResponses: [UInt16: UInt16] = [:]
+            var sendProbeBeforePreview = false
+            private var outgoing = Data()
+            private var slot1Probes = 0
+            private(set) var recordedOps: [UInt16] = []
+            private(set) var probeResponseSent = false
+            private(set) var closed = false
+
+            init(sampleJpeg: Data, deviceInfo: Data, remoteDescriptor: Data) {
+                self.sampleJpeg = sampleJpeg
+                self.deviceInfo = deviceInfo
+                self.remoteDescriptor = remoteDescriptor
+            }
+
+            func read(_ count: Int) throws -> Data {
+                guard !closed, outgoing.count >= count else { throw CameraProtocolError.disconnected }
+                let slice = Data(outgoing.prefix(count))
+                outgoing.removeFirst(count)
+                return slice
+            }
+
+            func write(_ data: Data) throws {
+                var r = CameraDataReader(data)
+                _ = try r.u32()
+                let type = try r.u32()
+                if type == 1 {
+                    var ack = Data(repeating: 0, count: 26)
+                    ack.replaceSubrange(0..<4, with: withUnsafeBytes(of: UInt32(77).littleEndian) { Data($0) })
+                    ack.replaceSubrange(22..<26, with: withUnsafeBytes(of: UInt32(0x10000).littleEndian) { Data($0) })
+                    outgoing.append(CameraWire.packet(2, ack))
+                    return
+                }
+                if type == 14 {
+                    probeResponseSent = true
+                    return
+                }
+                guard type == 6 else { return }
+                _ = try r.u32() // phase
+                let op = try r.u16()
+                let tid = try r.u32()
+                var params: [UInt32] = []
+                while r.remaining >= 4 {
+                    params.append(try r.u32())
+                }
+                recordedOps.append(op)
+
+                if let forced = forcedResponses[op] {
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, code: forced))
+                    return
+                }
+
+                switch op {
+                case 0x1001:
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, data: deviceInfo))
+                case 0x1002, 0x9201, 0x9209, 0x1003:
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid))
+                case 0x9202:
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, data: remoteDescriptor))
+                case 0x923b:
+                    if params.first == 1 {
+                        slot1Probes += 1
+                        if slot1Probes == 1 {
+                            outgoing.append(CameraProtocolTests.transactionResponse(tid, code: 0x2005))
+                        } else {
+                            var cnt = Data()
+                            cnt.appendLE(UInt32(1))
+                            outgoing.append(CameraProtocolTests.transactionResponse(tid, data: cnt))
+                        }
+                    } else {
+                        outgoing.append(CameraProtocolTests.transactionResponse(tid, code: 0x201d))
+                    }
+                case 0x923c:
+                    let page = CameraProtocolTests.mobilePagePayload([
+                        (content: 1001, file: 1, name: "DSC00001.JPG", size: UInt64(sampleJpeg.count), created: 1_700_000_123_000),
+                    ])
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, data: page))
+                case 0x923e:
+                    if sendProbeBeforePreview {
+                        sendProbeBeforePreview = false
+                        outgoing.append(CameraWire.packet(13, Data()))
+                    }
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, data: sampleJpeg))
+                case 0x923d:
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, data: sampleJpeg))
+                default:
+                    outgoing.append(CameraProtocolTests.transactionResponse(tid, code: 0x2005))
+                }
+            }
+
+            func close() { closed = true }
+        }
+
+        var device = Data()
+        device.appendLE(UInt16(100)); device.appendLE(UInt32(17)); device.appendLE(UInt16(100))
+        device.append(0); device.appendLE(UInt16(0))
+        let ops: [UInt16] = [0x1001, 0x1002, 0x1003, 0x9201, 0x9202, 0x9209, 0x923b, 0x923c, 0x923d, 0x923e]
+        device.appendLE(UInt32(ops.count)); ops.forEach { device.appendLE($0) }
+        for _ in 0..<4 { device.appendLE(UInt32(0)) }
+        for v in ["Sony Corporation", "ILCE-7M5", "1.00", "0001"] { device.append(ptpString(v)) }
+
+        var ext = Data()
+        ext.appendLE(UInt16(0x012c))
+        ext.appendLE(UInt32(1)); ext.appendLE(UInt16(0x500a))
+        ext.appendLE(UInt32(1)); ext.appendLE(UInt16(0xd2e4))
+
+        var sampleJpeg = Data(repeating: 0xab, count: 192)
+        sampleJpeg[0] = 0xff; sampleJpeg[1] = 0xd8; sampleJpeg[2] = 0xff
+
+        let evt = MockPtpipEvtChannel()
+        let cmd = MockPtpipCmdChannel(sampleJpeg: sampleJpeg, deviceInfo: device, remoteDescriptor: ext)
+        cmd.sendProbeBeforePreview = true
+
+        let owner = UUID()
+        let driver = try SonyPtpipSessionDriver(
+            purpose: .importing,
+            clientID: UUID(),
+            clientName: "RawLab-iOS-Test",
+            command: cmd,
+            openEvent: { evt }
+        )
+
+        try driver.handshake()
+        let listed = try driver.listAssets(owner: owner)
+        try check(
+            evt.receivedInitEvt &&
+                listed.count == 1 &&
+                listed[0].snapshot.name == "DSC00001.JPG" &&
+                listed[0].snapshot.content == 1001 &&
+                listed[0].snapshot.size == UInt64(sampleJpeg.count),
+            "SonyPtpipSessionDriver completes handshake, remote-init retry, and mobile listAssets"
+        )
+
+        try driver.keepAlive()
+        let preview = try driver.preview(
+            content: listed[0].snapshot.content,
+            file: listed[0].snapshot.file,
+            slot: listed[0].snapshot.slot,
+            large: false
+        )
+        let downloaded = try driver.download(
+            content: listed[0].snapshot.content,
+            file: listed[0].snapshot.file,
+            slot: listed[0].snapshot.slot,
+            sizeBytes: listed[0].snapshot.size
+        )
+        try driver.finish()
+
+        try check(
+            preview == sampleJpeg &&
+                downloaded == sampleJpeg &&
+                cmd.probeResponseSent &&
+                cmd.recordedOps.contains(0x1001) &&
+                cmd.recordedOps.contains(0x1002) &&
+                cmd.recordedOps.contains(0x9202) &&
+                cmd.recordedOps.contains(0x923b) &&
+                cmd.recordedOps.contains(0x923c) &&
+                cmd.recordedOps.contains(0x923e) &&
+                cmd.recordedOps.contains(0x923d),
+            "SonyPtpipSessionDriver completes keepAlive, preview (with ProbeResponse), download, and finish"
+        )
+
+        // Protocol error paths: PTP 0x2005 error, invalid 0-byte download, and disconnected handshake.
+        let errEvt = MockPtpipEvtChannel()
+        let errCmd = MockPtpipCmdChannel(sampleJpeg: sampleJpeg, deviceInfo: device, remoteDescriptor: ext)
+        errCmd.forcedResponses[0x923e] = 0x2005
+        let errDriver = try SonyPtpipSessionDriver(
+            purpose: .importing,
+            clientID: UUID(),
+            clientName: "RawLab-iOS-Error-Test",
+            command: errCmd,
+            openEvent: { errEvt }
+        )
+        try errDriver.handshake()
+        try rejects("SonyPtpipSessionDriver rejects PTP 0x2005 error on preview") {
+            _ = try errDriver.preview(content: 1001, file: 1, slot: 1, large: false)
+        }
+        try rejects("SonyPtpipSessionDriver rejects zero-byte download") {
+            _ = try errDriver.download(content: 1001, file: 1, slot: 1, sizeBytes: 0)
+        }
+
+        let brokenDriver = try SonyPtpipSessionDriver(
+            purpose: .importing,
+            clientID: UUID(),
+            clientName: "RawLab-iOS-Broken-Test",
+            command: ScriptedCameraChannel(Data()),
+            openEvent: { MockPtpipEvtChannel() }
+        )
+        try rejects("SonyPtpipSessionDriver fails handshake on disconnected channel") {
+            try brokenDriver.handshake()
+        }
     }
 }
 

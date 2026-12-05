@@ -2,10 +2,135 @@ import RawLabKit
 import RawLabNative
 import AppKit
 import Combine
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-final class EditorModel: ObservableObject {
+@Observable
+final class EditorModel {
+    @Observable
+    final class CanvasState {
+        var neutral: RenderedImage?
+        var result: RenderedImage?
+        var detailTiles: [PhotoDetailOverlay] = []
+        var detailLoading = false
+        var detailScale: CGFloat = 1
+        var sharpenMaskOverlay: CGImage?
+        var sharpenMaskPreviewActive = false
+        var clippingOverlayEnabled = false
+        var fullResolution = false
+        var previewOutdated = false
+    }
+
+    @Observable
+    final class SettingsState {
+        var settings = Adjustments()
+        var films = Film.bundled()
+        var lookBrowser = LookBrowserState()
+        var recentLooks = RecentLooks()
+        var selectedFilmID = ""
+        var independentRecipeLookIDs = Set<String>()
+        var selectedPointColorSwatchIndex = 0
+        var selectedSelectiveColorBandIndex = 0
+        var presetLibraryRevision: UInt64 = 0
+    }
+
+    @Observable
+    final class ToolState {
+        var adjustmentNavigation = EditorAdjustmentNavigation()
+        var geometryDraft: MacGeometryDraft?
+        var geometryDraftPreviewReady = false
+        var geometryDraftTab = MacGeometryTab.crop
+        var cropAspectPreset = CropAspectPreset.free
+        var cropAspectSwapped = false
+        var cropLockedRatio: Double?
+        var cropGridEnabled = true
+        var geometryDraftDeparturePending = false
+        var invalidGeometryDraftInputs = Set<String>()
+        var geometryCropInteracting = false
+        var geometryDraftRevision = 0
+        var pendingGeometryPresentation: GeometrySettings?
+        var hslTargetEnabled = false
+        var hslTargetAxis: HSLAxis = .hue
+        var hslTargetInteraction = HSLTargetInteraction()
+        var hslTargetPoint: CGPoint?
+        var hslTargetNotice: HSLTargetAvailability?
+        var inspection = InspectionSessionState()
+        var wbEyedropperEnabled = false
+        var wbProbeSampling = false
+        var wbProbeNotice: WBProbeNotice?
+        var pointColorEyedropperEnabled = false
+        var curveTargetEnabled = false
+        var curveTargetChannel: ToneCurveChannel = .rgb
+        var curveTargetInteraction = CurveTargetInteraction()
+        var curveTargetPoint: CGPoint?
+        var curveTargetNotice: HSLTargetAvailability?
+    }
+
+    @Observable
+    final class DocumentState {
+        var sourceRevision = UUID()
+        var file: URL?
+        var sourceIsHDR = false
+        var rawHDRSource: HDRSourceInfo?
+        var importing = false
+        var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)?
+        var adjustmentHistoryRevision = 0
+        var pendingEditCommitRevision: UInt64 = 0
+        var adjustmentClipboard: AdjustmentTransferPayload?
+        var adjustmentSheet: AdjustmentSheetKind?
+        var adjustmentSheetInCollection = false
+        var adjustmentOutcomes: [AdjustmentTransferOutcome] = []
+        var pendingExternalReload: PendingExternalReload?
+        var processingMigrationReceipt: ProcessingMigrationReceipt<MacPhotoEditState>?
+        var matchingProcessing = false
+        var resetConfirmation: PreparedReset?
+        var resetConfirmationScope: EditorResetScope?
+        var resetBlockedMessage: String?
+        var quickPresetsVisible = false
+        var quickPresetState = QuickPresetState.idle
+    }
+
+    @Observable
+    final class ExportState {
+        var exporting = false
+        var batch: BatchExportModel?
+        var batchSelection = BatchSelectionSession<String>()
+        var batchSelectionPhotos: [String: MacCollectionPhoto] = [:]
+        var collectionExportPreparing = false
+        var collectionExportReview: MacCollectionExportReview?
+        var collectionExportError: String?
+        var collectionError: String?
+        var exportLongEdge: Int?
+        var exportOutputSharpening: OutputSharpening = .off
+    }
+
+    @Observable
+    final class StatusState {
+        var busy = false
+        var autoExposing = false
+        var previewThumbnailAIRunning = false
+        var aiState = AIDenoiseState.idle
+        var aiModelPackageState: AIModelPackageState = .unavailable
+        var aiModelAccessRevision: UInt64 = 0
+        var unreadableLooks: [LookLibrary.UnreadableLook] = []
+        var lookLibraryBusy = false
+        var error: String?
+        var lookImportReport: String?
+        var statusState = Status.none
+        var saveStatusKey = ""
+        var adjustmentPasteNotices: [AdjustmentTransferNotice] = []
+        var saveError: String?
+    }
+
+    let canvasState = CanvasState()
+    let settingsState = SettingsState()
+    let toolState = ToolState()
+    let documentState = DocumentState()
+    let exportState = ExportState()
+    let statusStateSlice = StatusState()
+    @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
+    @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     enum AIDenoiseState: Equatable {
         case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
         var isRunning: Bool { if case .running = self { return true }; return false }
@@ -70,27 +195,47 @@ final class EditorModel: ObservableObject {
         let draftEpoch: UUID
         let editingGeometry: Bool
         let previewScope: MacExactPreviewCache.Scope?
+        let includeClipping: Bool
     }
 
-    @Published var adjustmentNavigation = EditorAdjustmentNavigation() { didSet {
-        if quickPresetsVisible && (adjustmentNavigation.expandedGroup != .looks || oldValue.tool != adjustmentNavigation.tool) { closeQuickPresets() }
-    } }
-    @Published var resetConfirmation: PreparedReset?
-    @Published var resetConfirmationScope: EditorResetScope?
-    @Published var resetBlockedMessage: String?
-    var resetReturnTool: EditorAdjustmentTool?
-    var resetReturnGeometryTab: MacGeometryTab?
-    var resetSource: URL?
+    var adjustmentNavigation: EditorAdjustmentNavigation {
+        get { toolState.adjustmentNavigation }
+        set {
+            let oldValue = toolState.adjustmentNavigation
+            toolState.adjustmentNavigation = newValue
+            if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets() }
+        }
+    }
+    var resetConfirmation: PreparedReset? {
+        get { documentState.resetConfirmation }
+        set { documentState.resetConfirmation = newValue }
+    }
+    var resetConfirmationScope: EditorResetScope? {
+        get { documentState.resetConfirmationScope }
+        set { documentState.resetConfirmationScope = newValue }
+    }
+    var resetBlockedMessage: String? {
+        get { documentState.resetBlockedMessage }
+        set { documentState.resetBlockedMessage = newValue }
+    }
+    @ObservationIgnored var resetReturnTool: EditorAdjustmentTool?
+    @ObservationIgnored var resetReturnGeometryTab: MacGeometryTab?
+    @ObservationIgnored var resetSource: URL?
 
-    @Published var settings = Adjustments() { didSet {
-        if !updatingMetadata && oldValue != settings {
-            edited()
-            if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != settings.sharpenV2Settings.radius ||
-                oldValue.sharpenV2Settings.masking != settings.sharpenV2Settings.masking) {
-                refreshSharpenMaskPreviewIfNeeded()
+    var settings: Adjustments {
+        get { settingsState.settings }
+        set {
+            let oldValue = settingsState.settings
+            settingsState.settings = newValue
+            if !updatingMetadata && oldValue != newValue {
+                edited()
+                if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
+                    oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
+                    refreshSharpenMaskPreviewIfNeeded()
+                }
             }
         }
-    } }
+    }
     func selectX3fMode(_ mode: X3fMode) {
         guard RenderEngine.isX3fInput(file), settings.x3fMode != mode else { return }
         var next = settings
@@ -105,25 +250,65 @@ final class EditorModel: ObservableObject {
         file != nil && !RenderEngine.isRasterInput(file) &&
             !(RenderEngine.isX3fInput(file) && settings.x3fMode == .normal)
     }
-    @Published var geometryDraft: MacGeometryDraft?
-    @Published var geometryDraftPreviewReady = false
-    @Published var geometryDraftTab = MacGeometryTab.crop
-    @Published var cropAspectPreset = CropAspectPreset.free
-    @Published var cropAspectSwapped = false
-    @Published var cropLockedRatio: Double?
-    @Published var cropGridEnabled = true
-    @Published var geometryDraftDeparturePending = false
-    @Published var invalidGeometryDraftInputs = Set<String>()
-    @Published var geometryCropInteracting = false
-    @Published var geometryDraftRevision = 0
-    @Published var pendingGeometryPresentation: GeometrySettings?
-    var geometryDraftEntryResult: RenderedImage?
-    var geometryDraftEntryNeutral: RenderedImage?
-    var geometryDraftEpoch = UUID()
-    var geometryDepartureAction: (() -> Void)?
-    var geometryDepartureStay: (() -> Void)?
-    var geometryDraftEntrySaveError: String?
-    var geometryDraftSaveFailed = false
+    var geometryDraft: MacGeometryDraft? {
+        get { toolState.geometryDraft }
+        set { toolState.geometryDraft = newValue }
+    }
+    var geometryDraftPreviewReady: Bool {
+        get { toolState.geometryDraftPreviewReady }
+        set { toolState.geometryDraftPreviewReady = newValue }
+    }
+    var geometryDraftTab: MacGeometryTab {
+        get { toolState.geometryDraftTab }
+        set { toolState.geometryDraftTab = newValue }
+    }
+    var cropAspectPreset: CropAspectPreset {
+        get { toolState.cropAspectPreset }
+        set { toolState.cropAspectPreset = newValue }
+    }
+    var cropAspectSwapped: Bool {
+        get { toolState.cropAspectSwapped }
+        set { toolState.cropAspectSwapped = newValue }
+    }
+    var cropLockedRatio: Double? {
+        get { toolState.cropLockedRatio }
+        set { toolState.cropLockedRatio = newValue }
+    }
+    var cropGridEnabled: Bool {
+        get { toolState.cropGridEnabled }
+        set { toolState.cropGridEnabled = newValue }
+    }
+    var geometryDraftDeparturePending: Bool {
+        get { toolState.geometryDraftDeparturePending }
+        set { toolState.geometryDraftDeparturePending = newValue }
+    }
+    var clippingOverlayEnabled: Bool {
+        get { canvasState.clippingOverlayEnabled }
+        set { canvasState.clippingOverlayEnabled = newValue }
+    }
+    var invalidGeometryDraftInputs: Set<String> {
+        get { toolState.invalidGeometryDraftInputs }
+        set { toolState.invalidGeometryDraftInputs = newValue }
+    }
+    var geometryCropInteracting: Bool {
+        get { toolState.geometryCropInteracting }
+        set { toolState.geometryCropInteracting = newValue }
+    }
+    var geometryDraftRevision: Int {
+        get { toolState.geometryDraftRevision }
+        set { toolState.geometryDraftRevision = newValue }
+    }
+    var pendingGeometryPresentation: GeometrySettings? {
+        get { toolState.pendingGeometryPresentation }
+        set { toolState.pendingGeometryPresentation = newValue }
+    }
+    @ObservationIgnored var geometryDraftEntryResult: RenderedImage?
+    @ObservationIgnored var geometryDraftEntryNeutral: RenderedImage?
+    @ObservationIgnored var geometryDraftEpoch = UUID()
+    @ObservationIgnored var geometryDepartureAction: (() -> Void)?
+    @ObservationIgnored var geometryDepartureStay: (() -> Void)?
+    @ObservationIgnored var geometryDraftEntrySaveError: String?
+    @ObservationIgnored var geometryDraftSaveFailed = false
     var geometryDraftSettings: GeometrySettings { geometryDraft?.geometry ?? settings.geometrySettings }
     var lensDraftSettings: LensCorrectionSettings { geometryDraft?.lens ?? settings.lensSettings }
     var geometryDraftHasChanges: Bool { geometryDraft?.hasChanges == true || !invalidGeometryDraftInputs.isEmpty }
@@ -136,8 +321,8 @@ final class EditorModel: ObservableObject {
     var canComparePreview: Bool { geometryDraft == nil && pendingGeometryPresentation == nil }
     var geometryCanvasSize: CGSize {
         guard let result else { return CGSize(width: 1, height: 1) }
-        let source = CGSize(width: CGFloat(result.nativeWidth ?? result.image.width),
-                            height: CGFloat(result.nativeHeight ?? result.image.height))
+        let source = CGSize(width: CGFloat(result.nativeWidth ?? result.pixelWidth),
+                            height: CGFloat(result.nativeHeight ?? result.pixelHeight))
         guard let draft = geometryDraft else { return source }
         return MacStraightenPreview(source: source, degrees: draft.geometry.straightenDegrees).safeCanvas
     }
@@ -152,18 +337,30 @@ final class EditorModel: ObservableObject {
         preview.lensCorrection = draft.lens == LensCorrectionSettings() ? nil : draft.lens
         return preview
     }
-    var updatingMetadata = false
-    @Published var films = Film.bundled()
-    @Published var lookBrowser = LookBrowserState()
-    @Published var recentLooks = RecentLooks()
+    @ObservationIgnored var updatingMetadata = false
+    var films: [Film] {
+        get { settingsState.films }
+        set { settingsState.films = newValue }
+    }
+    var lookBrowser: LookBrowserState {
+        get { settingsState.lookBrowser }
+        set { settingsState.lookBrowser = newValue }
+    }
+    var recentLooks: RecentLooks {
+        get { settingsState.recentLooks }
+        set { settingsState.recentLooks = newValue }
+    }
     let recentLooksURL: URL
-    @Published var selectedFilmID = "" {
-        didSet {
-            if selectedFilmID.hasPrefix("recipe-lut:") { independentRecipeLookIDs.insert(selectedFilmID) }
-            if !updatingMetadata && (oldValue != selectedFilmID || settings.masterRecipeID != nil) {
+    var selectedFilmID: String {
+        get { settingsState.selectedFilmID }
+        set {
+            let oldValue = settingsState.selectedFilmID
+            settingsState.selectedFilmID = newValue
+            if newValue.hasPrefix("recipe-lut:") { independentRecipeLookIDs.insert(newValue) }
+            if !updatingMetadata && (oldValue != newValue || settings.masterRecipeID != nil) {
                 if settings.masterRecipeID != nil {
                     guard settings.clearMasterRecipe(isRaw: adjustmentContext.isRaw) else {
-                        updatingMetadata = true; selectedFilmID = oldValue; updatingMetadata = false
+                        updatingMetadata = true; settingsState.selectedFilmID = oldValue; updatingMetadata = false
                         resetBlockedMessage = L10n.text("现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。")
                         return
                     }
@@ -172,103 +369,215 @@ final class EditorModel: ObservableObject {
             }
         }
     }
-    @Published var fullResolution = false {
-        didSet {
-            if fullResolution { cancelViewportResize() }
+    var fullResolution: Bool {
+        get { canvasState.fullResolution }
+        set {
+            let changed = canvasState.fullResolution != newValue
+            canvasState.fullResolution = newValue
+            if newValue { cancelViewportResize() }
+            if changed && !newValue && activeDetailRequest == nil {
+                clearDetailTiles()
+            }
             schedule()
         }
     }
-    var previewLongEdge = 2000
-    var renderPreviewLongEdge = 2000
-    @Published var hslTargetEnabled = false { didSet {
-        if hslTargetEnabled { inspection.pinModeEnabled = false }
-    } }
-    @Published var hslTargetAxis: HSLAxis = .hue
-    @Published var hslTargetInteraction = HSLTargetInteraction()
-    @Published var hslTargetPoint: CGPoint?
-    @Published var hslTargetNotice: HSLTargetAvailability?
-    @Published var inspection = InspectionSessionState() { didSet {
-        if !oldValue.pinModeEnabled && inspection.pinModeEnabled {
-            cancelHSLTarget(); hslTargetEnabled = false
-            cancelCurveTarget(); curveTargetEnabled = false
-            cancelWBProbe(); wbEyedropperEnabled = false
-            cancelPointColorEyedropper()
+    @ObservationIgnored var previewLongEdge = 2000
+    @ObservationIgnored var renderPreviewLongEdge = 2000
+    var hslTargetEnabled: Bool {
+        get { toolState.hslTargetEnabled }
+        set {
+            toolState.hslTargetEnabled = newValue
+            if newValue { inspection.pinModeEnabled = false }
         }
-    } }
+    }
+    var hslTargetAxis: HSLAxis {
+        get { toolState.hslTargetAxis }
+        set { toolState.hslTargetAxis = newValue }
+    }
+    var hslTargetInteraction: HSLTargetInteraction {
+        get { toolState.hslTargetInteraction }
+        set { toolState.hslTargetInteraction = newValue }
+    }
+    var hslTargetPoint: CGPoint? {
+        get { toolState.hslTargetPoint }
+        set { toolState.hslTargetPoint = newValue }
+    }
+    var hslTargetNotice: HSLTargetAvailability? {
+        get { toolState.hslTargetNotice }
+        set { toolState.hslTargetNotice = newValue }
+    }
+    var inspection: InspectionSessionState {
+        get { toolState.inspection }
+        set {
+            let oldValue = toolState.inspection
+            toolState.inspection = newValue
+            if !oldValue.pinModeEnabled && newValue.pinModeEnabled {
+                cancelHSLTarget(); hslTargetEnabled = false
+                cancelCurveTarget(); curveTargetEnabled = false
+                cancelWBProbe(); wbEyedropperEnabled = false
+                cancelPointColorEyedropper()
+            }
+        }
+    }
     var sourceNativeSize: CGSize?
     enum WBProbeNotice: Equatable { case overexposed, outside, stale, unavailable, failed }
-    @Published var wbEyedropperEnabled = false { didSet {
-        if wbEyedropperEnabled { inspection.pinModeEnabled = false }
-    } }
-    @Published var wbProbeSampling = false
-    @Published var wbProbeNotice: WBProbeNotice?
-    @Published var pointColorEyedropperEnabled = false { didSet {
-        if pointColorEyedropperEnabled { inspection.pinModeEnabled = false }
-    } }
-    @Published var selectedPointColorSwatchIndex = 0
-    @Published var selectedSelectiveColorBandIndex = 0
-    var hslTargetHistoryActive = false
-    var hslPendingKeyDelta: Double = 0
-    @Published var curveTargetEnabled = false { didSet {
-        if curveTargetEnabled { inspection.pinModeEnabled = false }
-    } }
-    @Published var curveTargetChannel: ToneCurveChannel = .rgb
-    @Published var curveTargetInteraction = CurveTargetInteraction()
-    @Published var curveTargetPoint: CGPoint?
-    @Published var curveTargetNotice: HSLTargetAvailability?
-    var curveTargetHistoryActive = false
-    var curvePendingKeyDelta: Double = 0
-    var hslAcceptedRequest: RenderRequest<RenderWork>?
-    var hslAcceptedSettings: Adjustments?
-    var hslSourceRevision: UInt64 = 1
-    @Published var sourceRevision = UUID() { didSet {
-        cancelProcessingMigration()
-        processingMigrationReceipt = nil
-        pendingAllResetRevision = nil
-        pendingMigrationClearToken = nil
-        pendingExternalReload = nil
-        deferredExternalEditsCheck = false
-        deferredExternalReloadAccept = false
-        dismissedExternalReloadFingerprints.removeAll()
-        hslSourceRevision &+= 1; hslAcceptedRequest = nil; hslAcceptedSettings = nil
-        inspection.resetForNewSource()
-        InspectionSamplerCache.shared.clear()
-        InspectionOverlayRenderer.shared.clear()
-        sourceNativeSize = nil
-        wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
-        pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
-        closeQuickPresets()
-        cancelCollectionExportPreparation()
-        clearSharpenMaskPreviewCache()
-    } }
-    @Published var file: URL?
-    @Published var sourceIsHDR=false
-    @Published var rawHDRSource: HDRSourceInfo?
+    var wbEyedropperEnabled: Bool {
+        get { toolState.wbEyedropperEnabled }
+        set {
+            toolState.wbEyedropperEnabled = newValue
+            if newValue { inspection.pinModeEnabled = false }
+        }
+    }
+    var wbProbeSampling: Bool {
+        get { toolState.wbProbeSampling }
+        set { toolState.wbProbeSampling = newValue }
+    }
+    var wbProbeNotice: WBProbeNotice? {
+        get { toolState.wbProbeNotice }
+        set { toolState.wbProbeNotice = newValue }
+    }
+    var pointColorEyedropperEnabled: Bool {
+        get { toolState.pointColorEyedropperEnabled }
+        set {
+            toolState.pointColorEyedropperEnabled = newValue
+            if newValue { inspection.pinModeEnabled = false }
+        }
+    }
+    var selectedPointColorSwatchIndex: Int {
+        get { settingsState.selectedPointColorSwatchIndex }
+        set { settingsState.selectedPointColorSwatchIndex = newValue }
+    }
+    var selectedSelectiveColorBandIndex: Int {
+        get { settingsState.selectedSelectiveColorBandIndex }
+        set { settingsState.selectedSelectiveColorBandIndex = newValue }
+    }
+    @ObservationIgnored var hslTargetHistoryActive = false
+    @ObservationIgnored var hslPendingKeyDelta: Double = 0
+    var curveTargetEnabled: Bool {
+        get { toolState.curveTargetEnabled }
+        set {
+            toolState.curveTargetEnabled = newValue
+            if newValue { inspection.pinModeEnabled = false }
+        }
+    }
+    var curveTargetChannel: ToneCurveChannel {
+        get { toolState.curveTargetChannel }
+        set { toolState.curveTargetChannel = newValue }
+    }
+    var curveTargetInteraction: CurveTargetInteraction {
+        get { toolState.curveTargetInteraction }
+        set { toolState.curveTargetInteraction = newValue }
+    }
+    var curveTargetPoint: CGPoint? {
+        get { toolState.curveTargetPoint }
+        set { toolState.curveTargetPoint = newValue }
+    }
+    var curveTargetNotice: HSLTargetAvailability? {
+        get { toolState.curveTargetNotice }
+        set { toolState.curveTargetNotice = newValue }
+    }
+    @ObservationIgnored var curveTargetHistoryActive = false
+    @ObservationIgnored var curvePendingKeyDelta: Double = 0
+    @ObservationIgnored var hslAcceptedRequest: RenderRequest<RenderWork>?
+    @ObservationIgnored var hslAcceptedSettings: Adjustments?
+    @ObservationIgnored var hslSourceRevision: UInt64 = 1
+    var sourceRevision: UUID {
+        get { documentState.sourceRevision }
+        set {
+            documentState.sourceRevision = newValue
+            cancelProcessingMigration()
+            processingMigrationReceipt = nil
+            pendingAllResetRevision = nil
+            pendingMigrationClearToken = nil
+            pendingExternalReload = nil
+            deferredExternalEditsCheck = false
+            deferredExternalReloadAccept = false
+            dismissedExternalReloadFingerprints.removeAll()
+            hslSourceRevision &+= 1; hslAcceptedRequest = nil; hslAcceptedSettings = nil
+            inspection.resetForNewSource()
+            InspectionSamplerCache.shared.clear()
+            InspectionOverlayRenderer.shared.clear()
+            viewportTileEngine.reset(forNewSource: true)
+            activeDetailRequest = nil
+            canvasState.detailTiles = []
+            canvasState.detailLoading = false
+            canvasState.detailScale = 1
+            sourceNativeSize = nil
+            wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
+            pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
+            closeQuickPresets()
+            cancelCollectionExportPreparation()
+            clearSharpenMaskPreviewCache()
+        }
+    }
+    var file: URL? {
+        get { documentState.file }
+        set { documentState.file = newValue }
+    }
+    var sourceIsHDR: Bool {
+        get { documentState.sourceIsHDR }
+        set { documentState.sourceIsHDR = newValue }
+    }
+    var rawHDRSource: HDRSourceInfo? {
+        get { documentState.rawHDRSource }
+        set { documentState.rawHDRSource = newValue }
+    }
     var sourceSupportsCameraHDR: Bool { rawHDRSource != nil }
     var sourceIsBayerHDR: Bool { rawHDRSource?.isCameraRAW == true }
-    @Published var importing=false
-    var pendingOpenID=UUID()
-    @Published var neutral: RenderedImage?
-    @Published var result: RenderedImage? { didSet {
-        if sharpenMaskPreviewActive { refreshSharpenMaskPreviewIfNeeded() }
-    } }
-    @Published var busy = false { didSet { if oldValue && !busy { resumeResetToolIfReady() } } }
-    @Published var autoExposing = false
-    var editRevision = UUID() { didSet {
+    var importing: Bool {
+        get { documentState.importing }
+        set { documentState.importing = newValue }
+    }
+    @ObservationIgnored var pendingOpenID = UUID()
+    var neutral: RenderedImage? {
+        get { canvasState.neutral }
+        set { canvasState.neutral = newValue }
+    }
+    var result: RenderedImage? {
+        get { canvasState.result }
+        set {
+            canvasState.result = newValue
+            if sharpenMaskPreviewActive { refreshSharpenMaskPreviewIfNeeded() }
+        }
+    }
+    var busy: Bool {
+        get { statusStateSlice.busy }
+        set {
+            let oldValue = statusStateSlice.busy
+            statusStateSlice.busy = newValue
+            if oldValue && !newValue { resumeResetToolIfReady() }
+        }
+    }
+    var autoExposing: Bool {
+        get { statusStateSlice.autoExposing }
+        set { statusStateSlice.autoExposing = newValue }
+    }
+    @ObservationIgnored var editRevision = UUID() { didSet {
         cancelProcessingMigration()
         exactPreviewCache.useScope(nil)
         if quickPresetState.isPreparing { cancelQuickPreset() }
         if collectionExportPreparing { cancelCollectionExportPreparation() }
     } }
-    @Published var exporting = false
-    @Published var previewThumbnailAIRunning = false
-    @Published var aiState = AIDenoiseState.idle
-    @Published var aiModelPackageState: AIModelPackageState = .unavailable
+    var exporting: Bool {
+        get { exportState.exporting }
+        set { exportState.exporting = newValue }
+    }
+    var previewThumbnailAIRunning: Bool {
+        get { statusStateSlice.previewThumbnailAIRunning }
+        set { statusStateSlice.previewThumbnailAIRunning = newValue }
+    }
+    var aiState: AIDenoiseState {
+        get { statusStateSlice.aiState }
+        set { statusStateSlice.aiState = newValue }
+    }
+    var aiModelPackageState: AIModelPackageState {
+        get { statusStateSlice.aiModelPackageState }
+        set { statusStateSlice.aiModelPackageState = newValue }
+    }
     let aiModelManager: AIModelPackageManager
     let aiModelAccessTracker: AIModelAccessTracker
-    private var aiModelStateCancellable: AnyCancellable?
-    private var aiModelAccessCancellable: AnyCancellable?
-    private var batchStateCancellable: AnyCancellable?
+    @ObservationIgnored private var aiModelStateCancellable: AnyCancellable?
+    @ObservationIgnored private var aiModelAccessCancellable: AnyCancellable?
     var aiIdentity: AIWorkIdentity?
     var aiGeneration = UUID()
     var aiPreparation: AIPreparation?
@@ -317,15 +626,33 @@ final class EditorModel: ObservableObject {
             !(RenderEngine.isX3fInput(file) && settings.x3fMode == .normal) &&
             hasAIModel && !exporting && geometryDraft == nil && !aiModelPackageState.isBusy
     }
-    @Published var unreadableLooks: [LookLibrary.UnreadableLook] = []
-    @Published var lookLibraryBusy = false
-    @Published var previewOutdated = false
-    @Published var error: String?
-    @Published var lookImportReport: String?
+    var unreadableLooks: [LookLibrary.UnreadableLook] {
+        get { statusStateSlice.unreadableLooks }
+        set { statusStateSlice.unreadableLooks = newValue }
+    }
+    var lookLibraryBusy: Bool {
+        get { statusStateSlice.lookLibraryBusy }
+        set { statusStateSlice.lookLibraryBusy = newValue }
+    }
+    var previewOutdated: Bool {
+        get { canvasState.previewOutdated }
+        set { canvasState.previewOutdated = newValue }
+    }
+    var error: String? {
+        get { statusStateSlice.error }
+        set { statusStateSlice.error = newValue }
+    }
+    var lookImportReport: String? {
+        get { statusStateSlice.lookImportReport }
+        set { statusStateSlice.lookImportReport = newValue }
+    }
     enum Status {
         case none, applied(Int), interactive(Int, Int), preview(Int, Int, original: Bool), exported(String)
     }
-    @Published var statusState = Status.none
+    var statusState: Status {
+        get { statusStateSlice.statusState }
+        set { statusStateSlice.statusState = newValue }
+    }
     var status: String {
         switch statusState {
         case .none: return ""
@@ -338,52 +665,78 @@ final class EditorModel: ObservableObject {
         case .exported(let name): return L10n.format("已导出：%@", name)
         }
     }
-    @Published var saveStatusKey = ""
-    // Q3/Q4：粘贴面板内嵌的一次性提示（按实际应用结果过滤），不随状态条 3 秒超时消失。
-    @Published var adjustmentPasteNotices: [AdjustmentTransferNotice] = []
-    var pendingSDRFallbackNotice = false
-    var sourceUsesSDRFallback = false
-    var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
-    var saveStatus: String { L10n.text(saveStatusKey) }
-    @Published var saveError: String?
-    @Published var batch: BatchExportModel? {
-        didSet {
-            batchStateCancellable?.cancel()
-            batchStateCancellable = batch.map { model in
-                model.$running
-                    .combineLatest(model.$previewing, model.$validating)
-                    .dropFirst()
-                    .sink { [weak self] _, _, _ in self?.objectWillChange.send() }
-            }
-        }
+    var saveStatusKey: String {
+        get { statusStateSlice.saveStatusKey }
+        set { statusStateSlice.saveStatusKey = newValue }
     }
-    @Published var batchSelection = BatchSelectionSession<String>()
-    @Published var batchSelectionPhotos: [String: MacCollectionPhoto] = [:]
-    @Published var collectionExportPreparing = false
-    @Published var collectionExportReview: MacCollectionExportReview?
-    @Published var collectionExportError: String?
-    var collectionExportGeneration = UUID()
+    // Q3/Q4：粘贴面板内嵌的一次性提示（按实际应用结果过滤），不随状态条 3 秒超时消失。
+    var adjustmentPasteNotices: [AdjustmentTransferNotice] {
+        get { statusStateSlice.adjustmentPasteNotices }
+        set { statusStateSlice.adjustmentPasteNotices = newValue }
+    }
+    @ObservationIgnored var pendingSDRFallbackNotice = false
+    @ObservationIgnored var sourceUsesSDRFallback = false
+    @ObservationIgnored var probeHDRSource: HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) }
+    var saveStatus: String { L10n.text(saveStatusKey) }
+    var saveError: String? {
+        get { statusStateSlice.saveError }
+        set { statusStateSlice.saveError = newValue }
+    }
+    var batch: BatchExportModel? {
+        get { exportState.batch }
+        set { exportState.batch = newValue }
+    }
+    var batchSelection: BatchSelectionSession<String> {
+        get { exportState.batchSelection }
+        set { exportState.batchSelection = newValue }
+    }
+    var batchSelectionPhotos: [String: MacCollectionPhoto] {
+        get { exportState.batchSelectionPhotos }
+        set { exportState.batchSelectionPhotos = newValue }
+    }
+    var collectionExportPreparing: Bool {
+        get { exportState.collectionExportPreparing }
+        set { exportState.collectionExportPreparing = newValue }
+    }
+    var collectionExportReview: MacCollectionExportReview? {
+        get { exportState.collectionExportReview }
+        set { exportState.collectionExportReview = newValue }
+    }
+    var collectionExportError: String? {
+        get { exportState.collectionExportError }
+        set { exportState.collectionExportError = newValue }
+    }
+    @ObservationIgnored var collectionExportGeneration = UUID()
     let collectionExportQueue = DispatchQueue(label: "rawlab.collection.prepare", qos: .userInitiated)
-    var prepareCollectionExportOperation: (MacCollectionExportPreparation) throws -> MacCollectionExportReview = { try $0.prepare() }
-    @Published var collectionError: String?
-    @Published var exportLongEdge: Int?
-    @Published var exportOutputSharpening: OutputSharpening = .off
+    @ObservationIgnored var prepareCollectionExportOperation: (MacCollectionExportPreparation) throws -> MacCollectionExportReview = { try $0.prepare() }
+    var collectionError: String? {
+        get { exportState.collectionError }
+        set { exportState.collectionError = newValue }
+    }
+    var exportLongEdge: Int? {
+        get { exportState.exportLongEdge }
+        set { exportState.exportLongEdge = newValue }
+    }
+    var exportOutputSharpening: OutputSharpening {
+        get { exportState.exportOutputSharpening }
+        set { exportState.exportOutputSharpening = newValue }
+    }
     let queue = DispatchQueue(label: "rawlab.render", qos: .userInitiated)
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
-    var scheduler = RenderScheduler<RenderWork>()
-    var debounceTimer: DispatchSourceTimer?
-    var viewportResizeWork: DispatchWorkItem?
-    var workerActive = false
-    var engine: RenderEngine?
+    @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
+    @ObservationIgnored var debounceTimer: DispatchSourceTimer?
+    @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
+    @ObservationIgnored var workerActive = false
+    @ObservationIgnored var engine: RenderEngine?
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
-    private var managedEngineID: ObjectIdentifier?
+    @ObservationIgnored private var managedEngineID: ObjectIdentifier?
     // 与请求调度器一样，仅主线程访问。
-    var exactPreviewCache = MacExactPreviewCache()
+    @ObservationIgnored var exactPreviewCache = MacExactPreviewCache()
     // 仅渲染队列读写；主线程使用已发布的来源身份。
-    var acceptedOriginalSource: MacReferenceSource?
-    var originalCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
-    var geometryReferenceCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
-    var editStore: MacEditPersistence? {
+    @ObservationIgnored var acceptedOriginalSource: MacReferenceSource?
+    @ObservationIgnored var originalCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
+    @ObservationIgnored var geometryReferenceCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
+    @ObservationIgnored var editStore: MacEditPersistence? {
         didSet {
             if editStore !== oldValue {
                 adjustmentSession = editStore.map(AdjustmentTransferSession.init)
@@ -395,67 +748,113 @@ final class EditorModel: ObservableObject {
             }
         }
     }
-    var adjustmentSession: AdjustmentTransferSession?
-    var committedEdit: MacPhotoEditRecord?
-    var unsettledAsyncCommitTokens: [UUID] = []
+    @ObservationIgnored var adjustmentSession: AdjustmentTransferSession?
+    @ObservationIgnored var committedEdit: MacPhotoEditRecord?
+    @ObservationIgnored var unsettledAsyncCommitTokens: [UUID] = []
     var hasPendingEditCommits: Bool {
-        editStore?.hasPendingCommits == true || adjustmentSession?.hasPendingCommits == true
+        _ = documentState.pendingEditCommitRevision
+        return editStore?.hasPendingCommits == true || adjustmentSession?.hasPendingCommits == true
     }
-    private(set) var lookInvalidationDiagnostics: [String] = []
+    @ObservationIgnored private(set) var lookInvalidationDiagnostics: [String] = []
     func recordLookInvalidationDiagnostics(_ messages: [String]) {
         guard !messages.isEmpty else { return }
         lookInvalidationDiagnostics = messages
     }
-    @Published var processingMigrationReceipt: ProcessingMigrationReceipt<MacPhotoEditState>?
-    @Published var matchingProcessing = false
-    var processingMigrationCancellation: ProcessingMigrationCancellation?
-    var processingMigrationAttemptSource: UUID?
-    var pendingAllResetRevision: UUID?
-    var pendingMigrationClearToken: UUID?
+    var processingMigrationReceipt: ProcessingMigrationReceipt<MacPhotoEditState>? {
+        get { documentState.processingMigrationReceipt }
+        set { documentState.processingMigrationReceipt = newValue }
+    }
+    var matchingProcessing: Bool {
+        get { documentState.matchingProcessing }
+        set { documentState.matchingProcessing = newValue }
+    }
+    @ObservationIgnored var processingMigrationCancellation: ProcessingMigrationCancellation?
+    @ObservationIgnored var processingMigrationAttemptSource: UUID?
+    @ObservationIgnored var pendingAllResetRevision: UUID?
+    @ObservationIgnored var pendingMigrationClearToken: UUID?
     static let processingMigrationQueue = DispatchQueue(label: "rawlab.processing-migration", qos: .utility)
-    var interactionEntry: MacPhotoEditState?
-    var interactionWasDirty = false
-    @Published var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)?
-    @Published var adjustmentHistoryRevision = 0
-    @Published var adjustmentClipboard: AdjustmentTransferPayload?
-    @Published var adjustmentSheet: AdjustmentSheetKind?
-    @Published var sharpenMaskPreviewActive = false
-    @Published var sharpenMaskOverlay: CGImage?
+    @ObservationIgnored var interactionEntry: MacPhotoEditState?
+    @ObservationIgnored var interactionWasDirty = false
+    var completedEditPreview: (record: MacPhotoEditRecord, image: CGImage)? {
+        get { documentState.completedEditPreview }
+        set { documentState.completedEditPreview = newValue }
+    }
+    var adjustmentHistoryRevision: Int {
+        get { documentState.adjustmentHistoryRevision }
+        set { documentState.adjustmentHistoryRevision = newValue }
+    }
+    var adjustmentClipboard: AdjustmentTransferPayload? {
+        get { documentState.adjustmentClipboard }
+        set { documentState.adjustmentClipboard = newValue }
+    }
+    var adjustmentSheet: AdjustmentSheetKind? {
+        get { documentState.adjustmentSheet }
+        set { documentState.adjustmentSheet = newValue }
+    }
+    var sharpenMaskPreviewActive: Bool {
+        get { canvasState.sharpenMaskPreviewActive }
+        set { canvasState.sharpenMaskPreviewActive = newValue }
+    }
+    var sharpenMaskOverlay: CGImage? {
+        get { canvasState.sharpenMaskOverlay }
+        set { canvasState.sharpenMaskOverlay = newValue }
+    }
     private let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)
-    private var sharpenMaskRequestEpoch: UInt64 = 0
-    private var cachedMaskSourceFrameID: ObjectIdentifier?
-    private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
-    private var cachedMaskSourceData: Data?
+    @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
+    @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
+    @ObservationIgnored private var cachedMaskSourceSize: (width: Int, height: Int) = (0, 0)
+    @ObservationIgnored private var cachedMaskSourceData: Data?
     var sharpenMaskCacheBytes: Int { cachedMaskSourceData?.count ?? 0 }
-    private var memoryPressureSource: DispatchSourceMemoryPressure?
-    @Published var adjustmentSheetInCollection = false
-    var adjustmentSheetPayload: AdjustmentTransferPayload?
-    var adjustmentSheetPreset: AdjustmentPreset?
-    var adjustmentSheetStartsPresetSave = false
-    var adjustmentSheetTargets: [URL]?
-    var adjustmentSheetExcludedSource: String?
-    var adjustmentSheetExcludedIdentity: String?
-    var pendingAdjustmentHistory: AdjustmentHistoryRequest?
-    @Published var independentRecipeLookIDs = Set<String>()
-    @Published var adjustmentOutcomes: [AdjustmentTransferOutcome] = []
-    var lastAdjustmentTransaction: UUID?
-    var presetStore: AdjustmentPresetStore
-    @Published var quickPresetsVisible = false
-    @Published var quickPresetState = QuickPresetState.idle
-    var quickPresetGeneration = UUID()
+    @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
+    var adjustmentSheetInCollection: Bool {
+        get { documentState.adjustmentSheetInCollection }
+        set { documentState.adjustmentSheetInCollection = newValue }
+    }
+    @ObservationIgnored var adjustmentSheetPayload: AdjustmentTransferPayload?
+    @ObservationIgnored var adjustmentSheetPreset: AdjustmentPreset?
+    @ObservationIgnored var adjustmentSheetStartsPresetSave = false
+    @ObservationIgnored var adjustmentSheetTargets: [URL]?
+    @ObservationIgnored var adjustmentSheetExcludedSource: String?
+    @ObservationIgnored var adjustmentSheetExcludedIdentity: String?
+    @ObservationIgnored var pendingAdjustmentHistory: AdjustmentHistoryRequest?
+    var independentRecipeLookIDs: Set<String> {
+        get { settingsState.independentRecipeLookIDs }
+        set { settingsState.independentRecipeLookIDs = newValue }
+    }
+    var adjustmentOutcomes: [AdjustmentTransferOutcome] {
+        get { documentState.adjustmentOutcomes }
+        set { documentState.adjustmentOutcomes = newValue }
+    }
+    @ObservationIgnored var lastAdjustmentTransaction: UUID?
+    @ObservationIgnored var presetStore: AdjustmentPresetStore
+    var quickPresetsVisible: Bool {
+        get { documentState.quickPresetsVisible }
+        set { documentState.quickPresetsVisible = newValue }
+    }
+    var quickPresetState: QuickPresetState {
+        get { documentState.quickPresetState }
+        set { documentState.quickPresetState = newValue }
+    }
+    @ObservationIgnored var quickPresetGeneration = UUID()
     let quickPresetQueue = DispatchQueue(label: "rawlab.preset.prepare", qos: .userInitiated)
-    var prepareQuickPresetOperation: (AdjustmentTransferSession, AdjustmentTransferPayload, [AdjustmentTransferTarget]) throws -> PreparedAdjustmentTransfer = {
+    @ObservationIgnored var prepareQuickPresetOperation: (AdjustmentTransferSession, AdjustmentTransferPayload, [AdjustmentTransferTarget]) throws -> PreparedAdjustmentTransfer = {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
-    var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
     let editDirectory: URL
     let presetDirectory: URL
     let batchJournal: MacBatchJournal
-    var updateJournalLoadFailed = false
-    var saveWork: DispatchWorkItem?
-    var dirty = false
-    @Published var pendingExternalReload: PendingExternalReload?
-    @Published var presetLibraryRevision: UInt64 = 0
+    @ObservationIgnored var updateJournalLoadFailed = false
+    @ObservationIgnored var saveWork: DispatchWorkItem?
+    @ObservationIgnored var dirty = false
+    var pendingExternalReload: PendingExternalReload? {
+        get { documentState.pendingExternalReload }
+        set { documentState.pendingExternalReload = newValue }
+    }
+    var presetLibraryRevision: UInt64 {
+        get { settingsState.presetLibraryRevision }
+        set { settingsState.presetLibraryRevision = newValue }
+    }
     var dismissedExternalReloadFingerprints: Set<FileStatFingerprint> = []
     var deferredExternalEditsCheck = false
     var deferredExternalReloadAccept = false
@@ -491,15 +890,16 @@ final class EditorModel: ObservableObject {
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
+        RawLabNativeBootstrap.registerAll()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
-        aiModelPackageState = aiModelManager.state
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")
         self.onUsage = onUsage
         self.editDirectory = editDirectory
         self.presetDirectory = presetDirectory
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
         batchJournal = MacBatchJournal(directory: batchDirectory)
+        aiModelPackageState = aiModelManager.state
         recentLooks = RecentLooks.load(from: recentLooksURL)
         independentRecipeLookIDs.formUnion(recentLooks.ids.filter { $0.hasPrefix("recipe-lut:") })
         do {
@@ -547,13 +947,12 @@ final class EditorModel: ObservableObject {
             }
         }
         aiModelAccessCancellable = aiModelAccessTracker.didChange.sink { [weak self] in
-            self?.objectWillChange.send()
+            self?.statusStateSlice.aiModelAccessRevision &+= 1
         }
     }
     deinit {
         aiModelStateCancellable?.cancel()
         aiModelAccessCancellable?.cancel()
-        batchStateCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel()
@@ -561,16 +960,33 @@ final class EditorModel: ObservableObject {
 }
 
 extension EditorModel {
+    var detailTiles: [PhotoDetailOverlay] {
+        get { canvasState.detailTiles }
+        set { canvasState.detailTiles = newValue }
+    }
+    var detailLoading: Bool {
+        get { canvasState.detailLoading }
+        set { canvasState.detailLoading = newValue }
+    }
+    var detailScale: CGFloat {
+        get { canvasState.detailScale }
+        set { canvasState.detailScale = newValue }
+    }
+    var detailTileCacheBytes: Int { viewportTileEngine.cachedBytes }
+    var detailTileCacheCount: Int { viewportTileEngine.cachedTileCount }
+
     func reclaimPreviewCaches() {
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        clearDetailTiles(evictCache: true)
         queue.async { [weak self] in
             if let self {
                 self.originalCache = nil
                 self.geometryReferenceCache = nil
+                self.engine?.releaseSurfaceCaches()
                 self.engine = nil
                 self.managedEngineID = nil
             }
@@ -675,7 +1091,8 @@ extension EditorModel {
     }
 
     var canRemoveDownloadedAIModel: Bool {
-        !aiState.isRunning
+        _ = statusStateSlice.aiModelAccessRevision
+        return !aiState.isRunning
             && !aiModelAccessTracker.hasActiveReaders
             && !busy
             && !exporting

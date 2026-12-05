@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sony2fuji/gpu/lut_gpu.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -17,6 +19,8 @@ struct LuminanceStatistics {
 // rowStride 以 float 计。任一分量非有限时返回 false，out 不变。
 bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t rowStride,
                       LuminanceStatistics& out);
+bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t rowStride,
+                      LuminanceStatistics& out, GpuMode gpuMode);
 
 enum DisplayFlags : uint32_t {
     kDisplaySdr = 1u << 0,
@@ -43,5 +47,7 @@ struct DisplayPlanes {
 // 调用方已校验尺寸、步长与 contentHeadroom（有限且 >= 1）。失败时 dst 内容未定义。
 DisplayResult mapDisplay(const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom,
                          uint32_t flags);
+DisplayResult mapDisplay(const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom,
+                         uint32_t flags, GpuMode gpuMode);
 
 } // namespace sony2fuji::hdr

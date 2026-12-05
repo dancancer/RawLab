@@ -3,13 +3,7 @@
  * Copyright 2019-2025 LibRaw LLC (info@libraw.org).
  * Available under LGPL-2.1 or CDDL-1.0, as with the original LibRaw source.
  */
-#if defined(LIBRAW_USE_OPENMP)
-  const unsigned vngWorkers = static_cast<unsigned>(std::max(1, omp_get_max_threads()));
-#elif defined(__APPLE__) && !defined(RAWLAB_VNG_FORCE_STD_THREAD)
-  const unsigned vngWorkers = std::min<unsigned>(std::max(1u, std::thread::hardware_concurrency()), 8u);
-#else
-  const unsigned vngWorkers = std::min<unsigned>(std::max(1u, std::thread::hardware_concurrency()), 8u);
-#endif
+  const int vngWorkers = rawlab_libraw_effective_max_threads();
   if (filters > 1000 && vngWorkers > 1)
   {
     using VngPixel = ushort[4];
@@ -76,101 +70,6 @@
           }
         }
       };
-#if !defined(LIBRAW_USE_OPENMP) && !(defined(__APPLE__) && !defined(RAWLAB_VNG_FORCE_STD_THREAD))
-      const unsigned maxBatchRows = height > 4 ? static_cast<unsigned>(MIN(batchRows, height - 4)) : 0u;
-      const unsigned poolWorkers = maxBatchRows > 1u ? std::min<unsigned>(vngWorkers, maxBatchRows) : 1u;
-      struct VngScopedPool {
-        const decltype(processRow) &fn;
-        std::mutex mutex;
-        std::condition_variable workCv;
-        std::condition_variable doneCv;
-        std::vector<std::thread> threads;
-        std::atomic<int> nextOffset{0};
-        int currentFirst = 0;
-        int currentCount = 0;
-        uint64_t generation = 0;
-        size_t activeWorkers = 0;
-        bool stop = false;
-
-        VngScopedPool(const decltype(processRow) &rowFn, unsigned workers) : fn(rowFn) {
-          if (workers <= 1u) return;
-          threads.reserve(workers - 1u);
-          try {
-            for (unsigned t = 1u; t < workers; ++t) {
-#if defined(RAWLAB_VNG_THREAD_SPAWN_COUNTER)
-              RAWLAB_VNG_THREAD_SPAWN_COUNTER();
-#endif
-              threads.emplace_back([this]() {
-                uint64_t seen = 0;
-                for (;;) {
-                  int batchFirst = 0;
-                  int batchCount = 0;
-                  {
-                    std::unique_lock<std::mutex> lock(mutex);
-                    workCv.wait(lock, [this, seen]() { return stop || generation != seen; });
-                    if (stop) break;
-                    seen = generation;
-                    batchFirst = currentFirst;
-                    batchCount = currentCount;
-                  }
-                  for (;;) {
-                    const int offset = nextOffset.fetch_add(1, std::memory_order_relaxed);
-                    if (offset >= batchCount) break;
-                    fn(batchFirst + offset, batchFirst);
-                  }
-                  {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    if (--activeWorkers == 0) doneCv.notify_one();
-                  }
-                }
-              });
-            }
-          } catch (...) {
-            shutdown();
-            throw;
-          }
-        }
-
-        void shutdown() noexcept {
-          {
-            std::lock_guard<std::mutex> lock(mutex);
-            stop = true;
-          }
-          workCv.notify_all();
-          for (auto &th : threads) {
-            if (th.joinable()) th.join();
-          }
-          threads.clear();
-        }
-
-        ~VngScopedPool() { shutdown(); }
-
-        void run(int batchFirst, int batchCount) {
-          if (batchCount <= 1 || threads.empty()) {
-            for (int r = batchFirst; r < batchFirst + batchCount; ++r) fn(r, batchFirst);
-            return;
-          }
-          {
-            std::lock_guard<std::mutex> lock(mutex);
-            currentFirst = batchFirst;
-            currentCount = batchCount;
-            nextOffset.store(0, std::memory_order_relaxed);
-            activeWorkers = threads.size();
-            ++generation;
-          }
-          workCv.notify_all();
-          for (;;) {
-            const int offset = nextOffset.fetch_add(1, std::memory_order_relaxed);
-            if (offset >= batchCount) break;
-            fn(batchFirst + offset, batchFirst);
-          }
-          {
-            std::unique_lock<std::mutex> lock(mutex);
-            doneCv.wait(lock, [this]() { return activeWorkers == 0; });
-          }
-        }
-      } vngPool(processRow, poolWorkers);
-#endif
       for (int first = 2; first < height - 2; first += batchRows)
       {
         const int count = MIN(batchRows, height - 2 - first);
@@ -179,35 +78,9 @@
                      ((height - 3) / 256) + 1);
         memcpy(source + size_t(4) * width, image + size_t(first + 2) * width,
                size_t(count) * rowBytes);
-#if defined(LIBRAW_USE_OPENMP)
-#pragma omp parallel for schedule(static)
-        for (int r = first; r < first + count; ++r)
-        {
-          processRow(r, first);
-        }
-#elif defined(__APPLE__) && !defined(RAWLAB_VNG_FORCE_STD_THREAD)
-        if (count <= 1)
-        {
-          for (int r = first; r < first + count; ++r) processRow(r, first);
-        }
-        else
-        {
-          struct VngDispatchContext {
-            const decltype(processRow) *fn;
-            int firstRow;
-          } ctx{&processRow, first};
-          dispatch_apply_f(
-              static_cast<size_t>(count),
-              dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
-              &ctx,
-              [](void *rawCtx, size_t idx) {
-                const auto *c = static_cast<const VngDispatchContext *>(rawCtx);
-                (*c->fn)(c->firstRow + static_cast<int>(idx), c->firstRow);
-              });
-        }
-#else
-        vngPool.run(first, count);
-#endif
+        rawlab_libraw_parallel_for_each(count, [&](int offset) {
+          processRow(first + offset, first);
+        });
         // 这四行仍是原始双线性结果；下一批不能从已写回的 image 重读。
         memmove(source, source + size_t(count) * width, 4 * rowBytes);
       }

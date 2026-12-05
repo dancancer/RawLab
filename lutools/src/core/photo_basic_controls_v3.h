@@ -27,12 +27,21 @@ struct BasicToneV3Field {
 };
 
 // 在线性光中改变照明基底，保留局部细节和进入外观曲线前的高光余量。
+BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
+    int sourceWidth = 0, int sourceHeight = 0);
+BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    int sourceWidth = 0, int sourceHeight = 0);
+using BasicTonePixelTransform = RGB (*)(const RGB& pixel, const void* ctx);
+BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
+    BasicTonePixelTransform postTransform, const void* postTransformCtx,
+    int sourceWidth = 0, int sourceHeight = 0);
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     int sourceWidth = 0, int sourceHeight = 0);
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     int sourceWidth = 0, int sourceHeight = 0);
-using BasicTonePixelTransform = RGB (*)(const RGB& pixel, const void* ctx);
 BasicToneV3Field buildBasicToneV3Field(const ImageData& image,
     const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWB,
     BasicTonePixelTransform postTransform, const void* postTransformCtx,

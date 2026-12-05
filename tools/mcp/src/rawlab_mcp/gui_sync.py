@@ -109,6 +109,8 @@ def _build_save_preset_request(
     resolve_controlled_subpath(data_dir, "Presets", "presets.json")
     lock_name = "presets.json.lock" if os.name == "nt" else ".presets.lock"
     resolve_controlled_subpath(data_dir, "Presets", lock_name)
+    for store_file in ("presets.db", "presets.db-wal", "presets.db-shm", "presets.db-journal", ".presets.notify"):
+        resolve_controlled_subpath(data_dir, "Presets", store_file)
     return {
         "data_dir": str(data_dir),
         "name": name,
@@ -133,6 +135,8 @@ def _build_sync_photo_edit_request(
     resolve_controlled_subpath(data_dir, "Edits", "edits.json")
     lock_name = "edits.json.lock" if os.name == "nt" else ".edits.lock"
     resolve_controlled_subpath(data_dir, "Edits", lock_name)
+    for store_file in ("edits.db", "edits.db-wal", "edits.db-shm", "edits.db-journal", ".edits.notify", "edits.properties"):
+        resolve_controlled_subpath(data_dir, "Edits", store_file)
     return {
         "data_dir": str(data_dir),
         "photo_path": str(photo_canonical),

@@ -53,6 +53,12 @@ typedef float GLfloat;
 #define GL_COPY_WRITE_BUFFER 0x8F37
 #define GL_COMPILE_STATUS 0x8B81
 #define GL_LINK_STATUS 0x8B82
+#define GL_VENDOR 0x1F00
+#define GL_PROGRAM_BINARY_RETRIEVABLE_HINT 0x8257
+#define GL_PROGRAM_BINARY_LENGTH 0x8741
+#define GL_NUM_PROGRAM_BINARY_FORMATS 0x87FE
+#define GL_PROGRAM_BINARY_FORMATS 0x87FF
+#define GL_MAX_COMPUTE_SHARED_MEMORY_SIZE 0x8262
 #define GL_MAP_READ_BIT 0x0001
 #define GL_BUFFER_UPDATE_BARRIER_BIT 0x00000200
 #define GL_SHADER_STORAGE_BARRIER_BIT 0x00002000
@@ -75,6 +81,10 @@ GLuint glCreateProgram(void);
 void glAttachShader(GLuint program, GLuint shader);
 void glLinkProgram(GLuint program);
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params);
+void glGetProgramInfoLog(GLuint program, GLsizei bufSize, GLsizei* length, GLchar* infoLog);
+void glProgramParameteri(GLuint program, GLenum pname, GLint value);
+void glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary);
+void glProgramBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length);
 void glDeleteProgram(GLuint program);
 void glUseProgram(GLuint program);
 GLint glGetUniformLocation(GLuint program, const GLchar* name);

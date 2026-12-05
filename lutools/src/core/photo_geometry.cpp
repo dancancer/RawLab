@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <new>
 #include <stdexcept>
 
@@ -134,25 +135,53 @@ void copyInteger(const ImageData& image, ImageData& result, const Canvas& canvas
     const ptrdiff_t start = ptrdiff_t(origin.y) * image.width + ptrdiff_t(origin.x);
     const ptrdiff_t step_x = ptrdiff_t(next_x.y - origin.y) * image.width + ptrdiff_t(next_x.x - origin.x);
     const ptrdiff_t step_y = ptrdiff_t(next_y.y - origin.y) * image.width + ptrdiff_t(next_y.x - origin.x);
-    // 转置分块，让源图与目标图的局部行留在缓存中。
-    const int tile_width = options.quarter_turns % 2 ? 32 : result.width;
-    const int tile_height = options.quarter_turns % 2 ? 32 : result.height;
-    for (int top = 0; top < result.height;) {
-        checkProcessingCancellation();
-        const int bottom = top + std::min(tile_height, result.height - top);
-        for (int left = 0; left < result.width;) {
-            const int right = left + std::min(tile_width, result.width - left);
-            const auto* source = image.pixels.data() + start + top * step_y + left * step_x;
-            auto* target = result.pixels.data() + size_t(top) * result.width + left;
-            copyRectangle(source, target, right - left, bottom - top, step_x, step_y, result.width);
-            left = right;
-        }
-        top = bottom;
+    if (options.quarter_turns % 2 == 0) {
+        parallelRowRanges(result.height, result.width, [&](int firstRow, int lastRow) {
+            for (int y = firstRow; y < lastRow; ++y) {
+                const RGB* source_row = image.pixels.data() + start + ptrdiff_t(y) * step_y;
+                RGB* target_row = result.pixels.data() + size_t(y) * result.width;
+                if (step_x == 1) {
+                    std::copy_n(source_row, result.width, target_row);
+                } else if (step_x == -1) {
+                    for (int x = 0; x < result.width; ++x) {
+                        target_row[x] = source_row[-ptrdiff_t(x)];
+                    }
+                } else {
+                    for (int x = 0; x < result.width; ++x) {
+                        target_row[x] = source_row[ptrdiff_t(x) * step_x];
+                    }
+                }
+            }
+        });
+        return;
     }
+    // 转置分块，让源图与目标图的局部行留在缓存中；按 32 行条带并行。
+    constexpr int kTileEdge = 32;
+    const int bandCount = (result.height + kTileEdge - 1) / kTileEdge;
+    const int64_t bandCols64 = static_cast<int64_t>(result.width) * kTileEdge;
+    const int bandCols = static_cast<int>(std::min<int64_t>(bandCols64, std::numeric_limits<int>::max()));
+    parallelRowRanges(bandCount, bandCols, [&](int firstBand, int lastBand) {
+        for (int band = firstBand; band < lastBand; ++band) {
+            const int top = band * kTileEdge;
+            const int bottom = std::min(top + kTileEdge, result.height);
+            for (int left = 0; left < result.width; left += kTileEdge) {
+                const int right = std::min(left + kTileEdge, result.width);
+                const auto* source = image.pixels.data() + start + ptrdiff_t(top) * step_y + ptrdiff_t(left) * step_x;
+                auto* target = result.pixels.data() + size_t(top) * result.width + left;
+                copyRectangle(source, target, right - left, bottom - top, step_x, step_y, result.width);
+            }
+        }
+    });
 }
 
 void resample(const ImageData& image, ImageData& result, const Canvas& canvas,
     const GeometryOptions& options) {
+    const RGB* srcPixels = image.pixels.data();
+    const int srcW = image.width;
+    const int srcH = image.height;
+    const auto readPixel = [srcPixels, srcW](int x, int y) noexcept -> const RGB& {
+        return srcPixels[size_t(y) * srcW + x];
+    };
     parallelRowRanges(result.height, result.width, [&](int firstRow, int lastRow) {
         std::array<Point, 256> points;
         for (int y = firstRow; y < lastRow; ++y) {
@@ -164,9 +193,8 @@ void resample(const ImageData& image, ImageData& result, const Canvas& canvas,
                     points[i] = transformedPoint(begin + i, y, canvas, options);
                 }
                 for (int i = 0; i < count; ++i)
-                    target[begin + i] = sampleBilinear(image.width, image.height,
-                        [&](int x, int y) { return image.at(x, y); },
-                        sourcePoint(points[i], canvas, options, image.width, image.height));
+                    target[begin + i] = sampleBilinear(srcW, srcH, readPixel,
+                        sourcePoint(points[i], canvas, options, srcW, srcH));
                 begin += count;
             }
         }
@@ -413,105 +441,130 @@ ImageData applyGeometryROI(const ImageData& srcSubRect, const RoiSubRect& srcRec
     int fullSourceWidth, int fullSourceHeight, const GeometryOptions& options,
     const OutputRoiPlan& plan) {
     if (srcSubRect.width <= 0 || srcSubRect.height <= 0 || srcRect.empty() ||
-        fullSourceWidth <= 0 || fullSourceHeight <= 0 || !options.valid() || !plan.valid()) {
+        fullSourceWidth <= 0 || fullSourceHeight <= 0 || !options.valid() || !plan.valid() ||
+        srcSubRect.pixels.size() < static_cast<size_t>(srcSubRect.width) * static_cast<size_t>(srcSubRect.height)) {
         return {};
     }
+    const RGB* srcPixels = srcSubRect.pixels.data();
+    const int srcW = srcSubRect.width;
+    const int srcH = srcSubRect.height;
     auto sampleSubRectBilinear = [&](double lx, double ly) -> RGB {
-        const double cx = std::clamp(lx, 0.0, double(srcSubRect.width - 1));
-        const double cy = std::clamp(ly, 0.0, double(srcSubRect.height - 1));
+        const double cx = std::clamp(lx, 0.0, double(srcW - 1));
+        const double cy = std::clamp(ly, 0.0, double(srcH - 1));
         const int x0 = int(std::floor(cx));
         const int y0 = int(std::floor(cy));
-        const int x1 = std::min(srcSubRect.width - 1, x0 + 1);
-        const int y1 = std::min(srcSubRect.height - 1, y0 + 1);
+        const int x1 = std::min(srcW - 1, x0 + 1);
+        const int y1 = std::min(srcH - 1, y0 + 1);
         const float tx = float(cx - x0);
         const float ty = float(cy - y0);
-        const RGB& p00 = srcSubRect.at(x0, y0);
-        const RGB& p10 = srcSubRect.at(x1, y0);
-        const RGB& p01 = srcSubRect.at(x0, y1);
-        const RGB& p11 = srcSubRect.at(x1, y1);
+        const RGB* row0 = srcPixels + size_t(y0) * srcW;
+        const RGB* row1 = srcPixels + size_t(y1) * srcW;
+        const RGB& p00 = row0[x0];
+        const RGB& p10 = row0[x1];
+        const RGB& p01 = row1[x0];
+        const RGB& p11 = row1[x1];
         auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
         const RGB top{lerp(p00.r, p10.r, tx), lerp(p00.g, p10.g, tx), lerp(p00.b, p10.b, tx)};
         const RGB bot{lerp(p01.r, p11.r, tx), lerp(p01.g, p11.g, tx), lerp(p01.b, p11.b, tx)};
         return {lerp(top.r, bot.r, ty), lerp(top.g, bot.g, ty), lerp(top.b, bot.b, ty)};
     };
 
-    const bool exactSource = srcSubRect.width == srcRect.width() && srcSubRect.height == srcRect.height();
+    const bool exactSource = srcW == srcRect.width() && srcH == srcRect.height();
     const bool oneToOne = plan.outputWidth == plan.nativeWidth() && plan.outputHeight == plan.nativeHeight();
     ImageData output(plan.outputWidth, plan.outputHeight);
+    RGB* outPixels = output.pixels.data();
 
     if (!options.active()) {
         if (oneToOne && exactSource) {
-            for (int ty = 0; ty < plan.outputHeight; ++ty) {
-                const int sy = std::clamp(plan.oy0 + ty - srcRect.y0, 0, srcSubRect.height - 1);
-                for (int tx = 0; tx < plan.outputWidth; ++tx) {
-                    const int sx = std::clamp(plan.ox0 + tx - srcRect.x0, 0, srcSubRect.width - 1);
-                    output.at(tx, ty) = srcSubRect.at(sx, sy);
+            const bool copySpan = plan.ox0 >= srcRect.x0 && plan.ox0 + plan.outputWidth <= srcRect.x0 + srcW;
+            parallelRowRanges(plan.outputHeight, plan.outputWidth, [&](int firstRow, int lastRow) {
+                for (int ty = firstRow; ty < lastRow; ++ty) {
+                    const int sy = std::clamp(plan.oy0 + ty - srcRect.y0, 0, srcH - 1);
+                    const RGB* srcRow = srcPixels + size_t(sy) * srcW;
+                    RGB* dstRow = outPixels + size_t(ty) * plan.outputWidth;
+                    if (copySpan) {
+                        std::copy_n(srcRow + (plan.ox0 - srcRect.x0), plan.outputWidth, dstRow);
+                    } else {
+                        for (int tx = 0; tx < plan.outputWidth; ++tx) {
+                            const int sx = std::clamp(plan.ox0 + tx - srcRect.x0, 0, srcW - 1);
+                            dstRow[tx] = srcRow[sx];
+                        }
+                    }
                 }
-            }
+            });
             return output;
         }
-        const double sxScale = double(srcSubRect.width) / double(srcRect.width());
-        const double syScale = double(srcSubRect.height) / double(srcRect.height());
-        for (int ty = 0; ty < plan.outputHeight; ++ty) {
-            const double oy = oneToOne ? double(plan.oy0 + ty)
-                : plan.oy0 + (double(ty) + 0.5) * plan.nativeHeight() / double(plan.outputHeight) - 0.5;
-            const double ly = (oy + 0.5 - srcRect.y0) * syScale - 0.5;
-            for (int tx = 0; tx < plan.outputWidth; ++tx) {
-                const double ox = oneToOne ? double(plan.ox0 + tx)
-                    : plan.ox0 + (double(tx) + 0.5) * plan.nativeWidth() / double(plan.outputWidth) - 0.5;
-                const double lx = (ox + 0.5 - srcRect.x0) * sxScale - 0.5;
-                output.at(tx, ty) = sampleSubRectBilinear(lx, ly);
+        const double sxScale = double(srcW) / double(srcRect.width());
+        const double syScale = double(srcH) / double(srcRect.height());
+        parallelRowRanges(plan.outputHeight, plan.outputWidth, [&](int firstRow, int lastRow) {
+            for (int ty = firstRow; ty < lastRow; ++ty) {
+                const double oy = oneToOne ? double(plan.oy0 + ty)
+                    : plan.oy0 + (double(ty) + 0.5) * plan.nativeHeight() / double(plan.outputHeight) - 0.5;
+                const double ly = (oy + 0.5 - srcRect.y0) * syScale - 0.5;
+                RGB* dstRow = outPixels + size_t(ty) * plan.outputWidth;
+                for (int tx = 0; tx < plan.outputWidth; ++tx) {
+                    const double ox = oneToOne ? double(plan.ox0 + tx)
+                        : plan.ox0 + (double(tx) + 0.5) * plan.nativeWidth() / double(plan.outputWidth) - 0.5;
+                    const double lx = (ox + 0.5 - srcRect.x0) * sxScale - 0.5;
+                    dstRow[tx] = sampleSubRectBilinear(lx, ly);
+                }
             }
-        }
+        });
         return output;
     }
 
     const auto sampler = makeGeometrySampler(fullSourceWidth, fullSourceHeight, options);
     const GeometryPixelReader reader = [&](int sx, int sy) -> RGB {
         if (exactSource) {
-            return srcSubRect.at(
-                std::clamp(sx - srcRect.x0, 0, srcSubRect.width - 1),
-                std::clamp(sy - srcRect.y0, 0, srcSubRect.height - 1));
+            const int cx = std::clamp(sx - srcRect.x0, 0, srcW - 1);
+            const int cy = std::clamp(sy - srcRect.y0, 0, srcH - 1);
+            return srcPixels[size_t(cy) * srcW + cx];
         }
-        const double lx = (double(sx) + 0.5 - srcRect.x0) * srcSubRect.width / double(srcRect.width()) - 0.5;
-        const double ly = (double(sy) + 0.5 - srcRect.y0) * srcSubRect.height / double(srcRect.height()) - 0.5;
+        const double lx = (double(sx) + 0.5 - srcRect.x0) * srcW / double(srcRect.width()) - 0.5;
+        const double ly = (double(sy) + 0.5 - srcRect.y0) * srcH / double(srcRect.height()) - 0.5;
         return sampleSubRectBilinear(lx, ly);
     };
 
     if (oneToOne) {
-        for (int ty = 0; ty < plan.outputHeight; ++ty) {
-            const int oy = plan.oy0 + ty;
-            for (int tx = 0; tx < plan.outputWidth; ++tx) {
-                output.at(tx, ty) = sampler(plan.ox0 + tx, oy, reader);
+        parallelRowRanges(plan.outputHeight, plan.outputWidth, [&](int firstRow, int lastRow) {
+            for (int ty = firstRow; ty < lastRow; ++ty) {
+                const int oy = plan.oy0 + ty;
+                RGB* dstRow = outPixels + size_t(ty) * plan.outputWidth;
+                for (int tx = 0; tx < plan.outputWidth; ++tx) {
+                    dstRow[tx] = sampler(plan.ox0 + tx, oy, reader);
+                }
             }
-        }
+        });
         return output;
     }
 
-    for (int ty = 0; ty < plan.outputHeight; ++ty) {
-        const double oy = std::clamp(
-            plan.oy0 + (double(ty) + 0.5) * plan.nativeHeight() / double(plan.outputHeight) - 0.5,
-            double(plan.oy0), double(plan.oy1 - 1));
-        const int y0 = int(std::floor(oy));
-        const int y1 = std::min(plan.oy1 - 1, y0 + 1);
-        const float wy = float(oy - y0);
-        for (int tx = 0; tx < plan.outputWidth; ++tx) {
-            const double ox = std::clamp(
-                plan.ox0 + (double(tx) + 0.5) * plan.nativeWidth() / double(plan.outputWidth) - 0.5,
-                double(plan.ox0), double(plan.ox1 - 1));
-            const int x0 = int(std::floor(ox));
-            const int x1 = std::min(plan.ox1 - 1, x0 + 1);
-            const float wx = float(ox - x0);
-            const RGB c00 = sampler(x0, y0, reader);
-            const RGB c10 = sampler(x1, y0, reader);
-            const RGB c01 = sampler(x0, y1, reader);
-            const RGB c11 = sampler(x1, y1, reader);
-            auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
-            const RGB top{lerp(c00.r, c10.r, wx), lerp(c00.g, c10.g, wx), lerp(c00.b, c10.b, wx)};
-            const RGB bot{lerp(c01.r, c11.r, wx), lerp(c01.g, c11.g, wx), lerp(c01.b, c11.b, wx)};
-            output.at(tx, ty) = {lerp(top.r, bot.r, wy), lerp(top.g, bot.g, wy), lerp(top.b, bot.b, wy)};
+    parallelRowRanges(plan.outputHeight, plan.outputWidth, [&](int firstRow, int lastRow) {
+        for (int ty = firstRow; ty < lastRow; ++ty) {
+            const double oy = std::clamp(
+                plan.oy0 + (double(ty) + 0.5) * plan.nativeHeight() / double(plan.outputHeight) - 0.5,
+                double(plan.oy0), double(plan.oy1 - 1));
+            const int y0 = int(std::floor(oy));
+            const int y1 = std::min(plan.oy1 - 1, y0 + 1);
+            const float wy = float(oy - y0);
+            RGB* dstRow = outPixels + size_t(ty) * plan.outputWidth;
+            for (int tx = 0; tx < plan.outputWidth; ++tx) {
+                const double ox = std::clamp(
+                    plan.ox0 + (double(tx) + 0.5) * plan.nativeWidth() / double(plan.outputWidth) - 0.5,
+                    double(plan.ox0), double(plan.ox1 - 1));
+                const int x0 = int(std::floor(ox));
+                const int x1 = std::min(plan.ox1 - 1, x0 + 1);
+                const float wx = float(ox - x0);
+                const RGB c00 = sampler(x0, y0, reader);
+                const RGB c10 = sampler(x1, y0, reader);
+                const RGB c01 = sampler(x0, y1, reader);
+                const RGB c11 = sampler(x1, y1, reader);
+                auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+                const RGB top{lerp(c00.r, c10.r, wx), lerp(c00.g, c10.g, wx), lerp(c00.b, c10.b, wx)};
+                const RGB bot{lerp(c01.r, c11.r, wx), lerp(c01.g, c11.g, wx), lerp(c01.b, c11.b, wx)};
+                dstRow[tx] = {lerp(top.r, bot.r, wy), lerp(top.g, bot.g, wy), lerp(top.b, bot.b, wy)};
+            }
         }
-    }
+    });
     return output;
 }
 
@@ -554,26 +607,42 @@ std::pair<int, int> geometryViewportSourceSize(int width, int height,
     return {width, height};
 }
 
-ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options) {
-    if (!options.valid() || image.width <= 0 || image.height <= 0 ||
-        image.pixels.size() != static_cast<size_t>(image.width) * image.height)
+ErrorCode applyGeometryTo(const ImageData& src, ImageData& dst, const GeometryOptions& options) {
+    if (!options.valid() || src.width <= 0 || src.height <= 0 ||
+        src.pixels.size() != static_cast<size_t>(src.width) * src.height)
         return ErrorCode::InvalidFormat;
-    if (!options.active()) return ErrorCode::Success;
     try {
-        const Canvas canvas = canvasFor(image.width, image.height, options);
+        if (!options.active()) {
+            dst = src;
+            return ErrorCode::Success;
+        }
+        const Canvas canvas = canvasFor(src.width, src.height, options);
         ImageData result;
         result.width = canvas.right - canvas.left;
         result.height = canvas.bottom - canvas.top;
         result.pixels.resize(static_cast<size_t>(result.width) * result.height);
         const bool interpolate = options.straighten_degrees != 0 ||
             options.perspective_horizontal != 0 || options.perspective_vertical != 0;
-        if (!interpolate) copyInteger(image, result, canvas, options);
-        else resample(image, result, canvas, options);
-        image = std::move(result);
+        if (!interpolate) copyInteger(src, result, canvas, options);
+        else resample(src, result, canvas, options);
+        dst = std::move(result);
         return ErrorCode::Success;
     } catch (const std::bad_alloc&) {
         return ErrorCode::OutOfMemory;
     }
+}
+
+ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options) {
+    if (!options.valid() || image.width <= 0 || image.height <= 0 ||
+        image.pixels.size() != static_cast<size_t>(image.width) * image.height)
+        return ErrorCode::InvalidFormat;
+    if (!options.active()) return ErrorCode::Success;
+    ImageData result;
+    const ErrorCode status = applyGeometryTo(image, result, options);
+    if (status == ErrorCode::Success) {
+        image = std::move(result);
+    }
+    return status;
 }
 
 } // namespace sony2fuji

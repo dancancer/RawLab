@@ -36,13 +36,14 @@ class AdjustmentPresetContractInstrumentedTest {
         try {
             val vectors = JSONArray(instrumentation.context.assets.open("adjustment-presets-v1.json").bufferedReader().use { it.readText() })
             assertEquals(55, vectors.length())
-            val store = AdjustmentPresetStore(directory)
-            val file = File(directory, "presets.json")
             for (index in 0 until vectors.length()) {
                 val vector = vectors.getJSONObject(index)
                 val id = vector.getString("id")
                 val json = if (vector.has("registry_json")) vector.getString("registry_json") else vector.getJSONObject("registry").toString()
+                val vectorDir = File(directory, "vec-$index").apply { mkdirs() }
+                val file = File(vectorDir, "presets.json")
                 file.writeText(json); val bytes = file.readBytes()
+                val store = AdjustmentPresetStore(vectorDir)
                 if (vector.getBoolean("valid")) {
                     val loaded = store.list()
                     assertEquals(id, 1, loaded.size)
@@ -56,9 +57,15 @@ class AdjustmentPresetContractInstrumentedTest {
                     assertTrue(id, store.list().isEmpty())
                     val unreadable = store.listUnreadable()
                     assertEquals(id, 1, unreadable.size)
+                    if (!vector.has("registry_json")) {
+                        assertEquals(id, vector.getJSONObject("registry").getJSONArray("presets").getJSONObject(0).toString(), unreadable[0].raw)
+                    }
                     assertArrayEquals(id, bytes, file.readBytes())
                     store.create("Pass Through", samplePayload())
-                    assertTrue(id, file.readText().contains(unreadable[0].raw))
+                    val rawListed = com.rawlab.android.settings.StoreNativeLayout.withStore(vectorDir) {
+                        com.rawlab.android.settings.StoreNative.nativePresetsList(it)
+                    }
+                    assertEquals(id, unreadable[0].raw, JSONObject(rawListed).getJSONArray("unusable_raw").getString(0))
                 }
             }
         } finally { directory.deleteRecursively() }

@@ -418,9 +418,7 @@ internal sealed class EditorPersistenceCoordinator
             return new ExternalReloadResult(ExternalReloadAction.None, ExternalReloadBanner);
         }
 
-        var editsPath = Path.GetFullPath(activeStore.RegistryPath);
-        var currentStamp = PathStatStamp.Capture(editsPath);
-        if (activeStore.LastWriteStamp is { } lastWrite && lastWrite == currentStamp)
+        if (!activeStore.HasExternalChangeSinceLastWrite(out var currentStamp))
             return new ExternalReloadResult(ExternalReloadAction.None, ExternalReloadBanner);
 
         onStoreReadAttempt?.Invoke();

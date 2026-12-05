@@ -243,6 +243,24 @@ public enum CanonicalEditRecipe {
         return String(decoding: data, as: UTF8.self)
     }
 
+    public static func validateFileRecipeJSON(_ json: String) throws {
+        if let backend = RawLabCoreBackends.editRecipe {
+            try backend.validateJSON(json)
+        }
+    }
+
+    public static func canonicalizeFileRecipeJSON(_ json: String) throws -> String {
+        if let backend = RawLabCoreBackends.editRecipe {
+            return try backend.canonicalizeJSON(json)
+        }
+        return json
+    }
+
+    public static func transferPayloadJSON(fromFileRecipeJSON recipeJSON: String) throws -> String? {
+        guard let backend = RawLabCoreBackends.editRecipe else { return nil }
+        return try backend.toTransferPayloadJSON(recipeJSON)
+    }
+
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

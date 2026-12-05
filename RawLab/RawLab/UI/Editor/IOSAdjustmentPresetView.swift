@@ -2,7 +2,7 @@ import RawLabKit
 import SwiftUI
 
 struct IOSAdjustmentPresetView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     let settings: RawSettings
     var initialSave = false
     let requestPhotoAction: (IOSAdjustmentAction) -> Void

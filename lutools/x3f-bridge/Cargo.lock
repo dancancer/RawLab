@@ -302,6 +302,7 @@ name = "rawlab-x3f"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rayon",
  "serde",
  "serde_json",
  "x3f-core",

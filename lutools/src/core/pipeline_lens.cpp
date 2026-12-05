@@ -1,4 +1,7 @@
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_raw_cache.h"
+#include "core/pipeline_state.h"
 
 #include "core/display_lens_correction.h"
 
@@ -8,15 +11,15 @@
 namespace sony2fuji {
 
 void Pipeline::ensureLensDatabase() {
-    if (!lensDatabaseTried_) {
-        lensDatabaseTried_ = true;
-        lensDatabase_ = LensCorrectionDatabase::load();
+    if (!state_->lensDatabaseTried) {
+        state_->lensDatabaseTried = true;
+        state_->lensDatabase = LensCorrectionDatabase::load();
     }
 }
 
 std::shared_ptr<const LensCorrectionDatabase> Pipeline::lensDatabaseShared() {
     ensureLensDatabase();
-    return lensDatabase_;
+    return state_->lensDatabase;
 }
 
 RenderStatus Pipeline::setLensDatabase(const char* path) {
@@ -24,10 +27,10 @@ RenderStatus Pipeline::setLensDatabase(const char* path) {
     try {
         auto database = LensCorrectionDatabase::load(path ? path : "");
         if (!database) return RenderStatus::IoError;
-        lensDatabase_ = std::move(database);
-        lensDatabaseTried_ = true;
-        ++lensDatabaseRevision_;
-        rawKey_.clear();
+        state_->lensDatabase = std::move(database);
+        state_->lensDatabaseTried = true;
+        ++state_->lensDatabaseRevision;
+        rawCache_->rawKey.clear();
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
@@ -50,13 +53,17 @@ RenderStatus Pipeline::setLensCorrection(
     try {
         std::string profile = profileId ? profileId : "";
         if (profile.size() >= maxProfileIdBytes) return RenderStatus::InvalidArgument;
-        lensCorrection_ = {distortion, tca, autoCrop, std::move(profile), vignetting};
+        state_->lensCorrection = {distortion, tca, autoCrop, std::move(profile), vignetting};
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
     } catch (...) {
         return RenderStatus::ProcessingError;
     }
+}
+
+const LensCorrectionReport& Pipeline::lensReport() const noexcept {
+    return fieldCaches_->lensReport;
 }
 
 RenderStatus Pipeline::inspectLensFile(
@@ -90,16 +97,16 @@ RenderStatus Pipeline::inspectLensMetadata(
         ensureLensDatabase();
         LensCorrectionReport inspected;
         inspected.metadata = metadata;
-        if (!lensDatabase_) {
-            inspected.state = lensCorrection_.active()
+        if (!state_->lensDatabase) {
+            inspected.state = state_->lensCorrection.active()
                 ? LensCorrectionState::NoDatabase
                 : LensCorrectionState::Off;
             report = std::move(inspected);
             return RenderStatus::Ok;
         }
-        report = lensDatabase_->inspect(metadata, lensCorrection_);
+        report = state_->lensDatabase->inspect(metadata, state_->lensCorrection);
         if (outProfiles) {
-            *outProfiles = lensDatabase_->profiles(metadata);
+            *outProfiles = state_->lensDatabase->profiles(metadata);
         }
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
@@ -110,15 +117,15 @@ RenderStatus Pipeline::inspectLensMetadata(
 }
 
 void Pipeline::clearDisplayLensMetadata() {
-    hasDisplayLensMetadata_ = false;
-    displayLensMetadata_ = {};
-    displayLensOrientation_ = 1;
+    state_->hasDisplayLensMetadata = false;
+    state_->displayLensMetadata = {};
+    state_->displayLensOrientation = 1;
 }
 
 void Pipeline::setDisplayLensMetadata(LensMetadata metadata, int orientation) {
-    displayLensMetadata_ = std::move(metadata);
-    displayLensOrientation_ = orientation;
-    hasDisplayLensMetadata_ = true;
+    state_->displayLensMetadata = std::move(metadata);
+    state_->displayLensOrientation = orientation;
+    state_->hasDisplayLensMetadata = true;
 }
 
 } // namespace sony2fuji

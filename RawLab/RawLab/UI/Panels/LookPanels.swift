@@ -202,7 +202,7 @@ extension ContentView {
 }
 
 struct IOSUnreadableLooksView: View {
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var deleting: LookLibrary.UnreadableLook?
 

@@ -3,6 +3,7 @@
 #include "core/hdr_half.h"
 #include "core/hdr_srgb_lut.h"
 #include "core/parallel_pixels.h"
+#include "gpu/hdr_gpu.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 
 // 逐步舍入须与客户端原实现及 GPU 着色器一致：禁止编译器把乘加合并为 FMA。
 #if defined(__clang__)
@@ -45,6 +47,23 @@ inline void toDisplayP3(float* v) {
 
 bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t rowStride,
                       LuminanceStatistics& out) {
+    return analyzeLuminance(rgb, width, height, rowStride, out, currentHdrGpuMode());
+}
+
+bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t rowStride,
+                      LuminanceStatistics& out, GpuMode gpuMode) {
+    if (gpuMode != GpuMode::Off) {
+        HdrGpuOutcome outcome;
+        if (hdrGpuAnalyzeLuminance(rgb, width, height, rowStride, out, gpuMode, &outcome)) {
+            return true;
+        }
+        if (outcome.executed) {
+            return false;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw std::runtime_error(outcome.message.empty() ? "Forced HDR analyze GPU unavailable" : outcome.message);
+        }
+    }
     LuminanceStatistics result;
     std::atomic<bool> nonFinite{false};
     std::mutex mergeMutex;
@@ -82,6 +101,21 @@ bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t 
 
 DisplayResult mapDisplay(const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom,
                          uint32_t flags) {
+    return mapDisplay(planes, displayHeadroom, contentHeadroom, flags, currentHdrGpuMode());
+}
+
+DisplayResult mapDisplay(const DisplayPlanes& planes, float displayHeadroom, float contentHeadroom,
+                         uint32_t flags, GpuMode gpuMode) {
+    if (gpuMode != GpuMode::Off) {
+        DisplayResult gpuResult = DisplayResult::Ok;
+        HdrGpuOutcome outcome;
+        if (hdrGpuMapDisplay(planes, displayHeadroom, contentHeadroom, flags, gpuResult, gpuMode, &outcome)) {
+            return gpuResult;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw std::runtime_error(outcome.message.empty() ? "Forced HDR display GPU unavailable" : outcome.message);
+        }
+    }
     const float h = std::isfinite(displayHeadroom) ? std::min(kHalfMax, std::max(1.0f, displayHeadroom)) : 1.0f;
     const float c = contentHeadroom;
     const bool falseColor = (flags & kDisplayFalseColor) != 0;

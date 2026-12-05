@@ -9,98 +9,128 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    internal readonly DesktopUpdateController desktopUpdates;
-    private SoftwareUpdateWindow? softwareUpdateWindow;
+    internal DesktopUpdateController desktopUpdates => workspaceController.DesktopUpdates;
     private readonly DispatcherTimer updateGateTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private bool preservingUpdateNavigation, updateQuitPending, updateQuitApproved;
-    internal bool UpdateDataHealthy {
-        get {try {_=presetStore.List();return editStore!=null && lookLibrary!=null && !updateJournalLoadFailed;}catch{return false;}}
-    }
-    private bool UpdateInstallationActive => desktopUpdates.BlocksEditing;
+
+    internal bool UpdateDataHealthy => workspaceController.UpdateDataHealthy(
+        inspectorController.PresetStore,
+        documentController.EditStore,
+        inspectorController.LookLibrary,
+        documentController.UpdateJournalLoadFailed);
+
+    private bool UpdateInstallationActive => workspaceController.UpdateInstallationActive;
 
     private void InitializeSoftwareUpdates()
     {
         var reference = new WeakReference<MainWindow>(this);
-        desktopUpdates.Gate.Register(this, () => reference.TryGetTarget(out var window) ? window.UpdateStatus() : new(),
+        desktopUpdates.Gate.Register(
+            this,
+            () => reference.TryGetTarget(out var window) ? window.UpdateStatus() : new(),
             () => !reference.TryGetTarget(out var window) || window.PrepareUpdateData());
         desktopUpdates.PropertyChanged += UpdateChanged;
         desktopUpdates.RestartRequested += RestartForUpdate;
         updateGateTimer.Tick += async (_, _) => await desktopUpdates.RefreshGateAsync();
         Loaded += (_, _) => updateGateTimer.Start();
-        Activated += (_, _) => preservingUpdateNavigation = false;
-        MainMenu.PreviewGotKeyboardFocus += (_, e) => { if(IsUpdateMenuNavigation(e.NewFocus as DependencyObject))PreserveUpdateNavigation(); };
-        MainMenu.AddHandler(MenuItem.SubmenuClosedEvent, new RoutedEventHandler((_, _) => Dispatcher.BeginInvoke(() => {
-            if(IsActive && !OwnedWindows.OfType<SettingsWindow>().Any(w=>w.IsVisible) && softwareUpdateWindow?.IsVisible!=true)
-                preservingUpdateNavigation=false;
+        Activated += (_, _) => workspaceController.PreservingUpdateNavigation = false;
+        MainMenu.PreviewGotKeyboardFocus += (_, e) => { if (IsUpdateMenuNavigation(e.NewFocus as DependencyObject)) PreserveUpdateNavigation(); };
+        MainMenu.AddHandler(MenuItem.SubmenuClosedEvent, new RoutedEventHandler((_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (IsActive && !OwnedWindows.OfType<SettingsWindow>().Any(w => w.IsVisible) && workspaceController.SoftwareUpdateWindow?.IsVisible != true)
+                workspaceController.PreservingUpdateNavigation = false;
         }, DispatcherPriority.Background)));
-        Closed += (_, _) => {
-            updateGateTimer.Stop(); desktopUpdates.Gate.Unregister(this);
-            desktopUpdates.PropertyChanged -= UpdateChanged; desktopUpdates.RestartRequested -= RestartForUpdate;
+        Closed += (_, _) =>
+        {
+            updateGateTimer.Stop();
+            desktopUpdates.Gate.Unregister(this);
+            desktopUpdates.PropertyChanged -= UpdateChanged;
+            desktopUpdates.RestartRequested -= RestartForUpdate;
         };
         UpdateChanged(null, new(null));
     }
+
     private UpdateSessionStatus UpdateStatus() => new(
-        Draft: transform.Active || ParameterRows(AdjustmentPanel).Any(row=>row.HasPendingInput) || interacting || editGesture != null,
-        Unsaved: editDirty, SaveFailed: editStore==null || RetrySave.Visibility==Visibility.Visible,
-        TasksRunning: foregroundBusy || autoExposing || transferPreparing || scheduler.Busy || embeddedScheduler.Busy || aiJob.State.IsRunning || batchWindow?.UpdateTasksRunning==true,
-        JournalFailed: updateJournalLoadFailed || batchWindow?.UpdateJournalFailed==true);
+        Draft: canvasController.Transform.Active || ParameterRows(AdjustmentPanel).Any(row => row.HasPendingInput) ||
+               documentController.Interacting || documentController.EditGesture != null,
+        Unsaved: documentController.EditDirty,
+        SaveFailed: documentController.EditStore == null || RetrySave.Visibility == Visibility.Visible,
+        TasksRunning: documentController.ForegroundBusy || documentController.AutoExposing || inspectorController.TransferPreparing ||
+                      previewController.Scheduler.Busy || previewController.EmbeddedScheduler.Busy ||
+                      workspaceController.AiJob.State.IsRunning || documentController.BatchWindow?.UpdateTasksRunning == true,
+        JournalFailed: documentController.UpdateJournalLoadFailed || documentController.BatchWindow?.UpdateJournalFailed == true);
+
     private bool PrepareUpdateData()
     {
-        if(!SaveEdits() || updateJournalLoadFailed)return false;
-        if(batchWindow!=null)return batchWindow.PrepareForUpdate();
-        if(previousBatch==null)return true;
-        try { batchJournal.Save(previousBatch);return true; }
-        catch { updateJournalLoadFailed=true;return false; }
+        if (!SaveEdits() || documentController.UpdateJournalLoadFailed) return false;
+        if (documentController.BatchWindow != null) return documentController.BatchWindow.PrepareForUpdate();
+        if (documentController.PreviousBatch == null) return true;
+        try { documentController.BatchJournal.Save(documentController.PreviousBatch); return true; }
+        catch { documentController.UpdateJournalLoadFailed = true; return false; }
     }
+
     private void UpdateChanged(object? sender, PropertyChangedEventArgs args)
     {
-        var notice=UpdatePresentation.MainWindowNotice(desktopUpdates.Preferences,desktopUpdates.UnavailableReason);
-        UpdateNotice.Content=notice.ReleaseVersion!=null ? Loc.Format("RawLab {0} 已发布",notice.ReleaseVersion)
+        var notice = UpdatePresentation.MainWindowNotice(desktopUpdates.Preferences, desktopUpdates.UnavailableReason);
+        UpdateNotice.Content = notice.ReleaseVersion != null ? Loc.Format("RawLab {0} 已发布", notice.ReleaseVersion)
             : notice.HasFailure ? Loc.Text("更新失败") : "";
-        UpdateNotice.Visibility=notice.Visible ? Visibility.Visible : Visibility.Collapsed;
-        if(!closing)IsEnabled=true;
-        EditorShell.IsEnabled=!UpdateInstallationActive;
-        UpdateLockBanner.Visibility=UpdateInstallationActive ? Visibility.Visible : Visibility.Collapsed;
+        UpdateNotice.Visibility = notice.Visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!documentController.Closing) IsEnabled = true;
+        EditorShell.IsEnabled = !UpdateInstallationActive;
+        UpdateLockBanner.Visibility = UpdateInstallationActive ? Visibility.Visible : Visibility.Collapsed;
         RefreshHDRPresentation();
-        if(batchWindow!=null)batchWindow.IsEnabled=!UpdateInstallationActive;
-        if(collectionWindow!=null)collectionWindow.IsEnabled=!UpdateInstallationActive;
+        if (documentController.BatchWindow != null) documentController.BatchWindow.IsEnabled = !UpdateInstallationActive;
+        if (workspaceController.CollectionWindow != null) workspaceController.CollectionWindow.IsEnabled = !UpdateInstallationActive;
     }
+
     private void RestartForUpdate() => Close();
+
     private void PreserveUpdateNavigation()
     {
-        preservingUpdateNavigation=true;
-        foreach(var row in ParameterRows(AdjustmentPanel))row.PreserveInputForUpdateNavigation();
+        workspaceController.PreservingUpdateNavigation = true;
+        foreach (var row in ParameterRows(AdjustmentPanel)) row.PreserveInputForUpdateNavigation();
     }
+
     private bool IsUpdateMenuNavigation(DependencyObject? source)
     {
-        while(source!=null)
+        while (source != null)
         {
-            if(ReferenceEquals(source,ToolsMenu))return true;
-            source=source is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+            if (ReferenceEquals(source, ToolsMenu)) return true;
+            source = source is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
         }
         return false;
     }
+
     private void SoftwareUpdatesClicked(object sender, RoutedEventArgs e) => ShowSoftwareUpdates(false);
-    private void UpdateNavigationPressed(object sender,MouseButtonEventArgs e) => PreserveUpdateNavigation();
+    private void UpdateNavigationPressed(object sender, MouseButtonEventArgs e) => PreserveUpdateNavigation();
+
     private void ShowSoftwareUpdates(bool settings)
     {
         PreserveUpdateNavigation();
-        if(softwareUpdateWindow==null)
+        if (workspaceController.SoftwareUpdateWindow == null)
         {
-            softwareUpdateWindow=new(desktopUpdates,settings){Owner=this};
-            softwareUpdateWindow.Closed+=(_,_)=>softwareUpdateWindow=null;
-            softwareUpdateWindow.Show();
+            var window = new SoftwareUpdateWindow(desktopUpdates, settings) { Owner = this };
+            workspaceController.SoftwareUpdateWindow = window;
+            window.Closed += (_, _) => workspaceController.SoftwareUpdateWindow = null;
+            window.Show();
         }
-        else softwareUpdateWindow.Activate();
+        else
+        {
+            workspaceController.SoftwareUpdateWindow.Activate();
+        }
     }
+
     private async Task PrepareUpdateQuitAsync()
     {
-        if(updateQuitPending)return;
-        updateQuitPending=true;
-        try {
-            if(!await FlushSaveEditsAsync())return;
-            if(await desktopUpdates.PrepareForQuitAsync()){updateQuitApproved=true;Close();}
+        if (workspaceController.UpdateQuitPending) return;
+        workspaceController.UpdateQuitPending = true;
+        try
+        {
+            if (!await FlushSaveEditsAsync()) return;
+            if (await desktopUpdates.PrepareForQuitAsync())
+            {
+                workspaceController.UpdateQuitApproved = true;
+                Close();
+            }
         }
-        finally { updateQuitPending=false; }
+        finally { workspaceController.UpdateQuitPending = false; }
     }
 }

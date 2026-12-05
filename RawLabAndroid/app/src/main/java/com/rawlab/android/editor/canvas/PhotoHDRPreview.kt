@@ -71,6 +71,14 @@ internal fun rememberPhotoHDRPreview(frame: HDRPreviewFrame?, resetKey: Any? = n
         onDispose { controller?.close() }
     }
     val parameters = HDRDisplayParameters(display.headroom, mode, falseColor)
-    val bitmap = HDRBitmapAdapter.rememberBitmap(frame, parameters, display.available || falseColor, resetKey = resetKey)
+    val preferHardwareBuffer = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+        androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated
+    val bitmap = HDRBitmapAdapter.rememberBitmap(
+        frame,
+        parameters,
+        display.available || falseColor,
+        resetKey = resetKey,
+        preferHardwareBuffer = preferHardwareBuffer,
+    )
     return PhotoHDRPreview(display, parameters, bitmap, { mode = it }, { falseColor = it })
 }

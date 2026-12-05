@@ -94,7 +94,7 @@ extension EditorModel {
                             self.recordSavedLookChange(from: previous, to: state)
                         }
                         if !self.hasPendingEditCommits {
-                            self.objectWillChange.send()
+                            self.documentState.pendingEditCommitRevision &+= 1
                             self.flushDeferredExternalEditsCheckIfNeeded()
                         }
                     case .unchanged:
@@ -103,7 +103,7 @@ extension EditorModel {
                             self.pendingMigrationClearToken = nil
                         }
                         if !self.hasPendingEditCommits {
-                            self.objectWillChange.send()
+                            self.documentState.pendingEditCommitRevision &+= 1
                             self.flushDeferredExternalEditsCheckIfNeeded()
                         }
                     case .failed, .blocked, .conflict, .skipped:

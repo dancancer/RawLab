@@ -248,6 +248,10 @@ void glCompileShader(GLuint) {}
 void glGetShaderiv(GLuint shader, GLenum pname, GLint* params) {
     if (params && pname == GL_COMPILE_STATUS) *params = shader ? GL_TRUE : GL_FALSE;
 }
+void glGetShaderInfoLog(GLuint, GLsizei bufSize, GLsizei* length, GLchar* infoLog) {
+    if (length) *length = 0;
+    if (infoLog && bufSize > 0) infoLog[0] = '\0';
+}
 void glDeleteShader(GLuint) {}
 
 GLuint glCreateProgram(void) {
@@ -257,8 +261,20 @@ GLuint glCreateProgram(void) {
 void glAttachShader(GLuint, GLuint) {}
 void glLinkProgram(GLuint) {}
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params) {
-    if (params && pname == GL_LINK_STATUS) *params = program ? GL_TRUE : GL_FALSE;
+    if (!params) return;
+    if (pname == GL_LINK_STATUS) *params = program ? GL_TRUE : GL_FALSE;
+    else if (pname == GL_PROGRAM_BINARY_LENGTH) *params = 0;
 }
+void glGetProgramInfoLog(GLuint, GLsizei bufSize, GLsizei* length, GLchar* infoLog) {
+    if (length) *length = 0;
+    if (infoLog && bufSize > 0) infoLog[0] = '\0';
+}
+void glProgramParameteri(GLuint, GLenum, GLint) {}
+void glGetProgramBinary(GLuint, GLsizei, GLsizei* length, GLenum* binaryFormat, void*) {
+    if (length) *length = 0;
+    if (binaryFormat) *binaryFormat = 0;
+}
+void glProgramBinary(GLuint, GLenum, const void*, GLsizei) {}
 void glDeleteProgram(GLuint) {}
 void glUseProgram(GLuint) {}
 
@@ -277,6 +293,13 @@ void glUniform1i(GLint location, GLint v0) {
     if (location == 1) ctx->lutSize = v0;
 }
 
+const GLubyte* glGetString(GLenum name) {
+    if (name == GL_VENDOR) return reinterpret_cast<const GLubyte*>("RawLabFakeVendor");
+    if (name == GL_RENDERER) return reinterpret_cast<const GLubyte*>("RawLabFakeRenderer");
+    if (name == GL_VERSION) return reinterpret_cast<const GLubyte*>("OpenGL ES 3.1 Fake");
+    return reinterpret_cast<const GLubyte*>("");
+}
+
 void glGetIntegerv(GLenum pname, GLint* data) {
     auto* ctx = activeContext();
     if (!ctx || !data) return;
@@ -285,6 +308,7 @@ void glGetIntegerv(GLenum pname, GLint* data) {
     else if (pname == GL_MINOR_VERSION) *data = drv.minorVersion;
     else if (pname == GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS) *data = 256;
     else if (pname == GL_MAX_3D_TEXTURE_SIZE) *data = 65;
+    else if (pname == GL_NUM_PROGRAM_BINARY_FORMATS) *data = 0;
 }
 
 void glGetIntegeri_v(GLenum target, GLuint, GLint* data) {

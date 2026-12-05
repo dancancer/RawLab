@@ -2,6 +2,7 @@ import RawLabKit
 import AppKit
 import SwiftUI
 import Combine
+import Observation
 
 @main struct AIBatchNativeTests {
     static func check(_ value: @autoclosure () -> Bool, _ message: String) {
@@ -53,26 +54,38 @@ import Combine
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
         defer { window.contentView = nil; window.close() }
-        var sawProgress = false
-        var capturedProgress = false
-        let progressSubscription = batch.$aiProgress.sink { value in
-            if value != nil && !sawProgress {
-                sawProgress = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    host.layoutSubtreeIfNeeded()
-                    check(batch.aiProgress != nil, "Native batch view receives the active AI progress")
-                    let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    let captures = CommandLine.arguments.count > 3 ? URL(fileURLWithPath: CommandLine.arguments[3]) : root
-                    try! FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
-                    try! bitmap.representation(using: .png, properties: [:])!.write(to: captures.appendingPathComponent("batch-ai-progress.png"))
-                    capturedProgress = true; batch.cancel()
+        final class ProgressState: @unchecked Sendable { var saw = false; var captured = false; var active = true }
+        let progressState = ProgressState()
+        func observeAIProgress() {
+            guard progressState.active && !progressState.saw else { return }
+            withObservationTracking {
+                _ = batch.aiProgress
+            } onChange: {
+                DispatchQueue.main.async {
+                    guard progressState.active else { return }
+                    if batch.aiProgress != nil && !progressState.saw {
+                        progressState.saw = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            host.layoutSubtreeIfNeeded()
+                            check(batch.aiProgress != nil, "Native batch view receives the active AI progress")
+                            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+                            host.cacheDisplay(in: host.bounds, to: bitmap)
+                            let captures = CommandLine.arguments.count > 3 ? URL(fileURLWithPath: CommandLine.arguments[3]) : root
+                            try! FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
+                            try! bitmap.representation(using: .png, properties: [:])!.write(to: captures.appendingPathComponent("batch-ai-progress.png"))
+                            progressState.captured = true; batch.cancel()
+                        }
+                    } else {
+                        observeAIProgress()
+                    }
                 }
             }
         }
+        observeAIProgress()
         batch.start()
         wait("AI batch cancellation completed") { !batch.running }
-        withExtendedLifetime(progressSubscription) {}
+        progressState.active = false
+        let capturedProgress = progressState.captured
         progressSubscription.cancel()
         check(sawProgress && capturedProgress, "AI preparation publishes progress in the rendered native batch view")
         check(batch.job.cancelled && batch.job.failedCount == 0 && batch.job.items.first(where: { $0.input == raw })?.status == .waiting,

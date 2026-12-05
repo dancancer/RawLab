@@ -236,7 +236,7 @@ int main() {
                        "curves");
     }
 
-    // 5. C5 wavelet denoise: Force rejects with C5_WAVELET; Auto runs C5 on CPU and photo stage on GPU if available.
+    // 5. C5 wavelet denoise: runs on GPU when native GPU is available; no-GPU build rejects Force with C5_WAVELET.
     resetAllSessionControls(session);
     {
         sony2fuji_wavelet_denoise_config wavelet{};
@@ -248,6 +248,25 @@ int main() {
         wavelet.coarse = 50.f;
         assert(sony2fuji_session_set_wavelet_denoise(session, &wavelet) == SONY2FUJI_STATUS_OK);
 
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+        setGpuMode(session, SONY2FUJI_GPU_AUTO);
+        sony2fuji_buffer out{};
+        assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+        if (rawlabtest::nativeGpuAvailable()) {
+            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
+            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+            setGpuMode(session, SONY2FUJI_GPU_FORCE);
+            assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&out);
+            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
+            assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+        } else {
+            assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
+        }
+#else
         setGpuMode(session, SONY2FUJI_GPU_FORCE);
         sony2fuji_buffer out{};
         assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_UNSUPPORTED);
@@ -259,15 +278,11 @@ int main() {
         assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
         sony2fuji_release_buffer(&out);
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
-        if (rawlabtest::nativeGpuAvailable()) {
-            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
-            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
-        } else {
-            assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
-        }
+        assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
+#endif
     }
 
-    // 6. Active geometry rejects Force GPU with GEOMETRY.
+    // 6. Active geometry: Metal/D3D11/GLES support non-ROI geometry on Force GPU; no-GPU rejects with GEOMETRY.
     resetAllSessionControls(session);
     {
         sony2fuji_geometry_config geom{};
@@ -279,10 +294,25 @@ int main() {
         assert(sony2fuji_session_set_geometry(session, &geom) == SONY2FUJI_STATUS_OK);
         setGpuMode(session, SONY2FUJI_GPU_FORCE);
         sony2fuji_buffer out{};
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+        if (rawlabtest::nativeGpuAvailable()) {
+            assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&out);
+            assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
+            assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+        } else {
+            assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_UNSUPPORTED);
+            sony2fuji_release_buffer(&out);
+            assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
+            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_GEOMETRY);
+        }
+#else
         assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_UNSUPPORTED);
         sony2fuji_release_buffer(&out);
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
         assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_GEOMETRY);
+#endif
     }
 
     // 7. Resetting back to GPU-capable controls clears Force GPU / fallback state.

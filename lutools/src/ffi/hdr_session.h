@@ -3,11 +3,12 @@
 #include "core/hdr_progress.h"
 #include "core/processing_cancellation.h"
 #include "sony2fuji/common.h"
+#include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lens_correction.h"
 #include <memory>
 #include <string>
 
-namespace sony2fuji { struct RAWBayerSource; struct RAWBayerOverride; }
+namespace sony2fuji { enum class RenderBackend : int32_t; struct CanonicalEditState; struct RAWBayerSource; struct RAWBayerOverride; }
 namespace sony2fuji::hdr { struct RoiSessionCache; }
 
 struct sony2fuji_session_slot;
@@ -32,8 +33,11 @@ private:
 
 // HDR 不继承旧会话的 RAW/外观状态；以下私有入口限定会话访问。
 bool hdrSessionForcesGPU(const SessionLease& session);
+sony2fuji::GpuMode hdrSessionGpuMode(const SessionLease& session);
 bool hdrSessionUsesLegacySonyCrop(const SessionLease& session);
 void hdrSessionDidRenderCPU(const SessionLease& session);
+void hdrSessionDidRenderBackend(const SessionLease& session, sony2fuji::RenderBackend backend);
+void hdrSessionDidDecodeRaw(const SessionLease& session);
 sony2fuji::ProcessingCancellation hdrSessionCancellation(const SessionLease& session);
 sony2fuji::HdrProgress hdrSessionProgress(const SessionLease& session);
 std::shared_ptr<const sony2fuji::LensCorrectionDatabase> hdrSessionLensDatabase(const SessionLease& session);
@@ -44,4 +48,7 @@ sony2fuji::RAWBayerOverride hdrSessionLoadCameraAI(const SessionLease& session, 
     const sony2fuji::RAWBayerSource& metadata);
 sony2fuji::hdr::RoiSessionCache* hdrSessionRoiCache(const SessionLease& session);
 void hdrSessionClearRoiCache(const SessionLease& session);
+bool hdrSessionHasCommittedEditState(const SessionLease& session);
+bool hdrSessionGetCommittedEditState(const SessionLease& session, sony2fuji::CanonicalEditState& outState);
+sony2fuji_status hdrSessionCommitHdrEditState(const SessionLease& session, const sony2fuji::CanonicalEditState& state);
 sony2fuji_hsl_probe* makeHDRHslProbe(sony2fuji::ImageData image, uint64_t sourceRevision, uint64_t requestRevision, bool preview);

@@ -2,6 +2,7 @@
 
 #include "core/hdr_srgb_lut.h"
 #include "core/parallel_pixels.h"
+#include "core/simd_float.h"
 
 #include <algorithm>
 #include <array>
@@ -174,13 +175,145 @@ RenderStatus diagnosePixelBuffer(
         ? sampleStride
         : std::max<uint32_t>(1u, std::max(view.width, view.height) / 360u);
 
-    const uint64_t approxCols = (static_cast<uint64_t>(view.width) + stride - 1u) / stride;
-    const uint64_t approxRows = (static_cast<uint64_t>(view.height) + stride - 1u) / stride;
-    std::vector<double> lumas;
-    std::vector<double> sats;
-    lumas.reserve(static_cast<size_t>(approxCols * approxRows));
-    sats.reserve(static_cast<size_t>(approxCols * approxRows));
+    const uint32_t sampleCols = (view.width + stride - 1u) / stride;
+    const uint32_t sampleRows = (view.height + stride - 1u) / stride;
+    const uint64_t totalSamples64 = static_cast<uint64_t>(sampleCols) * static_cast<uint64_t>(sampleRows);
+    std::vector<double> lumas(static_cast<size_t>(totalSamples64));
+    std::vector<double> sats(static_cast<size_t>(totalSamples64));
 
+    struct ChAcc {
+        double count = 0.0;
+        double sinSum = 0.0;
+        double cosSum = 0.0;
+        double sSum = 0.0;
+        double vSum = 0.0;
+    };
+    struct PartitionAcc {
+        uint64_t blacks = 0;
+        uint64_t shadows = 0;
+        uint64_t midtones = 0;
+        uint64_t lights = 0;
+        uint64_t highlights = 0;
+        uint64_t shadowCrush = 0;
+        uint64_t whiteBlowout = 0;
+        uint64_t clipR = 0;
+        uint64_t clipG = 0;
+        uint64_t clipB = 0;
+        uint64_t clipAny = 0;
+        uint64_t meltingSat = 0;
+        uint64_t lowSat = 0;
+        uint64_t neutralCount = 0;
+        double neutralRSum = 0.0;
+        double neutralGSum = 0.0;
+        double neutralBSum = 0.0;
+        double lumaSum = 0.0;
+        double satSum = 0.0;
+        std::array<ChAcc, SONY2FUJI_HSL_CHANNELS> chStats{};
+    };
+
+    const uint8_t* base = static_cast<const uint8_t*>(view.data);
+    constexpr uint32_t kMaxPartitions = 32u;
+    const uint32_t numPartitions = (totalSamples64 >= 65536u && sampleRows >= 16u &&
+        sampleCols <= static_cast<uint32_t>(std::numeric_limits<int>::max()))
+        ? std::min(kMaxPartitions, sampleRows / 4u)
+        : 1u;
+    std::vector<PartitionAcc> partAccs(numPartitions);
+
+    auto processPartition = [&](uint32_t p) {
+        const uint32_t ryBegin = static_cast<uint32_t>((static_cast<uint64_t>(p) * sampleRows) / numPartitions);
+        const uint32_t ryEnd = static_cast<uint32_t>((static_cast<uint64_t>(p + 1u) * sampleRows) / numPartitions);
+        PartitionAcc acc;
+        for (uint32_t ry = ryBegin; ry < ryEnd; ++ry) {
+            const uint32_t y = ry * stride;
+            const uint8_t* row = base + static_cast<size_t>(y) * view.strideBytes;
+            const size_t rowOutBase = static_cast<size_t>(ry) * sampleCols;
+            for (uint32_t rx = 0; rx < sampleCols; ++rx) {
+                const uint32_t x = rx * stride;
+                double r = 0.0, g = 0.0, b = 0.0;
+                decodePixelRgb(row + static_cast<size_t>(x) * bpp, bitDepth, r, g, b);
+
+                const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                acc.lumaSum += lum;
+                lumas[rowOutBase + rx] = lum;
+
+                if (lum < 0.10) {
+                    ++acc.blacks;
+                } else if (lum < 0.35) {
+                    ++acc.shadows;
+                } else if (lum < 0.65) {
+                    ++acc.midtones;
+                } else if (lum < 0.90) {
+                    ++acc.lights;
+                } else {
+                    ++acc.highlights;
+                }
+
+                const double cMax = std::max({r, g, b});
+                const double cMin = std::min({r, g, b});
+                if (cMax <= (1.0 / 255.0)) {
+                    ++acc.shadowCrush;
+                }
+                if (cMin >= (254.0 / 255.0)) {
+                    ++acc.whiteBlowout;
+                }
+                const bool hr = r >= 0.996;
+                const bool hg = g >= 0.996;
+                const bool hb = b >= 0.996;
+                if (hr) ++acc.clipR;
+                if (hg) ++acc.clipG;
+                if (hb) ++acc.clipB;
+                if (hr || hg || hb) ++acc.clipAny;
+
+                double hNorm = 0.0, sVal = 0.0, vVal = 0.0;
+                rgbToHsvExact(r, g, b, hNorm, sVal, vVal);
+                acc.satSum += sVal;
+                sats[rowOutBase + rx] = sVal;
+                if (sVal < 0.15) {
+                    ++acc.lowSat;
+                }
+                if (sVal > 0.85 && vVal > 0.35) {
+                    ++acc.meltingSat;
+                }
+
+                if (lum >= 0.18 && lum <= 0.82 && sVal <= 0.35) {
+                    ++acc.neutralCount;
+                    acc.neutralRSum += r;
+                    acc.neutralGSum += g;
+                    acc.neutralBSum += b;
+                }
+
+                if (sVal >= 0.08) {
+                    double hDeg = std::fmod(hNorm * 360.0, 360.0);
+                    if (hDeg < 0.0) hDeg += 360.0;
+                    const auto cname = nearestHslChannel(hDeg);
+                    auto& entry = acc.chStats[static_cast<size_t>(cname)];
+                    const double rad = hDeg * (kPi / 180.0);
+                    entry.count += 1.0;
+                    entry.sinSum += std::sin(rad);
+                    entry.cosSum += std::cos(rad);
+                    entry.sSum += sVal;
+                    entry.vSum += vVal;
+                }
+            }
+        }
+        partAccs[p] = acc;
+    };
+
+    if (numPartitions > 1u) {
+        const uint32_t rowsPerPart = (sampleRows + numPartitions - 1u) / numPartitions;
+        const uint64_t colsPerPart64 = static_cast<uint64_t>(sampleCols) * rowsPerPart;
+        const int colsPerPart = static_cast<int>(std::min<uint64_t>(
+            colsPerPart64, static_cast<uint64_t>(std::numeric_limits<int>::max())));
+        parallelRowRanges(static_cast<int>(numPartitions), colsPerPart, [&](int firstPart, int lastPart) {
+            for (int p = firstPart; p < lastPart; ++p) {
+                processPartition(static_cast<uint32_t>(p));
+            }
+        });
+    } else {
+        processPartition(0u);
+    }
+
+    const uint64_t total = totalSamples64;
     uint64_t blacks = 0;
     uint64_t shadows = 0;
     uint64_t midtones = 0;
@@ -200,88 +333,34 @@ RenderStatus diagnosePixelBuffer(
     double neutralBSum = 0.0;
     double lumaSum = 0.0;
     double satSum = 0.0;
-
-    struct ChAcc {
-        double count = 0.0;
-        double sinSum = 0.0;
-        double cosSum = 0.0;
-        double sSum = 0.0;
-        double vSum = 0.0;
-    };
     std::array<ChAcc, SONY2FUJI_HSL_CHANNELS> chStats{};
-
-    const uint8_t* base = static_cast<const uint8_t*>(view.data);
-    uint64_t total = 0;
-
-    for (uint32_t y = 0; y < view.height; y += stride) {
-        const uint8_t* row = base + static_cast<size_t>(y) * view.strideBytes;
-        for (uint32_t x = 0; x < view.width; x += stride) {
-            double r = 0.0, g = 0.0, b = 0.0;
-            decodePixelRgb(row + static_cast<size_t>(x) * bpp, bitDepth, r, g, b);
-            ++total;
-
-            const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            lumaSum += lum;
-            lumas.push_back(lum);
-
-            if (lum < 0.10) {
-                ++blacks;
-            } else if (lum < 0.35) {
-                ++shadows;
-            } else if (lum < 0.65) {
-                ++midtones;
-            } else if (lum < 0.90) {
-                ++lights;
-            } else {
-                ++highlights;
-            }
-
-            const double cMax = std::max({r, g, b});
-            const double cMin = std::min({r, g, b});
-            if (cMax <= (1.0 / 255.0)) {
-                ++shadowCrush;
-            }
-            if (cMin >= (254.0 / 255.0)) {
-                ++whiteBlowout;
-            }
-            const bool hr = r >= 0.996;
-            const bool hg = g >= 0.996;
-            const bool hb = b >= 0.996;
-            if (hr) ++clipR;
-            if (hg) ++clipG;
-            if (hb) ++clipB;
-            if (hr || hg || hb) ++clipAny;
-
-            double hNorm = 0.0, sVal = 0.0, vVal = 0.0;
-            rgbToHsvExact(r, g, b, hNorm, sVal, vVal);
-            satSum += sVal;
-            sats.push_back(sVal);
-            if (sVal < 0.15) {
-                ++lowSat;
-            }
-            if (sVal > 0.85 && vVal > 0.35) {
-                ++meltingSat;
-            }
-
-            if (lum >= 0.18 && lum <= 0.82 && sVal <= 0.35) {
-                ++neutralCount;
-                neutralRSum += r;
-                neutralGSum += g;
-                neutralBSum += b;
-            }
-
-            if (sVal >= 0.08) {
-                double hDeg = std::fmod(hNorm * 360.0, 360.0);
-                if (hDeg < 0.0) hDeg += 360.0;
-                const auto cname = nearestHslChannel(hDeg);
-                auto& entry = chStats[static_cast<size_t>(cname)];
-                const double rad = hDeg * (kPi / 180.0);
-                entry.count += 1.0;
-                entry.sinSum += std::sin(rad);
-                entry.cosSum += std::cos(rad);
-                entry.sSum += sVal;
-                entry.vSum += vVal;
-            }
+    for (uint32_t p = 0; p < numPartitions; ++p) {
+        const auto& acc = partAccs[p];
+        blacks += acc.blacks;
+        shadows += acc.shadows;
+        midtones += acc.midtones;
+        lights += acc.lights;
+        highlights += acc.highlights;
+        shadowCrush += acc.shadowCrush;
+        whiteBlowout += acc.whiteBlowout;
+        clipR += acc.clipR;
+        clipG += acc.clipG;
+        clipB += acc.clipB;
+        clipAny += acc.clipAny;
+        meltingSat += acc.meltingSat;
+        lowSat += acc.lowSat;
+        neutralCount += acc.neutralCount;
+        neutralRSum += acc.neutralRSum;
+        neutralGSum += acc.neutralGSum;
+        neutralBSum += acc.neutralBSum;
+        lumaSum += acc.lumaSum;
+        satSum += acc.satSum;
+        for (size_t c = 0; c < SONY2FUJI_HSL_CHANNELS; ++c) {
+            chStats[c].count += acc.chStats[c].count;
+            chStats[c].sinSum += acc.chStats[c].sinSum;
+            chStats[c].cosSum += acc.chStats[c].cosSum;
+            chStats[c].sSum += acc.chStats[c].sSum;
+            chStats[c].vSum += acc.chStats[c].vSum;
         }
     }
 
@@ -509,17 +588,18 @@ OwnedPixelBuffer encodeRgba16BufferFromFloatRgb(
     }
     uint8_t* dst = static_cast<uint8_t*>(mem);
     const uint8_t* srcBase = reinterpret_cast<const uint8_t*>(data);
-    auto toUnit = [linearToSrgb](float v) -> float {
-        const float clamped = !(v > 0.0f) ? 0.0f : (v >= 1.0f ? 1.0f : v);
-        const float unit = linearToSrgb ? hdr::linearToSrgbUnit(clamped) : clamped;
-        return !(unit > 0.0f) ? 0.0f : (unit >= 1.0f ? 1.0f : unit);
-    };
-    for (uint32_t y = 0; y < height; ++y) {
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
+    auto encodeRow = [&](uint32_t y) {
         const uint8_t* srcRow = srcBase + static_cast<uint64_t>(y) * strideBytes;
         uint8_t* dstRow = dst + static_cast<size_t>(y) * stride;
         for (uint32_t x = 0; x < width; ++x) {
             float rgb[3]{};
             std::memcpy(rgb, srcRow + static_cast<size_t>(x) * 3u * sizeof(float), sizeof(rgb));
+            auto toUnit = [&](float v) -> float {
+                const float clamped = !(v > 0.0f) ? 0.0f : (v >= 1.0f ? 1.0f : v);
+                const float unit = linearToSrgb ? srgbLut.encode(clamped) : clamped;
+                return !(unit > 0.0f) ? 0.0f : (unit >= 1.0f ? 1.0f : unit);
+            };
             const uint16_t r16 = static_cast<uint16_t>(toUnit(rgb[0]) * 65535.0f + 0.5f);
             const uint16_t g16 = static_cast<uint16_t>(toUnit(rgb[1]) * 65535.0f + 0.5f);
             const uint16_t b16 = static_cast<uint16_t>(toUnit(rgb[2]) * 65535.0f + 0.5f);
@@ -532,6 +612,18 @@ OwnedPixelBuffer encodeRgba16BufferFromFloatRgb(
             outPx[5] = static_cast<uint8_t>((b16 >> 8) & 0xFFu);
             outPx[6] = 0xFFu;
             outPx[7] = 0xFFu;
+        }
+    };
+    if (height <= static_cast<uint32_t>(std::numeric_limits<int>::max()) &&
+        width <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+        parallelRowRanges(static_cast<int>(height), static_cast<int>(width), [&](int firstRow, int lastRow) {
+            for (int y = firstRow; y < lastRow; ++y) {
+                encodeRow(static_cast<uint32_t>(y));
+            }
+        });
+    } else {
+        for (uint32_t y = 0; y < height; ++y) {
+            encodeRow(y);
         }
     }
     buf.data = mem;

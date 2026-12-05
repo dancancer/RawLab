@@ -1,11 +1,13 @@
 import RawLabKit
 import AppKit
+import Observation
 import SwiftUI
 
 /// This subset target uses a model stub only to typecheck the production
 /// adapter. Snapshots render immutable workspace/catalog fixtures directly.
-final class EditorModel: ObservableObject {
-    @Published var lensDraftSettings = LensCorrectionSettings()
+@Observable
+final class EditorModel {
+    var lensDraftSettings = LensCorrectionSettings()
     var lensDraftPreviewIsCurrent = true
     var canUseLensCorrection = true
     var result: RenderedImage?

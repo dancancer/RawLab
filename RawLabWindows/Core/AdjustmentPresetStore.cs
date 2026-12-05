@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Win32.SafeHandles;
 
 namespace RawLab.Windows;
 
@@ -67,16 +70,35 @@ public static class PresetLibraryDataSource
     }
 }
 
-public sealed class AdjustmentPresetStore
+public sealed class AdjustmentPresetStore : IDisposable
 {
+    private sealed class SafeStoreHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SafeStoreHandle() : base(true) { }
+        public void Set(IntPtr value) => SetHandle(value);
+        protected override bool ReleaseHandle()
+        {
+            if (handle != IntPtr.Zero)
+                Native.sony2fuji_store_close(handle);
+            return true;
+        }
+    }
+
     private sealed record Registry(List<AdjustmentPreset> Presets, List<string> RetiredIDs, List<UnreadablePreset> Unreadable);
+    private static readonly ConcurrentDictionary<string, object> NativeProcessGates = new(StringComparer.OrdinalIgnoreCase);
     public static string DefaultDirectory => AppPaths.Default.PresetsDirectory;
     public string DirectoryPath { get; }
     private readonly string path;
-    internal string RegistryPath => path;
+    internal string RegistryPath => nativeDataDir != null ? notifyPath! : path;
     private readonly object writeStampGate = new();
     private PathStatStamp? lastWriteStamp;
+    private ulong lastNotifySequence;
     internal PathStatStamp? LastWriteStamp { get { lock (writeStampGate) return lastWriteStamp; } }
+    internal ulong LastNotifySequence { get { lock (writeStampGate) return lastNotifySequence; } }
+    internal bool IsNativeSqliteBacked => nativeDataDir != null;
+    private readonly string? nativeDataDir;
+    private readonly object? nativeProcessGate;
+    private readonly string? notifyPath;
     private readonly Action<string, object> write;
     private readonly Func<string> makeID;
     private readonly Func<long> clock;
@@ -87,18 +109,231 @@ public sealed class AdjustmentPresetStore
         this.write = write ?? AtomicJson.Write;
         this.makeID = makeID ?? (() => Guid.NewGuid().ToString("D"));
         this.clock = clock ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        if (ShouldUseNativeStore(directory, write))
+        {
+            var fullDir = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            nativeDataDir = Path.GetDirectoryName(fullDir)
+                ?? throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+            nativeProcessGate = NativeProcessGates.GetOrAdd(fullDir, static _ => new object());
+            notifyPath = Path.Combine(directory, ".presets.notify");
+            lock (nativeProcessGate)
+            {
+                using var initialHandle = OpenNativeStore(directory);
+                UpdateWriteMarkersFromNative(initialHandle);
+            }
+        }
     }
-    public IReadOnlyList<AdjustmentPreset> List() => Read().Presets.AsReadOnly();
-    public IReadOnlyList<UnreadablePreset> ListUnreadable() => Read().Unreadable.AsReadOnly();
+
+    public void Dispose() { }
+
+    private static bool ShouldUseNativeStore(string directory, Action<string, object>? write)
+    {
+        if (!Native.IsNativeLibraryAvailable() || write != null)
+            return false;
+        var trimmed = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var leaf = Path.GetFileName(trimmed);
+        return string.Equals(leaf, "Presets", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private SafeStoreHandle OpenNativeStore(string directory)
+    {
+        var fullDir = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var dataDir = Path.GetDirectoryName(fullDir)
+            ?? throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+        var dbPath = Path.Combine(fullDir, "presets.db");
+        var handle = OpenAndMigrateNativeStore(dataDir);
+        if (File.Exists(path) && !File.Exists(path + ".migrated") && IsNativePresetsDbEmpty(handle))
+        {
+            handle.Dispose();
+            DeleteDbFilesIfPresent(dbPath);
+            handle = OpenAndMigrateNativeStore(dataDir);
+        }
+        return handle;
+    }
+
+    private static SafeStoreHandle OpenAndMigrateNativeStore(string dataDir)
+    {
+        var handle = new SafeStoreHandle();
+        var st = Native.sony2fuji_store_open(dataDir, Native.StorePlatformWindows, out var ptr);
+        if (st != 0 || ptr == IntPtr.Zero)
+        {
+            if (ptr != IntPtr.Zero) Native.sony2fuji_store_close(ptr);
+            handle.Dispose();
+            throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+        }
+        handle.Set(ptr);
+        Native.DcpBlob migBlob = default;
+        _ = Native.sony2fuji_store_migrate_legacy(handle.DangerousGetHandle(), ref migBlob);
+        _ = Native.ConsumeBlobUtf8(ref migBlob);
+        return handle;
+    }
+
+    private bool IsNativePresetsDbEmpty(SafeStoreHandle handle)
+    {
+        var snap = ReadNativeRegistry(handle);
+        return snap.Presets.Count == 0 && snap.RetiredIDs.Count == 0 && snap.Unreadable.Count == 0;
+    }
+
+    private static void DeleteDbFilesIfPresent(string dbPath)
+    {
+        foreach (var candidate in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
+        {
+            if (File.Exists(candidate))
+                File.Delete(candidate);
+        }
+    }
+
+    private SafeStoreHandle OpenNativeHandle()
+    {
+        var handle = new SafeStoreHandle();
+        var st = Native.sony2fuji_store_open(nativeDataDir!, Native.StorePlatformWindows, out var ptr);
+        if (st != 0 || ptr == IntPtr.Zero)
+        {
+            if (ptr != IntPtr.Zero) Native.sony2fuji_store_close(ptr);
+            handle.Dispose();
+            throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+        }
+        handle.Set(ptr);
+        return handle;
+    }
+
+    private void UpdateWriteMarkersFromNative(SafeStoreHandle handle)
+    {
+        var stamp = notifyPath != null && File.Exists(notifyPath)
+            ? PathStatStamp.Capture(Path.GetFullPath(notifyPath))
+            : PathStatStamp.Capture(Path.GetFullPath(path));
+        ulong seq = 0;
+        if (Native.sony2fuji_store_notify_sequence(handle.DangerousGetHandle(), Native.StoreNotifyDomainPresets, out var s) == 0)
+            seq = s;
+        lock (writeStampGate)
+        {
+            lastWriteStamp = stamp;
+            lastNotifySequence = seq;
+        }
+    }
+
+    internal bool HasExternalChangeSinceLastWrite()
+    {
+        var target = (nativeDataDir != null && notifyPath != null && File.Exists(notifyPath)) ? notifyPath : path;
+        var currentStamp = PathStatStamp.Capture(Path.GetFullPath(target));
+        lock (writeStampGate)
+        {
+            if (lastWriteStamp is not { } last || last != currentStamp)
+                return true;
+        }
+        if (nativeDataDir != null && File.Exists(Path.Combine(DirectoryPath, "presets.db")))
+        {
+            using var handle = OpenNativeHandle();
+            if (Native.sony2fuji_store_notify_sequence(handle.DangerousGetHandle(), Native.StoreNotifyDomainPresets, out var seq) == 0)
+            {
+                lock (writeStampGate)
+                {
+                    if (seq != lastNotifySequence) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private Registry ReadNativeRegistry(SafeStoreHandle handle)
+    {
+        Native.DcpBlob blob = default;
+        var st = Native.sony2fuji_presets_list(handle.DangerousGetHandle(), ref blob);
+        var json = Native.ConsumeBlobUtf8(ref blob);
+        if (st != 0 || string.IsNullOrWhiteSpace(json))
+            throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        var entries = new List<AdjustmentPreset>();
+        var unreadable = new List<UnreadablePreset>();
+        var retired = new List<string>();
+        if (root.TryGetProperty("presets", out var presetsEl))
+        {
+            foreach (var item in presetsEl.EnumerateArray())
+            {
+                if (Entry(item) is { } preset) entries.Add(preset);
+                else unreadable.Add(new(OptionalText(item, "id"), OptionalText(item, "name"), item.GetRawText()));
+            }
+        }
+        if (root.TryGetProperty("unusable_raw", out var badEl))
+        {
+            foreach (var rawEl in badEl.EnumerateArray())
+            {
+                var rawStr = rawEl.ValueKind == JsonValueKind.String ? (rawEl.GetString() ?? "") : rawEl.GetRawText();
+                string? badId = null, badName = null;
+                try
+                {
+                    using var badDoc = JsonDocument.Parse(rawStr);
+                    badId = OptionalText(badDoc.RootElement, "id");
+                    badName = OptionalText(badDoc.RootElement, "name");
+                }
+                catch { }
+                unreadable.Add(new(badId, badName, rawStr));
+            }
+        }
+        if (root.TryGetProperty("retired_ids", out var retEl))
+        {
+            foreach (var r in retEl.EnumerateArray())
+                retired.Add(Text(r));
+        }
+        return new(entries, retired, unreadable);
+    }
+
+    private Registry ReadNativeSnapshot()
+    {
+        using var handle = OpenNativeHandle();
+        return ReadNativeRegistry(handle);
+    }
+
+    public IReadOnlyList<AdjustmentPreset> List() => (nativeDataDir != null ? ReadNativeSnapshot() : Read()).Presets.AsReadOnly();
+    public IReadOnlyList<UnreadablePreset> ListUnreadable() => (nativeDataDir != null ? ReadNativeSnapshot() : Read()).Unreadable.AsReadOnly();
     internal (IReadOnlyList<AdjustmentPreset> Presets, IReadOnlyList<UnreadablePreset> Unreadable) LoadSnapshot()
     {
-        var registry = Read();
+        var registry = nativeDataDir != null ? ReadNativeSnapshot() : Read();
         return (registry.Presets.AsReadOnly(), registry.Unreadable.AsReadOnly());
     }
 
     public AdjustmentPreset Create(string name, AdjustmentPayload payload)
     {
         name = ValidatedName(name); payload.Validate();
+        if (nativeDataDir != null)
+        {
+            lock (nativeProcessGate!)
+            {
+                using var handle = OpenNativeHandle();
+                var nativeReg = ReadNativeRegistry(handle);
+                RequireAvailableName(name, nativeReg);
+                string? pid = null;
+                for (var attempt = 0; attempt < 8; attempt++)
+                {
+                    var candidate = makeID();
+                    if (AdjustmentPreset.CanonicalID(candidate) && !nativeReg.RetiredIDs.Contains(candidate) &&
+                        nativeReg.Presets.All(item => item.ID != candidate) &&
+                        nativeReg.Unreadable.All(item => item.ID != candidate))
+                    {
+                        pid = candidate; break;
+                    }
+                }
+                if (pid == null) throw new AdjustmentPresetException(PresetFailure.IdentityCollision);
+                var nowMs = Math.Max(0, clock());
+                var independent = IndependentPayload(payload, pid);
+                var req = new
+                {
+                    id = pid,
+                    name,
+                    overwrite = false,
+                    created_at = nowMs,
+                    updated_at = nowMs,
+                    payload = JsonSerializer.Deserialize<JsonElement>(independent.ToJson())
+                };
+                Native.DcpBlob outBlob = default;
+                var st = Native.sony2fuji_presets_upsert(handle.DangerousGetHandle(), JsonSerializer.Serialize(req), ref outBlob);
+                var outJson = Native.ConsumeBlobUtf8(ref outBlob);
+                if (st != 0) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                UpdateWriteMarkersFromNative(handle);
+                return ParseUpsertResultPreset(outJson, independent, pid, name, nowMs, nowMs);
+            }
+        }
         using var held = AcquireLock();
         var registry = Read(); RequireAvailableName(name, registry);
         string? id = null;
@@ -118,13 +353,50 @@ public sealed class AdjustmentPresetStore
     public AdjustmentPreset Rename(AdjustmentPreset expected, string name) => Update(expected, ValidatedName(name), expected.Payload);
     public void Delete(AdjustmentPreset expected)
     {
-        using var held = AcquireLock(); var registry = Read();
+        if (nativeDataDir != null)
+        {
+            lock (nativeProcessGate!)
+            {
+                using var handle = OpenNativeHandle();
+                var nativeReg = ReadNativeRegistry(handle);
+                _ = MatchingIndex(expected, nativeReg);
+                var st = Native.sony2fuji_presets_delete(handle.DangerousGetHandle(), expected.ID, 1, out _);
+                if (st != 0) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                UpdateWriteMarkersFromNative(handle);
+                return;
+            }
+        }
+        using var held = AcquireLock();
+        var registry = Read();
         registry.Presets.RemoveAt(MatchingIndex(expected, registry)); registry.RetiredIDs.Add(expected.ID); Write(registry);
     }
     public void Delete(UnreadablePreset expected) => DeleteUnreadable(expected);
     public void DeleteUnreadable(UnreadablePreset expected)
     {
-        using var held = AcquireLock(); var registry = Read();
+        if (nativeDataDir != null)
+        {
+            lock (nativeProcessGate!)
+            {
+                using var handle = OpenNativeHandle();
+                var nativeReg = ReadNativeRegistry(handle);
+                var idx = nativeReg.Unreadable.FindIndex(item => item.ID == expected.ID && item.Json == expected.Json);
+                if (idx < 0) throw new AdjustmentPresetException(PresetFailure.Changed);
+                var bad = nativeReg.Unreadable[idx];
+                if (!string.IsNullOrEmpty(bad.ID))
+                {
+                    var retire = AdjustmentPreset.CanonicalID(bad.ID) &&
+                        nativeReg.Presets.All(item => item.ID != bad.ID) &&
+                        nativeReg.Unreadable.Where((_, i) => i != idx).All(item => item.ID != bad.ID) &&
+                        !nativeReg.RetiredIDs.Contains(bad.ID);
+                    var st = Native.sony2fuji_presets_delete(handle.DangerousGetHandle(), bad.ID, retire ? 1 : 0, out _);
+                    if (st != 0) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                    UpdateWriteMarkersFromNative(handle);
+                }
+                return;
+            }
+        }
+        using var held = AcquireLock();
+        var registry = Read();
         // 只按身份定位这一条：多条坏预设共享非法 id 时按 id 匹配会误删首条，且内容被并发改动时必须报 Changed。
         var index = registry.Unreadable.FindIndex(item => item.ID == expected.ID && item.Json == expected.Json);
         if (index < 0) throw new AdjustmentPresetException(PresetFailure.Changed);
@@ -140,13 +412,101 @@ public sealed class AdjustmentPresetStore
     private AdjustmentPreset Update(AdjustmentPreset expected, string name, AdjustmentPayload payload)
     {
         var frozen = IndependentPayload(payload, expected.ID);
-        using var held = AcquireLock(); var registry = Read(); var index = MatchingIndex(expected, registry);
+        if (nativeDataDir != null)
+        {
+            lock (nativeProcessGate!)
+            {
+                using var storeHandle = OpenNativeHandle();
+                var nativeReg = ReadNativeRegistry(storeHandle);
+                _ = MatchingIndex(expected, nativeReg);
+                RequireAvailableName(name, nativeReg, expected.ID);
+                var nativeCandidate = expected with { Name = name, Payload = frozen };
+                if (nativeCandidate.SameAs(expected)) return expected;
+                if (expected.UpdatedAt == long.MaxValue) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                var handle = storeHandle.DangerousGetHandle();
+                var nextUpdated = Math.Max(clock(), expected.UpdatedAt + 1);
+                var payloadEl = JsonSerializer.Deserialize<JsonElement>(frozen.ToJson());
+                if (!string.Equals(expected.Name, name, StringComparison.Ordinal))
+                {
+                    var delSt = Native.sony2fuji_presets_delete(handle, expected.ID, 0, out _);
+                    if (delSt != 0) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                    var reqRename = new
+                    {
+                        id = expected.ID,
+                        name,
+                        overwrite = false,
+                        created_at = expected.CreatedAt,
+                        updated_at = nextUpdated,
+                        payload = payloadEl
+                    };
+                    Native.DcpBlob outBlob = default;
+                    var upSt = Native.sony2fuji_presets_upsert(handle, JsonSerializer.Serialize(reqRename), ref outBlob);
+                    var outJson = Native.ConsumeBlobUtf8(ref outBlob);
+                    if (upSt != 0)
+                    {
+                        var rb = new
+                        {
+                            id = expected.ID,
+                            name = expected.Name,
+                            overwrite = false,
+                            created_at = expected.CreatedAt,
+                            updated_at = expected.UpdatedAt,
+                            payload = JsonSerializer.Deserialize<JsonElement>(expected.Payload.ToJson())
+                        };
+                        Native.DcpBlob rbBlob = default;
+                        _ = Native.sony2fuji_presets_upsert(handle, JsonSerializer.Serialize(rb), ref rbBlob);
+                        _ = Native.ConsumeBlobUtf8(ref rbBlob);
+                        throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                    }
+                    UpdateWriteMarkersFromNative(storeHandle);
+                    return ParseUpsertResultPreset(outJson, frozen, expected.ID, name, expected.CreatedAt, nextUpdated);
+                }
+                var reqOverwrite = new
+                {
+                    id = expected.ID,
+                    name,
+                    overwrite = true,
+                    created_at = expected.CreatedAt,
+                    updated_at = nextUpdated,
+                    payload = payloadEl
+                };
+                Native.DcpBlob owBlob = default;
+                var owSt = Native.sony2fuji_presets_upsert(handle, JsonSerializer.Serialize(reqOverwrite), ref owBlob);
+                var owJson = Native.ConsumeBlobUtf8(ref owBlob);
+                if (owSt != 0) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
+                UpdateWriteMarkersFromNative(storeHandle);
+                return ParseUpsertResultPreset(owJson, frozen, expected.ID, name, expected.CreatedAt, nextUpdated);
+            }
+        }
+        using var held = AcquireLock();
+        var registry = Read(); var index = MatchingIndex(expected, registry);
         RequireAvailableName(name, registry, expected.ID);
         var candidate = expected with { Name = name, Payload = frozen };
         if (candidate.SameAs(expected)) return expected;
         if (expected.UpdatedAt == long.MaxValue) throw new AdjustmentPresetException(PresetFailure.CorruptLibrary);
         candidate = candidate with { UpdatedAt = Math.Max(clock(), expected.UpdatedAt + 1) };
         registry.Presets[index] = candidate; Write(registry); return candidate;
+    }
+
+    private static AdjustmentPreset ParseUpsertResultPreset(
+        string outJson,
+        AdjustmentPayload independentPayload,
+        string fallbackId,
+        string fallbackName,
+        long fallbackCreatedAt,
+        long fallbackUpdatedAt)
+    {
+        if (!string.IsNullOrWhiteSpace(outJson))
+        {
+            using var doc = JsonDocument.Parse(outJson);
+            var root = doc.RootElement;
+            var id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString()! : fallbackId;
+            var name = root.TryGetProperty("name", out var nmEl) && nmEl.ValueKind == JsonValueKind.String ? nmEl.GetString()! : fallbackName;
+            var created = root.TryGetProperty("created_at", out var crEl) && crEl.TryGetInt64(out var cr) ? cr : fallbackCreatedAt;
+            var updated = root.TryGetProperty("updated_at", out var upEl) && upEl.TryGetInt64(out var up) ? up : fallbackUpdatedAt;
+            return new AdjustmentPreset(id, name, created, updated, independentPayload);
+        }
+        return new AdjustmentPreset(fallbackId, fallbackName, fallbackCreatedAt, fallbackUpdatedAt, independentPayload);
     }
     private static AdjustmentPayload IndependentPayload(AdjustmentPayload payload, string id)
     {

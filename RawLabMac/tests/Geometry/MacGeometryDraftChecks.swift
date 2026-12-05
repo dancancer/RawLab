@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 import ImageIO
 import Darwin
 import SwiftUI
@@ -137,9 +138,32 @@ extension MacGeometryDraftTests {
             }
             let requestBeforeTyping = model.scheduler.latest?.id
             var writes = 0, renders = 0
-            let observer = model.$settings.dropFirst().sink { _ in writes += 1 }
-            let renderObserver = model.$result.dropFirst().sink { _ in renders += 1 }
-            defer { observer.cancel(); renderObserver.cancel() }
+            var observing = true
+            func trackSettings() {
+                withObservationTracking {
+                    _ = model.settings
+                } onChange: {
+                    DispatchQueue.main.async {
+                        guard observing else { return }
+                        writes += 1
+                        trackSettings()
+                    }
+                }
+            }
+            func trackResult() {
+                withObservationTracking {
+                    _ = model.result
+                } onChange: {
+                    DispatchQueue.main.async {
+                        guard observing else { return }
+                        renders += 1
+                        trackResult()
+                    }
+                }
+            }
+            trackSettings()
+            trackResult()
+            defer { observing = false }
             field.selectText(nil)
             guard let editor = field.currentEditor() as? NSTextView else { throw Failure(description: "native field editor is missing") }
             editor.insertText("1.23", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
@@ -267,20 +291,33 @@ extension MacGeometryDraftTests {
         try wait(model, draft: true, "cancel test draft")
         model.updateGeometryDraft { $0.quarterTurns = 2; $0.perspectiveHorizontal = -0.4; $0.perspectiveVertical = 0.3 }
         settle(0.17) // Allow the exact-pass debounce to start pending native work before cancel.
-        var publishedSizes: [CGSize] = []
-        let observer = model.$result.dropFirst().sink { frame in
-            if let frame { publishedSizes.append(CGSize(width: frame.nativeWidth!, height: frame.nativeHeight!)) }
+        final class SizeBox: @unchecked Sendable { var sizes: [CGSize] = []; var active = true }
+        let sizeBox = SizeBox()
+        func observeResult() {
+            guard sizeBox.active else { return }
+            withObservationTracking {
+                _ = model.result
+            } onChange: {
+                DispatchQueue.main.async {
+                    guard sizeBox.active else { return }
+                    if let frame = model.result {
+                        sizeBox.sizes.append(CGSize(width: frame.nativeWidth!, height: frame.nativeHeight!))
+                    }
+                    observeResult()
+                }
+            }
         }
+        observeResult()
         model.cancelGeometryDraft()
         try wait(model, "cancelled pending or in-flight draft")
         settle(0.3)
         try check(model.geometryDraft == nil && model.settings == committed && model.result!.nativeWidth == width &&
                   model.result!.nativeHeight == height && delta(model.result!.image, image) <= 2,
                   "cancel and later draft completions restore committed geometry and pixels")
-        try check(!publishedSizes.isEmpty && publishedSizes.allSatisfy { $0 == CGSize(width: width!, height: height!) } &&
+        try check(!sizeBox.sizes.isEmpty && sizeBox.sizes.allSatisfy { $0 == CGSize(width: width!, height: height!) } &&
                   Data(contentsOf: edits.appendingPathComponent("edits.json")) == record,
                   "no stale draft canvas publishes after cancel and cancel writes no edit record")
-        observer.cancel()
+        sizeBox.active = false
     }
 
     static func inputCancellationChecks(_ model: EditorModel) throws {
@@ -412,20 +449,33 @@ extension MacGeometryDraftTests {
         }
         try check(!model.applyGeometryDraft() && model.saveError != nil && model.settings == committed &&
                   model.geometryDraft == draft && model.file == a, "failed Apply keeps committed settings, draft and source photo intact")
-        var switches = 0
-        let observer = model.$file.dropFirst().sink { if $0 == b { switches += 1 } }
+        final class SwitchBox: @unchecked Sendable { var switches = 0; var active = true }
+        let switchBox = SwitchBox()
+        func observeFile() {
+            guard switchBox.active else { return }
+            withObservationTracking {
+                _ = model.file
+            } onChange: {
+                DispatchQueue.main.async {
+                    guard switchBox.active else { return }
+                    if model.file == b { switchBox.switches += 1 }
+                    observeFile()
+                }
+            }
+        }
+        observeFile()
         model.open(b)
         model.resolveGeometryDraftDeparture(.apply)
         try check(model.geometryDraftDeparturePending && model.geometryDraft == draft && model.settings == committed &&
-                  model.file == a && switches == 0, "failed Apply-and-leave keeps its pending photo switch without exiting the session")
+                  model.file == a && switchBox.switches == 0, "failed Apply-and-leave keeps its pending photo switch without exiting the session")
         try FileManager.default.removeItem(at: edits)
         try FileManager.default.moveItem(at: backup, to: edits)
         model.resolveGeometryDraftDeparture(.apply); model.resolveGeometryDraftDeparture(.apply)
         try wait(model, "repaired edit-store Apply-and-leave retry")
-        try check(model.file == b && switches == 1 && model.geometryDraft == nil && !model.geometryDraftDeparturePending &&
+        try check(model.file == b && switchBox.switches == 1 && model.geometryDraft == nil && !model.geometryDraftDeparturePending &&
                   saved(a, directory: edits).geometrySettings == selected && model.saveError == nil,
                   "repair and retry save the same draft and execute the original photo switch exactly once")
-        observer.cancel()
+        switchBox.active = false
         model.open(a)
         try wait(model, "retried edit reopened")
         try check(model.settings.geometrySettings == selected, "the retried draft survives reopening from disk")

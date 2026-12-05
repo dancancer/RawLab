@@ -50,8 +50,13 @@ function(rawlab_add_hdr_codec)
     set(UHDR_WRITE_ISO ON CACHE BOOL "HDR ISO interoperability" FORCE)
     set(UHDR_WRITE_XMP ON CACHE BOOL "HDR XMP interoperability" FORCE)
     set(UHDR_MAX_DIMENSION 65500 CACHE STRING "Match JPEG dimension ceiling" FORCE)
-    # 2.0.2 arm64 NEON 互换 P3/BT.2100 YCbCr 系数；固定 scalar 路径以满足颜色回环合同。
-    set(UHDR_ENABLE_INTRINSICS OFF CACHE BOOL "Pinned codec color correctness" FORCE)
+    # 2.0.2 arm64 NEON 存在 Display P3/BT.2100 系数互换及非 16 对齐断言/越界缺陷；
+    # 复制到构建目录打补丁后在 ARM64 启用 NEON，不改只读源码缓存（保持 hdr_sources SHA 校验）。
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64|ARM64|arm64|ARM)$")
+        set(UHDR_ENABLE_INTRINSICS ON CACHE BOOL "Patched ARM64 NEON intrinsics" FORCE)
+    else()
+        set(UHDR_ENABLE_INTRINSICS OFF CACHE BOOL "Pinned codec color correctness" FORCE)
+    endif()
     # MSVC 静态 codec 仍使用应用的 DLL CRT；上游以此开关保留 /MD。
     if(MSVC)
         set(BUILD_FOR_WINUI ON)
@@ -61,9 +66,59 @@ function(rawlab_add_hdr_codec)
         URL_HASH SHA256=aa8d193bb887c348c419780511dd03b374f4e07af8812b6d3f80c8537cf1ef2c
         SOURCE_SUBDIR rawlab-no-upstream-build)
     FetchContent_MakeAvailable(rawlab_ultrahdr)
-    set(RAWLAB_HDR_UHDR_INCLUDE "${rawlab_ultrahdr_SOURCE_DIR}/lib/include" PARENT_SCOPE)
-    set(RAWLAB_HDR_XML_INCLUDE "${rawlab_ultrahdr_SOURCE_DIR}/third_party/image_io/includes" PARENT_SCOPE)
-    add_subdirectory("${rawlab_ultrahdr_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/hdr-codec/upstream" EXCLUDE_FROM_ALL)
+
+    set(patched_uhdr_dir "${CMAKE_BINARY_DIR}/hdr-codec/src")
+    set(patched_uhdr_stamp "${patched_uhdr_dir}/.rawlab-neon-patch-v3")
+    if(NOT EXISTS "${patched_uhdr_stamp}")
+        file(REMOVE_RECURSE "${patched_uhdr_dir}")
+        file(COPY "${rawlab_ultrahdr_SOURCE_DIR}/" DESTINATION "${patched_uhdr_dir}")
+        set(neon_file "${patched_uhdr_dir}/lib/src/dsp/arm/gainmapmath_neon.cpp")
+        file(READ "${neon_file}" neon_src)
+
+        # Fix 1: Display P3 YCbCr in libultrahdr uses ITU-R BT.601 luma coefficients (see gainmapmath.cpp p3RgbToYuv),
+        # whereas 2.0.2 NEON used P3 luminance weights and swapped Display P3 with BT.2100.
+        set(p3_matrix_before "const uint16_t kRgbDispP3ToYuv_coeffs_neon[8] = {3752, 11333, 1299, 2037, 6155, 8192, 7350, 842};")
+        set(p3_matrix_after "const uint16_t kRgbDispP3ToYuv_coeffs_neon[8] = {4899, 9617, 1868, 2765, 5427, 8192, 6860, 1332};")
+        string(FIND "${neon_src}" "${p3_matrix_before}" p3_matrix_pos)
+        if(p3_matrix_pos EQUAL -1)
+            message(FATAL_ERROR "libultrahdr NEON patch failed: kRgbDispP3ToYuv_coeffs_neon anchor not found")
+        endif()
+        string(REPLACE "${p3_matrix_before}" "${p3_matrix_after}" neon_src "${neon_src}")
+
+        set(coeffs_before "    } else if (src->cg == UHDR_CG_BT_2100) {\n      coeffs_ptr = kRgbDispP3ToYuv_coeffs_neon;\n    } else if (src->cg == UHDR_CG_DISPLAY_P3) {\n      coeffs_ptr = kRgb2100ToYuv_coeffs_neon;")
+        set(coeffs_after "    } else if (src->cg == UHDR_CG_BT_2100) {\n      coeffs_ptr = kRgb2100ToYuv_coeffs_neon;\n    } else if (src->cg == UHDR_CG_DISPLAY_P3) {\n      coeffs_ptr = kRgbDispP3ToYuv_coeffs_neon;")
+        string(FIND "${neon_src}" "${coeffs_before}" coeffs_pos)
+        if(coeffs_pos EQUAL -1)
+            message(FATAL_ERROR "libultrahdr NEON patch failed: P3/BT.2100 coefficient anchor not found")
+        endif()
+        string(REPLACE "${coeffs_before}" "${coeffs_after}" neon_src "${neon_src}")
+
+        set(raw_before "std::unique_ptr<uhdr_raw_image_ext_t> convert_raw_input_to_ycbcr_neon(uhdr_raw_image_t* src) {\n  if (src->fmt == UHDR_IMG_FMT_32bppRGBA8888) {")
+        set(raw_after "std::unique_ptr<uhdr_raw_image_ext_t> convert_raw_input_to_ycbcr_neon(uhdr_raw_image_t* src) {\n  if (src->fmt == UHDR_IMG_FMT_32bppRGBA8888) {\n    if (src->w == 0 || src->h == 0 || (src->w % 16) != 0 ||\n        (src->stride[UHDR_PLANE_PACKED] % 16) != 0) {\n      return convert_raw_input_to_ycbcr(src);\n    }")
+        string(FIND "${neon_src}" "${raw_before}" raw_pos)
+        if(raw_pos EQUAL -1)
+            message(FATAL_ERROR "libultrahdr NEON patch failed: convert_raw_input_to_ycbcr_neon anchor not found")
+        endif()
+        string(REPLACE "${raw_before}" "${raw_after}" neon_src "${neon_src}")
+        file(WRITE "${neon_file}" "${neon_src}")
+
+        set(jpegr_file "${patched_uhdr_dir}/lib/src/jpegr.cpp")
+        file(READ "${jpegr_file}" jpegr_src)
+        set(jpegr_before "  // convert to bt601 YUV encoding for JPEG encode\n#if (defined(UHDR_ENABLE_INTRINSICS) && (defined(__ARM_NEON__) || defined(__ARM_NEON)))\n  UHDR_ERR_CHECK(convertYuv_neon(sdr_intent_yuv, sdr_intent_yuv->cg, UHDR_CG_DISPLAY_P3));\n#else\n  UHDR_ERR_CHECK(convertYuv(sdr_intent_yuv, sdr_intent_yuv->cg, UHDR_CG_DISPLAY_P3));\n#endif")
+        set(jpegr_after "  // convert to bt601 YUV encoding for JPEG encode\n#if (defined(UHDR_ENABLE_INTRINSICS) && (defined(__ARM_NEON__) || defined(__ARM_NEON)))\n  if ((sdr_intent_yuv->fmt == UHDR_IMG_FMT_12bppYCbCr420 &&\n       sdr_intent_yuv->w > 0 && sdr_intent_yuv->h > 0 &&\n       (sdr_intent_yuv->w % 16) == 0 && (sdr_intent_yuv->h % 2) == 0 &&\n       (sdr_intent_yuv->stride[UHDR_PLANE_Y] % 16) == 0 &&\n       (sdr_intent_yuv->stride[UHDR_PLANE_U] % 8) == 0 &&\n       (sdr_intent_yuv->stride[UHDR_PLANE_V] % 8) == 0) ||\n      (sdr_intent_yuv->fmt == UHDR_IMG_FMT_24bppYCbCr444 &&\n       sdr_intent_yuv->w > 0 && sdr_intent_yuv->h > 0 &&\n       (sdr_intent_yuv->w % 16) == 0 &&\n       (sdr_intent_yuv->stride[UHDR_PLANE_Y] % 16) == 0 &&\n       (sdr_intent_yuv->stride[UHDR_PLANE_U] % 16) == 0 &&\n       (sdr_intent_yuv->stride[UHDR_PLANE_V] % 16) == 0)) {\n    UHDR_ERR_CHECK(convertYuv_neon(sdr_intent_yuv, sdr_intent_yuv->cg, UHDR_CG_DISPLAY_P3));\n  } else {\n    UHDR_ERR_CHECK(convertYuv(sdr_intent_yuv, sdr_intent_yuv->cg, UHDR_CG_DISPLAY_P3));\n  }\n#else\n  UHDR_ERR_CHECK(convertYuv(sdr_intent_yuv, sdr_intent_yuv->cg, UHDR_CG_DISPLAY_P3));\n#endif")
+        string(FIND "${jpegr_src}" "${jpegr_before}" jpegr_pos)
+        if(jpegr_pos EQUAL -1)
+            message(FATAL_ERROR "libultrahdr NEON patch failed: jpegr convertYuv anchor not found")
+        endif()
+        string(REPLACE "${jpegr_before}" "${jpegr_after}" jpegr_src "${jpegr_src}")
+        file(WRITE "${jpegr_file}" "${jpegr_src}")
+
+        file(WRITE "${patched_uhdr_stamp}" "v2\n")
+    endif()
+
+    set(RAWLAB_HDR_UHDR_INCLUDE "${patched_uhdr_dir}/lib/include" PARENT_SCOPE)
+    set(RAWLAB_HDR_XML_INCLUDE "${patched_uhdr_dir}/third_party/image_io/includes" PARENT_SCOPE)
+    add_subdirectory("${patched_uhdr_dir}" "${CMAKE_BINARY_DIR}/hdr-codec/upstream" EXCLUDE_FROM_ALL)
     set(hdr_target uhdr)
     if(TARGET uhdr-static AND NOT TARGET uhdr)
         set(hdr_target uhdr-static)
@@ -79,7 +134,7 @@ function(rawlab_add_hdr_codec)
     endif()
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/licenses/libultrahdr")
     foreach(name LICENSE LICENSE-APACHE LICENSE-MIT)
-        configure_file("${rawlab_ultrahdr_SOURCE_DIR}/${name}"
+        configure_file("${patched_uhdr_dir}/${name}"
             "${CMAKE_BINARY_DIR}/licenses/libultrahdr/${name}" COPYONLY)
     endforeach()
     # uhdr 静态链接其 third_party/image_io（含 BSD 许可的 modp_b64）；Adobe 增益图声明是上游对整个库的署名要求。

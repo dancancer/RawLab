@@ -7,15 +7,75 @@ mod settings;
 mod benchmark;
 
 use std::{
+    collections::HashMap,
     ffi::{c_char, CStr, CString},
     fs::File,
     io::Read,
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
     ptr,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
+    },
 };
 use x3f_core::{DenoiseBackend, SceneLinearOptions};
+
+static X3F_MAX_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+fn effective_x3f_threads() -> usize {
+    let explicit = X3F_MAX_THREADS.load(Ordering::Acquire);
+    if explicit > 0 {
+        return explicit.clamp(1, 64);
+    }
+    if let Ok(raw) = std::env::var("SONY2FUJI_MAX_THREADS") {
+        if let Ok(parsed) = raw.trim().parse::<usize>() {
+            if parsed > 0 {
+                return parsed.clamp(1, 64);
+            }
+        }
+    }
+    let hw = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    hw.clamp(1, 8)
+}
+
+fn bounded_rayon_pool(threads: usize) -> Option<Arc<rayon::ThreadPool>> {
+    static POOLS: OnceLock<Mutex<HashMap<usize, Arc<rayon::ThreadPool>>>> = OnceLock::new();
+    let cache = POOLS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().ok()?;
+    if let Some(pool) = guard.get(&threads) {
+        return Some(Arc::clone(pool));
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|idx| format!("rawlab-x3f-{idx}"))
+        .build()
+        .ok()?;
+    let arc = Arc::new(pool);
+    guard.insert(threads, Arc::clone(&arc));
+    Some(arc)
+}
+
+fn run_in_bounded_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    let threads = effective_x3f_threads();
+    if let Some(pool) = bounded_rayon_pool(threads) {
+        pool.install(f)
+    } else {
+        f()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn rawlab_x3f_set_max_threads(max_threads: u32) {
+    let clamped = if max_threads == 0 {
+        0
+    } else {
+        (max_threads as usize).clamp(1, 64)
+    };
+    X3F_MAX_THREADS.store(clamped, Ordering::Release);
+}
 
 #[repr(C)]
 pub struct RawlabX3fImage {
@@ -115,39 +175,42 @@ fn decode(
         native_settings::validate_quattro(path)?;
     }
     if pipeline == 0 {
-        let settings = settings::parse(&header)?;
-        let scene = x3f_core::prepare_scene_linear(
-            path,
-            &SceneLinearOptions {
-                denoise_backend: DenoiseBackend::Cpu,
-                denoise_intensity: 10,
-                highlight_recovery: false,
-                ..Default::default()
-            },
-            cancel,
-            |_| {},
-        )
-        .map_err(|e| e.to_string())?;
-        if (scene.width, scene.height) != (settings.width, settings.height) {
-            return Err("DP1S active crop does not match its saved settings".into());
-        }
-        let pixels = dp1s::render(
-            &scene.data,
-            scene.width as usize,
-            scene.height as usize,
-            &settings,
-            cancel,
-        )?;
-        let orientation = match settings.rotation {
-            90 => 6,
-            180 => 3,
-            270 => 8,
-            _ => 1,
-        };
-        return Ok((pixels, scene.width, scene.height, orientation));
+        return run_in_bounded_pool(|| {
+            let settings = settings::parse(&header)?;
+            let scene = x3f_core::prepare_scene_linear(
+                path,
+                &SceneLinearOptions {
+                    denoise_backend: DenoiseBackend::Cpu,
+                    denoise_intensity: 10,
+                    highlight_recovery: false,
+                    ..Default::default()
+                },
+                cancel,
+                |_| {},
+            )
+            .map_err(|e| e.to_string())?;
+            if (scene.width, scene.height) != (settings.width, settings.height) {
+                return Err("DP1S active crop does not match its saved settings".into());
+            }
+            let pixels = dp1s::render(
+                &scene.data,
+                scene.width as usize,
+                scene.height as usize,
+                &settings,
+                cancel,
+            )?;
+            let orientation = match settings.rotation {
+                90 => 6,
+                180 => 3,
+                270 => 8,
+                _ => 1,
+            };
+            Ok((pixels, scene.width, scene.height, orientation))
+        });
     }
-    let (pixels, width, height) =
-        native::render(path, merrill.as_ref(), cancel).map_err(|e| e.to_string())?;
+    let (pixels, width, height) = run_in_bounded_pool(|| {
+        native::render(path, merrill.as_ref(), cancel).map_err(|e| e.to_string())
+    })?;
     Ok((pixels, width, height, orientation))
 }
 

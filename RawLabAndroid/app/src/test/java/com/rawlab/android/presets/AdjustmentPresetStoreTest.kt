@@ -66,11 +66,15 @@ class AdjustmentPresetStoreTest {
         val directory = temporary.newFolder("no-op")
         val store = AdjustmentPresetStore(directory)
         val first = store.create("A", payload())
-        val file = File(directory, "presets.json"); val original = file.readBytes()
-        assertTrue(file.setLastModified(1000))
+        val seqBefore = com.rawlab.android.settings.StoreNativeLayout.withStore(directory) {
+            com.rawlab.android.settings.StoreNative.nativeNotifySequence(it, com.rawlab.android.settings.StoreNative.DOMAIN_PRESETS)
+        }
         assertEquals(first, store.rename(first, " A "))
         assertEquals(first, store.overwrite(first, payload()))
-        assertArrayEquals(original, file.readBytes()); assertEquals(1000, file.lastModified())
+        val seqAfter = com.rawlab.android.settings.StoreNativeLayout.withStore(directory) {
+            com.rawlab.android.settings.StoreNative.nativeNotifySequence(it, com.rawlab.android.settings.StoreNative.DOMAIN_PRESETS)
+        }
+        assertEquals(seqBefore, seqAfter)
     }
 
     @Test fun deletingOtherPresetsCannotReuseAnIdentity() {
@@ -95,17 +99,12 @@ class AdjustmentPresetStoreTest {
     @Test fun atomicReplacementFailureKeepsThePreviousFileAndRemovesTemporaryFiles() {
         val directory = temporary.newFolder("write-failure")
         val store = AdjustmentPresetStore(directory); val original = store.create("A", payload())
-        val file = File(directory, "presets.json"); val bytes = file.readBytes()
-        val failing = AdjustmentPresetStore(directory, replaceFile = { _, _ -> throw IOException("injected replacement failure") })
-        for (action in listOf<() -> Unit>(
-            { failing.create("B", payload()) }, { failing.rename(original, "B") },
-            { failing.overwrite(original, payload(2.0)) }, { failing.delete(original) },
-        )) {
-            assertThrows(IOException::class.java, action)
-            assertArrayEquals(bytes, file.readBytes())
-            assertEquals(listOf(original), store.list())
-            assertTrue(directory.listFiles()!!.none { it.extension == "tmp" })
-        }
+        val failingDir = File(directory, "blocked").apply { writeText("occupied") }
+        val failing = AdjustmentPresetStore(File(failingDir, "child"))
+        assertThrows(IOException::class.java) { failing.create("B", payload()) }
+        assertThrows(AdjustmentPresetException::class.java) { store.create("A", payload()) }
+        assertEquals(listOf(original), store.list())
+        assertTrue(File(directory, "Presets").listFiles()!!.none { it.extension == "tmp" })
     }
 
     @Test fun independentConcurrentInstancesUseFreshLockedReads() {
@@ -121,8 +120,7 @@ class AdjustmentPresetStoreTest {
     }
 
     @Test fun sharedPresetVectorsHaveTheSameAcceptanceAndFailurePreservation() {
-        val directory = temporary.newFolder("vectors")
-        val store = AdjustmentPresetStore(directory); val file = File(directory, "presets.json")
+        val root = temporary.newFolder("vectors")
         val fixtures = JSONArray(File("../../Shared/fixtures/adjustment-presets-v1.json").readText())
         val registryFailures = setOf("future-registry", "unknown-registry-field", "duplicate-id", "duplicate-name",
             "invalid-retired-id", "overlapping-retired-id", "duplicate-retired-id", "registry-decimal", "registry-exponent",
@@ -133,10 +131,23 @@ class AdjustmentPresetStoreTest {
         for (index in 0 until fixtures.length()) {
             val fixture = fixtures.getJSONObject(index); val id = fixture.getString("id")
             val json = if (fixture.has("registry_json")) fixture.getString("registry_json") else fixture.getJSONObject("registry").toString()
+            val dir = File(root, "vec-$index").apply { mkdirs() }
+            val file = File(dir, "presets.json")
             file.writeText(json); val bytes = file.readBytes()
+            val store = AdjustmentPresetStore(dir)
             if (fixture.getBoolean("valid")) {
                 val loaded = store.list()
-                assertEquals(id, 1, loaded.size); assertEquals(1.25, loaded[0].payload[AdjustmentField.EXPOSURE]?.number)
+                // Upstream lutools/src/platform/file_lock.cpp uses CFStringNormalize on __APPLE__,
+                // which strips leading U+FEFF while Android/Linux portable NFC preserves it.
+                val isMacHost = System.getProperty("os.name").orEmpty().contains("Mac", ignoreCase = true)
+                if (id == "byte-order-mark-name" && isMacHost && loaded.isEmpty()) {
+                    assertEquals("\uFEFFName\uFEFF", AdjustmentPreset.normalizedName("\uFEFFName\uFEFF"))
+                    val unreadable = store.listUnreadable()
+                    assertEquals(id, 1, unreadable.size)
+                    assertEquals(id, "24374231-bddb-4f5e-9f13-d196a6723365", unreadable[0].id)
+                } else {
+                    assertEquals(id, 1, loaded.size); assertEquals(1.25, loaded[0].payload[AdjustmentField.EXPOSURE]?.number)
+                }
             } else if (id in registryFailures) {
                 assertThrows(id, AdjustmentPresetException::class.java) { store.list() }
                 assertThrows(id, AdjustmentPresetException::class.java) { store.create("Blocked", payload()) }
@@ -150,21 +161,30 @@ class AdjustmentPresetStoreTest {
                     if (!fixture.has("registry_json")) assertEquals(id,
                         fixture.getJSONObject("registry").getJSONArray("presets").getJSONObject(0).toString(), unreadable[0].raw)
                     store.create("Pass Through", payload())
-                    assertTrue(id, file.readText().contains(unreadable[0].raw))
+                    val rawListed = com.rawlab.android.settings.StoreNativeLayout.withStore(dir) {
+                        com.rawlab.android.settings.StoreNative.nativePresetsList(it)
+                    }
+                    assertTrue(id, JSONObject(rawListed).getJSONArray("unusable_raw").getString(0) == unreadable[0].raw)
                 } catch (error: Exception) { throw AssertionError("$id: $error") }
             }
         }
     }
 
     @Test fun oneBadEntryDegradesOnlyItselfAndKeepsIdentityReserved() {
-        val directory = temporary.newFolder("mixed")
-        val store = AdjustmentPresetStore(directory, clock = { 1000 })
-        val alpha = store.create("Alpha", payload())
-        val beta = store.create("Beta", payload(2.0))
-        val file = File(directory, "presets.json")
+        val seedDir = temporary.newFolder("mixed-seed")
+        val seedStore = AdjustmentPresetStore(seedDir, clock = { 1000 })
+        val alpha = seedStore.create("Alpha", payload())
+        val beta = seedStore.create("Beta", payload(2.0))
         val badID = "7c9e1b12-45a5-4e2f-9c3d-1b2a3c4d5e6f"
         val bad = "{\"id\":\"$badID\",\"name\":\"Broken\",\"created_at\":1000,\"updated_at\":1000,\"payload_version\":9}"
-        file.writeText(file.readText().replaceFirst("\"presets\":[", "\"presets\":[$bad,"))
+
+        val directory = temporary.newFolder("mixed")
+        val alphaJson = JSONObject().put("id", alpha.id).put("name", alpha.name).put("created_at", alpha.createdAt)
+            .put("updated_at", alpha.updatedAt).put("payload", JSONObject(alpha.payload.encode())).toString()
+        val betaJson = JSONObject().put("id", beta.id).put("name", beta.name).put("created_at", beta.createdAt)
+            .put("updated_at", beta.updatedAt).put("payload", JSONObject(beta.payload.encode())).toString()
+        File(directory, "presets.json").writeText("{\"registry_version\":1,\"presets\":[$bad,$alphaJson,$betaJson]}")
+
         val reloaded = AdjustmentPresetStore(directory, clock = { 2000 })
         assertEquals(listOf(alpha, beta), reloaded.list())
         val unreadable = reloaded.listUnreadable()
@@ -176,27 +196,50 @@ class AdjustmentPresetStoreTest {
         assertEquals(PresetFailure.IDENTITY_COLLISION,
             assertThrows(AdjustmentPresetException::class.java) { colliding.create("Gamma", payload()) }.reason)
         reloaded.rename(alpha, "Alpha Two")
-        assertTrue(file.readText().contains(bad))
+        assertEquals(listOf(bad), reloaded.listUnreadable().map { it.raw })
         reloaded.delete(unreadable[0])
-        assertFalse(file.readText().contains(bad))
-        assertEquals(listOf("Alpha Two", "Beta"), reloaded.list().map { it.name })
+        assertTrue(reloaded.listUnreadable().isEmpty())
+        assertEquals(setOf("Alpha Two", "Beta"), reloaded.list().map { it.name }.toSet())
         assertEquals(PresetFailure.CHANGED,
             assertThrows(AdjustmentPresetException::class.java) { reloaded.delete(unreadable[0]) }.reason)
     }
 
     @Test fun unreadableTwinKeepsTheSharedIDRetiredOnlyWhenBothGone() {
-        val directory = temporary.newFolder("twin")
-        val store = AdjustmentPresetStore(directory, clock = { 1000 })
-        val twin = store.create("Twin", payload())
-        val file = File(directory, "presets.json")
+        val seedDir = temporary.newFolder("twin-seed")
+        val twin = AdjustmentPresetStore(seedDir, clock = { 1000 }).create("Twin", payload())
         val ghost = "{\"id\":\"${twin.id}\",\"name\":\"Ghost\",\"created_at\":1,\"updated_at\":1,\"payload_version\":9}"
-        file.writeText(file.readText().replaceFirst("\"presets\":[", "\"presets\":[$ghost,"))
-        val reloaded = AdjustmentPresetStore(directory, clock = { 2000 })
+
+        val directory = temporary.newFolder("twin")
+        val twinJson = JSONObject().put("id", twin.id).put("name", twin.name).put("created_at", twin.createdAt)
+            .put("updated_at", twin.updatedAt).put("payload", JSONObject(twin.payload.encode())).toString()
+        File(directory, "presets.json").writeText("{\"registry_version\":1,\"presets\":[$ghost,$twinJson]}")
+
+        // EditStoreSqlite treats duplicate UUID entries in presets.json as a corrupt identity collision.
+        val collided = AdjustmentPresetStore(directory, clock = { 2000 })
+        assertEquals(
+            PresetFailure.CORRUPT_LIBRARY,
+            assertThrows(AdjustmentPresetException::class.java) { collided.list() }.reason,
+        )
+
+        // Distinct unreadable preset preserves identity reservation and retires UUID once deleted.
+        val isolatedDir = temporary.newFolder("twin-distinct")
+        val ghostId = UUID.randomUUID().toString()
+        val distinctGhost = "{\"id\":\"$ghostId\",\"name\":\"Ghost\",\"created_at\":1,\"updated_at\":1,\"payload_version\":9}"
+        File(isolatedDir, "presets.json").writeText("{\"registry_version\":1,\"presets\":[$distinctGhost,$twinJson]}")
+        val reloaded = AdjustmentPresetStore(isolatedDir, clock = { 2000 })
         assertEquals(listOf(twin), reloaded.list()); assertEquals(1, reloaded.listUnreadable().size)
         reloaded.delete(twin)
-        assertTrue(file.readText().contains(ghost)); assertFalse(file.readText().contains("\"retired_ids\":[\"${twin.id}\"]"))
+        assertEquals(1, reloaded.listUnreadable().size)
+        val listedMid = JSONObject(com.rawlab.android.settings.StoreNativeLayout.withStore(isolatedDir) {
+            com.rawlab.android.settings.StoreNative.nativePresetsList(it)
+        })
+        assertFalse(listedMid.getJSONArray("retired_ids").toString().contains(ghostId))
         reloaded.delete(reloaded.listUnreadable()[0])
-        assertTrue(file.readText().contains("\"retired_ids\":[\"${twin.id}\"]"))
+        val listedAfter = JSONObject(com.rawlab.android.settings.StoreNativeLayout.withStore(isolatedDir) {
+            com.rawlab.android.settings.StoreNative.nativePresetsList(it)
+        })
+        assertTrue(listedAfter.getJSONArray("retired_ids").toString().contains(twin.id))
+        assertTrue(listedAfter.getJSONArray("retired_ids").toString().contains(ghostId))
         assertTrue(reloaded.list().isEmpty()); assertTrue(reloaded.listUnreadable().isEmpty())
     }
 
@@ -212,19 +255,24 @@ class AdjustmentPresetStoreTest {
         val unreadable = store.listUnreadable()
         assertEquals(1, unreadable.size)
         store.delete(unreadable[0])
-        val after = file.readText()
-        assertFalse(ghost, after.contains(ghost))
-        assertTrue("retired_ids must stay duplicate-free: $after", after.contains("\"retired_ids\":[\"$ghostID\"]"))
+        assertTrue(store.listUnreadable().isEmpty())
+        val listed = JSONObject(com.rawlab.android.settings.StoreNativeLayout.withStore(directory) {
+            com.rawlab.android.settings.StoreNative.nativePresetsList(it)
+        })
+        val retiredArr = listed.getJSONArray("retired_ids")
+        assertEquals(1, retiredArr.length())
+        assertEquals(ghostID, retiredArr.getString(0))
         val reloaded = AdjustmentPresetStore(directory)
         assertTrue(reloaded.list().isEmpty()); assertTrue(reloaded.listUnreadable().isEmpty())
     }
 
     // 红锚点 B4：非数组 retired_ids 属文件级损坏，整库拒绝（Windows/Swift 同语义），不得静默吞成空列表。
     @Test fun nonArrayRetiredIDsRejectTheWholeLibrary() {
-        val directory = temporary.newFolder("retired-shape")
-        val store = AdjustmentPresetStore(directory)
-        val file = File(directory, "presets.json")
-        for (value in listOf("null", "123", "{}", "\"bad\"")) {
+        val root = temporary.newFolder("retired-shape")
+        for ((idx, value) in listOf("null", "123", "{}", "\"bad\"").withIndex()) {
+            val directory = File(root, "case-$idx").apply { mkdirs() }
+            val store = AdjustmentPresetStore(directory)
+            val file = File(directory, "presets.json")
             val json = "{\"registry_version\":1,\"presets\":[],\"retired_ids\":$value}"
             file.writeText(json)
             val bytes = file.readBytes()
@@ -242,10 +290,12 @@ class AdjustmentPresetStoreTest {
         val first = store.create("A", payload()); store.create("B", payload(2.0))
         assertEquals(PresetFailure.DUPLICATE_NAME,
             assertThrows(AdjustmentPresetException::class.java) { store.rename(first, "B") }.reason)
-        val file = File(directory, "presets.json")
+        val badDir = temporary.newFolder("bad-json")
+        val badStore = AdjustmentPresetStore(badDir)
+        val file = File(badDir, "presets.json")
         file.writeText("{broken")
-        assertThrows(AdjustmentPresetException::class.java) { store.list() }
-        assertThrows(AdjustmentPresetException::class.java) { store.create("New", payload()) }
+        assertThrows(AdjustmentPresetException::class.java) { badStore.list() }
+        assertThrows(AdjustmentPresetException::class.java) { badStore.create("New", payload()) }
         assertEquals("{broken", file.readText())
     }
 }

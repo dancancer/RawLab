@@ -85,7 +85,8 @@ struct GeometryDraftProjection {
 }
 
 struct GeometryDraftImage: View {
-    let image: UIImage
+    let image: UIImage?
+    var surface: IOSurfaceFrame? = nil
     let hdr: HDRPresentation?
     let hdrDisplay: HDRDisplayState
     let layout: GeometryDraftProjection.Layout
@@ -93,7 +94,8 @@ struct GeometryDraftImage: View {
     var body: some View {
         Group {
             if let hdr { HDRCanvas(presentation: hdr, state: hdrDisplay) }
-            else { Image(uiImage: image).resizable().interpolation(.high) }
+            else if let surface { SDRSurfaceCanvas(surface: surface, fallbackImage: { image?.cgImage }) }
+            else if let image { Image(uiImage: image).resizable().interpolation(.high) }
         }
         .frame(width: layout.imageSize.width, height: layout.imageSize.height)
         .accessibilityElement(children: .ignore)

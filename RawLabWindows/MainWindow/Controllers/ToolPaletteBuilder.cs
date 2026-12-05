@@ -1,0 +1,834 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace RawLab.Windows;
+
+internal sealed class ToolPaletteBuilder
+{
+    private readonly Dictionary<Parameter, (Button Button, AdjustmentRing Ring)> toolButtons = [];
+    private readonly Dictionary<PhotoEffectTool, (Button Button, AdjustmentRing Ring)> effectToolButtons = [];
+    private readonly Dictionary<ToneControlParameter, (Button Button, AdjustmentRing Ring)> toneToolButtons = [];
+    private readonly Dictionary<AtmosphereParameter, (Button Button, AdjustmentRing Ring)> atmosphereToolButtons = [];
+    private readonly Dictionary<HDRRenditionParameter, (Button Button, AdjustmentRing Ring)> hdrRenditionToolButtons = [];
+    private readonly Dictionary<EditorAdjustmentGroup, Button> groupButtons = [];
+    private readonly Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> workspaceTools = [];
+    private readonly Dictionary<string, Button> filmButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Button> recipeButtons = new();
+
+    private Button? importLookButton;
+    private Button? presetLibraryButton;
+
+    internal Dictionary<Parameter, (Button Button, AdjustmentRing Ring)> ToolButtons => toolButtons;
+    internal Dictionary<PhotoEffectTool, (Button Button, AdjustmentRing Ring)> EffectToolButtons => effectToolButtons;
+    internal Dictionary<ToneControlParameter, (Button Button, AdjustmentRing Ring)> ToneToolButtons => toneToolButtons;
+    internal Dictionary<AtmosphereParameter, (Button Button, AdjustmentRing Ring)> AtmosphereToolButtons => atmosphereToolButtons;
+    internal Dictionary<HDRRenditionParameter, (Button Button, AdjustmentRing Ring)> HdrRenditionToolButtons => hdrRenditionToolButtons;
+    internal Dictionary<EditorAdjustmentGroup, Button> GroupButtons => groupButtons;
+    internal Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> WorkspaceTools => workspaceTools;
+    internal Dictionary<string, Button> FilmButtons => filmButtons;
+    internal Dictionary<string, Button> RecipeButtons => recipeButtons;
+    internal Button? ImportLookButton => importLookButton;
+    internal Button? PresetLibraryButton => presetLibraryButton;
+
+    internal void BuildTools(
+        StackPanel toolsPanel,
+        WrapPanel groupsPanel,
+        FrameworkElement toolBody,
+        Button filmCategory, AdjustmentRing filmRing,
+        Button masterRecipeCategory, AdjustmentRing masterRecipeRing,
+        Button hslCategory, AdjustmentRing hslRing,
+        Button whiteBalanceCategory, AdjustmentRing whiteBalanceRing,
+        Button denoiseCategory, AdjustmentRing denoiseRing,
+        Button gradingCategory, AdjustmentRing gradingRing,
+        Button pointColorCategory, AdjustmentRing pointColorRing,
+        Button selectiveColorCategory, AdjustmentRing selectiveColorRing,
+        Button bwMixerCategory, AdjustmentRing bwMixerRing,
+        Button calibrationCategory, AdjustmentRing calibrationRing,
+        Button geometryCategory, AdjustmentRing geometryRing,
+        Button perspectiveCategory,
+        Button lensCategory, AdjustmentRing lensRing,
+        ScrollViewer toolsScroller,
+        InspectorToolController inspector,
+        Func<string, object> findResource,
+        Action<EditorAdjustmentTool> selectTool,
+        Action<EditorAdjustmentGroup> selectGroup,
+        Action preserveQuickPresetInputs,
+        Action toggleQuickPresets,
+        Action refreshQuickPresets)
+    {
+        toolsPanel.Children.Clear();
+        toolButtons.Clear();
+        effectToolButtons.Clear();
+        toneToolButtons.Clear();
+        atmosphereToolButtons.Clear();
+        hdrRenditionToolButtons.Clear();
+
+        toolsPanel.Children.Add(filmCategory);
+        toolsPanel.Children.Add(masterRecipeCategory);
+        foreach (var id in new[]
+        {
+            Parameter.Strength, Parameter.Exposure, Parameter.Highlights, Parameter.Shadows, Parameter.Contrast,
+            Parameter.ToneCurve, Parameter.Saturation, Parameter.Sharpening
+        })
+        {
+            if (id == Parameter.Sharpening)
+            {
+                toolsPanel.Children.Add(hslCategory);
+                toolsPanel.Children.Add(whiteBalanceCategory);
+                toolsPanel.Children.Add(denoiseCategory);
+            }
+            var spec = ParameterSpec.All[(int)id];
+            var ring = new AdjustmentRing { Width = 18, Height = 18, Compact = true };
+            var grid = new Grid();
+            grid.Children.Add(ring);
+            grid.Children.Add(new EditorIcon { Kind = spec.Id.ToString(), Width = 16, Height = 16 });
+            var caption = new TextBlock
+            {
+                Text = Loc.Text(id == Parameter.ToneCurve ? "曲线" : spec.Title),
+                TextWrapping = TextWrapping.NoWrap,
+                TextAlignment = TextAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(grid);
+            stack.Children.Add(caption);
+            var button = new Button
+            {
+                Content = stack,
+                Style = (Style)findResource("ToolButton"),
+                ToolTip = Loc.Text(id == Parameter.ToneCurve ? "曲线" : spec.Title)
+            };
+            AutomationProperties.SetName(button, Loc.Text(id == Parameter.ToneCurve ? "曲线" : spec.Title));
+            button.Click += (_, _) => selectTool(InspectorToolController.ToolFor(spec.Id));
+            toolsPanel.Children.Add(button);
+            toolButtons[spec.Id] = (button, ring);
+        }
+
+        foreach (var (tool, title, icon) in new[]
+        {
+            (PhotoEffectTool.Vignette, Loc.Text("暗角"), "Vignette"),
+            (PhotoEffectTool.Grain, Loc.Text("颗粒"), "Grain")
+        })
+        {
+            var ring = new AdjustmentRing { Width = 18, Height = 18, Compact = true };
+            var grid = new Grid();
+            grid.Children.Add(ring);
+            grid.Children.Add(new EditorIcon { Kind = icon, Width = 16, Height = 16 });
+            var caption = new TextBlock
+            {
+                Text = title,
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(grid);
+            stack.Children.Add(caption);
+            var button = new Button { Content = stack, Style = (Style)findResource("ToolButton"), ToolTip = title };
+            AutomationProperties.SetName(button, title);
+            AutomationProperties.SetAutomationId(button, tool.ToString());
+            button.Click += (_, _) => selectTool(tool == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain);
+            toolsPanel.Children.Add(button);
+            effectToolButtons[tool] = (button, ring);
+        }
+
+        foreach (var spec in ToneControlSpec.All)
+        {
+            var ring = new AdjustmentRing { Width = 18, Height = 18, Compact = true };
+            var grid = new Grid();
+            grid.Children.Add(ring);
+            grid.Children.Add(new EditorIcon { Kind = spec.Id.ToString(), Width = 16, Height = 16 });
+            var caption = new TextBlock
+            {
+                Text = Loc.Text(spec.Title),
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(grid);
+            stack.Children.Add(caption);
+            var button = new Button { Content = stack, Style = (Style)findResource("ToolButton"), ToolTip = Loc.Text(spec.Title) };
+            AutomationProperties.SetName(button, Loc.Text(spec.Title));
+            button.Click += (_, _) => selectTool(EditorAdjustmentRules.ToolFor(spec.Id));
+            toneToolButtons[spec.Id] = (button, ring);
+        }
+
+        foreach (var spec in AtmosphereSpec.All)
+        {
+            var ring = new AdjustmentRing { Width = 18, Height = 18, Compact = true };
+            var grid = new Grid();
+            grid.Children.Add(ring);
+            grid.Children.Add(new EditorIcon { Kind = spec.Id.ToString(), Width = 16, Height = 16 });
+            var caption = new TextBlock
+            {
+                Text = Loc.Text(spec.Title),
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(grid);
+            stack.Children.Add(caption);
+            var button = new Button { Content = stack, Style = (Style)findResource("ToolButton"), ToolTip = Loc.Text(spec.Title) };
+            AutomationProperties.SetName(button, Loc.Text(spec.Title));
+            button.Click += (_, _) => selectTool(EditorAdjustmentRules.ToolFor(spec.Id));
+            atmosphereToolButtons[spec.Id] = (button, ring);
+        }
+
+        foreach (var spec in HDRRenditionSpec.All)
+        {
+            var ring = new AdjustmentRing { Width = 18, Height = 18, Compact = true };
+            var grid = new Grid();
+            grid.Children.Add(ring);
+            grid.Children.Add(new EditorIcon { Kind = EditorAdjustmentRules.ToolFor(spec.Id).ToString(), Width = 16, Height = 16 });
+            var caption = new TextBlock
+            {
+                Text = Loc.Text(spec.Title),
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(grid);
+            stack.Children.Add(caption);
+            var button = new Button { Content = stack, Style = (Style)findResource("ToolButton"), ToolTip = Loc.Text(spec.Title) };
+            AutomationProperties.SetName(button, Loc.Text(spec.Title));
+            button.Click += (_, _) => selectTool(EditorAdjustmentRules.ToolFor(spec.Id));
+            hdrRenditionToolButtons[spec.Id] = (button, ring);
+        }
+
+        toolsPanel.Children.Add(geometryCategory);
+        toolsPanel.Children.Add(lensCategory);
+
+        BuildWorkspaceNavigation(
+            toolsPanel, groupsPanel, toolBody,
+            filmCategory, filmRing,
+            masterRecipeCategory, masterRecipeRing,
+            whiteBalanceCategory, whiteBalanceRing,
+            gradingCategory, gradingRing,
+            hslCategory, hslRing,
+            pointColorCategory, pointColorRing,
+            selectiveColorCategory, selectiveColorRing,
+            bwMixerCategory, bwMixerRing,
+            calibrationCategory, calibrationRing,
+            denoiseCategory, denoiseRing,
+            geometryCategory, geometryRing,
+            perspectiveCategory,
+            lensCategory, lensRing,
+            toolsScroller, inspector, findResource, selectGroup, preserveQuickPresetInputs, toggleQuickPresets, refreshQuickPresets);
+    }
+
+    private void BuildWorkspaceNavigation(
+        StackPanel toolsPanel,
+        WrapPanel groupsPanel,
+        FrameworkElement toolBody,
+        Button filmCategory, AdjustmentRing filmRing,
+        Button masterRecipeCategory, AdjustmentRing masterRecipeRing,
+        Button whiteBalanceCategory, AdjustmentRing whiteBalanceRing,
+        Button gradingCategory, AdjustmentRing gradingRing,
+        Button hslCategory, AdjustmentRing hslRing,
+        Button pointColorCategory, AdjustmentRing pointColorRing,
+        Button selectiveColorCategory, AdjustmentRing selectiveColorRing,
+        Button bwMixerCategory, AdjustmentRing bwMixerRing,
+        Button calibrationCategory, AdjustmentRing calibrationRing,
+        Button denoiseCategory, AdjustmentRing denoiseRing,
+        Button geometryCategory, AdjustmentRing geometryRing,
+        Button perspectiveCategory,
+        Button lensCategory, AdjustmentRing lensRing,
+        ScrollViewer toolsScroller,
+        InspectorToolController inspector,
+        Func<string, object> findResource,
+        Action<EditorAdjustmentGroup> selectGroup,
+        Action preserveQuickPresetInputs,
+        Action toggleQuickPresets,
+        Action refreshQuickPresets)
+    {
+        groupsPanel.Children.Clear();
+        groupButtons.Clear();
+        workspaceTools.Clear();
+
+        foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
+        {
+            var button = new Button { Style = (Style)findResource("ToolButton"), MinHeight = 30, MaxWidth = 248 };
+            button.Content = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(button, "editor.group." + EditorAdjustmentRules.Id(group));
+            button.Click += (_, _) => selectGroup(group);
+            groupButtons[group] = button;
+            groupsPanel.Children.Add(button);
+        }
+
+        workspaceTools[EditorAdjustmentTool.Film] = (filmCategory, filmRing);
+        workspaceTools[EditorAdjustmentTool.MasterRecipe] = (masterRecipeCategory, masterRecipeRing);
+        workspaceTools[EditorAdjustmentTool.WhiteBalance] = (whiteBalanceCategory, whiteBalanceRing);
+        workspaceTools[EditorAdjustmentTool.ColorGrading] = (gradingCategory, gradingRing);
+        workspaceTools[EditorAdjustmentTool.Hsl] = (hslCategory, hslRing);
+        workspaceTools[EditorAdjustmentTool.PointColor] = (pointColorCategory, pointColorRing);
+        workspaceTools[EditorAdjustmentTool.SelectiveColor] = (selectiveColorCategory, selectiveColorRing);
+        workspaceTools[EditorAdjustmentTool.BwMixer] = (bwMixerCategory, bwMixerRing);
+        workspaceTools[EditorAdjustmentTool.CameraCalibration] = (calibrationCategory, calibrationRing);
+        workspaceTools[EditorAdjustmentTool.Denoise] = (denoiseCategory, denoiseRing);
+        workspaceTools[EditorAdjustmentTool.Geometry] = (geometryCategory, geometryRing);
+        workspaceTools[EditorAdjustmentTool.Lens] = (lensCategory, lensRing);
+
+        foreach (var (parameter, controls) in toolButtons) workspaceTools[InspectorToolController.ToolFor(parameter)] = controls;
+        foreach (var (parameter, controls) in toneToolButtons) workspaceTools[EditorAdjustmentRules.ToolFor(parameter)] = controls;
+        foreach (var (parameter, controls) in atmosphereToolButtons) workspaceTools[EditorAdjustmentRules.ToolFor(parameter)] = controls;
+        foreach (var (parameter, controls) in hdrRenditionToolButtons) workspaceTools[EditorAdjustmentRules.ToolFor(parameter)] = controls;
+        foreach (var (tool, controls) in effectToolButtons) workspaceTools[tool == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain] = controls;
+
+        foreach (var (tool, controls) in workspaceTools)
+        {
+            AutomationProperties.SetAutomationId(controls.Button, tool.ToString());
+            StyleInspectorTool(controls.Button);
+        }
+        StyleInspectorTool(perspectiveCategory);
+
+        // 同一描述表决定工具顺序、默认工具与重置范围。
+        toolsPanel.Children.Clear();
+        foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
+        {
+            foreach (var tool in EditorAdjustmentRules.Tools(group))
+            {
+                toolsPanel.Children.Add(workspaceTools[tool].Button);
+                if (tool == EditorAdjustmentTool.Geometry) toolsPanel.Children.Add(perspectiveCategory);
+            }
+        }
+
+        presetLibraryButton = new Button
+        {
+            Content = new TextBlock { Text = Loc.Text("我的预设"), TextWrapping = TextWrapping.Wrap },
+            Style = (Style)findResource("ToolButton"),
+            MinHeight = 32,
+            HorizontalContentAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetName(presetLibraryButton, Loc.Text("我的预设"));
+        AutomationProperties.SetAutomationId(presetLibraryButton, "preset.quick.open");
+        presetLibraryButton.PreviewMouseDown += (_, _) => preserveQuickPresetInputs();
+        presetLibraryButton.PreviewGotKeyboardFocus += (_, _) => preserveQuickPresetInputs();
+        presetLibraryButton.Click += (_, _) => toggleQuickPresets();
+        toolsPanel.Children.Add(presetLibraryButton);
+        if (inspector.QuickPresetsVisible) refreshQuickPresets();
+        _ = toolBody;
+        _ = toolsScroller;
+    }
+
+    internal static void StyleInspectorTool(Button button)
+    {
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        if (button.Content is not StackPanel stack || stack.Children.Count != 2 ||
+            stack.Children[1] is not TextBlock title) return;
+        var icon = stack.Children[0];
+        stack.Children.Clear();
+        var row = new DockPanel { IsHitTestVisible = false };
+        DockPanel.SetDock(icon, Dock.Left);
+        row.Children.Add(icon);
+        title.TextWrapping = TextWrapping.Wrap;
+        title.TextAlignment = TextAlignment.Left;
+        row.Children.Add(title);
+        button.Content = row;
+    }
+
+    internal void PositionInspectorContent(
+        StackPanel toolsPanel,
+        FrameworkElement toolBody,
+        ScrollViewer toolsScroller,
+        Button filmCategory,
+        Button lensCategory,
+        InspectorToolController inspector)
+    {
+        var index = toolsPanel.Children.IndexOf(toolBody);
+        if (inspector.ExpandedGroup != null)
+        {
+            var anchor = inspector.QuickPresetsVisible ? presetLibraryButton :
+                inspector.ExpandedGroup == EditorAdjustmentGroup.Geometry ? lensCategory :
+                inspector.CurrentTool == EditorAdjustmentTool.Strength ? filmCategory :
+                workspaceTools.GetValueOrDefault(inspector.CurrentTool).Button;
+            var after = anchor == null ? -1 : toolsPanel.Children.IndexOf(anchor);
+            if (index != after + 1 || index < 0)
+            {
+                if (index >= 0) toolsPanel.Children.RemoveAt(index);
+                after = anchor == null ? -1 : toolsPanel.Children.IndexOf(anchor);
+                toolsPanel.Children.Insert(after + 1, toolBody);
+            }
+        }
+        if (inspector.ScrolledGroup != inspector.ExpandedGroup)
+        {
+            inspector.ScrolledGroup = inspector.ExpandedGroup;
+            toolsScroller.ScrollToTop();
+        }
+    }
+
+    internal void BuildFilms(
+        Panel filmStrip,
+        Panel unreadableLooksPanel,
+        FrameworkElement lookEmpty,
+        Button lookImport,
+        Button lookEmptyAction,
+        FrameworkElement lookSearchClear,
+        InspectorToolController inspector,
+        Func<string, object> findResource,
+        bool hasFile,
+        bool exporting,
+        bool transformActive,
+        Func<bool> resolveTransformDraft,
+        Func<bool> isRawOrNoFile,
+        Action<Adjustments> clearMasterRecipe,
+        Action<FilmEntry> selectFilm,
+        Action<string> renameImportedLook,
+        Action<UnreadableLook> removeUnreadableLook)
+    {
+        filmStrip.Children.Clear();
+        filmButtons.Clear();
+        importLookButton = lookImport;
+        var visible = inspector.VisibleBrowserFilms();
+        lookEmptyAction.Content = Loc.Text(string.IsNullOrWhiteSpace(inspector.LookQuery) ? "全部外观" : "清除搜索");
+        lookSearchClear.Visibility = string.IsNullOrWhiteSpace(inspector.LookQuery) ? Visibility.Collapsed : Visibility.Visible;
+        var ordered = inspector.LookCategory == LookBrowserCategory.Recent
+            ? visible
+            : FilmGrouping.Arrange(visible, film => film.Path == null, film => film.Group).Select(item => item.Value);
+
+        foreach (var film in ordered)
+        {
+            var stack = new StackPanel();
+            var artwork = new Grid { Width = 46, Height = 46 };
+            if (film.Artwork != null && File.Exists(film.Artwork))
+                artwork.Children.Add(new Image { Source = new BitmapImage(new Uri(film.Artwork)), Width = 46, Height = 46 });
+            else
+                artwork.Children.Add(new EditorIcon { Kind = film.Path == null ? "Neutral" : "Film", Width = 28, Height = 46 });
+
+            if (film.CompatibilityMode != 0)
+            {
+                var badge = new EditorIcon { Kind = "Clipping", Width = 18, Height = 18 };
+                badge.SetResourceReference(TextElement.ForegroundProperty, "Accent");
+                var backing = new Border
+                {
+                    Child = badge,
+                    Padding = new Thickness(3),
+                    CornerRadius = new CornerRadius(3),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                backing.SetResourceReference(Border.BackgroundProperty, "Surface");
+                AutomationProperties.SetName(backing, Loc.Text("兼容导入"));
+                artwork.Children.Add(backing);
+            }
+
+            stack.Children.Add(artwork);
+            var displayName = film.Path == null ? Loc.Text("中性") : film.Name;
+            if (film.CompatibilityMode != 0)
+                displayName += " · " + Loc.Text(film.CompatibilityMode == 8 ? "近似基础 · 未验证" : "兼容导入 · 未验证");
+            else if (film.AppearanceUnverified)
+                displayName += " · " + Loc.Text("效果未验证");
+
+            var caption = new TextBlock
+            {
+                Text = displayName,
+                MinHeight = 29,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 5, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            stack.Children.Add(caption);
+
+            var button = new Button
+            {
+                Content = stack,
+                Style = (Style)findResource("QuietButton"),
+                Padding = new Thickness(3, 5, 3, 5),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                ToolTip = displayName
+            };
+            AutomationProperties.SetName(button, displayName);
+            if (film.Path != null && !InspectorToolController.IsBuiltInLook(film.Path))
+            {
+                var menu = new ContextMenu();
+                var rename = new MenuItem { Header = Loc.Text("重命名外观") };
+                AutomationProperties.SetAutomationId(rename, "look.rename.open");
+                rename.Click += (_, _) => renameImportedLook(film.Path);
+                menu.Items.Add(rename);
+                button.ContextMenu = menu;
+            }
+            button.Click += (_, _) => selectFilm(film);
+            filmStrip.Children.Add(button);
+            filmButtons[film.Path ?? ""] = button;
+        }
+
+        BuildUnreadableLooks(unreadableLooksPanel, inspector, findResource, exporting, transformActive, removeUnreadableLook);
+        lookEmpty.Visibility = visible.Count == 0 && unreadableLooksPanel.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        _ = hasFile;
+        _ = resolveTransformDraft;
+        _ = isRawOrNoFile;
+        _ = clearMasterRecipe;
+    }
+
+    private static void BuildUnreadableLooks(
+        Panel unreadableLooksPanel,
+        InspectorToolController inspector,
+        Func<string, object> findResource,
+        bool exporting,
+        bool transformActive,
+        Action<UnreadableLook> removeUnreadableLook)
+    {
+        unreadableLooksPanel.Children.Clear();
+        var unreadable = inspector.LookLibrary?.ListUnreadable() ?? Array.Empty<UnreadableLook>();
+        var show = unreadable.Count > 0 &&
+            inspector.LookCategory is LookBrowserCategory.All or LookBrowserCategory.Custom &&
+            string.IsNullOrWhiteSpace(inspector.LookQuery);
+        unreadableLooksPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+
+        var index = 0;
+        var rowIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var bad in unreadable)
+        {
+            index++;
+            var rowId = bad.Id is { Length: > 0 } badId && Guid.TryParseExact(badId, "D", out _) && rowIds.Add(badId)
+                ? badId
+                : "unreadable." + index;
+            var displayName = !string.IsNullOrWhiteSpace(bad.Name) ? Loc.Format("{0}（损坏）", bad.Name) : Loc.Text("损坏的预设");
+            var row = new Border { Padding = new Thickness(0, 6, 0, 6), Opacity = 0.75 };
+            AutomationProperties.SetAutomationId(row, "looks.unreadable.row." + rowId);
+            var dock = new DockPanel();
+            var delete = new Button
+            {
+                Content = Loc.Text("删除"),
+                Style = (Style)findResource("ToolButton"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+                IsEnabled = !exporting && !transformActive
+            };
+            AutomationProperties.SetAutomationId(delete, "looks.unreadable.delete." + rowId);
+            AutomationProperties.SetName(delete, Loc.Text("删除"));
+            delete.Click += (_, _) => removeUnreadableLook(bad);
+            DockPanel.SetDock(delete, Dock.Right);
+            dock.Children.Add(delete);
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var title = new TextBlock { Text = displayName, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+            title.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            labels.Children.Add(title);
+            var warning = new TextBlock { Text = Loc.Text("本地记录损坏。"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+            warning.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            warning.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            labels.Children.Add(warning);
+            dock.Children.Add(labels);
+            var stack = new StackPanel();
+            stack.Children.Add(new Separator { Margin = new Thickness(0, 0, 0, 6) });
+            stack.Children.Add(dock);
+            row.Child = stack;
+            unreadableLooksPanel.Children.Add(row);
+        }
+    }
+
+    internal void BuildMasterRecipes(
+        Panel recipeStrip,
+        Func<string, object> findResource,
+        Action<MasterRecipe?> selectRecipe)
+    {
+        Add(null);
+        foreach (var recipe in MasterRecipe.All) Add(recipe);
+
+        void Add(MasterRecipe? recipe)
+        {
+            var content = new StackPanel();
+            var artwork = new Grid { Width = 46, Height = 46 };
+            if (recipe != null && File.Exists(recipe.ArtworkPath))
+                artwork.Children.Add(new Image { Source = new BitmapImage(new Uri(recipe.ArtworkPath)), Width = 46, Height = 46 });
+            else
+                artwork.Children.Add(new EditorIcon { Kind = recipe == null ? "Neutral" : "Photo", Width = 28, Height = 46 });
+            content.Children.Add(artwork);
+            var title = new TextBlock
+            {
+                Text = Loc.Text(recipe?.Name ?? "无配方"),
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 5, 0, 0)
+            };
+            title.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            content.Children.Add(title);
+            var caption = new TextBlock
+            {
+                Text = Loc.Text(recipe?.Subtitle ?? "中性直出"),
+                MinHeight = 28,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            content.Children.Add(caption);
+            var button = new Button
+            {
+                Content = content,
+                Style = (Style)findResource("QuietButton"),
+                Padding = new Thickness(3, 5, 3, 5),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                ToolTip = recipe == null ? Loc.Text("中性直出") : $"{Loc.Text(recipe.Name)} · {Loc.Text(recipe.Summary)}"
+            };
+            AutomationProperties.SetAutomationId(button, "recipe." + (recipe?.Id ?? "neutral"));
+            AutomationProperties.SetName(button, Loc.Text(recipe?.Name ?? "无配方"));
+            button.Click += (_, _) => selectRecipe(recipe);
+            recipeStrip.Children.Add(button);
+            recipeButtons[recipe?.Id ?? ""] = button;
+        }
+    }
+
+    internal static void UpdateParameterToolRing(
+        Parameter id,
+        (Button Button, AdjustmentRing Ring) controls,
+        bool hasFile,
+        bool exporting,
+        bool hdrEditing,
+        EditorToolMode toolMode,
+        HDRRenditionParameter? selectedHdrRenditionParameter,
+        ToneControlParameter? selectedToneParameter,
+        AtmosphereParameter? selectedAtmosphereParameter,
+        Parameter selectedParameter,
+        Adjustments settings)
+    {
+        controls.Button.IsEnabled = hasFile && !exporting && (!hdrEditing || HDRSettings.Supports(id));
+        var selected = toolMode == EditorToolMode.Parameter && selectedHdrRenditionParameter == null &&
+            selectedToneParameter == null && selectedAtmosphereParameter == null && id == selectedParameter;
+        controls.Button.Tag = selected ? "selected" : null;
+        controls.Ring.Selected = selected;
+        var p = ParameterSpec.All[(int)id];
+        var range = NumericRange.For(p);
+        var origin = range.Position(p.ToDisplay(settings.Default(id)));
+        var offset = range.Position(p.ToDisplay(settings[id])) - origin;
+        controls.Ring.Progress = id == Parameter.ToneCurve && !settings.EditingCurve.IsDefault
+            ? settings.EditingCurve.Progress
+            : offset == 0
+                ? (id == Parameter.Sharpening && !hdrEditing && !settings.SharpenV2.IsDefault ? 1 : 0)
+                : offset / (offset < 0 ? origin : 1 - origin);
+        controls.Ring.InvalidateVisual();
+    }
+
+    internal static void UpdateToneToolRing(
+        ToneControlParameter id,
+        (Button Button, AdjustmentRing Ring) controls,
+        EditorAdjustmentTool currentTool,
+        bool hasFile,
+        bool exporting,
+        bool hdrEditing,
+        Adjustments settings)
+    {
+        var selected = currentTool == EditorAdjustmentRules.ToolFor(id);
+        controls.Button.IsEnabled = hasFile && !exporting && (!hdrEditing || HDRSettings.Supports(id));
+        controls.Button.Tag = selected ? "selected" : null;
+        controls.Ring.Selected = selected;
+        controls.Ring.Progress = settings.EditingToneValue(id) / 100;
+        controls.Ring.InvalidateVisual();
+    }
+
+    internal static void UpdateAtmosphereToolRing(
+        AtmosphereParameter id,
+        (Button Button, AdjustmentRing Ring) controls,
+        EditorAdjustmentTool currentTool,
+        bool hasFile,
+        bool exporting,
+        bool hdrEditing,
+        Adjustments settings)
+    {
+        var selected = currentTool == EditorAdjustmentRules.ToolFor(id);
+        controls.Button.IsEnabled = hasFile && !exporting && (!hdrEditing || id != AtmosphereParameter.Texture);
+        controls.Button.Tag = selected ? "selected" : null;
+        controls.Ring.Selected = selected;
+        controls.Ring.Progress = settings.EditingAtmosphereValue(id) / 100;
+        controls.Ring.InvalidateVisual();
+    }
+
+    internal static void UpdateHdrRenditionToolRing(
+        HDRRenditionParameter id,
+        (Button Button, AdjustmentRing Ring) controls,
+        EditorAdjustmentTool currentTool,
+        bool hasFile,
+        bool exporting,
+        bool hdrEditing,
+        Adjustments settings)
+    {
+        var selected = currentTool == EditorAdjustmentRules.ToolFor(id);
+        var renditionSpec = HDRRenditionSpec.For(id);
+        controls.Button.IsEnabled = hasFile && !exporting && hdrEditing;
+        controls.Button.Tag = selected ? "selected" : null;
+        controls.Ring.Selected = selected;
+        var val = settings.EditingHDRRenditionValue(id);
+        controls.Ring.Progress = val / renditionSpec.Max;
+        controls.Ring.InvalidateVisual();
+    }
+
+    internal static void RefreshUnavailableToolReasons(
+        StackPanel toolsPanel,
+        string? file,
+        Adjustments settings,
+        bool exporting,
+        Button lensCategory,
+        Button whiteBalanceCategory,
+        Button geometryCategory,
+        Button filmCategory,
+        Button masterRecipeCategory)
+    {
+        var hdr = settings.IsHDREditing;
+        var raster = file != null && LibraryEntry.IsRaster(file);
+        foreach (var button in toolsPanel.Children.OfType<Button>())
+        {
+            string? reason = null;
+            if (file != null && !exporting)
+            {
+                if (hdr && !button.IsEnabled) reason = "HDR 模式暂不支持此工具。";
+                else if (ReferenceEquals(button, lensCategory) && PhotoInput.IsNormalX3f(file, settings)) reason = "此输入不支持镜头校正";
+                else if (ReferenceEquals(button, whiteBalanceCategory) && !hdr && !raster && settings.AsShot == null) reason = "此照片没有可用的相机白平衡校准。";
+            }
+            AutomationProperties.SetHelpText(button, reason == null ? "" : Loc.Text(reason));
+            ToolTipService.SetShowOnDisabled(button, true);
+            if (reason != null) button.ToolTip = Loc.Text(reason);
+            else if (ReferenceEquals(button, geometryCategory)) button.SetResourceReference(FrameworkElement.ToolTipProperty, "裁切、旋转、翻转和拉直");
+            else if (ReferenceEquals(button, lensCategory)) button.SetResourceReference(FrameworkElement.ToolTipProperty, "镜头匹配");
+            else if (ReferenceEquals(button, filmCategory)) button.SetResourceReference(FrameworkElement.ToolTipProperty, "选择胶片模拟");
+            else if (ReferenceEquals(button, masterRecipeCategory)) button.SetResourceReference(FrameworkElement.ToolTipProperty, "选择大师配方");
+            else button.ToolTip = AutomationProperties.GetName(button);
+        }
+    }
+
+    internal void RefreshWorkspaceNavigation(
+        SavedEdit? edit,
+        bool dragFastPath,
+        bool hasFile,
+        bool exporting,
+        bool closing,
+        bool hdrEditing,
+        bool aiRunning,
+        bool lensEnabled,
+        InspectorToolController inspector,
+        StackPanel toolsPanel,
+        FrameworkElement toolBody,
+        ScrollViewer toolsScroller,
+        Button filmCategory,
+        Button lensCategory,
+        Button perspectiveCategory,
+        FrameworkElement lookStrengthRow,
+        FrameworkElement quickPresetContainer,
+        FrameworkElement hdrLookPanel,
+        FrameworkElement quickPresetSurface,
+        IReadOnlyList<FrameworkElement> allInspectorPanels)
+    {
+        if (!hdrEditing && inspector.ExpandedGroup == EditorAdjustmentGroup.HdrRendition)
+            inspector.ExpandedGroup = EditorAdjustmentGroup.Light;
+        var activeTool = inspector.CurrentTool;
+        var activeGroup = inspector.ExpandedGroup ?? EditorAdjustmentRules.GroupFor(activeTool);
+        if (!string.Equals(inspector.LastNavigationLanguage, Loc.Language, StringComparison.Ordinal))
+        {
+            inspector.LastNavigationLanguage = Loc.Language;
+            inspector.ModificationCache.Invalidate();
+        }
+        var scope = inspector.ModificationCache.Update(
+            edit,
+            hdrEditing,
+            dragFastPath,
+            activeGroup,
+            activeTool,
+            out var modifiedGroups,
+            out var modifiedTools);
+        bool ModifiedGroup(EditorAdjustmentGroup group) => modifiedGroups.TryGetValue(group, out var value) && value;
+        bool ModifiedTool(EditorAdjustmentTool tool) => modifiedTools.TryGetValue(tool, out var value) && value;
+        var expandedGroup = inspector.ExpandedGroup;
+
+        void UpdateGroupButton(EditorAdjustmentGroup group, Button button)
+        {
+            button.Visibility = EditorAdjustmentRules.IsGroupVisible(group, hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
+            var modified = ModifiedGroup(group);
+            var selected = expandedGroup == group;
+            ((TextBlock)button.Content).Text = Loc.Text(EditorAdjustmentRules.Title(group)) + (modified ? " •" : "");
+            button.Tag = selected ? "selected" : null;
+            AutomationProperties.SetName(button, Loc.Text(EditorAdjustmentRules.Title(group)));
+            AutomationProperties.SetItemStatus(button, string.Join(" · ", new[]
+            {
+                selected ? Loc.Format("收起{0}组", Loc.Text(EditorAdjustmentRules.Title(group))) : Loc.Format("展开{0}组", Loc.Text(EditorAdjustmentRules.Title(group))),
+                modified ? Loc.Text("已调整") : ""
+            }.Where(value => value.Length > 0)));
+            button.IsEnabled = hasFile && !exporting && inspector.PendingAllReset == null;
+        }
+
+        void UpdateWorkspaceTool(EditorAdjustmentTool tool, (Button Button, AdjustmentRing Ring) controls)
+        {
+            controls.Button.Visibility = tool != EditorAdjustmentTool.Strength && expandedGroup == EditorAdjustmentRules.GroupFor(tool)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            // 导航刷新沿用镜头面板的输入约束，避免重新启用普通图片的 RAW 工具。
+            controls.Button.IsEnabled = hasFile && !exporting && (tool != EditorAdjustmentTool.Lens || lensEnabled) &&
+                (!hdrEditing || EditorAdjustmentRules.HdrRenditionParameterFor(tool) != null || tool is EditorAdjustmentTool.Exposure or EditorAdjustmentTool.Highlights or EditorAdjustmentTool.Shadows or
+                    EditorAdjustmentTool.Contrast or EditorAdjustmentTool.BlackPoint or EditorAdjustmentTool.WhitePoint or EditorAdjustmentTool.ToneCurve or
+                    EditorAdjustmentTool.Saturation or EditorAdjustmentTool.WhiteBalance or EditorAdjustmentTool.Geometry or
+                    EditorAdjustmentTool.Vibrance or EditorAdjustmentTool.Hsl or EditorAdjustmentTool.ColorGrading or
+                    EditorAdjustmentTool.Vignette or EditorAdjustmentTool.Grain or EditorAdjustmentTool.Clarity or
+                    EditorAdjustmentTool.Dehaze or EditorAdjustmentTool.Sharpening or EditorAdjustmentTool.Denoise);
+            var modified = ModifiedTool(tool);
+            controls.Ring.Progress = modified ? (controls.Ring.Progress == 0 ? 1 : controls.Ring.Progress) : 0;
+            controls.Ring.InvalidateVisual();
+            AutomationProperties.SetItemStatus(controls.Button, string.Join(" · ", new[]
+            {
+                activeTool == tool ? Loc.Text("当前工具") : "",
+                modified ? Loc.Text("已调整") : ""
+            }.Where(value => value.Length > 0)));
+        }
+
+        if (scope == InspectorRefreshScope.DragFastPath)
+        {
+            if (groupButtons.TryGetValue(activeGroup, out var activeGroupButton))
+                UpdateGroupButton(activeGroup, activeGroupButton);
+            if (workspaceTools.TryGetValue(activeTool, out var activeControls))
+                UpdateWorkspaceTool(activeTool, activeControls);
+            if (lookStrengthRow.Visibility == Visibility.Visible && groupButtons.TryGetValue(EditorAdjustmentGroup.Looks, out var looksButton))
+                UpdateGroupButton(EditorAdjustmentGroup.Looks, looksButton);
+            return;
+        }
+
+        foreach (var (group, button) in groupButtons) UpdateGroupButton(group, button);
+        foreach (var (tool, controls) in workspaceTools) UpdateWorkspaceTool(tool, controls);
+        if (presetLibraryButton is { } presetBtn)
+        {
+            presetBtn.Visibility = expandedGroup == EditorAdjustmentGroup.Looks ? Visibility.Visible : Visibility.Collapsed;
+            presetBtn.IsEnabled = hasFile && !exporting;
+            presetBtn.Tag = inspector.QuickPresetsVisible ? "selected" : null;
+        }
+        var expanded = expandedGroup != null;
+        var quickVisible = inspector.QuickPresetsVisible;
+        quickPresetContainer.Visibility = expanded && quickVisible ? Visibility.Visible : Visibility.Collapsed;
+        hdrLookPanel.Visibility = expanded && quickVisible && hdrEditing ? Visibility.Visible : Visibility.Collapsed;
+        quickPresetSurface.Visibility = expanded && quickVisible ? Visibility.Visible : Visibility.Collapsed;
+        quickPresetSurface.IsEnabled = hasFile && !exporting && !closing && !aiRunning;
+        if (expanded && quickVisible)
+        {
+            foreach (var panel in allInspectorPanels)
+                panel.Visibility = Visibility.Collapsed;
+            foreach (var controls in workspaceTools.Values)
+            {
+                controls.Button.Tag = null;
+                controls.Ring.Selected = false;
+                controls.Ring.InvalidateVisual();
+            }
+        }
+        var showStrength = expandedGroup == EditorAdjustmentGroup.Looks && !hdrEditing && !quickVisible;
+        lookStrengthRow.Visibility = showStrength ? Visibility.Visible : Visibility.Collapsed;
+        toolsScroller.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        PositionInspectorContent(toolsPanel, toolBody, toolsScroller, filmCategory, lensCategory, inspector);
+        perspectiveCategory.Visibility = expandedGroup == EditorAdjustmentGroup.Geometry ? Visibility.Visible : Visibility.Collapsed;
+        if (!expanded)
+        {
+            foreach (var panel in allInspectorPanels)
+                panel.Visibility = Visibility.Collapsed;
+        }
+    }
+}

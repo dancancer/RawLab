@@ -42,48 +42,13 @@ class EditRecordFixtureTest {
     // -----------------------------------------------------------------------
     // Divergence ledger (populated ONLY from observed red anchors)
     // -----------------------------------------------------------------------
-    private val maxKnownEditRecordDivergences = 8
+    private val maxKnownEditRecordDivergences = 1
 
     private val knownEditRecordDivergences: Map<String, EditRecordDivergence> = mapOf(
         "x1-record-root-unknown-field" to EditRecordDivergence(
             ledgerId = "EDIT-DIV-AND-X1-02",
-            reason = "EditStore.read rejects unknown per-record property suffixes outside recordSuffixes instead of tolerating Tier 1 record-level extensions.",
-            expectedObservedSubstring = "Unknown edit record field",
-        ),
-        "x1-settings-root-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-03",
-            reason = "StructuredSettingsCodec enforces closed keys on v2 settings root instead of tolerating Tier 1 unknown settings keys.",
-            expectedObservedSubstring = "Unknown or missing settings field",
-        ),
-        "x1-tone-controls-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-04",
-            reason = "StructuredSettingsCodec enforces closed keys on tone extension object.",
-            expectedObservedSubstring = "Unknown or missing settings field",
-        ),
-        "x1-atmosphere-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-05",
-            reason = "StructuredSettingsCodec enforces closed keys on atmosphere extension object.",
-            expectedObservedSubstring = "Unknown or missing settings field",
-        ),
-        "x1-geometry-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-06",
-            reason = "StructuredSettingsCodec enforces closed keys on geometry extension object.",
-            expectedObservedSubstring = "Unknown or missing settings field",
-        ),
-        "x1-lens-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-07",
-            reason = "StructuredSettingsCodec enforces closed keys on lens extension object.",
-            expectedObservedSubstring = "Unknown or missing settings field",
-        ),
-        "x1-denoise-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-08",
-            reason = "StructuredSettingsCodec enforces closed keys on denoise extension object.",
-            expectedObservedSubstring = "Unknown or missing settings field",
-        ),
-        "x1-effects-unknown-field" to EditRecordDivergence(
-            ledgerId = "EDIT-DIV-AND-X1-09",
-            reason = "StructuredSettingsCodec enforces closed keys on effects extension object.",
-            expectedObservedSubstring = "Unknown or missing settings field",
+            reason = "Android legacy edits.properties migration in EditStoreSqlite rejects unknown per-record property suffixes outside recordSuffixes.",
+            expectedObservedSubstring = "UnusableEditRecordException",
         ),
     )
 
@@ -875,6 +840,24 @@ class EditRecordFixtureTest {
         file.outputStream().use { props.store(it, null) }
     }
 
+    private fun seedLegacyProperties(dir: File, records: Map<PhotoIdentity, EditSettings>): File {
+        File(dir, "Edits").deleteRecursively()
+        val file = File(dir, "edits.properties")
+        val props = Properties().apply { setProperty("format.version", "1") }
+        records.forEach { (id, settings) ->
+            props.setProperty("record.${encodeB64(id)}.values", StructuredSettingsCodec.encode(settings, "photo_edit"))
+        }
+        storeProperties(file, props)
+        return file
+    }
+
+    private fun prepareFreshMigration(dir: File) {
+        File(dir, "Edits").deleteRecursively()
+    }
+
+    private fun exportedSnapshot(dir: File): JSONObject =
+        JSONObject(StoreNativeLayout.withStore(dir) { StoreNative.nativeEditsExportSnapshot(it) })
+
     private fun mutateV2Record(file: File, identity: PhotoIdentity, transform: (JSONObject, JSONObject) -> Unit) {
         val props = loadProperties(file)
         val encKey = "record.${encodeB64(identity)}.values"
@@ -1036,14 +1019,12 @@ class EditRecordFixtureTest {
                 val preserveRawDiskEntry = sc.optBoolean("preserve_raw_disk_entry", false)
 
                 val dir = File(tempRoot, "x1-$id").apply { mkdirs() }
-                val store = EditStore(dir)
                 val targetId = PhotoIdentity("content://test/t-$id")
                 val sibId = PhotoIdentity("content://test/s-$id")
                 val sibBuilt = buildSettings(byId.getValue("raster-sdr-neutral"))
-                store.save(targetId, buildSettings(baseRec))
-                store.save(sibId, sibBuilt)
-                val file = File(dir, "edits.properties")
+                val file = seedLegacyProperties(dir, mapOf(targetId to buildSettings(baseRec), sibId to sibBuilt))
                 mutateUnknownScope(file, targetId, scope, key, value)
+                prepareFreshMigration(dir)
 
                 when (expectPolicy) {
                     "load_preserving_values" -> evaluate(id, EvalCatchScope.EXPECTATION_OR_PERSISTENCE_REJECTION) {
@@ -1052,11 +1033,11 @@ class EditRecordFixtureTest {
                         check(reopened.readState(sibId, isX3f = false).settings != null, "$id: sibling null")
                         if (preserveRawDiskEntry) {
                             reopened.save(sibId, sibBuilt.copy(exposure = 1.25f))
-                            val futureSibEnc = encodeB64(PhotoIdentity("content://test/future_sibling"))
-                            check(
-                                loadProperties(file).getProperty("record.$futureSibEnc.values") != null,
-                                "$id: unknown sibling entry must remain preserved across sibling save",
-                            )
+                            val futKey = "content://test/future_sibling"
+                            val snap = exportedSnapshot(dir)
+                            val preserved = snap.getJSONObject("unusable").has(futKey) ||
+                                snap.getJSONObject("records").has(futKey)
+                            check(preserved, "$id: unknown sibling entry must remain preserved across sibling save")
                         }
                         verifySettings(loaded, baseRec)
                     }
@@ -1068,10 +1049,12 @@ class EditRecordFixtureTest {
                         check(reopened.readState(sibId, isX3f = false).settings != null, "$id: healthy sibling must stay readable")
                         if (preserveRawDiskEntry) {
                             reopened.save(sibId, sibBuilt.copy(exposure = 1.25f))
-                            val afterProps = loadProperties(file)
+                            val snap = exportedSnapshot(dir)
+                            val preserved = snap.getJSONObject("unusable").has(targetId.value) ||
+                                snap.getJSONObject("records").has(targetId.value)
                             check(
-                                afterProps.getProperty("record.${encodeB64(targetId)}.values") != null,
-                                "$id: rejected Tier 2 raw entry must remain preserved on disk across sibling save",
+                                preserved,
+                                "$id: rejected Tier 2 raw entry must remain preserved in SQLite across sibling save",
                             )
                         }
                     }
@@ -1092,8 +1075,8 @@ class EditRecordFixtureTest {
                 checkSetup(built.clarity != 0f && built.dehaze != 0f, "$id: non-default atmosphere required")
                 checkSetup(built.colorGrading != ColorGradingSettings(), "$id: non-default grading required")
                 checkSetup(built.curve != ToneCurveSettings(), "$id: non-default curve required")
-                EditStore(dir).save(pid, built)
-                mutateV2Record(File(dir, "edits.properties"), pid) { _, s ->
+                val file = seedLegacyProperties(dir, mapOf(pid to built))
+                mutateV2Record(file, pid) { _, s ->
                     listOf("x3fMode", "masterRecipeSettingsVersion", "atmosphere", "colorGrading",
                         "curve", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
                         "sharpenV2", "filmOptics", "hdr", "sdrSnapshot", "proRAWDecodeVersion").forEach { key ->
@@ -1101,6 +1084,7 @@ class EditRecordFixtureTest {
                         s.remove(key)
                     }
                 }
+                prepareFreshMigration(dir)
                 evaluate(id, EvalCatchScope.EXPECTATION_OR_PERSISTENCE_REJECTION) {
                     val loaded = openStoreChecked(dir).readState(pid, isX3f = false).settings
                         ?: throw ExpectationMismatchException("$id: stripped-optional v2 record decoded null")
@@ -1190,14 +1174,12 @@ class EditRecordFixtureTest {
                         val dir = File(tempRoot, "c-$id").apply { mkdirs() }
                         val targetId = PhotoIdentity("content://test/fut-$id")
                         val sibId = PhotoIdentity("content://test/sib-$id")
-                        val store = EditStore(dir)
                         val sibBuilt = buildSettings(sibRec)
-                        store.save(targetId, buildSettings(baseRec))
-                        store.save(sibId, sibBuilt)
-                        val file = File(dir, "edits.properties")
+                        val file = seedLegacyProperties(dir, mapOf(targetId to buildSettings(baseRec), sibId to sibBuilt))
                         mutateV2Record(file, targetId) { _, s ->
                             s.put("processing", JSONObject().put("family", "rawlab").put("version", 99).put("quality", "standard"))
                         }
+                        prepareFreshMigration(dir)
                         evaluate(id) {
                             val reopened = openStoreChecked(dir)
                             var threw = false
@@ -1205,8 +1187,7 @@ class EditRecordFixtureTest {
                             check(threw, "$id: processing.version=99 must throw UnusableEditRecordException")
                             check(reopened.readState(sibId, isX3f = false).settings != null, "$id: healthy sibling must stay readable")
                             reopened.save(sibId, sibBuilt.copy(exposure = 1.5f))
-                            val afterProps = loadProperties(file)
-                            check(afterProps.getProperty("record.${encodeB64(targetId)}.values") != null, "$id: future record preserved")
+                            check(exportedSnapshot(dir).getJSONObject("unusable").has(targetId.value), "$id: future record preserved")
                         }
                     }
                     "corrupt_entry" -> {
@@ -1214,14 +1195,12 @@ class EditRecordFixtureTest {
                         val dir = File(tempRoot, "c-$id").apply { mkdirs() }
                         val targetId = PhotoIdentity("content://test/bad-$id")
                         val sibId = PhotoIdentity("content://test/sib2-$id")
-                        val store = EditStore(dir)
                         val sibBuilt = buildSettings(sibRec)
-                        store.save(targetId, buildSettings(baseRec))
-                        store.save(sibId, sibBuilt)
-                        val file = File(dir, "edits.properties")
+                        val file = seedLegacyProperties(dir, mapOf(targetId to buildSettings(baseRec), sibId to sibBuilt))
                         val props = loadProperties(file)
                         props.setProperty("record.${encodeB64(targetId)}.values", "corrupt-entry-payload")
                         storeProperties(file, props)
+                        prepareFreshMigration(dir)
                         evaluate(id) {
                             val reopened = openStoreChecked(dir)
                             var threw = false
@@ -1229,14 +1208,14 @@ class EditRecordFixtureTest {
                             check(threw, "$id: corrupt entry must throw UnusableEditRecordException")
                             check(reopened.readState(sibId, isX3f = false).settings != null, "$id: healthy sibling readable")
                             reopened.save(sibId, sibBuilt.copy(exposure = 1.1f))
-                            check(file.readText().contains("corrupt-entry-payload"), "$id: corrupt bytes preserved across sibling save")
+                            val rawUnusable = exportedSnapshot(dir).getJSONObject("unusable").getString(targetId.value)
+                            check(rawUnusable.contains("corrupt-entry-payload"), "$id: corrupt bytes preserved across sibling save")
                         }
                     }
                     "negative_zero" -> {
                         val dir = File(tempRoot, "c-$id").apply { mkdirs() }
                         val pid = PhotoIdentity("content://test/nz-$id")
-                        EditStore(dir).save(pid, buildSettings(baseRec).copy(exposure = 0f))
-                        val file = File(dir, "edits.properties")
+                        val file = seedLegacyProperties(dir, mapOf(pid to buildSettings(baseRec).copy(exposure = 0f)))
                         val props = loadProperties(file)
                         val key = "record.${encodeB64(pid)}.values"
                         val raw = props.getProperty(key) ?: throw HarnessSetupException("Missing $key")
@@ -1244,6 +1223,7 @@ class EditRecordFixtureTest {
                         checkSetup(mutated.contains("\"exposure\":-0.0,"), "$id: test setup failed to inject -0.0")
                         props.setProperty(key, mutated)
                         storeProperties(file, props)
+                        prepareFreshMigration(dir)
                         val expectObj = sc.getJSONObject("expect")
                         val assertSignBit = expectObj.optBoolean("assert_sign_bit_positive", false)
                         evaluate(id) {
@@ -1270,10 +1250,7 @@ class EditRecordFixtureTest {
                 val dir = File(tempRoot, "b-$id").apply { mkdirs() }
                 val targetId = PhotoIdentity("content://test/bt-$id")
                 val sibId = PhotoIdentity("content://test/bs-$id")
-                val store = EditStore(dir)
-                store.save(targetId, buildSettings(baseRec))
-                store.save(sibId, buildSettings(sibRec))
-                val file = File(dir, "edits.properties")
+                val file = seedLegacyProperties(dir, mapOf(targetId to buildSettings(baseRec), sibId to buildSettings(sibRec)))
                 mutateV2Record(file, targetId) { _, s ->
                     when (mKind) {
                         "out_of_range" -> when (val field = mut.getString("field")) {
@@ -1297,6 +1274,7 @@ class EditRecordFixtureTest {
                         else -> throw HarnessSetupException("Unhandled boundary mutation: $mKind")
                     }
                 }
+                prepareFreshMigration(dir)
                 evaluate(id) {
                     val reopened = openStoreChecked(dir)
                     var threw = false

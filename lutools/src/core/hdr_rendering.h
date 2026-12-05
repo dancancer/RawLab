@@ -7,6 +7,7 @@
 #include "core/photo_tone_curve.h"
 #include "core/hdr_detail.h"
 #include "core/render_params.h"
+#include "sony2fuji/gpu/lut_gpu.h"
 
 #include "sony2fuji/common.h"
 #include "core/photo_geometry.h"
@@ -84,9 +85,11 @@ struct HDRRenderOptions {
 // 来源为已定向、显示参考的扩展线性 sRGB。非法输入抛 invalid_argument，
 // 数值溢出抛 overflow_error，分配失败保留 bad_alloc；来源始终不变。
 HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& options);
+HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& options, GpuMode gpuMode);
 // A uniquely owned source may transfer its two pixel vectors into the result.
 // Callers that need the source after rendering must use the const& overload.
 HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& options);
+HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& options, GpuMode gpuMode);
 struct HDRRoiSpec {
     double normX0 = 0.0;
     double normY0 = 0.0;

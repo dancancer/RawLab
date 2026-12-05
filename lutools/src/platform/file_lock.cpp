@@ -1,4 +1,5 @@
 #include "platform/file_lock.h"
+#include "platform/utf8_nfc.h"
 #include "core/atomic_output_transaction.h"
 
 #include <algorithm>
@@ -131,6 +132,15 @@ std::string encodeUtf8Codepoints(const std::vector<uint32_t>& cps) {
     return out;
 }
 
+bool isEphemeralSqliteSidecar(const std::string& filename) {
+    auto endsWith = [&](const char* suffix) {
+        const size_t slen = std::strlen(suffix);
+        return filename.size() > slen &&
+               filename.compare(filename.size() - slen, slen, suffix) == 0;
+    };
+    return endsWith("-wal") || endsWith("-shm") || endsWith("-journal");
+}
+
 bool isSymlinkOrReparse(const std::filesystem::path& p) {
     std::error_code ec;
     const auto st = std::filesystem::symlink_status(p, ec);
@@ -204,6 +214,9 @@ std::filesystem::path pathFromUtf8(const std::string& utf8) {
 #if defined(_WIN32)
     return std::filesystem::path(utf8ToWide(utf8));
 #else
+    if (!utf8.empty()) {
+        (void)decodeUtf8Codepoints(utf8);
+    }
     return std::filesystem::u8path(utf8);
 #endif
 }
@@ -351,8 +364,13 @@ std::filesystem::path resolveControlledSubpath(
     }
 
     const auto targetFile = targetDir / pathFromUtf8(filename);
+    const bool isSidecar = isEphemeralSqliteSidecar(filename);
     const auto fileLexStatus = std::filesystem::symlink_status(targetFile, ec);
-    if (!ec && std::filesystem::exists(fileLexStatus)) {
+    if (ec) {
+        if (isSidecar && ec == std::errc::no_such_file_or_directory) {
+            return targetFile;
+        }
+    } else if (std::filesystem::exists(fileLexStatus)) {
         if (isSymlinkOrReparse(targetFile)) {
             throw StoreError(2, "invalid_argument", "Controlled store '" + filename + "' cannot be a symbolic link");
         }
@@ -361,6 +379,14 @@ std::filesystem::path resolveControlledSubpath(
         }
         const auto resolvedFile = std::filesystem::weakly_canonical(targetFile, ec);
         if (ec || !pathsMatchControlled(resolvedFile, targetFile)) {
+            std::error_code ec2;
+            const auto afterStatus = std::filesystem::symlink_status(targetFile, ec2);
+            const bool vanished = (ec == std::errc::no_such_file_or_directory) ||
+                                  (ec2 == std::errc::no_such_file_or_directory) ||
+                                  (!ec2 && !std::filesystem::exists(afterStatus));
+            if (isSidecar && vanished) {
+                return targetFile;
+            }
             throw StoreError(2, "invalid_argument", "Controlled store '" + filename + "' escaped data_dir");
         }
     }
@@ -481,6 +507,43 @@ void atomicWriteBytes(const std::filesystem::path& targetPath, const std::string
     }
 }
 
+void atomicWriteBytesFast(const std::filesystem::path& targetPath, const std::string& bytes) {
+    AtomicOutputOptions options;
+    options.stagingPrefix = ".rawlab-notify";
+    options.stagingExtension = ".tmp";
+    options.includeDestinationFilename = true;
+    options.modePolicy = OutputModePolicy::Standard0644;
+    options.rejectSymlinkTarget = true;
+    options.createParentDirs = true;
+    options.syncFile = false;
+    options.syncParentDir = false;
+    options.winRetryOnTransient = true;
+
+    AtomicOutputTransaction tx(targetPath, options);
+    std::string errMsg;
+    auto mapFailure = [&](AtomicOutputStatus st) -> void {
+        if (st == AtomicOutputStatus::InvalidArgument) {
+            throw StoreError(2, "invalid_argument",
+                errMsg.empty() ? "Controlled store cannot be a symbolic link" : errMsg);
+        }
+        throw StoreError(6, "output_io_error",
+            errMsg.empty() ? "Failed atomic notify write" : errMsg);
+    };
+
+    const AtomicOutputStatus beginStatus = tx.begin(&errMsg);
+    if (beginStatus != AtomicOutputStatus::Ok) {
+        mapFailure(beginStatus);
+    }
+    const AtomicOutputStatus writeStatus = tx.writeAll(bytes.data(), bytes.size(), false, &errMsg);
+    if (writeStatus != AtomicOutputStatus::Ok) {
+        mapFailure(writeStatus);
+    }
+    const AtomicOutputStatus commitStatus = tx.commit({}, &errMsg);
+    if (commitStatus != AtomicOutputStatus::Ok) {
+        mapFailure(commitStatus);
+    }
+}
+
 MacFileIdentity readMacFileIdentity(const std::filesystem::path& photoPath) {
 #if defined(_WIN32)
     (void)photoPath;
@@ -575,6 +638,13 @@ WindowsFileIdentity readWindowsFileIdentity(const std::filesystem::path& photoPa
 #endif
 }
 
+std::string normalizeUtf8NfcPortable(const std::string& utf8) {
+    if (utf8.empty()) return "";
+    const auto cps = decodeUtf8Codepoints(utf8);
+    const auto nfc = detail::normalizeCodepointsNfc(cps);
+    return encodeUtf8Codepoints(nfc);
+}
+
 std::string normalizePresetNameUtf8(const std::string& rawName) {
     auto cps = decodeUtf8Codepoints(rawName);
     size_t start = 0;
@@ -630,7 +700,7 @@ std::string normalizePresetNameUtf8(const std::string& rawName) {
     normWide.resize(static_cast<size_t>(actual));
     return wideToUtf8(normWide);
 #else
-    return trimmed;
+    return encodeUtf8Codepoints(detail::normalizeCodepointsNfc(cps));
 #endif
 }
 

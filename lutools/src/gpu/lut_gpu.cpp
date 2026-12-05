@@ -4,6 +4,9 @@
 #include "gpu/lut_gpu_internal.h"
 #include "sony2fuji/lut_applicator.h"
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <string>
 
 namespace sony2fuji {
 
@@ -29,11 +32,19 @@ std::vector<float> buildLutTextureDataRGBA(const LUT3D& lut) {
 
 GpuConfig defaultGpuConfig() {
     GpuConfig config;
-#if defined(SONY2FUJI_PLATFORM_IOS) || defined(SONY2FUJI_PLATFORM_ANDROID)
     config.mode = GpuMode::Auto;
-#else
-    config.mode = GpuMode::Off;
-#endif
+    if (const char* env = std::getenv("SONY2FUJI_GPU")) {
+        std::string value(env);
+        std::transform(value.begin(), value.end(), value.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (value == "off" || value == "0" || value == "cpu") {
+            config.mode = GpuMode::Off;
+        } else if (value == "auto" || value == "1") {
+            config.mode = GpuMode::Auto;
+        } else if (value == "force" || value == "2") {
+            config.mode = GpuMode::Force;
+        }
+    }
     return config;
 }
 

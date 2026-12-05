@@ -215,12 +215,22 @@ rawlab_ios_compile_sony_ptpip() {
             return 2
             ;;
     esac
-    for source in core/sony_ptpip ffi/sony_ptpip_c; do
+    for source in core/sony_ptpip ffi/sony_ptpip_c core/sony_ptpip_session ffi/sony_ptpip_session_c core/edit_store_sqlite core/atomic_output_transaction platform/file_lock core/dcp_compiler ffi/dcp_compiler_c; do
         "${compiler_cmd[@]}" -std=c++17 -O2 \
             -isysroot "$sdk" -target "$target" \
             -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \
+            -I "$ROOT/lutools/third_party" -I "$ROOT/lutools/third_party/sqlite3" \
             -c "$ROOT/lutools/src/$source.cpp" -o "$out_dir/$(basename "$source").o"
     done
+    local c_compiler_cmd
+    case "$mode" in
+        host) c_compiler_cmd=(clang) ;;
+        sim) c_compiler_cmd=(xcrun --sdk iphonesimulator clang) ;;
+    esac
+    "${c_compiler_cmd[@]}" -O2 \
+        -isysroot "$sdk" -target "$target" \
+        -I "$ROOT/lutools/third_party/sqlite3" \
+        -c "$ROOT/lutools/third_party/sqlite3/sqlite3.c" -o "$out_dir/sqlite3.o"
 }
 
 # Usage: rawlab_ios_compile_metadata_bridge OUT_OBJ [bridge_mm] [module_cache_dir]

@@ -107,6 +107,72 @@ public final class ViewportTileCache {
         frameID = nil
     }
 
+    /// Creates an independent compact tile `CGImage` (`cropRect.width x cropRect.height`) so the parent
+    /// full-resolution `CGImage` and its `CGDataProvider` are not pinned alive by cropped tile slices.
+    public static func makeCompactTileImage(from fullCG: CGImage, cropRect: CGRect) -> CGImage? {
+        let px0 = max(0, min(fullCG.width - 1, Int(cropRect.minX.rounded(.towardZero))))
+        let py0 = max(0, min(fullCG.height - 1, Int(cropRect.minY.rounded(.towardZero))))
+        let px1 = max(px0 + 1, min(fullCG.width, Int(cropRect.maxX.rounded(.towardZero))))
+        let py1 = max(py0 + 1, min(fullCG.height, Int(cropRect.maxY.rounded(.towardZero))))
+        let tileW = px1 - px0
+        let tileH = py1 - py0
+        guard tileW > 0, tileH > 0 else { return nil }
+
+        let dstRowBytes = tileW * 4
+        if fullCG.bitsPerComponent == 8,
+           fullCG.bitsPerPixel == 32,
+           let srcData = fullCG.dataProvider?.data,
+           let srcBase = CFDataGetBytePtr(srcData) {
+            let srcStride = fullCG.bytesPerRow
+            let srcLength = CFDataGetLength(srcData)
+            let lastRowEnd = (py1 - 1) * srcStride + px1 * 4
+            if srcStride >= px1 * 4 && srcLength >= lastRowEnd {
+                var tileBytes = Data(count: dstRowBytes * tileH)
+                tileBytes.withUnsafeMutableBytes { rawDst in
+                    guard let dstBase = rawDst.baseAddress else { return }
+                    for row in 0..<tileH {
+                        let srcOffset = (py0 + row) * srcStride + px0 * 4
+                        memcpy(dstBase + row * dstRowBytes, srcBase + srcOffset, dstRowBytes)
+                    }
+                }
+                if let provider = CGDataProvider(data: tileBytes as CFData),
+                   let space = fullCG.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+                   let tile = CGImage(
+                    width: tileW,
+                    height: tileH,
+                    bitsPerComponent: 8,
+                    bitsPerPixel: 32,
+                    bytesPerRow: dstRowBytes,
+                    space: space,
+                    bitmapInfo: fullCG.bitmapInfo,
+                    provider: provider,
+                    decode: nil,
+                    shouldInterpolate: fullCG.shouldInterpolate,
+                    intent: fullCG.renderingIntent
+                   ) {
+                    return tile
+                }
+            }
+        }
+
+        let space = fullCG.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let cropped = fullCG.cropping(to: CGRect(x: px0, y: py0, width: tileW, height: tileH)),
+              let context = CGContext(
+                data: nil,
+                width: tileW,
+                height: tileH,
+                bitsPerComponent: 8,
+                bytesPerRow: dstRowBytes,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        context.interpolationQuality = .none
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: tileW, height: tileH))
+        return context.makeImage()
+    }
+
     public static func sortedTiles(_ tiles: [PhotoDetailOverlay]) -> [PhotoDetailOverlay] {
         tiles.sorted { a, b in
             let la = a.tileKey?.level ?? 0

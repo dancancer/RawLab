@@ -48,33 +48,44 @@ class EditPersistenceTest {
             EditStore(directory).save(identity, changed)
             val reopened = EditStore(directory)
             assertEquals(changed, reopened.load(identity))
-            val file = File(directory, "edits.properties")
-            val properties = java.util.Properties().also { file.inputStream().use(it::load) }
-            val key = properties.stringPropertyNames().first { it.endsWith(".values") }
-            // 独立构造旧版记录，继续验证旧 CSV 与独立扩展字段 reader。
-            properties.setProperty(key, legacyCSVSettings(changed))
-            val record = key.removeSuffix(".values")
-            properties.setProperty("$record.recipe", changed.recipeID!!)
-            properties.setProperty("$record.film", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(changed.film.toByteArray()))
-            properties.setProperty("$record.processing", changed.processing.encode())
-            properties.setProperty("$record.lens", changed.lens.encode())
-            val geometryKey = "$record.geometry"
-            properties.setProperty(geometryKey, "1,0.2,0.1,0.8,0.7,3,1,1,-10.0")
-            file.outputStream().use { properties.store(it, null) }
-            assertEquals(changed.copy(x3fMode = X3fMode.LEGACY, geometry = changed.geometry.copy(perspectiveHorizontal = 0f,
-                perspectiveVertical = 0f)), EditStore(directory).load(identity))
-            properties.setProperty(key, properties.getProperty(key).split(',').take(24).joinToString(","))
-            properties.remove(key.removeSuffix(".values") + ".lens")
-            properties.remove(geometryKey)
-            file.outputStream().use { properties.store(it, null) }
-            val legacy = EditStore(directory).load(identity)!!
-            assertEquals(0, legacy.exposureMode)
-            assertTrue(legacy.hsl.isIdentity)
-            assertEquals(LensSettings(), legacy.lens)
-            assertEquals(GeometrySettings(), legacy.geometry)
+            assertTrue(File(directory, "Edits/edits.db").isFile)
             assertNull(reopened.load(PhotoIdentity("content://media/external/images/media/8")))
             reopened.reset(identity)
             assertNull(EditStore(directory).load(identity))
+
+            // 独立构造旧版记录于新目录，验证 SQLite 首次打开无损迁移旧 CSV 与扩展字段。
+            val legacyDir = Files.createTempDirectory("rawlab-legacy-csv").toFile()
+            try {
+                val encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(identity.value.toByteArray(Charsets.UTF_8))
+                val properties = java.util.Properties()
+                val key = "record.$encoded.values"
+                properties.setProperty(key, legacyCSVSettings(changed))
+                properties.setProperty("record.$encoded.recipe", changed.recipeID!!)
+                properties.setProperty("record.$encoded.film", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(changed.film.toByteArray()))
+                properties.setProperty("record.$encoded.processing", changed.processing.encode())
+                properties.setProperty("record.$encoded.lens", changed.lens.encode())
+                properties.setProperty("record.$encoded.geometry", "1,0.2,0.1,0.8,0.7,3,1,1,-10.0")
+                val file = File(legacyDir, "edits.properties")
+                file.outputStream().use { properties.store(it, null) }
+                assertEquals(changed.copy(x3fMode = X3fMode.LEGACY, geometry = changed.geometry.copy(perspectiveHorizontal = 0f,
+                    perspectiveVertical = 0f)), EditStore(legacyDir).load(identity))
+                assertTrue(File(legacyDir, "Edits/edits.db").isFile)
+                assertTrue(File(legacyDir, "Edits/edits.properties.migrated").isFile)
+
+                val legacy24Dir = Files.createTempDirectory("rawlab-legacy-24").toFile()
+                try {
+                    val props24 = java.util.Properties()
+                    props24.setProperty(key, legacyCSVSettings(changed).split(',').take(24).joinToString(","))
+                    props24.setProperty("record.$encoded.film", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(changed.film.toByteArray()))
+                    File(legacy24Dir, "edits.properties").outputStream().use { props24.store(it, null) }
+                    val legacy = EditStore(legacy24Dir).load(identity)!!
+                    assertEquals(0, legacy.exposureMode)
+                    assertTrue(legacy.hsl.isIdentity)
+                    assertEquals(LensSettings(), legacy.lens)
+                    assertEquals(GeometrySettings(), legacy.geometry)
+                } finally { legacy24Dir.deleteRecursively() }
+            } finally { legacyDir.deleteRecursively() }
         } finally { directory.deleteRecursively() }
     }
 
@@ -134,9 +145,10 @@ class EditPersistenceTest {
             assertEquals(0.85f, loadedCsv.saturation, 1e-6f)
 
             store.save(csvIdentity, loadedCsv.copy(exposure = 0.6f))
-            val savedProps = java.util.Properties().also { propsFile.inputStream().use(it::load) }
-            assertTrue(savedProps.getProperty("record.$csvEncoded.values").startsWith("v3:"))
+            assertTrue(File(directory, "Edits/edits.db").isFile)
+            assertTrue(File(directory, "Edits/edits.properties.migrated").isFile)
             val reloadedV3 = EditStore(directory).readState(csvIdentity, isX3f = false).settings!!
+            assertEquals(0.6f, reloadedV3.exposure, 1e-6f)
             assertEquals(0.4f, reloadedV3.highlights, 1e-6f)
             assertEquals(1.25f, reloadedV3.contrast, 1e-6f)
             assertEquals(0.85f, reloadedV3.saturation, 1e-6f)

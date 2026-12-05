@@ -110,6 +110,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Looks/MacFilm.swift"
         "$ROOT/RawLabMac/Sources/Inputs/ParameterPrecision.swift"
         "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
+        "$ROOT/Shared/Native/ViewportNative.swift"
         "${HDR_SWIFT_SOURCES[@]}"
         "$ROOT/Shared/HSLTargetNative.swift"
         "$ROOT/RawLabMac/Sources/Export/BatchExportModel.swift"
@@ -155,6 +156,7 @@ rawlab_mac_render_engine_sources() {
         "$ROOT/RawLabMac/Sources/Looks/MacFilm.swift"
         "$ROOT/RawLabMac/Sources/Inputs/ParameterPrecision.swift"
         "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
+        "$ROOT/Shared/Native/ViewportNative.swift"
         "${HDR_SWIFT_SOURCES[@]}"
         "$ROOT/Shared/HSLTargetNative.swift"
     )

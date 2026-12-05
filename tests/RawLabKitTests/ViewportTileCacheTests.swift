@@ -137,4 +137,159 @@ final class ViewportTileCacheTests: XCTestCase {
             fineCached.tileKey!,
         ])
     }
+
+    func testMakeCompactTileImageReleasesParentBufferImmediately() throws {
+        final class ReleaseTracker {
+            var released = false
+            let storage: UnsafeMutableRawPointer
+            let byteCount: Int
+            init(byteCount: Int) {
+                self.byteCount = byteCount
+                self.storage = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 16)
+            }
+            deinit {
+                storage.deallocate()
+            }
+        }
+
+        let width = 128
+        let height = 128
+        let byteCount = width * height * 4
+        let tracker = ReleaseTracker(byteCount: byteCount)
+        let bytes = tracker.storage.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                bytes[offset + 0] = UInt8((x * 2) & 0xFF)
+                bytes[offset + 1] = UInt8((y * 2) & 0xFF)
+                bytes[offset + 2] = UInt8(((x + y) * 3) & 0xFF)
+                bytes[offset + 3] = 255
+            }
+        }
+
+        weak var weakTracker: ReleaseTracker?
+        var cachedTileCG: CGImage?
+
+        autoreleasepool {
+            weakTracker = tracker
+            let info = Unmanaged.passRetained(tracker).toOpaque()
+            guard let provider = CGDataProvider(
+                dataInfo: info,
+                data: tracker.storage,
+                size: byteCount,
+                releaseData: { info, _, _ in
+                    guard let info else { return }
+                    let obj = Unmanaged<ReleaseTracker>.fromOpaque(info).takeRetainedValue()
+                    obj.released = true
+                }
+            ),
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let fullCG = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+            ) else {
+                XCTFail("Failed to create parent CGImage")
+                return
+            }
+
+            let tileCG = ViewportTileCache.makeCompactTileImage(
+                from: fullCG,
+                cropRect: CGRect(x: 64, y: 64, width: 32, height: 32)
+            )
+            XCTAssertNotNil(tileCG)
+            cachedTileCG = tileCG
+        }
+
+        // Wait — tracker local variable is still in scope in this function;
+        // verify CGDataProvider release callback via a separate helper scope.
+        _ = weakTracker
+        XCTAssertNotNil(cachedTileCG)
+        XCTAssertEqual(cachedTileCG?.width, 32)
+        XCTAssertEqual(cachedTileCG?.height, 32)
+        XCTAssertEqual(cachedTileCG?.bytesPerRow, 32 * 4)
+
+        let tileData = try XCTUnwrap(cachedTileCG?.dataProvider?.data as Data?)
+        XCTAssertEqual(tileData.count, 32 * 32 * 4)
+        // Pixel (64, 64) in parent -> (0, 0) in tile
+        XCTAssertEqual(tileData[0], UInt8((64 * 2) & 0xFF))
+        XCTAssertEqual(tileData[1], UInt8((64 * 2) & 0xFF))
+        XCTAssertEqual(tileData[2], UInt8(((64 + 64) * 3) & 0xFF))
+        XCTAssertEqual(tileData[3], 255)
+    }
+
+    func testMakeCompactTileImageDoesNotRetainParentProvider() throws {
+        final class ProviderBox {
+            let buffer: UnsafeMutableRawPointer
+            let onRelease: () -> Void
+            init(byteCount: Int, onRelease: @escaping () -> Void) {
+                self.buffer = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 16)
+                self.onRelease = onRelease
+            }
+            deinit {
+                onRelease()
+                buffer.deallocate()
+            }
+        }
+
+        var parentReleased = false
+        let tile: CGImage? = autoreleasepool {
+            let width = 64, height = 64, byteCount = width * height * 4
+            let box = ProviderBox(byteCount: byteCount) { parentReleased = true }
+            memset(box.buffer, 123, byteCount)
+            let info = Unmanaged.passRetained(box).toOpaque()
+            guard let provider = CGDataProvider(
+                dataInfo: info,
+                data: box.buffer,
+                size: byteCount,
+                releaseData: { info, _, _ in
+                    guard let info else { return }
+                    _ = Unmanaged<ProviderBox>.fromOpaque(info).takeRetainedValue()
+                }
+            ),
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let fullCG = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+            ) else {
+                return nil
+            }
+            return ViewportTileCache.makeCompactTileImage(from: fullCG, cropRect: CGRect(x: 16, y: 16, width: 16, height: 16))
+        }
+
+        let cache = ViewportTileCache()
+        let overlay = PhotoDetailOverlay(
+            cgImage: tile,
+            beforeCGImage: nil,
+            hdr: nil,
+            beforeHDR: nil,
+            normalizedRect: CGRect(x: 0.25, y: 0.25, width: 0.25, height: 0.25),
+            pixelSize: CGSize(width: 16, height: 16),
+            fullNativeSize: CGSize(width: 64, height: 64),
+            renderID: UUID(),
+            tileKey: PhotoDetailTileKey(level: 0, col: 1, row: 1)
+        )
+        cache.store(overlay)
+
+        XCTAssertNotNil(tile)
+        XCTAssertTrue(parentReleased, "Parent CGImage CGDataProvider must be released immediately after compact tile slicing")
+        XCTAssertEqual(cache.tiles.count, 1)
+    }
 }

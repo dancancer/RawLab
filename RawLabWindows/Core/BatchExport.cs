@@ -1,7 +1,12 @@
 using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading.Channels;
 
 namespace RawLab.Windows;
 
@@ -171,21 +176,229 @@ public sealed class BatchJournal
     public string? LastQuarantinedPath { get; private set; }
     // 上次写出后的 stat 快照；仅当卷带 USN 变更记录时才能证明磁盘上仍是本进程写出的那份。
     private WindowsStatSnapshot? writtenStat;
+    private readonly object journalLock = new();
+    private readonly Dictionary<Guid, string> nativeGenerations = new();
     // Save() 实际执行整读盘校验的次数（测试锚点：跳过逻辑必须真的跳过）。
     public int DiskReloads { get; private set; }
     public BatchJournal(string directory) => DirectoryPath = directory;
     public void Save(BatchJob job)
+    {
+        lock (journalLock) SaveLocked(job);
+    }
+
+    private void SaveLocked(BatchJob job)
     {
         // 仅当磁盘文件带 USN 独立变化标记且与上次写出的 stat 快照逐字段一致（长度、三时戳、FileID、Usn）才跳过整读回；
         // NTFS 内核时钟以 ~15.6ms tick 印刻时戳，同 tick 等长原地覆写只能靠 USN 识破；
         // Usn==0（卷未启用 USN Journal）或 stat 不可靠时一律回读，防外部未来版本文件被静默覆盖。
         var trusted = writtenStat is { Usn: > 0 };
         if (!trusted || !WindowsFileIdentity.TryReadStat(PathName, out var current) || current != writtenStat!.Value)
-        { DiskReloads++; _ = ReadJob(); }
+        { DiskReloads++; _ = ReadJobLocked(); }
         Validate(job);
+        if (Native.IsNativeLibraryAvailable())
+        {
+            SaveNativeJob(job);
+        }
         AtomicJson.Write(PathName, job);
         WindowsFileIdentity.TryReadStat(PathName, out var written);
         writtenStat = written;
+    }
+
+    internal void RecordRow(BatchJob job, int rowIndex)
+    {
+        lock (journalLock)
+        {
+            Validate(job);
+            if (!Native.IsNativeLibraryAvailable())
+            {
+                SaveLocked(job);
+                return;
+            }
+            if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) != 0 || journal == IntPtr.Zero)
+                throw new IOException("Cannot open native batch journal.");
+            try
+            {
+                nativeGenerations.TryGetValue(job.Id, out var gen);
+                var jobJson = BuildNativeJobJson(job, gen);
+                var st = Native.sony2fuji_batch_journal_record_row_json(journal, jobJson, checked((nuint)rowIndex));
+                if (st != 0)
+                {
+                    var err = Marshal.PtrToStringUTF8(Native.sony2fuji_batch_journal_last_error(journal)) ?? "Failed to record batch row.";
+                    throw new IOException(err);
+                }
+                if (string.IsNullOrEmpty(gen))
+                {
+                    Native.DcpBlob outBlob = default;
+                    var loadSt = Native.sony2fuji_batch_journal_load_json(journal, job.Id.ToString("D"), ref outBlob, out var found);
+                    var loadedJson = Native.ConsumeBlobUtf8(ref outBlob);
+                    if (loadSt == 0 && found != 0 && !string.IsNullOrWhiteSpace(loadedJson))
+                    {
+                        CaptureNativeGeneration(job.Id, loadedJson);
+                    }
+                }
+            }
+            finally { Native.sony2fuji_batch_journal_close(journal); }
+        }
+    }
+
+    private void SaveNativeJob(BatchJob job)
+    {
+        if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) != 0 || journal == IntPtr.Zero)
+            throw new IOException("Cannot open native batch journal.");
+        try
+        {
+            nativeGenerations.TryGetValue(job.Id, out var currentGen);
+            var jobJson = BuildNativeJobJson(job, currentGen);
+            Native.DcpBlob genBlob = default;
+            var st = Native.sony2fuji_batch_journal_save_json(journal, jobJson, ref genBlob);
+            var newGen = Native.ConsumeBlobUtf8(ref genBlob);
+            if (st != 0)
+            {
+                var err = Marshal.PtrToStringUTF8(Native.sony2fuji_batch_journal_last_error(journal)) ?? "Failed to save batch job.";
+                throw new IOException(err);
+            }
+            if (!string.IsNullOrEmpty(newGen))
+            {
+                nativeGenerations[job.Id] = newGen;
+            }
+        }
+        finally { Native.sony2fuji_batch_journal_close(journal); }
+    }
+
+    private void CaptureNativeGeneration(Guid jobId, string nativeJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(nativeJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("generation", out var genEl) &&
+                genEl.ValueKind == JsonValueKind.String &&
+                genEl.GetString() is { Length: > 0 } gen)
+            {
+                nativeGenerations[jobId] = gen;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    internal static uint ComputeCrc32(byte[] data) =>
+        Native.IsNativeLibraryAvailable()
+            ? Native.sony2fuji_batch_journal_crc32(data, (nuint)data.Length)
+            : 0u;
+
+    private static string NativeFormatWire(ExportFormat format) => format switch
+    {
+        ExportFormat.Png => "png",
+        ExportFormat.RenderedDng => "rendered_dng",
+        _ => "jpeg"
+    };
+
+    private static string NativeSharpeningWire(OutputSharpening sharpening) => sharpening switch
+    {
+        OutputSharpening.Low => "low",
+        OutputSharpening.Standard => "standard",
+        OutputSharpening.High => "high",
+        _ => "off"
+    };
+
+    private static string NativeRowStatusWire(BatchStatus status) => status switch
+    {
+        BatchStatus.Running => "processing",
+        BatchStatus.Publishing => "publishing",
+        BatchStatus.Succeeded => "succeeded",
+        BatchStatus.Failed => "failed",
+        _ => "pending"
+    };
+
+    private static JsonObject ToNativeSafeSettings(AdjustmentSnapshot snapshot)
+    {
+        var node = JsonSerializer.SerializeToNode(snapshot)?.AsObject() ?? new JsonObject();
+        if (node.TryGetPropertyValue("SettingsVersion", out var sv) && sv != null && sv.GetValue<int>() > 1)
+            node["SettingsVersion"] = 1;
+        node["ai_denoise_enabled"] = snapshot.ActiveAIDenoise;
+        return node;
+    }
+
+    private static string BuildNativeJobJson(BatchJob job, string? generation = null)
+    {
+        var itemsExtra = job.Items.ToDictionary(
+            x => x.Id.ToString("D"),
+            x => new
+            {
+                selected = x.Selected,
+                identity = x.Identity,
+                completed_identity = x.CompletedIdentity,
+                validation_error = x.ValidationError,
+                hdr_jpeg_incompatible = x.HDRJpegIncompatible,
+                win_settings = x.Frozen?.Settings
+            });
+
+        var nativeJob = new Dictionary<string, object?>
+        {
+            ["version"] = job.Version,
+            ["settings_mode"] = job.Mode,
+            ["id"] = job.Id.ToString("D"),
+            ["generation"] = generation ?? "",
+            ["source"] = new
+            {
+                path = job.Source,
+                is_proraw = job.SourceIsProRAW,
+                supports_camera_hdr = job.SourceSupportsCameraHDR,
+                settings = ToNativeSafeSettings(job.Settings),
+                win_settings = job.Settings,
+                look = job.Look,
+                look_name = job.LookName,
+                output_directory = job.OutputDirectory,
+                png = job.Png,
+                started = job.Started,
+                interrupted = job.Interrupted,
+                cancelled = job.Cancelled,
+                items_extra = itemsExtra
+            },
+            ["output_format"] = NativeFormatWire(job.Format),
+            ["long_edge"] = job.LongEdge,
+            ["output_sharpening"] = NativeSharpeningWire(job.EffectiveOutputSharpening),
+            ["ai_backend"] = job.AIBackend,
+            ["ai_device_id"] = job.AIDeviceID,
+            ["global_error"] = job.Error,
+            ["rows"] = job.Items.Select(item =>
+            {
+                var row = new Dictionary<string, object?>
+                {
+                    ["id"] = item.Id.ToString("D"),
+                    ["input_path"] = item.Input,
+                    ["display_name"] = Path.GetFileName(item.Input),
+                    ["source_kind"] = PhotoInput.IsRaw(item.Input) ? "raw" : "raster",
+                    ["status"] = NativeRowStatusWire(item.Status),
+                    ["error"] = item.Error,
+                    ["output_name"] = item.Output != null ? Path.GetFileName(item.Output) : "",
+                    ["output_uri"] = item.Output,
+                    ["output_ready"] = item.Status == BatchStatus.Succeeded && item.Output != null,
+                    ["awaiting_target_settings"] = item.AwaitingTargetSettings
+                };
+                if (item.Frozen is { } f)
+                {
+                    var frozenDict = new Dictionary<string, object?>
+                    {
+                        ["version"] = f.Version,
+                        ["settings_version"] = f.SettingsVersion,
+                        ["ordinal"] = f.Ordinal,
+                        ["settings"] = ToNativeSafeSettings(f.Settings),
+                        ["look_name"] = f.LookName,
+                        ["output_format"] = NativeFormatWire(f.OutputFormat),
+                        ["output_sharpening"] = NativeSharpeningWire(f.EffectiveOutputSharpening)
+                    };
+                    if (!string.IsNullOrEmpty(f.Look)) frozenDict["look"] = f.Look;
+                    if (!string.IsNullOrEmpty(f.LookSha256)) frozenDict["look_sha256"] = f.LookSha256;
+                    if (f.LongEdge.HasValue) frozenDict["long_edge"] = f.LongEdge.Value;
+                    row["frozen"] = frozenDict;
+                }
+                return row;
+            }).ToArray()
+        };
+        return JsonSerializer.Serialize(nativeJob);
     }
 
     public void FreezeLook(BatchJob job)
@@ -200,10 +413,50 @@ public sealed class BatchJournal
     private static void Validate(BatchJob job)
     {
         job.Validate();
+        if (Native.IsNativeLibraryAvailable())
+        {
+            Native.DcpBlob normBlob = default, errBlob = default;
+            var st = Native.sony2fuji_batch_journal_validate_job_json(BuildNativeJobJson(job), ref normBlob, ref errBlob);
+            _ = Native.ConsumeBlobUtf8(ref normBlob);
+            if (st != 0)
+            {
+                var (reason, msg) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
+                throw NativeDomainHelpers.MapBatchJournalException(reason, msg);
+            }
+            _ = Native.ConsumeBlobUtf8(ref errBlob);
+        }
     }
 
     public string QuarantineCorruptJob()
     {
+        if (Native.IsNativeLibraryAvailable() && Directory.Exists(DirectoryPath))
+        {
+            if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) == 0 && journal != IntPtr.Zero)
+            {
+                try
+                {
+                    Native.DcpBlob pendBlob = default;
+                    if (Native.sony2fuji_batch_journal_pending_json(journal, ref pendBlob) == 0)
+                    {
+                        var pendJson = Native.ConsumeBlobUtf8(ref pendBlob);
+                        if (!string.IsNullOrWhiteSpace(pendJson))
+                        {
+                            using var doc = JsonDocument.Parse(pendJson);
+                            foreach (var idEl in doc.RootElement.EnumerateArray())
+                            {
+                                if (idEl.ValueKind == JsonValueKind.String && idEl.GetString() is { } jid)
+                                {
+                                    Native.DcpBlob qBlob = default;
+                                    _ = Native.sony2fuji_batch_journal_quarantine(journal, jid, ref qBlob);
+                                    _ = Native.ConsumeBlobUtf8(ref qBlob);
+                                }
+                            }
+                        }
+                    }
+                }
+                finally { Native.sony2fuji_batch_journal_close(journal); }
+            }
+        }
         if (!File.Exists(PathName)) return PathName;
         var now = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
         var baseName = $"job.json.corrupt-{now}";
@@ -214,6 +467,7 @@ public sealed class BatchJournal
             candidate = Path.Combine(DirectoryPath, $"{baseName}-{suffix++}");
         }
         File.Move(PathName, candidate);
+        nativeGenerations.Clear();
         LastQuarantinedPath = candidate;
         return candidate;
     }
@@ -234,7 +488,8 @@ public sealed class BatchJournal
     {
         if (settings.ValueKind != JsonValueKind.Object) return false;
         if (IsFutureInteger(settings, "SettingsVersion", AdjustmentSnapshot.CurrentSettingsVersion) ||
-            IsFutureInteger(settings, "settingsVersion", AdjustmentSnapshot.CurrentSettingsVersion)) return true;
+            IsFutureInteger(settings, "settingsVersion", AdjustmentSnapshot.CurrentSettingsVersion) ||
+            IsFutureInteger(settings, "settings_version", AdjustmentSnapshot.CurrentSettingsVersion)) return true;
         if (TryGetObject(settings, "Processing", out var processing) &&
             IsFutureInteger(processing, "version", ProcessingIdentity.Current.Version)) return true;
         if (IsFutureInteger(settings, "MasterRecipeSettingsVersion", 4)) return true;
@@ -247,23 +502,65 @@ public sealed class BatchJournal
         return false;
     }
 
-    private static bool IsUnsupportedFutureJournal(string path)
+    private static bool HasFutureFrozen(JsonElement frozen)
+    {
+        if (IsFutureInteger(frozen, "Version", 1) || IsFutureInteger(frozen, "version", 1) ||
+            IsFutureInteger(frozen, "SettingsVersion", 1) || IsFutureInteger(frozen, "settingsVersion", 1) ||
+            IsFutureInteger(frozen, "settings_version", 1))
+            return true;
+        return TryGetObject(frozen, "Settings", out var frozenSettings) && HasFutureSettings(frozenSettings);
+    }
+
+    internal static bool IsUnsupportedFutureJournal(string path)
     {
         try
         {
-            var text = File.ReadAllText(path);
-            using var doc = JsonDocument.Parse(text);
+            var bytes = File.ReadAllBytes(path);
+            var trimmed = Encoding.UTF8.GetString(bytes).TrimStart();
+            if (!trimmed.StartsWith('{') && Native.IsNativeLibraryAvailable())
+            {
+                if (Native.sony2fuji_batch_journal_is_future_bytes(bytes, (nuint)bytes.Length, 3) != 0)
+                    return true;
+            }
+            using var doc = JsonDocument.Parse(trimmed);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
             if (IsFutureInteger(root, "Version", 3) || IsFutureInteger(root, "version", 3)) return true;
             if (TryGetObject(root, "Settings", out var settings) && HasFutureSettings(settings)) return true;
-            if (root.TryGetProperty("Items", out var items) || root.TryGetProperty("items", out items))
+            if (TryGetObject(root, "Source", out var source))
+            {
+                if (TryGetObject(source, "Settings", out var sourceSettings) && HasFutureSettings(sourceSettings)) return true;
+                if (TryGetObject(source, "win_settings", out var winSettings) && HasFutureSettings(winSettings)) return true;
+                if (TryGetObject(source, "items_extra", out var itemsExtra))
+                {
+                    foreach (var extra in itemsExtra.EnumerateObject())
+                    {
+                        if (extra.Value.ValueKind == JsonValueKind.Object &&
+                            TryGetObject(extra.Value, "win_settings", out var itemWinSettings) &&
+                            HasFutureSettings(itemWinSettings))
+                            return true;
+                    }
+                }
+            }
+            if ((root.TryGetProperty("Items", out var items) || root.TryGetProperty("items", out items)) &&
+                items.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in items.EnumerateArray())
                 {
-                    if (!TryGetObject(item, "Frozen", out var frozen)) continue;
-                    if (IsFutureInteger(frozen, "Version", 1) || IsFutureInteger(frozen, "version", 1) ||
-                        IsFutureInteger(frozen, "SettingsVersion", 1) || IsFutureInteger(frozen, "settingsVersion", 1)) return true;
-                    if (TryGetObject(frozen, "Settings", out var frozenSettings) && HasFutureSettings(frozenSettings)) return true;
+                    if (item.ValueKind == JsonValueKind.Object &&
+                        TryGetObject(item, "Frozen", out var frozen) &&
+                        HasFutureFrozen(frozen))
+                        return true;
+                }
+            }
+            if (root.TryGetProperty("rows", out var rows) && rows.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in rows.EnumerateArray())
+                {
+                    if (row.ValueKind == JsonValueKind.Object &&
+                        TryGetObject(row, "Frozen", out var frozen) &&
+                        HasFutureFrozen(frozen))
+                        return true;
                 }
             }
             return false;
@@ -283,14 +580,41 @@ public sealed class BatchJournal
 
     private BatchJob? ReadJob()
     {
+        lock (journalLock) return ReadJobLocked();
+    }
+
+    private BatchJob? ReadJobLocked()
+    {
         // 任何一次读盘（含异常/隔离分支）都使上次写出指纹失效，后续 Save 不得沿用旧快照跳过。
         writtenStat = null;
         LastQuarantinedPath = null;
-        if (!File.Exists(PathName)) return null;
+        if (!File.Exists(PathName))
+        {
+            return ReadNativePendingJobFallback();
+        }
         try
         {
             var job = AtomicJson.Read<BatchJob>(PathName);
             Validate(job);
+            if (Native.IsNativeLibraryAvailable())
+            {
+                // Merge authoritative row status updates from the native SQLite/journal store when present.
+                if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) == 0 && journal != IntPtr.Zero)
+                {
+                    try
+                    {
+                        Native.DcpBlob outBlob = default;
+                        var st = Native.sony2fuji_batch_journal_load_json(journal, job.Id.ToString("D"), ref outBlob, out var found);
+                        var nativeJson = Native.ConsumeBlobUtf8(ref outBlob);
+                        if (st == 0 && found != 0 && !string.IsNullOrWhiteSpace(nativeJson))
+                        {
+                            CaptureNativeGeneration(job.Id, nativeJson);
+                            MergeNativeRowUpdates(job, nativeJson);
+                        }
+                    }
+                    finally { Native.sony2fuji_batch_journal_close(journal); }
+                }
+            }
             return job;
         }
         catch (Exception error) when (IsCorruptBatchEntryException(error))
@@ -303,30 +627,301 @@ public sealed class BatchJournal
         }
     }
 
+    internal static bool MergeNativeRowUpdates(BatchJob job, string nativeJson)
+    {
+        if (string.IsNullOrWhiteSpace(nativeJson)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(nativeJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("rows", out var rowsEl) || rowsEl.ValueKind != JsonValueKind.Array)
+                return false;
+
+            var itemIndexById = new Dictionary<Guid, int>(job.Items.Count);
+            for (var i = 0; i < job.Items.Count; i++)
+                itemIndexById[job.Items[i].Id] = i;
+
+            JsonElement extras = default;
+            if (root.TryGetProperty("source", out var sourceEl) && sourceEl.ValueKind == JsonValueKind.Object)
+            {
+                if (sourceEl.TryGetProperty("started", out var startedEl) && startedEl.ValueKind == JsonValueKind.True)
+                    job.Started = true;
+                if (sourceEl.TryGetProperty("cancelled", out var cancelledEl) && cancelledEl.ValueKind == JsonValueKind.True)
+                    job.Cancelled = true;
+                if (sourceEl.TryGetProperty("interrupted", out var interruptedEl) && interruptedEl.ValueKind == JsonValueKind.True)
+                    job.Interrupted = true;
+                _ = sourceEl.TryGetProperty("items_extra", out extras);
+            }
+
+            if (root.TryGetProperty("global_error", out var ge) && ge.ValueKind == JsonValueKind.String && string.IsNullOrEmpty(job.Error))
+                job.Error = ge.GetString();
+
+            var updated = false;
+            foreach (var rEl in rowsEl.EnumerateArray())
+            {
+                if (rEl.ValueKind != JsonValueKind.Object) continue;
+                if (!rEl.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String) continue;
+                if (!Guid.TryParse(idEl.GetString(), out var rowId) || !itemIndexById.TryGetValue(rowId, out var idx))
+                    continue;
+
+                var existing = job.Items[idx];
+                var nativeStatus = rEl.TryGetProperty("status", out var rst) && rst.ValueKind == JsonValueKind.String
+                    ? ParseNativeRowStatus(rst.GetString())
+                    : existing.Status;
+                var nativeOutput = rEl.TryGetProperty("output_uri", out var ou) && ou.ValueKind == JsonValueKind.String
+                    ? ou.GetString()
+                    : null;
+                var nativeError = rEl.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String
+                    ? errEl.GetString()
+                    : null;
+                var awaitingTarget = rEl.TryGetProperty("awaiting_target_settings", out var aw) && aw.ValueKind == JsonValueKind.True;
+
+                OriginalIdentity? completedIdentity = null;
+                var idKey = rowId.ToString("D");
+                if (extras.ValueKind == JsonValueKind.Object &&
+                    extras.TryGetProperty(idKey, out var extraObj) &&
+                    extraObj.ValueKind == JsonValueKind.Object &&
+                    extraObj.TryGetProperty("completed_identity", out var ciObj) &&
+                    ciObj.ValueKind == JsonValueKind.Object)
+                {
+                    completedIdentity = ciObj.Deserialize<OriginalIdentity>();
+                }
+
+                var nativeRank = RowStatusRank(nativeStatus);
+                var existingRank = RowStatusRank(existing.Status);
+                if (nativeRank > existingRank)
+                {
+                    job.Items[idx] = existing with
+                    {
+                        Status = nativeStatus,
+                        Output = nativeOutput ?? existing.Output,
+                        Error = nativeStatus == BatchStatus.Succeeded ? null : (nativeError ?? existing.Error),
+                        CompletedIdentity = completedIdentity ?? existing.CompletedIdentity,
+                        AwaitingTargetSettings = awaitingTarget || existing.AwaitingTargetSettings
+                    };
+                    updated = true;
+                }
+                else if (nativeRank == existingRank &&
+                    ((nativeOutput != null && existing.Output == null) ||
+                     (nativeError != null && existing.Error == null && nativeStatus != BatchStatus.Succeeded) ||
+                     (completedIdentity != null && existing.CompletedIdentity == null)))
+                {
+                    job.Items[idx] = existing with
+                    {
+                        Output = existing.Output ?? nativeOutput,
+                        Error = existing.Status == BatchStatus.Succeeded ? null : (existing.Error ?? nativeError),
+                        CompletedIdentity = existing.CompletedIdentity ?? completedIdentity
+                    };
+                    updated = true;
+                }
+            }
+            return updated;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static BatchStatus ParseNativeRowStatus(string? value) => value switch
+    {
+        "processing" => BatchStatus.Running,
+        "publishing" or "needs_confirmation" => BatchStatus.Publishing,
+        "succeeded" => BatchStatus.Succeeded,
+        "failed" => BatchStatus.Failed,
+        _ => BatchStatus.Waiting
+    };
+
+    private static int RowStatusRank(BatchStatus status) => status switch
+    {
+        BatchStatus.Waiting => 0,
+        BatchStatus.Running => 1,
+        BatchStatus.Publishing => 2,
+        BatchStatus.Failed => 3,
+        BatchStatus.Succeeded => 3,
+        _ => 0
+    };
+
+    private BatchJob? ReadNativePendingJobFallback()
+    {
+        if (!Native.IsNativeLibraryAvailable() || !Directory.Exists(DirectoryPath))
+            return null;
+        if (!Directory.EnumerateFiles(DirectoryPath, "*.json").Any())
+            return null;
+        if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) != 0 || journal == IntPtr.Zero)
+            return null;
+        try
+        {
+            Native.DcpBlob pendBlob = default;
+            if (Native.sony2fuji_batch_journal_pending_json(journal, ref pendBlob) != 0)
+            {
+                _ = Native.ConsumeBlobUtf8(ref pendBlob);
+                return null;
+            }
+            var pendJson = Native.ConsumeBlobUtf8(ref pendBlob);
+            if (string.IsNullOrWhiteSpace(pendJson)) return null;
+            using var idsDoc = JsonDocument.Parse(pendJson);
+            var firstId = idsDoc.RootElement.EnumerateArray().FirstOrDefault(e => e.ValueKind == JsonValueKind.String).GetString();
+            if (string.IsNullOrEmpty(firstId)) return null;
+            Native.DcpBlob jobBlob = default;
+            var st = Native.sony2fuji_batch_journal_load_json(journal, firstId, ref jobBlob, out var found);
+            var jobJson = Native.ConsumeBlobUtf8(ref jobBlob);
+            if (st != 0 || found == 0 || string.IsNullOrWhiteSpace(jobJson)) return null;
+            var parsed = ParseNativeJobJson(jobJson);
+            CaptureNativeGeneration(parsed.Id, jobJson);
+            return parsed;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        finally { Native.sony2fuji_batch_journal_close(journal); }
+    }
+
+    private static BatchJob ParseNativeJobJson(string jobJson)
+    {
+        using var doc = JsonDocument.Parse(jobJson);
+        var root = doc.RootElement;
+        var sourceEl = root.GetProperty("source");
+        var job = new BatchJob
+        {
+            Version = root.GetProperty("version").GetInt32(),
+            SettingsMode = root.GetProperty("settings_mode").GetString(),
+            Id = Guid.Parse(root.GetProperty("id").GetString()!),
+            Source = sourceEl.TryGetProperty("path", out var sp) ? sp.GetString() ?? "" : "",
+            SourceIsProRAW = sourceEl.TryGetProperty("is_proraw", out var ip) && ip.ValueKind == JsonValueKind.True,
+            SourceSupportsCameraHDR = sourceEl.TryGetProperty("supports_camera_hdr", out var sh) && sh.ValueKind == JsonValueKind.True,
+            Settings = sourceEl.TryGetProperty("win_settings", out var wst) ? wst.Deserialize<AdjustmentSnapshot>()!
+                : sourceEl.TryGetProperty("settings", out var st) ? st.Deserialize<AdjustmentSnapshot>()!
+                : new Adjustments().Capture(),
+            AIBackend = root.TryGetProperty("ai_backend", out var ab) ? ab.GetInt32() : 2,
+            AIDeviceID = root.TryGetProperty("ai_device_id", out var ad) ? ad.GetString() ?? "" : "",
+            Look = sourceEl.TryGetProperty("look", out var lk) ? lk.GetString() : null,
+            LookName = sourceEl.TryGetProperty("look_name", out var ln) ? ln.GetString() ?? "中性" : "中性",
+            OutputDirectory = sourceEl.TryGetProperty("output_directory", out var od) ? od.GetString() : null,
+            Png = sourceEl.TryGetProperty("png", out var pg) && pg.ValueKind == JsonValueKind.True,
+            OutputFormat = root.TryGetProperty("output_format", out var of) ? of.GetString() switch
+            {
+                "png" => ExportFormat.Png,
+                "rendered_dng" => ExportFormat.RenderedDng,
+                _ => ExportFormat.Jpeg
+            } : null,
+            LongEdge = root.TryGetProperty("long_edge", out var le) && le.ValueKind == JsonValueKind.Number ? le.GetInt32() : null,
+            OutputSharpening = root.TryGetProperty("output_sharpening", out var os) ? os.GetString() switch
+            {
+                "low" => OutputSharpening.Low,
+                "standard" => OutputSharpening.Standard,
+                "high" => OutputSharpening.High,
+                _ => OutputSharpening.Off
+            } : OutputSharpening.Off,
+            Started = sourceEl.TryGetProperty("started", out var st2) && st2.ValueKind == JsonValueKind.True,
+            Interrupted = sourceEl.TryGetProperty("interrupted", out var ir) && ir.ValueKind == JsonValueKind.True,
+            Cancelled = sourceEl.TryGetProperty("cancelled", out var cn) && cn.ValueKind == JsonValueKind.True,
+            Error = root.TryGetProperty("global_error", out var ge) ? ge.GetString() : null
+        };
+        if (root.TryGetProperty("rows", out var rowsEl) && rowsEl.ValueKind == JsonValueKind.Array)
+        {
+            var extras = sourceEl.TryGetProperty("items_extra", out var exEl) ? exEl : default;
+            foreach (var rEl in rowsEl.EnumerateArray())
+            {
+                var idStr = rEl.GetProperty("id").GetString()!;
+                var input = rEl.GetProperty("input_path").GetString() ?? "";
+                var extra = extras.ValueKind == JsonValueKind.Object && extras.TryGetProperty(idStr, out var ex) ? ex : default;
+                var identity = extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty("identity", out var idObj)
+                    ? idObj.Deserialize<OriginalIdentity>()!
+                    : OriginalIdentity.Read(input);
+                BatchFrozenSettings? frozen = null;
+                if (rEl.TryGetProperty("frozen", out var fEl) && fEl.ValueKind == JsonValueKind.Object)
+                {
+                    frozen = new BatchFrozenSettings
+                    {
+                        Version = fEl.GetProperty("version").GetInt32(),
+                        SettingsVersion = fEl.GetProperty("settings_version").GetInt32(),
+                        Ordinal = fEl.GetProperty("ordinal").GetInt32(),
+                        Settings = extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty("win_settings", out var fws) && fws.ValueKind == JsonValueKind.Object
+                            ? fws.Deserialize<AdjustmentSnapshot>()!
+                            : fEl.GetProperty("settings").Deserialize<AdjustmentSnapshot>()!,
+                        Look = fEl.TryGetProperty("look", out var fl) ? fl.GetString() : null,
+                        LookSha256 = fEl.TryGetProperty("look_sha256", out var fls) ? fls.GetString() : null,
+                        LookName = fEl.TryGetProperty("look_name", out var fln) ? fln.GetString() ?? "中性" : "中性",
+                        OutputFormat = fEl.TryGetProperty("output_format", out var fof) ? fof.GetString() switch
+                        {
+                            "png" => ExportFormat.Png,
+                            "rendered_dng" => ExportFormat.RenderedDng,
+                            _ => ExportFormat.Jpeg
+                        } : ExportFormat.Jpeg,
+                        LongEdge = fEl.TryGetProperty("long_edge", out var fle) && fle.ValueKind == JsonValueKind.Number ? fle.GetInt32() : null,
+                        OutputSharpening = fEl.TryGetProperty("output_sharpening", out var fos) ? fos.GetString() switch
+                        {
+                            "low" => OutputSharpening.Low,
+                            "standard" => OutputSharpening.Standard,
+                            "high" => OutputSharpening.High,
+                            _ => OutputSharpening.Off
+                        } : OutputSharpening.Off
+                    };
+                }
+                job.Items.Add(new BatchItem(Guid.Parse(idStr), input, identity)
+                {
+                    Selected = extra.ValueKind != JsonValueKind.Object || !extra.TryGetProperty("selected", out var sel) || sel.ValueKind == JsonValueKind.True,
+                    Status = rEl.TryGetProperty("status", out var rst) ? ParseNativeRowStatus(rst.GetString()) : BatchStatus.Waiting,
+                    Output = rEl.TryGetProperty("output_uri", out var ou) ? ou.GetString() : null,
+                    CompletedIdentity = extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty("completed_identity", out var ci) && ci.ValueKind == JsonValueKind.Object
+                        ? ci.Deserialize<OriginalIdentity>()
+                        : null,
+                    Error = rEl.TryGetProperty("error", out var rer) ? rer.GetString() : null,
+                    ValidationError = extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty("validation_error", out var ve) ? ve.GetString() : null,
+                    HDRJpegIncompatible = extra.ValueKind == JsonValueKind.Object && extra.TryGetProperty("hdr_jpeg_incompatible", out var hji) && hji.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? hji.GetBoolean()
+                        : null,
+                    Frozen = frozen,
+                    AwaitingTargetSettings = rEl.TryGetProperty("awaiting_target_settings", out var aw) && aw.ValueKind == JsonValueKind.True
+                });
+            }
+        }
+        job.Validate();
+        return job;
+    }
+
     public BatchJob? Load()
     {
-        var job = ReadJob();
-        if (job == null) return null;
-        if (job.LongEdge is { } edge && !ExportSize.IsValid(edge)) job.LongEdge = null;
-        for (var i = 0; i < job.Items.Count; i++)
+        lock (journalLock)
         {
-            var item = job.Items[i];
-            if (item.Status is not (BatchStatus.Running or BatchStatus.Publishing)) continue;
-            var published = item.Status == BatchStatus.Publishing && item.Output != null && File.Exists(item.Output) &&
-                item.CompletedIdentity?.SameContent(OriginalIdentity.Read(item.Output)) == true;
-            job.Items[i] = item with { Status = published ? BatchStatus.Succeeded : BatchStatus.Waiting, Error = null };
-            job.Interrupted = true;
-            CleanupTemporary(job, item);
+            var job = ReadJobLocked();
+            if (job == null) return null;
+            if (job.LongEdge is { } edge && !ExportSize.IsValid(edge)) job.LongEdge = null;
+            for (var i = 0; i < job.Items.Count; i++)
+            {
+                var item = job.Items[i];
+                if (item.Status is not (BatchStatus.Running or BatchStatus.Publishing)) continue;
+                var published = item.Status == BatchStatus.Publishing && item.Output != null && File.Exists(item.Output) &&
+                    item.CompletedIdentity?.SameContent(OriginalIdentity.Read(item.Output)) == true;
+                job.Items[i] = item with { Status = published ? BatchStatus.Succeeded : BatchStatus.Waiting, Error = null };
+                job.Interrupted = true;
+                CleanupTemporary(job, item);
+            }
+            if (job.Started && job.RemainingCount > 0) job.Interrupted = true;
+            return job;
         }
-        if (job.Started && job.RemainingCount > 0) job.Interrupted = true;
-        return job;
     }
 
     public void Discard(BatchJob job)
     {
-        if (File.Exists(PathName)) File.Delete(PathName);
-        writtenStat = null;
-        ReleaseResources(job);
+        lock (journalLock)
+        {
+            if (Native.IsNativeLibraryAvailable() && Directory.Exists(DirectoryPath))
+            {
+                if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) == 0 && journal != IntPtr.Zero)
+                {
+                    try { _ = Native.sony2fuji_batch_journal_discard(journal, job.Id.ToString("D")); }
+                    finally { Native.sony2fuji_batch_journal_close(journal); }
+                }
+            }
+            if (File.Exists(PathName)) File.Delete(PathName);
+            nativeGenerations.Remove(job.Id);
+            writtenStat = null;
+            ReleaseResources(job);
+        }
     }
 
     public void ReleaseResources(BatchJob job)
@@ -353,6 +948,22 @@ public static class BatchRunner
     public delegate void Render(string input, Adjustments settings, string? look, string destination);
     public delegate void SizedRender(string input, Adjustments settings, string? look, string destination, int? longEdge);
     public delegate void SharpenedRender(string input, Adjustments settings, string? look, string destination, int? longEdge, OutputSharpening outputSharpening);
+    internal delegate void Stage1Prepare(string input, BatchFrozenSettings snapshot, CancellationToken cancellation);
+
+    private const int PipelineChannelCapacity = 2;
+    private static readonly object OutputReservationLock = new();
+
+    private sealed record DecodedItemWork(
+        int Index,
+        BatchItem Item,
+        BatchFrozenSettings? Snapshot,
+        Exception? Error);
+
+    private sealed record RenderedItemWork(
+        int Index,
+        BatchItem Item,
+        BatchFrozenSettings Snapshot,
+        string TemporaryPath);
 
     public static void Run(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
                            Action<BatchJob, string?> changed, Render render,
@@ -370,95 +981,396 @@ public static class BatchRunner
                            Action<BatchJob, string?> changed, SharpenedRender render,
                            Func<string, X3fMode>? resolveX3fMode = null)
     {
-        RunCore(job, journal, failuresOnly, cancellation, changed, render, resolveX3fMode);
+        RunCore(job, journal, failuresOnly, cancellation, changed, render, resolveX3fMode, prepareStage1: null);
+    }
+
+    internal static void Run(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
+                             Action<BatchJob, string?> changed, SharpenedRender render,
+                             Func<string, X3fMode>? resolveX3fMode, Stage1Prepare? prepareStage1,
+                             int? decodeConcurrencyOverride = null, int? encodeConcurrencyOverride = null)
+    {
+        RunCore(
+            job, journal, failuresOnly, cancellation, changed, render, resolveX3fMode,
+            prepareStage1, decodeConcurrencyOverride, encodeConcurrencyOverride);
+    }
+
+    internal static int RecommendedStageConcurrency(Native.ExecutorStageKind stage, int fallback)
+    {
+        if (Native.IsNativeLibraryAvailable())
+        {
+            try
+            {
+                var value = Native.sony2fuji_executor_recommended_concurrency((uint)stage);
+                if (value > 0) return checked((int)Math.Clamp(value, 1u, 16u));
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            catch (BadImageFormatException) { }
+        }
+        return Math.Max(1, fallback);
     }
 
     private static void RunCore(BatchJob job, BatchJournal journal, bool failuresOnly, CancellationToken cancellation,
                                 Action<BatchJob, string?> changed, SharpenedRender render,
-                                Func<string, X3fMode>? resolveX3fMode)
+                                Func<string, X3fMode>? resolveX3fMode, Stage1Prepare? prepareStage1,
+                                int? decodeConcurrencyOverride = null, int? encodeConcurrencyOverride = null)
     {
         job.Validate();
         if (job.SelectedCount == 0) throw new InvalidOperationException(Loc.Text("请至少选择一张照片。"));
         if (job.OutputDirectory == null) throw new OutputWriteException(Loc.Text("选择输出文件夹"));
-        if (job.Mode == BatchJob.UniformFrozen && job.Look != null && !File.Exists(job.Look)) throw new InvalidOperationException(Loc.Text("任务使用的外观文件不可用，请重新创建任务。"));
+        if (job.Mode == BatchJob.UniformFrozen && job.Look != null && !File.Exists(job.Look))
+            throw new InvalidOperationException(Loc.Text("任务使用的外观文件不可用，请重新创建任务。"));
         VerifyDestination(job.OutputDirectory);
-        job.Started = true; job.Interrupted = false; job.Cancelled = false; job.Error = null;
+
+        job.Started = true;
+        job.Interrupted = false;
+        job.Cancelled = false;
+        job.Error = null;
         journal.Save(job);
+
+        var eligible = new List<(int Index, BatchItem Item)>();
+        for (var i = 0; i < job.Items.Count; i++)
+        {
+            var item = job.Items[i];
+            if (!item.Selected || !item.CanSelect || item.AwaitingTargetSettings || item.Status == BatchStatus.Succeeded ||
+                (failuresOnly && item.Status != BatchStatus.Failed)) continue;
+            eligible.Add((i, item));
+        }
+
+        if (eligible.Count == 0)
+        {
+            if (cancellation.IsCancellationRequested) job.Cancelled = true;
+            journal.Save(job);
+            changed(job.Copy(), null);
+            return;
+        }
+
+        int decodeConcurrency = Math.Max(1, decodeConcurrencyOverride ??
+            RecommendedStageConcurrency(Native.ExecutorStageKind.Decode, Math.Clamp(Environment.ProcessorCount, 1, 4)));
+        int encodeConcurrency = Math.Max(1, encodeConcurrencyOverride ??
+            RecommendedStageConcurrency(Native.ExecutorStageKind.Encode, Math.Clamp(Environment.ProcessorCount, 1, 2)));
+
+        var jobStateLock = new object();
+        var callbackLock = new object();
+        var reservedOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var pipelineAbortCts = new CancellationTokenSource();
+        using var decodeSemaphore = new SemaphoreSlim(decodeConcurrency, decodeConcurrency);
+        ExceptionDispatchInfo? fatalError = null;
+
+        void RecordFatal(Exception error)
+        {
+            Interlocked.CompareExchange(ref fatalError, ExceptionDispatchInfo.Capture(error), null);
+            pipelineAbortCts.Cancel();
+        }
+
+        void NotifyChanged(BatchJob snapshot, string? errorMessage)
+        {
+            lock (callbackLock) changed(snapshot, errorMessage);
+        }
+
+        var stage1ToStage2 = Channel.CreateBounded<Task<DecodedItemWork>>(new BoundedChannelOptions(PipelineChannelCapacity)
+        {
+            SingleWriter = true,
+            SingleReader = true,
+            FullMode = BoundedChannelFullMode.Wait
+        });
+        var stage2ToStage3 = Channel.CreateBounded<RenderedItemWork>(new BoundedChannelOptions(PipelineChannelCapacity)
+        {
+            SingleWriter = true,
+            SingleReader = encodeConcurrency == 1,
+            FullMode = BoundedChannelFullMode.Wait
+        });
+
         try
         {
-            for (var i = 0; i < job.Items.Count; i++)
+            var stage1Task = Task.Run(async () =>
             {
-                var item = job.Items[i];
-                if (!item.Selected || !item.CanSelect || item.AwaitingTargetSettings || item.Status == BatchStatus.Succeeded ||
-                    (failuresOnly && item.Status != BatchStatus.Failed)) continue;
-                if (cancellation.IsCancellationRequested) { job.Cancelled = true; break; }
-                // 每张照片不再建删探针文件；目录存在性检查足以在渲染前拦截被移除/弹出的输出盘。
-                if (!Directory.Exists(job.OutputDirectory)) throw new OutputWriteException(Loc.Text("无法写入输出目录，请检查访问权限和剩余空间。"));
-                job.Items[i] = item with { Status = BatchStatus.Running, Error = null };
-                journal.Save(job); changed(job.Copy(), null);
-                Export(i, job, journal, cancellation, render, resolveX3fMode);
-                changed(job.Copy(), null);
-                if(cancellation.IsCancellationRequested) { job.Cancelled=true; break; }
-            }
+                try
+                {
+                    foreach (var entry in eligible)
+                    {
+                        if (cancellation.IsCancellationRequested || pipelineAbortCts.IsCancellationRequested)
+                            break;
+
+                        var decodeTask = Task.Run(async () =>
+                        {
+                            await decodeSemaphore.WaitAsync(pipelineAbortCts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                if (cancellation.IsCancellationRequested || pipelineAbortCts.IsCancellationRequested)
+                                    return new DecodedItemWork(entry.Index, entry.Item, null, new OperationCanceledException(cancellation));
+
+                                if (!entry.Item.Identity.SameFile(OriginalIdentity.Read(entry.Item.Input)))
+                                    throw new InvalidOperationException(Loc.Text("原始文件已被替换，请重新选择照片。"));
+                                var snapshot = job.SnapshotFor(entry.Item, resolveX3fMode);
+                                if (job.Mode == BatchJob.PerTargetFrozen) snapshot.VerifyLook();
+                                prepareStage1?.Invoke(entry.Item.Input, snapshot, cancellation);
+                                return new DecodedItemWork(entry.Index, entry.Item, snapshot, null);
+                            }
+                            catch (Exception ex)
+                            {
+                                return new DecodedItemWork(entry.Index, entry.Item, null, ex);
+                            }
+                            finally
+                            {
+                                decodeSemaphore.Release();
+                            }
+                        });
+
+                        await stage1ToStage2.Writer.WriteAsync(decodeTask, pipelineAbortCts.Token).ConfigureAwait(false);
+                    }
+                }
+                catch (OperationCanceledException) when (pipelineAbortCts.IsCancellationRequested || cancellation.IsCancellationRequested)
+                {
+                }
+                finally
+                {
+                    stage1ToStage2.Writer.TryComplete();
+                }
+            });
+
+            var stage3Tasks = Enumerable.Range(0, encodeConcurrency).Select(_ => Task.Run(async () =>
+            {
+                await foreach (var work in stage2ToStage3.Reader.ReadAllAsync().ConfigureAwait(false))
+                {
+                    var item = work.Item;
+                    var temporary = work.TemporaryPath;
+                    string? destination = null;
+                    bool publishedFile = false;
+                    try
+                    {
+                        if (Volatile.Read(ref fatalError) != null)
+                            continue;
+
+                        var name = Path.GetFileNameWithoutExtension(item.Input) + "-" + SafeName(work.Snapshot.LookName);
+                        var suffix = work.Snapshot.OutputFormat.Suffix();
+                        destination = ReserveUniqueOutput(job.OutputDirectory!, name, suffix, reservedOutputs);
+                        item = item with
+                        {
+                            Status = BatchStatus.Publishing,
+                            Output = destination,
+                            CompletedIdentity = OriginalIdentity.Read(temporary)
+                        };
+
+                        lock (jobStateLock)
+                        {
+                            job.Items[work.Index] = item;
+                            if (Native.IsNativeLibraryAvailable()) journal.RecordRow(job, work.Index);
+                            journal.Save(job);
+                        }
+
+                        try
+                        {
+                            File.Move(temporary, destination, overwrite: false);
+                            publishedFile = true;
+                        }
+                        catch (IOException error)
+                        {
+                            throw new OutputWriteException(Loc.Text("无法写入成片，请检查输出位置和剩余空间。"), error);
+                        }
+
+                        BatchJob succeededSnapshot;
+                        lock (jobStateLock)
+                        {
+                            job.Items[work.Index] = item with { Status = BatchStatus.Succeeded, Error = null };
+                            if (Native.IsNativeLibraryAvailable()) journal.RecordRow(job, work.Index);
+                            journal.Save(job);
+                            succeededSnapshot = job.Copy();
+                        }
+                        NotifyChanged(succeededSnapshot, null);
+                    }
+                    catch (Exception error)
+                    {
+                        BatchJob failedSnapshot;
+                        lock (jobStateLock)
+                        {
+                            job.Items[work.Index] = item with { Status = BatchStatus.Failed, Error = error.Message };
+                            try
+                            {
+                                if (Native.IsNativeLibraryAvailable()) journal.RecordRow(job, work.Index);
+                                journal.Save(job);
+                            }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                            failedSnapshot = job.Copy();
+                        }
+                        NotifyChanged(failedSnapshot, null);
+
+                        if (IsStorageFailure(error))
+                        {
+                            RecordFatal(error);
+                        }
+                        else
+                        {
+                            try { VerifyDestination(job.OutputDirectory!); }
+                            catch (Exception destError) { RecordFatal(destError); }
+                        }
+                    }
+                    finally
+                    {
+                        if (destination != null) ReleaseReservedOutput(destination, reservedOutputs);
+                        if (!publishedFile)
+                        {
+                            try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                }
+            })).ToArray();
+
+            var stage2Task = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var decodeTask in stage1ToStage2.Reader.ReadAllAsync().ConfigureAwait(false))
+                    {
+                        if (cancellation.IsCancellationRequested)
+                        {
+                            lock (jobStateLock) job.Cancelled = true;
+                            pipelineAbortCts.Cancel();
+                            break;
+                        }
+                        if (Volatile.Read(ref fatalError) != null || pipelineAbortCts.IsCancellationRequested)
+                            break;
+
+                        var decoded = await decodeTask.ConfigureAwait(false);
+                        if (cancellation.IsCancellationRequested)
+                        {
+                            lock (jobStateLock) job.Cancelled = true;
+                            pipelineAbortCts.Cancel();
+                            break;
+                        }
+                        if (Volatile.Read(ref fatalError) != null || pipelineAbortCts.IsCancellationRequested)
+                            break;
+
+                        // 每张照片不再建删探针文件；目录存在性检查足以在渲染前拦截被移除/弹出的输出盘。
+                        if (!Directory.Exists(job.OutputDirectory))
+                            throw new OutputWriteException(Loc.Text("无法写入输出目录，请检查访问权限和剩余空间。"));
+
+                        var item = decoded.Item;
+                        BatchJob runningSnapshot;
+                        lock (jobStateLock)
+                        {
+                            job.Items[decoded.Index] = item with { Status = BatchStatus.Running, Error = null };
+                            journal.Save(job);
+                            runningSnapshot = job.Copy();
+                        }
+                        NotifyChanged(runningSnapshot, null);
+
+                        var temporary = job.TemporaryPath(item);
+                        try
+                        {
+                            if (decoded.Error != null) ExceptionDispatchInfo.Capture(decoded.Error).Throw();
+                            var snapshot = decoded.Snapshot!;
+                            render(item.Input, snapshot.Settings.Restore(), snapshot.Look, temporary, snapshot.LongEdge, snapshot.EffectiveOutputSharpening);
+                            await stage2ToStage3.Writer.WriteAsync(
+                                new RenderedItemWork(decoded.Index, item, snapshot, temporary)).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+                        {
+                            try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            lock (jobStateLock)
+                            {
+                                job.Items[decoded.Index] = item with { Status = BatchStatus.Waiting, Error = null };
+                                job.Cancelled = true;
+                                journal.Save(job);
+                            }
+                            pipelineAbortCts.Cancel();
+                            break;
+                        }
+                        catch (Exception error)
+                        {
+                            try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            BatchJob failedSnapshot;
+                            lock (jobStateLock)
+                            {
+                                job.Items[decoded.Index] = item with { Status = BatchStatus.Failed, Error = error.Message };
+                                journal.Save(job);
+                                failedSnapshot = job.Copy();
+                            }
+                            NotifyChanged(failedSnapshot, null);
+                            if (IsStorageFailure(error))
+                            {
+                                RecordFatal(error);
+                                break;
+                            }
+                            VerifyDestination(job.OutputDirectory!);
+                        }
+
+                        if (cancellation.IsCancellationRequested)
+                        {
+                            lock (jobStateLock) job.Cancelled = true;
+                            pipelineAbortCts.Cancel();
+                            break;
+                        }
+                    }
+                }
+                catch (Exception error)
+                {
+                    RecordFatal(error);
+                }
+                finally
+                {
+                    stage2ToStage3.Writer.TryComplete();
+                }
+            });
+
+            Task.WhenAll(stage1Task, stage2Task, Task.WhenAll(stage3Tasks)).GetAwaiter().GetResult();
+            fatalError?.Throw();
         }
         catch (Exception error)
         {
-            job.Interrupted = true; job.Error = error.Message;
-            try { journal.Save(job); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            changed(job.Copy(), error.Message);
+            BatchJob interruptedSnapshot;
+            lock (jobStateLock)
+            {
+                job.Interrupted = true;
+                job.Error = error.Message;
+                try { journal.Save(job); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                interruptedSnapshot = job.Copy();
+            }
+            NotifyChanged(interruptedSnapshot, error.Message);
             throw;
         }
-        journal.Save(job); changed(job.Copy(), null);
-    }
 
-    private static void Export(int index, BatchJob job, BatchJournal journal, CancellationToken cancellation,
-                               SharpenedRender render, Func<string, X3fMode>? resolveX3fMode)
-    {
-        var item = job.Items[index];
-        var temporary = job.TemporaryPath(item);
-        try
+        BatchJob finalSnapshot;
+        lock (jobStateLock)
         {
-            BatchFrozenSettings snapshot;
-            try
-            {
-                if (!item.Identity.SameFile(OriginalIdentity.Read(item.Input))) throw new InvalidOperationException(Loc.Text("原始文件已被替换，请重新选择照片。"));
-                snapshot = job.SnapshotFor(item, resolveX3fMode);
-                if (job.Mode == BatchJob.PerTargetFrozen) snapshot.VerifyLook();
-                render(item.Input, snapshot.Settings.Restore(), snapshot.Look, temporary, snapshot.LongEdge, snapshot.EffectiveOutputSharpening);
-            }
-            catch (OperationCanceledException) when(cancellation.IsCancellationRequested)
-            {
-                job.Items[index]=item with {Status=BatchStatus.Waiting,Error=null};
-                journal.Save(job);
-                return;
-            }
-            catch (Exception error)
-            {
-                job.Items[index] = item with { Status = BatchStatus.Failed, Error = error.Message };
-                journal.Save(job);
-                if (IsStorageFailure(error)) throw;
-                VerifyDestination(job.OutputDirectory!);
-                return;
-            }
-            var name = Path.GetFileNameWithoutExtension(item.Input) + "-" + SafeName(snapshot.LookName);
-            var destination = UniqueOutput(job.OutputDirectory!, name, snapshot.OutputFormat.Suffix());
-            item = item with { Status = BatchStatus.Publishing, Output = destination, CompletedIdentity = OriginalIdentity.Read(temporary) };
-            job.Items[index] = item;
+            if (cancellation.IsCancellationRequested) job.Cancelled = true;
             journal.Save(job);
-            try { File.Move(temporary, destination, overwrite: false); }
-            catch (IOException error) { throw new OutputWriteException(Loc.Text("无法写入成片，请检查输出位置和剩余空间。"), error); }
-            job.Items[index] = item with { Status = BatchStatus.Succeeded, Error = null };
-            journal.Save(job);
+            finalSnapshot = job.Copy();
         }
-        finally { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        NotifyChanged(finalSnapshot, null);
     }
 
     public static string UniqueOutput(string directory, string name, string suffix)
     {
+        lock (OutputReservationLock)
+        {
+            return FindUniqueOutputLocked(directory, name, suffix, reserved: null);
+        }
+    }
+
+    internal static string ReserveUniqueOutput(string directory, string name, string suffix, HashSet<string> reserved)
+    {
+        lock (OutputReservationLock)
+        {
+            var path = FindUniqueOutputLocked(directory, name, suffix, reserved);
+            reserved.Add(path);
+            return path;
+        }
+    }
+
+    internal static void ReleaseReservedOutput(string path, HashSet<string> reserved)
+    {
+        lock (OutputReservationLock) reserved.Remove(path);
+    }
+
+    private static string FindUniqueOutputLocked(string directory, string name, string suffix, HashSet<string>? reserved)
+    {
         for (var i = 0; ; i++)
         {
             var path = Path.Combine(directory, name + (i == 0 ? "" : $"-{i}") + "." + suffix);
-            if (!File.Exists(path) && !Directory.Exists(path)) return path;
+            if (!File.Exists(path) && !Directory.Exists(path) && (reserved == null || !reserved.Contains(path)))
+                return path;
         }
     }
     private static string SafeName(string value) => new(value.Take(80).Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '-' : c).ToArray());

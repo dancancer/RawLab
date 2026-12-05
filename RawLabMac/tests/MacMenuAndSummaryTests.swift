@@ -41,12 +41,20 @@ struct MacMenuAndSummaryTests {
               "HDR file menu routes Cmd+Shift+E to HDR JPEG")
 
         var changeNotifications = 0
-        let cancellable = model.objectWillChange.sink { _ in changeNotifications += 1 }
-        _ = cancellable
+        withObservationTracking {
+            _ = model.settings.isHDREditing
+        } onChange: {
+            changeNotifications += 1
+        }
         model.settings.hdr = HDRSettings()
         check(changeNotifications > 0 && FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing) == .hdrJPEG,
               "Enabling HDR notifies FileMenuCommands observer to update export menu items")
         let countAfterEnable = changeNotifications
+        withObservationTracking {
+            _ = model.settings.isHDREditing
+        } onChange: {
+            changeNotifications += 1
+        }
         model.settings.hdr = nil
         check(changeNotifications > countAfterEnable && FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing) == .jpeg,
               "Disabling HDR notifies FileMenuCommands observer to restore SDR export menu items")

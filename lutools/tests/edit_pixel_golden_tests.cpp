@@ -425,9 +425,45 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
                 name + " applied matched Lensfun profile");
         }
 
-        // On CPU-only recipes (no "metal" backend), verify GPU_AUTO falls back to identical CPU pixels
+        // On CPU-only recipes, verify GPU_AUTO falls back to identical CPU pixels
         // and GPU_FORCE explicitly rejects instead of silently succeeding on CPU.
+        // Metal Wave 3A, D3D11 Wave 3B, and GLES Wave 3C support non-ROI geometry on GPU.
         if (!hasBackend(entry.at("backends"), "metal")) {
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+            const auto& g = recipe.geometry;
+            const auto& p = recipe.perspective;
+            const bool geometryActive = g.crop_x != 0.0f || g.crop_y != 0.0f ||
+                g.crop_width != 1.0f || g.crop_height != 1.0f ||
+                g.quarter_turns != 0 || g.flip_horizontal != 0 || g.flip_vertical != 0 ||
+                g.straighten_degrees != 0.0f || p.horizontal != 0.0f || p.vertical != 0.0f;
+            if (geometryActive) {
+                RenderedImage autoRun;
+                requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
+                    name + " GPU geometry Auto succeeds");
+                if (autoRun.backend == SONY2FUJI_BACKEND_METAL || autoRun.backend == SONY2FUJI_BACKEND_D3D11 ||
+                    autoRun.backend == SONY2FUJI_BACKEND_GLES) {
+                    requirePass(autoRun.rgb.size() == run1.rgb.size(), name + " GPU Auto size matches");
+                    int maxDiff = 0;
+                    for (size_t i = 0; i < autoRun.rgb.size(); ++i) {
+                        maxDiff = std::max(maxDiff, std::abs(int(autoRun.rgb[i]) - int(run1.rgb[i])));
+                    }
+                    checkPass(maxDiff <= 2, name + " GPU Auto matches CPU within 2 DN");
+                } else {
+                    checkPass(autoRun.rgb == run1.rgb, name + " GPU Auto fallback matches CPU");
+                }
+            } else {
+                RenderedImage autoRun;
+                requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
+                    name + " GPU Auto fallback succeeds");
+                checkPass(autoRun.backend == SONY2FUJI_BACKEND_CPU && autoRun.rgb == run1.rgb,
+                    name + " GPU Auto falls back to bit-identical CPU output");
+
+                RenderedImage forceRun;
+                const auto forceStatus = executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, forceRun);
+                checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
+                    name + " GPU Force rejects CPU-only stage with UNSUPPORTED");
+            }
+#else
             RenderedImage autoRun;
             requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_AUTO, autoRun) == SONY2FUJI_STATUS_OK,
                 name + " GPU Auto fallback succeeds");
@@ -438,6 +474,7 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
             const auto forceStatus = executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, forceRun);
             checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
                 name + " GPU Force rejects CPU-only stage with UNSUPPORTED");
+#endif
         }
 
         verifyAgainstGolden(name + " [CPU]", m1, entry.at("cpu"), 0.05, 0.15, 1);
@@ -470,10 +507,42 @@ int runMetalTests(const std::filesystem::path& fixtureDir) {
             : std::string();
 
         if (!hasBackend(entry.at("backends"), "metal")) {
-            RenderedImage forceRun;
-            const auto forceStatus = executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, forceRun);
-            checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
-                name + " [Metal] Force rejects CPU-only recipe with UNSUPPORTED");
+            const auto& g = recipe.geometry;
+            const auto& p = recipe.perspective;
+            const bool geometryActive = g.crop_x != 0.0f || g.crop_y != 0.0f ||
+                g.crop_width != 1.0f || g.crop_height != 1.0f ||
+                g.quarter_turns != 0 || g.flip_horizontal != 0 || g.flip_vertical != 0 ||
+                g.straighten_degrees != 0.0f || p.horizontal != 0.0f || p.vertical != 0.0f;
+            if (geometryActive) {
+                ++executedMetalCases;
+                RenderedImage metal1, metal2, cpuRef;
+                requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, metal1) == SONY2FUJI_STATUS_OK,
+                    name + " [Metal] Force geometry render 1 succeeds");
+                requirePass(metal1.backend == SONY2FUJI_BACKEND_METAL,
+                    name + " [Metal] geometry reports actual SONY2FUJI_BACKEND_METAL");
+                requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, metal2) == SONY2FUJI_STATUS_OK,
+                    name + " [Metal] Force geometry render 2 succeeds");
+                const auto m1 = computeMetrics(metal1);
+                const auto m2 = computeMetrics(metal2);
+                checkPass(m1.fnv1a64 == m2.fnv1a64 && metal1.rgb == metal2.rgb,
+                    name + " [Metal] geometry run-to-run bit-exact reproducibility (" + m1.fnv1a64 + ")");
+                verifyAgainstGolden(name + " [Metal->CPU golden]", m1, entry.at("cpu"), 0.05, 0.35, 2);
+                requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_OFF, cpuRef) == SONY2FUJI_STATUS_OK,
+                    name + " [Metal->CPU parity] CPU reference succeeds");
+                requirePass(cpuRef.rgb.size() == metal1.rgb.size(), name + " [Metal->CPU parity] buffer size matches");
+                int maxPixelDiff = 0;
+                for (size_t i = 0; i < metal1.rgb.size(); ++i) {
+                    maxPixelDiff = std::max(maxPixelDiff,
+                        std::abs(static_cast<int>(metal1.rgb[i]) - static_cast<int>(cpuRef.rgb[i])));
+                }
+                checkPass(maxPixelDiff <= 2,
+                    name + " [Metal->CPU parity] max per-channel diff <= 2 DN (observed=" + std::to_string(maxPixelDiff) + ")");
+            } else {
+                RenderedImage forceRun;
+                const auto forceStatus = executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_FORCE, forceRun);
+                checkPass(forceStatus == SONY2FUJI_STATUS_UNSUPPORTED,
+                    name + " [Metal] Force rejects CPU-only recipe with UNSUPPORTED");
+            }
             continue;
         }
 

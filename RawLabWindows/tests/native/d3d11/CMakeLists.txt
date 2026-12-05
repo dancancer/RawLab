@@ -5,6 +5,11 @@ if(NOT WIN32)
 endif()
 enable_testing()
 get_filename_component(core "${CMAKE_CURRENT_LIST_DIR}/../../../../lutools" ABSOLUTE)
+get_filename_component(repo_root "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
+if(NOT DEFINED RAWLAB_DNG_SOURCE_DIR AND EXISTS "${repo_root}/build/windows-native/_deps/rawlab_dng_source-src/dng_sdk/source/dng_host.h")
+    set(RAWLAB_DNG_SOURCE_DIR "${repo_root}/build/windows-native/_deps/rawlab_dng_source-src" CACHE PATH "Reuse already unpacked DNG SDK source" FORCE)
+endif()
+include("${core}/cmake/highway.cmake")
 set(D3D11_TEST_MUTATION "none" CACHE STRING "Regression sensitivity check: none, no-reuse, no-trim")
 set(filter_source "${core}/src/gpu/d3d11_denoise.cpp")
 if(NOT D3D11_TEST_MUTATION STREQUAL "none")
@@ -35,6 +40,8 @@ add_library(d3d11_test_backend STATIC
     "${core}/src/core/photo_selective_color.cpp" "${core}/src/core/photo_bw_mixer.cpp"
     "${core}/src/core/photo_sharpen_v2.cpp" "${core}/src/core/photo_defringe.cpp"
     "${core}/src/core/photo_film_optics.cpp"
+    "${core}/src/core/photo_geometry.cpp" "${core}/src/core/cpu_executor.cpp"
+    "${core}/src/core/simd_hwy.cpp"
     "${core}/src/core/dcp_look.cpp" "${core}/src/core/pinned_source_file.cpp"
     # d3d11_shader_cache.h 经 AtomicOutputTransaction 写入着色器缓存。
     "${core}/src/core/atomic_output_transaction.cpp")
@@ -42,7 +49,7 @@ target_compile_features(d3d11_test_backend PUBLIC cxx_std_17)
 target_include_directories(d3d11_test_backend PUBLIC "${core}/src" "${core}/src/gpu" "${core}/include" "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_definitions(d3d11_test_backend PUBLIC NOMINMAX SONY2FUJI_ENABLE_D3D11 RAWLAB_D3D11_TESTING)
 target_compile_options(d3d11_test_backend PUBLIC /W4 /utf-8)
-target_link_libraries(d3d11_test_backend PUBLIC d3d11 dxgi d3dcompiler bcrypt)
+target_link_libraries(d3d11_test_backend PUBLIC rawlab_hwy d3d11 dxgi d3dcompiler bcrypt)
 add_executable(d3d11_trio_tests trio_tests.cpp)
 target_link_libraries(d3d11_trio_tests PRIVATE d3d11_test_backend)
 add_executable(d3d11_tiling_tests tiling_tests.cpp)

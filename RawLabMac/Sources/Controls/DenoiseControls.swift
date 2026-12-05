@@ -4,7 +4,7 @@ import AppKit
 
 struct DenoiseControls: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     var onExpansionChanged: (Bool) -> Void = { _ in }
     var onReset: () -> Void = {}
     @State private var advanced = false
@@ -117,7 +117,7 @@ struct DenoiseControls: View {
 
 struct MacAIDenoiseControls: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @State private var showingLicenses = false
     @State private var confirmingRemoveModel = false
 

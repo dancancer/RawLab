@@ -2,11 +2,15 @@ package com.rawlab.android.engine
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
+import android.hardware.HardwareBuffer
+import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.camera.CameraJPEGGainMapAdjustmentException
 import com.rawlab.android.camera.CameraJPEGOptions
 import com.rawlab.android.camera.CameraJPEGProcessing
 import com.rawlab.android.editor.render.HDRBitmapAdapter
+import com.rawlab.android.editor.render.HDRPreviewFrame
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
@@ -229,5 +233,95 @@ class HDRNativeInstrumentedTest {
             assertTrue(maxOf(wizard.width, wizard.height) <= 512)
             assertTrue(wizard.pixels.isNotEmpty())
         }
+    }
+
+    @Test fun hardwareBufferDisplayAndGpuAutoMatchesCpuOnBayerFixture() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue("Bayer DNG fixture is missing", instrumentation.context.assets.list("")!!.contains("bayer-demosaic.dng"))
+        val root = File(instrumentation.targetContext.cacheDir, "hdr-hwbuf-${UUID.randomUUID()}").apply { mkdirs() }
+        val source = File(root, "camera.dng")
+        instrumentation.context.assets.open("bayer-demosaic.dng").use { input -> source.outputStream().use { input.copyTo(it) } }
+        try {
+            val info = requireNotNull(NativeHDRBridge.probeCameraRaw(source))
+            val settings = HDRSettings(
+                exposure = 0.45f,
+                contrast = 15f,
+                highlights = -25f,
+                shadows = 20f,
+                saturation = 8f,
+                tone = com.rawlab.android.settings.HDRToneSettings(),
+                color = com.rawlab.android.settings.HDRColorSettings(vibrance = 18f),
+            )
+            NativeProcessor(NativeProcessor.CPU).use { cpu ->
+                NativeProcessor(NativeProcessor.AUTO).use { auto ->
+                    cpu.decodeHDRCamera(source, info, 160).use { decoded ->
+                        cpu.renderHDR(decoded, settings, 160).use { cpuRendered ->
+                            auto.renderHDR(decoded, settings, 160).use { autoRendered ->
+                                val cpuHdr = cpuRendered.hdrPlane()
+                                val autoHdr = autoRendered.hdrPlane()
+                                assertEquals(cpuHdr.size, autoHdr.size)
+                                for (i in cpuHdr.indices) {
+                                    val tol = 5e-5f * maxOf(1.0f, abs(cpuHdr[i]))
+                                    assertTrue("HDR mismatch at $i: cpu=${cpuHdr[i]} auto=${autoHdr[i]}", abs(cpuHdr[i] - autoHdr[i]) <= tol)
+                                }
+                                val pairRef = NativeHDRBridge.retain(autoRendered)
+                                val hwBuf = pairRef.withHandle { handle ->
+                                    NativeHDRBridge.displayPairHardwareBuffer(
+                                        handle,
+                                        4.0f,
+                                        autoRendered.contentHeadroom,
+                                        0,
+                                        null,
+                                    )
+                                }
+                                if (hwBuf != null) {
+                                    try {
+                                        assertEquals(HardwareBuffer.RGBA_FP16, hwBuf.format)
+                                        assertEquals(autoRendered.width, hwBuf.width)
+                                        assertEquals(autoRendered.height, hwBuf.height)
+                                        val directWrapped = Bitmap.wrapHardwareBuffer(
+                                            hwBuf,
+                                            ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB),
+                                        )
+                                        assertNotNull(directWrapped)
+                                        assertEquals(Bitmap.Config.HARDWARE, directWrapped!!.config)
+                                        assertEquals(autoRendered.width, directWrapped.width)
+                                        assertEquals(autoRendered.height, directWrapped.height)
+                                        directWrapped.recycle()
+                                    } finally {
+                                        hwBuf.close()
+                                    }
+                                }
+                                val stats = HDRStatistics.analyze(autoRendered)
+                                val frame = HDRPreviewFrame(
+                                    width = autoRendered.width,
+                                    height = autoRendered.height,
+                                    hdr = null,
+                                    sdr = null,
+                                    contentHeadroom = autoRendered.contentHeadroom,
+                                    sourceHeadroom = autoRendered.sourceHeadroom,
+                                    statistics = stats,
+                                    nativePair = pairRef,
+                                )
+                                val hwBitmap = HDRBitmapAdapter.bitmap(frame, HDRDisplayParameters(4.0f), preferHardwareBuffer = true)
+                                assertNotNull(hwBitmap)
+                                assertEquals(autoRendered.width, hwBitmap!!.width)
+                                assertEquals(autoRendered.height, hwBitmap.height)
+                                if (hwBuf != null) {
+                                    assertEquals(Bitmap.Config.HARDWARE, hwBitmap.config)
+                                }
+                                hwBitmap.recycle()
+
+                                val swBitmap = HDRBitmapAdapter.bitmap(frame, HDRDisplayParameters(4.0f), preferHardwareBuffer = false)
+                                assertNotNull(swBitmap)
+                                assertEquals(Bitmap.Config.RGBA_F16, swBitmap!!.config)
+                                swBitmap.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+        } finally { root.deleteRecursively() }
     }
 }

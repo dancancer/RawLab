@@ -83,6 +83,12 @@ public:
     GpuRenderOutcome renderWithOutcome(const ImageData& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
+    GpuRenderOutcome renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
+        const RenderParams& params, uint32_t width, uint32_t height,
+        uint64_t decodeRevision, ImageData& output);
+    GpuRenderOutcome renderToSurface(const GpuSourceSpan& input, ColorSpace inputSpace,
+        const RenderParams& params, const GpuSurfaceDesc& surface,
+        GpuRenderStatsRequest* stats, uint64_t decodeRevision);
     bool render(const ImageData& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
@@ -92,9 +98,15 @@ public:
     uint64_t sourceUploadCount() const noexcept;
     uint64_t readbackCount() const noexcept;
     bool lastRenderResident() const noexcept;
+    size_t sourceCacheBytes() const noexcept;
+    size_t workspaceBytes() const noexcept;
+    void* d3d11DeviceHandle() const noexcept;
+    void* d3d11ContextHandle() const noexcept;
+    bool adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept;
+    bool isHardwareAdapter() const noexcept;
     static bool disabledByEnvironment() noexcept;
 private:
-    bool renderImpl(const ImageData& input, ColorSpace inputSpace,
+    bool renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output, GpuRenderOutcome& outcome);
     struct Impl;
@@ -103,4 +115,6 @@ private:
     bool initUnavailable_ = false;
     std::string lastInitError_;
 };
+
+bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noexcept;
 }

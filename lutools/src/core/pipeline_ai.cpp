@@ -1,5 +1,7 @@
 #include "core/pipeline.h"
+#include "core/pipeline_field_caches.h"
 #include "core/pipeline_runtime.h"
+#include "core/pipeline_state.h"
 
 #include "core/hdr_types.h"
 #include "platform/hdr_image.h"
@@ -200,7 +202,7 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
     if (!runtime_ || !runtime_->ai) return RenderStatus::InvalidArgument;
     // AI 降噪只在硬件后端运行、不回退 CPU，但取消语义走公共 ProcessingCancellationScope 链：
     // 会话级回调在此安装，tile/阶段边界经锁存短路（对齐 HDR 路径 hdrSessionPrepareCameraAI 的口径）。
-    ProcessingCancellationScope cancellation(cancellation_);
+    ProcessingCancellationScope cancellation(fieldCaches_ ? fieldCaches_->cancellation : ProcessingCancellation{});
     auto local = params;
     local.outputTarget = RenderOutputTarget::Buffer;
     local.outputFormat = RenderOutputFormat::RGB8;
@@ -214,7 +216,7 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
     try {
         // 入口预检（对齐 sony2fuji_hdr.cpp 安装 scope 后立即 check 的口径）：已取消则不再解析镜头库。
         processingCancellation.check();
-        if (lensCorrection_.active()) ensureLensDatabase();
+        if (state_ && state_->lensCorrection.active()) ensureLensDatabase();
         runtime_->ai->prepare(local.inputPath.c_str(), rawWhiteBalanceOptions(local),
             [&](ai::Phase phase, size_t done, size_t total) {
                 return !processingCancellation.cancelled() &&
@@ -306,7 +308,8 @@ void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const Ai
         };
         if (!report(ai::Phase::Loading, 0, 1)) throw ProcessingCancelled();
         const auto identity = ai::sourceIdentityKey(path, checkProcessingCancellation);
-        const bool legacySonyCrop = usesLegacySonyCrop();
+        const bool legacySonyCrop = sony2fuji::usesLegacySonyCrop(
+            state_ ? state_->processingVersion : ProcessingVersion::Legacy);
         RAWBayerSource source;
         {
             RAWProcessor processor(legacySonyCrop);
@@ -335,7 +338,8 @@ void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const Ai
 std::string Pipeline::hdrCameraAiKey(const char* path) {
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     return withHdrCameraAi(runtime_.get(), [&](ai::AISession& ai) {
-        return ai.hdrBayerKey(path, usesLegacySonyCrop());
+        return ai.hdrBayerKey(path, sony2fuji::usesLegacySonyCrop(
+            state_ ? state_->processingVersion : ProcessingVersion::Legacy));
     });
 #else
     (void)path;

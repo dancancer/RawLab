@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import IOSurface
 
 public protocol HDRDisplayImage: AnyObject {
     var width: Int { get }
@@ -14,6 +15,28 @@ public protocol HDRLinearDisplayImage: HDRDisplayImage {
         _ body: (_ hdr: UnsafeBufferPointer<Float>, _ hdrStrideFloats: Int,
                  _ sdr: UnsafeBufferPointer<Float>, _ sdrStrideFloats: Int) throws -> T
     ) throws -> T
+}
+
+public protocol HDRSurfaceDisplayImage: HDRDisplayImage {
+    func renderDisplaySurface(_ parameters: HDRDisplayParameters, toSurface surface: AnyObject) throws -> Bool
+}
+
+public final class IOSurfaceFrame: @unchecked Sendable {
+    public let surface: AnyObject
+    public let width: Int
+    public let height: Int
+    public let bytesPerRow: Int
+    public let pixelFormat: UInt32
+
+    public init(surface: AnyObject, width: Int, height: Int, bytesPerRow: Int, pixelFormat: UInt32) {
+        self.surface = surface
+        self.width = width
+        self.height = height
+        self.bytesPerRow = bytesPerRow
+        self.pixelFormat = pixelFormat
+    }
+
+    public var byteCount: Int { bytesPerRow * height }
 }
 
 public enum HDRPreviewMode: String, CaseIterable { case automatic, sdr }
@@ -139,5 +162,86 @@ public struct PhotoDetailOverlay {
         self.fullNativeSize = fullNativeSize
         self.renderID = renderID
         self.tileKey = tileKey
+    }
+}
+
+public enum IOSurfaceDisplaySupport {
+    public static let rgba8PixelFormatCode: Int32 = 0x52474241 // 'RGBA'
+    public static let bgra8PixelFormatCode: Int32 = 0x42475241 // 'BGRA'
+
+    public static func makeSurfaceFrame(width: Int, height: Int, pixelFormatCode: Int32 = rgba8PixelFormatCode, corePixelFormat: UInt32 = 1) -> IOSurfaceFrame? {
+        guard width > 0, height > 0 else { return nil }
+        let rawRow = width * 4
+        let bytesPerRow = (rawRow + 63) & ~63
+        let allocSize = bytesPerRow * height
+        let props: [CFString: Any] = [
+            kIOSurfaceWidth: width,
+            kIOSurfaceHeight: height,
+            kIOSurfaceBytesPerElement: 4,
+            kIOSurfaceBytesPerRow: bytesPerRow,
+            kIOSurfaceAllocSize: allocSize,
+            kIOSurfacePixelFormat: Int(pixelFormatCode)
+        ]
+        guard let surface = IOSurfaceCreate(props as CFDictionary) else { return nil }
+        return IOSurfaceFrame(
+            surface: surface as AnyObject,
+            width: width,
+            height: height,
+            bytesPerRow: IOSurfaceGetBytesPerRow(surface),
+            pixelFormat: corePixelFormat
+        )
+    }
+
+    public static func makeCGImage(from frame: IOSurfaceFrame) -> CGImage? {
+        let ioSurface = unsafeBitCast(frame.surface, to: IOSurfaceRef.self)
+        let width = frame.width
+        let height = frame.height
+        guard width > 0, height > 0 else { return nil }
+        IOSurfaceLock(ioSurface, .readOnly, nil)
+        defer { IOSurfaceUnlock(ioSurface, .readOnly, nil) }
+        let srcStride = IOSurfaceGetBytesPerRow(ioSurface)
+        let base = IOSurfaceGetBaseAddress(ioSurface)
+        let dstStride = width * 4
+        var data = Data(count: dstStride * height)
+        data.withUnsafeMutableBytes { rawDst in
+            guard let dst = rawDst.baseAddress else { return }
+            let srcBytes = base.assumingMemoryBound(to: UInt8.self)
+            let dstBytes = dst.assumingMemoryBound(to: UInt8.self)
+            let isBGRA = frame.pixelFormat == 3
+            if !isBGRA && srcStride == dstStride {
+                memcpy(dstBytes, srcBytes, dstStride * height)
+            } else if !isBGRA {
+                for row in 0..<height {
+                    memcpy(dstBytes + row * dstStride, srcBytes + row * srcStride, dstStride)
+                }
+            } else {
+                for row in 0..<height {
+                    let sRow = srcBytes + row * srcStride
+                    let dRow = dstBytes + row * dstStride
+                    for x in 0..<width {
+                        let o = x * 4
+                        dRow[o + 0] = sRow[o + 2]
+                        dRow[o + 1] = sRow[o + 1]
+                        dRow[o + 2] = sRow[o + 0]
+                        dRow[o + 3] = sRow[o + 3]
+                    }
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: data as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: dstStride,
+            space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
     }
 }

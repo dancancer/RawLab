@@ -73,7 +73,7 @@ struct WorkspaceHistogram: View {
                     .toggleStyle(.button).buttonStyle(.borderless).tint(.yellow)
                     .help(L10n.text("显示输出高光与黑位裁切"))
                     .accessibilityLabel(L10n.text("显示裁切提示"))
-                    .disabled(!clippingEnabled || frame?.clipping == nil)
+                    .disabled(!clippingEnabled || frame == nil || frame?.hdr != nil || frame?.histogram.isEmpty != false)
             }
             if expanded || !collapsible {
                 Group {
