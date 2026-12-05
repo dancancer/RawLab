@@ -10,7 +10,7 @@
 | [四端应用设计资产](editor-workspace/README.md) · [设计板](editor-workspace/index.html) · [覆盖表](editor-workspace/coverage.html) | 四端现有完整功能界面；本轮分组、HSL、前后对比与桌面更新；共用图标、状态和检查工具 | [manifest.js](editor-workspace/manifest.js) |
 | [已编辑照片与效果缩略图](editor-workspace/edited-photo-previews.md) | 四端标记与效果预览、移动端筛选、iOS 最近打开及本机副本边界 | v1 交互契约；2026-11-09 确认四端实施与铅笔图标，运行验证见对应变更记录 |
 | [调整记忆与批量导出](2026-10-09-edit-memory-batch-export/README.md) | 既有已确认方案与静态参考图 | 该目录 README；保留历史来源，不把图片当运行证据 |
-| [手机 HDR 照片技术方案](hdr-photos/technical-design.md) · [分阶段实施计划](../integration/hdr-photos/implementation-plan.md) | Mac/iOS 首批手机增益图照片导入、基础编辑、双呈现、浮点接口与兼容 JPEG 验收 | 2026-10-28 已授权实施，从 HDR-00 推进；完成范围以阶段及实际验证为准 |
+| [手机 HDR 照片技术方案](hdr-photos/technical-design.md) · 分阶段实施计划 (`docs/integration/hdr-photos/implementation-plan.md` in git history `185f0fcc1`) | Mac/iOS 首批手机增益图照片导入、基础编辑、双呈现、浮点接口与兼容 JPEG 验收 | 2026-10-28 已授权实施，从 HDR-00 推进；完成范围以阶段及实际验证为准 |
 
 ITER-02 工作区子项：[详细需求](editor-workspace/requirements.md) · [技术方案](editor-workspace/technical-design.md)。文档沿用四端 r4 设计基线，不代替整轮迭代的总范围。
 

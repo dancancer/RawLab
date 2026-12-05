@@ -5,7 +5,7 @@
 状态：方向及首批平台已获用户确认；2026-10-28 用户授权实施，HDR-00～04 已接通工作树中的实现，
 正在按实施计划核验。用户同意先完成本机和模拟器可验证的部分，保留缺少的真机验收门槛。
 本文是目标合同，不表示功能或设备验收已通过；push、PR、合入和发布仍需各自授权。
-实施顺序见[分阶段计划](../../integration/hdr-photos/implementation-plan.md)。
+实施顺序见分阶段计划 (`docs/integration/hdr-photos/implementation-plan.md` in git history `185f0fcc1`)。
 
 ## 1. 目标、来源与边界
 
@@ -380,7 +380,7 @@ A11 通过依赖上述成功尺寸、预算、释放、响应和失败恢复条�
 ## 9. 验证证据与维护
 
 实施各阶段的 source SHA、配置、命令、实际结果、设备/查看器版本和未覆盖项写所属 PR；
-跨 PR 依赖与验收映射维护在[实施计划](../../integration/hdr-photos/implementation-plan.md)，
+跨 PR 依赖与验收映射维护在实施计划 (`docs/integration/hdr-photos/implementation-plan.md` in git history `185f0fcc1`)，
 整轮结束后过程索引归档，本文保留长期合同。遵循[验证 SOP](../../process/ci.md)与[集成规范](../../process/integration-workflow.md)。
 
 首批 release 需要 HDR-00～HDR-05 的门槛全部通过；HDR-06 是后续扩展，不影响已明确缩小的首批范围。

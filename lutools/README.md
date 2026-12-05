@@ -112,9 +112,9 @@ RAW 格式支持取决于 LibRaw。Panasonic S5 II RW2 的 encoding 8 需要 Lib
 
 RAW format support depends on LibRaw. Panasonic S5 II RW2 encoding 8 requires the LibRaw 0.22 series; 0.21.x identifies the camera but decodes it as noise. Run real-RAW regressions, including decoder error checks, with `RAWLAB_TEST_RAW=/path/to/sample.rw2 bash lutools/test.sh`; photos are not bundled. Validation with Sony ARW, Panasonic S5 II RW2 and optional local DJI DNG fixtures does not establish color calibration for every brand, model or illuminant.
 
-源码依赖构建还会应用 `cmake/patch-libraw.cmake` 中的相机校准、元数据、裁切和 X-Trans 并发修复。系统库不自动获得这些补丁；外部/iOS LibRaw 构建也需应用同一脚本并重新编译。逐样片验证和仍不支持的 HE* 压缩见[兼容性报告](../docs/archive/compatibility/raw-2026-10-09.md)。
+源码依赖构建还会应用 `cmake/patch-libraw.cmake` 中的相机校准、元数据、裁切和 X-Trans 并发修复。系统库不自动获得这些补丁；外部/iOS LibRaw 构建也需应用同一脚本并重新编译。逐样片验证和仍不支持的 HE* 压缩见兼容性报告 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`)。
 
-Source dependency builds also apply `cmake/patch-libraw.cmake` for calibration, metadata, crop and X-Trans concurrency fixes. System libraries do not receive these patches automatically; external/iOS LibRaw builds must apply the same script before rebuilding. See the [compatibility report](../docs/archive/compatibility/raw-2026-10-09.md) for sample-level validation and unsupported HE* compression.
+Source dependency builds also apply `cmake/patch-libraw.cmake` for calibration, metadata, crop and X-Trans concurrency fixes. System libraries do not receive these patches automatically; external/iOS LibRaw builds must apply the same script before rebuilding. See the compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`) for sample-level validation and unsupported HE* compression.
 
 照片 API 接受 F-Gamut / F-Log、F-Gamut / F-Log2，以及 F-Gamut C / F-Log2C 输入，要求声明 BT.709 输出色域。普通外观名称不设白名单，按应用 sRGB 显示约定解释；明确的 F-Log/F-Log2/F-Log2C 输出会先解码，再经过中性显示转换。校验依据声明，不分析表格的实际传递函数。内置胶片列表仍排除技术转换和 WDR，但可以自定义导入。
 
@@ -160,7 +160,7 @@ Tests requiring optional RAW fixtures are omitted when those files are absent. M
 ## 集成与参考 / Integration and References
 
 - [Mac 客户端 / Mac editor](../RawLabMac/README.md)
-- [平台集成说明 / Platform integration](docs/platform-integration.md)
+- 平台集成说明 / Platform integration (`lutools/docs/platform-integration.md` in git history `185f0fcc1`)
 - [iOS 指南 / iOS guide](platform/ios/README.md)
 - [Android 指南 / Android guide](../RawLabAndroid/README.md)
 - [富士 F-Log2 LUT 说明 / Fujifilm F-Log2 LUT overview](F-Log2/F-Log2_LUT_overview_Ver.1.1E.pdf)

@@ -23,7 +23,7 @@ published packages, checksums and package provenance.
 
 ## Reference
 
-- [Color and rendering contract](../lutools/docs/color-contract.md), [platform integration](../lutools/docs/platform-integration.md) and [iOS API](../lutools/docs/ios-api.md)
+- [Color and rendering contract](../lutools/docs/color-contract.md), platform integration (`lutools/docs/platform-integration.md` in git history `185f0fcc1`) and [iOS API](../lutools/include/sony2fuji/ffi/sony2fuji_c.h)
 - [Edit JSON and Agent interface](../lutools/docs/edit-json.md)
 - [Native DCP look](reference/formats/native-dcp-look.md) and [DCP HueSatMap/Metal](reference/formats/dcp-hsm-metal.md)
 - [Universal LUT contract](reference/formats/universal-lut.md), [LUT preparation](../lutools/docs/lut-preparation.md) and [Fujifilm LUT compatibility](reference/formats/fuji-lut-compatibility.md)
@@ -34,13 +34,13 @@ published packages, checksums and package provenance.
 ## Architecture And Design
 
 - [Sony Wi-Fi photo transfer design](design/camera-transfer/sony-wifi-design.md), [experimental desktop tool](../tools/camera-transfer/README.md) and [camera vendor SDK survey](design/camera-transfer/vendor-sdk-survey.md): Sony α7C II protocol and macOS import experiment; other platforms and brands remain outside the implementation
-- [UI/UX interaction contract](design/editor-workspace/ui-ux-interaction-contract.md): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; [iteration record](archive/integration/ui-ux-optimization-20261030.md)
+- [UI/UX interaction contract](design/editor-workspace/ui-ux-interaction-contract.md): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; iteration record (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `185f0fcc1`)
 - [Edited-photo markers and previews](design/editor-workspace/edited-photo-previews.md): four-platform pencil markers, saved-effect thumbnails, mobile filters and iOS Recently Opened
 - [Product scope](../PRODUCT.md), [desktop design](../DESIGN.md) and [product roadmap](architecture/roadmap.md)
 - [Maintained design assets](design/README.md), including the [four-platform app prototype and coverage](design/editor-workspace/README.md)
 - [Iteration requirements](design/editing-iteration/requirements.md) and [technical design](design/editing-iteration/technical-design.md): phase-one remaining work, all of phase two and desktop updates
 - [Workspace sub-requirements](design/editor-workspace/requirements.md) and [native sub-design](design/editor-workspace/technical-design.md), ITER-02 based on the r4 four-platform prototype
-- [Active architecture and performance review, 2026-10-18](architecture/architecture-and-performance-review-2026-10-18.md), with separate historical measurements and current-code static recheck
+- Active architecture and performance review, 2026-10-18 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `185f0fcc1`), with separate historical measurements and current-code static recheck
 - [Active cross-camera preset roadmap](architecture/cross-camera-presets-roadmap.md), including outstanding quality gates
 - [Owner transformation ADR, 2026-11-19](architecture/adr-2026-11-19-owner-transformation.md): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
 - [Edit memory and batch export design](design/2026-10-09-edit-memory-batch-export/README.md)
@@ -73,7 +73,7 @@ deliverables.
 ## History
 
 - [Changelog](../CHANGELOG.md)
-- [Cross-PR release acceptance, integration and review archive](archive/README.md)
+- Cross-PR release acceptance, integration and review archive (`docs/archive/README.md` in git history `185f0fcc1`)
 
 Single-PR verification, measurements, reproduction notes and readiness lists
 belong in PR descriptions, not new repository documents. Removed historical

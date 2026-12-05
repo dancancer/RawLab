@@ -2,7 +2,7 @@
 
 - **裁定日期**：2026-11-19
 - **参考基线**：`origin/development` @ `6f1cbb89d`
-- **取代文档**：[整改路线图（2026-11-13）](../archive/architecture/remediation-roadmap-2026-11-13.md)
+- **取代文档**：整改路线图（2026-11-13） (`docs/archive/architecture/remediation-roadmap-2026-11-13.md` in git history `185f0fcc1`)
 
 ## 1. 背景与根因（R1–R6）
 

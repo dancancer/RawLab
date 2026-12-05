@@ -751,7 +751,7 @@ local/pre-release integration harnesses:
   `RawLabMac/tests/tone-curve-render.sh`, `RawLabMac/tests/update-ui.sh`,
   `RawLabMac/tests/wavelet-render.sh`, `RawLabMac/tests/x3f-workflow.sh`.
 
-The [archived 0.8 preparation ledger](../archive/releases/v0.8/preparation.md)
+The archived 0.8 preparation ledger (`docs/archive/releases/v0.8/preparation.md` in git history `185f0fcc1`)
 retains its original candidate scope. Use [release notes](../releases/v0.8/v0.8.1.md)
 and package provenance for delivered artifacts; historical local/device reports
 retain their original source and device scope.

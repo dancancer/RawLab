@@ -207,10 +207,10 @@ bash lutools/build.sh ios
 
 - [总文档索引](README.md) · [v0.14.1 发布说明（构建 27）](releases/v0.14/v0.14.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
-- [产品路线图](architecture/roadmap.md) · [活动架构评审](architecture/architecture-and-performance-review-2026-10-18.md) · [跨相机路线图](architecture/cross-camera-presets-roadmap.md)
+- [产品路线图](architecture/roadmap.md) · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `185f0fcc1`) · [跨相机路线图](architecture/cross-camera-presets-roadmap.md)
 - [编辑迭代总需求](design/editing-iteration/requirements.md)与[技术方案](design/editing-iteration/technical-design.md) · [四端设计资产](design/README.md)
 - [已编辑预览设计](design/editor-workspace/edited-photo-previews.md) · [HDR 照片技术方案](design/hdr-photos/technical-design.md) · [Android/Windows HDR 范围](design/hdr-photos/android-windows.md)
-- [过往发布与集成历史归档](archive/README.md)
+- 过往发布与集成历史归档 (`docs/archive/README.md` in git history `185f0fcc1`)
 
 ## 参与贡献
 

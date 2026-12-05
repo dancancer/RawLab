@@ -294,7 +294,7 @@ LUT_3D_SIZE 33
 ## 进一步阅读
 
 - [README.md](../README.md) - 项目概览
-- [平台集成指南](platform-integration.md) - iOS/Android 集成
+- 平台集成指南 (`lutools/docs/platform-integration.md` in git history `185f0fcc1`) - iOS/Android 集成
 - [LUTCalc 项目](https://github.com/cameramanben/LUTCalc) - LUT 参考实现
 - [F-Log2 LUT 文档](../F-Log2/F-Log2_LUT_overview_Ver.1.1E.pdf) - 富士官方文档
 

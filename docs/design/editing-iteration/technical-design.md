@@ -184,7 +184,7 @@ undo/redo 使用会话历史守卫：目标仍属于同一照片，当前历史�
 
 job/item 显式版本升级，保留 iOS/Mac/Windows 旧版本及 Android journal v3 reader。旧统一 job 不展开成读取目标当前设置的新任务。继续复用 waiting/running/publishing/succeeded/failed 与原子 journal；重启时 publishing 先核对既有输出提交标记，成功项不重复执行。取消不删除已成功输出，retry 只调度选定失败项。新旧任务各有快照回归。
 
-四端实现与格式版本见[批量编辑接入记录](../../integration/editing-iteration/batch-selection-plan.md)。
+四端实现与格式版本见批量编辑接入记录 (`docs/integration/editing-iteration/batch-selection-plan.md` in git history `185f0fcc1`)。
 集合与逐张冻结的模型、编译和可执行原生回归已接入；实际界面按用户要求解锁后联合验收，
 IT-09/10/15 不因构建成功提前关闭。
 
@@ -245,12 +245,12 @@ CPU 为所有新阶段 reference。点运算逐项接 Metal/D3D11/GLES；尚未�
 
 ITER-05 的 [tone controls v1 数值合同](../../../lutools/docs/tone-controls-v1.md) 已完成 CPU
 参考、固定合成/真实质量集及三个 GPU 后端对照，四端接线和无界面验证已完成；新工具
-实际 UI 留待解锁后统一验收，IT-06/15 尚未关闭。具体范围见[接入计划](../../integration/editing-iteration/tone-controls-plan.md)。
+实际 UI 留待解锁后统一验收，IT-06/15 尚未关闭。具体范围见接入计划 (`docs/integration/editing-iteration/tone-controls-plan.md` in git history `185f0fcc1`)。
 ITER-06 的 [color grading v1 数值合同](../../../lutools/docs/color-grading-v1.md) 已完成 CPU
 参考、固定质量集和 Metal/D3D11/GLES 对照，四端数据链及色轮已接入，本地模型/native/构建验证完成；
 实际 UI 按用户要求解锁后统一验收，IT-07/15 尚未关闭，范围见
-[接入计划](../../integration/editing-iteration/color-grading-plan.md)。
-ITER-10 的 [atmosphere v1 数值合同](../../../lutools/docs/atmosphere-v1.md) 已完成 CPU 参考、45 个独立边界向量、空间性质测试及固定七张真实样片质量准入。首版非零参数从完整源图走 CPU，Auto 整条回退、Force 明确 unsupported；算法准入不代表四端接线和 IT-12/15 已完成，进度见[接入计划](../../integration/editing-iteration/atmosphere-plan.md)。ITER-09 已实现版本化 PCHIP 数值合同、CPU/三个 GPU 后端、四端模型与编辑器，核心/native 及实际界面证据与剩余联合门槛见 [接入计划](../../integration/editing-iteration/tone-curve-plan.md)。
+接入计划 (`docs/integration/editing-iteration/color-grading-plan.md` in git history `185f0fcc1`)。
+ITER-10 的 [atmosphere v1 数值合同](../../../lutools/docs/atmosphere-v1.md) 已完成 CPU 参考、45 个独立边界向量、空间性质测试及固定七张真实样片质量准入。首版非零参数从完整源图走 CPU，Auto 整条回退、Force 明确 unsupported；算法准入不代表四端接线和 IT-12/15 已完成，进度见接入计划 (`docs/integration/editing-iteration/atmosphere-plan.md` in git history `185f0fcc1`)。ITER-09 已实现版本化 PCHIP 数值合同、CPU/三个 GPU 后端、四端模型与编辑器，核心/native 及实际界面证据与剩余联合门槛见 接入计划 (`docs/integration/editing-iteration/tone-curve-plan.md` in git history `185f0fcc1`)。
 
 核心 owner 在对应算法 PR 先提交同一份版本化数值合同和 CPU 参考向量：黑白场的亮度系数/限幅规则，鲜艳度的彩度定义/肤色权重/负向公式，颜色分级的传递函数/三分区权重/色域处理，以及 Clarity/Dehaze 的半径/边界采样/空气光/transmission 下限/增益和噪声保护。合同连同 fixture ID、来源许可、哈希、参数和期望输出写入共享核心契约与测试资产；默认参数、常量或公式变化不得只在某端修改。先 CPU 参考评估，再冻结算法版本，最后接各端及可用 GPU。
 

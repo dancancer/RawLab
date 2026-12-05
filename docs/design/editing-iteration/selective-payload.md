@@ -7,9 +7,9 @@
 Mac 的 UI 百分比、native snapshot 或 Agent render recipe。
 
 四端已实现 adapter、真实本机存储事务、编辑入口和普通手势历史。
-接入边界见 [iOS 接入计划](../../integration/editing-iteration/ios-selective-transactions-plan.md)与
-[Android 接入计划](../../integration/editing-iteration/android-selective-transactions-plan.md)及
-[Windows 接入计划](../../integration/editing-iteration/windows-selective-transactions-plan.md)。具体原生验收范围与设备边界留在 PR #134。
+接入边界见 iOS 接入计划 (`docs/integration/editing-iteration/ios-selective-transactions-plan.md` in git history `185f0fcc1`)与
+Android 接入计划 (`docs/integration/editing-iteration/android-selective-transactions-plan.md` in git history `185f0fcc1`)及
+Windows 接入计划 (`docs/integration/editing-iteration/windows-selective-transactions-plan.md` in git history `185f0fcc1`)。具体原生验收范围与设备边界留在 PR #134。
 
 ## 编码与范围
 
@@ -54,7 +54,7 @@ Mac 的 UI 百分比、native snapshot 或 Agent render recipe。
 
 ## 字段单位与对象
 
-稳定 ID 沿用[字段目录](field-catalog.md)。v1 的具体编码如下：
+稳定 ID 沿用[字段目录](../../../Shared/specs/adjustment-fields-v1.json)。v1 的具体编码如下：
 
 | 字段 | 编码 |
 | --- | --- |

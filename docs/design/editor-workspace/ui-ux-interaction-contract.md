@@ -1,6 +1,6 @@
 # UI/UX 优化交互合同
 
-本合同记录 UI/UX 迭代确认的长期交互规则；[实施与验收记录](../../archive/integration/ui-ux-optimization-20261030.md)单独归档。
+本合同记录 UI/UX 迭代确认的长期交互规则；实施与验收记录 (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `185f0fcc1`)单独归档。
 保留现有灰黄照片工作区、六组调整与各平台原生控件。
 
 ## 1. 调整范围摘要（UX-03）

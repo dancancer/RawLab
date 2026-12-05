@@ -39,7 +39,7 @@
 2. owner 解决文本冲突后，列出实际冲突文件、保留的接口和语义风险，执行最小定向回归。
    构建链接变动检查实际 link/runtime；decoder、缓存和导出变动检查对应组合路径。
 3. 在原 PR 描述（按 [PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md) 写明新 head/base、验证锚点、完成结果及平台限制）和关联 GitHub Issue 中更新进度与 PR 链接。
-   仅当 PR 触及 [CODEOWNERS](../../.github/CODEOWNERS) 列出的高风险路径（以该文件为准，当前包括 `/lutools/include/`、`/Shared/specs/`、`/Shared/fixtures/`、`/Shared/version.json`、`/lutools/src/gpu/*shader*`、`/lutools/docs/edit-json-*.schema.json` 和 `/scripts/ci/`）时，强制要求独立 / carbon reviewer 将结论绑定当前 head/base 复核受影响增量；未触及高风险路径的 PR 按常规自测与 CI 门禁合入。
+   仅当 PR 触及 [CODEOWNERS](../../.github/CODEOWNERS) 列出的高风险路径时，强制要求独立 / carbon reviewer 将结论绑定当前 head/base 复核受影响增量；未触及高风险路径的 PR 按常规自测与 CI 门禁合入。
 4. 阶段验证和复评完成后按已授权顺序合入。下一个依赖功能接新 target，
    不等所有功能结束才做一次大合并。
 
@@ -127,5 +127,5 @@ git diff --name-only "$(git merge-base origin/development HEAD)" origin/developm
   `WarpRectilinear` → 无 Stage3 JXL/plain 路径完成四端 RED/GREEN。
   这两例分别说明共享构建入口应统一维护，以及合并后必须验证实际状态与功能组合。
 
-本轮进展和最终联合门禁见 [v0.7.0 验收索引](../archive/integration/v0.7/acceptance-index.md)；单个 PR 的证据
+本轮进展和最终联合门禁见 v0.7.0 验收索引 (`docs/archive/integration/v0.7/acceptance-index.md` in git history `185f0fcc1`)；单个 PR 的证据
 在对应 PR 描述中保留各自 source 和平台范围。
