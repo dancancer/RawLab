@@ -18,7 +18,7 @@ published packages, checksums and package provenance.
 - [Repository instructions: Gitflow, release authority and documentation policy](../AGENTS.md)
 - [Unified release packaging guide](process/release-packaging-guide.md) and [desktop release packaging](process/desktop-release.md)
 - Multi-PR integration workflow (`docs/process/integration-workflow.md` in git history `185f0fcc1`)
-- [Hosted CI policy and coverage boundaries](process/ci.md)
+- Hosted CI policy and coverage boundaries (`docs/process/ci.md` in git history `185f0fcc1`; script registry in `scripts/ci/apple-shell-manifest.json`)
 - Localization (`docs/process/localization.md` in git history `185f0fcc1`)
 
 ## Reference
@@ -36,7 +36,7 @@ published packages, checksums and package provenance.
 - Sony Wi-Fi photo transfer design (`docs/design/camera-transfer/sony-wifi-design.md` in git history `185f0fcc1`), [experimental desktop tool](../tools/camera-transfer/README.md) and camera vendor SDK survey (`docs/design/camera-transfer/vendor-sdk-survey.md` in git history `185f0fcc1`): Sony α7C II protocol and macOS import experiment; other platforms and brands remain outside the implementation
 - UI/UX interaction contract (`docs/design/editor-workspace/ui-ux-interaction-contract.md` in git history `185f0fcc1`): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; iteration record (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `185f0fcc1`)
 - Edited-photo markers and previews (`docs/design/editor-workspace/edited-photo-previews.md` in git history `185f0fcc1`): four-platform pencil markers, saved-effect thumbnails, mobile filters and iOS Recently Opened
-- [Product scope](../PRODUCT.md), desktop design (`DESIGN.md` in git history `185f0fcc1`) and product roadmap (`docs/architecture/roadmap.md` in git history `185f0fcc1`)
+- Product scope (`PRODUCT.md` in git history `185f0fcc1`), desktop design (`DESIGN.md` in git history `185f0fcc1`) and product roadmap (`docs/architecture/roadmap.md` in git history `185f0fcc1`)
 - Maintained design assets (`docs/design/README.md` in git history `185f0fcc1`), including the four-platform app prototype and coverage (`docs/design/editor-workspace/README.md` in git history `185f0fcc1`)
 - Iteration requirements (`docs/design/editing-iteration/requirements.md` in git history `185f0fcc1`) and technical design (`docs/design/editing-iteration/technical-design.md` in git history `185f0fcc1`): phase-one remaining work, all of phase two and desktop updates
 - Workspace sub-requirements (`docs/design/editor-workspace/requirements.md` in git history `185f0fcc1`) and native sub-design (`docs/design/editor-workspace/technical-design.md` in git history `185f0fcc1`), ITER-02 based on the r4 four-platform prototype
@@ -45,7 +45,7 @@ published packages, checksums and package provenance.
 - Owner transformation ADR, 2026-11-19 (`docs/architecture/adr-2026-11-19-owner-transformation.md` in git history `185f0fcc1`): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
 - Edit memory and batch export design (`docs/design/2026-10-09-edit-memory-batch-export/README.md` in git history `185f0fcc1`)
 - Phone HDR photo design (`docs/design/hdr-photos/technical-design.md` in git history `185f0fcc1`) and Android/Windows scope (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`): four-client gain-map import, basic editing, HDR/SDR previews and compatible JPEG output; supported systems and remaining device coverage are listed in the [0.11.0 release notes](releases/v0.11/v0.11.0.md)
-- [Normal X3F rendering](../lutools/docs/x3f-rendering.md): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
+- Normal X3F rendering (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
 
 ## Releases
 

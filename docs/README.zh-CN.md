@@ -120,7 +120,7 @@
 - **色彩科学**：**相机校准**（阴影色调与 RGB 三原色色相/饱和度）、**点颜色**（最多 8 组色板）、**可选颜色**（9 组 CMYK 相对/绝对调节）、**经典黑白 8 通道混合器**、画布取样 HSL 与**色彩分级 v2**（分区明度、全局色轮、混合与平衡）。
 - **空间细节与胶片光学**：GPU 加速**纹理（Texture）**、**亮度锐化 USM v2**（半径 / 细节 / 边缘蒙版）、RAW 与普通图**紫/绿去边**、暗角、**光晕（Halation）**、**柔光（Bloom）**与**负片非对称颗粒**（`135` / `120` 画幅预设与自定义微粒）。
 - 线性光域小波降噪（亮度、色度与粗层色斑）及 Apple Silicon macOS（Core ML）/ Windows x64（DirectML）**按需下载硬件 GPU AI 降噪**（支持 0–100% DualDn 连续混合；首次使用时应用内显式下载，无 CPU 神经网络回退，Intel Mac 不含此功能，模型保留[独立非商用许可](reference/licensing.md)）。
-- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 [X3F 显影说明](../lutools/docs/x3f-rendering.md)）。
+- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 X3F 显影说明 (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)）。
 
 </details>
 
@@ -214,7 +214,7 @@ bash lutools/build.sh ios
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、[CI 与验证 SOP](process/ci.md)、[统一发版打包指南](process/release-packaging-guide.md)、迭代协作规范 (`docs/process/integration-workflow.md` in git history `185f0fcc1`)和多语言维护指南 (`docs/process/localization.md` in git history `185f0fcc1`)。
+欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、CI 与验证 SOP (`docs/process/ci.md` in git history `185f0fcc1`; script registry in `scripts/ci/apple-shell-manifest.json`)、[统一发版打包指南](process/release-packaging-guide.md)、迭代协作规范 (`docs/process/integration-workflow.md` in git history `185f0fcc1`)和多语言维护指南 (`docs/process/localization.md` in git history `185f0fcc1`)。
 
 ## 隐私声明
 

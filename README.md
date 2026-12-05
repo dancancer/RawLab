@@ -165,7 +165,7 @@ compatibility boundaries and known limits.
   [separate noncommercial licenses](docs/reference/licensing.md).
 - Lens correction (distortion, TCA, vignetting), crop, rotate, straighten, flip
   and perspective correction, plus normal X3F rendering for supported Sigma
-  DP1S, Merrill and Quattro files ([scope and limits](lutools/docs/x3f-rendering.md)).
+  DP1S, Merrill and Quattro files (scope and limits (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)).
 
 </details>
 
@@ -288,7 +288,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 
 Issues and pull requests are welcome. The project uses Gitflow: branch from
 `development` and open your PR against `development`. Before you start, read
-the [repository guidelines](AGENTS.md), the [CI and verification SOP](docs/process/ci.md)
+the [repository guidelines](AGENTS.md), the CI and verification SOP (`docs/process/ci.md` in git history `185f0fcc1`; script registry in `scripts/ci/apple-shell-manifest.json`)
 and the localization guide (`docs/process/localization.md` in git history `185f0fcc1`). Pull requests from
 forks run on hosted CI.
 

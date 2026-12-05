@@ -1,4 +1,5 @@
 """Ownership and zero-hand-copied-list contract tests for Apple SPM and shell harnesses."""
+import json
 import os
 from pathlib import Path
 import re
@@ -13,16 +14,15 @@ HELPER_LIBS = (
     "RawLabMac/tests/lib/compile.sh",
     "RawLab/tests/lib/ios-harness.sh",
 )
+MANIFEST_PATH = ROOT / "scripts/ci/apple-shell-manifest.json"
+VALID_MANIFEST_PLATFORMS = frozenset({"ios", "macos", "shared"})
 OWNER_DOCS_AND_RUNNERS = (
     ".github/workflows/ci.yml",
     "scripts/ci/apple-models.sh",
     "RawLabMac/build.sh",
-    "docs/process/ci.md",
     "docs/process/desktop-release.md",
     "docs/process/release-packaging-guide.md",
-    "RawLab/AGENTS.md",
     "RawLabMac/README.md",
-    "lutools/docs/x3f-rendering.md",
     "lutools/tools/dualdn/README.md",
     "scripts/ci/test_ax_gate.py",
     "scripts/ci/test_mac_native_sources.py",
@@ -50,6 +50,13 @@ def _ci_executed_apple_scripts(workflow_text: str) -> str:
     return "\n".join(executed)
 
 
+def _load_manifest_scripts() -> dict[str, dict[str, str]]:
+    data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if data.get("schema_version") != 1 or not isinstance(data.get("scripts"), dict):
+        raise AssertionError(f"Invalid schema in {MANIFEST_PATH.relative_to(ROOT)}")
+    return data["scripts"]
+
+
 class AppleShellOwnershipTests(unittest.TestCase):
     def test_every_apple_shell_script_has_explicit_owner(self):
         parts = []
@@ -60,14 +67,44 @@ class AppleShellOwnershipTests(unittest.TestCase):
             else:
                 parts.append(text)
         owner_corpus = "\n".join(parts)
+        manifest_scripts = _load_manifest_scripts()
         unowned = []
         for directory in SHELL_TEST_DIRS:
             for script in sorted((ROOT / directory).glob("*.sh")):
                 rel = str(script.relative_to(ROOT))
+                if rel in manifest_scripts:
+                    continue
                 pattern = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(rel) + r"(?![A-Za-z0-9_.-])")
                 if not pattern.search(owner_corpus):
                     unowned.append(rel)
         self.assertEqual(unowned, [], f"Unowned Apple shell scripts: {unowned}")
+
+    def test_manifest_entries_are_valid_existing_and_non_redundant(self):
+        manifest_scripts = _load_manifest_scripts()
+        ci_exec = _ci_executed_apple_scripts((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        apple_models = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
+        automated_corpus = ci_exec + "\n" + apple_models
+
+        errors = []
+        for rel, entry in sorted(manifest_scripts.items()):
+            if not any(rel.startswith(f"{d}/") for d in SHELL_TEST_DIRS) or not rel.endswith(".sh"):
+                errors.append(f"{rel}: outside allowed Apple shell test directories")
+                continue
+            if not (ROOT / rel).is_file():
+                errors.append(f"{rel}: stale manifest entry (file does not exist)")
+            if not isinstance(entry, dict):
+                errors.append(f"{rel}: entry must be an object")
+                continue
+            if entry.get("platform") not in VALID_MANIFEST_PLATFORMS:
+                errors.append(f"{rel}: invalid platform {entry.get('platform')!r}")
+            if not isinstance(entry.get("kind"), str) or not entry["kind"].strip():
+                errors.append(f"{rel}: missing non-empty kind")
+            if not isinstance(entry.get("note"), str) or not entry["note"].strip():
+                errors.append(f"{rel}: missing non-empty note")
+            pat = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(rel) + r"(?![A-Za-z0-9_.-])")
+            if pat.search(automated_corpus):
+                errors.append(f"{rel}: redundant manifest entry (already executed by ci.yml or apple-models.sh)")
+        self.assertEqual(errors, [], "Invalid apple-shell-manifest.json entries:\n" + "\n".join(errors))
 
     def test_coreml_hardware_gate_is_owned_by_release_docs_not_ci_notice(self):
         gate_script = "RawLabMac/tests/dualdn-api-package.sh"

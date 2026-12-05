@@ -297,7 +297,7 @@ See the color contract (`lutools/docs/color-contract.md` in git history `185f0fc
 新打开且没有旧编辑记录的 X3F 默认使用“正常显影”。“处理设置”可以切换到原有的伪红外模式，
 切换保留曝光、外观和其他调整。旧编辑记录缺少模式字段时仍使用旧模式，重置调整不会更换模式。
 正常模式支持 DP1S 的标定近似，以及 Merrill、Quattro 的已验证参数组合；尚未验证的机型或保存参数
-会报错，可以改用旧模式。具体范围见 [X3F 显影契约](../lutools/docs/x3f-rendering.md)。
+会报错，可以改用旧模式。具体范围见 X3F 显影契约 (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`)。
 
 Normal rendering is the default for fresh X3F edits. Processing Settings also offers
 the previous false-color mode, and old records retain that mode. The current renderer

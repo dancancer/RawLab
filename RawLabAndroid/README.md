@@ -133,7 +133,7 @@ and host libclang. Install the `aarch64-linux-android` and `x86_64-linux-android
 targets plus `rust-docs`; set `LIBCLANG_PATH` when libclang is outside the standard
 search path. CMake selects the matching NDK compiler and API sysroot. The APK
 includes X3F dependency and Rust runtime notices. See the shared
-[X3F contract](../lutools/docs/x3f-rendering.md) for supported cameras/settings.
+X3F contract (`lutools/docs/x3f-rendering.md` in git history `185f0fcc1`) for supported cameras/settings.
 
 在 Android Studio 中打开此目录，或安装官方 SDK command-line tools 后执行：
 
