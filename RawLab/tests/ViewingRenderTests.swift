@@ -317,13 +317,15 @@ struct ViewingRenderTests {
                 zoomScale: regionB.zoomScale,
                 baseScale: regionB.baseScale
             )
+            let preSlicedB = expectedB.allSatisfy({ rawModel.detailTileCache[$0.key] != nil })
             rawModel.updateDetailRequest(regionB)
             let detailDeadlineB = Date().addingTimeInterval(15)
             while !expectedB.allSatisfy({ rawModel.detailTileCache[$0.key]?.beforeCGImage != nil }) &&
                     Date() < detailDeadlineB {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
-            check(rawModel.detailTileCache.count > cachedAfterA &&
+            check((preSlicedB || rawModel.detailTileCache.count > cachedAfterA) &&
+                  expectedA.allSatisfy({ rawModel.detailTileCache[$0.key]?.beforeCGImage != nil }) &&
                   expectedB.allSatisfy({ rawModel.detailTileCache[$0.key]?.beforeCGImage != nil }),
                   "panning to a second RAW region adds its tiles while retaining previously rendered tiles")
             rawModel.updateDetailRequest(regionA)

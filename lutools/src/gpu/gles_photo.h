@@ -15,16 +15,37 @@ public:
     GlesPhotoRenderer& operator=(const GlesPhotoRenderer&) = delete;
 
     // decodeRevision is session-owned; zero disables reuse for mutable buffer inputs.
+    GpuRenderOutcome renderWithOutcome(const GpuSourceSpan& input, ColorSpace inputSpace,
+        const RenderParams& params, uint32_t width, uint32_t height,
+        uint64_t decodeRevision, ImageData& output);
     GpuRenderOutcome renderWithOutcome(const ImageData& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
+    GpuRenderOutcome renderToSurface(const GpuSourceSpan& input, ColorSpace inputSpace,
+        const RenderParams& params, const GpuSurfaceDesc& surface,
+        GpuRenderStatsRequest* stats, uint64_t decodeRevision);
     bool render(const ImageData& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
+    void* glesDisplayHandle() const noexcept;
+    void* glesContextHandle() const noexcept;
+    void* glesSurfaceHandle() const noexcept;
+    void releaseSourceCache() noexcept;
+    void releaseWorkspace() noexcept;
+    uint64_t sourceUploadCount() const noexcept;
+    uint64_t readbackCount() const noexcept;
+    bool lastRenderResident() const noexcept;
+    size_t sourceCacheBytes() const noexcept;
+    size_t workspaceBytes() const noexcept;
+    uint64_t programBinaryCacheHits() const noexcept;
+    uint64_t programBinaryCacheMisses() const noexcept;
+    uint64_t programBinaryCacheWrites() const noexcept;
+    uint64_t programBinaryCacheFallbacks() const noexcept;
+    void resetProgramBinaryCacheStats() noexcept;
 
 private:
-    bool renderImpl(const ImageData& input, ColorSpace inputSpace,
+    bool renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output, GpuRenderOutcome& outcome);
     struct Impl;
@@ -33,5 +54,7 @@ private:
     bool initUnavailable_ = false;
     std::string lastInitError_;
 };
+
+bool glesSupportsHardwareBufferSurface() noexcept;
 
 }

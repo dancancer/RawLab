@@ -65,9 +65,16 @@ int main(int argc,char** argv) {
         require(close(first.rgb[0],1)&&close(first.rgb[1],64/255.f)&&close(first.rgb[2],0),"display input uses pre-HSL RGB");
         require(close(first.hsl[0],64/255.f*60)&&close(first.hsl[1],1)&&close(first.hsl[2],.5f),"HSL sample units are degrees and unit saturation/lightness");
         gpu.mode=SONY2FUJI_GPU_FORCE;sony2fuji_session_set_gpu_config(session,&gpu);
+        sony2fuji_tone_curve_config forceRejectCurve{SONY2FUJI_TONE_CURVE_CONFIG_VERSION,sizeof(forceRejectCurve),SONY2FUJI_CURVE_CUSTOM,4,
+            {{0.0,0.0},{0.5,0.1},{std::nextafter(0.5,1.0),0.9},{1.0,1.0}}};
+        require(sony2fuji_session_set_tone_curve(session,&forceRejectCurve)==SONY2FUJI_STATUS_OK,"set precision-limited curve for Force check");
         auto forced=capture(session,request);sony2fuji_buffer rejected{};
-        require(sony2fuji_process(session,&request,&rejected)==SONY2FUJI_STATUS_UNSUPPORTED,"capture restores Force; display render cannot secretly fall back");
+        require(sony2fuji_process(session,&request,&rejected)==SONY2FUJI_STATUS_UNSUPPORTED,"capture restores Force; CPU-only curve cannot secretly fall back");
+        forceRejectCurve={SONY2FUJI_TONE_CURVE_CONFIG_VERSION,sizeof(forceRejectCurve),SONY2FUJI_CURVE_LEGACY,0,{}};
+        require(sony2fuji_session_set_tone_curve(session,&forceRejectCurve)==SONY2FUJI_STATUS_OK,"clear curve");
         if(rawlabtest::nativeGpuAvailable()) {
+            uint32_t dw,dh;render(session,request,dw,dh);
+            require(sony2fuji_session_get_last_backend(session)==rawlabtest::nativeBackend,"display buffer Force render runs on native GPU");
             auto scene=request;scene.input_type=SONY2FUJI_INPUT_BUFFER;uint32_t w,h;render(session,scene,w,h);
             const auto backend=sony2fuji_session_get_last_backend(session);auto analyzed=capture(session,scene);
             require(backend==rawlabtest::nativeBackend&&sony2fuji_session_get_last_backend(session)==backend,"CPU analysis preserves reported real GPU backend");

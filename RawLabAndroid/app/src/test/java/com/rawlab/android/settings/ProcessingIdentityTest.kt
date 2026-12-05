@@ -33,29 +33,45 @@ class ProcessingIdentityTest {
 
     @Test fun storeRoundTripAndMissingIdentityPreserveReleasedProcessing() {
         val directory = Files.createTempDirectory("rawlab-processing").toFile()
+        val legacyDir = Files.createTempDirectory("rawlab-processing-legacy").toFile()
+        val badDir = Files.createTempDirectory("rawlab-processing-bad").toFile()
         try {
             val photo = PhotoIdentity("processing-photo")
             EditStore(directory).save(photo, EditSettings())
             assertEquals(ProcessingIdentity.CURRENT, EditStore(directory).load(photo)?.processing)
-            val file = File(directory, "edits.properties")
-            val values = Properties().also { file.inputStream().use(it::load) }
-            val valueKey = values.stringPropertyNames().single { it.endsWith(".values") }
-            values.setProperty(valueKey, legacyCSVSettings(EditSettings()))
-            val key = valueKey.removeSuffix(".values") + ".processing"
-            values.remove(key)
-            file.outputStream().use { values.store(it, null) }
-            val legacy = EditStore(directory).load(photo)!!
+
+            val encodedId = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(photo.value.toByteArray(Charsets.UTF_8))
+            val legacyProps = File(legacyDir, "edits.properties")
+            Properties().apply {
+                setProperty("format.version", "1")
+                setProperty("record.$encodedId.values", legacyCSVSettings(EditSettings()))
+            }.also { legacyProps.outputStream().use { out -> it.store(out, null) } }
+            val legacy = EditStore(legacyDir).load(photo)!!
             assertEquals(ProcessingIdentity.LEGACY, legacy.processing)
-            EditStore(directory).save(photo, legacy.copy(exposure = .75f))
-            assertEquals(ProcessingIdentity.LEGACY, EditStore(directory).load(photo)?.processing)
-            values.setProperty(key, "rawlab,99,standard")
-            file.outputStream().use { values.store(it, null) }
-            val protectedBytes = file.readBytes()
-            val reopened = EditStore(directory)
+            EditStore(legacyDir).save(photo, legacy.copy(exposure = .75f))
+            assertEquals(ProcessingIdentity.LEGACY, EditStore(legacyDir).load(photo)?.processing)
+
+            val badProps = File(badDir, "edits.properties")
+            Properties().apply {
+                setProperty("format.version", "1")
+                setProperty("record.$encodedId.values", legacyCSVSettings(EditSettings()))
+                setProperty("record.$encodedId.processing", "rawlab,99,standard")
+            }.also { badProps.outputStream().use { out -> it.store(out, null) } }
+            val reopened = EditStore(badDir)
             assertThrows(UnusableEditRecordException::class.java) { reopened.load(photo) }
             assertThrows(UnusableEditRecordException::class.java) { reopened.readState(photo, isX3f = false) }
             assertThrows(UnusableEditRecordException::class.java) { reopened.save(photo, EditSettings()) }
-            assertArrayEquals(protectedBytes, file.readBytes())
-        } finally { directory.deleteRecursively() }
+            val snapshotAfter = StoreNativeLayout.withStore(badDir) { StoreNative.nativeEditsExportSnapshot(it) }
+            assertThrows(UnusableEditRecordException::class.java) { EditStore(badDir).load(photo) }
+            assertEquals(
+                snapshotAfter,
+                StoreNativeLayout.withStore(badDir) { StoreNative.nativeEditsExportSnapshot(it) },
+            )
+        } finally {
+            directory.deleteRecursively()
+            legacyDir.deleteRecursively()
+            badDir.deleteRecursively()
+        }
     }
 }

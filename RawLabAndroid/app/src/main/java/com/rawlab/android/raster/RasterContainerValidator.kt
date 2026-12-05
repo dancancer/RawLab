@@ -157,11 +157,14 @@ internal object RasterContainerValidator {
         var iccTotal: Int? = null
         val iccChunks = mutableMapOf<Int, ByteArray>()
         var sawScan = false
+        var hasGainMapDeclaration = false
         while (marker != null) {
             if (marker == 0xD9) {
                 if (!sawScan) return invalid("Invalid JPEG frame")
                 if (iccTotal != null && !IccProfiles.validateJpegChunks(iccChunks, iccTotal))
                     return invalid("Invalid JPEG ICC profile")
+                if (hasGainMapDeclaration && hasSecondaryJpegAfterEoi(stream))
+                    return invalid("HDR gain maps are not supported")
                 return frame?.copy(hasColorProfile = iccTotal != null)?.let(::RasterValidation)
                     ?: invalid("Invalid JPEG frame")
             }
@@ -188,7 +191,7 @@ internal object RasterContainerValidator {
             if (body != null && !readFully(stream, body, 0, bodyLength)) return invalid("Truncated JPEG")
             else if (body == null && !skipFully(stream, bodyLength)) return invalid("Truncated JPEG")
             if (marker == 0xE1 && body != null && hasPrefix(body, xmpPrefix) && containsGainMapMarker(body))
-                return invalid("HDR gain maps are not supported")
+                hasGainMapDeclaration = true
             if (marker == 0xE2 && body != null) {
                 if (IccProfiles.isJpegPrefix(body)) {
                     if (body.size < 14 || body[11] != 0.toByte()) return invalid("Invalid JPEG ICC profile")
@@ -202,7 +205,7 @@ internal object RasterContainerValidator {
                     if (iccChunks.values.sumOf { it.size.toLong() } > IccProfiles.MAX_PROFILE_BYTES)
                         return invalid("JPEG ICC profile is too large")
                 } else if (body.toString(Charsets.ISO_8859_1).lowercase().contains(isoGainMapPrefix)) {
-                    return invalid("HDR gain maps are not supported")
+                    hasGainMapDeclaration = true
                 }
             }
             if (isFrame) {
@@ -218,6 +221,14 @@ internal object RasterContainerValidator {
             marker = nextJpegMarker(stream)
         }
         return invalid("Truncated JPEG")
+    }
+
+    private fun hasSecondaryJpegAfterEoi(stream: InputStream): Boolean {
+        var b = stream.read()
+        while (b == 0x00) b = stream.read()
+        if (b != 0xFF) return false
+        while (b == 0xFF) b = stream.read()
+        return b == 0xD8
     }
 
     private fun nextJpegScanMarker(stream: InputStream): Int? {

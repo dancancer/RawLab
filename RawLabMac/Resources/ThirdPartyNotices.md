@@ -13,6 +13,7 @@ and code signatures. LibRaw also includes the source patches described below.
 | Sparkle | 2.10.0 | https://github.com/sparkle-project/Sparkle/tree/2.10.0 | Sparkle-LICENSE.txt (MIT) |
 | Restormer real denoising | Upstream pretrained checkpoint (external on-demand download; not distributed in release packages) | https://github.com/swz30/Restormer | Restormer-LICENSE.txt shipped inside the downloaded model package (Academic Public License, noncommercial); bundled under DualDn/ only in opt-in non-release builds |
 | JSON for Modern C++ | Vendored header | https://github.com/nlohmann/json | nlohmann-JSON-MIT.txt |
+| SQLite (amalgamation, statically compiled) | 3.54.1 (3540100) | https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip | Public Domain Dedication (`lutools/third_party/sqlite3/NOTICE` in source archive; SHA-256 `0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`) |
 | DualDn Big | 7ec5f6a21c04321beb0d3297d6e9ac5f50635555 (external on-demand download; not distributed in release packages) | https://github.com/OpenImagingLab/DualDn | DualDn-LICENSE.txt shipped inside the downloaded model package (CC BY-NC 4.0, OpenImagingLab 2024); bundled under DualDn/ only in opt-in non-release builds |
 | ONNX Runtime | 1.23.2 | https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.23.2 | DualDn/ONNX-Runtime-LICENSE, DualDn/ONNX-Runtime-ThirdPartyNotices.txt |
 | LibRaw | 0.22.2 | https://github.com/LibRaw/LibRaw/tree/0.22.2 | LibRaw-LICENSE.CDDL, LibRaw-LICENSE.LGPL, LibRaw-COPYRIGHT |
@@ -25,7 +26,7 @@ and code signatures. LibRaw also includes the source patches described below.
 | libspng (16-bit PNG export, statically linked) | 0.7.4 | https://github.com/randy408/libspng/tree/v0.7.4 | libspng-LICENSE.txt, libspng/LICENSE (BSD-2-Clause AND libpng-2.0) |
 | Little CMS | 2.17 | https://github.com/mm2/Little-CMS/tree/lcms2.17 | Little-CMS-LICENSE |
 | Adobe DNG SDK | 1.7.1 Build 2724 | https://www.adobe.com/go/dng_sdk | dng-sdk/Adobe-DNG-SDK-LICENSE.txt |
-| JPEG XL, Brotli, Highway, skcms | Sources bundled with the pinned DNG SDK | https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip | dng-sdk/ directory |
+| JPEG XL, Brotli, Highway, skcms | Sources bundled with the pinned DNG SDK (Highway is also statically linked into the shared core for runtime dynamic-dispatch SIMD via `lutools/cmake/highway.cmake`) | https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip | dng-sdk/ directory (`Highway-LICENSE.txt`, `Highway-LICENSE-BSD3.txt`) |
 | OpenCV / opencv_contrib | 4.12.0 | https://github.com/opencv/opencv/tree/4.12.0 and https://github.com/opencv/opencv_contrib/tree/4.12.0 | OpenCV/ directory |
 | libtiff | 4.7.1 | https://download.osgeo.org/libtiff/tiff-4.7.1.tar.gz | libtiff-LICENSE.md |
 | Lensfun library | 0.3.4 | https://github.com/lensfun/lensfun/tree/v0.3.4 | Lensfun/lgpl-3.0.txt, Lensfun/UPSTREAM-README.md |

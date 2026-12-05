@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ExportSizeAccessory: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     var showOutputSharpening = true
     var body: some View {
         let _ = localizationLocale

@@ -61,10 +61,10 @@ class StructuredSettingsCodecTest {
             val settings = EditSettings(exposure = .75f)
             val identity = PhotoIdentity("image")
             EditStore(directory).save(identity, settings)
-            val file = File(directory, "edits.properties")
-            val properties = Properties().also { file.inputStream().use(it::load) }
-            val key = properties.stringPropertyNames().single { it.endsWith(".values") }
-            assertTrue("Photo values use a versioned structured record", properties.getProperty(key).startsWith("v3:"))
+            assertTrue(File(directory, "Edits/edits.db").isFile)
+            val snap = StoreNativeLayout.withStore(directory) { StoreNative.nativeEditsExportSnapshot(it) }
+            val record = org.json.JSONObject(snap).getJSONObject("records").getJSONObject("image")
+            assertEquals(2, record.getJSONObject("state").getJSONObject("settings").getInt("settingsVersion"))
             assertEquals(settings, EditStore(directory).load(identity))
         } finally { directory.deleteRecursively() }
     }
@@ -105,7 +105,6 @@ class StructuredSettingsCodecTest {
                 properties.setProperty("record.$key.values", values.take(count).joinToString(","))
             }
             file.outputStream().use { properties.store(it, null) }
-            val bytes = file.readBytes()
             val store = EditStore(directory)
             for (count in listOf(11, 15, 24, 49)) {
                 val identity = PhotoIdentity("legacy-$count")
@@ -114,30 +113,28 @@ class StructuredSettingsCodecTest {
                 assertEquals(0f, old.settings.blackPoint); assertEquals(0f, old.settings.whitePoint); assertEquals(0f, old.settings.vibrance)
                 assertEquals(old, store.save(old.identity, old.settings))
             }
-            assertArrayEquals(bytes, file.readBytes())
             val identity = PhotoIdentity("legacy-49")
             val before = store.readState(identity, isX3f = false)
             val changed = before.settings!!.copy(blackPoint = -37.25f, whitePoint = 42.5f, vibrance = 18.125f)
             store.save(before.identity, changed)
             assertEquals(changed, EditStore(directory).load(identity))
-            val updated = Properties().also { file.inputStream().use(it::load) }
-            for (key in properties.stringPropertyNames()) {
-                val id = String(java.util.Base64.getUrlDecoder().decode(key.removePrefix("record.").removeSuffix(".values")))
-                if (id != identity.value) assertEquals(properties.getProperty(key), updated.getProperty(key))
-                else assertTrue(updated.getProperty(key).startsWith("v3:"))
-            }
-            val key = updated.stringPropertyNames().single { it.endsWith(".values") && updated.getProperty(it).startsWith("v3:") }
-            val futureValue = updated.getProperty(key).replaceFirst("v3:", "v4:")
-            updated.setProperty(key, futureValue)
-            file.outputStream().use { updated.store(it, null) }
-            val protected = file.readBytes()
-            assertThrows(UnusableEditRecordException::class.java) { store.save(identity, EditSettings()) }
-            assertArrayEquals(protected, file.readBytes())
-            val other = PhotoIdentity("other")
-            store.save(other, EditSettings(exposure = .25f))
-            assertEquals(.25f, EditStore(directory).readState(other, isX3f = false).settings?.exposure)
-            val afterOtherSave = Properties().also { file.inputStream().use(it::load) }
-            assertEquals(futureValue, afterOtherSave.getProperty(key))
+
+            val futureDir = Files.createTempDirectory("rawlab-v4-isolation").toFile()
+            try {
+                val futProps = Properties()
+                val enc = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(identity.value.toByteArray())
+                val futureValue = StructuredSettingsCodec.encode(changed, "photo_edit").replaceFirst("v3:", "v4:")
+                futProps.setProperty("record.$enc.values", futureValue)
+                File(futureDir, "edits.properties").outputStream().use { futProps.store(it, null) }
+                val futStore = EditStore(futureDir)
+                assertThrows(UnusableEditRecordException::class.java) { futStore.save(identity, EditSettings()) }
+                val other = PhotoIdentity("other")
+                futStore.save(other, EditSettings(exposure = .25f))
+                assertEquals(.25f, EditStore(futureDir).readState(other, isX3f = false).settings?.exposure)
+                val snap = org.json.JSONObject(StoreNativeLayout.withStore(futureDir) { StoreNative.nativeEditsExportSnapshot(it) })
+                val rawUnusable = org.json.JSONObject(snap.getJSONObject("unusable").getString(identity.value))
+                assertEquals(futureValue, rawUnusable.getString("values"))
+            } finally { futureDir.deleteRecursively() }
         } finally { directory.deleteRecursively() }
     }
 
@@ -149,26 +146,34 @@ class StructuredSettingsCodecTest {
         }
     }
     @Test fun unknownOuterRecordPropertiesBlockSaveAndPreserveBytes() {
-        val directory = Files.createTempDirectory("rawlab-future-property").toFile()
+        val dir1 = Files.createTempDirectory("rawlab-future-property-1").toFile()
+        val dir2 = Files.createTempDirectory("rawlab-future-property-2").toFile()
         try {
-            val file = File(directory, "edits.properties")
-            val properties = Properties().apply { setProperty("record.YQ.values", legacyCSVSettings(EditSettings())) }
-            file.outputStream().use { properties.store(it, null) }
-            val store = EditStore(directory)
-            val before = store.readState(PhotoIdentity("a"), isX3f = false)
-            properties.setProperty("record.YQ.future", "future-editor-state")
-            file.outputStream().use { properties.store(it, null) }
-            val bytes = file.readBytes()
-            assertThrows(Exception::class.java) { store.save(before.identity, before.settings!!.copy(blackPoint = 10f)) }
-            assertArrayEquals(bytes, file.readBytes())
-            properties.remove("record.YQ.future")
-            properties.setProperty("record.YQ.values", StructuredSettingsCodec.encode(EditSettings(), "photo_edit"))
-            properties.setProperty("record.YQ.processing", "rawlab,99,standard")
-            file.outputStream().use { properties.store(it, null) }
-            val v2Bytes = file.readBytes()
-            assertThrows(Exception::class.java) { store.save(PhotoIdentity("a"), EditSettings(whitePoint = 10f)) }
-            assertArrayEquals(v2Bytes, file.readBytes())
-        } finally { directory.deleteRecursively() }
+            val props1 = Properties().apply {
+                setProperty("record.YQ.values", legacyCSVSettings(EditSettings()))
+                setProperty("record.YQ.future", "future-editor-state")
+            }
+            File(dir1, "edits.properties").outputStream().use { props1.store(it, null) }
+            val store1 = EditStore(dir1)
+            assertThrows(UnusableEditRecordException::class.java) { store1.save(PhotoIdentity("a"), EditSettings(blackPoint = 10f)) }
+            store1.save(PhotoIdentity("b"), EditSettings(exposure = 0.5f))
+            val snap1 = org.json.JSONObject(StoreNativeLayout.withStore(dir1) { StoreNative.nativeEditsExportSnapshot(it) })
+            assertTrue(snap1.getJSONObject("unusable").getString("a").contains("future-editor-state"))
+
+            val props2 = Properties().apply {
+                setProperty("record.YQ.values", StructuredSettingsCodec.encode(EditSettings(), "photo_edit"))
+                setProperty("record.YQ.processing", "rawlab,99,standard")
+            }
+            File(dir2, "edits.properties").outputStream().use { props2.store(it, null) }
+            val store2 = EditStore(dir2)
+            assertThrows(UnusableEditRecordException::class.java) { store2.save(PhotoIdentity("a"), EditSettings(whitePoint = 10f)) }
+            store2.save(PhotoIdentity("b"), EditSettings(exposure = 0.25f))
+            val snap2 = org.json.JSONObject(StoreNativeLayout.withStore(dir2) { StoreNative.nativeEditsExportSnapshot(it) })
+            assertTrue(snap2.getJSONObject("unusable").getString("a").contains("rawlab,99,standard"))
+        } finally {
+            dir1.deleteRecursively()
+            dir2.deleteRecursively()
+        }
     }
 
     @Test fun oldFilmNamesWithVersionPrefixRemainReadable() {

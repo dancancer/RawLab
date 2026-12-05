@@ -1,5 +1,6 @@
 #include "core/wavelet_denoise.h"
 #include "gpu/denoise.h"
+#include "gpu/eaw_gpu.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -11,6 +12,17 @@ using namespace sony2fuji;
 
 // 测试可重复触发失败，不依赖本机 GPU 是否可用，也不改变正式后端。
 bool sony2fuji::gpuWaveletFilter(const float*, int, int, const WaveletFilterSettings&, float*) { return false; }
+bool sony2fuji::eawGpuAvailable() { return false; }
+bool sony2fuji::gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
+                              const float[3], EawPatchSigmaFn, EawGpuAnalysis&) {
+    lastGpuFilterOutcome() = {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Test stubbed GPU failure"};
+    return false;
+}
+bool sony2fuji::gpuEawFilter(const float*, int, int, const EawGpuModel&, const float[3],
+                             const float[6][3], float*) {
+    lastGpuFilterOutcome() = {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Test stubbed GPU failure"};
+    return false;
+}
 
 int main() {
     WaveletDenoiseDiagnostics info;

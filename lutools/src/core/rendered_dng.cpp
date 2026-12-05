@@ -1,7 +1,9 @@
 #include "rendered_dng.h"
 
 #include "atomic_output_transaction.h"
+#include "parallel_pixels.h"
 #include "processing_cancellation.h"
+#include "simd_float.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -11,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <csetjmp>
 #include <cmath>
@@ -109,16 +112,10 @@ bool registerCustomFields(TIFF* tif) {
                               static_cast<uint32_t>(std::size(kCustomFields))) == 0;
 }
 
-float inverseSrgb(float encoded) {
-    const double value = std::clamp(static_cast<double>(encoded), 0.0, 1.0);
-    const double linear = value <= 0.04045
-        ? value / 12.92
-        : std::pow((value + 0.055) / 1.055, 2.4);
-    return static_cast<float>(linear);
-}
-
-uint16_t linear16(float encoded) {
-    return static_cast<uint16_t>(std::lround(static_cast<double>(inverseSrgb(encoded)) * kWhiteLevel));
+uint16_t linear16(float encoded, const simd::SrgbTransferLut& srgbLut) noexcept {
+    const float clamped = !(encoded > 0.0f) ? 0.0f : (encoded >= 1.0f ? 1.0f : encoded);
+    const float lin = srgbLut.decode(clamped);
+    return static_cast<uint16_t>(std::lround(static_cast<double>(lin) * kWhiteLevel));
 }
 
 bool validImage(const ImageData& image) {
@@ -126,11 +123,26 @@ bool validImage(const ImageData& image) {
     const uint64_t pixelCount = static_cast<uint64_t>(image.width) *
         static_cast<uint64_t>(image.height);
     if (pixelCount != image.pixels.size()) return false;
-    for (const RGB& pixel : image.pixels) {
-        if (!std::isfinite(pixel.r) || !std::isfinite(pixel.g) ||
-            !std::isfinite(pixel.b)) return false;
+    if (pixelCount < 65536) {
+        for (const RGB& pixel : image.pixels) {
+            if (!std::isfinite(pixel.r) || !std::isfinite(pixel.g) || !std::isfinite(pixel.b)) {
+                return false;
+            }
+        }
+        return true;
     }
-    return true;
+    std::atomic<bool> nonfinite{false};
+    parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            if (nonfinite.load(std::memory_order_relaxed)) return;
+            const RGB& pixel = image.pixels[i];
+            if (!std::isfinite(pixel.r) || !std::isfinite(pixel.g) || !std::isfinite(pixel.b)) {
+                nonfinite.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
+    });
+    return !nonfinite.load(std::memory_order_relaxed);
 }
 
 struct PreviewSize {
@@ -332,15 +344,55 @@ ErrorCode writeJpegPreview(TIFF* tif, RowReader& image, PreviewSize size, uint64
     jpeg_start_compress(&state->codec, TRUE);
     constexpr size_t kCancelCheckPixels = 65536;
     size_t pixelsSinceCheck = 0;
-    while (state->codec.next_scanline < size.height) {
-        pixelsSinceCheck += static_cast<size_t>(size.width);
-        if (pixelsSinceCheck >= kCancelCheckPixels) {
-            pixelsSinceCheck = 0;
-            checkProcessingCancellation();
+    if (static_cast<uint64_t>(image.width) == size.width &&
+        static_cast<uint64_t>(image.height) == size.height &&
+        size.height > 0) {
+        const uint32_t stripCap = std::min(kRowsPerStrip, size.height);
+        std::vector<RGB> stripRgb(size_t(size.width) * stripCap);
+        std::vector<uint8_t> stripOut(size_t(size.width) * 3u * stripCap);
+        while (state->codec.next_scanline < size.height) {
+            const uint32_t stripStart = state->codec.next_scanline;
+            const uint32_t stripRows = std::min(stripCap, size.height - stripStart);
+            for (uint32_t r = 0; r < stripRows; ++r) {
+                pixelsSinceCheck += static_cast<size_t>(size.width);
+                if (pixelsSinceCheck >= kCancelCheckPixels) {
+                    pixelsSinceCheck = 0;
+                    checkProcessingCancellation();
+                }
+                const RGB* pixels = image.row(stripStart + r);
+                std::copy_n(pixels, size.width, stripRgb.data() + size_t(r) * size.width);
+            }
+            const size_t stripPixels = size_t(stripRows) * size.width;
+            auto convertJpegRange = [&](size_t first, size_t last) {
+                for (size_t i = first; i < last; ++i) {
+                    const RGB& pixel = stripRgb[i];
+                    const size_t offset = i * 3u;
+                    stripOut[offset] = static_cast<uint8_t>(std::lround(std::clamp(pixel.r, 0.0f, 1.0f) * 255));
+                    stripOut[offset + 1] = static_cast<uint8_t>(std::lround(std::clamp(pixel.g, 0.0f, 1.0f) * 255));
+                    stripOut[offset + 2] = static_cast<uint8_t>(std::lround(std::clamp(pixel.b, 0.0f, 1.0f) * 255));
+                }
+            };
+            if (stripPixels >= 65536) {
+                parallelPixelRanges(stripPixels, convertJpegRange);
+            } else {
+                convertJpegRange(0, stripPixels);
+            }
+            for (uint32_t r = 0; r < stripRows; ++r) {
+                JSAMPROW row = stripOut.data() + size_t(r) * size.width * 3u;
+                jpeg_write_scanlines(&state->codec, &row, 1);
+            }
         }
-        makePreviewRow(image, size, state->codec.next_scanline, state->row);
-        JSAMPROW row = state->row.data();
-        jpeg_write_scanlines(&state->codec, &row, 1);
+    } else {
+        while (state->codec.next_scanline < size.height) {
+            pixelsSinceCheck += static_cast<size_t>(size.width);
+            if (pixelsSinceCheck >= kCancelCheckPixels) {
+                pixelsSinceCheck = 0;
+                checkProcessingCancellation();
+            }
+            makePreviewRow(image, size, state->codec.next_scanline, state->row);
+            JSAMPROW row = state->row.data();
+            jpeg_write_scanlines(&state->codec, &row, 1);
+        }
     }
     jpeg_finish_compress(&state->codec);
     return ErrorCode::Success;
@@ -539,30 +591,48 @@ ErrorCode saveRenderedDNGRows(const RenderedDNGRows& source, const std::string& 
     ok = ok && TIFFSetField(tif, TIFFTAG_DEFAULTCROPSIZE, defaultCropSize);
     ok = ok && TIFFSetField(tif, TIFFTAG_ACTIVEAREA, activeArea);
 
-    std::vector<uint16_t> row;
+    const uint32_t stripCap = std::min(kRowsPerStrip, height);
+    std::vector<RGB> stripRgb;
+    std::vector<uint16_t> stripOut;
     try {
-        row.resize(rowSamples);
+        stripRgb.resize(static_cast<size_t>(width) * stripCap);
+        stripOut.resize(rowSamples * stripCap);
     } catch (const std::bad_alloc&) {
         return ErrorCode::OutOfMemory;
     }
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
     try { if (ok) {
         constexpr size_t kCancelCheckPixels = 65536;
         size_t pixelsSinceCheck = 0;
-        for (uint32_t y = 0; y < height && ok; ++y) {
-            pixelsSinceCheck += static_cast<size_t>(width);
-            if (pixelsSinceCheck >= kCancelCheckPixels) {
-                pixelsSinceCheck = 0;
-                checkProcessingCancellation();
+        for (uint32_t stripStart = 0; stripStart < height && ok; stripStart += stripCap) {
+            const uint32_t stripRows = std::min(stripCap, height - stripStart);
+            for (uint32_t r = 0; r < stripRows; ++r) {
+                pixelsSinceCheck += static_cast<size_t>(width);
+                if (pixelsSinceCheck >= kCancelCheckPixels) {
+                    pixelsSinceCheck = 0;
+                    checkProcessingCancellation();
+                }
+                const RGB* pixels = image.row(stripStart + r);
+                std::copy_n(pixels, width, stripRgb.data() + static_cast<size_t>(r) * width);
             }
-            const RGB* pixels = image.row(y);
-            for (uint32_t x = 0; x < width; ++x) {
-                const RGB& pixel = pixels[x];
-                const size_t offset = static_cast<size_t>(x) * 3;
-                row[offset] = linear16(pixel.r);
-                row[offset + 1] = linear16(pixel.g);
-                row[offset + 2] = linear16(pixel.b);
+            const size_t stripPixels = static_cast<size_t>(stripRows) * width;
+            auto convertLinear16Range = [&](size_t first, size_t last) {
+                for (size_t i = first; i < last; ++i) {
+                    const RGB& pixel = stripRgb[i];
+                    const size_t offset = i * 3u;
+                    stripOut[offset] = linear16(pixel.r, srgbLut);
+                    stripOut[offset + 1] = linear16(pixel.g, srgbLut);
+                    stripOut[offset + 2] = linear16(pixel.b, srgbLut);
+                }
+            };
+            if (stripPixels >= 65536) {
+                parallelPixelRanges(stripPixels, convertLinear16Range);
+            } else {
+                convertLinear16Range(0, stripPixels);
             }
-            ok = TIFFWriteScanline(tif, row.data(), y, 0) >= 0;
+            for (uint32_t r = 0; r < stripRows && ok; ++r) {
+                ok = TIFFWriteScanline(tif, stripOut.data() + static_cast<size_t>(r) * rowSamples, stripStart + r, 0) >= 0;
+            }
         }
     } } catch (const ProcessingCancelled&) {
         throw;

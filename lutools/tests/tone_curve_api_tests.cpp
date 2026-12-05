@@ -103,9 +103,22 @@ int main(int argc, char** argv) {
             require(std::abs(int(combined[i])-int(std::lround(reference.evaluate(reference.evaluate(pixels[i]/255.0))*255)))<=1,
                 "master precedes independent channels");
         gpu.mode=SONY2FUJI_GPU_AUTO;sony2fuji_session_set_gpu_config(s,&gpu);
-        require(render(s,r)==combined && sony2fuji_session_get_last_backend(s)==SONY2FUJI_BACKEND_CPU,"channel GPU Auto fallback");
-        gpu.mode=SONY2FUJI_GPU_FORCE;sony2fuji_session_set_gpu_config(s,&gpu);
-        require(sony2fuji_process(s,&r,&buffer)==SONY2FUJI_STATUS_UNSUPPORTED,"channel Force reports unsupported");
+        const auto channelAuto=render(s,r);
+        require(channelAuto.size()==combined.size(),"channel GPU Auto size matches");
+        if (rawlabtest::nativeGpuAvailable()) {
+            require(sony2fuji_session_get_last_backend(s)==rawlabtest::nativeBackend,"channel curves run on native GPU for display buffer");
+            for (size_t i=0;i<combined.size();++i)
+                require(std::abs(int(channelAuto[i])-int(combined[i]))<=1,"channel GPU Auto matches CPU within 1 DN");
+            gpu.mode=SONY2FUJI_GPU_FORCE;sony2fuji_session_set_gpu_config(s,&gpu);
+            const auto channelForce=render(s,r);
+            require(sony2fuji_session_get_last_backend(s)==rawlabtest::nativeBackend,"channel curves Force runs on native GPU");
+            for (size_t i=0;i<combined.size();++i)
+                require(std::abs(int(channelForce[i])-int(combined[i]))<=1,"channel GPU Force matches CPU within 1 DN");
+        } else {
+            require(channelAuto==combined && sony2fuji_session_get_last_backend(s)==SONY2FUJI_BACKEND_CPU,"channel GPU Auto fallback");
+            gpu.mode=SONY2FUJI_GPU_FORCE;sony2fuji_session_set_gpu_config(s,&gpu);
+            require(sony2fuji_process(s,&r,&buffer)==SONY2FUJI_STATUS_UNSUPPORTED,"channel Force reports unsupported");
+        }
         gpu.mode=SONY2FUJI_GPU_OFF;sony2fuji_session_set_gpu_config(s,&gpu);
         require(sony2fuji_session_set_tone_curve(s,&reset)==SONY2FUJI_STATUS_OK,"old setter clears all channels");
         require(render(s,r)==pixels,"old caller cannot inherit channel state");

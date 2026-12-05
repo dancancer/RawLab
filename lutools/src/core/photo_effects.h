@@ -81,6 +81,8 @@ class PhotoEffectSampler {
 public:
     PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height);
     RGB applySRGB(RGB pixel, int x, int y) const;
+    void applySRGBRow(RGB* row, int width, int y) const noexcept;
+    void applySRGBRowROI(RGB* row, int width, int gy, const SubRectMap& roiMap) const noexcept;
     RGB applyExtendedLinear(RGB pixel, int x, int y, double peak) const;
 };
 

@@ -168,8 +168,8 @@ android {
         applicationId = "com.rawlab.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.14.1"
+        versionCode = 28
+        versionName = "0.15.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared") } }
@@ -218,16 +218,58 @@ val hostCameraJniLib = hostCameraJniDir.map { it.file(System.mapLibraryName("raw
 
 val compileHostCameraJni by tasks.registering {
     val repoRoot = rootProject.projectDir.parentFile
-    val sonyPtpipCpp = File(repoRoot, "lutools/src/core/sony_ptpip.cpp")
-    val sonyPtpipH = File(repoRoot, "lutools/src/core/sony_ptpip.h")
-    val sonyPtpipCCpp = File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp")
-    val jniCameraSources = listOf(file("src/main/cpp/jni_camera_protocol.cpp"), file("src/main/cpp/jni_camera_focus.cpp"))
-    val jniCameraHeader = file("src/main/cpp/jni_camera_common.h")
-    val cHeader = File(repoRoot, "lutools/include/sony2fuji/ffi/sony2fuji_c.h")
+    val sqlite3C = File(repoRoot, "lutools/third_party/sqlite3/sqlite3.c")
+    val sqlite3Dir = File(repoRoot, "lutools/third_party/sqlite3")
+    val thirdPartyDir = File(repoRoot, "lutools/third_party")
+    val lutoolsCppSources = listOf(
+        File(repoRoot, "lutools/src/platform/file_lock.cpp"),
+        File(repoRoot, "lutools/src/core/atomic_output_transaction.cpp"),
+        File(repoRoot, "lutools/src/core/edit_store_sqlite.cpp"),
+        File(repoRoot, "lutools/src/core/cpu_executor.cpp"),
+        File(repoRoot, "lutools/src/core/color_converter.cpp"),
+        File(repoRoot, "lutools/src/core/photo_color.cpp"),
+        File(repoRoot, "lutools/src/core/photo_tone_controls.cpp"),
+        File(repoRoot, "lutools/src/core/photo_atmosphere.cpp"),
+        File(repoRoot, "lutools/src/core/photo_color_grading.cpp"),
+        File(repoRoot, "lutools/src/core/photo_calibration.cpp"),
+        File(repoRoot, "lutools/src/core/photo_point_color.cpp"),
+        File(repoRoot, "lutools/src/core/photo_selective_color.cpp"),
+        File(repoRoot, "lutools/src/core/photo_bw_mixer.cpp"),
+        File(repoRoot, "lutools/src/core/photo_sharpen_v2.cpp"),
+        File(repoRoot, "lutools/src/core/photo_defringe.cpp"),
+        File(repoRoot, "lutools/src/core/photo_geometry.cpp"),
+        File(repoRoot, "lutools/src/core/photo_effects.cpp"),
+        File(repoRoot, "lutools/src/core/photo_tone_curve.cpp"),
+        File(repoRoot, "lutools/src/core/edit_recipe_core.cpp"),
+        File(repoRoot, "lutools/src/ffi/edit_recipe.cpp"),
+        File(repoRoot, "lutools/src/core/adjustment_transfer.cpp"),
+        File(repoRoot, "lutools/src/core/ai_model_package.cpp"),
+        File(repoRoot, "lutools/src/core/batch_journal.cpp"),
+        File(repoRoot, "lutools/src/core/diagnostics.cpp"),
+        File(repoRoot, "lutools/src/core/sony_ptpip.cpp"),
+        File(repoRoot, "lutools/src/core/sony_ptpip_session.cpp"),
+        File(repoRoot, "lutools/src/ffi/store_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/domain_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp"),
+        File(repoRoot, "lutools/src/ffi/sony_ptpip_session_c.cpp"),
+    )
+    val hostShimCpp = rootProject.file("tests/host_jni/host_blob_shim.cpp")
+    val jniHostSources = listOf(
+        file("src/main/cpp/jni_camera_protocol.cpp"),
+        file("src/main/cpp/jni_camera_focus.cpp"),
+        file("src/main/cpp/jni_store.cpp"),
+        file("src/main/cpp/jni_domain.cpp"),
+        file("src/main/cpp/jni_sony_session.cpp"),
+    )
+    val jniHeaders = listOf(
+        file("src/main/cpp/jni_camera_common.h"),
+        file("src/main/cpp/jni_utf8_helper.h"),
+        File(repoRoot, "lutools/include/sony2fuji/ffi/sony2fuji_c.h"),
+    )
     val includeDir = File(repoRoot, "lutools/include")
     val srcDir = File(repoRoot, "lutools/src")
 
-    inputs.files(sonyPtpipCpp, sonyPtpipH, sonyPtpipCCpp, jniCameraSources, jniCameraHeader, cHeader)
+    inputs.files(sqlite3C, lutoolsCppSources, hostShimCpp, jniHostSources, jniHeaders)
     inputs.property("osName", System.getProperty("os.name").orEmpty())
     inputs.property("osArch", System.getProperty("os.arch").orEmpty())
     outputs.file(hostCameraJniLib)
@@ -251,6 +293,16 @@ val compileHostCameraJni by tasks.registering {
             )
         val pathDirs = (System.getenv("PATH")?.split(File.pathSeparator) ?: emptyList()) +
             listOf("/usr/bin", "/opt/homebrew/bin", "/usr/local/bin")
+        val cCompiler = System.getenv("CC")?.takeIf { it.isNotBlank() }
+            ?: listOf("clang", "gcc", "cc")
+                .firstNotNullOfOrNull { name ->
+                    pathDirs.asSequence()
+                        .filter { it.isNotBlank() }
+                        .map { File(it, name) }
+                        .firstOrNull { it.isFile && it.canExecute() }
+                        ?.absolutePath
+                }
+            ?: throw GradleException("No C compiler found (CC/clang/gcc/cc) for compileHostCameraJni")
         val compiler = System.getenv("CXX")?.takeIf { it.isNotBlank() }
             ?: listOf("clang++", "g++", "c++")
                 .firstNotNullOfOrNull { name ->
@@ -264,8 +316,42 @@ val compileHostCameraJni by tasks.registering {
 
         val outFile = hostCameraJniLib.get().asFile
         outFile.parentFile.mkdirs()
+        val sqliteObj = File(outFile.parentFile, "sqlite3.o")
 
-        val cmd = mutableListOf(
+        val archFlags = if (osInclude == "darwin") {
+            when {
+                osArch == "aarch64" || osArch == "arm64" -> listOf("-arch", "arm64")
+                osArch == "x86_64" || osArch == "amd64" -> listOf("-arch", "x86_64")
+                else -> emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        val cCmd = mutableListOf(
+            cCompiler,
+            "-std=c11",
+            "-O2",
+            "-fPIC",
+            "-w",
+            "-DSQLITE_THREADSAFE=1",
+            "-DSQLITE_OMIT_LOAD_EXTENSION=1",
+            "-DSQLITE_DEFAULT_MEMSTATUS=0",
+            "-DSQLITE_DQS=0",
+        ) + archFlags + listOf(
+            "-I${sqlite3Dir.absolutePath}",
+            "-c",
+            sqlite3C.absolutePath,
+            "-o",
+            sqliteObj.absolutePath,
+        )
+        val cProc = ProcessBuilder(cCmd).redirectErrorStream(true).start()
+        val cOut = cProc.inputStream.bufferedReader().readText()
+        if (cProc.waitFor() != 0) {
+            throw GradleException("compileHostCameraJni (sqlite3.c) failed:\n$cOut")
+        }
+
+        val cmd = (listOf(
             compiler,
             "-std=c++17",
             "-O2",
@@ -273,22 +359,23 @@ val compileHostCameraJni by tasks.registering {
             "-fPIC",
             "-Wall",
             "-Wextra",
-        )
-        if (osInclude == "darwin") {
-            when {
-                osArch == "aarch64" || osArch == "arm64" -> cmd += listOf("-arch", "arm64")
-                osArch == "x86_64" || osArch == "amd64" -> cmd += listOf("-arch", "x86_64")
-            }
-        }
-        cmd += listOf(
+        ) + archFlags + listOf(
             "-I${includeDir.absolutePath}",
             "-I${srcDir.absolutePath}",
+            "-I${sqlite3Dir.absolutePath}",
+            "-I${thirdPartyDir.absolutePath}",
             "-I${File(jdkHome, "include").absolutePath}",
             "-I${File(jdkHome, "include/$osInclude").absolutePath}",
-            sonyPtpipCpp.absolutePath,
-            sonyPtpipCCpp.absolutePath,
-        )
-        cmd += jniCameraSources.map { it.absolutePath }
+            sqliteObj.absolutePath,
+            hostShimCpp.absolutePath,
+        )).toMutableList()
+        cmd += lutoolsCppSources.map { it.absolutePath }
+        cmd += jniHostSources.map { it.absolutePath }
+        if (osInclude == "darwin") {
+            cmd += listOf("-framework", "CoreFoundation")
+        } else {
+            cmd += listOf("-lpthread", "-ldl", "-lm")
+        }
         cmd += listOf(
             "-o",
             outFile.absolutePath,

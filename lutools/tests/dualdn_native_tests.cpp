@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,6 +70,27 @@ int main(int argc, char** argv) {
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << ' ';
                 compare(actual, expected);
             }
+            // Ring-slot zero-copy verification via CoreMLGraph & NetworkGraph across all 4 ring slots.
+            CoreMLGraph direct(modelPath, kind, 640);
+            for (int slot = 0; slot < CoreMLGraph::kRingSlots; ++slot) {
+                for (size_t idx = 0; idx < inputs.size(); ++idx) {
+                    float* dst = direct.inputSlotData(slot, idx);
+                    require(dst != nullptr, "CoreML slot buffer null");
+                    std::memcpy(dst, inputs[idx].data(), inputs[idx].size() * sizeof(float));
+                }
+                const float* outPtr = direct.runSlot(slot);
+                require(outPtr != nullptr && direct.outputElementCount() == expected.size(),
+                        "CoreML runSlot returned wrong element count");
+                require(direct.lastOutputZeroCopy(), "CoreML outputBackings zero-copy fell back to memcpy");
+                std::vector<float> slotActual(outPtr, outPtr + expected.size());
+                compare(slotActual, expected);
+
+                for (size_t idx = 0; idx < inputs.size(); ++idx)
+                    std::memcpy(graph.inputSlotData(slot, idx), inputs[idx].data(), inputs[idx].size() * sizeof(float));
+                const float* ngOut = graph.runSlot(slot);
+                std::vector<float> ngActual(ngOut, ngOut + expected.size());
+                compare(ngActual, expected);
+            }
             auto invalid = inputs; invalid[0][0] = std::numeric_limits<float>::quiet_NaN();
             bool rejected = false; try { graph.run(invalid); } catch (const std::invalid_argument&) { rejected = true; }
             require(rejected, "native graph accepted nonfinite input");
@@ -84,6 +106,6 @@ int main(int argc, char** argv) {
             catch (const std::runtime_error&) { rejected = true; }
             require(rejected, "forced Core ML accepted a missing native model");
         }
-        std::cout << "PASS native float32 Core ML, tensor validation, GPU-only Auto and Force failure\n"; return 0;
+        std::cout << "PASS native float32 Core ML, zero-copy ring slots, tensor validation, GPU-only Auto and Force failure\n"; return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

@@ -87,13 +87,8 @@ void testNoiseAwareSharpenReadback(float* values, size_t count) {
 
 int main() {
     @autoreleasepool {
-        if (@available(macOS 15.0, iOS 18.0, *)) {
-            if (!MTLCreateSystemDefaultDevice()) {
-                std::cout << "SKIP: no Metal device\n";
-                return 77;
-            }
-        } else {
-            std::cout << "SKIP: P3 Metal requires macOS 15 / iOS 18\n";
+        if (!MTLCreateSystemDefaultDevice()) {
+            std::cout << "SKIP: no Metal device\n";
             return 77;
         }
     }

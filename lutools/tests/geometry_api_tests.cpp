@@ -430,9 +430,34 @@ void geometrySizeTests() {
     render(session.value, request, "size recovery after invalid request");
     geometrySize(session.value, dimensions.first, dimensions.second, "successful render restores dimensions");
     setGpu(session.value, SONY2FUJI_GPU_FORCE);
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11)
+    if (rawlabtest::nativeGpuAvailable()) {
+        render(session.value, request, "native active geometry Force succeeds");
+        geometrySize(session.value, dimensions.first, dimensions.second, "native Force render preserves dimensions");
+        sony2fuji_tone_curve_config forceRejectCurve{SONY2FUJI_TONE_CURVE_CONFIG_VERSION, sizeof(forceRejectCurve),
+            SONY2FUJI_CURVE_CUSTOM, 4, {{0.0, 0.0}, {0.5, 0.1}, {std::nextafter(0.5, 1.0), 0.9}, {1.0, 1.0}}};
+        checkStatus(sony2fuji_session_set_tone_curve(session.value, &forceRejectCurve), SONY2FUJI_STATUS_OK,
+            "set precision-limited custom curve for Force rejection");
+        checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
+            SONY2FUJI_STATUS_UNSUPPORTED, "CPU-only custom curve Force rejected after successful render");
+        geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
+        forceRejectCurve = {SONY2FUJI_TONE_CURVE_CONFIG_VERSION, sizeof(forceRejectCurve), SONY2FUJI_CURVE_LEGACY, 0, {}};
+        checkStatus(sony2fuji_session_set_tone_curve(session.value, &forceRejectCurve), SONY2FUJI_STATUS_OK,
+            "restore default curve");
+    } else {
+        checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
+            SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected when native GPU unavailable");
+        geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
+    }
+#elif defined(SONY2FUJI_ENABLE_GLES)
     checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
         SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected after successful render");
     geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
+#else
+    checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
+        SONY2FUJI_STATUS_UNSUPPORTED, "active geometry Force rejected after successful render");
+    geometrySizeUnavailable(session.value, "Force failure clears previous dimensions");
+#endif
     setGpu(session.value, SONY2FUJI_GPU_OFF);
     render(session.value, request, "size recovery after Force failure");
     auto missingInput = request;
@@ -529,12 +554,31 @@ void gpuTests(bool nativeGpu) {
         setGpu(session.value, SONY2FUJI_GPU_AUTO);
         equal(render(session.value, request, "active geometry Auto"), cpu,
             "geometry CPU/Auto RGB8 parity", nativeGpu ? 2 : 0);
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+        if (nativeGpu) {
+            require(sony2fuji_session_get_last_backend(session.value) == rawlabtest::nativeBackend,
+                "native Auto runs active geometry on GPU");
+            setGpu(session.value, SONY2FUJI_GPU_FORCE);
+            equal(render(session.value, request, "active geometry Force"), cpu,
+                "geometry CPU/Force RGB8 parity", 2);
+            require(sony2fuji_session_get_last_backend(session.value) == rawlabtest::nativeBackend,
+                "native Force runs active geometry on GPU");
+        } else {
+            require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
+                "Auto reports CPU when native GPU unavailable");
+            setGpu(session.value, SONY2FUJI_GPU_FORCE);
+            Buffer rejected;
+            checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
+                SONY2FUJI_STATUS_UNSUPPORTED, "Force rejects when native GPU unavailable");
+        }
+#else
         require(sony2fuji_session_get_last_backend(session.value) == SONY2FUJI_BACKEND_CPU,
             "Auto reports final CPU geometry stage");
         setGpu(session.value, SONY2FUJI_GPU_FORCE);
         Buffer rejected;
         checkStatus(sony2fuji_process(session.value, &request, &rejected.value),
             SONY2FUJI_STATUS_UNSUPPORTED, "Force rejects CPU-only active geometry");
+#endif
     }
     setGeometry(session.value, identity());
     setGpu(session.value, SONY2FUJI_GPU_AUTO);

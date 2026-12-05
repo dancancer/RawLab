@@ -30,6 +30,7 @@ struct GeometryOptions {
 // Output resizing belongs to the caller. Identity is an exact bypass;
 // failures preserve input.
 ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options);
+ErrorCode applyGeometryTo(const ImageData& src, ImageData& dst, const GeometryOptions& options);
 
 // 分块存储按全局输出坐标取样；读取器提供已定向的原始画布像素。
 // 整数旋转/翻转/裁切保留原始 float，透视/拉直沿用整图的单次双线性插值。

@@ -17,8 +17,8 @@ The separately enabled tether profiles additionally study the same pinned revisi
 for Sony remote initialization, property descriptors, shutter press/release (`0xD2C1`/`0xD2C2`),
 focus/touch controls (`0xD2DC`/`0xD2E4`/`0xD2E5`), live-view framing, and live-view overlay metadata.
 RawLab's bounded implementations permit only explicit allowlisted controls and shooting properties,
-and do not delete files or format storage. The verified Java protocol implementation is shared by the RawLab
-Android product and the separate experiment app; the experiment UI is not compiled into the product.
+and do not delete files or format storage. The verified Java protocol implementation lives in the RawLab
+Android product (`RawLabAndroid`); the earlier standalone `android-connect` experiment app has been retired.
 
 Attribution: alpha2go, Copyright 2026 The alpha2go Authors.
 License: Apache License, Version 2.0; see [license text](licenses/alpha2go-LICENSE).
@@ -54,11 +54,11 @@ Binary distributions must retain the applicable notices and license texts.
 
 ## CameraSync BLE protocol reference
 
-The Android connection experiment studies CameraSync commit
+The Android connection implementation (originally prototyped in the retired `android-connect` experiment) studies CameraSync commit
 [`c25814716a15afca997e0abf0a661974c5021669`](https://github.com/rock3r/CameraSync/tree/c25814716a15afca997e0abf0a661974c5021669),
 particularly `docs/sony/DOWNLOAD_PICS.md`, `SonyProtocol.createPairingInit`,
 and `SonyConnectionDelegate`'s MTU configuration. CameraSync is licensed under Apache-2.0.
-The experiment independently implements these protocol steps with Android platform APIs;
+RawLabAndroid independently implements these protocol steps with Android platform APIs;
 CameraSync is not a runtime dependency. No CameraSync GPS, date/time, BLE shutter or power-off commands are included.
 
 SonyCameraKit was inspected as a research lead. Its unlicensed source was not copied into this tool.

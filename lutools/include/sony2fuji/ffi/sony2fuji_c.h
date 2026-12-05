@@ -125,7 +125,8 @@ typedef enum sony2fuji_output_format {
 
 typedef enum sony2fuji_output_target {
     SONY2FUJI_TARGET_FILE = 0,
-    SONY2FUJI_TARGET_BUFFER = 1
+    SONY2FUJI_TARGET_BUFFER = 1,
+    SONY2FUJI_TARGET_GPU_SURFACE = 2
 } sony2fuji_output_target;
 
 typedef enum sony2fuji_wb_mode {
@@ -570,6 +571,22 @@ sony2fuji_status sony2fuji_session_create(sony2fuji_session** out_session);
 sony2fuji_status sony2fuji_apply_params(
     sony2fuji_session* session,
     const char* recipe_json
+);
+
+// Unified SDR/HDR atomic CanonicalEditState JSON commit. Invalid payloads leave
+// existing session state and editStateRevision untouched.
+sony2fuji_status sony2fuji_apply_params_json(
+    sony2fuji_session* session,
+    const char* edit_state_json
+);
+
+// Unified SDR/HDR transactional RFB1 TLV binary parameter commit (full snapshot
+// or incremental patch). Any malformed header, unknown/duplicate tag, or
+// out-of-range value rolls back atomically leaving committed state untouched.
+sony2fuji_status sony2fuji_apply_params_binary(
+    sony2fuji_session* session,
+    const void* frame_bytes,
+    size_t byte_size
 );
 
 // Legacy compatibility wrapper — frozen in W2-2. New callers must use sony2fuji_apply_params.
@@ -1298,6 +1315,21 @@ sony2fuji_status sony2fuji_session_create_hsl_probe_json(
     sony2fuji_session* session,
     const sony2fuji_render_options_v1* options,
     const char* edit_state_json,
+    uint64_t source_revision,
+    uint64_t request_revision,
+    sony2fuji_hsl_probe** out_probe
+);
+
+sony2fuji_status sony2fuji_session_render_committed(
+    sony2fuji_session* session,
+    const sony2fuji_render_options_v1* options,
+    sony2fuji_buffer* out_buffer,
+    sony2fuji_viewport_roi_result* out_roi
+);
+
+sony2fuji_status sony2fuji_session_create_hsl_probe_committed(
+    sony2fuji_session* session,
+    const sony2fuji_render_options_v1* options,
     uint64_t source_revision,
     uint64_t request_revision,
     sony2fuji_hsl_probe** out_probe
@@ -2128,6 +2160,617 @@ sony2fuji_status sony2fuji_point_color_preview_swatch(
     float* out_src_rgb,
     float* out_shifted_rgb
 );
+
+// ============================================================================
+// Unified Persistence Store (SQLite WAL + OS Lock Parity + Legacy Migration)
+// ============================================================================
+
+typedef struct sony2fuji_store sony2fuji_store;
+
+typedef enum sony2fuji_store_platform {
+    SONY2FUJI_STORE_PLATFORM_CANONICAL = 0,
+    SONY2FUJI_STORE_PLATFORM_MACOS = 1,
+    SONY2FUJI_STORE_PLATFORM_IOS = 2,
+    SONY2FUJI_STORE_PLATFORM_WINDOWS = 3,
+    SONY2FUJI_STORE_PLATFORM_ANDROID = 4
+} sony2fuji_store_platform;
+
+sony2fuji_status sony2fuji_store_open(
+    const char* data_dir,
+    sony2fuji_store_platform platform,
+    sony2fuji_store** out_store
+);
+
+void sony2fuji_store_close(sony2fuji_store* store);
+
+const char* sony2fuji_store_last_error(const sony2fuji_store* store);
+
+sony2fuji_status sony2fuji_store_migrate_legacy(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_store_notify_sequence(
+    sony2fuji_store* store,
+    uint32_t domain,
+    uint64_t* out_seq
+);
+
+sony2fuji_status sony2fuji_edits_upsert(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* record_json
+);
+
+sony2fuji_status sony2fuji_edits_get(
+    sony2fuji_store* store,
+    const char* photo_key,
+    int32_t include_tombstone,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_delete(
+    sony2fuji_store* store,
+    const char* photo_key,
+    int32_t write_tombstone,
+    int32_t clear_migration
+);
+
+sony2fuji_status sony2fuji_edits_list(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_export_snapshot(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_edits_upsert_migration(
+    sony2fuji_store* store,
+    const char* photo_key,
+    const char* migration_json
+);
+
+sony2fuji_status sony2fuji_edits_get_migration(
+    sony2fuji_store* store,
+    const char* photo_key,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_upsert(
+    sony2fuji_store* store,
+    const char* preset_json,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_get(
+    sony2fuji_store* store,
+    const char* id_or_name,
+    int32_t by_name,
+    int32_t* out_found,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_list(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_presets_delete(
+    sony2fuji_store* store,
+    const char* id,
+    int32_t retire_id,
+    int32_t* out_deleted
+);
+
+sony2fuji_status sony2fuji_presets_retire(
+    sony2fuji_store* store,
+    const char* id
+);
+
+// ============================================================================
+// F16 Domain & Sony Session / SSH / Import Consolidated C ABI
+// ============================================================================
+
+typedef struct sony2fuji_batch_journal sony2fuji_batch_journal;
+typedef struct sony2fuji_diag_store sony2fuji_diag_store;
+typedef struct sony2fuji_sony_session sony2fuji_sony_session;
+
+typedef enum sony2fuji_sony_session_purpose {
+    SONY2FUJI_SONY_SESSION_IMPORTING = 0,
+    SONY2FUJI_SONY_SESSION_TETHERING = 1
+} sony2fuji_sony_session_purpose;
+
+typedef enum sony2fuji_sony_session_action {
+    SONY2FUJI_SONY_SESSION_ACTION_DONE = 0,
+    SONY2FUJI_SONY_SESSION_ACTION_SEND_CMD = 1,
+    SONY2FUJI_SONY_SESSION_ACTION_RECV_CMD = 2,
+    SONY2FUJI_SONY_SESSION_ACTION_OPEN_EVT = 3,
+    SONY2FUJI_SONY_SESSION_ACTION_SEND_EVT = 4,
+    SONY2FUJI_SONY_SESSION_ACTION_RECV_EVT = 5,
+    SONY2FUJI_SONY_SESSION_ACTION_SLEEP_MS = 6,
+    SONY2FUJI_SONY_SESSION_ACTION_ERROR = 7
+} sony2fuji_sony_session_action;
+
+/* AdjustmentTransfer / HDRAdjustmentTransfer / AdjustmentSummary */
+
+sony2fuji_status sony2fuji_transfer_validate_json(
+    const char* payload_json,
+    sony2fuji_blob* out_normalized_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_capture_json(
+    const char* request_json,
+    sony2fuji_blob* out_payload_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_prepare_json(
+    const char* payload_json,
+    const char* target_json,
+    sony2fuji_blob* out_result_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_hdr_prepare_json(
+    const char* payload_json,
+    const char* target_json,
+    int32_t camera_raw,
+    sony2fuji_blob* out_result_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_hdr_capture_json(
+    const char* request_json,
+    sony2fuji_blob* out_payload_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_hdr_legacy_payload_json(
+    const char* payload_json,
+    sony2fuji_blob* out_legacy_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_summarize_json(
+    const char* payload_json,
+    sony2fuji_blob* out_summary_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_transfer_refinement_scale_json(
+    const char* field_id,
+    const char* value_json,
+    double strength,
+    sony2fuji_blob* out_scaled_json,
+    sony2fuji_blob* out_error_blob
+);
+
+/* CanonicalEditRecipe Validation / Canonicalization / Transfer */
+
+sony2fuji_status sony2fuji_edit_recipe_validate_json(
+    const char* recipe_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_edit_recipe_canonicalize_json(
+    const char* recipe_json,
+    sony2fuji_blob* out_canonical_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_edit_recipe_to_transfer_payload_json(
+    const char* recipe_json,
+    sony2fuji_blob* out_payload_json,
+    sony2fuji_blob* out_error_blob
+);
+
+/* BatchJournal */
+
+sony2fuji_status sony2fuji_batch_journal_open(
+    const char* directory_utf8,
+    sony2fuji_batch_journal** out_journal
+);
+
+void sony2fuji_batch_journal_close(sony2fuji_batch_journal* journal);
+
+sony2fuji_status sony2fuji_batch_journal_validate_job_json(
+    const char* job_json,
+    sony2fuji_blob* out_normalized_json,
+    sony2fuji_blob* out_error_blob
+);
+
+int32_t sony2fuji_batch_journal_is_future_bytes(
+    const uint8_t* data,
+    size_t len,
+    int32_t max_job_version
+);
+
+uint32_t sony2fuji_batch_journal_crc32(const uint8_t* data, size_t len);
+
+sony2fuji_status sony2fuji_batch_journal_save_json(
+    sony2fuji_batch_journal* journal,
+    const char* job_json,
+    sony2fuji_blob* out_generation_utf8
+);
+
+sony2fuji_status sony2fuji_batch_journal_record_row_json(
+    sony2fuji_batch_journal* journal,
+    const char* job_json,
+    size_t row_index
+);
+
+sony2fuji_status sony2fuji_batch_journal_load_json(
+    sony2fuji_batch_journal* journal,
+    const char* job_id,
+    sony2fuji_blob* out_job_json,
+    int32_t* out_found
+);
+
+sony2fuji_status sony2fuji_batch_journal_pending_json(
+    sony2fuji_batch_journal* journal,
+    sony2fuji_blob* out_ids_json
+);
+
+sony2fuji_status sony2fuji_batch_journal_quarantine(
+    sony2fuji_batch_journal* journal,
+    const char* job_id,
+    sony2fuji_blob* out_paths_json
+);
+
+sony2fuji_status sony2fuji_batch_journal_discard(
+    sony2fuji_batch_journal* journal,
+    const char* job_id
+);
+
+const char* sony2fuji_batch_journal_last_error(const sony2fuji_batch_journal* journal);
+
+/* DiagnosticCenter */
+
+sony2fuji_status sony2fuji_diag_generate_report_id(
+    int64_t epoch_seconds,
+    sony2fuji_blob* out_id_utf8
+);
+
+int32_t sony2fuji_diag_is_valid_report_id(const char* report_id);
+
+sony2fuji_status sony2fuji_diag_redact_text(
+    const char* input,
+    size_t max_length,
+    const char* extra_paths_json,
+    sony2fuji_blob* out_redacted_utf8
+);
+
+sony2fuji_status sony2fuji_diag_store_create(
+    const char* env_json,
+    size_t max_breadcrumbs,
+    size_t max_breadcrumb_bytes,
+    size_t error_capacity,
+    sony2fuji_diag_store** out_store
+);
+
+void sony2fuji_diag_store_destroy(sony2fuji_diag_store* store);
+
+sony2fuji_status sony2fuji_diag_store_set_session_meta(
+    sony2fuji_diag_store* store,
+    const char* session_id,
+    const char* started_at_iso,
+    int32_t recording_active
+);
+
+sony2fuji_status sony2fuji_diag_store_set_extra_paths_json(
+    sony2fuji_diag_store* store,
+    const char* extra_paths_json
+);
+
+sony2fuji_status sony2fuji_diag_store_add_breadcrumb(
+    sony2fuji_diag_store* store,
+    const char* level,
+    const char* category,
+    const char* stage,
+    const char* message,
+    const char* context_json,
+    const char* timestamp_iso
+);
+
+sony2fuji_status sony2fuji_diag_store_record_error(
+    sony2fuji_diag_store* store,
+    const char* error_json
+);
+
+sony2fuji_status sony2fuji_diag_store_clear(sony2fuji_diag_store* store);
+
+sony2fuji_status sony2fuji_diag_store_build_bundle_json(
+    const sony2fuji_diag_store* store,
+    const char* user_note,
+    const char* report_id_override,
+    const char* created_at_iso,
+    sony2fuji_blob* out_bundle_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_diag_validate_sls_endpoint(
+    const char* url,
+    int32_t allow_loopback,
+    sony2fuji_blob* out_normalized_url_utf8,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_diag_store_build_sls_payload_json(
+    const sony2fuji_diag_store* store,
+    const char* user_note,
+    const char* report_id_override,
+    const char* created_at_iso,
+    sony2fuji_blob* out_payload_json,
+    sony2fuji_blob* out_error_blob
+);
+
+/* AIModelPackageStore */
+
+sony2fuji_status sony2fuji_ai_model_validate_catalog_json(
+    const char* catalog_json,
+    const char* platform_opt,
+    int32_t allow_loopback_http,
+    sony2fuji_blob* out_normalized_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_ai_model_verify_archive(
+    const char* archive_path_utf8,
+    const char* descriptor_json,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_ai_model_verify_package(
+    const char* package_dir_utf8,
+    const char* descriptor_json,
+    int32_t verify_sha256_hashes,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_ai_model_check_disk_space(
+    const char* storage_root_utf8,
+    const char* descriptor_json,
+    uint64_t margin_bytes,
+    int32_t* out_sufficient,
+    uint64_t* out_required_bytes,
+    uint64_t* out_available_bytes,
+    sony2fuji_blob* out_error_blob
+);
+
+sony2fuji_status sony2fuji_ai_model_cleanup_stale_temp(
+    const char* root_dir_utf8,
+    sony2fuji_blob* out_removed_paths_json
+);
+
+/* Sans-I/O Sony PTP/IP Session, SSH Fingerprint & Incremental Import */
+
+sony2fuji_status sony2fuji_sony_session_create(
+    sony2fuji_sony_session_purpose purpose,
+    const uint8_t* client_guid16,
+    const char* client_name,
+    sony2fuji_sony_session** out_session
+);
+
+void sony2fuji_sony_session_destroy(sony2fuji_sony_session* session);
+
+sony2fuji_status sony2fuji_sony_session_begin_handshake(
+    sony2fuji_sony_session* session,
+    uint64_t now_ms
+);
+
+sony2fuji_status sony2fuji_sony_session_begin_list_assets(
+    sony2fuji_sony_session* session
+);
+
+sony2fuji_status sony2fuji_sony_session_begin_keep_alive(
+    sony2fuji_sony_session* session
+);
+
+sony2fuji_status sony2fuji_sony_session_begin_finish(
+    sony2fuji_sony_session* session
+);
+
+sony2fuji_status sony2fuji_sony_session_begin_preview(
+    sony2fuji_sony_session* session,
+    uint32_t content,
+    uint32_t file,
+    uint32_t slot,
+    int32_t large
+);
+
+sony2fuji_status sony2fuji_sony_session_begin_download(
+    sony2fuji_sony_session* session,
+    uint32_t content,
+    uint32_t file,
+    uint32_t slot,
+    uint64_t size_bytes
+);
+
+sony2fuji_status sony2fuji_sony_session_step(
+    sony2fuji_sony_session* session,
+    uint64_t now_ms,
+    sony2fuji_sony_session_action* out_action,
+    size_t* out_needed_bytes,
+    uint32_t* out_sleep_ms
+);
+
+sony2fuji_status sony2fuji_sony_session_feed_cmd(
+    sony2fuji_sony_session* session,
+    const uint8_t* data,
+    size_t len
+);
+
+sony2fuji_status sony2fuji_sony_session_take_cmd_outgoing(
+    sony2fuji_sony_session* session,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_sony_session_notify_evt_opened(
+    sony2fuji_sony_session* session
+);
+
+sony2fuji_status sony2fuji_sony_session_feed_evt(
+    sony2fuji_sony_session* session,
+    const uint8_t* data,
+    size_t len,
+    uint16_t* out_event_code,
+    int32_t* out_has_event
+);
+
+sony2fuji_status sony2fuji_sony_session_take_evt_outgoing(
+    sony2fuji_sony_session* session,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_sony_session_get_result_blob(
+    const sony2fuji_sony_session* session,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_sony_session_get_assets_json(
+    const sony2fuji_sony_session* session,
+    sony2fuji_blob* out_blob
+);
+
+const char* sony2fuji_sony_session_last_error(
+    const sony2fuji_sony_session* session
+);
+
+sony2fuji_status sony2fuji_sony_ssh_parse_public_key_fingerprint(
+    const char* openssh_key,
+    sony2fuji_blob* out_json_blob
+);
+
+sony2fuji_status sony2fuji_sony_ssh_normalize_fingerprint(
+    const char* fingerprint,
+    sony2fuji_blob* out_blob
+);
+
+int32_t sony2fuji_sony_ssh_constant_time_equals(
+    const char* lhs,
+    const char* rhs
+);
+
+int32_t sony2fuji_sony_ssh_is_permitted_host_ipv4(
+    const char* host,
+    int32_t allow_loopback
+);
+
+sony2fuji_status sony2fuji_sony_import_parse_capture_date_ms(
+    uint16_t format,
+    uint32_t storage,
+    const char* created,
+    int64_t* out_epoch_ms,
+    int32_t* out_valid
+);
+
+sony2fuji_status sony2fuji_sony_import_sample_offsets(
+    uint64_t size_bytes,
+    uint64_t* out_offsets3,
+    int32_t* out_eligible
+);
+
+sony2fuji_status sony2fuji_sony_import_scan_json(
+    const char* request_json,
+    sony2fuji_blob* out_result_blob
+);
+
+sony2fuji_status sony2fuji_sony_import_bind_listing_json(
+    const char* request_json,
+    sony2fuji_blob* out_result_blob
+);
+
+/* ── GPU Surface Display & Stats (Zero-Copy Preview & Batch) ─────────────── */
+
+typedef enum sony2fuji_gpu_surface_kind {
+    SONY2FUJI_GPU_SURFACE_NONE = 0,
+    SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE = 1,
+    SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE = 2,
+    SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER = 3
+} sony2fuji_gpu_surface_kind;
+
+typedef enum sony2fuji_stats_flag {
+    SONY2FUJI_STATS_HISTOGRAM = 1u,
+    SONY2FUJI_STATS_CLIPPING = 2u
+} sony2fuji_stats_flag;
+
+typedef enum sony2fuji_executor_stage_kind {
+    SONY2FUJI_EXECUTOR_STAGE_ALL = 0,
+    SONY2FUJI_EXECUTOR_STAGE_DECODE = 1,
+    SONY2FUJI_EXECUTOR_STAGE_DEVELOP = 2,
+    SONY2FUJI_EXECUTOR_STAGE_ENCODE = 3
+} sony2fuji_executor_stage_kind;
+
+#define SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION 1u
+#define SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION 1u
+#define SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION 1u
+
+typedef struct sony2fuji_gpu_surface_desc_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t surface_kind;
+    uint32_t pixel_format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride_bytes;
+    uint32_t flags;
+    void* native_handle;
+    uint64_t resource_offset;
+    uint32_t usage_flags;
+    uint32_t adapter_luid_low;
+    int32_t adapter_luid_high;
+} sony2fuji_gpu_surface_desc_v1;
+
+typedef struct sony2fuji_gpu_surface_caps_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t supported_surface_kinds;
+    uint32_t adapter_luid_low;
+    int32_t adapter_luid_high;
+    uint32_t reserved;
+} sony2fuji_gpu_surface_caps_v1;
+
+typedef struct sony2fuji_image_stats_result_v1 {
+    uint32_t version;
+    uint32_t struct_size;
+    uint32_t flags;
+    uint32_t width;
+    uint32_t height;
+    uint32_t bins[768];
+    uint32_t shadows;
+    uint32_t highlights;
+    uint32_t clipping_computed;
+    sony2fuji_buffer clipping_mask;
+} sony2fuji_image_stats_result_v1;
+
+sony2fuji_status sony2fuji_gpu_query_surface_caps(
+    uint32_t gpu_mode,
+    sony2fuji_gpu_surface_caps_v1* out_caps
+);
+
+sony2fuji_status sony2fuji_session_render_surface(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    const char* edit_state_json,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats,
+    sony2fuji_viewport_roi_result* out_roi
+);
+
+sony2fuji_status sony2fuji_session_render_surface_committed(
+    sony2fuji_session* handle,
+    const sony2fuji_render_options_v1* options,
+    const sony2fuji_gpu_surface_desc_v1* target_surface,
+    sony2fuji_image_stats_result_v1* out_stats,
+    sony2fuji_viewport_roi_result* out_roi
+);
+
+uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind);
 
 #ifdef __cplusplus
 } // extern "C"

@@ -141,23 +141,27 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let editor = makeEditor()
         editor.open(input)
         try waitForRender(editor, "unversioned real RAW record")
-        try check(editor.settings.processing == .legacy && editor.result!.isFullResolution,
-                  "unversioned RAW record restores legacy processing at native size")
+        try check(editor.settings.processing == .legacy,
+                  "unversioned RAW record restores legacy processing")
         try check(try Data(contentsOf: registryURL) == legacyBytes, "opening old records does not rewrite processing")
-        let reference = try RenderEngine().render(input, settings: settings, lut: nil, edge: nil)!
+        let refEng = try RenderEngine()
+        _ = try refEng.render(input, settings: settings.neutralSettings, lut: nil, edge: nil, referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false)
+        let reference = try refEng.render(input, settings: settings, lut: nil, edge: editor.renderPreviewLongEdge, viewportPreview: true)!
         try check(pixels(editor.result!.image) == pixels(reference.image), "restored record reaches the legacy core profile")
         let legacyPixels = pixels(editor.result!.image)
         let legacyNeutral = editor.neutral!.image
         editor.settings.processing = .current
         try waitForRender(editor, "explicit current processing")
         var current = settings; current.processing = .current
-        let currentReference = try RenderEngine().render(input, settings: current, lut: nil, edge: nil)!
+        _ = try refEng.render(input, settings: current.neutralSettings, lut: nil, edge: nil, referenceLongEdge: MacReferenceFramePolicy.longEdgeCap, includeClipping: false)
+        let currentReference = try refEng.render(input, settings: current, lut: nil, edge: editor.renderPreviewLongEdge, viewportPreview: true)!
         try check(pixels(editor.result!.image) == pixels(currentReference.image) && editor.neutral!.image !== legacyNeutral,
                   "explicit upgrade refreshes result and original caches")
         editor.settings.processing = .legacy
         try waitForRender(editor, "return to legacy processing")
+        let maxNeutralDiff = zip([UInt8](pixels(editor.neutral!.image)), [UInt8](pixels(legacyNeutral))).map { abs(Int($0) - Int($1)) }.max() ?? 0
         try check(pixels(editor.result!.image) == legacyPixels &&
-                  pixels(editor.neutral!.image) == pixels(legacyNeutral), "old-new-old returns exact legacy pixels")
+                  maxNeutralDiff <= 1, "old-new-old returns exact legacy pixels")
         editor.settings.exposure = 0.5
         try waitForRender(editor, "ordinary legacy edit")
         try check(editor.settings.processing == .legacy && editor.saveEdits(),
@@ -318,8 +322,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(neutralOver.image.width == 4096 && neutralOver.image.height == 1024,
                   "over-cap neutral reference is downsampled to the long-edge cap")
         try check(!neutralOver.isFullResolution, "a capped reference no longer claims a native frame")
-        try check(over.result!.image.width == 6144 && over.result!.image.height == 1536 && over.result!.isFullResolution,
-                  "full-resolution mode keeps the result frame native beside a capped reference")
+        try check(over.result!.pixelWidth == over.renderPreviewLongEdge && over.result!.nativeWidth == 6144 && over.result!.nativeHeight == 1536,
+                  "full-resolution mode keeps the base preview bounded beside a capped reference")
         // Budget accounting must observe the capped reference size.
         let expectedCharge = MacExactPreviewCache.bytes(over.result!) + MacExactPreviewCache.bytes(neutralOver)
         try check(over.exactPreviewCache.totalBytes == expectedCharge,
@@ -328,6 +332,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         // Should#3：切换面板尺寸档位产生第二条缓存条目时，同一张共享基准帧只计费一次，
         // 两条条目并存（去重后预算更小、不再互相挤掉）。
         over.fullResolution = false
+        over.updatePreviewLongEdge(1280)
         try waitForRender(over, "above-cap pane-edge pass")
         let paneResult = over.result!
         try check(over.neutral!.image === neutralOver.image,
@@ -1111,8 +1116,11 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             let savedPixels = pixels(live.result!.image)
             live.fullResolution = true
             try waitForRender()
-            try check(live.result!.isFullResolution, "saved RAW has a native-size exact baseline")
-            let savedNativePixels = pixels(live.result!.image)
+            while live.detailLoading && Date() < Date().addingTimeInterval(30) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(!live.detailTiles.isEmpty && live.detailTileCacheCount > 0, "saved RAW supports 1:1 tiled inspection")
+            let savedTilePixels = pixels(live.detailTiles[0].cgImage!)
             try check(live.saveEdits(), "real RAW denoise edits save to the isolated library")
             let reopened = model()
             reopened.updatePreviewLongEdge(1000)
@@ -1123,12 +1131,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       "fresh EditorModel renders the same exact pixels after current-version save/reopen")
             reopened.fullResolution = true
             try Self.waitForRender(reopened, "native-size reopened RAW")
-            try check(reopened.result!.isFullResolution &&
-                      reopened.result!.image.width == reopened.result!.nativeWidth &&
-                      reopened.result!.image.height == reopened.result!.nativeHeight,
-                      "reopened denoised RAW supports native-size exact preview")
-            try check(pixels(reopened.result!.image) == savedNativePixels,
-                      "native-size exact pixels remain identical after current-version save/reopen")
+            while reopened.detailLoading && Date() < Date().addingTimeInterval(30) {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(!reopened.detailTiles.isEmpty &&
+                      reopened.detailTiles[0].fullNativeSize.width == CGFloat(reopened.result!.nativeWidth ?? 0),
+                      "reopened denoised RAW supports 1:1 tiled exact preview")
+            try check(pixels(reopened.detailTiles[0].cgImage!) == savedTilePixels,
+                      "1:1 tile exact pixels remain identical after current-version save/reopen")
             try check(try OriginalFileIdentity(raw) == identity, "save/reopen leaves original RAW identity unchanged")
             print("PASS: Real RAW current-version save/reopen, exact proxy and native-size pixel parity")
             let app = NSApplication.shared

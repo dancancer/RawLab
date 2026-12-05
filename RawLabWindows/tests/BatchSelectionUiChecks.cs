@@ -120,7 +120,7 @@ internal static class BatchSelectionUiChecks
             WpfTestHost.PumpUntil(()=>freezingCancel.IsCompleted);
             var cancelRejected=false;try{freezingCancel.GetAwaiter().GetResult();}catch{cancelRejected=true;}
             check(cancelRejected && cancelJournal.Load()==null && !app.Windows.OfType<BatchExportWindow>().Any()
-                    && (!Directory.Exists(cancelJournal.DirectoryPath) || Directory.GetFiles(cancelJournal.DirectoryPath).Length==0),
+                    && (!Directory.Exists(cancelJournal.DirectoryPath) || !Directory.GetFiles(cancelJournal.DirectoryPath).Any(f=>!string.Equals(Path.GetFileName(f),".batch.lock",StringComparison.OrdinalIgnoreCase))),
                 "A freeze cancelled during the wait never saves the journal or leaves look copies behind");
             // 对话框冻结期取消锚点：「取消」在冻结真正飞行中（copy 阶段挂起等待）时点击——checking 贯穿冻结期时
             // CancelCheck 生效：窗口无结果关闭（ShowDialog!=true）、journal 不落盘、任务窗口不弹。撤修复（Confirm 提前
@@ -143,7 +143,7 @@ internal static class BatchSelectionUiChecks
             // 否则撤 B2 时 Save/ShowBatch 续体尚未执行、断言恒真假绿，还会拖入下一用例竞跑。
             WpfTestHost.PumpUntil(()=>confirmTask!.IsCompleted);
             check(cancelledShown!=true && cancelJournal.Load()==null && !app.Windows.OfType<BatchExportWindow>().Any()
-                    && (!Directory.Exists(cancelJournal.DirectoryPath) || Directory.GetFiles(cancelJournal.DirectoryPath).Length==0),
+                    && (!Directory.Exists(cancelJournal.DirectoryPath) || !Directory.GetFiles(cancelJournal.DirectoryPath).Any(f=>!string.Equals(Path.GetFileName(f),".batch.lock",StringComparison.OrdinalIgnoreCase))),
                 "Cancelling while the dialog freeze is in flight discards the export before any journal write");
             var dialog=new CollectionExportDialog(collection,window);dialog.DirectoryPath=root;
             dialog.EdgeBox.Text="256";

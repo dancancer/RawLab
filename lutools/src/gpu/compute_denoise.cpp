@@ -1,4 +1,5 @@
 #include "compute_denoise.h"
+#include "core/render_params.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -7,6 +8,7 @@
 
 namespace sony2fuji {
 namespace {
+thread_local FilterExecutionContext* gCurrentFilterContext = nullptr;
 bool finiteOutput(FilterDevice& device, FilterBuffer& buffer, size_t count, float* output,
                   std::vector<float>& scratch) {
     scratch.resize(count);
@@ -150,7 +152,8 @@ bool computeGuidedFilter(FilterDevice& device, const float* guide, const float* 
     return finiteOutput(device, *result, count * 2, output);
 }
 
-bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings) {
+bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffectsOptions& settings,
+                         const SubRectMap& roiMap) {
     if (!settings.valid()) return false;
     if (!settings.active()) return true;
     FilterParams p;
@@ -161,6 +164,11 @@ bool computePhotoEffects(FilterDevice& device, ImageData& image, const PhotoEffe
     p.vignette[2] = settings.vignetteRoundness; p.vignette[3] = settings.vignetteFeather;
     p.grain[0] = settings.vignetteHighlights; p.grain[1] = settings.grainAmount;
     p.grain[2] = settings.grainSize; p.grain[3] = settings.grainRoughness;
+    fillRoiNormalizedRect(roiMap, p.roiRect);
+    if (roiMap.active()) {
+        p.roiFullSize[0] = static_cast<uint32_t>(roiMap.fullWidth);
+        p.roiFullSize[1] = static_cast<uint32_t>(roiMap.fullHeight);
+    }
     return imageFilter(device, image, p);
 }
 
@@ -190,7 +198,8 @@ bool computeDetailFilter(FilterDevice& device, ImageData& image, float noiseRedu
     return true;
 }
 
-bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options) {
+bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsOptions& options,
+                       const FilmOpticsField* precomputedField, const SubRectMap& roiMap) {
     if (!options.valid()) return false;
     if (!options.active()) return true;
     if (image.width <= 0 || image.height <= 0 ||
@@ -298,15 +307,31 @@ bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsO
         return finiteOutput(device, *tail, totalProxyFloats, outGlow.data());
     };
 
-    const bool hasHal = options.halationAmount > 0.0f;
-    const bool hasBloom = options.bloomAmount > 0.0f;
+    const bool usePrecomputed = precomputedField && !precomputedField->empty();
+    const bool hasHal = options.halationAmount > 0.0f &&
+        (!usePrecomputed || (precomputedField->halWidth > 0 && precomputedField->halHeight > 0 && !precomputedField->halGlow.empty()));
+    const bool hasBloom = options.bloomAmount > 0.0f &&
+        (!usePrecomputed || (precomputedField->bloomWidth > 0 && precomputedField->bloomHeight > 0 && !precomputedField->bloomGlow.empty()));
     uint32_t halW = 0, halH = 0, bloomW = 0, bloomH = 0;
     std::vector<float> halGlow, bloomGlow;
-    if (hasHal && !buildGlowProxy(false, filmOpticsThresholdNorm(options.halationThreshold), options.halationRadius, halW, halH, halGlow)) {
-        return false;
-    }
-    if (hasBloom && !buildGlowProxy(true, filmOpticsThresholdNorm(options.bloomThreshold), options.bloomRadius, bloomW, bloomH, bloomGlow)) {
-        return false;
+    if (usePrecomputed) {
+        if (hasHal) {
+            halW = static_cast<uint32_t>(precomputedField->halWidth);
+            halH = static_cast<uint32_t>(precomputedField->halHeight);
+            halGlow = precomputedField->halGlow;
+        }
+        if (hasBloom) {
+            bloomW = static_cast<uint32_t>(precomputedField->bloomWidth);
+            bloomH = static_cast<uint32_t>(precomputedField->bloomHeight);
+            bloomGlow = precomputedField->bloomGlow;
+        }
+    } else {
+        if (hasHal && !buildGlowProxy(false, filmOpticsThresholdNorm(options.halationThreshold), options.halationRadius, halW, halH, halGlow)) {
+            return false;
+        }
+        if (hasBloom && !buildGlowProxy(true, filmOpticsThresholdNorm(options.bloomThreshold), options.bloomRadius, bloomW, bloomH, bloomGlow)) {
+            return false;
+        }
     }
 
     std::vector<float> packedGlow;
@@ -334,6 +359,7 @@ bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsO
     comp.vignette[0] = filmOpticsAmountNorm(options.bloomAmount);
     comp.vignette[1] = hasHal ? 1.0f : 0.0f;
     comp.vignette[2] = hasBloom ? 1.0f : 0.0f;
+    fillRoiNormalizedRect(roiMap, comp.roiRect);
 
     for (uint32_t row = 0; row < srcH;) {
         const uint32_t rows = static_cast<uint32_t>(std::min<size_t>(bandRows, srcH - row));
@@ -353,4 +379,18 @@ bool computeFilmOptics(FilterDevice& device, ImageData& image, const FilmOpticsO
     image = std::move(result);
     return true;
 }
+
+ScopedFilterContext::ScopedFilterContext(FilterExecutionContext* ctx) noexcept
+    : previous_(gCurrentFilterContext) {
+    gCurrentFilterContext = ctx;
+}
+
+ScopedFilterContext::~ScopedFilterContext() {
+    gCurrentFilterContext = previous_;
+}
+
+FilterExecutionContext* ScopedFilterContext::current() noexcept {
+    return gCurrentFilterContext;
+}
+
 } // namespace sony2fuji

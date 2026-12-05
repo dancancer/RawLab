@@ -49,7 +49,9 @@ struct GpuAdmissionFacts {
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
     bool c5Wavelet = false;
+    bool c5WaveletGpuSupported = false;
     bool roiActive = false;
+    bool geometryGpuSupported = false;
 };
 
 // 加载查找表 / DCP 之后才知道的特性。

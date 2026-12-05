@@ -3,7 +3,7 @@ import SwiftUI
 import AppKit
 
 struct BatchExportWindow: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     var body: some View {
         if let batch=model.batch { BatchExportView(model:batch) }
         else { BatchExportEmptyView() }
@@ -12,11 +12,11 @@ struct BatchExportWindow: View {
 
 struct BatchExportView: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: BatchExportModel
+    @Bindable var model: BatchExportModel
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var showPreview = false
     @State private var confirmDiscard = false
-    @StateObject private var hdrDisplay=HDRDisplayState()
+    @State private var hdrDisplay=HDRDisplayState()
 
     var body: some View {
         let _ = localizationLocale
@@ -238,6 +238,9 @@ struct BatchExportView: View {
                     if let hdr=frame.hdr {
                         HDRCanvas(presentation:hdr,state:hdrDisplay)
                             .aspectRatio(CGFloat(hdr.width)/CGFloat(hdr.height),contentMode:.fit)
+                    } else if let surface = frame.gpuSurface {
+                        SDRSurfaceCanvas(surface: surface, fallbackImage: { frame.image })
+                            .aspectRatio(CGFloat(frame.pixelWidth) / CGFloat(max(1, frame.pixelHeight)), contentMode: .fit)
                     } else { Image(decorative:frame.image,scale:1).resizable().scaledToFit() }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {

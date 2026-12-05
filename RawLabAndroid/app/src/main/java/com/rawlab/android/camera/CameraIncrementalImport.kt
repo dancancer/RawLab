@@ -1,7 +1,11 @@
 package com.rawlab.android.camera
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 internal enum class CameraImportFormat {
     RAW, JPEG, RAW_AND_JPEG;
@@ -72,37 +76,155 @@ internal class CameraIncrementalScan(
 
     init {
         require(listing.size <= MAXIMUM_ASSETS) { "Photo list exceeds limit" }
-        val storage = listing.map { it.storageToken ?: "unknown" }.toSet()
-        val dated = listing.mapNotNull { photo -> photo.captureDateMillis?.let { photo to it } }
-        val confirmed = checkpoints.filter { (kind, checkpoint) ->
-            // Slot and file metadata cannot prove the card stayed the same across connections.
-            checkpoint.owner == sessionOwner && checkpoint.storage == storage && dated.any { (photo, date) ->
-                CameraImportFormat.kindOf(photo) == kind && date == checkpoint.dateMillis && photo.anchorKey in checkpoint.anchors
-            }
+        val storageTokens = linkedMapOf<String, Long>()
+        fun storageId(token: String?): Long {
+            val key = token ?: "unknown"
+            return storageTokens.getOrPut(key) { storageTokens.size.toLong() + 1L }
         }
-        val starts = format.kinds.associateWith { customCutoff ?: confirmed[it]?.dateMillis ?: cutoff }
-        startMillis = starts.values.min()
-        needsCutoffConfirmation = customCutoff == null && format.kinds.any { it in checkpoints && it !in confirmed }
-        val undated = listing.filter { format.includes(it) && it.captureDateMillis == null && it.key !in savedKeys }
-        undatedCount = undated.size
-        if (needsCutoffConfirmation) {
-            assets = emptyList()
-            nextCheckpoints = emptyMap()
-        } else {
-            val eligible = dated.filter { (photo, date) ->
-                val kind = CameraImportFormat.kindOf(photo)
-                val start = starts[kind] ?: return@filter false
-                if (date < start || photo.key in savedKeys) return@filter false
-                val checkpoint = confirmed[kind]
-                customCutoff != null || checkpoint == null || date != checkpoint.dateMillis ||
-                    photo.key !in checkpoint.keys
-            }.sortedWith(compareBy<Pair<CameraPhoto, Long>> { it.second }.thenBy { it.first.key }).map { it.first }
-            assets = eligible + if (includeUndated) undated else emptyList()
-            nextCheckpoints = buildMap {
-                eligible.groupBy { CameraImportFormat.kindOf(it) }.forEach { (kind, photos) ->
-                    if (customCutoff == null || kind !in confirmed) {
-                        CameraImportBoundary.latest(photos, storage, sessionOwner)?.let { put(kind, it) }
+        fun formatUtcCompact(ms: Long): String = Instant.ofEpochMilli(ms)
+            .atZone(ZoneOffset.UTC)
+            .format(UTC_COMPACT_FMT)
+
+        val storage = listing.map { it.storageToken ?: "unknown" }.toSet()
+        storage.forEach { storageId(it) }
+        checkpoints.values.forEach { b -> b.storage.forEach { storageId(it) } }
+
+        val dated = listing.mapNotNull { photo -> photo.captureDateMillis?.let { photo to it } }
+        val allWholeSeconds = dated.all { (_, ms) -> ms % 1000L == 0L }
+
+        val cppToAndroidKey = hashMapOf<String, String>()
+        val androidToCppKey = hashMapOf<String, String>()
+        val anchorToPhoto = hashMapOf<String, CameraPhoto>()
+        val keyToPhoto = hashMapOf<String, CameraPhoto>()
+
+        val assetsArr = JSONArray()
+        listing.forEachIndexed { idx, photo ->
+            val sid = if (allWholeSeconds) storageId(photo.storageToken) else 0L
+            val fmt = if (allWholeSeconds) { if (photo.raw) 0xB100 else 0x3801 } else 0
+            val createdStr = photo.captureDateMillis?.let { ms ->
+                if (allWholeSeconds) formatUtcCompact(ms) else ms.toString()
+            } ?: ""
+            val contentId = idx + 1
+            val fileId = 1
+            val slot = 1
+            val cppKey = "$slot:$sid:$contentId:$fileId:${photo.name}:${photo.size}"
+            cppToAndroidKey[cppKey] = photo.key
+            androidToCppKey[photo.key] = cppKey
+            keyToPhoto[photo.key] = photo
+            anchorToPhoto[photo.anchorKey] = photo
+
+            val snapObj = JSONObject()
+                .put("content", contentId)
+                .put("file", fileId)
+                .put("storage", sid)
+                .put("format", fmt)
+                .put("name", photo.name)
+                .put("size", photo.size)
+                .put("created", createdStr)
+                .put("modified", "")
+                .put("slot", slot)
+                .put("kind", if (photo.raw) "RAW" else "JPEG")
+            assetsArr.put(JSONObject().put("owner", sessionOwner).put("snapshot", snapObj))
+        }
+
+        val cppAnchorToAndroid = hashMapOf<String, String>()
+        listing.forEachIndexed { idx, photo ->
+            val sid = if (allWholeSeconds) storageId(photo.storageToken) else 0L
+            val fmt = if (allWholeSeconds) { if (photo.raw) 0xB100 else 0x3801 } else 0
+            val createdStr = photo.captureDateMillis?.let { ms ->
+                if (allWholeSeconds) formatUtcCompact(ms) else ms.toString()
+            } ?: ""
+            val cppAnchor = "$sid:$fmt:${photo.name}:${photo.size}:$createdStr:"
+            cppAnchorToAndroid[cppAnchor] = photo.anchorKey
+        }
+
+        val boundariesObj = JSONObject()
+        for ((kind, b) in checkpoints) {
+            val bKeys = JSONArray()
+            b.keys.forEach { k -> bKeys.put(androidToCppKey[k] ?: k) }
+            val bAnchors = JSONArray()
+            b.anchors.forEach { a ->
+                val matchingPhoto = anchorToPhoto[a]
+                if (matchingPhoto != null) {
+                    val sid = if (allWholeSeconds) storageId(matchingPhoto.storageToken) else 0L
+                    val fmt = if (allWholeSeconds) { if (matchingPhoto.raw) 0xB100 else 0x3801 } else 0
+                    val createdStr = matchingPhoto.captureDateMillis?.let { ms ->
+                        if (allWholeSeconds) formatUtcCompact(ms) else ms.toString()
+                    } ?: ""
+                    bAnchors.put("$sid:$fmt:${matchingPhoto.name}:${matchingPhoto.size}:$createdStr:")
+                } else {
+                    bAnchors.put(a)
+                }
+            }
+            val bStorage = JSONArray()
+            if (allWholeSeconds) {
+                b.storage.forEach { s -> bStorage.put(storageId(s)) }
+            } else if (b.storage == storage && b.owner == sessionOwner) {
+                bStorage.put(0L)
+            } else {
+                b.storage.forEach { s -> bStorage.put(storageId(s)) }
+            }
+            boundariesObj.put(
+                kind.name,
+                JSONObject()
+                    .put("date_ms", b.dateMillis)
+                    .put("storage", bStorage)
+                    .put("keys", bKeys)
+                    .put("anchors", bAnchors)
+                    .put("owner", b.owner),
+            )
+        }
+
+        val savedArr = JSONArray().apply { savedKeys.forEach { put(androidToCppKey[it] ?: it) } }
+        val kindsArr = JSONArray().apply { format.kinds.forEach { put(it.name) } }
+        val reqObj = JSONObject()
+            .put("assets", assetsArr)
+            .put("boundaries", boundariesObj)
+            .put("cutoff_ms", cutoff)
+            .put("allowed_kinds", kindsArr)
+            .put("include_undated", includeUndated)
+            .put("saved_keys", savedArr)
+            .put("skipped_keys", JSONArray())
+        if (customCutoff != null) reqObj.put("custom_cutoff_ms", customCutoff)
+
+        val resObj = JSONObject(SonySessionNative.nativeImportScanJson(reqObj.toString()))
+        startMillis = resObj.optLong("start_ms", cutoff)
+        undatedCount = resObj.optInt("undated_count", 0)
+        needsCutoffConfirmation = resObj.optBoolean("needs_cutoff_confirmation", false)
+
+        val scannedAssets = resObj.optJSONArray("assets") ?: JSONArray()
+        val selected = ArrayList<CameraPhoto>(scannedAssets.length())
+        for (i in 0 until scannedAssets.length()) {
+            val s = scannedAssets.getJSONObject(i).getJSONObject("snapshot")
+            val cppKey = "${s.optInt("slot", 1)}:${s.getLong("storage")}:${s.getLong("content")}:${s.getLong("file")}:${s.getString("name")}:${s.getLong("size")}"
+            val androidKey = cppToAndroidKey[cppKey] ?: continue
+            keyToPhoto[androidKey]?.let { selected.add(it) }
+        }
+        val (datedSelected, undatedSelected) = selected.partition { it.captureDateMillis != null }
+        assets = datedSelected.sortedWith(compareBy<CameraPhoto> { it.captureDateMillis!! }.thenBy { it.key }) + undatedSelected
+
+        val nextObj = resObj.optJSONObject("next_boundaries")
+        nextCheckpoints = buildMap {
+            if (nextObj != null) {
+                for (kindKey in nextObj.keys()) {
+                    val kind = runCatching { CameraImportFormat.valueOf(kindKey) }.getOrNull() ?: continue
+                    val bObj = nextObj.getJSONObject(kindKey)
+                    val dateMs = bObj.getLong("date_ms")
+                    val keysSet = buildSet {
+                        val arr = bObj.optJSONArray("keys") ?: JSONArray()
+                        for (j in 0 until arr.length()) {
+                            val ck = arr.getString(j)
+                            add(cppToAndroidKey[ck] ?: ck)
+                        }
                     }
+                    val anchorsSet = buildSet {
+                        val arr = bObj.optJSONArray("anchors") ?: JSONArray()
+                        for (j in 0 until arr.length()) {
+                            val ca = arr.getString(j)
+                            add(cppAnchorToAndroid[ca] ?: ca)
+                        }
+                    }
+                    put(kind, CameraImportBoundary(dateMs, storage, keysSet, anchorsSet, bObj.optString("owner", sessionOwner)))
                 }
             }
         }
@@ -110,6 +232,7 @@ internal class CameraIncrementalScan(
 
     companion object {
         const val MAXIMUM_ASSETS = 10_000
+        private val UTC_COMPACT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
 
         fun defaultCutoffMillis(
             nowMillis: Long = System.currentTimeMillis(),
@@ -126,6 +249,68 @@ internal class CameraIncrementalScan(
 /** A remapped locator is only a download candidate. The store checks its bytes before publishing. */
 internal fun resumeLocatorMap(job: CameraImportJob, current: List<CameraPhoto>, sessionOwner: String?): Map<String, CameraPhoto> {
     val sameSession = sessionOwner != null && job.originalListingOwner == sessionOwner
+    if (!sameSession && current.all { it.storageToken != null && it.captureDateMillis != null && it.resumeIdentity == null } &&
+        job.items.all { it.digest != null && it.photo.storageToken != null && it.photo.captureDateMillis != null && it.photo.resumeIdentity == null }
+    ) {
+        // When all items have structured storage + capture date without legacy opaque handle tokens,
+        // bind directly through SonySessionNative.nativeImportBindListingJson.
+        val tokenIds = linkedMapOf<String, Long>()
+        fun tok(t: String?): Long = tokenIds.getOrPut(t ?: "unknown") { tokenIds.size.toLong() + 1L }
+        val currentMap = hashMapOf<String, CameraPhoto>()
+        val assetsArr = JSONArray()
+        current.forEachIndexed { idx, p ->
+            val sid = tok(p.storageToken)
+            val cKey = "1:$sid:${idx + 1}:1:${p.name}:${p.size}"
+            currentMap[cKey] = p
+            assetsArr.put(
+                JSONObject().put("owner", sessionOwner.orEmpty()).put(
+                    "snapshot",
+                    JSONObject()
+                        .put("content", idx + 1)
+                        .put("file", 1)
+                        .put("storage", sid)
+                        .put("format", 0x3801)
+                        .put("name", p.name)
+                        .put("size", p.size)
+                        .put("created", Instant.ofEpochMilli(p.captureDateMillis!!).atZone(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")))
+                        .put("modified", "")
+                        .put("slot", 1)
+                        .put("kind", if (p.raw) "RAW" else "JPEG"),
+                ),
+            )
+        }
+        val itemsArr = JSONArray()
+        job.items.forEachIndexed { idx, item ->
+            val p = item.photo
+            val sid = tok(p.storageToken)
+            val snap = JSONObject()
+                .put("content", idx + 100001)
+                .put("file", 1)
+                .put("storage", sid)
+                .put("format", 0x3801)
+                .put("name", p.name)
+                .put("size", p.size)
+                .put("created", Instant.ofEpochMilli(p.captureDateMillis!!).atZone(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")))
+                .put("modified", "")
+                .put("slot", 1)
+                .put("kind", if (p.raw) "RAW" else "JPEG")
+            val entry = JSONObject().put("item_id", p.key).put("asset", snap)
+            item.digest?.let { entry.put("source_digest", it) }
+            itemsArr.put(entry)
+        }
+        val req = JSONObject()
+            .put("original_listing_owner", job.originalListingOwner.orEmpty())
+            .put("items", itemsArr)
+            .put("assets", assetsArr)
+        val bound = JSONObject(SonySessionNative.nativeImportBindListingJson(req.toString()))
+        return buildMap {
+            for (k in bound.keys()) {
+                val s = bound.getJSONObject(k).getJSONObject("snapshot")
+                val cKey = "${s.optInt("slot", 1)}:${s.getLong("storage")}:${s.getLong("content")}:${s.getLong("file")}:${s.getString("name")}:${s.getLong("size")}"
+                currentMap[cKey]?.let { put(k, it) }
+            }
+        }
+    }
     val identity: (CameraPhoto) -> String = if (sameSession) CameraPhoto::key else CameraPhoto::resumeMetadataKey
     val stored = job.items.groupBy { identity(it.photo) }
     val listed = current.groupBy(identity)

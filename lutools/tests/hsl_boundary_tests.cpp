@@ -39,5 +39,32 @@ int main() {
     const auto brightened = applyHsl(green, options);
     if (std::abs(brightened.r - .985f) > 1e-6f || std::abs(brightened.g - 1.015f) > 1e-6f ||
         std::abs(brightened.b - .985f) > 1e-6f) return 1;
+
+    // Saturated in-gamut pixels must never leak outside [0, 1] via float32 rounding (which would
+    // flip downstream inGamut() checks in clarity/dehaze and cause multi-DN cross-GPU divergence).
+    HslOptions boost;
+    boost.hue = {15, 0, -10, 0, 12, 0, -8, 0};
+    boost.saturation = {0, 15, 0, -20, 0, 10, 0, 0};
+    boost.lightness = {0, 0, 5, 0, -5, 0, 0, 0};
+    for (int k = 0; k < 1000; ++k) {
+        const float b = 0.05f + k * 0.0009f;
+        const RGB darkBlue(b * 0.15f, 0.0005f, b);
+        const RGB outDark = applyHsl(darkBlue, boost);
+        if (outDark.r < 0.0f || outDark.g < 0.0f || outDark.b < 0.0f ||
+            outDark.r > 1.0f || outDark.g > 1.0f || outDark.b > 1.0f) {
+            std::cerr << "FAIL in-gamut darkBlue leaked outside [0,1]: ("
+                      << outDark.r << ", " << outDark.g << ", " << outDark.b << ")\n";
+            return 1;
+        }
+        const float hi = 0.55f + k * 0.00044f;
+        const RGB brightOrange(0.9995f, hi, hi * 0.5f);
+        const RGB outBright = applyHsl(brightOrange, boost);
+        if (outBright.r < 0.0f || outBright.g < 0.0f || outBright.b < 0.0f ||
+            outBright.r > 1.0f || outBright.g > 1.0f || outBright.b > 1.0f) {
+            std::cerr << "FAIL in-gamut brightOrange leaked outside [0,1]: ("
+                      << outBright.r << ", " << outBright.g << ", " << outBright.b << ")\n";
+            return 1;
+        }
+    }
     return 0;
 }

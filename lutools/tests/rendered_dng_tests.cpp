@@ -920,6 +920,53 @@ void testMidwriteFailure(const std::filesystem::path& directory) {
 }
 #endif
 
+void testLargeParallelStripAndNonFiniteTail(const std::filesystem::path& directory) {
+    using sony2fuji::ErrorCode;
+    // > 65536 pixels exercises parallel validImage, 64-row LinearRaw strips, and 1:1 full-size JPEG preview strips.
+    constexpr int w = 320, h = 259; // 4 full 64-row strips + 3-row tail strip
+    sony2fuji::ImageData image(w, h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const float r = static_cast<float>((x * 7 + y * 3) % 256) / 255.0f;
+            const float g = static_cast<float>((x * 11 + y * 5) % 256) / 255.0f;
+            const float b = static_cast<float>((x * 13 + y * 17) % 256) / 255.0f;
+            image.at(x, y) = sony2fuji::RGB(r, g, b);
+        }
+    }
+    const auto dngPath = directory / "large-strip.dng";
+    checkPass(sony2fuji::saveRenderedDNG(image, dngPath.string()) == ErrorCode::Success,
+              "Large multi-strip (>65536 px) rendered DNG save succeeds");
+
+    TIFF* tif = TIFFOpen(dngPath.string().c_str(), "r");
+    bool ok = tif && selectRawIfd(tif);
+    if (ok) {
+        std::vector<uint16_t> row(static_cast<size_t>(w) * 3);
+        double maxStepErr = 0.0;
+        for (int y : {0, 63, 64, 128, 255, 256, 258}) {
+            if (TIFFReadScanline(tif, row.data(), static_cast<uint32_t>(y), 0) < 0) {
+                ok = false;
+                break;
+            }
+            for (int x = 0; x < w; ++x) {
+                const auto& p = image.at(x, y);
+                const float chans[3] = {p.r, p.g, p.b};
+                for (int c = 0; c < 3; ++c) {
+                    const double exact = static_cast<double>(inverseSrgb(chans[c])) * 65535.0;
+                    maxStepErr = std::max(maxStepErr, std::abs(static_cast<double>(row[size_t(x) * 3 + c]) - exact));
+                }
+            }
+        }
+        ok = ok && maxStepErr <= 0.5001;
+    }
+    if (tif) TIFFClose(tif);
+    checkPass(ok, "Large multi-strip rendered DNG LinearRaw 16-bit quantization within 0.5 step");
+
+    image.pixels.back().b = std::numeric_limits<float>::quiet_NaN();
+    const auto badPath = directory / "large-nonfinite.dng";
+    checkPass(sony2fuji::saveRenderedDNG(image, badPath.string()) == ErrorCode::ProcessingError,
+              "Large parallel validImage rejects tail NaN pixel");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -957,6 +1004,7 @@ int main(int argc, char** argv) {
     testLensSdkDng(directory);
 #endif
     testAtomicStorage(directory);
+    testLargeParallelStripAndNonFiniteTail(directory);
 #ifndef _WIN32
     testMidwriteFailure(directory);
 #endif

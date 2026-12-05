@@ -1,19 +1,24 @@
 import RawLabKit
 import SwiftUI
 import MetalKit
-import Combine
+import Observation
+import IOSurface
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if os(macOS)
 import AppKit
 #else
 import UIKit
 #endif
 
-final class HDRDisplayState: ObservableObject {
-    @Published var mode = HDRPreviewMode.automatic
-    @Published var falseColor = false
-    @Published var retry = 0
-    @Published private(set) var headroom = 1.0
-    @Published private(set) var displayFailed = false
+@Observable
+final class HDRDisplayState {
+    var mode = HDRPreviewMode.automatic
+    var falseColor = false
+    var retry = 0
+    private(set) var headroom = 1.0
+    private(set) var displayFailed = false
 
     static func quantizedHeadroom(_ raw: Double) -> Double {
         let safe = raw.isFinite ? min(65504.0, max(1.0, raw)) : 1.0
@@ -34,7 +39,7 @@ enum HDRCanvasTesting {
 
 struct HDRCanvas: View {
     let presentation: HDRDisplayImage
-    @ObservedObject var state: HDRDisplayState
+    var state: HDRDisplayState
     var boundedDrawable: Bool = false
     var body: some View {
         ZStack {
@@ -109,6 +114,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     private let prepareQueue = DispatchQueue(label: "com.rawlab.hdr-canvas.prepare", qos: .userInitiated)
 
     private var texture: MTLTexture?
+    private var cachedSurface: IOSurfaceRef?
     private weak var readyPresentation: AnyObject?
     private var readyParameters: HDRDisplayParameters?
     private weak var drawnPresentation: AnyObject?
@@ -118,7 +124,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     private var inFlightPresentation: AnyObject?
     private var inFlightParameters: HDRDisplayParameters?
     private var generation: UInt64 = 0
-    private var cancellables: Set<AnyCancellable> = []
+    private var isDisposed = false
     private var observers: [NSObjectProtocol] = []
 
     private static let metalSource = """
@@ -197,6 +203,125 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
     """
 
+    private struct CachedMetalPipelines {
+        let compute: MTLComputePipelineState
+        let render: MTLRenderPipelineState
+    }
+
+    private static let pipelineCacheLock = NSLock()
+    private static var pipelineCache: [UInt64: CachedMetalPipelines] = [:]
+    static var compiledPipelineBuildCount: Int {
+        pipelineCacheLock.lock()
+        defer { pipelineCacheLock.unlock() }
+        return _compiledPipelineBuildCount
+    }
+    private static var _compiledPipelineBuildCount = 0
+
+    private static func archiveURL(for device: MTLDevice) -> URL? {
+        let envDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
+        let baseDir: URL
+        if let envDir, !envDir.isEmpty {
+            baseDir = URL(fileURLWithPath: envDir, isDirectory: true)
+        } else if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            baseDir = caches
+                .appendingPathComponent("RawLab", isDirectory: true)
+                .appendingPathComponent("MetalArchives", isDirectory: true)
+        } else {
+            return nil
+        }
+        try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        let fingerprint = "hdr_canvas\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)"
+        let key: String
+        #if canImport(CryptoKit)
+        let digest = SHA256.hash(data: Data(fingerprint.utf8))
+        key = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        #else
+        var hash: UInt64 = 14695981039346656037
+        for byte in fingerprint.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        key = String(format: "%016llx", hash)
+        #endif
+        return baseDir.appendingPathComponent("hdr_canvas_\(key).metallibarchive")
+    }
+
+    private static func pipelines(for device: MTLDevice) throws -> CachedMetalPipelines {
+        let key = device.registryID
+        pipelineCacheLock.lock()
+        if let cached = pipelineCache[key] {
+            pipelineCacheLock.unlock()
+            return cached
+        }
+        pipelineCacheLock.unlock()
+
+        var library: MTLLibrary?
+        if let libURL = Bundle.main.url(forResource: "HDRCanvas", withExtension: "metallib") {
+            library = try? device.makeLibrary(URL: libURL)
+        }
+        let resolvedLibrary = try library ?? device.makeLibrary(source: Self.metalSource, options: nil)
+        guard let computeFunction = resolvedLibrary.makeFunction(name: "hdr_tonemap"),
+              let vertexFunction = resolvedLibrary.makeFunction(name: "hdr_vertex"),
+              let fragmentFunction = resolvedLibrary.makeFunction(name: "hdr_fragment") else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+
+        let computeDescriptor = MTLComputePipelineDescriptor()
+        computeDescriptor.computeFunction = computeFunction
+        let renderDescriptor = MTLRenderPipelineDescriptor()
+        renderDescriptor.vertexFunction = vertexFunction
+        renderDescriptor.fragmentFunction = fragmentFunction
+        renderDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
+
+        var archive: MTLBinaryArchive?
+        var archiveFileURL: URL?
+        var archiveFromDisk = false
+        let shaderValidation = ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] == "1"
+        if !shaderValidation,
+           #available(macOS 11.0, iOS 14.0, *),
+           let url = archiveURL(for: device) {
+            archiveFileURL = url
+            let desc = MTLBinaryArchiveDescriptor()
+            if FileManager.default.fileExists(atPath: url.path) {
+                desc.url = url
+                if let loaded = try? device.makeBinaryArchive(descriptor: desc) {
+                    archive = loaded
+                    archiveFromDisk = true
+                }
+            }
+            if archive == nil {
+                desc.url = nil
+                archive = try? device.makeBinaryArchive(descriptor: desc)
+            }
+            if let archive {
+                computeDescriptor.binaryArchives = [archive]
+                renderDescriptor.binaryArchives = [archive]
+            }
+        }
+
+        let compute = try device.makeComputePipelineState(
+            descriptor: computeDescriptor, options: [], reflection: nil)
+        let render = try device.makeRenderPipelineState(descriptor: renderDescriptor)
+
+        if #available(macOS 11.0, iOS 14.0, *),
+           let archive, let url = archiveFileURL, !archiveFromDisk {
+            _ = try? archive.addComputePipelineFunctions(descriptor: computeDescriptor)
+            _ = try? archive.addRenderPipelineFunctions(descriptor: renderDescriptor)
+            _ = try? archive.serialize(to: url)
+        }
+
+        let built = CachedMetalPipelines(compute: compute, render: render)
+
+        pipelineCacheLock.lock()
+        defer { pipelineCacheLock.unlock() }
+        if let existing = pipelineCache[key] {
+            return existing
+        }
+        pipelineCache[key] = built
+        _compiledPipelineBuildCount += 1
+        return built
+    }
+
     init(presentation: HDRDisplayImage, state: HDRDisplayState, device: MTLDevice, view: HDRMTKView) throws {
         self.presentation = presentation
         self.state = state
@@ -204,33 +329,38 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         self.device = device
         guard let queue = device.makeCommandQueue() else { throw HDRDisplayFailure.invalidBuffer }
         self.queue = queue
-        let library = try device.makeLibrary(source: Self.metalSource, options: nil)
-        guard let computeFunction = library.makeFunction(name: "hdr_tonemap"),
-              let vertexFunction = library.makeFunction(name: "hdr_vertex"),
-              let fragmentFunction = library.makeFunction(name: "hdr_fragment") else {
-            throw HDRDisplayFailure.invalidBuffer
-        }
-        computePipeline = try device.makeComputePipelineState(function: computeFunction)
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertexFunction
-        descriptor.fragmentFunction = fragmentFunction
-        descriptor.colorAttachments[0].pixelFormat = .rgba16Float
-        renderPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        let cached = try Self.pipelines(for: device)
+        computePipeline = cached.compute
+        renderPipeline = cached.render
         super.init()
 
-        state.$mode.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.scheduleUpdate()
-        }.store(in: &cancellables)
-        state.$falseColor.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.scheduleUpdate()
-        }.store(in: &cancellables)
-
+        observeDisplayState()
         registerNotifications()
     }
 
     deinit {
+        isDisposed = true
         for token in observers {
             NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    private func observeDisplayState() {
+        guard !isDisposed else { return }
+        final class WeakBox: @unchecked Sendable {
+            weak var value: HDRCanvasRenderer?
+            init(_ value: HDRCanvasRenderer) { self.value = value }
+        }
+        let box = WeakBox(self)
+        withObservationTracking {
+            _ = state.mode
+            _ = state.falseColor
+        } onChange: {
+            DispatchQueue.main.async {
+                guard let renderer = box.value, !renderer.isDisposed else { return }
+                renderer.scheduleUpdate()
+                renderer.observeDisplayState()
+            }
         }
     }
 
@@ -330,6 +460,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         inFlightPresentation = nil
         inFlightParameters = nil
         texture = nil
+        cachedSurface = nil
         readyPresentation = nil
         readyParameters = nil
         drawnPresentation = nil
@@ -389,7 +520,24 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             do {
                 let preparedTexture: MTLTexture
                 let sourceForCache: LinearSourceBuffers?
-                if let linear = targetPresentation as? HDRLinearDisplayImage {
+                let surfaceForCache: IOSurfaceRef?
+                if let surfaceDisplay = targetPresentation as? HDRSurfaceDisplayImage,
+                   let ioSurface = Self.makeHDRIOSurface(width: targetPresentation.width, height: targetPresentation.height),
+                   try surfaceDisplay.renderDisplaySurface(desired, toSurface: ioSurface as AnyObject) {
+                    let desc = MTLTextureDescriptor.texture2DDescriptor(
+                        pixelFormat: .rgba16Float,
+                        width: targetPresentation.width,
+                        height: targetPresentation.height,
+                        mipmapped: false
+                    )
+                    desc.usage = .shaderRead
+                    guard let boundTexture = device.makeTexture(descriptor: desc, iosurface: ioSurface, plane: 0) else {
+                        throw HDRDisplayFailure.invalidBuffer
+                    }
+                    preparedTexture = boundTexture
+                    sourceForCache = nil
+                    surfaceForCache = ioSurface
+                } else if let linear = targetPresentation as? HDRLinearDisplayImage {
                     let source: LinearSourceBuffers
                     if let reusableSource {
                         source = reusableSource
@@ -404,6 +552,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
                         pipeline: computePipeline
                     )
                     sourceForCache = source
+                    surfaceForCache = nil
                 } else {
                     let data = try targetPresentation.rgba16F(desired)
                     preparedTexture = try Self.makeTexture(
@@ -413,6 +562,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
                         device: device
                     )
                     sourceForCache = nil
+                    surfaceForCache = nil
                 }
                 DispatchQueue.main.async { [weak self, weak view] in
                     guard let self, let view, self.generation == gen, self.presentation === targetPresentation else { return }
@@ -425,6 +575,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
                         self.cachedSourcePresentation = nil
                         self.cachedSourceBuffers = nil
                     }
+                    self.cachedSurface = surfaceForCache
                     self.texture = preparedTexture
                     self.readyPresentation = targetPresentation
                     self.readyParameters = desired
@@ -438,6 +589,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
                     self.inFlightPresentation = nil
                     self.inFlightParameters = nil
                     self.texture = nil
+                    self.cachedSurface = nil
                     self.readyPresentation = nil
                     self.readyParameters = nil
                     self.drawnPresentation = nil
@@ -538,6 +690,22 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     private func publish(headroom: Double, failed: Bool) {
         guard abs(state.headroom - headroom) > 0.004999 || state.displayFailed != failed else { return }
         DispatchQueue.main.async { [weak state] in state?.update(headroom: headroom, failed: failed) }
+    }
+
+    private static func makeHDRIOSurface(width: Int, height: Int) -> IOSurfaceRef? {
+        guard width > 0, height > 0 else { return nil }
+        let rawRow = width * 8
+        let bytesPerRow = (rawRow + 63) & ~63
+        let allocSize = bytesPerRow * height
+        let props: [CFString: Any] = [
+            kIOSurfaceWidth: width,
+            kIOSurfaceHeight: height,
+            kIOSurfaceBytesPerElement: 8,
+            kIOSurfaceBytesPerRow: bytesPerRow,
+            kIOSurfaceAllocSize: allocSize,
+            kIOSurfacePixelFormat: Int(0x52476841) // 'RGhA'
+        ]
+        return IOSurfaceCreate(props as CFDictionary)
     }
 
     private static func makeLinearSourceBuffers(linear: HDRLinearDisplayImage, device: MTLDevice) throws -> LinearSourceBuffers {
@@ -808,6 +976,244 @@ private struct HDRMetalCanvas: UIViewRepresentable {
         view.releaseDrawables()
         coordinator.renderer?.releaseResources()
         coordinator.renderer = nil
+    }
+}
+#endif
+
+// MARK: - Zero-Copy SDR IOSurface + CAMetalLayer / MTKView Display
+
+final class SDRSurfaceMetalRenderer: NSObject, MTKViewDelegate {
+    var surface: IOSurfaceFrame? {
+        didSet {
+            guard surface !== oldValue else { return }
+            boundSurface = nil
+            texture = nil
+            requestRedraw()
+        }
+    }
+    private weak var view: MTKView?
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let renderPipeline: MTLRenderPipelineState
+    private weak var boundSurface: AnyObject?
+    private var texture: MTLTexture?
+
+    private static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Vertex { float4 position [[position]]; float2 uv; };
+    vertex Vertex sdr_vertex(uint i [[vertex_id]]) {
+        const float2 p[3] = {float2(-1, -1), float2(3, -1), float2(-1, 3)};
+        Vertex v;
+        v.position = float4(p[i], 0, 1);
+        v.uv = float2((p[i].x + 1) * 0.5, (1 - p[i].y) * 0.5);
+        return v;
+    }
+    fragment float4 sdr_fragment(Vertex v [[stage_in]], texture2d<float> image [[texture(0)]]) {
+        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+        return image.sample(s, v.uv);
+    }
+    """
+
+    private static let pipelineLock = NSLock()
+    private static var pipelineCache: [UInt64: MTLRenderPipelineState] = [:]
+
+    private static func pipeline(for device: MTLDevice) throws -> MTLRenderPipelineState {
+        let key = device.registryID
+        pipelineLock.lock()
+        if let cached = pipelineCache[key] {
+            pipelineLock.unlock()
+            return cached
+        }
+        pipelineLock.unlock()
+
+        let library = try device.makeLibrary(source: shaderSource, options: nil)
+        guard let vfn = library.makeFunction(name: "sdr_vertex"),
+              let ffn = library.makeFunction(name: "sdr_fragment") else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vfn
+        desc.fragmentFunction = ffn
+        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        let built = try device.makeRenderPipelineState(descriptor: desc)
+
+        pipelineLock.lock()
+        defer { pipelineLock.unlock() }
+        if let existing = pipelineCache[key] { return existing }
+        pipelineCache[key] = built
+        return built
+    }
+
+    init(surface: IOSurfaceFrame?, device: MTLDevice, view: MTKView) throws {
+        self.surface = surface
+        self.view = view
+        self.device = device
+        guard let queue = device.makeCommandQueue() else { throw HDRDisplayFailure.invalidBuffer }
+        self.queue = queue
+        self.renderPipeline = try Self.pipeline(for: device)
+        super.init()
+    }
+
+    func releaseResources() {
+        boundSurface = nil
+        texture = nil
+        view?.releaseDrawables()
+    }
+
+    func requestRedraw() {
+        guard let view else { return }
+        #if os(macOS)
+        view.needsDisplay = true
+        #else
+        view.setNeedsDisplay()
+        #endif
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        requestRedraw()
+    }
+
+    func draw(in view: MTKView) {
+        guard let surface, view.drawableSize.width > 0, view.drawableSize.height > 0 else { return }
+        if boundSurface !== surface.surface || texture == nil {
+            let ioSurface = unsafeBitCast(surface.surface, to: IOSurfaceRef.self)
+            let mtlFormat: MTLPixelFormat = surface.pixelFormat == 3 ? .bgra8Unorm : .rgba8Unorm
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: mtlFormat,
+                width: surface.width,
+                height: surface.height,
+                mipmapped: false
+            )
+            desc.usage = .shaderRead
+            texture = device.makeTexture(descriptor: desc, iosurface: ioSurface, plane: 0)
+            boundSurface = surface.surface
+        }
+        guard let texture,
+              let drawable = view.currentDrawable,
+              let pass = view.currentRenderPassDescriptor,
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+            return
+        }
+        encoder.setRenderPipelineState(renderPipeline)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        command.present(drawable)
+        command.commit()
+    }
+}
+
+private func makeSDRMetalView(surface: IOSurfaceFrame) -> (MTKView, SDRSurfaceMetalRenderer?) {
+    let view = MTKView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+    view.colorPixelFormat = .bgra8Unorm
+    #if os(macOS)
+    view.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    #endif
+    view.framebufferOnly = true
+    view.isPaused = true
+    view.enableSetNeedsDisplay = true
+    view.clearColor = MTLClearColorMake(0, 0, 0, 1)
+    if let layer = view.layer as? CAMetalLayer {
+        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    }
+    let renderer = view.device.flatMap { try? SDRSurfaceMetalRenderer(surface: surface, device: $0, view: view) }
+    view.delegate = renderer
+    renderer?.requestRedraw()
+    return (view, renderer)
+}
+
+struct SDRSurfaceCanvas: View {
+    let surface: IOSurfaceFrame
+    var fallbackImage: (() -> CGImage?)? = nil
+
+    var body: some View {
+        if MTLCreateSystemDefaultDevice() != nil {
+            SDRMetalSurfaceRepresentable(surface: surface)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else if let cg = fallbackImage?() ?? IOSurfaceDisplaySupport.makeCGImage(from: surface) {
+            Image(decorative: cg, scale: 1).resizable().interpolation(.high)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+#if os(macOS)
+private struct SDRMetalSurfaceRepresentable: NSViewRepresentable {
+    let surface: IOSurfaceFrame
+    final class Coordinator { var renderer: SDRSurfaceMetalRenderer? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> MTKView {
+        let (view, renderer) = makeSDRMetalView(surface: surface)
+        context.coordinator.renderer = renderer
+        return view
+    }
+    func updateNSView(_ view: MTKView, context: Context) {
+        context.coordinator.renderer?.surface = surface
+    }
+    static func dismantleNSView(_ view: MTKView, coordinator: Coordinator) {
+        view.isPaused = true
+        view.delegate = nil
+        view.releaseDrawables()
+        coordinator.renderer?.releaseResources()
+        coordinator.renderer = nil
+    }
+}
+#else
+private struct SDRMetalSurfaceRepresentable: UIViewRepresentable {
+    let surface: IOSurfaceFrame
+    final class Coordinator { var renderer: SDRSurfaceMetalRenderer? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> MTKView {
+        let (view, renderer) = makeSDRMetalView(surface: surface)
+        context.coordinator.renderer = renderer
+        return view
+    }
+    func updateUIView(_ view: MTKView, context: Context) {
+        context.coordinator.renderer?.surface = surface
+    }
+    static func dismantleUIView(_ view: MTKView, coordinator: Coordinator) {
+        view.isPaused = true
+        view.delegate = nil
+        view.releaseDrawables()
+        coordinator.renderer?.releaseResources()
+        coordinator.renderer = nil
+    }
+}
+
+final class SDRSurfaceUIContainerView: UIView {
+    private let mtkView: MTKView
+    private var renderer: SDRSurfaceMetalRenderer?
+
+    init?(surface: IOSurfaceFrame) {
+        guard MTLCreateSystemDefaultDevice() != nil else { return nil }
+        let (view, renderer) = makeSDRMetalView(surface: surface)
+        guard let renderer else { return nil }
+        self.mtkView = view
+        self.renderer = renderer
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        mtkView.frame = bounds
+        mtkView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(mtkView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(surface: IOSurfaceFrame) {
+        renderer?.surface = surface
+    }
+
+    func releaseResources() {
+        mtkView.isPaused = true
+        mtkView.delegate = nil
+        mtkView.releaseDrawables()
+        renderer?.releaseResources()
+        renderer = nil
     }
 }
 #endif

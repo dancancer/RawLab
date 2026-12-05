@@ -211,4 +211,55 @@ double ToneCurveParametric::evaluate(double value) const noexcept {
     return std::clamp(x + dx, 0.0, 1.0);
 }
 
+ToneCurveLut::ToneCurveLut(const ToneCurve& curve) {
+    if (!curve.active() || curve.count() == 0) return;
+    active = true;
+    fallbackCurve = &curve;
+
+    const auto& first = curve.segment(0);
+    const auto& last = curve.segment(curve.count() - 1);
+    x0 = static_cast<float>(first.x0);
+    y0 = static_cast<float>(first.y0);
+    x1 = static_cast<float>(last.x1);
+    y1 = static_cast<float>(last.y1);
+
+    const float span = x1 - x0;
+    if (!curve.gpuSupported() || !(span > 0.0f)) {
+        return;
+    }
+    constexpr double kMinSegWidth = 4.0 / static_cast<double>(kTableSize);
+    for (uint32_t i = 0; i < curve.count(); ++i) {
+        const auto& s = curve.segment(i);
+        if ((s.x1 - s.x0) < kMinSegWidth) {
+            return;
+        }
+    }
+
+    const float computedScale = static_cast<float>(kTableSize) / span;
+    if (!std::isfinite(computedScale) || !(computedScale > 0.0f)) {
+        return;
+    }
+
+    useLut = true;
+    scale = computedScale;
+    const double spanD = last.x1 - first.x0;
+    for (int i = 0; i <= kTableSize; ++i) {
+        const double x = first.x0 + (static_cast<double>(i) / static_cast<double>(kTableSize)) * spanD;
+        table[static_cast<size_t>(i)] = static_cast<float>(curve.evaluate(x));
+    }
+    table[0] = y0;
+    table[kTableSize] = y1;
+}
+
+ToneCurveParametricLut::ToneCurveParametricLut(const ToneCurveParametric& parametric) {
+    if (!parametric.active()) return;
+    active = true;
+    for (int i = 0; i <= kTableSize; ++i) {
+        const double x = static_cast<double>(i) / static_cast<double>(kTableSize);
+        table[static_cast<size_t>(i)] = static_cast<float>(parametric.evaluate(x));
+    }
+    table[0] = 0.0f;
+    table[kTableSize] = 1.0f;
+}
+
 } // namespace sony2fuji

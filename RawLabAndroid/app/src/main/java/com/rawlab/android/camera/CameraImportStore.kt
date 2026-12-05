@@ -402,9 +402,11 @@ internal class CameraImportStore(private val directory: File, private val tempor
             }
         // 同一稳定身份有不同内容时无法证明该复用哪份，必须重新下载。
         if (candidates.map { it.digest }.distinct().size != 1) return null
+        val sampled = SonySessionNative.nativeImportSampleOffsets(photo.size)
+        if (sampled.size != 3) return null
         val source = candidates.last()
         val uri = checkNotNull(source.saved).uri
-        for (offset in listOf(0L, (photo.size - chunk) / 2, photo.size - chunk)) {
+        for (offset in sampled) {
             permit.check()
             val remote = readRange(offset, chunk) ?: return null
             if (remote.size != chunk) return null

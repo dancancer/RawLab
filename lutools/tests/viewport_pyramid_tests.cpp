@@ -340,11 +340,14 @@ void testFastFullResGpuAndParity() {
         checkPass(queryFastGpu(session.get(), q, nullptr) == baselineSupported,
                   "committed state matches baseline query");
 
-        Json geomJson = baseSdrStateJson();
-        geomJson["edits"]["geometry"] = {{"straighten_degrees", 3.0}};
-        const std::string geomStr = geomJson.dump();
-        checkPass(queryFastGpu(session.get(), q, &geomStr) == 0,
-                  "geometry straighten rejects fast full-res GPU");
+        Json steepCurveJson = baseSdrStateJson();
+        steepCurveJson["edits"]["tone"]["curve"] = {
+            {"mode", "custom"},
+            {"points", Json::array({Json::array({0.0, 0.0}), Json::array({0.01, 0.5}), Json::array({1.0, 1.0})})}
+        };
+        const std::string steepCurveStr = steepCurveJson.dump();
+        checkPass(queryFastGpu(session.get(), q, &steepCurveStr) == 0,
+                  "steep custom curve rejects fast full-res GPU");
 
         // Now pass edit_state_json = nullptr -> MUST still equal baselineSupported and render on same backend!
         checkPass(queryFastGpu(session.get(), q, nullptr) == baselineSupported,
@@ -457,6 +460,44 @@ void testFastFullResGpuAndParity() {
             j["edits"]["lens_correction"] = {{"defringe_purple_amount", 6.0}, {"defringe_purple_hue", 50.0}};
             checkPositiveParity("sharpenV2 and defringe", j);
         }
+        // 8. M3 GPU-supported geometry (straighten & crop)
+        {
+            Json j = baseSdrStateJson();
+            j["edits"]["geometry"] = {{"straighten_degrees", 3.0}};
+            checkPositiveParity("M3 geometry straighten", j);
+        }
+        {
+            Json j = baseSdrStateJson();
+            j["edits"]["geometry"] = {{"crop", {{"x", 0.1}, {"y", 0.1}, {"width", 0.8}, {"height", 0.8}}}};
+            checkPositiveParity("M3 geometry crop", j);
+        }
+        // 9. M3 GPU-supported chroma denoise (when compiled in)
+        {
+            auto probeSession = makeSession(SONY2FUJI_GPU_AUTO);
+            if (sony2fuji_session_set_chroma_denoise(probeSession.get(), 1) == SONY2FUJI_STATUS_OK) {
+                Json j = baseSdrStateJson();
+                j["edits"]["denoise"] = {{"chroma_mode", 1}};
+                checkPositiveParity("M3 chroma denoise", j);
+            }
+        }
+        // 10. M3 GPU-supported C5 wavelet denoise (pv >= 2, when compiled in)
+        {
+            auto probeSession = makeSession(SONY2FUJI_GPU_AUTO);
+            sony2fuji_wavelet_denoise_config wcfg{};
+            wcfg.version = SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION;
+            wcfg.struct_size = sizeof(wcfg);
+            wcfg.enabled = 1;
+            wcfg.luma = 40.0f;
+            wcfg.chroma = 46.0f;
+            wcfg.coarse = 50.0f;
+            if (sony2fuji_session_set_wavelet_denoise(probeSession.get(), &wcfg) == SONY2FUJI_STATUS_OK) {
+                for (int pv : {2, 3}) {
+                    Json j = baseSdrStateJson(pv);
+                    j["edits"]["denoise"] = {{"wavelet", {{"enabled", true}, {"luma", 40.0}}}};
+                    checkPositiveParity("M3 C5 wavelet pv=" + std::to_string(pv), j);
+                }
+            }
+        }
     }
 
     // DCP .rlook parity: must match actual GPU backend execution
@@ -488,34 +529,13 @@ void testFastFullResGpuAndParity() {
         checkPass(queryFastGpu(session.get(), makeFastQuery(rawPath, SONY2FUJI_INPUT_RAW, 7000, 5000, 28000000), &baseJson) == 0,
                   "exceeds max_pixels -> 0");
 
-        // wavelet enabled
+        // Legacy V1 wavelet (processingVersion == 1) still rejects fast full-res GPU
         {
-            Json j = baseSdrStateJson();
+            Json j = baseSdrStateJson(/*processingVersion=*/1);
             j["edits"]["denoise"] = {{"wavelet", {{"enabled", true}, {"luma", 40.0}}}};
             const std::string s = j.dump();
-            checkPass(queryFastGpu(session.get(), q, &s) == 0, "wavelet.enabled -> 0");
+            checkPass(queryFastGpu(session.get(), q, &s) == 0, "legacy V1 wavelet.enabled -> 0");
         }
-        // chroma denoise
-        {
-            Json j = baseSdrStateJson();
-            j["edits"]["denoise"] = {{"chroma_mode", 1}};
-            const std::string s = j.dump();
-            checkPass(queryFastGpu(session.get(), q, &s) == 0, "chroma_mode != 0 -> 0");
-        }
-        // geometry (straighten & crop)
-        {
-            Json j = baseSdrStateJson();
-            j["edits"]["geometry"] = {{"straighten_degrees", 3.0}};
-            const std::string s = j.dump();
-            checkPass(queryFastGpu(session.get(), q, &s) == 0, "geometry straighten -> 0");
-        }
-        {
-            Json j = baseSdrStateJson();
-            j["edits"]["geometry"] = {{"crop", {{"x", 0.1}, {"y", 0.1}, {"width", 0.8}, {"height", 0.8}}}};
-            const std::string s = j.dump();
-            checkPass(queryFastGpu(session.get(), q, &s) == 0, "geometry crop -> 0");
-        }
-        // atmosphere dehaze covered in positive parity above; retain crop/straighten negative gates
         // non-GPU-supported steep custom curve (3 * dy / dx > 16)
         {
             Json j = baseSdrStateJson();

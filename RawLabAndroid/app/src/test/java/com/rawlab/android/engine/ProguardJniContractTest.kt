@@ -71,6 +71,12 @@ class ProguardJniContractTest {
             "com.rawlab.android.editor.inspection.InspectionNative",
             "com.rawlab.android.editor.canvas.ViewportNative",
             "com.rawlab.android.camera.SonyCameraNative",
+            "com.rawlab.android.settings.StoreNative",
+            "com.rawlab.android.settings.StoreNativeException",
+            "com.rawlab.android.engine.DomainNative",
+            "com.rawlab.android.engine.DomainNativeException",
+            "com.rawlab.android.camera.SonySessionNative",
+            "com.rawlab.android.camera.SonySessionNativeException",
         )) {
             assertTrue("proguard-rules.pro must keep native host $host", proguard.contains(host))
         }

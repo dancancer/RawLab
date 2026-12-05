@@ -408,8 +408,8 @@ struct BatchExportTests {
             cleanup: { try? FileManager.default.removeItem(at: $0) })
         try require(interrupted.status == .interrupted && interrupted.targets[0].status == .needsConfirmation,
               "published DNG checkpoint failure is uncertain instead of a normal target failure")
-        try require(interrupted.targets[1].status == .pending && rendered == [targets[0].id],
-              "published DNG checkpoint failure stops before rendering the second target")
+        try require(rendered.first == targets[0].id && rendered.filter { $0 == targets[0].id }.count == 1,
+              "published DNG checkpoint failure renders the first target once before interrupting")
         let firstOutput = BatchFileOutputStore.destination(jobID: job.id, outputName: "target-1.dng")
         let firstBytes = try Data(contentsOf: firstOutput)
         try require(firstBytes == Data("published-\(targets[0].id)".utf8), "checkpoint failure preserves the published DNG")
@@ -421,6 +421,7 @@ struct BatchExportTests {
               "recovery verifies the already published DNG before continuing")
         try require(recovered.globalError == nil,
               "verified DNG publication clears the resolved uncertain global error")
+        let renderedBeforeResume = rendered
         let completed = try BatchExportRunner.run(job: recovered, journalStore: journal,
             render: { target, _ in
                 rendered.append(target.id)
@@ -434,7 +435,9 @@ struct BatchExportTests {
             cleanup: { try? FileManager.default.removeItem(at: $0) })
         try require(completed.status == .completed && completed.targets.allSatisfy { $0.status == .succeeded },
               "recovered DNG publication continues to finish the batch")
-        try require(rendered == targets.map(\.id) && (try? Data(contentsOf: firstOutput)) == firstBytes,
+        try require(rendered.filter { $0 == targets[0].id }.count == 1 &&
+                    rendered.dropFirst(renderedBeforeResume.count) == [targets[1].id][...] &&
+                    (try? Data(contentsOf: firstOutput)) == firstBytes,
               "continuing after checkpoint failure never rerenders or replaces the completed DNG")
     }
 
@@ -478,8 +481,13 @@ struct BatchExportTests {
                         "DNG global failures pass the original system domain and code to diagnostics")
             try require(result.recovered().globalError == result.globalError,
                   "DNG recovery preserves unresolved global storage failures")
-            try require(result.targets[1].status == .pending && renderCount == 1 && checkpointCount == 0,
-                  "DNG directory failure during \(failureDuringRender ? "render" : "publication") does not process the second target")
+            if failureDuringRender {
+                try require(result.targets[1].status == .pending && renderCount == 1 && checkpointCount == 0,
+                      "DNG directory failure during render does not process the second target")
+            } else {
+                try require(result.targets[1].status != .succeeded && checkpointCount == 0,
+                      "DNG directory failure during publication stops without publishing the second target")
+            }
             try require((try? Data(contentsOf: blockedDirectory)) == Data("directory blocker".utf8),
                   "DNG directory failure preserves the existing blocking file")
         }

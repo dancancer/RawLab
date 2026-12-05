@@ -135,6 +135,7 @@ internal sealed partial class RenderEngine
             }
             else
             {
+                commitTracker.Invalidate();
                 status = Native.sony2fuji_session_prepare_ai_json(session, ref options, editStateJson, callback, IntPtr.Zero);
             }
         }
@@ -148,7 +149,8 @@ internal sealed partial class RenderEngine
         var camera = settings.IsHDREditing ? settings.HDR!.CameraDevelopment : null;
         if (!settings.IsHDREditing || !settings.HDRCameraAIEnabled)
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
-                temporaryRoot:appPaths.HdrCacheDirectory,cameraProfileDirectory:appPaths.HdrCameraProfilesDirectory);
+                temporaryRoot:appPaths.HdrCacheDirectory,cameraProfileDirectory:appPaths.HdrCameraProfilesDirectory,
+                commitTracker:commitTracker);
         if (!PhotoInput.IsHDRCameraAICandidate(info))
             throw new AIDenoiseException(Loc.Text("此照片或构建尚不能使用 AI 降噪。"));
         if (info.IsCameraRaw && !info.IsProRAW) ApplyProcessingOnly(settings.Processing);
@@ -160,7 +162,8 @@ internal sealed partial class RenderEngine
         try
         {
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
-                System.Text.Encoding.ASCII.GetString(key,0,64),appPaths.HdrCacheDirectory,appPaths.HdrCameraProfilesDirectory);
+                System.Text.Encoding.ASCII.GetString(key,0,64),appPaths.HdrCacheDirectory,appPaths.HdrCameraProfilesDirectory,
+                commitTracker:commitTracker);
         }
         catch (HDRSourceException error) when (error.Status==8 || error.Reason==HDRNative.ReasonCameraAI)
         {

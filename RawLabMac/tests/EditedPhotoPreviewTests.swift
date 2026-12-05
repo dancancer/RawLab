@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 
 @main struct EditedPhotoPreviewTests {
     static func check(_ value: Bool, _ message: String = "", line: UInt = #line) {
@@ -157,10 +158,15 @@ import Combine
         let secondStats = await cachedPreviews.renderStats()
         check(secondImage === firstImage && secondStats.renders == 1 && secondStats.diskReads == 0 && secondStats.decodes == 1)
         check(cachedPreviews.cachedThumbnail(for: renderedPhoto)?.image === firstImage)
+        check(await cachedPreviews.hasCachedEngine() == false,
+              "Single-item thumbnail render releases cached RenderEngine once the worker queue drains")
         try store.save(renderedPhoto, state: defaults)
         check(cachedPreviews.cachedThumbnail(for: renderedPhoto) == nil, "store.save automatically invalidates cachedThumbnail without manual invalidateEdited")
         check(await cachedPreviews.cachedImage(for: record1) == nil)
         print("PASS: semantic edit status, reset, source/resource changes, stale plans, proportional preview")
+
+        try await verifyWorkerEngineLifecycleAndAIModelPassthrough(in: root, sampleImage: image)
+        print("PASS: MacPhotoPreviewWorker batch reuse, queue-drain release, editor-busy/reclaim release, and custom aiModelDirectory pass-through")
 
         try await verifyEditorModelIntegration(in: root, sampleImage: image)
         print("PASS: EditorModel automatic invalidation, single-pass reset/undo idempotency, and look-removal tile cleanup")
@@ -170,6 +176,198 @@ import Combine
 
         try await verifyDownloadedAIModelThumbnailAndRefresh(in: root, sampleImage: image)
         print("PASS: unbundled downloaded AI model resolves for thumbnails and model install/remove triggers preview refresh")
+    }
+
+    @MainActor static func verifyWorkerEngineLifecycleAndAIModelPassthrough(in root: URL, sampleImage: CGImage) async throws {
+        let dir = root.appendingPathComponent("worker-lifecycle-test", isDirectory: true)
+        let editsDir = dir.appendingPathComponent("edits", isDirectory: true)
+        let cacheDir = dir.appendingPathComponent("cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let bitmap = NSBitmapImageRep(cgImage: sampleImage)
+        let pngBytes = bitmap.representation(using: .png, properties: [:])!
+        let store = try MacEditPersistence(directory: editsDir)
+        var settings = Adjustments()
+        settings.exposureMode = .sensor
+        settings.exposure = 0.8
+
+        func makePhoto(_ name: String) throws -> URL {
+            let url = dir.appendingPathComponent(name)
+            try pngBytes.write(to: url)
+            try store.save(url, state: .init(settings: settings, filmID: ""))
+            return url
+        }
+
+        final class RenderGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var pauseFile: String?
+            private var entered = false
+            private var releaseSemaphore = DispatchSemaphore(value: 0)
+
+            func arm(fileName: String) {
+                lock.lock()
+                pauseFile = fileName
+                entered = false
+                releaseSemaphore = DispatchSemaphore(value: 0)
+                lock.unlock()
+            }
+
+            func clear() {
+                lock.lock()
+                pauseFile = nil
+                entered = false
+                lock.unlock()
+            }
+
+            func onBeforeRender(_ url: URL) {
+                lock.lock()
+                let shouldPause = pauseFile == url.lastPathComponent
+                let sem = releaseSemaphore
+                if shouldPause { entered = true }
+                lock.unlock()
+                if shouldPause {
+                    sem.wait()
+                }
+            }
+
+            var hasEntered: Bool {
+                lock.lock(); defer { lock.unlock() }
+                return entered
+            }
+
+            func release() {
+                lock.lock()
+                let sem = releaseSemaphore
+                pauseFile = nil
+                lock.unlock()
+                sem.signal()
+            }
+        }
+
+        let gate = RenderGate()
+        let previews = MacEditedPhotoPreviews(
+            editDirectory: editsDir,
+            cacheDirectory: cacheDir,
+            thumbnails: PhotoThumbnails(),
+            onBeforeRender: { gate.onBeforeRender($0) }
+        )
+
+        // 1. Batch reuse across consecutive concurrent thumbnails + queue-drain idle release.
+        let p1 = try makePhoto("batch-1.png")
+        let p2 = try makePhoto("batch-2.png")
+        let r1 = try await previews.record(for: p1)
+        let r2 = try await previews.record(for: p2)
+
+        gate.arm(fileName: "batch-1.png")
+        let t1 = Task { @MainActor in try await previews.image(for: r1) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        check(gate.hasEntered, "Wave 1 first thumbnail entered worker")
+        let t2 = Task { @MainActor in try await previews.image(for: r2) }
+        for _ in 0..<200 where previews.pendingImageRequestCount < 2 {
+            await Task.yield()
+        }
+        check(previews.pendingImageRequestCount == 2, "Wave 1 second thumbnail queued before first completed")
+        gate.release()
+        _ = try await t1.value
+        _ = try await t2.value
+        check(await previews.engineBuildCount() == 1,
+              "MacPhotoPreviewWorker reuses a single RenderEngine across an active batch")
+        check(await previews.hasCachedEngine() == false,
+              "MacPhotoPreviewWorker releases cached RenderEngine automatically when the queue drains")
+
+        // Wave 2 after queue drained must build a fresh engine and release again on drain.
+        let p3 = try makePhoto("wave2-1.png")
+        let r3 = try await previews.record(for: p3)
+        _ = try await previews.image(for: r3)
+        check(await previews.engineBuildCount() == 2,
+              "New wave after queue-drain release builds a fresh RenderEngine")
+        check(await previews.hasCachedEngine() == false,
+              "Wave 2 releases cached RenderEngine on drain")
+
+        // 2. isEditorBusy transition to true mid-batch releases engine immediately after active render.
+        let p4 = try makePhoto("busy-1.png")
+        let p5 = try makePhoto("busy-2.png")
+        let r4 = try await previews.record(for: p4)
+        let r5 = try await previews.record(for: p5)
+        let buildsBeforeBusy = await previews.engineBuildCount()
+        gate.arm(fileName: "busy-1.png")
+        let t4 = Task { @MainActor in try await previews.image(for: r4) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let t5 = Task { @MainActor in try await previews.image(for: r5) }
+        for _ in 0..<200 where previews.pendingImageRequestCount < 2 {
+            await Task.yield()
+        }
+        previews.isEditorBusy = true
+        gate.release()
+        _ = try await t4.value
+        _ = try await t5.value
+        previews.isEditorBusy = false
+        check(await previews.engineBuildCount() == buildsBeforeBusy + 2,
+              "Setting isEditorBusy = true mid-batch reclaims cached RenderEngine before the queued sibling runs")
+        check(await previews.hasCachedEngine() == false,
+              "Cached RenderEngine stays released after editor-busy batch completes")
+
+        // 3. Explicit reclaimEngine() mid-batch releases engine before the queued sibling runs.
+        let p6 = try makePhoto("reclaim-1.png")
+        let p7 = try makePhoto("reclaim-2.png")
+        let r6 = try await previews.record(for: p6)
+        let r7 = try await previews.record(for: p7)
+        let buildsBeforeReclaim = await previews.engineBuildCount()
+        gate.arm(fileName: "reclaim-1.png")
+        let t6 = Task { @MainActor in try await previews.image(for: r6) }
+        for _ in 0..<200 where !gate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let t7 = Task { @MainActor in try await previews.image(for: r7) }
+        for _ in 0..<200 where previews.pendingImageRequestCount < 2 {
+            await Task.yield()
+        }
+        previews.reclaimEngine()
+        gate.release()
+        _ = try await t6.value
+        _ = try await t7.value
+        check(await previews.engineBuildCount() == buildsBeforeReclaim + 2,
+              "reclaimEngine() mid-batch releases cached RenderEngine so the queued sibling rebuilds")
+        check(await previews.hasCachedEngine() == false,
+              "Cached RenderEngine is nil after reclaim batch drains")
+
+        // 4. Custom aiModelDirectory pass-through avoids spurious RenderEngine rebuilds when differing from default.
+        let customModelDir = dir.appendingPathComponent("custom-ai-model", isDirectory: true)
+        try FileManager.default.createDirectory(at: customModelDir, withIntermediateDirectories: true)
+        check(RenderEngine.resolvedAIModelDirectory != customModelDir,
+              "Injected custom aiModelDirectory differs from default RenderEngine.resolvedAIModelDirectory")
+        let customGate = RenderGate()
+        let customPreviews = MacEditedPhotoPreviews(
+            editDirectory: editsDir,
+            cacheDirectory: dir.appendingPathComponent("custom-cache", isDirectory: true),
+            thumbnails: PhotoThumbnails(),
+            aiModelDirectory: customModelDir,
+            onBeforeRender: { customGate.onBeforeRender($0) }
+        )
+        let p8 = try makePhoto("custom-ai-1.png")
+        let p9 = try makePhoto("custom-ai-2.png")
+        let r8 = try await customPreviews.record(for: p8)
+        let r9 = try await customPreviews.record(for: p9)
+        customGate.arm(fileName: "custom-ai-1.png")
+        let t8 = Task { @MainActor in try await customPreviews.image(for: r8) }
+        for _ in 0..<200 where !customGate.hasEntered {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let t9 = Task { @MainActor in try await customPreviews.image(for: r9) }
+        for _ in 0..<200 where customPreviews.pendingImageRequestCount < 2 {
+            await Task.yield()
+        }
+        customGate.release()
+        _ = try await t8.value
+        _ = try await t9.value
+        check(await customPreviews.engineBuildCount() == 1,
+              "Custom aiModelDirectory is passed to RenderEngine(aiModelDirectory:) so consecutive batch thumbnails reuse 1 engine without spurious rebuilds")
+        check(await customPreviews.hasCachedEngine() == false,
+              "Custom aiModelDirectory batch releases cached RenderEngine on queue drain")
     }
 
     @MainActor static func verifyAIThumbnailPreparationProgress(in root: URL, sampleImage: CGImage) async throws {
@@ -336,16 +534,33 @@ import Combine
         let model = EditorModel(lookDirectory: looksDir, editDirectory: editsDir, batchDirectory: batchDir)
 
         // Mirror EditorView's bindings between EditorModel and MacEditedPhotoPreviews.
-        var cancellables = Set<AnyCancellable>()
+        var observing = true
         previews.films = model.films
-        model.$films.dropFirst().sink { [weak previews] films in
-            previews?.films = films
-            previews?.refresh()
-        }.store(in: &cancellables)
-        model.$completedEditPreview.sink { [weak previews] preview in
-            guard let preview else { return }
-            previews?.accept(record: preview.record, image: preview.image)
-        }.store(in: &cancellables)
+        var lastCompletedID: ObjectIdentifier?
+        func observeModel() {
+            withObservationTracking {
+                _ = model.films
+                _ = model.completedEditPreview
+            } onChange: { [weak previews] in
+                DispatchQueue.main.async {
+                    guard observing else { return }
+                    if previews?.films != model.films {
+                        previews?.films = model.films
+                        previews?.refresh()
+                    }
+                    if let preview = model.completedEditPreview {
+                        let id = ObjectIdentifier(preview.image)
+                        if id != lastCompletedID {
+                            lastCompletedID = id
+                            previews?.accept(record: preview.record, image: preview.image)
+                        }
+                    }
+                    observeModel()
+                }
+            }
+        }
+        observeModel()
+        defer { observing = false }
 
         // 1. Open photo in EditorModel and prime unedited tile.
         model.open(photo)
@@ -521,7 +736,7 @@ import Combine
             manifestSha256: manifestSha,
             unpackedBytes: UInt64(manifestBytes.count),
             entries: [
-                AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifestBytes.count), sha256: String(repeating: "c", count: 64)),
+                AIModelArchiveEntry(path: "manifest.json", kind: .file, bytes: UInt64(manifestBytes.count), sha256: manifestSha),
             ]
         )
         let isolatedStore = AIModelPackageStore(storageRoot: storageRoot, descriptor: descriptor)

@@ -9,7 +9,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct HDRMonitoringControls: View {
-    @ObservedObject var state: HDRDisplayState
+    @Bindable var state: HDRDisplayState
     var body: some View {
         VStack(alignment:.leading,spacing:6) {
             Picker(L10n.text("预览方式"),selection:$state.mode) {

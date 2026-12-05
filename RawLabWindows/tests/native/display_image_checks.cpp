@@ -700,14 +700,25 @@ int main(int argc, char** argv) {
             reject(root / "mpf-type0-apple-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
                 "Type-0 MPF auxiliary carrying Apple HDRGainMap XMP is rejected");
 
-            const std::string gcontainer = xmpPrefix + "<rdf:Description Item:Semantic=\"GainMap\"/>";
+            const std::string gcontainer = xmpPrefix +
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+                "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" "
+                "Item:Semantic=\"GainMap\"/>"
+                "</rdf:RDF></x:xmpmeta>";
             auto gcBytes = read(jpeg);
             std::vector<uint8_t> gcApp1{0xff, 0xe1, static_cast<uint8_t>((gcontainer.size() + 2) >> 8), static_cast<uint8_t>((gcontainer.size() + 2) & 0xff)};
             gcApp1.insert(gcApp1.end(), gcontainer.begin(), gcontainer.end());
             gcBytes.insert(gcBytes.begin() + 2, gcApp1.begin(), gcApp1.end());
-            write(root / "gcontainer-gain-map.jpg", gcBytes);
+            write(root / "orphan-gcontainer-sdr.jpg", gcBytes);
+            check(decode(root / "orphan-gcontainer-sdr.jpg", 12, 8) == upright,
+                "Single-stream JPEG carrying orphan GContainer Item:Semantic=\"GainMap\" XMP decodes as SDR");
+            auto gcTwoStream = gcBytes;
+            const auto secondaryJpeg = read(thumbnail);
+            gcTwoStream.insert(gcTwoStream.end(), secondaryJpeg.begin(), secondaryJpeg.end());
+            write(root / "gcontainer-gain-map.jpg", gcTwoStream);
             reject(root / "gcontainer-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
-                "Primary XMP GContainer Item:Semantic=\"GainMap\" is rejected");
+                "Multi-stream JPEG carrying GContainer Item:Semantic=\"GainMap\" XMP is rejected");
         }
         auto invalidMpf = read(root / "camera-mpf.jpg");
         std::fill(invalidMpf.begin() + 84, invalidMpf.begin() + 88, 0xff);

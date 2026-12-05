@@ -87,7 +87,28 @@ int main() {
             if (field == 4) mismatch.black[3] = 511;
             rejects<std::invalid_argument>([&] { selectNoiseProfile(mismatch); });
         }
-        std::cout << "PASS DualDn CFA, normalization, tiling, cancellation, GPU failure and noise profile\n";
+        // Regression test: extractReflectedTilePlane matches element-wise reflectIndex across corners and clipped edges.
+        {
+            const int w = 9, h = 7, side = 8, halo = 3;
+            std::vector<float> plane(size_t(w) * h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    plane[size_t(y) * w + x] = float(y * 100 + x) * 0.25f;
+            std::vector<float> tile(size_t(side) * side, -1.0f);
+            for (const auto [top, left] : std::array<std::pair<int, int>, 3>{{{0, 0}, {2, 3}, {4, 6}}}) {
+                std::fill(tile.begin(), tile.end(), -1.0f);
+                extractReflectedTilePlane(plane.data(), w, h, top, left, side, halo, tile.data());
+                for (int ty = 0; ty < side; ++ty) {
+                    const int sy = reflectIndex(top - halo + ty, h);
+                    for (int tx = 0; tx < side; ++tx) {
+                        const int sx = reflectIndex(left - halo + tx, w);
+                        require(tile[size_t(ty) * side + tx] == plane[size_t(sy) * w + sx],
+                                "extractReflectedTilePlane mismatch against reflectIndex");
+                    }
+                }
+            }
+        }
+        std::cout << "PASS DualDn CFA, normalization, tiling, reflected plane, cancellation, GPU failure and noise profile\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

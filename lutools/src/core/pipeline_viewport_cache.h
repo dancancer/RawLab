@@ -1,0 +1,42 @@
+#pragma once
+
+#include "core/pipeline.h"
+#include "core/pipeline_runtime.h"
+#include "sony2fuji/common.h"
+
+#include <cstdint>
+#include <string>
+
+namespace sony2fuji {
+
+struct PipelineViewportCache {
+    struct RoiGuideCache {
+        std::string key;
+        ImageData linearSrgb;
+    };
+
+    PageAlignedRgbBuffer viewportRawCache;
+    uint64_t viewportRawSourceRev = 0;
+    uint64_t viewportRawRevision = 0;
+    uint64_t viewportResizeBuilds = 0;
+    bool interactivePreview = false;
+    bool viewportPreview = false;
+    Pipeline::ViewportRoiConfig viewportRoi{};
+    Pipeline::ViewportRoiResult viewportRoiResult{};
+    RoiGuideCache roiGuideCache{};
+
+    void clearViewportRawCache() noexcept {
+        viewportRawCache.reset();
+        viewportRawSourceRev = 0;
+        viewportRawRevision = 0;
+    }
+
+    bool acquireViewportRawResize(
+        const PageAlignedRgbBuffer& rawCache,
+        int targetWidth,
+        int targetHeight,
+        PipelineRuntimeState* runtime
+    );
+};
+
+} // namespace sony2fuji

@@ -1,0 +1,528 @@
+#include "core/pipeline_state.h"
+
+#include "core/image_header_probe.h"
+#include "core/photo_pipeline_stages.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_runtime.h"
+#include "core/pipeline_viewport_cache.h"
+#include "sony2fuji/dcp_look.h"
+#include "sony2fuji/sony2fuji.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace sony2fuji {
+
+ProcessingVersion Pipeline::processingVersion() const noexcept {
+    return state_->processingVersion;
+}
+
+bool Pipeline::usesLegacySonyCrop() const noexcept {
+    return sony2fuji::usesLegacySonyCrop(state_->processingVersion);
+}
+
+RenderBackend Pipeline::lastBackend() const noexcept {
+    return fieldCaches_->lastBackend;
+}
+
+void Pipeline::didRenderCpu() noexcept {
+    fieldCaches_->lastBackend = RenderBackend::Cpu;
+}
+
+void Pipeline::didRenderBackend(RenderBackend backend) noexcept {
+    fieldCaches_->lastBackend = backend;
+}
+
+void Pipeline::setRetainCachesAcrossExactRender(bool enabled) noexcept {
+    state_->retainCachesAcrossExactRender = enabled;
+}
+
+UnsupportedReason Pipeline::unsupportedReason() const noexcept {
+    return fieldCaches_->unsupportedReason;
+}
+
+GpuFallbackReason Pipeline::gpuFallbackReason() const noexcept {
+    return fieldCaches_->gpuFallbackReason;
+}
+
+const std::string& Pipeline::gpuError() const noexcept {
+    return fieldCaches_->gpuErrorDetail;
+}
+
+uint64_t Pipeline::dehazeAnalysisBuilds() const noexcept {
+    return fieldCaches_->dehazeAnalysis.builds;
+}
+
+uint64_t Pipeline::clarityFieldBuilds() const noexcept {
+    return fieldCaches_->clarityField.builds;
+}
+
+uint64_t Pipeline::basicToneFieldBuildCount() const noexcept {
+    return fieldCaches_->basicToneFieldBuildCount;
+}
+
+WaveletCacheDiagnostics Pipeline::waveletCacheDiagnostics() const {
+    auto result = fieldCaches_->waveletCache.diagnostics;
+    result.previewBytes = fieldCaches_->waveletCache.previewBytes();
+    return result;
+}
+
+uint64_t Pipeline::editStateRevision() const noexcept {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return state_->editStateRevision;
+}
+
+bool Pipeline::hasCommittedEditState() const noexcept {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    return state_->hasCommittedEditState;
+}
+
+bool Pipeline::getCommittedEditState(CanonicalEditState& outState) const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!state_->hasCommittedEditState) {
+        return false;
+    }
+    outState = state_->committedEditState;
+    return true;
+}
+
+bool Pipeline::getCommittedHdrState(CanonicalEditState& outState) const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!state_->hasCommittedEditState || !state_->committedEditState.isHdr) {
+        return false;
+    }
+    outState = state_->committedEditState;
+    return true;
+}
+
+bool Pipeline::requireSdrCommittedState(CanonicalEditState& outState) const {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    if (!state_->hasCommittedEditState || state_->committedEditState.isHdr) {
+        return false;
+    }
+    outState = state_->committedEditState;
+    return true;
+}
+
+RenderStatus Pipeline::resolveStateWhiteBalanceIfNeeded(RenderParams& params) {
+    if (!state_->masterRecipeWb.active || params.inputType != RenderInputType::Raw) {
+        return RenderStatus::Ok;
+    }
+    RecipeWbRequest wbReq{};
+    wbReq.inputPath = params.inputPath;
+    wbReq.processingVersion = state_->processingVersion;
+    wbReq.x3fMode = state_->x3fMode;
+    wbReq.exposureMode = state_->rawExposureMode;
+    wbReq.recipeActive = state_->masterRecipeWb.active;
+    wbReq.recipeStrength = state_->masterRecipeWb.strength;
+    wbReq.customWb = state_->masterRecipeWb.customWb;
+    wbReq.temperature = state_->masterRecipeWb.temperatureKelvin;
+    wbReq.tint = state_->masterRecipeWb.tint;
+
+    RecipeWbResult wbRes{};
+    const RenderStatus status = resolveRecipeWhiteBalance(wbReq, wbRes);
+    if (status == RenderStatus::Ok) {
+        params.wbMode = wbRes.wbMode;
+        if (wbRes.wbMode == RenderWhiteBalanceMode::Camera) {
+            params.temperature = 6500.0f;
+            params.tint = 0.0f;
+        } else {
+            params.temperature = wbRes.temperature;
+            params.tint = wbRes.tint;
+        }
+        return RenderStatus::Ok;
+    }
+    if (status == RenderStatus::Unsupported &&
+        state_->masterRecipeWb.uncalibratedFallback == UncalibratedWbPolicy::FallbackCamera) {
+        params.wbMode = RenderWhiteBalanceMode::Camera;
+        params.temperature = 6500.0f;
+        params.tint = 0.0f;
+        return RenderStatus::Ok;
+    }
+    return status;
+}
+
+RenderStatus Pipeline::prepareStatefulParams(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    RenderParams& outParams,
+    bool resolveMasterWb
+) {
+    if (options.viewportRoi.enabled) {
+        const auto& roi = options.viewportRoi;
+        if (!std::isfinite(roi.normX0) || !std::isfinite(roi.normY0) ||
+            !std::isfinite(roi.normX1) || !std::isfinite(roi.normY1) ||
+            roi.normX0 < 0.0 || roi.normY0 < 0.0 ||
+            roi.normX1 > 1.0 || roi.normY1 > 1.0 ||
+            roi.normX0 >= roi.normX1 || roi.normY0 >= roi.normY1) {
+            return RenderStatus::InvalidArgument;
+        }
+    }
+    if (editStateJson != nullptr) {
+        if (!*editStateJson) {
+            return RenderStatus::InvalidArgument;
+        }
+        CanonicalEditState parsed;
+        std::string error;
+        if (!parseCanonicalEditState(
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true}) ||
+            parsed.isHdr) {
+            return RenderStatus::InvalidArgument;
+        }
+        const RenderStatus applyStatus = applyEditState(parsed, /*preserveUnsetAiBlend=*/false);
+        if (applyStatus != RenderStatus::Ok) {
+            return applyStatus;
+        }
+    }
+
+    bool hasCommitted = false;
+    CanonicalEditState committed{};
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        hasCommitted = state_->hasCommittedEditState;
+        if (hasCommitted) {
+            if (state_->committedEditState.isHdr) {
+                return RenderStatus::InvalidArgument;
+            }
+            committed = state_->committedEditState;
+        }
+    }
+
+    outParams = hasCommitted ? committed.toRenderParams() : RenderParams{};
+    outParams.inputType = options.inputType;
+    outParams.inputPixelFormat = options.inputPixelFormat;
+    if (!options.inputPath.empty()) {
+        outParams.inputPath = options.inputPath;
+    } else if (options.inputType == RenderInputType::Raw && hasCommitted) {
+        outParams.inputPath = committed.inputPath;
+    } else {
+        outParams.inputPath.clear();
+    }
+    outParams.inputPixels = options.inputPixels;
+    outParams.inputWidth = options.inputWidth;
+    outParams.inputHeight = options.inputHeight;
+    outParams.inputColorSpace = options.inputColorSpace;
+    outParams.inputIsLinear = options.inputIsLinear;
+
+    outParams.intent = options.intent;
+    outParams.sizeMode = options.sizeMode;
+    outParams.targetWidth = options.targetWidth;
+    outParams.targetHeight = options.targetHeight;
+    outParams.longEdge = options.longEdge;
+    outParams.shortEdge = options.shortEdge;
+    outParams.previewLongEdge = options.previewLongEdge;
+    outParams.outputTarget = options.outputTarget;
+    outParams.outputFormat = options.outputFormat;
+    if (!options.outputPath.empty()) {
+        outParams.outputPath = options.outputPath;
+    } else if (options.outputTarget == RenderOutputTarget::File && hasCommitted) {
+        outParams.outputPath = committed.outputPath;
+    } else {
+        outParams.outputPath.clear();
+    }
+    outParams.jpegQuality = options.jpegQuality != 0
+        ? options.jpegQuality
+        : (hasCommitted ? committed.jpegQuality : 95u);
+    outParams.gpuSurface = options.gpuSurface;
+    outParams.gpuStats = options.gpuStats;
+
+    if (resolveMasterWb) {
+        const RenderStatus wbStatus = resolveStateWhiteBalanceIfNeeded(outParams);
+        if (wbStatus != RenderStatus::Ok) {
+            return wbStatus;
+        }
+    }
+    return RenderStatus::Ok;
+}
+
+RenderStatus Pipeline::renderWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    OwnedPixelBuffer* outBuffer,
+    ViewportRoiResult* outRoi
+) {
+    if (outRoi) *outRoi = {};
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    TransientPreviewGuard guard(
+        viewportCache_->interactivePreview, viewportCache_->viewportPreview, viewportCache_->viewportRoi, options);
+    const RenderStatus status = process(params, outBuffer);
+    if (outRoi) {
+        *outRoi = viewportCache_->viewportRoiResult;
+    }
+    return status;
+}
+
+RenderStatus Pipeline::renderToImageDataWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    ImageData& outImage
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    TransientPreviewGuard guard(
+        viewportCache_->interactivePreview, viewportCache_->viewportPreview, viewportCache_->viewportRoi, options);
+    return processToImageData(params, outImage);
+}
+
+RenderStatus Pipeline::createHslProbeWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    uint64_t sourceRevision,
+    uint64_t requestRevision,
+    HslProbeData& outProbe
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    TransientPreviewGuard guard(
+        viewportCache_->interactivePreview, viewportCache_->viewportPreview, viewportCache_->viewportRoi, options);
+    return createHslProbe(params, sourceRevision, requestRevision, outProbe);
+}
+
+RenderStatus Pipeline::estimateAutoExposureWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    float& outExposureEv
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    return estimateAutoExposure(params, outExposureEv);
+}
+
+RenderStatus Pipeline::sampleWbProbeWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    const WbProbeQuery& query,
+    WbProbeResult& outResult
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    return sampleWbProbe(params, query, outResult);
+}
+
+RenderStatus Pipeline::prepareAiWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    const AiProgressCallback& progress
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    return prepareAi(params, progress);
+}
+
+RenderStatus Pipeline::previewLutCompatibilityWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    const char* configuration,
+    OwnedPixelBuffer& outBuffer
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    TransientPreviewGuard guard(
+        viewportCache_->interactivePreview, viewportCache_->viewportPreview, viewportCache_->viewportRoi, options);
+    return previewLutCompatibility(params, configuration, outBuffer);
+}
+
+RenderStatus Pipeline::migrateProcessingWithOptions(
+    const RenderExecutionOptions& options,
+    const char* editStateJson,
+    ProcessingMigrationResult& outResult
+) {
+    RenderParams params;
+    const RenderStatus prep = prepareStatefulParams(options, editStateJson, params);
+    if (prep != RenderStatus::Ok) return prep;
+
+    return migrateProcessing(params, outResult);
+}
+
+RenderStatus Pipeline::supportsFastFullResGpu(
+    const FastFullResGpuQuery& query,
+    const char* editStateJson,
+    bool& outSupported
+) const {
+    outSupported = false;
+    if (query.inputType < RenderInputType::Raw || query.inputType > RenderInputType::DisplayBuffer) {
+        return RenderStatus::InvalidArgument;
+    }
+    if ((query.inputWidth == 0) != (query.inputHeight == 0)) {
+        return RenderStatus::InvalidArgument;
+    }
+
+    ProcessingVersion pv = ProcessingVersion::Legacy;
+    X3fMode x3f = X3fMode::Legacy;
+    WaveletDenoiseOptions wavelet{};
+    PhotoEffectsOptions effects{};
+    FilmOpticsOptions filmOptics{};
+    bool masterCurveGpuSupported = true;
+    bool channelCurvesGpuSupported = true;
+    std::string lookPath;
+    float lookStrength = 1.0f;
+    std::string stateInputPath;
+    bool isHdr = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        pv = state_->processingVersion;
+        x3f = state_->x3fMode;
+        wavelet = state_->waveletDenoise;
+        effects = state_->photoEffects;
+        filmOptics = state_->filmOptics;
+        masterCurveGpuSupported = state_->toneCurve.gpuSupported();
+        channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
+            [](const auto& curve) { return curve.gpuSupported(); });
+        if (state_->hasCommittedEditState) {
+            lookPath = state_->committedEditState.lookPath;
+            lookStrength = state_->committedEditState.lookStrength;
+            stateInputPath = state_->committedEditState.inputPath;
+            if (editStateJson == nullptr && state_->committedEditState.isHdr) {
+                isHdr = true;
+            }
+        }
+    }
+
+    if (editStateJson != nullptr) {
+        if (!*editStateJson) {
+            return RenderStatus::InvalidArgument;
+        }
+        CanonicalEditState parsed;
+        std::string error;
+        if (!parseCanonicalEditState(
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true})) {
+            return RenderStatus::InvalidArgument;
+        }
+        if (parsed.isHdr) {
+            isHdr = true;
+        } else {
+            ValidatedSdrEditState validated;
+            if (!parsed.validateSdr(validated)) {
+                return RenderStatus::InvalidArgument;
+            }
+            pv = parsed.processingVersion;
+            x3f = parsed.x3fMode;
+            wavelet = validated.wavelet;
+            effects = parsed.effects;
+            filmOptics = parsed.filmOptics;
+            masterCurveGpuSupported = validated.masterCurve.gpuSupported();
+            channelCurvesGpuSupported =
+                validated.channelCurves[0].gpuSupported() &&
+                validated.channelCurves[1].gpuSupported() &&
+                validated.channelCurves[2].gpuSupported();
+            lookPath = std::move(parsed.lookPath);
+            lookStrength = parsed.lookStrength;
+            stateInputPath = std::move(parsed.inputPath);
+        }
+    }
+
+    if (isHdr || gpuConfig_.mode == GpuMode::Off) {
+        return RenderStatus::Ok;
+    }
+#if !defined(SONY2FUJI_ENABLE_METAL) && !defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_ENABLE_D3D11)
+    return RenderStatus::Ok;
+#else
+    if (query.inputType != RenderInputType::Raw || aiEnabled()) {
+        return RenderStatus::Ok;
+    }
+    const std::string& effectiveInputPath = !query.inputPath.empty() ? query.inputPath : stateInputPath;
+    if (isNormalX3f(effectiveInputPath.c_str(), x3f)) {
+        return RenderStatus::Ok;
+    }
+    // Post-M3 GPU admission: chroma denoise (F10), geometry (F12), and C5 wavelet (F13, pv >= C5V2)
+    // execute on GPU; only legacy V1 wavelet (or builds without wavelet support) and non-GPU curves
+    // fall back to CPU.
+    const bool legacyWaveletCpuOnly =
+        wavelet.active() && (pv == ProcessingVersion::Legacy || !waveletDenoiseAvailable());
+    if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported) {
+        return RenderStatus::Ok;
+    }
+
+    uint32_t checkW = query.inputWidth;
+    uint32_t checkH = query.inputHeight;
+    if ((checkW == 0 || checkH == 0) && !effectiveInputPath.empty()) {
+        uint32_t probedW = 0;
+        uint32_t probedH = 0;
+        if (probeInputHeaderSize(
+                effectiveInputPath.c_str(), sony2fuji::usesLegacySonyCrop(pv), x3f, probedW, probedH) ==
+            ProbeSizeResult::Probed) {
+            checkW = probedW;
+            checkH = probedH;
+        }
+    }
+    if (checkW > 0 && checkH > 0 && query.maxPixels > 0 &&
+        static_cast<uint64_t>(checkW) * static_cast<uint64_t>(checkH) > static_cast<uint64_t>(query.maxPixels)) {
+        return RenderStatus::Ok;
+    }
+    const uint32_t gpuCheckW = checkW > 0 ? checkW : 1u;
+    const uint32_t gpuCheckH = checkH > 0 ? checkH : 1u;
+
+    const float clampedStrength = clampFloat(lookStrength, 0.0f, 2.0f);
+    const bool useLook = !lookPath.empty() && clampedStrength > 0.0f;
+    bool useDcp = false;
+    if (useLook) {
+        if (LUTParser::detectFormat(lookPath) == "rlook") {
+            const auto dcp = DcpLook::loadCached(lookPath);
+            if (!dcp) {
+                return RenderStatus::Ok;
+            }
+            useDcp = true;
+        } else {
+            std::shared_ptr<LUT3D> lut;
+            if (loadLUT(lookPath.c_str(), &lut) != RenderStatus::Ok || !lut || !lut->isPhotoLUT() || lut->requiresCPU()) {
+                return RenderStatus::Ok;
+            }
+        }
+    }
+    (void)useDcp;
+
+#if defined(SONY2FUJI_ENABLE_METAL)
+    const PhotoGpuCapabilities caps = queryMetalPhotoCapabilities(gpuCheckW, gpuCheckH);
+    if (!caps.compiled || !caps.ready || !caps.dimensionsSupported) {
+        return RenderStatus::Ok;
+    }
+    if (effects.active() && !caps.supportsEffects) {
+        return RenderStatus::Ok;
+    }
+    if (filmOptics.active() && !caps.supportsFilmOptics) {
+        return RenderStatus::Ok;
+    }
+    if (useDcp && !caps.supportsDcp) {
+        return RenderStatus::Ok;
+    }
+#elif defined(SONY2FUJI_ENABLE_GLES)
+    if (gpuCheckW > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+        gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+        static_cast<uint64_t>(gpuCheckW) * gpuCheckH > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
+        return RenderStatus::Ok;
+    }
+    if (runtime_ && runtime_->glesRenderer && !runtime_->glesRenderer->isReadyForQuery()) {
+        return RenderStatus::Ok;
+    }
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (gpuCheckW > 65535u || gpuCheckH > 65535u || D3D11PhotoRenderer::disabledByEnvironment()) {
+        return RenderStatus::Ok;
+    }
+    if (runtime_ && runtime_->d3dRenderer && !runtime_->d3dRenderer->isReadyForQuery()) {
+        return RenderStatus::Ok;
+    }
+#endif
+
+    outSupported = true;
+    return RenderStatus::Ok;
+#endif
+}
+
+} // namespace sony2fuji

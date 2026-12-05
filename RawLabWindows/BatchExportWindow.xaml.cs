@@ -449,14 +449,15 @@ public partial class BatchExportWindow : Window
                             engine.SetCancellation(cancellation.Token);
                             try { engine.PrepareAI(input,settings,progress); cancellation.Token.ThrowIfCancellationRequested(); }
                             finally {
-                                // 取消只中止 AI 准备；后续 32px 预渲染和成片导出必须完成当前项。
+                                // 取消只中止 AI 准备；成片导出必须完成当前项。
                                 engine.SetCancellation(CancellationToken.None);
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=null;Refresh();}));
                             }
                         }
-                        engine.Render(input, settings, look, 32, statistics: false, clipping: false);
                         engine.Render(input, settings, look, 0, output: destination, longEdge: longEdge, formatOverride: work.Format, outputSharpening: outputSharpening);
-                    });
+                    },
+                    resolveX3fMode: null,
+                    prepareStage1: static (input, _, token) => PrefetchInputFile(input, token));
             });
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { work.Cancelled=true; }
@@ -476,6 +477,19 @@ public partial class BatchExportWindow : Window
             if (closeRequested && !Busy && IsLoaded) Close();
         }
         return true;
+    }
+
+    private static void PrefetchInputFile(string input, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        try
+        {
+            using var stream = new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan);
+            var header = new byte[Math.Min(65536, (int)Math.Min(stream.Length, 65536))];
+            if (header.Length > 0) _ = stream.Read(header, 0, header.Length);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void SetRunJob(BatchJob value)

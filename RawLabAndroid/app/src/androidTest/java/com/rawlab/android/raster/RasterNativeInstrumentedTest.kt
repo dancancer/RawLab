@@ -217,9 +217,27 @@ class RasterNativeInstrumentedTest {
         val input = File(root, "source.png")
         writeGradient(input, 9, 7)
         try {
+            val cpu = NativeProcessor(NativeProcessor.CPU).use { processor ->
+                processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
+            }
             NativeProcessor(NativeProcessor.FORCE).use { processor ->
+                // Default raster input is admitted on GLES 3.1 GPU; on devices/emulators without
+                // GLES compute support it still surfaces UNSUPPORTED_FORCE_GPU rather than CPU.
+                try {
+                    val forced = processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
+                    assertEquals(2, forced.backend)
+                    assertFramesClose(cpu, forced, 2)
+                } catch (error: NativeProcessingException) {
+                    assertTrue(error.isForceGpuUnsupported)
+                    assertEquals(NativeProcessingException.UNSUPPORTED, error.status)
+                    assertEquals(NativeProcessingException.UNSUPPORTED_FORCE_GPU, error.unsupportedReason)
+                    assertEquals(AppStrings.text(R.string.force_gpu_unsupported), error.message)
+                }
+
+                // Active geometry on raster remains strictly rejected under Force GPU on all devices.
+                val geometrySettings = EditSettings(geometry = GeometrySettings(straightenDegrees = 3.5f))
                 val error = assertThrows(NativeProcessingException::class.java) {
-                    processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
+                    processor.preview(input, null, geometrySettings, 1600, false, PhotoInputKind.RASTER)
                 }
                 assertTrue(error.isForceGpuUnsupported)
                 assertEquals(NativeProcessingException.UNSUPPORTED, error.status)

@@ -57,8 +57,7 @@ class X3fLegacyRepairTest {
             seedStore.save(legacyTarget.identity, legacyX3f)
             seedStore.save(arwTarget.identity, brokenNormal)
 
-            val propertiesFile = File(editDir, "edits.properties")
-            val rawBefore = propertiesFile.readBytes()
+            val snapshotBefore = StoreNativeLayout.withStore(editDir) { StoreNative.nativeEditsExportSnapshot(it) }
             val store = EditStore(editDir)
 
             val selection = BatchSelectionState().append(listOf(x3fTarget, legacyTarget, arwTarget))
@@ -85,7 +84,11 @@ class X3fLegacyRepairTest {
             assertTrue(job.rows[1].target.frozen!!.settings.lens.enabled)
             assertTrue(job.rows[2].target.frozen!!.settings.lens.enabled)
 
-            assertArrayEquals("Read-only collection export must leave edits.properties untouched", rawBefore, propertiesFile.readBytes())
+            assertEquals(
+                "Read-only collection export must leave store untouched",
+                snapshotBefore,
+                StoreNativeLayout.withStore(editDir) { StoreNative.nativeEditsExportSnapshot(it) },
+            )
         } finally {
             root.deleteRecursively()
         }
@@ -107,8 +110,7 @@ class X3fLegacyRepairTest {
             val x3fTarget = BatchTarget(PhotoIdentity("x3f-hdr"), x3fFile, "unopened.X3F", inputKind = PhotoInputKind.RAW)
             store.save(x3fTarget.identity, broken)
 
-            val propertiesFile = File(editDir, "edits.properties")
-            val rawBefore = propertiesFile.readBytes()
+            val snapshotBefore = StoreNativeLayout.withStore(editDir) { StoreNative.nativeEditsExportSnapshot(it) }
 
             val hdrSource = BatchSourceSnapshot(
                 PhotoIdentity("hdr-src"),
@@ -141,7 +143,11 @@ class X3fLegacyRepairTest {
             assertEquals(X3fMode.NORMAL, frozen.settings.x3fMode)
             assertFalse("HDR batch target prep must clear legacy normal X3F lens flags", frozen.settings.lens.enabled)
             assertEquals("sigma-45", frozen.settings.lens.profileId)
-            assertArrayEquals("Read-only HDR batch prep must not write edits.properties", rawBefore, propertiesFile.readBytes())
+            assertEquals(
+                "Read-only HDR batch prep must not mutate SQLite store",
+                snapshotBefore,
+                StoreNativeLayout.withStore(editDir) { StoreNative.nativeEditsExportSnapshot(it) },
+            )
         } finally {
             root.deleteRecursively()
         }
@@ -173,8 +179,7 @@ class X3fLegacyRepairTest {
                 ),
             )
             store.save(x3fIdentity, broken)
-            val propertiesFile = File(editDir, "edits.properties")
-            val rawBefore = propertiesFile.readBytes()
+            val snapshotBefore = StoreNativeLayout.withStore(editDir) { StoreNative.nativeEditsExportSnapshot(it) }
 
             var inspectLensCalls = 0
             val probe = object : AdjustmentPreflightProbe {
@@ -234,7 +239,11 @@ class X3fLegacyRepairTest {
             assertFalse(target.candidate!!.lens.autoCrop)
             assertEquals("sigma-45", target.candidate!!.lens.profileId)
             assertEquals(0.9f, target.candidate!!.exposure)
-            assertArrayEquals("Prepare must not mutate edits.properties on disk", rawBefore, propertiesFile.readBytes())
+            assertEquals(
+                "Prepare must not mutate SQLite store on disk",
+                snapshotBefore,
+                StoreNativeLayout.withStore(editDir) { StoreNative.nativeEditsExportSnapshot(it) },
+            )
 
             val session = store.adjustmentSession!!
             val applied = session.apply(result.operation).single()

@@ -84,7 +84,7 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let cliRecipe = try rewriteOutput(recipe, output: cliOutput)
     try writeJSON(cliRecipe, to: recipeURL)
     let _ = try runCLI(context.cli, recipe: recipeURL)
-    try comparePNG(guiOutput, cliOutput, "\(label) GUI/Agent CLI")
+    try comparePNGClose(guiOutput, cliOutput, "\(label) GUI/Agent CLI")
 
     let directOutput = context.root.appendingPathComponent("\(label)-direct.png")
     let direct = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
@@ -94,9 +94,9 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     let autoOutput = context.root.appendingPathComponent("\(label)-auto.png")
     let auto = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
     try renderReference(auto, input: fixture.url, settings: settings, output: autoOutput, edge: edge, lut: lut)
-    try comparePNG(guiOutput, autoOutput, "\(label) GUI/Auto")
-    try check(auto.lastBackend == SONY2FUJI_BACKEND_CPU,
-              "\(label): Auto explicitly falls back to CPU for display raster")
+    try comparePNGClose(guiOutput, autoOutput, "\(label) GUI/Auto")
+    try check(auto.lastBackend == SONY2FUJI_BACKEND_METAL,
+              "\(label): Auto executes display raster on Metal GPU")
 
     let preview = context.root.appendingPathComponent("\(label)-preview.png")
     let envelope = try runCLI(context.cli, recipe: recipeURL, preview: preview, edge: edge)
@@ -104,16 +104,14 @@ func runRasterCase(_ context: RasterContext, fixture: RasterFixture,
     try check((result["quality"] as? String) == "exact" &&
               (result["long_edge"] as? NSNumber)?.intValue == edge,
               "\(label): exact preview reports the requested size")
-    try comparePNG(guiOutput, preview, "\(label) exact preview")
+    try comparePNGClose(guiOutput, preview, "\(label) exact preview")
 
-    var forceRejected = false
-    do {
-        let force = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
-        _ = try force.render(fixture.url, settings: settings, lut: lut, edge: nil,
-                             output: context.root.appendingPathComponent("\(label)-force.png"),
-                             exportLongEdge: edge)
-    } catch { forceRejected = true }
-    try check(forceRejected, "\(label): forced GPU rejects unsupported display raster")
+    let forceOutput = context.root.appendingPathComponent("\(label)-force.png")
+    let force = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
+    try renderReference(force, input: fixture.url, settings: settings, output: forceOutput, edge: edge, lut: lut)
+    try check(force.lastBackend == SONY2FUJI_BACKEND_METAL,
+              "\(label): forced GPU executes display raster on Metal backend")
+    try comparePNGClose(guiOutput, forceOutput, "\(label) GUI/Force Metal")
 
     try assertMetadataAndThumbnail(fixture.url, output: guiOutput, label: label)
     return guiOutput

@@ -1,5 +1,7 @@
 import RawLabKit
+import RawLabNative
 import AppKit
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -13,6 +15,71 @@ private final class BatchCancellation {
         if cancelled { progress?.cancel() }
     }
     func cancel() { lock.lock(); value = true; let progress = progress; lock.unlock(); progress?.cancel() }
+}
+
+/// Bounded engine pool coordinating Stage 1 RAW decode handoff into Stage 2 develop/encode.
+/// Enforcing `budget.maxInFlight <= capacity` prevents resource-ordering deadlocks with
+/// `MacBatchExportRunner`'s ordered Stage 1 -> Stage 2 handoff gates while capping peak RSS.
+private final class BatchPipelineEnginePool: @unchecked Sendable {
+    private let lock = NSLock()
+    private let permit: DispatchSemaphore
+    private var available: [RenderEngine]
+    private var prepared: [(input: URL, engine: RenderEngine)] = []
+    private let makeEngine: () throws -> RenderEngine
+    let capacity: Int
+    let usesPredecode: Bool
+
+    init(seeded: [RenderEngine], makeEngine: @escaping () throws -> RenderEngine) {
+        self.available = seeded
+        self.makeEngine = makeEngine
+        self.capacity = max(1, seeded.count)
+        self.usesPredecode = seeded.count > 1
+        self.permit = DispatchSemaphore(value: max(1, seeded.count))
+    }
+
+    func acquire() throws -> RenderEngine {
+        permit.wait()
+        let existing: RenderEngine? = lock.withLock {
+            available.isEmpty ? nil : available.removeLast()
+        }
+        if let existing { return existing }
+        do {
+            return try makeEngine()
+        } catch {
+            permit.signal()
+            throw error
+        }
+    }
+
+    func handOff(_ engine: RenderEngine, for input: URL) {
+        lock.withLock {
+            prepared.append((input: input, engine: engine))
+        }
+    }
+
+    func takePrepared(for input: URL) -> RenderEngine? {
+        lock.withLock {
+            guard let index = prepared.firstIndex(where: { $0.input == input }) else { return nil }
+            return prepared.remove(at: index).engine
+        }
+    }
+
+    func release(_ engine: RenderEngine) {
+        lock.withLock {
+            available.append(engine)
+        }
+        permit.signal()
+    }
+
+    func drain(keeping primary: RenderEngine?) -> RenderEngine? {
+        lock.withLock {
+            let kept = primary ?? available.first ?? prepared.first?.engine
+            available.removeAll()
+            prepared.removeAll()
+            kept?.releaseSurfaceCaches()
+            return kept
+        }
+    }
 }
 
 final class MacHDRBatchPreparation {
@@ -66,15 +133,16 @@ final class MacHDRBatchPreparation {
     }
 }
 
-final class BatchExportModel: ObservableObject {
-    @Published private(set) var job: MacBatchExportJob
-    @Published private(set) var running = false
-    @Published private(set) var stopping = false
-    @Published var error: String?
-    @Published private(set) var preview: RenderedImage?
-    @Published private(set) var previewing = false
-    @Published private(set) var validating = false
-    @Published private(set) var aiProgress: (phase: Int, done: UInt64, total: UInt64)?
+@Observable
+final class BatchExportModel {
+    private(set) var job: MacBatchExportJob
+    private(set) var running = false
+    private(set) var stopping = false
+    var error: String?
+    private(set) var preview: RenderedImage?
+    private(set) var previewing = false
+    private(set) var validating = false
+    private(set) var aiProgress: (phase: Int, done: UInt64, total: UInt64)?
     var aiProgressTitle: String {
         switch aiProgress?.phase {
         case 2: return L10n.text("正在处理 RAW 噪声")
@@ -83,19 +151,20 @@ final class BatchExportModel: ObservableObject {
         default: return L10n.text("正在准备 AI 降噪")
         }
     }
-    private(set) var updateJournalFailed = false
-    @Published var previewFile: URL?
-    @Published var sourceEditingGeometry = false
-    var onActivity: (Bool) -> Void = { _ in }
-    var onDiscard: () -> Void = { }
-    var onQuarantineOnDiscard: (String) -> Void = { _ in }
-    private let journal: MacBatchJournal
-    private let queue = DispatchQueue(label: "rawlab.batch", qos: .userInitiated)
-    private let validationQueue = DispatchQueue(label: "rawlab.batch-validation", qos: .userInitiated)
-    private var engine: RenderEngine?
-    private var cancellation = BatchCancellation()
-    private var previewCancellation = BatchCancellation()
-    private var previewRevision = UUID()
+    @ObservationIgnored private(set) var updateJournalFailed = false
+    var previewFile: URL?
+    var sourceEditingGeometry = false
+    @ObservationIgnored var onActivity: (Bool) -> Void = { _ in }
+    @ObservationIgnored var onDiscard: () -> Void = { }
+    @ObservationIgnored var onQuarantineOnDiscard: (String) -> Void = { _ in }
+    @ObservationIgnored private let journal: MacBatchJournal
+    @ObservationIgnored private let queue = DispatchQueue(label: "rawlab.batch", qos: .userInitiated)
+    @ObservationIgnored private let validationQueue = DispatchQueue(label: "rawlab.batch-validation", qos: .userInitiated)
+    @ObservationIgnored private let engineLock = NSLock()
+    @ObservationIgnored private var engine: RenderEngine?
+    @ObservationIgnored private var cancellation = BatchCancellation()
+    @ObservationIgnored private var previewCancellation = BatchCancellation()
+    @ObservationIgnored private var previewRevision = UUID()
     private final class ProbeToken: @unchecked Sendable {
         private let lock = NSLock()
         private var value = false
@@ -109,15 +178,16 @@ final class BatchExportModel: ObservableObject {
         case failed(String)
     }
 
-    private let prepareAIOperation: (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void
-    private let aiModelAccessTracker: AIModelAccessTracker
-    private let onUsage: (UsageEvent) -> Void
-    private let hdrPreparation: MacHDRBatchPreparation?
-    private let probeHDRSource: HDRSourceInfo.Probe
-    private let resolveX3fMode: MacBatchExportJob.X3fModeResolver
-    private var pendingRevalidateAfterAIModelInstall = false
-    @Published private(set) var x3fProbeStates: [UUID: X3fProbeState] = [:]
-    private var activeProbeToken: ProbeToken?
+    @ObservationIgnored private let prepareAIOperation: (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void
+    @ObservationIgnored private let makeEngine: () throws -> RenderEngine
+    @ObservationIgnored private let aiModelAccessTracker: AIModelAccessTracker
+    @ObservationIgnored private let onUsage: (UsageEvent) -> Void
+    @ObservationIgnored private let hdrPreparation: MacHDRBatchPreparation?
+    @ObservationIgnored private let probeHDRSource: HDRSourceInfo.Probe
+    @ObservationIgnored private let resolveX3fMode: MacBatchExportJob.X3fModeResolver
+    @ObservationIgnored private var pendingRevalidateAfterAIModelInstall = false
+    private(set) var x3fProbeStates: [UUID: X3fProbeState] = [:]
+    @ObservationIgnored private var activeProbeToken: ProbeToken?
     var isProbingX3fNotices: Bool { x3fProbeStates.values.contains(.pending) }
 
     init(job: MacBatchExportJob, journal: MacBatchJournal,hdrPreparation: MacHDRBatchPreparation? = nil,
@@ -128,6 +198,7 @@ final class BatchExportModel: ObservableObject {
          prepareAI: @escaping (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void = {
              try $0.prepareAI($1, settings: $2, progress: $3)
          },
+         makeEngine: @escaping () throws -> RenderEngine = { try RenderEngine() },
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         self.job = job
@@ -138,6 +209,7 @@ final class BatchExportModel: ObservableObject {
         self.probeHDRSource = probeHDRSource
         self.resolveX3fMode = resolveX3fMode
         self.prepareAIOperation = prepareAI
+        self.makeEngine = makeEngine
         error = job.failure
         probePendingX3fNotices()
     }
@@ -304,9 +376,9 @@ final class BatchExportModel: ObservableObject {
                         try RenderEngine.validateAIInput(item.input, settings: snapshot.settings)
                     } else {
                         if engine == nil || engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory {
-                            engine = try RenderEngine()
+                            engine = try makeEngine()
                         }
-                        _ = try engine!.render(item.input, settings: snapshot.settings, lut: snapshot.look, edge: 180, interactive: true)
+                        _ = try engine!.render(item.input, settings: snapshot.settings, lut: snapshot.look, edge: 180, interactive: true, includeStatistics: false)
                     }
                 } catch { failure = error.localizedDescription }
                 let message = failure
@@ -445,33 +517,103 @@ final class BatchExportModel: ObservableObject {
             }
             var attempted = Set<UUID>()
             do {
+                BatchPipelineBudget.recommendedConcurrencyProvider = { stage in
+                    Int(sony2fuji_executor_recommended_concurrency(stage))
+                }
                 let runSnapshot=try freezeHDRJob(snapshot,shouldCancel:{ cancellation.cancelled },onQuarantine:recordQuarantine)
                 work=runSnapshot
+                let baseBudget = BatchPipelineBudget.fromCoreExecutor()
+                let eligibleCount = work.items.filter { item in
+                    item.selected && item.status != .succeeded && (scope != .failed || item.status == .failed)
+                }.count
+                let resolvedAIModelDir = RenderEngine.resolvedAIModelDirectory
+                let existingPrimary: RenderEngine? = self.engineLock.withLock {
+                    guard let current = self.engine, current.currentAIModelDirectory == resolvedAIModelDir else {
+                        self.engine = nil
+                        return nil
+                    }
+                    self.engine = nil
+                    return current
+                }
+                var seededEngines: [RenderEngine] = existingPrimary.map { [$0] } ?? []
+                if eligibleCount > 1, (try? work.validate()) != nil {
+                    let stage1DecodeCap = max(1, min(baseBudget.stage1Concurrency, 2))
+                    let targetPoolSize = min(eligibleCount, stage1DecodeCap + 1)
+                    if seededEngines.isEmpty, let first = try? self.makeEngine() {
+                        seededEngines.append(first)
+                    }
+                    while seededEngines.count < targetPoolSize {
+                        guard let extra = try? self.makeEngine() else { break }
+                        if seededEngines.contains(where: { $0 === extra }) { break }
+                        seededEngines.append(extra)
+                    }
+                }
+                let primaryEngine = seededEngines.first
+                let pool = BatchPipelineEnginePool(seeded: seededEngines, makeEngine: self.makeEngine)
+                defer {
+                    let kept = pool.drain(keeping: primaryEngine)
+                    self.engineLock.withLock {
+                        self.engine = kept
+                    }
+                }
+                let stage1Workers = pool.usesPredecode ? max(1, min(baseBudget.stage1Concurrency, min(pool.capacity, 2))) : 1
+                let budget = BatchPipelineBudget(
+                    stage1Concurrency: stage1Workers,
+                    stage2Concurrency: 1,
+                    stage3Concurrency: baseBudget.stage3Concurrency,
+                    maxInFlight: pool.capacity
+                )
+                let aiPrepareLock = NSLock()
                 try MacBatchExportRunner.runSnapshots(job: &work, journal: journal, scope: scope,
                                                    resolveX3fMode: resolveX3fMode,
+                                                   budget: budget,
+                                                   prepare: { input, frozen in
+                    if cancellation.cancelled { throw RenderError.aiCancelled }
+                    let settings = frozen.settings
+                    let workerEngine = try pool.acquire()
+                    do {
+                        if settings.activeAIDenoise {
+                            try aiPrepareLock.withLock {
+                                if cancellation.cancelled { throw RenderError.aiCancelled }
+                                let progress = AIPreparation { phase, done, total in
+                                    DispatchQueue.main.async { self.aiProgress = (phase, done, total) }
+                                }
+                                cancellation.attach(progress)
+                                defer {
+                                    cancellation.attach(nil)
+                                    DispatchQueue.main.async { self.aiProgress = nil }
+                                }
+                                try self.prepareAIOperation(workerEngine, input, settings, progress)
+                            }
+                        }
+                        if cancellation.cancelled { throw RenderError.aiCancelled }
+                        if pool.usesPredecode {
+                            try workerEngine.predecodeForBatch(
+                                input,
+                                settings: settings,
+                                exportFormat: frozen.outputFormat,
+                                shouldCancel: { cancellation.cancelled }
+                            )
+                        }
+                        pool.handOff(workerEngine, for: input)
+                    } catch {
+                        pool.release(workerEngine)
+                        throw error
+                    }
+                },
                                                    shouldCancel: { cancellation.cancelled }, didUpdate: { updated in
                     attempted.formUnion(updated.items.filter { $0.status == .running }.map(\.id))
                     DispatchQueue.main.async { self.job = updated }
                 }, onQuarantine: recordQuarantine) { input, frozen, output in
                     let settings = frozen.settings
                     let look = frozen.look
-                    if self.engine == nil || self.engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory {
-                        self.engine = try RenderEngine()
-                    }
-                    if settings.activeAIDenoise {
-                        let progress = AIPreparation { phase, done, total in
-                            DispatchQueue.main.async { self.aiProgress = (phase, done, total) }
-                        }
-                        cancellation.attach(progress)
-                        defer {
-                            cancellation.attach(nil)
-                            DispatchQueue.main.async { self.aiProgress = nil }
-                        }
-                        try self.prepareAIOperation(self.engine!, input, settings, progress)
+                    let workerEngine = try pool.takePrepared(for: input) ?? pool.acquire()
+                    defer {
+                        workerEngine.releaseSurfaceCaches()
+                        pool.release(workerEngine)
                     }
                     if cancellation.cancelled { throw RenderError.aiCancelled }
-                    _ = try self.engine!.render(input, settings: settings, lut: look, edge: 32)
-                    _ = try self.engine!.render(input, settings: settings, lut: look, edge: nil, output: output,
+                    _ = try workerEngine.render(input, settings: settings, lut: look, edge: nil, output: output,
                         stageOutput: false,
                         exportLongEdge:frozen.longEdge,exportFormat:frozen.outputFormat,
                         outputSharpening: frozen.outputFormat == .renderedDNG ? .off : frozen.effectiveOutputSharpening)

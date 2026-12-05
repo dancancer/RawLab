@@ -4,7 +4,7 @@ import AppKit
 
 struct AdjustmentDock: View {
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let resetVersion: Int
     @State private var showsExposure = true
     @State private var showsTones = true

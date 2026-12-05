@@ -1,5 +1,6 @@
 import RawLabKit
 import Combine
+import Observation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -113,22 +114,20 @@ struct RasterExportTests {
                 : fixture.referenceDNG(buffer: originalBuffer)
             var jpeg: Result<Data, Error>?
             var dng: Result<URL, Error>?
-            var switched = false
-            var importFailure: Error?
-            // ====================================================================
-            // 同步的 busy 发布把导出停在后台入队之前，不给线程调度决定切图顺序。
-            // ====================================================================
-            let observation = fixture.model.$isBusy.dropFirst().sink { busy in
-                guard busy, !switched else { return }
-                switched = true
+            final class BusySwitchBox: @unchecked Sendable { var switched = false; var failure: Error? }
+            let switchBox = BusySwitchBox()
+            withObservationTracking {
+                _ = fixture.model.isBusy
+            } onChange: {
+                guard !switchBox.switched else { return }
+                switchBox.switched = true
                 do { try fixture.importRaster(second) }
-                catch { importFailure = error }
+                catch { switchBox.failure = error }
             }
-            defer { observation.cancel() }
             if format == "JPEG" { fixture.model.exportJPEG(settings: .default) { jpeg = $0 } }
             else { fixture.model.exportDNG(settings: .default) { dng = $0 } }
-            if let importFailure { throw importFailure }
-            try check(switched && jpeg == nil && dng == nil && fixture.model.isBusy &&
+            if let importFailure = switchBox.failure { throw importFailure }
+            try check(switchBox.switched && jpeg == nil && dng == nil && fixture.model.isBusy &&
                       fixture.model.sourceFile?.withReadAccess({ $0 }) != originalURL && fixture.model.draftBuffer?.data != originalBuffer.data,
                       "\(format): the second import publishes before the export worker is queued")
             try RasterExportFixture.waitUntil { jpeg != nil || dng != nil }

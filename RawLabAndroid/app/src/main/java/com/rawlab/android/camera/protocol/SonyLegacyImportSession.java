@@ -7,6 +7,8 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import javax.net.SocketFactory;
 
+import com.rawlab.android.camera.SonySessionNative;
+
 /** Sony 旧内容协议的卡内选片会话；按操作码初始化，只执行媒体操作。 */
 public final class SonyLegacyImportSession implements CameraMediaSession {
     private final SonyTetherSession transport;
@@ -107,6 +109,10 @@ public final class SonyLegacyImportSession implements CameraMediaSession {
 
     static long createdTime(String value,TimeZone zone) {
         if(value.length()<15) return 0;
+        if("GMT".equals(zone.getID()) || "UTC".equals(zone.getID())) {
+            long[] parsed = SonySessionNative.nativeImportParseCaptureDateMs(0x3801, 0x10001, value);
+            if(parsed.length>=2 && parsed[0]!=0) return parsed[1];
+        }
         SimpleDateFormat format=new SimpleDateFormat("yyyyMMdd'T'HHmmss",Locale.ROOT);format.setLenient(false);
         // Preserve the existing locator while comparing legacy capture dates on the camera clock.
         format.setTimeZone(zone);

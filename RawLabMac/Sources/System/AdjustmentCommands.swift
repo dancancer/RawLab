@@ -20,7 +20,7 @@ final class AdjustmentTextUndoObserver: ObservableObject {
 }
 
 struct AdjustmentCommands: Commands {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @StateObject private var textUndo = AdjustmentTextUndoObserver()
     var body: some Commands {
         CommandGroup(replacing: .undoRedo) {
@@ -55,7 +55,7 @@ struct AdjustmentCommands: Commands {
 }
 
 struct FileMenuCommands: Commands {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let openBatchSelection: () -> Void
     let openBatchExport: () -> Void
 
@@ -197,7 +197,7 @@ final class MacViewCommandState: ObservableObject {
 }
 
 struct ViewCommands: Commands {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @ObservedObject var commands: MacViewCommandState
 
     var body: some Commands {

@@ -1,0 +1,227 @@
+package com.rawlab.android.engine
+
+import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.HDRCameraDevelopmentSettings
+import com.rawlab.android.settings.HDRColorSettings
+import com.rawlab.android.settings.HDRSettings
+import com.rawlab.android.settings.HDRToneSettings
+import com.rawlab.android.settings.HslSettings
+import com.rawlab.android.settings.PointColorSettings
+import com.rawlab.android.settings.PointColorSwatch
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class ParamsBinaryTlvTest {
+    private data class ParsedRecord(val tag: Int, val valueType: Int, val flags: Int, val payload: ByteArray)
+    private data class ParsedFrame(val wireVersion: Int, val modeFlags: Int, val records: List<ParsedRecord>)
+
+    private fun parseFrame(bytes: ByteArray): ParsedFrame {
+        assertTrue(bytes.size >= 16)
+        assertEquals('R'.code.toByte(), bytes[0])
+        assertEquals('F'.code.toByte(), bytes[1])
+        assertEquals('B'.code.toByte(), bytes[2])
+        assertEquals('1'.code.toByte(), bytes[3])
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        bb.position(4)
+        val wireVersion = bb.short.toInt() and 0xFFFF
+        val modeFlags = bb.short.toInt() and 0xFFFF
+        val recordCount = bb.int
+        val payloadBytes = bb.int
+        assertEquals(bytes.size - 16, payloadBytes)
+        val records = ArrayList<ParsedRecord>(recordCount)
+        repeat(recordCount) {
+            val tag = bb.short.toInt() and 0xFFFF
+            val valueType = bb.get().toInt() and 0xFF
+            val flags = bb.get().toInt() and 0xFF
+            val len = bb.int
+            val data = ByteArray(len)
+            bb.get(data)
+            records.add(ParsedRecord(tag, valueType, flags, data))
+        }
+        assertEquals(bytes.size, bb.position())
+        return ParsedFrame(wireVersion, modeFlags, records)
+    }
+
+    @Test
+    fun incrementalPatchEmitsOnlyChangedSliderTagOrNullWhenIdentical() {
+        val base = ParamsCanonicalState.fromSdr(EditSettings(), isRaster = false)
+        assertNull(ParamsBinaryTlv.encodeIncrementalPatch(base, base))
+
+        val moved = ParamsCanonicalState.fromSdr(EditSettings(exposure = 1.25f), isRaster = false)
+        val patch = requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(base, moved))
+        val parsed = parseFrame(patch)
+        assertEquals(1, parsed.wireVersion)
+        assertEquals(TlvOp.INCREMENTAL_PATCH.code, parsed.modeFlags)
+        assertEquals(1, parsed.records.size)
+        assertEquals(TlvTag.EXPOSURE_EV, parsed.records[0].tag)
+        assertEquals(TlvValueType.F32.code, parsed.records[0].valueType)
+        val ev = ByteBuffer.wrap(parsed.records[0].payload).order(ByteOrder.LITTLE_ENDIAN).float
+        assertEquals(1.25f, ev, 1e-6f)
+    }
+
+    @Test
+    fun pointColorEncodesVarianceBeforeRangeIn48ByteSwatch() {
+        val swatch = PointColorSwatch(
+            srcHue = 210f,
+            srcSaturation = 0.6f,
+            srcLuminance = 0.4f,
+            hueShift = 15f,
+            saturationShift = -10f,
+            luminanceShift = 5f,
+            range = 77f,
+            hueRange = 33f,
+            satRange = 44f,
+            lumRange = 55f,
+            variance = 19f,
+            enabled = true,
+        )
+        val s0 = ParamsCanonicalState.fromSdr(EditSettings(), isRaster = false)
+        val s1 = ParamsCanonicalState.fromSdr(
+            EditSettings(pointColor = PointColorSettings(listOf(swatch))),
+            isRaster = false,
+        )
+        val patch = requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(s0, s1))
+        val rec = parseFrame(patch).records.first { it.tag == TlvTag.POINT_COLOR }
+        val bb = ByteBuffer.wrap(rec.payload).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1, bb.int)
+        assertEquals(52, rec.payload.size)
+        // offset 4 + 24 = variance (19f), offset 4 + 28 = range (77f)
+        assertEquals(19f, bb.getFloat(4 + 24), 1e-6f)
+        assertEquals(77f, bb.getFloat(4 + 28), 1e-6f)
+        assertEquals(1.toByte(), rec.payload[4 + 44])
+    }
+
+    @Test
+    fun hslSparseUsesIndividualTagsAndBulkUsesHslAllWithoutMixing() {
+        val base = ParamsCanonicalState.fromSdr(EditSettings(), isRaster = false)
+        val sparse = ParamsCanonicalState.fromSdr(
+            EditSettings(hsl = HslSettings().withValue(0, 2, 18f)),
+            isRaster = false,
+        )
+        val sparseRecs = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(base, sparse))).records
+        assertEquals(listOf(TlvTag.HSL_HUE_RED + 2), sparseRecs.map { it.tag })
+
+        val manyValues = List(24) { idx -> if (idx < 10) (idx + 1).toFloat() else 0f }
+        val bulk = ParamsCanonicalState.fromSdr(EditSettings(hsl = HslSettings(manyValues)), isRaster = false)
+        val bulkRecs = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(base, bulk))).records
+        assertEquals(listOf(TlvTag.HSL_ALL), bulkRecs.map { it.tag })
+        assertEquals(96, bulkRecs[0].payload.size)
+
+        val fb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.SDR)
+        fb.addF32(TlvTag.HSL_HUE_RED, 5f)
+        assertThrows(IllegalArgumentException::class.java) {
+            fb.addBlob(TlvTag.HSL_ALL, ByteArray(96))
+        }
+    }
+
+    @Test
+    fun enforcesStrictSdrHdrTagIsolationAndHdrCamDevPresentRules() {
+        val sdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.SDR)
+        assertThrows(IllegalArgumentException::class.java) {
+            sdrFb.addF32(TlvTag.HDR_PEAK_LIMIT_EV, 1.5f)
+        }
+
+        val hdrFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
+        assertThrows(IllegalArgumentException::class.java) {
+            hdrFb.addF32(TlvTag.CAL_SHADOW_TINT, 10f)
+        }
+
+        val camDevFb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, TlvMode.HDR)
+        camDevFb.addBool(TlvTag.HDR_CAMDEV_PRESENT, false)
+        assertThrows(IllegalArgumentException::class.java) {
+            camDevFb.addU32(TlvTag.HDR_CAMDEV_FBDD_LEVEL, 1L)
+        }
+
+        val withCam = ParamsCanonicalState.fromHdr(
+            HDRSettings(cameraDevelopment = HDRCameraDevelopmentSettings(fbddLevel = 2)),
+            isCameraRaw = true,
+            camera = HDRCameraDevelopmentSettings(fbddLevel = 2),
+        )
+        val withoutCam = ParamsCanonicalState.fromHdr(HDRSettings(), isCameraRaw = true, camera = null)
+        val dropPatch = parseFrame(requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(withCam, withoutCam)))
+        assertTrue(dropPatch.records.any { it.tag == TlvTag.HDR_CAMDEV_PRESENT && it.payload[0] == 0.toByte() })
+        assertFalse(dropPatch.records.any { it.tag in 0x0801..0x080E })
+    }
+
+    @Test
+    fun shadowStateRollsBackCleanlyOnNativeFailureAndCommitsOnSuccess() {
+        val shadow = ParamsSessionShadow()
+        val s0 = ParamsCanonicalState.fromSdr(EditSettings(), isRaster = false)
+        val s1 = ParamsCanonicalState.fromSdr(EditSettings(exposure = 0.5f), isRaster = false)
+        val s2 = ParamsCanonicalState.fromSdr(EditSettings(exposure = 1.0f), isRaster = false)
+
+        var jsonCalls = 0
+        var binaryCalls = 0
+        shadow.apply(s0, interactive = false, applyJson = { jsonCalls += 1 }, applyBinary = { binaryCalls += 1 })
+        assertEquals(1, jsonCalls)
+        assertEquals(0, binaryCalls)
+        assertSame(s0, shadow.snapshot())
+
+        // Simulated native failure must preserve s0 in shadow.
+        assertThrows(IllegalStateException::class.java) {
+            shadow.apply(s1, interactive = true, applyJson = { jsonCalls += 1 }, applyBinary = {
+                binaryCalls += 1
+                error("native apply rejected")
+            })
+        }
+        assertSame(s0, shadow.snapshot())
+        assertEquals(1, binaryCalls)
+
+        // Next interactive patch still diffs cleanly from s0 -> s2!
+        var observedPatch: ByteArray? = null
+        shadow.apply(s2, interactive = true, applyJson = { jsonCalls += 1 }, applyBinary = {
+            binaryCalls += 1
+            observedPatch = it
+        })
+        assertSame(s2, shadow.snapshot())
+        assertNotNull(observedPatch)
+        val recs = parseFrame(observedPatch!!).records
+        assertEquals(listOf(TlvTag.EXPOSURE_EV), recs.map { it.tag })
+        assertEquals(1.0f, ByteBuffer.wrap(recs[0].payload).order(ByteOrder.LITTLE_ENDIAN).float, 1e-6f)
+    }
+
+    @Test
+    fun fullSnapshotRoundTripContainsExpectedHdrAndSdrRecords() {
+        val sdrFull = ParamsBinaryTlv.encodeFullSnapshot(
+            ParamsCanonicalState.fromSdr(
+                EditSettings(exposure = 0.75f, blackPoint = -12f, hsl = HslSettings().withValue(1, 3, 25f)),
+                isRaster = false,
+            ),
+        )
+        val parsedSdr = parseFrame(sdrFull)
+        assertEquals(1, parsedSdr.wireVersion)
+        assertEquals(TlvOp.FULL_SNAPSHOT.code, parsedSdr.modeFlags)
+        assertTrue(parsedSdr.records.any { it.tag == TlvTag.HSL_ALL && it.payload.size == 96 })
+        assertFalse(parsedSdr.records.any { it.tag in TlvTag.HSL_HUE_RED..0x0327 })
+        assertFalse(parsedSdr.records.any { it.tag >= 0x0700 })
+
+        val hdrBase = HDRSettings(tone = HDRToneSettings(), color = HDRColorSettings())
+        val hdrNext = hdrBase.copy(
+            exposure = 1.1f,
+            color = HDRColorSettings(vibrance = 20f, hsl = HslSettings().withValue(2, 5, -15f)),
+        )
+        val hdrPatch = requireNotNull(
+            ParamsBinaryTlv.encodeIncrementalPatch(
+                ParamsCanonicalState.fromHdr(hdrBase),
+                ParamsCanonicalState.fromHdr(hdrNext),
+            ),
+        )
+        val parsedHdrPatch = parseFrame(hdrPatch)
+        assertEquals(TlvOp.INCREMENTAL_PATCH.code or ParamsBinaryTlv.MODE_KIND_HDR, parsedHdrPatch.modeFlags)
+        assertTrue(parsedHdrPatch.records.any { it.tag == TlvTag.EXPOSURE_EV })
+        assertTrue(parsedHdrPatch.records.any { it.tag == TlvTag.COLOR_VIBRANCE })
+        assertTrue(parsedHdrPatch.records.any { it.tag == TlvTag.HSL_LUM_RED + 5 })
+
+        val parsedHdrFull = parseFrame(ParamsBinaryTlv.encodeFullSnapshot(ParamsCanonicalState.fromHdr(hdrNext)))
+        assertEquals(ParamsBinaryTlv.MODE_KIND_HDR, parsedHdrFull.modeFlags)
+        assertTrue(parsedHdrFull.records.any { it.tag == TlvTag.HDR_CAMDEV_PRESENT })
+    }
+}

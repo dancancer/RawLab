@@ -135,12 +135,15 @@ private func rewriteOutput(_ recipe: [String: Any], output: URL) throws -> [Stri
 }
 
 private func runCLI(_ cli: URL, recipe: URL, preview: URL? = nil, longEdge: Int? = nil,
-                    lensDatabase: URL?) throws -> [String: Any] {
+                    lensDatabase: URL?, gpuMode: String? = "off") throws -> [String: Any] {
     let process = Process()
     process.executableURL = cli
     var arguments = ["--recipe", recipe.path]
     if let preview {
         arguments += ["--preview", preview.path, "--long-edge", String(longEdge ?? 257)]
+    }
+    if let gpuMode {
+        arguments += ["--gpu", gpuMode]
     }
     arguments.append("--json")
     if let lensDatabase { arguments += ["--lens-database", lensDatabase.path] }
@@ -395,6 +398,16 @@ struct AgentRecipeRenderTests {
         let mixed = makeMixedSettings()
         let mixedOutput = try runAgentParity(context, engine: cpu, input: input, settings: mixed,
                                              lut: lut, label: "mixed", previewCheck: true)
+        do {
+            let autoPreview = root.appendingPathComponent("mixed-cli-auto.png")
+            let autoRecipe = root.appendingPathComponent("mixed.json")
+            _ = try runCLI(context.cli, recipe: autoRecipe, preview: autoPreview, longEdge: 257,
+                           lensDatabase: context.lensDatabase, gpuMode: nil)
+            let a = rgb8(try image(mixedOutput)), b = rgb8(try image(autoPreview))
+            let maxDiff = zip(a, b).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
+            try check(a.count == b.count && maxDiff <= 2,
+                      "CLI default GpuMode::Auto matches CPU reference within 2 DN (max \(maxDiff))")
+        }
         var legacy = mixed
         legacy.processing = .legacy
         _ = try runAgentParity(context, engine: cpu, input: input, settings: legacy,

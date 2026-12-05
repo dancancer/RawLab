@@ -118,13 +118,17 @@ extension ContentView {
     }
 
     func geometryProjection(for image: UIImage) -> GeometryDraftProjection? {
+        geometryProjection(forSize: image.size)
+    }
+
+    func geometryProjection(forSize size: CGSize) -> GeometryDraftProjection? {
         var base = effectivePreviewSettings
         let geometry = base.geometrySettings
         guard geometrySelected || !geometry.isIdentity else { return nil }
         base.setGeometrySettings(GeometrySettings())
         // 只投影已经交付的无几何底图；应用或取消后用它承接到精确帧到达。
         guard viewModel.acceptedPreviewRequest?.settings == base else { return nil }
-        return GeometryDraftProjection(source: viewModel.nativeImageSize ?? image.size, settings: geometry)
+        return GeometryDraftProjection(source: viewModel.nativeImageSize ?? size, settings: geometry)
     }
 
     var geometryDraftBinding: Binding<GeometrySettings> {

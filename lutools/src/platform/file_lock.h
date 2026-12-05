@@ -55,10 +55,12 @@ std::filesystem::path resolveControlledSubpath(
 
 std::string readFileBytes(const std::filesystem::path& path, int errorStatus = 3, const std::string& errorCode = "io_error");
 void atomicWriteBytes(const std::filesystem::path& targetPath, const std::string& bytes);
+void atomicWriteBytesFast(const std::filesystem::path& targetPath, const std::string& bytes);
 
 MacFileIdentity readMacFileIdentity(const std::filesystem::path& photoPath);
 WindowsFileIdentity readWindowsFileIdentity(const std::filesystem::path& photoPath);
 
+std::string normalizeUtf8NfcPortable(const std::string& utf8);
 std::string normalizePresetNameUtf8(const std::string& rawName);
 std::string generateUuidV4Lowercase();
 int64_t currentUnixMillis();

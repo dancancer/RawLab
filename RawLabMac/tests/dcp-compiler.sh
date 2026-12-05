@@ -9,9 +9,10 @@ for source in core/dcp_compiler ffi/dcp_compiler_c; do
         -I "$ROOT/lutools/include" -I "$ROOT/lutools/third_party" \
         -c "$ROOT/lutools/src/$source.cpp" -o "$OUT/$(basename "$source").o"
 done
-rawlabnative_flags link "$OUT/swiftpm" macos 0 all
+rawlabnative_flags link "$OUT/swiftpm" macos 0 inspection
 rawlab_mac_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -O \
     -import-objc-header "$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_c.h" \
+    "$ROOT/Shared/RawLabNative/DCPCompiler.swift" \
     "$ROOT/RawLabMac/tests/DCPTestFixtures.swift" \
     "$ROOT/RawLabMac/tests/DCPCompilerTests.swift" "$OUT"/*.o -lc++ -o "$OUT/dcp-compiler"
 "$OUT/dcp-compiler"

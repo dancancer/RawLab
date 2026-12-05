@@ -3,6 +3,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lut_parser.h"
 #include "gpu/photo_gpu.h"
+#include "core/pipeline.h"
 #include "core/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
@@ -308,8 +309,10 @@ int main() {
     checkPass(lut && lut->isValid() && lut->isPhotoLUT(), "custom photo LUT loads");
 
     sony2fuji_session* session = nullptr;
+    sony2fuji_gpu_config cpuConfig{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuConfig), SONY2FUJI_GPU_OFF};
     checkPass(
-        sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session,
+        sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session &&
+        sony2fuji_session_set_gpu_config(session, &cpuConfig) == SONY2FUJI_STATUS_OK,
         "CPU comparison session creates"
     );
 
@@ -872,6 +875,299 @@ int main() {
     }
     std::filesystem::remove(hslLutPath);
     sony2fuji_session_destroy(forced);
+
+#if defined(SONY2FUJI_ENABLE_METAL)
+    {
+        // T1-A: Metal 全驻留 + 单 CommandBuffer + 视口源缓存与 GPU 源缓冲跨滑杆复用。
+        const std::string rawFixture =
+            (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
+        sony2fuji::Pipeline gpuPipe;
+        sony2fuji::Pipeline cpuPipe;
+        gpuPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        gpuPipe.setViewportPreview(true);
+        cpuPipe.setViewportPreview(true);
+        gpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+        cpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+
+        sony2fuji::PhotoEffectsOptions fx{};
+        fx.vignetteAmount = -25.0f;
+        fx.grainAmount = 18.0f;
+        sony2fuji::FilmOpticsOptions fo{};
+        fo.halationAmount = 35.0f;
+        fo.halationRadius = 40.0f;
+        fo.bloomAmount = 25.0f;
+        fo.bloomRadius = 35.0f;
+        sony2fuji::AtmosphereOptions atm{};
+        atm.texture = 0.35f;
+        sony2fuji::SharpenV2Options sv2{};
+        sv2.luminanceV2 = true;
+        sv2.radius = 1.4f;
+        sv2.masking = 0.25f;
+
+        for (auto* p : {&gpuPipe, &cpuPipe}) {
+            p->setPhotoEffects(fx);
+            p->setFilmOptics(fo);
+            p->setAtmosphere(atm);
+            p->setSharpenV2(sv2);
+        }
+
+        sony2fuji::RenderParams rp{};
+        rp.inputType = sony2fuji::RenderInputType::Raw;
+        rp.inputPath = rawFixture;
+        rp.wbMode = sony2fuji::RenderWhiteBalanceMode::Camera;
+        rp.exposureEV = 0.3f;
+        rp.contrast = 1.1f;
+        rp.sharpening = 0.6f;
+        rp.intent = sony2fuji::RenderIntent::Preview;
+        rp.sizeMode = sony2fuji::RenderSizeMode::LimitLongEdge;
+        rp.previewLongEdge = 24;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+
+        auto maxByteDiff = [](const sony2fuji::OwnedPixelBuffer& a, const sony2fuji::OwnedPixelBuffer& b) -> int {
+            if (a.width != b.width || a.height != b.height || a.sizeBytes != b.sizeBytes || !a.data || !b.data) return 999;
+            const auto* pa = static_cast<const uint8_t*>(a.data);
+            const auto* pb = static_cast<const uint8_t*>(b.data);
+            int m = 0;
+            for (size_t i = 0; i < a.sizeBytes; ++i) {
+                m = std::max(m, std::abs(int(pa[i]) - int(pb[i])));
+            }
+            return m;
+        };
+
+        sony2fuji::OwnedPixelBuffer gpuOut1, cpuOut1;
+        checkPass(gpuPipe.process(rp, &gpuOut1) == sony2fuji::RenderStatus::Ok,
+            "T1-A Metal resident full-stack (FilmOptics+Texture+SharpenV2+Effects) first render succeeds");
+        checkPass(cpuPipe.process(rp, &cpuOut1) == sony2fuji::RenderStatus::Ok,
+            "T1-A CPU reference first render succeeds");
+        const int diff1 = maxByteDiff(gpuOut1, cpuOut1);
+        checkPass(diff1 <= 2,
+            "T1-A Metal resident full-stack matches CPU reference (maxDiff=" + std::to_string(diff1) + ")");
+        checkPass(gpuPipe.metalLastRenderResident(),
+            "T1-A Metal full-stack render executes on GPU-resident path");
+        checkPass(gpuPipe.viewportResizeBuilds() == 1,
+            "T1-A first viewport render builds 1 viewport downsample");
+        checkPass(gpuPipe.metalSourceUploads() == 1,
+            "T1-A first viewport render performs 1 Metal source upload");
+        checkPass(gpuPipe.metalCommandBuffers() == 1,
+            "T1-A full-stack incl. Halation+Bloom+Texture+SharpenV2+Effects commits exactly 1 MTLCommandBuffer");
+
+        // 模拟滑杆拖动：改曝光、对比度、光晕与暗角，不重算视口降采样、不重传 GPU 源缓冲，仅 +1 CommandBuffer。
+        rp.exposureEV = 0.7f;
+        rp.contrast = 1.2f;
+        fo.halationAmount = 55.0f;
+        fo.bloomAmount = 40.0f;
+        fx.vignetteAmount = -40.0f;
+        for (auto* p : {&gpuPipe, &cpuPipe}) {
+            p->setFilmOptics(fo);
+            p->setPhotoEffects(fx);
+        }
+        sony2fuji::OwnedPixelBuffer gpuOut2, cpuOut2;
+        checkPass(gpuPipe.process(rp, &gpuOut2) == sony2fuji::RenderStatus::Ok,
+            "T1-A Metal resident second slider render succeeds");
+        checkPass(cpuPipe.process(rp, &cpuOut2) == sony2fuji::RenderStatus::Ok,
+            "T1-A CPU reference second slider render succeeds");
+        const int diff2 = maxByteDiff(gpuOut2, cpuOut2);
+        checkPass(diff2 <= 2,
+            "T1-A Metal resident cached-source render matches CPU reference (maxDiff=" + std::to_string(diff2) + ")");
+        checkPass(gpuPipe.viewportResizeBuilds() == 1,
+            "T1-A slider edit reuses cached viewport downsample (0 extra resizeBilinear)");
+        checkPass(gpuPipe.metalSourceUploads() == 1,
+            "T1-A slider edit reuses cached Metal source buffer (0 extra GPU uploads)");
+        checkPass(gpuPipe.metalCommandBuffers() == 2,
+            "T1-A slider edit commits exactly 1 additional MTLCommandBuffer");
+
+        // 叠加 Dehaze + Clarity：保持零额外源上传，零拷贝 Unified Memory 分析且缓存 DehazeAnalysis。
+        atm.dehaze = 0.45f;
+        atm.clarity = 0.35f;
+        for (auto* p : {&gpuPipe, &cpuPipe}) p->setAtmosphere(atm);
+        sony2fuji::OwnedPixelBuffer gpuOut3, cpuOut3;
+        checkPass(gpuPipe.process(rp, &gpuOut3) == sony2fuji::RenderStatus::Ok,
+            "T1-A Metal resident Dehaze+Clarity+FilmOptics render succeeds");
+        checkPass(cpuPipe.process(rp, &cpuOut3) == sony2fuji::RenderStatus::Ok,
+            "T1-A CPU reference Dehaze+Clarity+FilmOptics render succeeds");
+        const int diff3 = maxByteDiff(gpuOut3, cpuOut3);
+        checkPass(diff3 <= 2,
+            "T1-A Metal resident Dehaze+Clarity+FilmOptics matches CPU reference (maxDiff=" + std::to_string(diff3) + ")");
+        checkPass(gpuPipe.metalLastRenderResident() && gpuPipe.metalSourceUploads() == 1,
+            "T1-A Dehaze+Clarity stays GPU-resident with 0 extra source uploads");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 1,
+            "T1-A Dehaze builds 1 DehazeAnalysis directly over shared Metal buffer");
+
+        atm.dehaze = 0.70f;
+        for (auto* p : {&gpuPipe, &cpuPipe}) p->setAtmosphere(atm);
+        sony2fuji::OwnedPixelBuffer gpuOut4;
+        checkPass(gpuPipe.process(rp, &gpuOut4) == sony2fuji::RenderStatus::Ok && gpuPipe.dehazeAnalysisBuilds() == 1,
+            "T1-A Dehaze slider tweak reuses DehazeAnalysis cache on resident Metal path");
+
+        // 视口尺寸变化必须干净失效并重建视口缓存与 GPU 源缓冲。
+        rp.previewLongEdge = 16;
+        sony2fuji::OwnedPixelBuffer gpuOut5, cpuOut5;
+        checkPass(gpuPipe.process(rp, &gpuOut5) == sony2fuji::RenderStatus::Ok &&
+                  cpuPipe.process(rp, &cpuOut5) == sony2fuji::RenderStatus::Ok,
+            "T1-A viewport size change renders cleanly on GPU and CPU");
+        const int diff5 = maxByteDiff(gpuOut5, cpuOut5);
+        checkPass(diff5 <= 2 && gpuPipe.viewportResizeBuilds() == 2 && gpuPipe.metalSourceUploads() == 2,
+            "T1-A viewport size change invalidates and rebuilds viewport & Metal source caches (maxDiff=" +
+                std::to_string(diff5) + ")");
+
+        // B1 回归：interactivePreview=true + viewportPreview=true + BasicV3 (highlights/shadows!=0) 且
+        // previewLongEdge 恰好等于 half-size RAW 长边（64px for 128x96），走 gpuSourceIsFullRaw 分支不得报 ProcessingError。
+        {
+            sony2fuji::Pipeline b1Cpu, b1Auto, b1Force;
+            b1Cpu.setGpuConfig(sony2fuji::GpuMode::Off);
+            b1Auto.setGpuConfig(sony2fuji::GpuMode::Auto);
+            b1Force.setGpuConfig(sony2fuji::GpuMode::Force);
+            for (auto* p : {&b1Cpu, &b1Auto, &b1Force}) {
+                p->setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+                p->setInteractivePreview(true);
+                p->setViewportPreview(true);
+            }
+            sony2fuji::RenderParams b1p;
+            b1p.inputType = sony2fuji::RenderInputType::Raw;
+            b1p.inputPath = rawFixture;
+            b1p.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            b1p.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+            b1p.intent = sony2fuji::RenderIntent::Preview;
+            b1p.sizeMode = sony2fuji::RenderSizeMode::Native;
+            b1p.previewLongEdge = 64;
+            b1p.highlights = -0.35f;
+            b1p.shadows = 0.25f;
+
+            sony2fuji::OwnedPixelBuffer b1CpuOut, b1AutoOut, b1ForceOut;
+            const auto stCpu = b1Cpu.process(b1p, &b1CpuOut);
+            const auto stAuto = b1Auto.process(b1p, &b1AutoOut);
+            const auto stForce = b1Force.process(b1p, &b1ForceOut);
+            checkPass(stCpu == sony2fuji::RenderStatus::Ok &&
+                      stAuto == sony2fuji::RenderStatus::Ok &&
+                      stForce == sony2fuji::RenderStatus::Ok,
+                "B1 BasicV3 interactive half-size viewport without extra downsample succeeds in Off/Auto/Force");
+            checkPass(b1Auto.lastBackend() == sony2fuji::RenderBackend::Metal &&
+                      b1Force.lastBackend() == sony2fuji::RenderBackend::Metal,
+                "B1 BasicV3 interactive half-size viewport executes on Metal GPU");
+            const int b1DiffAuto = maxByteDiff(b1AutoOut, b1CpuOut);
+            const int b1DiffForce = maxByteDiff(b1ForceOut, b1CpuOut);
+            checkPass(b1DiffAuto <= 2 && b1DiffForce <= 2,
+                "B1 BasicV3 interactive half-size viewport GPU parity <= 2 DN (auto=" +
+                    std::to_string(b1DiffAuto) + ", force=" + std::to_string(b1DiffForce) + ")");
+        }
+
+        // B2 回归：Final 导出与 Raw->Buffer 切图必须回收 Metal 源缓冲与工作区，避免百 MB 级常驻泄漏。
+        {
+            checkPass(gpuPipe.metalSourceCacheBytes() > 0 && gpuPipe.metalWorkspaceBytes() > 0,
+                "B2 preview render populates Metal source cache and workspace before export");
+            sony2fuji::RenderParams finalRp = rp;
+            finalRp.intent = sony2fuji::RenderIntent::Final;
+            finalRp.previewLongEdge = 0;
+            finalRp.sizeMode = sony2fuji::RenderSizeMode::Native;
+            sony2fuji::OwnedPixelBuffer finalGpuOut, finalCpuOut;
+            checkPass(gpuPipe.process(finalRp, &finalGpuOut) == sony2fuji::RenderStatus::Ok &&
+                      cpuPipe.process(finalRp, &finalCpuOut) == sony2fuji::RenderStatus::Ok,
+                "B2 Final export render succeeds on Metal GPU and CPU");
+            checkPass(maxByteDiff(finalGpuOut, finalCpuOut) <= 2,
+                "B2 Final export render matches CPU within 2 DN");
+            checkPass(gpuPipe.metalSourceCacheBytes() == 0 && gpuPipe.metalWorkspaceBytes() == 0,
+                "B2 Final export reclaims Metal source cache and workspace buffers");
+
+            // 切回 Preview 再次驻留，然后切换为 Buffer 输入：前一张 RAW 缓存与 Metal 源/工作区须同步回收。
+            sony2fuji::OwnedPixelBuffer prevAgainOut;
+            checkPass(gpuPipe.process(rp, &prevAgainOut) == sony2fuji::RenderStatus::Ok &&
+                      gpuPipe.metalSourceCacheBytes() > 0 && gpuPipe.metalWorkspaceBytes() > 0,
+                "B2 subsequent RAW preview repopulates Metal source cache and workspace");
+            const uint64_t decodesBeforeSwitch = gpuPipe.rawDecodeCount();
+            std::vector<unsigned char> switchPixels(16u * 16u * 3u, 128u);
+            sony2fuji::RenderParams bufRp;
+            bufRp.inputType = sony2fuji::RenderInputType::Buffer;
+            bufRp.inputPixels = switchPixels.data();
+            bufRp.inputWidth = 16;
+            bufRp.inputHeight = 16;
+            bufRp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+            bufRp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+            bufRp.inputIsLinear = false;
+            bufRp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+            bufRp.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+            bufRp.sizeMode = sony2fuji::RenderSizeMode::Native;
+            bufRp.intent = sony2fuji::RenderIntent::Preview;
+            sony2fuji::OwnedPixelBuffer bufOut;
+            checkPass(gpuPipe.process(bufRp, &bufOut) == sony2fuji::RenderStatus::Ok,
+                "B2 switching RAW session to Buffer input succeeds");
+            // 再次切回原 RAW 必须重新解码（证明切到 Buffer 时已释放旧 RAW 缓存）。
+            sony2fuji::OwnedPixelBuffer rawAfterSwitchOut;
+            checkPass(gpuPipe.process(rp, &rawAfterSwitchOut) == sony2fuji::RenderStatus::Ok &&
+                      gpuPipe.rawDecodeCount() == decodesBeforeSwitch + 1,
+                "B2 switching RAW session to Buffer releases prior RAW cache before next RAW load");
+        }
+    }
+#endif
+    {
+        // GPU Dehaze 必须复用 Pipeline::dehazeAnalysis_ 缓存：仅改 dehaze 强度或后段对比度不重算暗通道分析，
+        // 改变前段曝光时才失效重建，且与 CPU 输出误差在 2/255 内。
+        constexpr uint32_t kW = 64, kH = 48;
+        std::vector<unsigned char> hazePixels(size_t(kW) * kH * 3);
+        for (uint32_t y = 0; y < kH; ++y) {
+            for (uint32_t x = 0; x < kW; ++x) {
+                const size_t idx = (size_t(y) * kW + x) * 3;
+                hazePixels[idx + 0] = static_cast<unsigned char>(40 + (x * 160) / kW);
+                hazePixels[idx + 1] = static_cast<unsigned char>(50 + (y * 140) / kH);
+                hazePixels[idx + 2] = static_cast<unsigned char>(70 + ((x + y) * 110) / (kW + kH));
+            }
+        }
+        sony2fuji::Pipeline gpuPipe;
+        gpuPipe.setGpuConfig(sony2fuji::GpuMode::Force);
+        gpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+        sony2fuji::Pipeline cpuPipe;
+        cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        cpuPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+
+        sony2fuji::RenderParams rp;
+        rp.inputType = sony2fuji::RenderInputType::Buffer;
+        rp.inputPixels = hazePixels.data();
+        rp.inputWidth = kW;
+        rp.inputHeight = kH;
+        rp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+        rp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        rp.inputIsLinear = false;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+        rp.sizeMode = sony2fuji::RenderSizeMode::Native;
+        rp.intent = sony2fuji::RenderIntent::Final;
+
+        sony2fuji::OwnedPixelBuffer gpuOut1, gpuOut2, gpuOut3, cpuOut2;
+        gpuPipe.setAtmosphere(sony2fuji::AtmosphereOptions{0.0f, 0.45f, 0.0f});
+        checkPass(gpuPipe.process(rp, &gpuOut1) == sony2fuji::RenderStatus::Ok &&
+                  gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu,
+                  "GPU Force dehaze first render succeeds on hardware backend");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 1,
+                  "GPU dehaze first render records 1 DehazeAnalysis build");
+
+        gpuPipe.setAtmosphere(sony2fuji::AtmosphereOptions{0.0f, 0.85f, 0.0f});
+        rp.contrast = 1.25f;
+        checkPass(gpuPipe.process(rp, &gpuOut2) == sony2fuji::RenderStatus::Ok &&
+                  gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu,
+                  "GPU Force dehaze second render with changed dehaze/contrast succeeds");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 1,
+                  "GPU dehaze reuses Pipeline::dehazeAnalysis_ cache across dehaze/post-stage edits");
+
+        cpuPipe.setAtmosphere(sony2fuji::AtmosphereOptions{0.0f, 0.85f, 0.0f});
+        checkPass(cpuPipe.process(rp, &cpuOut2) == sony2fuji::RenderStatus::Ok,
+                  "CPU dehaze reference render succeeds");
+        int maxDiff = 0;
+        const auto* gBytes = static_cast<const unsigned char*>(gpuOut2.data);
+        const auto* cBytes = static_cast<const unsigned char*>(cpuOut2.data);
+        for (size_t i = 0; i < gpuOut2.sizeBytes; ++i) {
+            maxDiff = std::max(maxDiff, std::abs(int(gBytes[i]) - int(cBytes[i])));
+        }
+        checkPass(maxDiff <= 2,
+                  "Cached GPU dehaze output matches CPU reference within 2 RGB8 codes (maxDiff=" + std::to_string(maxDiff) + ")");
+
+        rp.exposureEV = 0.8f;
+        checkPass(gpuPipe.process(rp, &gpuOut3) == sony2fuji::RenderStatus::Ok &&
+                  gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu,
+                  "GPU Force dehaze third render with changed pre-dehaze exposure succeeds");
+        checkPass(gpuPipe.dehazeAnalysisBuilds() == 2,
+                  "GPU dehaze invalidates and rebuilds cache when pre-dehaze exposure changes");
+    }
 
     sony2fuji_session_destroy(session);
     std::error_code error;

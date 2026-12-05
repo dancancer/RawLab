@@ -3,7 +3,7 @@ import SwiftUI
 import AppKit
 
 struct BatchSelectionView: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @Environment(\.openWindow) private var openWindow
     @State private var showScope = false
     @State private var showExport = false
@@ -160,7 +160,7 @@ struct BatchSelectionView: View {
 }
 
 private struct BatchCollectionExportView: View {
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
     @State private var format = ExportFormat.jpeg

@@ -199,6 +199,17 @@ public struct AIModelCatalog: Codable, Equatable, Sendable {
     }
 
     public func descriptor(for platform: String, allowLoopbackHTTP: Bool = false) throws -> AIModelPackageDescriptor {
+        if let backend = RawLabCoreBackends.aiModelPackage {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let catalogJSON = String(decoding: try encoder.encode(self), as: UTF8.self)
+            do {
+                let normalized = try backend.validateCatalogJSON(catalogJSON, platform: platform, allowLoopback: allowLoopbackHTTP)
+                return try JSONDecoder().decode(AIModelPackageDescriptor.self, from: Data(normalized.utf8))
+            } catch let error as CoreBackendError {
+                throw AIModelPackageError.invalidCatalog(error.message)
+            }
+        }
         guard let descriptor = platforms[platform] else {
             throw AIModelPackageError.invalidCatalog("Missing platform descriptor: \(platform)")
         }
@@ -496,6 +507,8 @@ public final class AIModelPackageStore: @unchecked Sendable {
     public let descriptor: AIModelPackageDescriptor?
     public let diskSpaceMarginBytes: UInt64
     private let allowLoopbackHTTP: Bool
+    private let hasCustomAvailableSpaceProvider: Bool
+    private let hasCustomRemoveItemHandler: Bool
     private let availableSpaceProvider: (URL) throws -> UInt64
     private let onBeforeUnpack: (() -> Void)?
     private let onBeforeCommit: (() -> Void)?
@@ -515,6 +528,8 @@ public final class AIModelPackageStore: @unchecked Sendable {
         self.descriptor = descriptor
         self.allowLoopbackHTTP = allowLoopbackHTTP
         self.diskSpaceMarginBytes = diskSpaceMarginBytes
+        self.hasCustomAvailableSpaceProvider = availableSpaceProvider != nil
+        self.hasCustomRemoveItemHandler = removeItemHandler != nil
         self.availableSpaceProvider = availableSpaceProvider ?? Self.volumeAvailableBytes(at:)
         self.onBeforeUnpack = onBeforeUnpack
         self.onBeforeCommit = onBeforeCommit
@@ -551,6 +566,29 @@ public final class AIModelPackageStore: @unchecked Sendable {
     }
 
     public func checkDiskSpace(for descriptor: AIModelPackageDescriptor) throws {
+        if !hasCustomAvailableSpaceProvider, let backend = RawLabCoreBackends.aiModelPackage {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let descJSON = String(decoding: try encoder.encode(descriptor), as: UTF8.self)
+            do {
+                let res = try backend.checkDiskSpace(
+                    storageRoot: storageRoot,
+                    descriptorJSON: descJSON,
+                    marginBytes: diskSpaceMarginBytes
+                )
+                if !res.sufficient {
+                    throw AIModelPackageError.insufficientDiskSpace(requiredBytes: res.required, availableBytes: res.available)
+                }
+                return
+            } catch let error as AIModelPackageError {
+                throw error
+            } catch let error as CoreBackendError {
+                if error.status == 6 {
+                    throw AIModelPackageError.fileSystemError(error.message)
+                }
+                throw AIModelPackageError.invalidCatalog(error.message)
+            }
+        }
         let (sum, overflow1) = descriptor.archiveBytes.addingReportingOverflow(descriptor.unpackedBytes)
         let (required, overflow2) = sum.addingReportingOverflow(diskSpaceMarginBytes)
         guard !overflow1, !overflow2 else {
@@ -694,6 +732,29 @@ public final class AIModelPackageStore: @unchecked Sendable {
         descriptor: AIModelPackageDescriptor,
         cancellation: AIModelInstallCancellation
     ) throws {
+        if cancellation.isCancelled { throw AIModelPackageError.cancelled }
+        if !cancellation.isCancelled, let backend = RawLabCoreBackends.aiModelPackage {
+            // Check size + cancellation first so large invalid-size archives fail fast without reading bytes,
+            // then run C ABI SHA-256 verification.
+            var st = stat()
+            guard Darwin.lstat(archiveURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                throw AIModelPackageError.fileSystemError("Downloaded archive missing")
+            }
+            let actualSize = UInt64(max(0, st.st_size))
+            guard actualSize == descriptor.archiveBytes else {
+                throw AIModelPackageError.archiveSizeMismatch(expected: descriptor.archiveBytes, actual: actualSize)
+            }
+            if cancellation.isCancelled { throw AIModelPackageError.cancelled }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let descJSON = String(decoding: try encoder.encode(descriptor), as: UTF8.self)
+            do {
+                try backend.verifyArchive(path: archiveURL, descriptorJSON: descJSON)
+                return
+            } catch let error as CoreBackendError {
+                throw AIModelPackageError.archiveDigestMismatch(expected: descriptor.archiveSha256, actual: error.message)
+            }
+        }
         var st = stat()
         guard Darwin.lstat(archiveURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
             throw AIModelPackageError.fileSystemError("Downloaded archive missing")
@@ -860,6 +921,10 @@ public final class AIModelPackageStore: @unchecked Sendable {
     }
 
     func cleanupStaleTempItems() {
+        if !hasCustomRemoveItemHandler, let backend = RawLabCoreBackends.aiModelPackage {
+            try? backend.cleanupStaleTemp(storageRoot: storageRoot)
+            return
+        }
         guard let items = try? FileManager.default.contentsOfDirectory(at: storageRoot, includingPropertiesForKeys: nil) else {
             return
         }
@@ -1003,6 +1068,14 @@ public final class AIModelPackageStore: @unchecked Sendable {
     }
 
     private static func matchesInstalledStructure(at directory: URL, descriptor: AIModelPackageDescriptor) -> Bool {
+        if let backend = RawLabCoreBackends.aiModelPackage {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            if let descData = try? encoder.encode(descriptor) {
+                let descJSON = String(decoding: descData, as: UTF8.self)
+                return (try? backend.verifyInstalledPackage(dir: directory, descriptorJSON: descJSON, verifyHashes: false)) != nil
+            }
+        }
         var rootStat = stat()
         guard Darwin.lstat(directory.path, &rootStat) == 0, (rootStat.st_mode & S_IFMT) == S_IFDIR else {
             return false

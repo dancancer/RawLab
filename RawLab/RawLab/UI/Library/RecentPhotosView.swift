@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RecentPhotosView: View {
     @ObservedObject var library: IOSPhotoPreviewLibrary
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     @Binding var filter: PhotoEditFilter
     @Binding var scrollID: String?
     let open: (RecentPhoto) -> Void
@@ -85,7 +85,7 @@ enum IOSPhotoThumbnailInput {
 struct IOSPhotoThumbnail: View {
     let input: IOSPhotoThumbnailInput
     @ObservedObject var library: IOSPhotoPreviewLibrary
-    @ObservedObject var model: RawEditorViewModel
+    @Bindable var model: RawEditorViewModel
     @State private var image: UIImage?
     @State private var edited: Bool?
     @State private var notice: String?

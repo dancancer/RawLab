@@ -2,9 +2,9 @@
 
 将 Sony 存储卡中已有的静态照片复制到独立持久目录，再通过系统文件打开入口交给 RawLab Mac。
 Go 工具用于桌面协议验证，尚未加入产品内的连接、选图界面；其他品牌和 FTP 不在实现范围。
-另有独立的 [Android 手机传图实验](android-connect/README.md)，已在 Pixel XL / Android 10 上完成
-蓝牙配对、自动请求相机热点、卡内列表和 ARW 原文件保存。
-正式产品已接入「从相机导入」，使用与实验程序共用的协议源码，见 [RawLab Android](../../RawLabAndroid/README.md)。
+另有独立的 Android 原型目录（`android-connect/`）已退休清理；此前已在 Pixel XL / Android 10 上完成
+蓝牙配对、自动请求相机热点、卡内列表和 ARW 原文件保存验证，
+正式产品已接入「从相机导入」与「联机拍摄」，见 [RawLab Android](../../RawLabAndroid/README.md)。
 
 已在 `ILCE-7CM2 / 固件 2.00 / PC Remote / Wi-Fi / Access Authentication` 上完成
 SSH 连接、既有照片列表、ARW 下载、重复内容去重、取消及 macOS 打开编辑闭环。

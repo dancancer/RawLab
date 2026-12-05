@@ -172,7 +172,8 @@ int main(int argc, char** argv) {
         malformed(40, 4, 4, "MPEntry byte count disagrees with image count 4");
         malformed(84, UINT32_MAX, 4, "thumbnail starts beyond EOF");
         malformed(84, static_cast<uint32_t>(valid.primaryEnd - 11), 4, "overlapping JPEG ranges");
-        malformed(64, static_cast<uint32_t>(valid.primaryEnd - 1), 4, "primary EOI outside indexed range");
+        malformed(64, 0, 4, "zero primary length");
+        malformed(64, 3, 4, "primary length shorter than minimum JPEG");
         malformed(52, UINT32_MAX, 4, "MPEntry table outside APP2");
         expectStatus(56, 50, 4, 2, "MP Attribute IFD next-IFD pointer is allowed");
         expectStatus(60, 0x20030000, 4, 2, "primary without dependent-parent flag is allowed");
@@ -207,7 +208,14 @@ int main(int argc, char** argv) {
         const auto gcontainerPrimaryXmp = makeAppSegment(0xe1,
             xmpPrefix + "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" Item:Semantic=\"GainMap\"/>");
         test.expect(makeMpf(0xa0030000, {0u}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, -1,
-            "MPF primary carrying GContainer Item:Semantic=\"GainMap\" XMP must be rejected");
+            "MPF primary carrying GContainer Item:Semantic=\"GainMap\" XMP with auxiliary JPEG must be rejected");
+        test.expect(makeMpf(0xa0030000, {}, true, false, 480, gcontainerPrimaryXmp, {}).bytes, 1,
+            "single-entry MPF with orphan primary GainMap XMP and no auxiliary image is allowed");
+        {
+            const auto gainMapMpf = makeMpf(0xa0030000, {0x050000u});
+            test.expect(Bytes(gainMapMpf.bytes.begin(), gainMapMpf.bytes.begin() + static_cast<std::ptrdiff_t>(gainMapMpf.primaryEnd)), 0,
+                "MPF primary whose GainMap tail was completely stripped at primary EOI is allowed as single-stream SDR");
+        }
 
         const auto appleFixture = fs::path(__FILE__).parent_path() / "fixtures" / "hdr" / "apple-legacy-macos26.jpg";
         if (!fs::exists(appleFixture)) {
@@ -229,6 +237,44 @@ int main(int argc, char** argv) {
         declaredPastEoi[valid.primaryEnd] = 0x00;
         declaredPastEoi[valid.primaryEnd + 1] = 0x00;
         test.expect(declaredPastEoi, 2, "primary EOI padding within indexed range is allowed");
+
+        // Regression: EXIF scrubbers (e.g. WeChat) shrink or grow APP1 before APP2(MPF) without
+        // updating Image 0's declared size, while auxiliary TIFF-relative offsets remain exact.
+        {
+            auto shrunkApp1 = valid.bytes;
+            const auto exifBefore = makeAppSegment(0xe1, std::string("Exif\0\0", 6) + std::string(120, 'A'));
+            shrunkApp1.insert(shrunkApp1.begin() + 2, exifBefore.begin(), exifBefore.end());
+            const size_t shift = exifBefore.size();
+            put(shrunkApp1, 64 + shift, static_cast<uint32_t>(valid.primaryEnd + shift), 4);
+            test.expect(shrunkApp1, 2, "baseline MPF with large APP1 before MPF");
+
+            // Strip 100 bytes from APP1 (exceeding the 17-byte inter-image gap so stale Image 0 size
+            // now overlaps Image 1's start, matching WeChat mmexport behavior).
+            const auto exifAfter = makeAppSegment(0xe1, std::string("Exif\0\0", 6) + std::string(20, 'A'));
+            shrunkApp1.erase(shrunkApp1.begin() + 2, shrunkApp1.begin() + 2 + static_cast<std::ptrdiff_t>(shift));
+            shrunkApp1.insert(shrunkApp1.begin() + 2, exifAfter.begin(), exifAfter.end());
+            test.expect(shrunkApp1, 2, "shrunk APP1 leaving stale Image 0 size overlapping auxiliary is allowed");
+
+            // Even if APP1 shrank more than the entire auxiliary tail so stale Image 0 size > fileSize.
+            auto stalePastEof = valid.bytes;
+            put(stalePastEof, 64, static_cast<uint32_t>(stalePastEof.size() + 4096), 4);
+            test.expect(stalePastEof, 2, "stale Image 0 size exceeding fileSize is allowed when real EOI and auxiliaries are valid");
+
+            // Symmetric case: APP1 grew before APP2(MPF) without updating Image 0's declared size.
+            auto grownApp1 = valid.bytes;
+            grownApp1.insert(grownApp1.begin() + 2, exifAfter.begin(), exifAfter.end());
+            test.expect(grownApp1, 2, "grown APP1 leaving real primary EOI past stale Image 0 size is allowed");
+
+            // Real truncation (primary missing EOI) and real auxiliary-to-auxiliary overlap remain rejected.
+            auto missingPrimaryEoi = valid.bytes;
+            missingPrimaryEoi[valid.primaryEnd - 2] = 0x00;
+            missingPrimaryEoi[valid.primaryEnd - 1] = 0x00;
+            test.expect(missingPrimaryEoi, -1, "primary missing EOI must still be rejected");
+
+            auto twoAux = makeMpf(0xa0030000, {0x010002, 0x010001});
+            put(twoAux.bytes, 76 + 16 + 8, static_cast<uint32_t>(twoAux.thumbnailStarts[0] - 10), 4);
+            test.expect(twoAux.bytes, -1, "overlapping auxiliary JPEG ranges must still be rejected");
+        }
 
         if (argc > 1 && sony2fuji::inspectSdrJpegMpf(fs::u8path(argv[1])) != 2) {
             throw std::runtime_error("reported JPEG should contain an accepted MPF thumbnail");

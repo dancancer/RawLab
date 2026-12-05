@@ -860,6 +860,53 @@
       ]
     },
     {
+      "name": "sony2fuji_gpu_surface_desc_v1",
+      "size": 64,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "surface_kind", "offset": 8, "size": 4},
+        {"name": "pixel_format", "offset": 12, "size": 4},
+        {"name": "width", "offset": 16, "size": 4},
+        {"name": "height", "offset": 20, "size": 4},
+        {"name": "stride_bytes", "offset": 24, "size": 4},
+        {"name": "flags", "offset": 28, "size": 4},
+        {"name": "native_handle", "offset": 32, "size": 8},
+        {"name": "resource_offset", "offset": 40, "size": 8},
+        {"name": "usage_flags", "offset": 48, "size": 4},
+        {"name": "adapter_luid_low", "offset": 52, "size": 4},
+        {"name": "adapter_luid_high", "offset": 56, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_gpu_surface_caps_v1",
+      "size": 24,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "supported_surface_kinds", "offset": 8, "size": 4},
+        {"name": "adapter_luid_low", "offset": 12, "size": 4},
+        {"name": "adapter_luid_high", "offset": 16, "size": 4},
+        {"name": "reserved", "offset": 20, "size": 4}
+      ]
+    },
+    {
+      "name": "sony2fuji_image_stats_result_v1",
+      "size": 3136,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "flags", "offset": 8, "size": 4},
+        {"name": "width", "offset": 12, "size": 4},
+        {"name": "height", "offset": 16, "size": 4},
+        {"name": "bins", "offset": 20, "size": 3072},
+        {"name": "shadows", "offset": 3092, "size": 4},
+        {"name": "highlights", "offset": 3096, "size": 4},
+        {"name": "clipping_computed", "offset": 3100, "size": 4},
+        {"name": "clipping_mask", "offset": 3104, "size": 32}
+      ]
+    },
+    {
       "name": "sony2fuji_hdr_diagnostic_v1",
       "size": 16,
       "fields": [
@@ -1269,6 +1316,18 @@
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const char*"],
       "symbol": "sony2fuji_apply_params"
+    },
+    {
+      "name": "sony2fuji_apply_params_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*"],
+      "symbol": "sony2fuji_apply_params_json"
+    },
+    {
+      "name": "sony2fuji_apply_params_binary",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const void*", "size_t"],
+      "symbol": "sony2fuji_apply_params_binary"
     },
     {
       "name": "sony2fuji_session_set_processing_version",
@@ -1761,6 +1820,18 @@
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "const char*", "uint64_t", "uint64_t", "sony2fuji_hsl_probe**"],
       "symbol": "sony2fuji_session_create_hsl_probe_json"
+    },
+    {
+      "name": "sony2fuji_session_render_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "sony2fuji_buffer*", "sony2fuji_viewport_roi_result*"],
+      "symbol": "sony2fuji_session_render_committed"
+    },
+    {
+      "name": "sony2fuji_session_create_hsl_probe_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "uint64_t", "uint64_t", "sony2fuji_hsl_probe**"],
+      "symbol": "sony2fuji_session_create_hsl_probe_committed"
     },
     {
       "name": "sony2fuji_session_estimate_auto_exposure_json",
@@ -2297,6 +2368,528 @@
       "symbol": "sony2fuji_point_color_preview_swatch"
     },
     {
+      "name": "sony2fuji_store_open",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_store_platform", "sony2fuji_store**"],
+      "symbol": "sony2fuji_store_open"
+    },
+    {
+      "name": "sony2fuji_store_close",
+      "return_type": "void",
+      "params": ["sony2fuji_store*"],
+      "symbol": "sony2fuji_store_close"
+    },
+    {
+      "name": "sony2fuji_store_last_error",
+      "return_type": "const char*",
+      "params": ["const sony2fuji_store*"],
+      "symbol": "sony2fuji_store_last_error"
+    },
+    {
+      "name": "sony2fuji_store_migrate_legacy",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_store_migrate_legacy"
+    },
+    {
+      "name": "sony2fuji_store_notify_sequence",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "uint32_t", "uint64_t*"],
+      "symbol": "sony2fuji_store_notify_sequence"
+    },
+    {
+      "name": "sony2fuji_edits_upsert",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*"],
+      "symbol": "sony2fuji_edits_upsert"
+    },
+    {
+      "name": "sony2fuji_edits_get",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_get"
+    },
+    {
+      "name": "sony2fuji_edits_delete",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t"],
+      "symbol": "sony2fuji_edits_delete"
+    },
+    {
+      "name": "sony2fuji_edits_list",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_list"
+    },
+    {
+      "name": "sony2fuji_edits_export_snapshot",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_export_snapshot"
+    },
+    {
+      "name": "sony2fuji_edits_upsert_migration",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "const char*"],
+      "symbol": "sony2fuji_edits_upsert_migration"
+    },
+    {
+      "name": "sony2fuji_edits_get_migration",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edits_get_migration"
+    },
+    {
+      "name": "sony2fuji_presets_upsert",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_presets_upsert"
+    },
+    {
+      "name": "sony2fuji_presets_get",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_presets_get"
+    },
+    {
+      "name": "sony2fuji_presets_list",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_presets_list"
+    },
+    {
+      "name": "sony2fuji_presets_delete",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*", "int32_t", "int32_t*"],
+      "symbol": "sony2fuji_presets_delete"
+    },
+    {
+      "name": "sony2fuji_presets_retire",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_store*", "const char*"],
+      "symbol": "sony2fuji_presets_retire"
+    },
+    {
+      "name": "sony2fuji_transfer_validate_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_validate_json"
+    },
+    {
+      "name": "sony2fuji_transfer_capture_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_capture_json"
+    },
+    {
+      "name": "sony2fuji_transfer_prepare_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_prepare_json"
+    },
+    {
+      "name": "sony2fuji_transfer_hdr_prepare_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "int32_t", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_hdr_prepare_json"
+    },
+    {
+      "name": "sony2fuji_transfer_hdr_capture_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_hdr_capture_json"
+    },
+    {
+      "name": "sony2fuji_transfer_hdr_legacy_payload_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_hdr_legacy_payload_json"
+    },
+    {
+      "name": "sony2fuji_transfer_summarize_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_summarize_json"
+    },
+    {
+      "name": "sony2fuji_transfer_refinement_scale_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "double", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_transfer_refinement_scale_json"
+    },
+    {
+      "name": "sony2fuji_edit_recipe_validate_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edit_recipe_validate_json"
+    },
+    {
+      "name": "sony2fuji_edit_recipe_canonicalize_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edit_recipe_canonicalize_json"
+    },
+    {
+      "name": "sony2fuji_edit_recipe_to_transfer_payload_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_edit_recipe_to_transfer_payload_json"
+    },
+    {
+      "name": "sony2fuji_batch_journal_open",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_batch_journal**"],
+      "symbol": "sony2fuji_batch_journal_open"
+    },
+    {
+      "name": "sony2fuji_batch_journal_close",
+      "return_type": "void",
+      "params": ["sony2fuji_batch_journal*"],
+      "symbol": "sony2fuji_batch_journal_close"
+    },
+    {
+      "name": "sony2fuji_batch_journal_validate_job_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_batch_journal_validate_job_json"
+    },
+    {
+      "name": "sony2fuji_batch_journal_is_future_bytes",
+      "return_type": "int32_t",
+      "params": ["const uint8_t*", "size_t", "int32_t"],
+      "symbol": "sony2fuji_batch_journal_is_future_bytes"
+    },
+    {
+      "name": "sony2fuji_batch_journal_crc32",
+      "return_type": "uint32_t",
+      "params": ["const uint8_t*", "size_t"],
+      "symbol": "sony2fuji_batch_journal_crc32"
+    },
+    {
+      "name": "sony2fuji_batch_journal_save_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_batch_journal*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_batch_journal_save_json"
+    },
+    {
+      "name": "sony2fuji_batch_journal_record_row_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_batch_journal*", "const char*", "size_t"],
+      "symbol": "sony2fuji_batch_journal_record_row_json"
+    },
+    {
+      "name": "sony2fuji_batch_journal_load_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_batch_journal*", "const char*", "sony2fuji_blob*", "int32_t*"],
+      "symbol": "sony2fuji_batch_journal_load_json"
+    },
+    {
+      "name": "sony2fuji_batch_journal_pending_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_batch_journal*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_batch_journal_pending_json"
+    },
+    {
+      "name": "sony2fuji_batch_journal_quarantine",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_batch_journal*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_batch_journal_quarantine"
+    },
+    {
+      "name": "sony2fuji_batch_journal_discard",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_batch_journal*", "const char*"],
+      "symbol": "sony2fuji_batch_journal_discard"
+    },
+    {
+      "name": "sony2fuji_batch_journal_last_error",
+      "return_type": "const char*",
+      "params": ["const sony2fuji_batch_journal*"],
+      "symbol": "sony2fuji_batch_journal_last_error"
+    },
+    {
+      "name": "sony2fuji_diag_generate_report_id",
+      "return_type": "sony2fuji_status",
+      "params": ["int64_t", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_diag_generate_report_id"
+    },
+    {
+      "name": "sony2fuji_diag_is_valid_report_id",
+      "return_type": "int32_t",
+      "params": ["const char*"],
+      "symbol": "sony2fuji_diag_is_valid_report_id"
+    },
+    {
+      "name": "sony2fuji_diag_redact_text",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "size_t", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_diag_redact_text"
+    },
+    {
+      "name": "sony2fuji_diag_store_create",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "size_t", "size_t", "size_t", "sony2fuji_diag_store**"],
+      "symbol": "sony2fuji_diag_store_create"
+    },
+    {
+      "name": "sony2fuji_diag_store_destroy",
+      "return_type": "void",
+      "params": ["sony2fuji_diag_store*"],
+      "symbol": "sony2fuji_diag_store_destroy"
+    },
+    {
+      "name": "sony2fuji_diag_store_set_session_meta",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_diag_store*", "const char*", "const char*", "int32_t"],
+      "symbol": "sony2fuji_diag_store_set_session_meta"
+    },
+    {
+      "name": "sony2fuji_diag_store_set_extra_paths_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_diag_store*", "const char*"],
+      "symbol": "sony2fuji_diag_store_set_extra_paths_json"
+    },
+    {
+      "name": "sony2fuji_diag_store_add_breadcrumb",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_diag_store*", "const char*", "const char*", "const char*", "const char*", "const char*", "const char*"],
+      "symbol": "sony2fuji_diag_store_add_breadcrumb"
+    },
+    {
+      "name": "sony2fuji_diag_store_record_error",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_diag_store*", "const char*"],
+      "symbol": "sony2fuji_diag_store_record_error"
+    },
+    {
+      "name": "sony2fuji_diag_store_clear",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_diag_store*"],
+      "symbol": "sony2fuji_diag_store_clear"
+    },
+    {
+      "name": "sony2fuji_diag_store_build_bundle_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_diag_store*", "const char*", "const char*", "const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_diag_store_build_bundle_json"
+    },
+    {
+      "name": "sony2fuji_diag_validate_sls_endpoint",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "int32_t", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_diag_validate_sls_endpoint"
+    },
+    {
+      "name": "sony2fuji_diag_store_build_sls_payload_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_diag_store*", "const char*", "const char*", "const char*", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_diag_store_build_sls_payload_json"
+    },
+    {
+      "name": "sony2fuji_ai_model_validate_catalog_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "int32_t", "sony2fuji_blob*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_ai_model_validate_catalog_json"
+    },
+    {
+      "name": "sony2fuji_ai_model_verify_archive",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_ai_model_verify_archive"
+    },
+    {
+      "name": "sony2fuji_ai_model_verify_package",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "int32_t", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_ai_model_verify_package"
+    },
+    {
+      "name": "sony2fuji_ai_model_check_disk_space",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "uint64_t", "int32_t*", "uint64_t*", "uint64_t*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_ai_model_check_disk_space"
+    },
+    {
+      "name": "sony2fuji_ai_model_cleanup_stale_temp",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_ai_model_cleanup_stale_temp"
+    },
+    {
+      "name": "sony2fuji_sony_session_create",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session_purpose", "const uint8_t*", "const char*", "sony2fuji_sony_session**"],
+      "symbol": "sony2fuji_sony_session_create"
+    },
+    {
+      "name": "sony2fuji_sony_session_destroy",
+      "return_type": "void",
+      "params": ["sony2fuji_sony_session*"],
+      "symbol": "sony2fuji_sony_session_destroy"
+    },
+    {
+      "name": "sony2fuji_sony_session_begin_handshake",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "uint64_t"],
+      "symbol": "sony2fuji_sony_session_begin_handshake"
+    },
+    {
+      "name": "sony2fuji_sony_session_begin_list_assets",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*"],
+      "symbol": "sony2fuji_sony_session_begin_list_assets"
+    },
+    {
+      "name": "sony2fuji_sony_session_begin_keep_alive",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*"],
+      "symbol": "sony2fuji_sony_session_begin_keep_alive"
+    },
+    {
+      "name": "sony2fuji_sony_session_begin_finish",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*"],
+      "symbol": "sony2fuji_sony_session_begin_finish"
+    },
+    {
+      "name": "sony2fuji_sony_session_begin_preview",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "uint32_t", "uint32_t", "uint32_t", "int32_t"],
+      "symbol": "sony2fuji_sony_session_begin_preview"
+    },
+    {
+      "name": "sony2fuji_sony_session_begin_download",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "uint32_t", "uint32_t", "uint32_t", "uint64_t"],
+      "symbol": "sony2fuji_sony_session_begin_download"
+    },
+    {
+      "name": "sony2fuji_sony_session_step",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "uint64_t", "sony2fuji_sony_session_action*", "size_t*", "uint32_t*"],
+      "symbol": "sony2fuji_sony_session_step"
+    },
+    {
+      "name": "sony2fuji_sony_session_feed_cmd",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "const uint8_t*", "size_t"],
+      "symbol": "sony2fuji_sony_session_feed_cmd"
+    },
+    {
+      "name": "sony2fuji_sony_session_take_cmd_outgoing",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_session_take_cmd_outgoing"
+    },
+    {
+      "name": "sony2fuji_sony_session_notify_evt_opened",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*"],
+      "symbol": "sony2fuji_sony_session_notify_evt_opened"
+    },
+    {
+      "name": "sony2fuji_sony_session_feed_evt",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "const uint8_t*", "size_t", "uint16_t*", "int32_t*"],
+      "symbol": "sony2fuji_sony_session_feed_evt"
+    },
+    {
+      "name": "sony2fuji_sony_session_take_evt_outgoing",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_sony_session*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_session_take_evt_outgoing"
+    },
+    {
+      "name": "sony2fuji_sony_session_get_result_blob",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_sony_session*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_session_get_result_blob"
+    },
+    {
+      "name": "sony2fuji_sony_session_get_assets_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_sony_session*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_session_get_assets_json"
+    },
+    {
+      "name": "sony2fuji_sony_session_last_error",
+      "return_type": "const char*",
+      "params": ["const sony2fuji_sony_session*"],
+      "symbol": "sony2fuji_sony_session_last_error"
+    },
+    {
+      "name": "sony2fuji_sony_ssh_parse_public_key_fingerprint",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_ssh_parse_public_key_fingerprint"
+    },
+    {
+      "name": "sony2fuji_sony_ssh_normalize_fingerprint",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_ssh_normalize_fingerprint"
+    },
+    {
+      "name": "sony2fuji_sony_ssh_constant_time_equals",
+      "return_type": "int32_t",
+      "params": ["const char*", "const char*"],
+      "symbol": "sony2fuji_sony_ssh_constant_time_equals"
+    },
+    {
+      "name": "sony2fuji_sony_ssh_is_permitted_host_ipv4",
+      "return_type": "int32_t",
+      "params": ["const char*", "int32_t"],
+      "symbol": "sony2fuji_sony_ssh_is_permitted_host_ipv4"
+    },
+    {
+      "name": "sony2fuji_sony_import_parse_capture_date_ms",
+      "return_type": "sony2fuji_status",
+      "params": ["uint16_t", "uint32_t", "const char*", "int64_t*", "int32_t*"],
+      "symbol": "sony2fuji_sony_import_parse_capture_date_ms"
+    },
+    {
+      "name": "sony2fuji_sony_import_sample_offsets",
+      "return_type": "sony2fuji_status",
+      "params": ["uint64_t", "uint64_t*", "int32_t*"],
+      "symbol": "sony2fuji_sony_import_sample_offsets"
+    },
+    {
+      "name": "sony2fuji_sony_import_scan_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_import_scan_json"
+    },
+    {
+      "name": "sony2fuji_sony_import_bind_listing_json",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "sony2fuji_blob*"],
+      "symbol": "sony2fuji_sony_import_bind_listing_json"
+    },
+    {
+      "name": "sony2fuji_gpu_query_surface_caps",
+      "return_type": "sony2fuji_status",
+      "params": ["uint32_t", "sony2fuji_gpu_surface_caps_v1*"],
+      "symbol": "sony2fuji_gpu_query_surface_caps"
+    },
+    {
+      "name": "sony2fuji_session_render_surface",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "const char*", "const sony2fuji_gpu_surface_desc_v1*", "sony2fuji_image_stats_result_v1*", "sony2fuji_viewport_roi_result*"],
+      "symbol": "sony2fuji_session_render_surface"
+    },
+    {
+      "name": "sony2fuji_session_render_surface_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "const sony2fuji_gpu_surface_desc_v1*", "sony2fuji_image_stats_result_v1*", "sony2fuji_viewport_roi_result*"],
+      "symbol": "sony2fuji_session_render_surface_committed"
+    },
+    {
+      "name": "sony2fuji_executor_recommended_concurrency",
+      "return_type": "uint32_t",
+      "params": ["uint32_t"],
+      "symbol": "sony2fuji_executor_recommended_concurrency"
+    },
+    {
       "name": "sony2fuji_hdr_probe",
       "return_type": "sony2fuji_status",
       "params": ["const char*", "sony2fuji_hdr_source_info_v1*", "sony2fuji_hdr_diagnostic_v1*"],
@@ -2631,6 +3224,60 @@
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_hdr_image_pair_v1*", "const sony2fuji_hdr_render_options_v1*", "const char*", "uint64_t", "uint64_t", "sony2fuji_hsl_probe**", "sony2fuji_hdr_diagnostic_v1*"],
       "symbol": "sony2fuji_hdr_create_hsl_probe_json"
+    },
+    {
+      "name": "sony2fuji_hdr_render_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_hdr_image_pair_v1*", "const sony2fuji_hdr_render_options_v1*", "sony2fuji_hdr_image_pair_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_render_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_render_roi_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_hdr_image_pair_v1*", "const sony2fuji_hdr_render_options_v1*", "const sony2fuji_hdr_roi_v1*", "sony2fuji_hdr_image_pair_v1*", "sony2fuji_hdr_roi_result_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_render_roi_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_render_camera_raw_roi_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*", "const sony2fuji_hdr_render_options_v1*", "const sony2fuji_hdr_roi_v1*", "sony2fuji_hdr_image_pair_v1*", "sony2fuji_hdr_roi_result_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_render_camera_raw_roi_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_render_file_roi_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*", "const sony2fuji_hdr_render_options_v1*", "const sony2fuji_hdr_roi_v1*", "sony2fuji_hdr_image_pair_v1*", "sony2fuji_hdr_roi_result_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_render_file_roi_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_decode_camera_raw_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*", "const sony2fuji_hdr_decode_options_v1*", "sony2fuji_hdr_image_pair_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_decode_camera_raw_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_geometry_size_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_session*", "uint32_t", "uint32_t", "const sony2fuji_hdr_render_options_v1*", "uint32_t*", "uint32_t*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_geometry_size_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_roi_source_bounds_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_session*", "uint32_t", "uint32_t", "const sony2fuji_hdr_render_options_v1*", "const sony2fuji_hdr_roi_v1*", "sony2fuji_hdr_roi_source_bounds_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_roi_source_bounds_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_create_hsl_probe_committed",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_hdr_image_pair_v1*", "const sony2fuji_hdr_render_options_v1*", "uint64_t", "uint64_t", "sony2fuji_hsl_probe**", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_create_hsl_probe_committed"
+    },
+    {
+      "name": "sony2fuji_hdr_display_surface",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_hdr_buffer_v1*", "const sony2fuji_hdr_buffer_v1*", "float", "float", "uint32_t", "const sony2fuji_gpu_surface_desc_v1*"],
+      "symbol": "sony2fuji_hdr_display_surface"
     }
   ],
   "enums": [
@@ -2755,7 +3402,8 @@
       "size": 4,
       "values": [
         {"name": "SONY2FUJI_TARGET_FILE", "value": 0},
-        {"name": "SONY2FUJI_TARGET_BUFFER", "value": 1}
+        {"name": "SONY2FUJI_TARGET_BUFFER", "value": 1},
+        {"name": "SONY2FUJI_TARGET_GPU_SURFACE", "value": 2}
       ]
     },
     {
@@ -3007,6 +3655,67 @@
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_NONE", "value": 0},
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_LIVE_FRAMES", "value": 1},
         {"name": "SONY2FUJI_SONY_FOCUS_RENDER_TAP_RETICLE", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_store_platform",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_STORE_PLATFORM_CANONICAL", "value": 0},
+        {"name": "SONY2FUJI_STORE_PLATFORM_MACOS", "value": 1},
+        {"name": "SONY2FUJI_STORE_PLATFORM_IOS", "value": 2},
+        {"name": "SONY2FUJI_STORE_PLATFORM_WINDOWS", "value": 3},
+        {"name": "SONY2FUJI_STORE_PLATFORM_ANDROID", "value": 4}
+      ]
+    },
+    {
+      "enum": "sony2fuji_sony_session_purpose",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_SONY_SESSION_IMPORTING", "value": 0},
+        {"name": "SONY2FUJI_SONY_SESSION_TETHERING", "value": 1}
+      ]
+    },
+    {
+      "enum": "sony2fuji_sony_session_action",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_DONE", "value": 0},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_SEND_CMD", "value": 1},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_RECV_CMD", "value": 2},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_OPEN_EVT", "value": 3},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_SEND_EVT", "value": 4},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_RECV_EVT", "value": 5},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_SLEEP_MS", "value": 6},
+        {"name": "SONY2FUJI_SONY_SESSION_ACTION_ERROR", "value": 7}
+      ]
+    },
+    {
+      "enum": "sony2fuji_gpu_surface_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_GPU_SURFACE_NONE", "value": 0},
+        {"name": "SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE", "value": 1},
+        {"name": "SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE", "value": 2},
+        {"name": "SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER", "value": 3}
+      ]
+    },
+    {
+      "enum": "sony2fuji_stats_flag",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_STATS_HISTOGRAM", "value": 1},
+        {"name": "SONY2FUJI_STATS_CLIPPING", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_executor_stage_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_ALL", "value": 0},
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_DECODE", "value": 1},
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_DEVELOP", "value": 2},
+        {"name": "SONY2FUJI_EXECUTOR_STAGE_ENCODE", "value": 3}
       ]
     },
     {

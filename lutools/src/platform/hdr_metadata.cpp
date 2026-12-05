@@ -33,7 +33,8 @@ std::vector<Segment> segments(const void* data,size_t size) {
         if (at==size) invalid();
         const uint8_t marker=p[at++];
         if (marker==0xd9) return output;
-        if (!marker || marker==0xd8 || (marker>=0xd0 && marker<=0xd7) || size-at<2) invalid();
+        if (marker==0x01 || (marker>=0xd0 && marker<=0xd7)) continue;
+        if (!marker || marker==0xd8 || size-at<2) invalid();
         const size_t length=size_t(p[at])*256+p[at+1];
         if (length<2 || length>size-at) invalid();
         output.push_back({marker,p+at+2,length-2});
@@ -69,72 +70,68 @@ struct TIFF {
         parse();
     }
     void parse() {
-        // 没有 EXIF 时保留默认值；共享读取器只负责非空 TIFF 的结构校验。
+        // 没有 EXIF 时保留默认值；非 RAW 的内嵌 EXIF 仅作方向、色彩兜底与拍摄信息提取，
+        // 遇到残缺头或无关损坏目录时按可用前缀降级，不阻断有效像素与增益图的导入和导出。
         if (!size) return;
-        if (size<8 || size>(rawSource ? 512ull*1024*1024 : 1024*1024)) invalid();
+        if (size<8 || size>(rawSource ? 512ull*1024*1024 : 1024*1024)) {
+            if (rawSource) invalid();
+            return;
+        }
         uint32_t first=0;
-        if (!container.header(first)) invalid();
+        if (!container.header(first)) {
+            if (rawSource) invalid();
+            return;
+        }
         little=container.littleEndian();
         directory(first,&primary,0);
     }
-    void read(size_t offset,void* target,size_t length) const {
-        if (!container.read(offset,target,length)) invalid();
-    }
-    uint32_t u32(size_t offset) const {
-        uint64_t value=0;
-        if (!container.integer(offset,4,value)) invalid();
-        return uint32_t(value);
-    }
     void directory(uint32_t offset,Directory* save,unsigned depth) {
-        if (!offset) return;
+        if (!offset || !save) return;
         tiff::Directory ifd;
-        if (!traversal.open(container,offset,depth,ifd)) invalid();
+        if (!traversal.open(container,offset,depth,ifd)) return;
         std::set<uint16_t> tags;
-        if (!container.entries(ifd,[&](const tiff::Entry& field) {
+        container.entries(ifd,[&](const tiff::Entry& field) {
             const uint16_t tag=field.tag,type=field.type; const uint32_t n=field.count;
-            // DNG 像素、线性化表和增益表不属于拍摄 EXIF，也不能作为小元数据块复制。
+            // 只读取主图方向、色彩空间兜底、旧式 Apple MakerNote 及白名单拍摄标签；
+            // 跳过缩略图链（ifd.next）、Interop/SubIFDs、重复标签与无关私有字段，避免
+            // 手机固件或社交软件脱敏留下的无关元数据瑕疵拦截原本可正常解码的 HDR 照片。
             const bool capture = save==&primary ? primaryCaptureTags.count(tag)!=0 :
                 save==&exif ? exifCaptureTags.count(tag)!=0 : save==&gps && tag<=31;
-            if (rawSource && !capture && !(save==&primary && (tag==0x8769 || tag==0x8825))) return true;
+            const bool needed = capture ||
+                (save==&primary && (tag==0x0112 || tag==0x8769 || tag==0x8825)) ||
+                (save==&exif && (tag==0xa001 || (!rawSource && tag==0x927c)));
+            if (!needed || !tags.insert(tag).second) return true;
             tiff::Payload payload;
-            if (!tags.insert(tag).second || !container.payload(field,payload)) invalid();
+            if (!container.payload(field,payload)) return true;
             const size_t length=payload.size,value=payload.offset;
-            // 累计复制预算：每个目录最多 4096 条、每条都可声明“值就是整块数据”，
-            // 不设总量时多个目录可把 1 MiB 的 HEIF EXIF 放大成 GB 级内存。
-            // RAW 只复制拍摄标签，沿用单条 16 KiB、合计 1 MiB。普通 EXIF 取 2×块大小：
-            // 合法 TIFF 的外置值互不重叠，<=4 字节的值内嵌在条目里，复制总量不超过块大小；
-            // 另一倍留给共享数据或计数偏大的 MakerNote。HEIF 最多 2 MiB，JPEG 最多 128 KiB。
-            // 在递归子目录前预留，子目录无法绕过父条目的额度，减法也不会下溢。
             const uint64_t budget=rawSource ? 1024*1024 : 2*uint64_t(size);
-            if ((rawSource && length>16384) || length>budget-copiedBytes) invalid();
+            if ((rawSource && length>16384) || length>budget-copiedBytes) return true;
             copiedBytes+=size_t(length);
-            if (tag==0x8769 || tag==0x8825 || tag==0xa005 || tag==0x014a) {
-                if ((type!=4 && type!=13) || !n || n>32) invalid();
-                for (uint32_t child=0;child<n;++child) {
-                    auto* target=(tag==0x8769 && save==&primary) ? &exif :
-                        (tag==0x8825 && save==&primary) ? &gps : nullptr;
-                    directory(u32(value+size_t(child)*4),target,depth+1);
+            if (save==&primary && (tag==0x8769 || tag==0x8825)) {
+                if ((type==4 || type==13) && n && n<=32) {
+                    auto* target=tag==0x8769 ? &exif : &gps;
+                    for (uint32_t child=0;child<n;++child) {
+                        uint64_t childOffset=0;
+                        if (container.integer(value+size_t(child)*4,4,childOffset) &&
+                            childOffset<=std::numeric_limits<uint32_t>::max()) {
+                            directory(uint32_t(childOffset),target,depth+1);
+                        }
+                    }
                 }
+                return true;
             }
             Entry entry{type,n,std::vector<uint8_t>(size_t(length))};
-            read(value,entry.bytes.data(),size_t(length));
+            if (!container.read(value,entry.bytes.data(),size_t(length))) return true;
             if (!little && payload.width>1) {
                 const size_t unit=(type==5 || type==10) ? 4 : payload.width;
                 for (size_t byte=0;byte<entry.bytes.size();byte+=unit)
                     std::reverse(entry.bytes.begin()+byte,entry.bytes.begin()+byte+unit);
             }
-            if (save) save->emplace(tag,std::move(entry));
+            save->emplace(tag,std::move(entry));
             return true;
-        })) invalid();
-        // RAW 的后续图像目录不属于拍摄 EXIF，保留既有忽略行为。
-        if (!rawSource) directory(ifd.next,nullptr,depth+1);
+        });
     }
 };
-uint32_t scalar(const Entry& e) {
-    if (e.count!=1 || (e.type!=3 && e.type!=4)) invalid();
-    uint32_t value=0; for (size_t i=0;i<e.bytes.size();++i) value|=uint32_t(e.bytes[i])<<(8*i);
-    return value;
-}
 Entry number(uint32_t value,uint16_t type=4) {
     Entry result{type,1,{}};
     for (unsigned i=0;i<(type==3 ? 2u : 4u);++i) result.bytes.push_back(uint8_t(value>>(i*8)));
@@ -142,7 +139,24 @@ Entry number(uint32_t value,uint16_t type=4) {
 }
 void copyTags(const Directory& source,Directory& output,const std::set<uint16_t>& allowed) {
     for (const auto& [tag,entry]:source) if (allowed.count(tag)) {
-        if (entry.bytes.size()>16384 || (entry.type==2 && (entry.bytes.empty() || entry.bytes.back()!=0))) invalid();
+        if (entry.bytes.size()>16384) continue;
+        if (tag==0x9000 && entry.type==2) {
+            // 部分安卓相机/EXIF 重写器将 4 字节 ExifVersion（如 "0230"）写成无 '\0' 的 ASCII。
+            const size_t n=(!entry.bytes.empty() && entry.bytes.back()==0) ? entry.bytes.size()-1 : entry.bytes.size();
+            if (n==4) output.emplace(tag,Entry{7,4,{entry.bytes.begin(),entry.bytes.begin()+4}});
+            continue;
+        }
+        if (entry.type==2) {
+            if (entry.bytes.empty()) continue;
+            Entry sanitized=entry;
+            if (sanitized.bytes.back()!=0) {
+                if (sanitized.bytes.size()>=16384) continue;
+                sanitized.bytes.push_back(0);
+            }
+            sanitized.count=uint32_t(sanitized.bytes.size());
+            output.emplace(tag,std::move(sanitized));
+            continue;
+        }
         output.emplace(tag,entry);
     }
 }
@@ -164,18 +178,19 @@ void emit(std::vector<uint8_t>& output,size_t offset,const Directory& entries) {
 }
 
 std::vector<uint8_t> jpegExif(const void* jpeg,size_t size) {
-    std::vector<uint8_t> result;
-    for (const auto& s:segments(jpeg,size)) if (s.marker==0xe1 && starts(s,"Exif\0\0",6)) {
-        if (!result.empty()) invalid();
-        result.assign(s.data+6,s.data+s.size); if (result.empty()) invalid();
-        TIFF parsed(result.data(),result.size());
+    for (const auto& s:segments(jpeg,size)) if (s.marker==0xe1 && starts(s,"Exif\0\0",6) && s.size>6) {
+        tiff::Reader probe(s.data+6,s.size-6); uint32_t first=0;
+        if (probe.header(first)) return {s.data+6,s.data+s.size};
     }
-    return result;
+    return {};
 }
 uint32_t exifOrientation(const void* bytes,size_t size) {
     TIFF parsed(bytes,size); const auto found=parsed.primary.find(0x0112);
-    const uint32_t value=found==parsed.primary.end() ? 1 : scalar(found->second);
-    if (value<1 || value>8) invalid(); return value;
+    if (found==parsed.primary.end()) return 1;
+    const auto& e=found->second;
+    if (e.count!=1 || (e.type!=1 && e.type!=3 && e.type!=4)) return 1;
+    uint32_t value=0; for (size_t i=0;i<e.bytes.size();++i) value|=uint32_t(e.bytes[i])<<(8*i);
+    return (value>=1 && value<=8) ? value : 1;
 }
 float appleHeadroom(const void* bytes,size_t size) {
     TIFF parsed(bytes,size); const auto found=parsed.exif.find(0x927c);
@@ -309,18 +324,29 @@ static std::vector<uint8_t> sanitizedCapture(const TIFF& parsed,uint32_t width,u
     copyTags(parsed.exif,exif,exifCaptureTags);
     std::set<uint16_t> gpsTags; for (uint16_t tag=0;tag<=31;++tag) gpsTags.insert(tag);
     copyTags(parsed.gps,gps,gpsTags);
-    primary[0x0100]=number(width); primary[0x0101]=number(height); primary[0x0112]=number(1,3);
-    primary[0x0131]={2,7,{'R','a','w','L','a','b',0}};
-    exif[0xa002]=number(width); exif[0xa003]=number(height); exif[0xa001]=number(65535,3);
-    primary[0x8769]=number(0); if (!gps.empty()) primary[0x8825]=number(0);
-    const size_t exifOffset=8+2+primary.size()*12+4, gpsOffset=exifOffset+2+exif.size()*12+4;
-    primary[0x8769]=number(uint32_t(exifOffset));
-    if (!gps.empty()) primary[0x8825]=number(uint32_t(gpsOffset));
-    std::vector<uint8_t> output(gpsOffset+(gps.empty() ? 0 : 2+gps.size()*12+4),0);
-    output[0]=output[1]='I'; put16(output,2,42); put32(output,4,8);
-    emit(output,8,primary); emit(output,exifOffset,exif);
-    if (!gps.empty()) emit(output,gpsOffset,gps);
-    if (output.size()>65527) invalid(); return output;
+    auto serialize=[&](Directory p,Directory x,const Directory& g) {
+        p[0x0100]=number(width); p[0x0101]=number(height); p[0x0112]=number(1,3);
+        p[0x0131]={2,7,{'R','a','w','L','a','b',0}};
+        x[0xa002]=number(width); x[0xa003]=number(height); x[0xa001]=number(65535,3);
+        p[0x8769]=number(0); if (!g.empty()) p[0x8825]=number(0); else p.erase(0x8825);
+        const size_t exifOffset=8+2+p.size()*12+4, gpsOffset=exifOffset+2+x.size()*12+4;
+        p[0x8769]=number(uint32_t(exifOffset));
+        if (!g.empty()) p[0x8825]=number(uint32_t(gpsOffset));
+        std::vector<uint8_t> output(gpsOffset+(g.empty() ? 0 : 2+g.size()*12+4),0);
+        output[0]=output[1]='I'; put16(output,2,42); put32(output,4,8);
+        emit(output,8,p); emit(output,exifOffset,x);
+        if (!g.empty()) emit(output,gpsOffset,g);
+        return output;
+    };
+    auto output=serialize(primary,exif,gps);
+    if (output.size()>65527) {
+        gps.clear(); exif.erase(0x9286); primary.erase(0x010e);
+        output=serialize(primary,exif,gps);
+    }
+    if (output.size()>65527) {
+        output=serialize({},{},{});
+    }
+    return output;
 }
 std::vector<uint8_t> sanitizedExif(const void* bytes,size_t size,uint32_t width,uint32_t height) {
     return sanitizedCapture(TIFF(bytes,size),width,height);
@@ -330,8 +356,9 @@ std::vector<uint8_t> sanitizedDNGExif(const std::filesystem::path& path,uint32_t
 }
 std::vector<uint8_t> withJPEGExif(const void* jpeg,size_t size,const void* tiff,size_t tiffSize) {
     if (!tiff || !tiffSize || tiffSize>65527) invalid();
-    TIFF checked(tiff,tiffSize);
-    if (!jpegExif(jpeg,size).empty()) invalid();
+    tiff::Reader reader(tiff,tiffSize); uint32_t first=0;
+    if (!reader.header(first)) invalid();
+    for (const auto& s:segments(jpeg,size)) if (s.marker==0xe1 && starts(s,"Exif\0\0",6)) invalid();
     const auto* p=static_cast<const uint8_t*>(jpeg); const auto* t=static_cast<const uint8_t*>(tiff);
     const size_t length=tiffSize+8;
     std::vector<uint8_t> result{255,0xd8,255,0xe1,uint8_t(length>>8),uint8_t(length),'E','x','i','f',0,0};
@@ -348,8 +375,11 @@ uint32_t jpegColorDescription(const void* jpeg,size_t size,bool allowExifSRGB) {
         if (!allowExifSRGB) return kHdrColorUnknown;
         const auto bytes=jpegExif(jpeg,size);TIFF parsed(bytes.data(),bytes.size());
         const auto color=parsed.exif.find(0xa001);
-        if (color!=parsed.exif.end() && color->second.type==3 && color->second.count==1 &&
-            color->second.bytes==std::vector<uint8_t>{1,0}) return kHdrColorSrgb;
+        if (color!=parsed.exif.end() && (color->second.type==3 || color->second.type==4) && color->second.count==1) {
+            uint32_t cs=0;
+            for (size_t i=0;i<color->second.bytes.size();++i) cs|=uint32_t(color->second.bytes[i])<<(8*i);
+            if (cs==1) return kHdrColorSrgb;
+        }
         return kHdrColorUnknown;
     }
     if (parts.size()!=total) invalid();

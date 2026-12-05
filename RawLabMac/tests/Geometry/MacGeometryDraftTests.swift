@@ -1,6 +1,7 @@
 import RawLabKit
 import AppKit
 import Combine
+import Observation
 import ImageIO
 import Darwin
 import SwiftUI
@@ -131,15 +132,24 @@ import SwiftUI
         if !model.geometryDraftHasChanges { model.updateGeometryDraft { $0.cropWidth = 0.9 } }
         try check(model.geometryDraftCanApply, "crop publication starts with an applicable draft")
         model.setGeometryCropInteracting(true)
-        var observed: [Bool] = []
-        let observer = model.objectWillChange.sink { observed.append(model.geometryDraftCanApply) }
-        defer { observer.cancel() }
+        final class FlagBox: @unchecked Sendable { var values: [Bool] = [] }
+        let observed = FlagBox()
+        withObservationTracking {
+            _ = model.geometryDraftCanApply
+        } onChange: {
+            observed.values.append(true)
+        }
         model.setGeometryCropInteracting(false)
-        try check(observed.last == true,
+        try check(!observed.values.isEmpty && model.geometryDraftCanApply,
                   "crop release leaves synchronous Apply observers with the committed interaction state")
-        observed.removeAll()
+        observed.values.removeAll()
+        withObservationTracking {
+            _ = model.geometryDraftCanApply
+        } onChange: {
+            observed.values.append(false)
+        }
         model.setGeometryCropInteracting(true)
-        try check(observed.last == false,
+        try check(!observed.values.isEmpty && !model.geometryDraftCanApply,
                   "crop start leaves synchronous Apply observers with the committed interaction state")
         model.setGeometryCropInteracting(false)
     }
@@ -175,9 +185,21 @@ import SwiftUI
         try check(model.beginGeometryDraft(tab: .crop), "straighten preview opens a crop draft")
         try wait(model, draft: true, "straighten reference canvas")
         let image = model.result!.image
-        var publications = 0
-        let observer = model.$result.dropFirst().sink { _ in publications += 1 }
-        defer { observer.cancel() }
+        final class IntBox: @unchecked Sendable { var count = 0; var active = true }
+        let pubBox = IntBox()
+        func observeResult() {
+            guard pubBox.active else { return }
+            withObservationTracking {
+                _ = model.result
+            } onChange: {
+                if pubBox.active {
+                    pubBox.count += 1
+                    DispatchQueue.main.async { observeResult() }
+                }
+            }
+        }
+        observeResult()
+        defer { pubBox.active = false }
         for angle in [-45.0, -22.5, -3, 0, 3, 22.5, 45] {
             model.setGeometryDraftParameter(.straightenDegrees, to: angle)
             try check(model.geometryDraftPreviewReady && !model.busy && model.result!.image === image,
@@ -190,7 +212,7 @@ import SwiftUI
         print(String(format: "BENCH: 600 model-only straighten updates %.2f ms; this is not native frame latency",
                      (ProcessInfo.processInfo.systemUptime - started) * 1000))
         settle(0.3)
-        try check(publications == 0 && model.result!.image === image,
+        try check(pubBox.count == 0 && model.result!.image === image,
                   "straighten changes enqueue no delayed replacement of the reference image")
         let appliedGeometry = model.geometryDraftSettings
         try check(model.applyGeometryDraft() && model.pendingGeometryPresentation == appliedGeometry && model.result!.image === image,
@@ -305,8 +327,21 @@ import SwiftUI
         try check(model.result!.nativeWidth! > committedWidth && model.geometryDraft!.originalGeometry == committed &&
                   model.geometryDraft!.originalLens == lens, "draft removes crop for its canvas and retains both original snapshots")
         let canvas = model.result!.image
-        var becameBusy = false
-        let busyObserver = model.$busy.dropFirst().sink { becameBusy = becameBusy || $0 }
+        final class BusyBox: @unchecked Sendable { var becameBusy = false; var active = true }
+        let busyBox = BusyBox()
+        func observeBusy() {
+            guard busyBox.active else { return }
+            withObservationTracking {
+                _ = model.busy
+            } onChange: {
+                DispatchQueue.main.async {
+                    guard busyBox.active else { return }
+                    if model.busy { busyBox.becameBusy = true }
+                    observeBusy()
+                }
+            }
+        }
+        observeBusy()
         model.setGeometryCropInteracting(true)
         try check(!model.geometryDraftCanApply && !model.busy, "crop pointer interaction blocks Apply without RAW work")
         for index in 0..<24 {
@@ -315,9 +350,9 @@ import SwiftUI
         }
         model.setGeometryCropInteracting(false)
         settle(0.55)
-        try check(!becameBusy && model.result!.image === canvas && model.geometryDraftCanApply,
+        try check(!busyBox.becameBusy && model.result!.image === canvas && model.geometryDraftCanApply,
                   "twenty-four crop changes and gesture completion enqueue no observable RAW work")
-        busyObserver.cancel()
+        busyBox.active = false
         try cropApplyPublicationChecks(model)
         model.setInteracting(true)
         settle(0.2)

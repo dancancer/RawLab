@@ -108,7 +108,15 @@ public struct DiagnosticReportBundle: Sendable {
 }
 
 public enum DiagnosticReportID {
-    public static func generate(now: Date = Date(), random: UUID = UUID()) -> String {
+    public static func generate(now: Date = Date()) -> String {
+        if let backend = RawLabCoreBackends.diagnostics,
+           let id = try? backend.generateReportID(epochSeconds: Int64(now.timeIntervalSince1970)) {
+            return id
+        }
+        return generate(now: now, random: UUID())
+    }
+
+    public static func generate(now: Date = Date(), random: UUID) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -120,7 +128,10 @@ public enum DiagnosticReportID {
     }
 
     public static func isValid(_ value: String) -> Bool {
-        value.range(of: "^RL-\\d{8}-[0-9A-F]{8}$", options: .regularExpression) != nil
+        if let backend = RawLabCoreBackends.diagnostics {
+            return backend.isValidReportID(value)
+        }
+        return value.range(of: "^RL-\\d{8}-[0-9A-F]{8}$", options: .regularExpression) != nil
     }
 }
 
@@ -147,6 +158,14 @@ public enum DiagnosticRedactor {
 
     public static func cleanText(_ input: String, maxLength: Int = 512, extraPaths: [(String, String)] = []) -> String {
         guard !input.isEmpty else { return "" }
+        if let backend = RawLabCoreBackends.diagnostics {
+            let pairs = (defaultPathReplacements() + extraPaths).map { [$0.0, $0.1] }
+            let extraJSON: String? = (try? JSONSerialization.data(withJSONObject: pairs, options: []))
+                .map { String(decoding: $0, as: UTF8.self) }
+            if let cleaned = try? backend.redactText(input, maxLength: maxLength, extraPathsJSON: extraJSON) {
+                return cleaned
+            }
+        }
         var text = replace(regex: fileURIRegex, in: input, with: "<uri>")
 
         var replacements = defaultPathReplacements() + extraPaths
@@ -250,6 +269,15 @@ public struct SLSDiagnosticUploadConfiguration: Sendable, Equatable {
     }
 
     public static func parse(_ raw: String, allowLoopback: Bool = false) throws -> SLSDiagnosticUploadConfiguration {
+        if let backend = RawLabCoreBackends.diagnostics {
+            do {
+                let normalized = try backend.validateSLSEndpoint(raw, allowLoopback: allowLoopback)
+                guard let url = URL(string: normalized) else { throw DiagnosticUploadError.invalidEndpoint }
+                return SLSDiagnosticUploadConfiguration(endpoint: url)
+            } catch {
+                throw DiagnosticUploadError.invalidEndpoint
+            }
+        }
         guard let components = URLComponents(string: raw),
               components.user == nil,
               components.password == nil,

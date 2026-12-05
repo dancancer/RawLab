@@ -14,17 +14,20 @@
 #include "core/photo_defringe.h"
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
+#include "core/photo_geometry.h"
 #include "core/photo_point_color.h"
 #include "core/photo_selective_color.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/photo_tone_controls.h"
 #include "core/photo_tone_curve.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace sony2fuji {
 
@@ -57,7 +60,39 @@ enum class OutputSharpening : int32_t {
 
 enum class RenderOutputTarget : int32_t {
     File = 0,
-    Buffer = 1
+    Buffer = 1,
+    GpuSurface = 2
+};
+
+enum class GpuSurfaceKind : uint32_t {
+    None = 0,
+    MetalIOSurface = 1,
+    D3D11SharedHandle = 2,
+    AndroidHardwareBuffer = 3
+};
+
+struct GpuSurfaceDesc {
+    GpuSurfaceKind kind = GpuSurfaceKind::None;
+    uint32_t pixelFormat = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t strideBytes = 0;
+    uint32_t flags = 0;
+    void* nativeHandle = nullptr;
+    uint64_t resourceOffset = 0;
+    uint32_t usageFlags = 0;
+    uint32_t adapterLuidLow = 0;
+    int32_t adapterLuidHigh = 0;
+};
+
+struct ImageStats;
+
+struct GpuRenderStatsRequest {
+    bool computeHistogram = false;
+    bool computeClipping = false;
+    ImageStats* output = nullptr;
+    bool computed = false;
+    bool clippingComputed = false;
 };
 
 enum class RenderOutputFormat : int32_t {
@@ -138,6 +173,24 @@ struct RenderParams {
     bool basicV3 = false;
     BasicToneV3 basicTone{};
     std::shared_ptr<const BasicToneV3Field> basicToneField;
+    bool computeBasicToneFieldOnGpu = false;
+    bool basicToneGpuAfterCalibration = false;
+    RGB basicToneGpuUnitWB{1.0f, 1.0f, 1.0f};
+    float basicToneGpuScalarExposure = 1.0f;
+    uint64_t* basicToneFieldBuildCounter = nullptr;
+    DehazeAnalysis* dehazeCache = nullptr;
+    ClarityField* clarityCache = nullptr;
+    bool displayInput = false;
+    SubRectMap roiMap{};
+    GeometryOptions geometry{};
+    bool applyGeometryOnGpu = false;
+    bool applyOutputSharpeningOnGpu = false;
+    OwnedPixelBuffer* directOutBuffer = nullptr;
+    const GpuSurfaceDesc* gpuSurface = nullptr;
+    GpuRenderStatsRequest* gpuStats = nullptr;
+    std::shared_ptr<const DehazeAnalysis> precomputedDehaze;
+    std::shared_ptr<const ClarityField> precomputedClarity;
+    std::shared_ptr<const FilmOpticsField> precomputedFilmOptics;
     bool hasCustomToSrgb = false;
     ColorConverter::Matrix3x3 customToSrgb{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
@@ -168,7 +221,7 @@ struct RenderParams {
     }
 
     bool validForGpu() const noexcept {
-        if (basicTone.active()) {
+        if (basicTone.active() && !computeBasicToneFieldOnGpu) {
             if (!std::isfinite(basicTone.highlights) || !std::isfinite(basicTone.shadows) ||
                 !basicToneField || basicToneField->empty()) {
                 return false;
@@ -177,12 +230,42 @@ struct RenderParams {
             if (basicToneField->slope.size() != fieldCount || basicToneField->intercept.size() != fieldCount) {
                 return false;
             }
+        } else if (basicTone.active() && computeBasicToneFieldOnGpu) {
+            if (!std::isfinite(basicTone.highlights) || !std::isfinite(basicTone.shadows) ||
+                !std::isfinite(basicToneGpuScalarExposure) || basicToneGpuScalarExposure <= 0.0f ||
+                !std::isfinite(basicToneGpuUnitWB.r) || !std::isfinite(basicToneGpuUnitWB.g) ||
+                !std::isfinite(basicToneGpuUnitWB.b)) {
+                return false;
+            }
+        }
+        if (applyGeometryOnGpu) {
+            const auto& g = geometry;
+            if (!std::isfinite(g.crop_x) || !std::isfinite(g.crop_y) ||
+                !std::isfinite(g.crop_width) || !std::isfinite(g.crop_height) ||
+                !std::isfinite(g.straighten_degrees) ||
+                !std::isfinite(g.perspective_horizontal) || !std::isfinite(g.perspective_vertical) ||
+                g.crop_x < 0.0f || g.crop_y < 0.0f || g.crop_x >= 1.0f || g.crop_y >= 1.0f ||
+                g.crop_width <= 0.0f || g.crop_height <= 0.0f ||
+                double(g.crop_x) + g.crop_width > 1.000001 ||
+                double(g.crop_y) + g.crop_height > 1.000001 ||
+                g.quarter_turns < 0 || g.quarter_turns > 3 ||
+                g.straighten_degrees < -45.0f || g.straighten_degrees > 45.0f ||
+                g.perspective_horizontal < -1.0f || g.perspective_horizontal > 1.0f ||
+                g.perspective_vertical < -1.0f || g.perspective_vertical > 1.0f) {
+                return false;
+            }
         }
         if (hasCustomToSrgb) {
             for (const auto& row : customToSrgb) {
                 for (float v : row) {
                     if (!std::isfinite(v)) return false;
                 }
+            }
+        }
+        if (roiMap.active()) {
+            if (!std::isfinite(roiMap.sourceX0) || !std::isfinite(roiMap.sourceY0) ||
+                !std::isfinite(roiMap.sourceSpanX) || !std::isfinite(roiMap.sourceSpanY)) {
+                return false;
             }
         }
         return std::isfinite(exposureEV) && std::isfinite(brightness) &&
@@ -219,5 +302,33 @@ RenderStatus computeTargetSize(const RenderParams& params,
                                uint32_t srcHeight,
                                uint32_t* outWidth,
                                uint32_t* outHeight);
+
+// 将 ROI 源矩形映射为整图归一化 UV 变换 (offsetX, offsetY, scaleX, scaleY)；
+// 未开启 ROI 时返回恒等 (0, 0, 1, 1)，保证 GPU 全局场采样与整图路径公式完全一致。
+inline void fillRoiNormalizedRect(const SubRectMap& roiMap, float out[4]) noexcept {
+    if (roiMap.active()) {
+        const double invW = 1.0 / static_cast<double>(roiMap.fullWidth);
+        const double invH = 1.0 / static_cast<double>(roiMap.fullHeight);
+        out[0] = static_cast<float>(roiMap.sourceX0 * invW);
+        out[1] = static_cast<float>(roiMap.sourceY0 * invH);
+        out[2] = static_cast<float>(roiMap.sourceSpanX * invW);
+        out[3] = static_cast<float>(roiMap.sourceSpanY * invH);
+    } else {
+        out[0] = 0.0f;
+        out[1] = 0.0f;
+        out[2] = 1.0f;
+        out[3] = 1.0f;
+    }
+}
+
+// 纹理高斯半径按整图对角线换算：整图用工作尺寸，ROI 瓦片按 roiMap 折算回整图尺寸（与 CPU 一致）。
+inline std::pair<int, int> resolveTextureSourceSize(int workW, int workH, const SubRectMap& roiMap) noexcept {
+    if (!roiMap.active()) return {workW, workH};
+    const int tw = std::max(1, static_cast<int>(std::lround(
+        roiMap.fullWidth * static_cast<double>(workW) / std::max(1.0, roiMap.sourceSpanX))));
+    const int th = std::max(1, static_cast<int>(std::lround(
+        roiMap.fullHeight * static_cast<double>(workH) / std::max(1.0, roiMap.sourceSpanY))));
+    return {tw, th};
+}
 
 } // namespace sony2fuji

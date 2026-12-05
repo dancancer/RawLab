@@ -4,212 +4,111 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private sealed record HslProbeWork(ulong Token,int Axis,HslTargetRevision Revision,AdjustmentSnapshot Before,Point Point);
-    private readonly HslTargetInteraction hslTarget=new();
-    private readonly CurveTargetInteraction curveTarget=new();
-    private bool hslHistoryActive;
-    private bool curveHistoryActive;
-    private int hslTargetAxis;
-    private ToneCurveChannel curveTargetChannel;
-    private Point? hslTargetPoint,curveTargetPoint;
-    private HslTargetAvailability? hslTargetNotice,curveTargetNotice;
-    private Work? hslAcceptedWork;
-    private AdjustmentSnapshot? hslAcceptedSettings;
-    private HslTargetRevision? hslAcceptedRevision;
-
     private void InitializeHslTarget()
     {
-        HslEditor.TargetChanged+=SetHslTargetMode;
-        HslEditor.TargetInputCancelled+=CancelHslTarget;
-        CurveEditor.TargetChanged+=SetCurveTargetMode;
-        CurveEditor.TargetInputCancelled+=CancelCurveTarget;
-        ResultCanvas.HslTargetStarted+=point=>{if(CurrentTool==EditorAdjustmentTool.ToneCurve)BeginCurveTarget(point);else BeginHslTarget(point);};
-        ResultCanvas.HslTargetMoved+=delta=>{if(CurrentTool==EditorAdjustmentTool.ToneCurve)MoveCurveTarget(delta);else MoveHslTarget(delta);};
-        ResultCanvas.HslTargetEnded+=()=>{if(CurrentTool==EditorAdjustmentTool.ToneCurve)EndCurveTarget();else EndHslTarget();};
-        ResultCanvas.HslTargetCancelled+=()=>{if(CurrentTool==EditorAdjustmentTool.ToneCurve)CancelCurveTarget();else CancelHslTarget();};
-        ResultCanvas.HslTargetKey+=delta=>{if(CurrentTool==EditorAdjustmentTool.ToneCurve)KeyCurveTarget(delta);else KeyHslTarget(delta);};
-        ResultCanvas.HslTargetRejected+=()=>{
-            if(CurrentTool==EditorAdjustmentTool.ToneCurve){CancelCurveTarget();curveTargetNotice=HslTargetAvailability.Outside;RefreshCurveTarget();}
-            else{CancelHslTarget();hslTargetNotice=HslTargetAvailability.Outside;RefreshHslTarget();}
+        HslEditor.TargetChanged += SetHslTargetMode;
+        HslEditor.TargetInputCancelled += CancelHslTarget;
+        CurveEditor.TargetChanged += SetCurveTargetMode;
+        CurveEditor.TargetInputCancelled += CancelCurveTarget;
+        ResultCanvas.HslTargetStarted += point => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) BeginCurveTarget(point); else BeginHslTarget(point); };
+        ResultCanvas.HslTargetMoved += delta => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) MoveCurveTarget(delta); else MoveHslTarget(delta); };
+        ResultCanvas.HslTargetEnded += () => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) EndCurveTarget(); else EndHslTarget(); };
+        ResultCanvas.HslTargetCancelled += () => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) CancelCurveTarget(); else CancelHslTarget(); };
+        ResultCanvas.HslTargetKey += delta => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) KeyCurveTarget(delta); else KeyHslTarget(delta); };
+        ResultCanvas.HslTargetRejected += () =>
+        {
+            if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve)
+            {
+                CancelCurveTarget();
+                canvasController.CurveTargetNotice = HslTargetAvailability.Outside;
+                RefreshCurveTarget();
+            }
+            else
+            {
+                CancelHslTarget();
+                canvasController.HslTargetNotice = HslTargetAvailability.Outside;
+                RefreshHslTarget();
+            }
         };
-        ResultCanvas.HslTargetAllowed=point=>new FrameworkElement[]{NeutralLabel,FilmLabel,InfoOverlay,ExternalReloadBanner,HslTargetBanner,InspectionOverlayChip,InspectionHud}.All(element=>
-            !element.IsVisible || !new Rect(element.TranslatePoint(new Point(),ResultCanvas),element.RenderSize).Contains(point));
+        ResultCanvas.HslTargetAllowed = point => new FrameworkElement[]
+        {
+            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, InspectionHud
+        }.All(element => !element.IsVisible || !new Rect(element.TranslatePoint(new Point(), ResultCanvas), element.RenderSize).Contains(point));
     }
-    private void SetHslTargetMode(bool enabled,int axis)
+
+    private void SetHslTargetMode(bool enabled, int axis)
     {
-        CancelHslTarget();hslTargetAxis=axis;
-        if(enabled)ActivateCanvasProbe(CanvasProbeMode.HslTarget);
-        else canvasProbes.Deactivate(CanvasProbeMode.HslTarget);
+        CancelHslTarget();
+        canvasController.HslTargetAxis = axis;
+        if (enabled) ActivateCanvasProbe(CanvasProbeMode.HslTarget);
+        else canvasController.CanvasProbes.Deactivate(CanvasProbeMode.HslTarget);
         RefreshHslTarget();
     }
+
     private void RefreshHslTarget()
     {
-        var hslActive=canvasProbes.IsHslTarget && toolMode==EditorToolMode.Hsl && expandedGroup!=null && !transform.Active;
-        var curveActive=canvasProbes.IsCurveTarget && CurrentTool==EditorAdjustmentTool.ToneCurve && expandedGroup!=null && !transform.Active;
-        ResultCanvas.HslTargetEnabled=hslActive || curveActive;
-        HslTargetBanner.Visibility=ResultCanvas.HslTargetEnabled && AdjustmentPanel.Visibility!=Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
-        HslTargetBannerCaption.Text=Loc.Text(curveActive ? "拖动照片调整曲线；退出目标模式后可平移。" : "拖动照片调整颜色；退出目标模式后可平移。");
-        if(curveActive) {
-            var chTitle=curveTargetChannel switch {ToneCurveChannel.Red=>Loc.Text("红"),ToneCurveChannel.Green=>Loc.Text("绿"),ToneCurveChannel.Blue=>Loc.Text("蓝"),_=>"RGB"};
-            HslTargetBannerTitle.Text=Loc.Format("目标调整：{0}",chTitle);
-            ResultCanvas.HslTargetPoint=curveTargetPoint;
-        } else {
-            HslTargetBannerTitle.Text=Loc.Format("目标调整：{0}",Loc.Text(hslTargetAxis switch {1=>"饱和度",2=>"明度",_=>"色相"}));
-            ResultCanvas.HslTargetPoint=hslTargetPoint;
+        var hslActive = canvasController.CanvasProbes.IsHslTarget && inspectorController.ToolMode == EditorToolMode.Hsl &&
+            inspectorController.ExpandedGroup != null && !canvasController.Transform.Active;
+        var curveActive = canvasController.CanvasProbes.IsCurveTarget && inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve &&
+            inspectorController.ExpandedGroup != null && !canvasController.Transform.Active;
+        ResultCanvas.HslTargetEnabled = hslActive || curveActive;
+        HslTargetBanner.Visibility = ResultCanvas.HslTargetEnabled && AdjustmentPanel.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        HslTargetBannerCaption.Text = Loc.Text(curveActive ? "拖动照片调整曲线；退出目标模式后可平移。" : "拖动照片调整颜色；退出目标模式后可平移。");
+        if (curveActive)
+        {
+            var chTitle = canvasController.CurveTargetChannel switch
+            {
+                ToneCurveChannel.Red => Loc.Text("红"),
+                ToneCurveChannel.Green => Loc.Text("绿"),
+                ToneCurveChannel.Blue => Loc.Text("蓝"),
+                _ => "RGB"
+            };
+            HslTargetBannerTitle.Text = Loc.Format("目标调整：{0}", chTitle);
+            ResultCanvas.HslTargetPoint = canvasController.CurveTargetPoint;
         }
-        HslEditor.SetTarget(canvasProbes.IsHslTarget,hslTargetAxis,hslTarget.Waiting,hslTarget.Selection,hslTargetNotice);
+        else
+        {
+            HslTargetBannerTitle.Text = Loc.Format("目标调整：{0}", Loc.Text(canvasController.HslTargetAxis switch { 1 => "饱和度", 2 => "明度", _ => "色相" }));
+            ResultCanvas.HslTargetPoint = canvasController.HslTargetPoint;
+        }
+        HslEditor.SetTarget(canvasController.CanvasProbes.IsHslTarget, canvasController.HslTargetAxis,
+            canvasController.HslTarget.Waiting, canvasController.HslTarget.Selection, canvasController.HslTargetNotice);
         RefreshHDRPresentation();
     }
-    private void ExitHslTargetClicked(object sender,RoutedEventArgs e)
+
+    private void ExitHslTargetClicked(object sender, RoutedEventArgs e)
     {
-        if(canvasProbes.IsCurveTarget)SetCurveTargetMode(false,curveTargetChannel);
-        if(canvasProbes.IsHslTarget)SetHslTargetMode(false,hslTargetAxis);
+        if (canvasController.CanvasProbes.IsCurveTarget) SetCurveTargetMode(false, canvasController.CurveTargetChannel);
+        if (canvasController.CanvasProbes.IsHslTarget) SetHslTargetMode(false, canvasController.HslTargetAxis);
     }
-    private void BeginHslTarget(Point point,double? keyDelta=null)
-    {
-        CancelHslTarget(false);
-        if(!canvasProbes.IsHslTarget || !ResultCanvas.HslTargetEnabled || file==null || closing || exporting || scheduler.Busy ||
-            previewResize.IsEnabled || renderFailed || transform.Active || hslAcceptedWork is not {} work || hslAcceptedRevision is not {} revision ||
-            hslAcceptedSettings?.SameAs(settings.Capture())!=true || work.OpenRevision!=openRevision || work.File!=file || work.Lut!=lut ||
-            CurrentViewSource is not {} source || work.Source?.SameFile(source) != true)
-        {hslTargetNotice=HslTargetAvailability.Stale;RefreshHslTarget();return;}
-        var before=settings.Capture();
-        var token=hslTarget.Begin(settings.EditingHsl,hslTargetAxis,revision);hslTargetPoint=point;
-        if(keyDelta is {} delta){hslTarget.Move(delta);hslTarget.End();}
-        scheduler.Submit(work with {Probe=new(token,hslTargetAxis,revision,before,point)});
-        RefreshHslTarget();UpdateBusy();Pump();
-    }
-    private void AcceptHslTarget(Work work,HslTargetSample sample,bool current)
-    {
-        if(work.Probe is not {} probe || !hslTarget.Matches(probe.Token))return;
-        if(!current || !canvasProbes.IsHslTarget || probe.Axis!=hslTargetAxis || hslAcceptedRevision!=probe.Revision ||
-            file!=work.File || openRevision!=work.OpenRevision || CurrentViewSource is not {} source || work.Source?.SameFile(source) != true ||
-            lut!=work.Lut || transform.Active || !probe.Before.SameAs(settings.Capture()))
-        {CancelHslTarget();hslTargetNotice=HslTargetAvailability.Stale;RefreshHslTarget();return;}
-        var next=hslTarget.Accept(sample,probe.Token,hslAcceptedRevision);
-        hslTargetNotice=next==null ? hslTarget.Selection?.Availability ?? HslTargetAvailability.Stale : null;
-        if(next!=null) {
-            BeginEditGesture();hslHistoryActive=editGesture!=null;
-            if(!hslHistoryActive){CancelHslTarget();hslTargetNotice=HslTargetAvailability.Failed;}
-            else {
-                interacting=true;settings.EditingHsl=next;MarkEdited();RefreshControls();Schedule();
-                if(!hslTarget.Dragging)EndHslTarget();
-            }
-        }
-        RefreshHslTarget();
-    }
-    private void MoveHslTarget(double delta)
-    {
-        var next=hslTarget.Move(delta);
-        if(next==null || !hslHistoryActive)return;
-        settings.EditingHsl=next;interacting=true;MarkEdited();RefreshControls();Schedule();
-    }
-    private void EndHslTarget()
-    {
-        hslTarget.End();
-        if(hslHistoryActive) {
-            hslHistoryActive=false;interacting=false;
-            try { MarkEdited();RefreshControls();Schedule(); }
-            finally { editGesture=null; }
-        }
-        RefreshHslTarget();
-    }
-    private void CancelHslTarget()=>CancelHslTarget(true);
-    private void CancelHslTarget(bool pointer)
-    {
-        if(pointer)ResultCanvas.ResetHslPointer();
-        hslTarget.Cancel();hslTargetPoint=null;hslTargetNotice=null;
-        var active=hslHistoryActive;hslHistoryActive=false;
-        if(active)CancelEditGesture();
-        RefreshHslTarget();
-    }
-    private void KeyHslTarget(double delta)
-    {
-        if(hslTarget.Dragging || hslTargetPoint is not {} point)return;
-        if(hslTarget.Waiting){hslTarget.AccumulateReleased(delta);return;}
-        BeginHslTarget(point,delta);
-    }
+
+    private void BeginHslTarget(Point point, double? keyDelta = null) => canvasController.BeginHslTarget(point, keyDelta, CanvasHost, RefreshHslTarget);
+    private void AcceptHslTarget(RenderWork work, HslTargetSample sample, bool current) => canvasController.AcceptHslTarget(work, sample, current, CanvasHost, RefreshHslTarget);
+    private void MoveHslTarget(double delta) => canvasController.MoveHslTarget(delta, CanvasHost);
+    private void EndHslTarget() => canvasController.EndHslTarget(CanvasHost, RefreshHslTarget);
+    private void CancelHslTarget() => canvasController.CancelHslTarget(true, CanvasHost, RefreshHslTarget);
+    private void KeyHslTarget(double delta) => canvasController.KeyHslTarget(delta, CanvasHost, RefreshHslTarget);
 
     private void SetCurveTargetMode(bool enabled, ToneCurveChannel channel)
     {
-        CancelCurveTarget(); curveTargetChannel = channel;
+        CancelCurveTarget();
+        canvasController.CurveTargetChannel = channel;
         if (enabled) ActivateCanvasProbe(CanvasProbeMode.CurveTarget);
-        else canvasProbes.Deactivate(CanvasProbeMode.CurveTarget);
+        else canvasController.CanvasProbes.Deactivate(CanvasProbeMode.CurveTarget);
         RefreshCurveTarget();
     }
+
     private void RefreshCurveTarget()
     {
         RefreshHslTarget();
-        CurveEditor.SetTarget(canvasProbes.IsCurveTarget, curveTargetChannel, curveTarget.Waiting, curveTarget.Selection, curveTargetNotice);
+        CurveEditor.SetTarget(canvasController.CanvasProbes.IsCurveTarget, canvasController.CurveTargetChannel,
+            canvasController.CurveTarget.Waiting, canvasController.CurveTarget.Selection, canvasController.CurveTargetNotice);
     }
-    private void BeginCurveTarget(Point point, double? keyDelta = null)
-    {
-        CancelCurveTarget(false);
-        if (!canvasProbes.IsCurveTarget || !ResultCanvas.HslTargetEnabled || file == null || closing || exporting || scheduler.Busy ||
-            previewResize.IsEnabled || renderFailed || transform.Active || hslAcceptedWork is not {} work || hslAcceptedRevision is not {} revision ||
-            hslAcceptedSettings?.SameAs(settings.Capture()) != true || work.OpenRevision != openRevision || work.File != file || work.Lut != lut ||
-            CurrentViewSource is not {} source || work.Source?.SameFile(source) != true)
-        { curveTargetNotice = HslTargetAvailability.Stale; RefreshCurveTarget(); return; }
-        var before = settings.Capture();
-        var curve = settings.EditingCurve;
-        var sampledCurve = ToneCurveSampling.Samples(curve, curveTargetChannel);
-        Func<double, double>? parametricEval = curveTargetChannel == ToneCurveChannel.Rgb && !curve.Parametric.IsIdentity
-            ? x => ToneCurveSampling.SampleParametricValue(curve, x)
-            : null;
-        var token = curveTarget.Begin(curve, curveTargetChannel, revision, sampledCurve, settings.IsHDREditing, parametricEval);
-        curveTargetPoint = point;
-        if (keyDelta is {} delta) { curveTarget.Move(delta); curveTarget.End(); }
-        scheduler.Submit(work with { Probe = new(token, (int)curveTargetChannel, revision, before, point) });
-        RefreshCurveTarget(); UpdateBusy(); Pump();
-    }
-    private void AcceptCurveTarget(Work work, HslTargetSample sample, bool current)
-    {
-        if (work.Probe is not {} probe || !curveTarget.Matches(probe.Token)) return;
-        if (!current || !canvasProbes.IsCurveTarget || probe.Axis != (int)curveTargetChannel || hslAcceptedRevision != probe.Revision ||
-            file != work.File || openRevision != work.OpenRevision || CurrentViewSource is not {} source || work.Source?.SameFile(source) != true ||
-            lut != work.Lut || transform.Active || !probe.Before.SameAs(settings.Capture()))
-        { CancelCurveTarget(); curveTargetNotice = HslTargetAvailability.Stale; RefreshCurveTarget(); return; }
-        var next = curveTarget.Accept(sample, probe.Token, hslAcceptedRevision);
-        curveTargetNotice = next == null ? curveTarget.Selection?.Availability ?? HslTargetAvailability.Stale : null;
-        if (next != null) {
-            BeginEditGesture(); curveHistoryActive = editGesture != null;
-            if (!curveHistoryActive) { CancelCurveTarget(); curveTargetNotice = HslTargetAvailability.Failed; }
-            else {
-                interacting = true; settings.EditingCurve = next; MarkEdited(); RefreshControls(); Schedule();
-                if (!curveTarget.Dragging) EndCurveTarget();
-            }
-        }
-        RefreshCurveTarget();
-    }
-    private void MoveCurveTarget(double delta)
-    {
-        var next = curveTarget.Move(delta);
-        if (next == null || !curveHistoryActive) return;
-        settings.EditingCurve = next; interacting = true; MarkEdited(); RefreshControls(); Schedule();
-    }
-    private void EndCurveTarget()
-    {
-        curveTarget.End();
-        if (curveHistoryActive) {
-            curveHistoryActive = false; interacting = false;
-            try { MarkEdited(); RefreshControls(); Schedule(); }
-            finally { editGesture = null; }
-        }
-        RefreshCurveTarget();
-    }
-    private void CancelCurveTarget() => CancelCurveTarget(true);
-    private void CancelCurveTarget(bool pointer)
-    {
-        if (pointer) ResultCanvas.ResetHslPointer();
-        curveTarget.Cancel(); curveTargetPoint = null; curveTargetNotice = null;
-        var active = curveHistoryActive; curveHistoryActive = false;
-        if (active) CancelEditGesture();
-        RefreshCurveTarget();
-    }
-    private void KeyCurveTarget(double delta)
-    {
-        if (curveTarget.Dragging || curveTargetPoint is not {} point) return;
-        if (curveTarget.Waiting) { curveTarget.AccumulateReleased(delta); return; }
-        BeginCurveTarget(point, delta);
-    }
+
+    private void BeginCurveTarget(Point point, double? keyDelta = null) => canvasController.BeginCurveTarget(point, keyDelta, CanvasHost, RefreshCurveTarget);
+    private void AcceptCurveTarget(RenderWork work, HslTargetSample sample, bool current) => canvasController.AcceptCurveTarget(work, sample, current, CanvasHost, RefreshCurveTarget);
+    private void MoveCurveTarget(double delta) => canvasController.MoveCurveTarget(delta, CanvasHost);
+    private void EndCurveTarget() => canvasController.EndCurveTarget(CanvasHost, RefreshCurveTarget);
+    private void CancelCurveTarget() => canvasController.CancelCurveTarget(true, CanvasHost, RefreshCurveTarget);
+    private void KeyCurveTarget(double delta) => canvasController.KeyCurveTarget(delta, CanvasHost, RefreshCurveTarget);
 }

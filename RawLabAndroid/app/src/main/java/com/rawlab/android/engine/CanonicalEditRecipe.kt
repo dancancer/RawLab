@@ -13,6 +13,35 @@ import org.json.JSONObject
 import java.io.File
 
 internal object CanonicalEditRecipe {
+    fun validateRecipeJson(recipeJson: String) {
+        try {
+            DomainNative.nativeEditRecipeValidateJson(recipeJson)
+        } catch (e: DomainNativeException) {
+            val msg = runCatching {
+                JSONObject(e.message.orEmpty()).optString("message", e.message.orEmpty())
+            }.getOrDefault(e.message.orEmpty())
+            throw IllegalArgumentException(msg.ifEmpty { "Invalid edit recipe" }, e)
+        }
+    }
+
+    fun canonicalizeRecipeJson(recipeJson: String): String = try {
+        DomainNative.nativeEditRecipeCanonicalizeJson(recipeJson)
+    } catch (e: DomainNativeException) {
+        val msg = runCatching {
+            JSONObject(e.message.orEmpty()).optString("message", e.message.orEmpty())
+        }.getOrDefault(e.message.orEmpty())
+        throw IllegalArgumentException(msg.ifEmpty { "Invalid edit recipe" }, e)
+    }
+
+    fun toTransferPayloadJson(recipeJson: String): String = try {
+        DomainNative.nativeEditRecipeToTransferPayloadJson(recipeJson)
+    } catch (e: DomainNativeException) {
+        val msg = runCatching {
+            JSONObject(e.message.orEmpty()).optString("message", e.message.orEmpty())
+        }.getOrDefault(e.message.orEmpty())
+        throw IllegalArgumentException(msg.ifEmpty { "Cannot convert recipe to transfer payload" }, e)
+    }
+
     fun processingSessionStateJson(processingVersion: Int, exposureMode: String? = null): String {
         val root = JSONObject()
             .put("processing", JSONObject()

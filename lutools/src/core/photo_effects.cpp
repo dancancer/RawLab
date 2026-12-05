@@ -62,6 +62,63 @@ double linearLuminance(const RGB& pixel) {
     return .2126 * pixel.r + .7152 * pixel.g + .0722 * pixel.b;
 }
 
+struct GrainRowAxis {
+    uint32_t hy0 = 0;
+    uint32_t hy1 = 0;
+    float fy = 0.0f;
+    float oneMinusFy = 1.0f;
+    float varY = 1.0f;
+    int cachedIx = 0;
+    bool hasCache = false;
+    float n00 = 0.0f;
+    float n10 = 0.0f;
+    float n01 = 0.0f;
+    float n11 = 0.0f;
+
+    static GrainRowAxis init(float v, uint32_t seed) noexcept {
+        GrainRowAxis axis;
+        const int iy = static_cast<int>(std::floor(v));
+        axis.fy = smooth(v - static_cast<float>(iy));
+        axis.oneMinusFy = 1.0f - axis.fy;
+        axis.varY = axis.oneMinusFy * axis.oneMinusFy + axis.fy * axis.fy;
+        axis.hy0 = hash(static_cast<uint32_t>(iy) + seed);
+        axis.hy1 = hash(static_cast<uint32_t>(iy + 1) + seed);
+        return axis;
+    }
+
+    static inline float normalPreHashed(int ix, uint32_t hy) noexcept {
+        const uint32_t a = hash(static_cast<uint32_t>(ix) ^ hy);
+        const uint32_t b = hash(a ^ 0x9e3779b9u);
+        return (float((a & 65535u) + (a >> 16) + (b & 65535u) + (b >> 16)) /
+            65535.f - 2.f) * 1.7320508f;
+    }
+
+    inline float sample(float u) noexcept {
+        const int ix = static_cast<int>(std::floor(u));
+        if (!hasCache || ix != cachedIx) {
+            if (hasCache && ix == cachedIx + 1) {
+                n00 = n10;
+                n01 = n11;
+                n10 = normalPreHashed(ix + 1, hy0);
+                n11 = normalPreHashed(ix + 1, hy1);
+            } else {
+                n00 = normalPreHashed(ix, hy0);
+                n10 = normalPreHashed(ix + 1, hy0);
+                n01 = normalPreHashed(ix, hy1);
+                n11 = normalPreHashed(ix + 1, hy1);
+            }
+            cachedIx = ix;
+            hasCache = true;
+        }
+        const float fx = smooth(u - static_cast<float>(ix));
+        const float oneMinusFx = 1.0f - fx;
+        const float top = n00 * oneMinusFx + n10 * fx;
+        const float bottom = n01 * oneMinusFx + n11 * fx;
+        const float variance = (oneMinusFx * oneMinusFx + fx * fx) * varY;
+        return (top * oneMinusFy + bottom * fy) / std::sqrt(variance);
+    }
+};
+
 } // namespace
 
 PhotoEffectSampler::PhotoEffectSampler(const PhotoEffectsOptions& options, int width, int height)
@@ -147,14 +204,143 @@ RGB PhotoEffectSampler::applyExtendedLinear(RGB pixel, int x, int y, double peak
     return pixel;
 }
 
+void PhotoEffectSampler::applySRGBRow(RGB* row, int width, int y) const noexcept {
+    const bool hasVignette = options_.vignetteAmount != 0.0f;
+    const bool hasGrain = options_.grainAmount > 0.0f;
+    if (!hasVignette && !hasGrain) return;
+
+    const bool darken = options_.vignetteAmount < 0.0f;
+    const bool isEllipse = (power_ == 2.0f);
+    const float invPower = isEllipse ? 0.5f : (1.0f / power_);
+    const float ny = hasVignette ? std::abs((static_cast<float>(y) + 0.5f - centerY_) / axisY_) : 0.0f;
+    const float nyTerm = hasVignette ? (isEllipse ? (ny * ny) : std::pow(ny, power_)) : 0.0f;
+    const float vigScale = -std::abs(options_.vignetteAmount) * 0.03f;
+    const float hlProtect = darken ? (options_.vignetteHighlights / 100.0f) : 0.0f;
+
+    GrainRowAxis fineAxis;
+    GrainRowAxis coarseAxis;
+    const float oneMinusRough = 1.0f - rough_;
+    const float grainAmount = options_.grainAmount;
+    if (hasGrain) {
+        const float v = (static_cast<float>(y) + 0.5f) / grainScale_;
+        fineAxis = GrainRowAxis::init(v, 0x243f6a88u);
+        coarseAxis = GrainRowAxis::init(v * 0.47f + 31.7f, 0x85a308d3u);
+    }
+
+    for (int x = 0; x < width; ++x) {
+        RGB pixel = row[x];
+        if (hasVignette) {
+            const float nx = std::abs((static_cast<float>(x) + 0.5f - centerX_) / axisX_);
+            const float distance = isEllipse
+                ? std::sqrt(nx * nx + nyTerm)
+                : std::pow(std::pow(nx, power_) + nyTerm, invPower);
+            float mask = smooth((distance - inner_) / transition_);
+            if (mask > 0.0f) {
+                if (hlProtect != 0.0f) {
+                    mask *= 1.0f - hlProtect * smooth((sdrLuminance(pixel) - 0.5f) * 2.0f);
+                }
+                const float gain = std::exp2(vigScale * mask);
+                if (darken) {
+                    pixel = {pixel.r * gain, pixel.g * gain, pixel.b * gain};
+                } else {
+                    pixel = {1.0f - (1.0f - pixel.r) * gain,
+                             1.0f - (1.0f - pixel.g) * gain,
+                             1.0f - (1.0f - pixel.b) * gain};
+                }
+            }
+        }
+        if (hasGrain) {
+            const float luma = sdrLuminance(pixel);
+            const float weight = grainToneWeight(luma, options_.grainToneCurve);
+            const float u = (static_cast<float>(x) + 0.5f) / grainScale_;
+            const float fine = fineAxis.sample(u);
+            const float coarse = coarseAxis.sample(u * 0.47f + 17.3f);
+            const float noise = (oneMinusRough * fine + rough_ * coarse) * grainNormalization_;
+            const float delta = noise * grainAmount * 0.0012f * weight;
+            pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
+                     std::clamp(pixel.g + delta, 0.f, 1.f),
+                     std::clamp(pixel.b + delta, 0.f, 1.f)};
+        }
+        row[x] = pixel;
+    }
+}
+
+void PhotoEffectSampler::applySRGBRowROI(RGB* row, int width, int gy, const SubRectMap& roiMap) const noexcept {
+    const bool hasVignette = options_.vignetteAmount != 0.0f;
+    const bool hasGrain = options_.grainAmount > 0.0f;
+    if (!hasVignette && !hasGrain) return;
+
+    const bool darken = options_.vignetteAmount < 0.0f;
+    const bool isEllipse = (power_ == 2.0f);
+    const float invPower = isEllipse ? 0.5f : (1.0f / power_);
+    const float ny = hasVignette ? std::abs((static_cast<float>(gy) + 0.5f - centerY_) / axisY_) : 0.0f;
+    const float nyTerm = hasVignette ? (isEllipse ? (ny * ny) : std::pow(ny, power_)) : 0.0f;
+    const float vigScale = -std::abs(options_.vignetteAmount) * 0.03f;
+    const float hlProtect = darken ? (options_.vignetteHighlights / 100.0f) : 0.0f;
+
+    GrainRowAxis fineAxis;
+    GrainRowAxis coarseAxis;
+    const float oneMinusRough = 1.0f - rough_;
+    const float grainAmount = options_.grainAmount;
+    if (hasGrain) {
+        const float v = (static_cast<float>(gy) + 0.5f) / grainScale_;
+        fineAxis = GrainRowAxis::init(v, 0x243f6a88u);
+        coarseAxis = GrainRowAxis::init(v * 0.47f + 31.7f, 0x85a308d3u);
+    }
+
+    const int maxGx = roiMap.fullWidth - 1;
+    const double stepX = roiMap.sourceSpanX / static_cast<double>(width);
+    for (int x = 0; x < width; ++x) {
+        const int gx = std::clamp(
+            static_cast<int>(std::lround(roiMap.sourceX0 + (static_cast<double>(x) + 0.5) * stepX - 0.5)),
+            0, maxGx);
+        RGB pixel = row[x];
+        if (hasVignette) {
+            const float nx = std::abs((static_cast<float>(gx) + 0.5f - centerX_) / axisX_);
+            const float distance = isEllipse
+                ? std::sqrt(nx * nx + nyTerm)
+                : std::pow(std::pow(nx, power_) + nyTerm, invPower);
+            float mask = smooth((distance - inner_) / transition_);
+            if (mask > 0.0f) {
+                if (hlProtect != 0.0f) {
+                    mask *= 1.0f - hlProtect * smooth((sdrLuminance(pixel) - 0.5f) * 2.0f);
+                }
+                const float gain = std::exp2(vigScale * mask);
+                if (darken) {
+                    pixel = {pixel.r * gain, pixel.g * gain, pixel.b * gain};
+                } else {
+                    pixel = {1.0f - (1.0f - pixel.r) * gain,
+                             1.0f - (1.0f - pixel.g) * gain,
+                             1.0f - (1.0f - pixel.b) * gain};
+                }
+            }
+        }
+        if (hasGrain) {
+            const float luma = sdrLuminance(pixel);
+            const float weight = grainToneWeight(luma, options_.grainToneCurve);
+            const float u = (static_cast<float>(gx) + 0.5f) / grainScale_;
+            const float fine = fineAxis.sample(u);
+            const float coarse = coarseAxis.sample(u * 0.47f + 17.3f);
+            const float noise = (oneMinusRough * fine + rough_ * coarse) * grainNormalization_;
+            const float delta = noise * grainAmount * 0.0012f * weight;
+            pixel = {std::clamp(pixel.r + delta, 0.f, 1.f),
+                     std::clamp(pixel.g + delta, 0.f, 1.f),
+                     std::clamp(pixel.b + delta, 0.f, 1.f)};
+        }
+        row[x] = pixel;
+    }
+}
+
 void applyPhotoEffects(ImageData& image, const PhotoEffectsOptions& options) {
     if (!options.active() || image.width <= 0 || image.height <= 0) return;
+    const size_t count = static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
+    if (image.pixels.size() != count) return;
     const PhotoEffectSampler sampler(options, image.width, image.height);
-    parallelRowRanges(image.height, image.width, [&](int firstRow, int lastRow) {
+    const int width = image.width;
+    parallelRowRanges(image.height, width, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
-            for (int x = 0; x < image.width; ++x) {
-                image.at(x, y) = sampler.applySRGB(image.at(x, y), x, y);
-            }
+            RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
+            sampler.applySRGBRow(row, width, y);
         }
     });
 }
@@ -165,18 +351,18 @@ void applyPhotoEffectsROI(ImageData& image, const PhotoEffectsOptions& options, 
         applyPhotoEffects(image, options);
         return;
     }
+    const size_t count = static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
+    if (image.pixels.size() != count) return;
     const PhotoEffectSampler sampler(options, roiMap.fullWidth, roiMap.fullHeight);
-    parallelRowRanges(image.height, image.width, [&](int firstRow, int lastRow) {
+    const int width = image.width;
+    const int height = image.height;
+    parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
             const int gy = std::clamp(
-                int(std::lround(roiMap.sourceY0 + (double(y) + 0.5) * roiMap.sourceSpanY / image.height - 0.5)),
+                int(std::lround(roiMap.sourceY0 + (double(y) + 0.5) * roiMap.sourceSpanY / height - 0.5)),
                 0, roiMap.fullHeight - 1);
-            for (int x = 0; x < image.width; ++x) {
-                const int gx = std::clamp(
-                    int(std::lround(roiMap.sourceX0 + (double(x) + 0.5) * roiMap.sourceSpanX / image.width - 0.5)),
-                    0, roiMap.fullWidth - 1);
-                image.at(x, y) = sampler.applySRGB(image.at(x, y), gx, gy);
-            }
+            RGB* row = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
+            sampler.applySRGBRowROI(row, width, gy, roiMap);
         }
     });
 }

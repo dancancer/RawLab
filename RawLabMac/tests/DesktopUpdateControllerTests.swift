@@ -1,5 +1,6 @@
 import RawLabKit
-import RawLabNative
+import RawLabNativeTypes
+import RawLabInspectionNative
 import Foundation
 import AppKit
 import SwiftUI

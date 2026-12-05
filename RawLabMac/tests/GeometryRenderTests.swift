@@ -130,9 +130,10 @@ import Darwin
         try wait("color change on transformed canvas") { !model.busy }
         try check(model.neutral!.image === neutral, "color adjustments reuse the geometric neutral cache")
         model.fullResolution = true
-        try wait("100 percent geometry view") { !model.busy && model.result?.isFullResolution == true }
-        try check(model.result!.image.width == neutral.width && model.result!.image.height == neutral.height,
-                  "100 percent uses geometric native dimensions")
+        try wait("100 percent geometry view") { !model.busy && !model.detailLoading }
+        try check(model.result!.nativeWidth == neutral.width && model.result!.nativeHeight == neutral.height &&
+                  (!model.detailTiles.isEmpty || model.result!.pixelWidth == neutral.width),
+                  "100 percent geometry view preserves geometric native dimensions with tiled detail")
         try check(model.prepareBatch() && model.batch?.job.settings.geometrySettings == geometry,
                   "editor freezes current geometry in its batch snapshot")
         model.settings.reset(.geometry)

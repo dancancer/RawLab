@@ -368,6 +368,21 @@ static class BatchFrozenChecks
             Refusal("proraw", "\"ProRAWDecodeVersion\":2", "\"ProRAWDecodeVersion\":99");
             Refusal("recipe", "\"MasterRecipeSettingsVersion\":3", "\"MasterRecipeSettingsVersion\":5");
             Refusal("hdr", "\"hdr_processing_version\":1", "\"hdr_processing_version\":11");
+
+            var nativeNormalPath = Path.Combine(root, "native-normal.json");
+            File.WriteAllText(nativeNormalPath, "{\"version\":1,\"source\":{\"settings\":{\"SettingsVersion\":1},\"win_settings\":{\"SettingsVersion\":2}}}");
+            Check(!BatchJournal.IsUnsupportedFutureJournal(nativeNormalPath),
+                "Normal native batch journal JSON is not flagged as future");
+
+            var nativeFutureSettingsPath = Path.Combine(root, "native-future-settings.json");
+            File.WriteAllText(nativeFutureSettingsPath, "{\"version\":1,\"source\":{\"settings\":{\"SettingsVersion\":99}}}");
+            Check(BatchJournal.IsUnsupportedFutureJournal(nativeFutureSettingsPath),
+                "Future root.source.settings is detected safely");
+
+            var nativeFutureWinSettingsPath = Path.Combine(root, "native-future-win-settings.json");
+            File.WriteAllText(nativeFutureWinSettingsPath, "{\"version\":1,\"source\":{\"win_settings\":{\"HDR\":{\"hdr_processing_version\":99}}}}");
+            Check(BatchJournal.IsUnsupportedFutureJournal(nativeFutureWinSettingsPath),
+                "Future root.source.win_settings is detected safely");
         }
         finally
         {

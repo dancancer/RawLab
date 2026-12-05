@@ -4,12 +4,13 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
-    private string? pointColorProbeNotice;
-
     private bool CanUsePointColorProbe =>
-        file != null && !settings.IsHDREditing && !closing && !exporting && !transform.Active &&
-        result?.Image != null &&
-        settings.PointColor.Swatches.Count < AdjustmentFieldSpec.SubFields.PointColor.MaxSwatches;
+        canvasController.CanUsePointColorProbe(
+            documentController.File,
+            documentController.Settings,
+            documentController.Closing,
+            documentController.Exporting,
+            previewController.Result);
 
     private void InitializePointColorProbe()
     {
@@ -18,7 +19,7 @@ public partial class MainWindow
         ResultCanvas.PointColorProbeCancelled += CancelPointColorProbe;
         ResultCanvas.PointColorProbeRejected += () =>
         {
-            pointColorProbeNotice = Loc.Text("请在调整后的照片区域取色。");
+            canvasController.PointColorProbeNotice = Loc.Text("请在调整后的照片区域取色。");
             RefreshPointColorPanel();
         };
     }
@@ -28,74 +29,40 @@ public partial class MainWindow
         if (enabled && CanUsePointColorProbe)
         {
             ActivateCanvasProbe(CanvasProbeMode.PointColor);
-            pointColorProbeNotice = Loc.Text("吸管取样");
+            canvasController.PointColorProbeNotice = Loc.Text("吸管取样");
         }
         else
         {
             if (enabled) CancelCanvasProbeInputs();
-            canvasProbes.Deactivate(CanvasProbeMode.PointColor);
-            pointColorProbeNotice = null;
+            canvasController.CanvasProbes.Deactivate(CanvasProbeMode.PointColor);
+            canvasController.PointColorProbeNotice = null;
         }
         RefreshPointColorPanel();
     }
 
     private void CancelPointColorProbe()
     {
-        if (!canvasProbes.IsPointColor && pointColorProbeNotice == null && !ResultCanvas.PointColorProbeEnabled) return;
+        if (!canvasController.CanvasProbes.IsPointColor && canvasController.PointColorProbeNotice == null && !ResultCanvas.PointColorProbeEnabled) return;
         SetPointColorProbeMode(false);
     }
 
     private void RefreshPointColorPanel()
     {
-        var active = canvasProbes.IsPointColor;
+        var active = canvasController.CanvasProbes.IsPointColor;
         ResultCanvas.PointColorProbeEnabled = ShowsInspector && active &&
-            toolMode == EditorToolMode.PointColor && expandedGroup != null &&
-            !transform.Active && CanUsePointColorProbe;
-        if (toolMode == EditorToolMode.PointColor)
+            inspectorController.ToolMode == EditorToolMode.PointColor && inspectorController.ExpandedGroup != null &&
+            !canvasController.Transform.Active && CanUsePointColorProbe;
+        if (inspectorController.ToolMode == EditorToolMode.PointColor)
         {
             PointColorEditor.Refresh(
-                settings.PointColor,
-                (file, openRevision, settings.IsHDREditing),
+                documentController.Settings.PointColor,
+                (documentController.File, documentController.OpenRevision, documentController.Settings.IsHDREditing),
                 eyedropperEnabled: active && CanUsePointColorProbe,
                 eyedropperAvailable: CanUsePointColorProbe,
-                notice: pointColorProbeNotice);
+                notice: canvasController.PointColorProbeNotice);
         }
     }
 
-    private void SamplePointColorAt(Point normPoint)
-    {
-        if (!canvasProbes.IsPointColor || !ResultCanvas.PointColorProbeEnabled || file == null ||
-            closing || exporting || transform.Active || renderFailed ||
-            result?.Image is not { } bitmap)
-        {
-            pointColorProbeNotice = Loc.Text("预览已变化，请重新取色。");
-            RefreshPointColorPanel();
-            return;
-        }
-        if (settings.PointColor.Swatches.Count >= AdjustmentFieldSpec.SubFields.PointColor.MaxSwatches)
-        {
-            canvasProbes.Deactivate(CanvasProbeMode.PointColor);
-            pointColorProbeNotice = null;
-            RefreshPointColorPanel();
-            return;
-        }
-        var sample = InspectionOverlayRenderer.SampleBitmap(bitmap, normPoint.X, normPoint.Y);
-        if (sample is not { } s)
-        {
-            pointColorProbeNotice = Loc.Text("此像素不可取样。");
-            RefreshPointColorPanel();
-            return;
-        }
-        var swatch = InspectionNative.SwatchFromSample(s);
-        var updated = settings.PointColor.Swatches.ToList();
-        updated.Add(swatch);
-        canvasProbes.Deactivate(CanvasProbeMode.PointColor);
-        pointColorProbeNotice = null;
-        settings.PointColor = new PointColorSettings(updated);
-        interacting = false;
-        MarkEdited();
-        RefreshControls();
-        PointColorEditor.SelectSwatch(updated.Count - 1);
-        Schedule();
-    }
+    private void SamplePointColorAt(Point normPoint) =>
+        canvasController.SamplePointColorAt(normPoint, CanvasHost, RefreshPointColorPanel, PointColorEditor.SelectSwatch);
 }

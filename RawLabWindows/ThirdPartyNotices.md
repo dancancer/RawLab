@@ -107,10 +107,18 @@
 - Adobe DNG SDK 1.7.1 Build 2724 and its bundled JPEG XL, Brotli, Highway and
   skcms sources: version and archive hash in `lutools/cmake/dng-sdk.cmake`.
   Source: https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip
-  Statically linked for JPEG XL DNG decoding. XMP editing and the validator are
+  Statically linked for JPEG XL DNG decoding; the bundled Google Highway library
+  (Apache-2.0 / BSD-3-Clause) is also statically linked by `lutools` for runtime
+  dynamic-dispatch SIMD (`lutools/cmake/highway.cmake`). XMP editing and the validator are
   disabled; the local adapter adds missing XMP guards to `dng_jxl.cpp`.
   Full original licenses are included in `Licenses/dng-sdk/`.
   This product includes DNG technology under license by Adobe.
+- SQLite 3.54.1 (amalgamation `3540100`, vendored in `lutools/third_party/sqlite3/`):
+  https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+  SHA-256: `0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`.
+  Statically compiled into the shared core for local edit/preset WAL persistence.
+  Dedicated to the public domain by its authors; source provenance and dedication
+  are retained in `lutools/third_party/sqlite3/NOTICE`.
 - Fujifilm F-Log2 LUTs: existing repository assets, copied unchanged. See the
   included `LUTs/F-Log2_LUT_overview_Ver.2.0E.pdf`. Names identify simulations;
   this client is not affiliated with Fujifilm.

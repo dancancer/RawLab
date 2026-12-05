@@ -2,6 +2,7 @@
 
 #include "core/photo_geometry.h"
 #include "core/render_params.h"
+#include "sony2fuji/gpu/lut_gpu.h"
 
 namespace sony2fuji {
 
@@ -26,6 +27,14 @@ struct HDRDetailPlan {
 
 HDRDetailPlan planHDRDetail(int width, int height, const HDRDetailOptions& settings,
     double peak, const GeometryPixelReader& read);
+
+void renderHDRDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output);
+void renderHDRDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output, GpuMode gpuMode);
+
+void renderHDROutputSharpening(OutputSharpening level, int width, int height, double peak,
+    const RGB* input, RGB* output);
+void renderHDROutputSharpening(OutputSharpening level, int width, int height, double peak,
+    const RGB* input, RGB* output, GpuMode gpuMode);
 
 // The input covers the center rows and the required halo on the full canvas.
 // Input and output are separate; the output receives only the center rows.

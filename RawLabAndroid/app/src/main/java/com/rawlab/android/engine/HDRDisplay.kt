@@ -16,5 +16,12 @@ data class HDRStatistics(val bins: IntArray, val aboveWhite: Int, val headroom: 
             val above = NativeHDRBridge.analyzeLuminance(values, width, height, stride, bins, peak)
             return HDRStatistics(bins, above, peak[0], width * height)
         }
+
+        internal fun analyze(pair: NativeHDRImage): HDRStatistics {
+            val bins = IntArray(256)
+            val peak = FloatArray(1)
+            val above = NativeHDRBridge.analyzeLuminance(pair, bins, peak)
+            return HDRStatistics(bins, above, peak[0], pair.width * pair.height)
+        }
     }
 }

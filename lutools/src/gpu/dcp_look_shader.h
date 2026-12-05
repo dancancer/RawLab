@@ -151,9 +151,12 @@ DCP_FN DCP_V3 dcpApplyLookPixel(
     float expScale,
     DCP_U4 calibDims, DCP_U4 lookDims,
     uint lookStart, uint toneStart,
-    float blendStrength DCP_CTX_DECL
+    float blendStrength,
+    bool displayInput DCP_CTX_DECL
 ) {
-    DCP_V3 baseDisplay = DCP_V3C(DCP_NEUTRAL(linearSrgb.x), DCP_NEUTRAL(linearSrgb.y), DCP_NEUTRAL(linearSrgb.z));
+    DCP_V3 baseDisplay = displayInput
+        ? DCP_V3C(DCP_SRGB_GAMMA(linearSrgb.x), DCP_SRGB_GAMMA(linearSrgb.y), DCP_SRGB_GAMMA(linearSrgb.z))
+        : DCP_V3C(DCP_NEUTRAL(linearSrgb.x), DCP_NEUTRAL(linearSrgb.y), DCP_NEUTRAL(linearSrgb.z));
     DCP_V3 col = dcpApplyMat(linearSrgb, inRow0, inRow1, inRow2);
     if (!DCP_FINITE(col)) { DCP_MARK_INVALID; return DCP_V3C(0.0, 0.0, 0.0); }
     col = dcpEvalHsv(col, calibDims, 0u DCP_CTX_ARG) * expScale;

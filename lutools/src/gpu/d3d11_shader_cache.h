@@ -3,6 +3,7 @@
 #include "core/atomic_output_transaction.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -11,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -213,10 +215,20 @@ private:
     bool readFromDisk(const ShaderCacheKey& key, std::vector<uint8_t>& out, uint32_t version) const {
         const auto path = blobPath(key);
 #if defined(_WIN32)
-        // CRT 流未共享 DELETE，原子替换持有删除句柄时会误报缓存未命中。
-        const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        // CRT 流未共享 DELETE，原子替换持有删除句柄时会误报缓存未命中；
+        // NTFS 在 MoveFileExW 替换或句柄关闭瞬间也可能短暂返回共享/权限冲突，做有界退避重试。
+        HANDLE file = INVALID_HANDLE_VALUE;
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            file = CreateFileW(path.c_str(), GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (file != INVALID_HANDLE_VALUE) break;
+            const DWORD err = GetLastError();
+            if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED && err != ERROR_LOCK_VIOLATION) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(attempt < 5 ? 1 : 5));
+        }
         if (file == INVALID_HANDLE_VALUE) return false;
         struct CloseFile {
             HANDLE handle;

@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
-  <a href="docs/releases/v0.14/v0.14.1.md">What's new in 0.14</a> ·
+  <a href="docs/releases/v0.15/v0.15.0.md">What's new in 0.15</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -54,25 +54,26 @@
   account, no cloud upload and no subscription — every edit runs on your device,
   with optional on-demand hardware-GPU AI denoise models on desktop.
 
-## What's new in 0.14
+## What's new in 0.15
 
 | | |
 | --- | --- |
-| 🎨 **Color science suite** | Added **Camera Calibration** (shadow tint & RGB primary hue/saturation), **Point Color** (up to 8 independent swatches), **Selective Color** (9 CMYK bands, relative/absolute), and **Classic B&W 8-Channel Mixer** across all four clients, GPU backends, CLI and MCP. |
-| 🎞️ **Film optics** | Added **Halation**, **Bloom**, and **Negative Asymmetric Grain** with `135` and `120` film format presets plus custom fine-grain controls for organic highlight roll-off and shadow grain behavior. |
-| 🔍 **GPU spatial detail & defringe** | Migrated spatial detail filters to GPU and added **Texture**, **Luminance USM v2** (radius, detail and edge masking), and purple/green **Defringe** for both RAW and raster photos. |
-| ⚡ **On-demand desktop AI denoise models** | Desktop installers for Apple Silicon macOS and Windows x64 no longer pre-bundle AI denoise weights. Models download explicitly in-app on first use (~588 MB on Apple Silicon macOS, ~294 MB on Windows x64; hardware GPU only, noncommercial licenses). |
-| 📷 **Sony QR Wi-Fi connect & cross-client parity** | Added Sony camera **QR-code Wi-Fi connection** and streamlined ZV-E10 tethering on Android and iOS, aligned copy/paste across all four clients, auto-repaired legacy normal-mode X3F edits, and fixed 1:1 ROI preview-to-export parity. |
+| ⚡ **Full-residency GPU, HDR & 1:1 ROI** | Session-owned full-residency SDR pipelines across **Metal, D3D11, and GLES 3.1**, precompiled `.metallib` blobs, zero-copy uploads, GPU admission for raster photos & 1:1 zoomed ROI tiles, HDR GPU acceleration, and batched Core ML / DirectML DualDn inference. |
+| 🚀 **Highway SIMD, strip-mining & 3-stage batch** | Strip-mined CPU spatial filters (cutting ~733 MiB temp planes @ 24 MP), dynamic-dispatch **Google Highway** SIMD, unified `CpuExecutor` + parallel LibRaw/VNG decode, faster 16-bit lossless PNG export, native GPU display surfaces, and **3-stage concurrent batch export** on macOS & Windows. |
+| 🗄️ **SQLite WAL storage & persistent CLI/MCP** | Vendored **SQLite 3.54.1** WAL persistence (`edits.db` / `presets.db`) with one-time lossless migration from legacy JSON stores, `RFB1` binary TLV C ABI, and a persistent CLI/MCP worker retaining caches across exact renders. |
+| 📱 **Phone HDR & MPF JPEG compatibility** | Relaxed EXIF/TIFF gates for Xiaomi 15 Ultra & WeChat LivePhoto HDR JPEGs, supported `<rdf:Seq><rdf:li>` 3-channel dual-metadata XMP (iOS 18/26), imported single-stream orphan-GainMap JPEGs as SDR, and anchored SDR MPF primary bounds to actual JPEG EOI. |
+| 📷 **Sony SSH lockout protection & GPU parity** | Capped Android Sony SSH auth to a single credential attempt per connect (preventing `pam_tally2` lockout on α7 V), and fixed iOS banded Metal `BasicToneV3` truncation, cross-backend `applyHsl` precision, and Metal/GLES shader barriers. |
 
-Active `0.14.0` SDR fields write edit JSON schema `20` (rejected by `0.13.x`
-and earlier; edits leaving `0.14.0` fields at defaults still emit schema
-`<= 18`). Recent releases (`0.12`–`0.13`) also brought **Tone Curve v2**
-(free endpoint X/Y, Luminosity mode and 4-band parametric curves), **Color
-Grading v2** with WB Eyedropper and raster relative WB, a **quantitative
-sampling & 5-overlay inspection suite**, continuous **0–100% DualDn AI denoise
-blend**, **Sony SSH Access Auth & α7M5 dual-slot import**, iOS 16-bit PNG
-export, and opt-in redacted diagnostic logging. See the
-[0.14.1 release notes](docs/releases/v0.14/v0.14.1.md) for full details,
+SDR edit JSON schema stays at `20` (active `0.14.0+` fields are rejected by
+`0.13.x` and earlier; edits leaving those fields at defaults still emit schema
+`<= 18`), while upgraded clients migrate edit and preset stores into SQLite
+WAL databases (`edits.db` / `presets.db`, not read back by `0.14.x` or
+earlier). Recent `0.14` releases also introduced **Camera Calibration**,
+**Point Color**, **Selective Color**, **Classic B&W 8-Channel Mixer**,
+**Halation / Bloom / Negative Asymmetric Grain**, **GPU spatial detail &
+Defringe**, **on-demand desktop AI denoise model downloads**, and **Sony QR
+Wi-Fi connect**. See the
+[0.15.0 release notes](docs/releases/v0.15/v0.15.0.md) for full details,
 compatibility boundaries and known limits.
 
 ## Screenshots
@@ -280,7 +281,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 ## Documentation
 
 - [Documentation index](docs/README.md): guides, references and design documents
-- [Release notes (v0.14.1)](docs/releases/v0.14/v0.14.1.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.15.0)](docs/releases/v0.15/v0.15.0.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md)
 

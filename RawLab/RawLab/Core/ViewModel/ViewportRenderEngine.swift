@@ -111,12 +111,14 @@ final class ViewportRenderEngine {
         histogramInput: Sony2FujiProcessor.Buffer? = nil
     ) {
         guard let vm = viewModel else { return }
-        guard key.quality == .final, vm.previewImage != nil, vm.comparisonReferenceKey == key.referenceKey,
+        guard key.quality == .final, (vm.previewSurface != nil || vm.previewImage != nil), vm.comparisonReferenceKey == key.referenceKey,
               !key.settings.isHDREditing || key.settings.hdr?.missingResourceMessage == nil else { return }
         let entry = RawEditorViewModel.CompletedPreview(
             key: key,
-            previewImage: vm.previewImage,
-            basePreviewImage: vm.basePreviewImage,
+            previewImage: vm.canvasState.storedPreviewImage,
+            previewSurface: vm.previewSurface,
+            basePreviewImage: vm.canvasState.storedBasePreviewImage,
+            basePreviewSurface: vm.basePreviewSurface,
             histogram: key.includeHistogram ? vm.histogram : nil,
             histogramInput: histogramInput,
             baseHistogram: vm.baseHistogram,
@@ -155,6 +157,18 @@ final class ViewportRenderEngine {
         guard let index = completedPreviewCache.firstIndex(where: { $0.key == key }) else { return }
         completedPreviewCache[index].histogram = histogram
         completedPreviewCache[index].histogramInput = nil
+    }
+
+    func storeMaterializedPreviewImage(_ image: UIImage, for surface: IOSurfaceFrame) {
+        for index in completedPreviewCache.indices where completedPreviewCache[index].previewSurface === surface {
+            completedPreviewCache[index].previewImage = image
+        }
+    }
+
+    func storeMaterializedBasePreviewImage(_ image: UIImage, for surface: IOSurfaceFrame) {
+        for index in completedPreviewCache.indices where completedPreviewCache[index].basePreviewSurface === surface {
+            completedPreviewCache[index].basePreviewImage = image
+        }
     }
 
     // MARK: - Detail Lifecycle & Memory Reclamation
@@ -835,7 +849,9 @@ final class ViewportRenderEngine {
                     let px1 = max(px0 + 1, min(fullCG.width, rx1))
                     let py1 = max(py0 + 1, min(fullCG.height, ry1))
                     let cropRect = CGRect(x: px0, y: py0, width: px1 - px0, height: py1 - py0)
-                    guard let tileCG = fullCG.cropping(to: cropRect) else { continue }
+                    guard let tileCG = autoreleasepool(invoking: {
+                        ViewportTileCache.makeCompactTileImage(from: fullCG, cropRect: cropRect)
+                    }) else { continue }
                     slices.append(PhotoDetailOverlay(
                         cgImage: tileCG,
                         beforeCGImage: reuseNeutralAsBefore ? tileCG : nil,

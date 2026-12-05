@@ -525,6 +525,7 @@ void testDefringeEdgeVsFlatPatches() {
     checkMode(SONY2FUJI_INPUT_DISPLAY_BUFFER, 0, SONY2FUJI_GPU_OFF, "DisplayBuffer Raster");
     if (rawlabtest::nativeGpuAvailable()) {
         checkMode(SONY2FUJI_INPUT_BUFFER, 1, SONY2FUJI_GPU_FORCE, "LinearBuffer ForceGPU");
+        checkMode(SONY2FUJI_INPUT_DISPLAY_BUFFER, 0, SONY2FUJI_GPU_FORCE, "DisplayBuffer ForceGPU");
     }
 }
 

@@ -9,7 +9,7 @@ struct MacFilmOpticsControls: View {
     }
 
     @Environment(\.locale) private var localizationLocale
-    @ObservedObject var model: EditorModel
+    @Bindable var model: EditorModel
     let kind: Kind
 
     private var parameters: [FilmOpticsParameter] {
