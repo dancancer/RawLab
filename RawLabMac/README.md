@@ -38,7 +38,7 @@ v0.5.0 新增逐照片本机调整记忆和“使用当前调整批量导出”�
 The left pane is the neutral render and the right pane is Velvia. Film selection and exposure, tone, color, white balance and sharpening controls are grouped at the bottom.
 
 ## 构建和启动 / Build and Launch
-镜头工具提供独立的畸变矫正、横向色差校正、自动/手动匹配和自动裁边，默认关闭校正。配置随逐照片编辑保存，批量自动模式逐张匹配；中性对照不校正。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)。紫绿去边暂未实现。
+镜头工具提供独立的畸变矫正、横向色差校正、自动/手动匹配和自动裁边，默认关闭校正。配置随逐照片编辑保存，批量自动模式逐张匹配；中性对照不校正。离线数据库、依赖和功能边界见[跨平台说明](../docs/reference/platforms/lens-correction.md)。紫绿去边暂未实现。
 
 
 v0.11.0 构建 20 引入 Processing v3（±5 EV SDR 曝光、局部明暗高光阴影及校验后可回滚升级）、浏览器的已编辑铅笔标记与效果缩略图、Sony RAW `4:3 / 16:9 / 1:1` 全传感器画幅显影、16 位渲染型 DNG 内嵌预览图、移动端 RGB 分通道曲线与镜头暗角开关的跨端保留，以及自动/手动存储清理、损坏存储隔离和编辑/更新可靠性修复。功能与限制见 [v0.11.0 发布说明](../docs/releases/v0.11/v0.11.0.md)。
@@ -297,7 +297,7 @@ See the [color contract](../lutools/docs/color-contract.md) for working spaces, 
 新打开且没有旧编辑记录的 X3F 默认使用“正常显影”。“处理设置”可以切换到原有的伪红外模式，
 切换保留曝光、外观和其他调整。旧编辑记录缺少模式字段时仍使用旧模式，重置调整不会更换模式。
 正常模式支持 DP1S 的标定近似，以及 Merrill、Quattro 的已验证参数组合；尚未验证的机型或保存参数
-会报错，可以改用旧模式。具体范围见 X3F 显影契约 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)。
+会报错，可以改用旧模式。具体范围见 [X3F 显影契约](../lutools/docs/x3f-rendering.md)。
 
 Normal rendering is the default for fresh X3F edits. Processing Settings also offers
 the previous false-color mode, and old records retain that mode. The current renderer

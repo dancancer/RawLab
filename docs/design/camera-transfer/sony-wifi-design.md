@@ -354,7 +354,7 @@ FTP 与主动下载进入同一个 Store，可在完成后按完整内容去重�
   忘记配对只删除本应用的记录和网络配置，不擅自清空相机或系统的其他配对。
 - 只连接用户选择的局域网候选。SSDP/XML/HTTP 返回值不可信：限制解析、禁用外部实体，拒绝越界的下载地址和跳转。
   不把相机 Wi-Fi 密码、序列号、SSID、文件名、照片/EXIF 或原始协议日志加入统计，遵守
-  现有统计合同 (`docs/reference/rum-analytics.md` in git history `079a60a7b`)。
+  [现有统计合同](../../reference/rum-analytics.md)。
 
 ## 7. 平台约束
 

@@ -4,7 +4,7 @@
 
 Normal X3F rendering is a separate display-referred input path. Its saved
 rendering baseline, supported camera/settings combinations and legacy compatibility
-are defined by the X3F rendering contract (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`). The scene-linear RAW
+are defined by the [X3F rendering contract](x3f-rendering.md). The scene-linear RAW
 rules below continue to apply to ordinary RAW and legacy X3F.
 
 The C API session and CLI keep their scene-mode default for compatibility. New
@@ -36,7 +36,7 @@ still bypasses full demosaic; enabling FBDD still forces full-size processing.
 VNG reduces directional color structure in the evaluated high-ISO Bayer scene but
 can increase false color on fine patterns; it is not a universal quality claim.
 Ordinary edits and resets do not upgrade old records. The
-processing-version compatibility contract (`lutools/docs/processing-version.md` in git history `079a60a7b`) defines the
+[processing-version compatibility contract](processing-version.md) defines the
 released baseline, strict rejection and explicit conversion semantics.
 
 Default 0 EV is a declared scene-development baseline: **+0.7 EV plus valid DNG BaselineExposure**. The +0.7 is a workflow starting point, inspired by darktable's scene defaults, NOT sensor calibration or a claim that every camera needs this exact offset. DNG metadata is applied once (DJI fixture: +0.35, total +1.05 EV; Sony without that tag: +0.7 EV). Missing/sentinel/non-finite/out-of-range metadata falls back to zero metadata offset. User +1 EV still doubles the linear input. The default never decodes or meters the embedded JPEG. We deliberately do not undo a photographer's EXIF ExposureBiasValue, and do not invent undocumented camera-specific dynamic-range compensation.
@@ -250,7 +250,7 @@ it is zero in protected highlight regions and is applied only once, before the
 existing lens/orientation/display path. Negative and super-white linear values
 remain representable. AI bypasses FBDD, wavelet and display-chroma denoising;
 sharpening and later edits keep their existing order. Full protocol and cache
-identity rules are in the DualDn contract (`docs/architecture/dualdn-inline-denoise.md` in git history `079a60a7b`).
+identity rules are in [the DualDn contract](../../docs/architecture/dualdn-inline-denoise.md).
 
 
 1. Decode RAW to linear RGB with the selected exposure baseline, or inverse-sRGB-decode an explicitly tagged raster buffer. Buffer inputs receive neither RAW metadata nor the +0.7 baseline.
@@ -774,7 +774,7 @@ generation captured for the entire preview request, so replacing work before JNI
 entry also cancels it; cancellation does not change the latest editing parameters.
 For the consolidated session serialization, concurrent callback invocation, and
 stage-by-stage cancellation contract, see
-processing-concurrency.md (`lutools/docs/processing-concurrency.md` in git history `079a60a7b`).
+[processing-concurrency.md](processing-concurrency.md).
 
 `sony2fuji_session_set_viewport_preview` is a separate, default-off session opt-in
 for PREVIEW+BUFFER only, without changing request v2. It reduces linear input before

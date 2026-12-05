@@ -89,7 +89,7 @@ proxy-libintl; Android also links GNU libiconv/libcharset, Windows bundled TRE.
 Their original license texts accompany the clients. Pinned source URLs, hashes,
 the iOS GLib availability-probe adjustment and complete rebuild commands live in
 `lutools/cmake/lens-dependencies.json`, `build-lens-dependencies.py` and
-the native platform notes (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`). Preserve those sources
+[the native platform notes](platforms/lens-correction.md). Preserve those sources
 and the application's corresponding source when redistributing a binary.
 
 The optional edit JSON CLI adapter uses unmodified nlohmann JSON 3.12.0 (MIT).
@@ -115,7 +115,7 @@ model license's noncommercial terms. Free availability of RawLab does not grant
 commercial model rights to downstream users.
 
 Model revision, original weight SHA-256, conversion protocol and packaging
-boundaries are recorded in the DualDn contract (`docs/architecture/dualdn-inline-denoise.md` in git history `079a60a7b`).
+boundaries are recorded in [the DualDn contract](../architecture/dualdn-inline-denoise.md).
 The catalog pins the exact converted package checksums, and each downloadable
 model archive retains its upstream license files. The separate CI numerical
 replay tensor archive (`scripts/ci/ai-replay-tensors.json`, hosted on `assets-v1`

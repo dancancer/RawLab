@@ -1,5 +1,5 @@
 # RawLab Windows
-镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)。`build-remote.py --workspace C:/RawLabBuild/<feature>` 可隔离远程构建目录。
+镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见[跨平台说明](../docs/reference/platforms/lens-correction.md)。`build-remote.py --workspace C:/RawLabBuild/<feature>` 可隔离远程构建目录。
 
 
 原生 WPF / .NET 8 Windows x64 客户端，复用 Mac 版的 C++ / LibRaw 显影管线。
@@ -53,7 +53,7 @@ libtiff 4.7.1 源码。
 正常 X3F 显影还需要 Rust 1.88+（CI 使用 1.99.1）、`x86_64-pc-windows-msvc`
 目标、`rust-docs`、Python 3.11+ 和宿主 libclang。若 libclang 不在默认搜索路径，
 通过 `LIBCLANG_PATH` 指向 DLL 所在目录。构建会打包 X3F 依赖与 Rust 运行库许可；
-支持的机型、保存参数和旧版兼容边界见 X3F 契约 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)。
+支持的机型、保存参数和旧版兼容边界见 [X3F 契约](../lutools/docs/x3f-rendering.md)。
 
 ```powershell
 ./RawLabWindows/build.ps1 -Test
@@ -122,7 +122,7 @@ AI 准备、预览和导出失败时自动保存本地诊断，最近 20 份存�
 AI 不支持 CPU 模式。普通显影选择 CPU 时，AI 仍请求硬件 DirectML；Auto 和 Force
 的神经网络失败都直接报错，软件适配器和不可用硬件不能替代硬件 GPU。
 官方 ISP 始终使用 CPU。DirectML 要求可用的 D3D12 硬件和驱动；普通显影的 D3D11
-后端与 AI 推理后端分别记录。算法边界见接入契约 (`docs/architecture/dualdn-inline-denoise.md` in git history `079a60a7b`)。
+后端与 AI 推理后端分别记录。算法边界见[接入契约](../docs/architecture/dualdn-inline-denoise.md)。
 
 带模型构建的 `-Test` 会加入 DirectML 数值检查及 AI 窗口生命周期检查。
 完整照片验证需要另行使用受支持样片运行 `dualdn_probe`，再执行测试程序的

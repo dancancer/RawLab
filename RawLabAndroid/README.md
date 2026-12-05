@@ -1,5 +1,5 @@
 # RawLab Android
-镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)。
+镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见[跨平台说明](../docs/reference/platforms/lens-correction.md)。
 源依赖构建当前支持 macOS/Linux 主机，需要 Python 3.11+、POSIX shell 和 make。Windows 主机的 GNU libiconv 交叉构建尚未支持；不要将 Windows 托管检查当作 Android 原生构建通过。
 
 
@@ -133,7 +133,7 @@ and host libclang. Install the `aarch64-linux-android` and `x86_64-linux-android
 targets plus `rust-docs`; set `LIBCLANG_PATH` when libclang is outside the standard
 search path. CMake selects the matching NDK compiler and API sysroot. The APK
 includes X3F dependency and Rust runtime notices. See the shared
-X3F contract (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`) for supported cameras/settings.
+[X3F contract](../lutools/docs/x3f-rendering.md) for supported cameras/settings.
 
 在 Android Studio 中打开此目录，或安装官方 SDK command-line tools 后执行：
 

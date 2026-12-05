@@ -120,7 +120,7 @@
 - **色彩科学**：**相机校准**（阴影色调与 RGB 三原色色相/饱和度）、**点颜色**（最多 8 组色板）、**可选颜色**（9 组 CMYK 相对/绝对调节）、**经典黑白 8 通道混合器**、画布取样 HSL 与**色彩分级 v2**（分区明度、全局色轮、混合与平衡）。
 - **空间细节与胶片光学**：GPU 加速**纹理（Texture）**、**亮度锐化 USM v2**（半径 / 细节 / 边缘蒙版）、RAW 与普通图**紫/绿去边**、暗角、**光晕（Halation）**、**柔光（Bloom）**与**负片非对称颗粒**（`135` / `120` 画幅预设与自定义微粒）。
 - 线性光域小波降噪（亮度、色度与粗层色斑）及 Apple Silicon macOS（Core ML）/ Windows x64（DirectML）**按需下载硬件 GPU AI 降噪**（支持 0–100% DualDn 连续混合；首次使用时应用内显式下载，无 CPU 神经网络回退，Intel Mac 不含此功能，模型保留[独立非商用许可](reference/licensing.md)）。
-- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 X3F 显影说明 (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)）。
+- 镜头畸变/色差/暗角校正、裁切、旋转、水平拉直、翻转与透视校正，以及 Sigma DP1S、Merrill 与 Quattro 范围 X3F 普通显影（详见 [X3F 显影说明](../lutools/docs/x3f-rendering.md)）。
 
 </details>
 
@@ -148,7 +148,7 @@
 - Sony Wi-Fi 相机导入（二维码扫码直连、SSH 访问认证、双卡槽导入、断线增量续传与 JPEG 缩放）与无线联机实拍（点按对焦、对焦区域切换、α7C II 实测与 ZV-E10 优化流程），Android 端**正式支持**，iOS 端处于**预览**状态。
 - **量化取样与非破坏视觉检视套件**：实时局部 `RGB + HSB` 读数、直方图亮度游标、最多 4 个跟随几何变换的对比锚点，以及 5 种非破坏视口检视层（素描明度、冷暖黑白反差、过饱和热力图、肤色色相放大、50% 中性灰视觉休整层）。
 - 逐照片本机编辑记忆、照片集合与参数冻结的可恢复批量导出（支持取消和失败重试）。
-- 全平台「已编辑」铅笔标记与效果缩略图，1:1 视口分块缩放，桌面端「编辑 / 选片 / 纯预览」三模式工作区，以及默认关闭的脱敏故障诊断日志（契约说明 (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`)）。
+- 全平台「已编辑」铅笔标记与效果缩略图，1:1 视口分块缩放，桌面端「编辑 / 选片 / 纯预览」三模式工作区，以及默认关闭的脱敏故障诊断日志（[契约说明](reference/diagnostic-logging.md)）。
 - 支持系统打开方式、文件拖放与系统分享（多选直接进入集合）。
 - 内置六种界面语言：简体中文、English、日本語、Deutsch、Español、Français。
 
@@ -205,8 +205,8 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [总文档索引](README.md) · [v0.14.1 发布说明（构建 27）](releases/v0.14/v0.14.1.md) · [更新日志](../CHANGELOG.md)
-- [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · 镜头校正 (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`) · [LUT 来源审计](luts/README.md)
+- [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.14.1 发布说明（构建 27）](releases/v0.14/v0.14.1.md) · [更新日志](../CHANGELOG.md)
+- [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - 产品路线图 (`docs/architecture/roadmap.md` in git history `079a60a7b`) · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
 - 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
 - 已编辑预览设计 (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`) · HDR 照片技术方案 (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) · Android/Windows HDR 范围 (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`)
@@ -218,7 +218,7 @@ bash lutools/build.sh ios
 
 ## 隐私声明
 
-所有照片显影与编辑均在你的设备本地完成。应用默认启用匿名使用统计（可在设置中随时关闭），统计事件绝不包含照片内容、预览图、文件名、路径或 EXIF 信息；详见使用统计契约 (`docs/reference/rum-analytics.md` in git history `079a60a7b`)。可选的详细故障诊断日志录制默认关闭，开启后仅在 30 分钟租约内记录并自动擦除本地目录路径与媒体文件名，且仅在你主动导出或上传时离开本机；详见故障诊断日志契约 (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`)。
+所有照片显影与编辑均在你的设备本地完成。应用默认启用匿名使用统计（可在设置中随时关闭），统计事件绝不包含照片内容、预览图、文件名、路径或 EXIF 信息；详见[使用统计契约](reference/rum-analytics.md)。可选的详细故障诊断日志录制默认关闭，开启后仅在 30 分钟租约内记录并自动擦除本地目录路径与媒体文件名，且仅在你主动导出或上传时离开本机；详见[故障诊断日志契约](reference/diagnostic-logging.md)。
 
 ## 开源许可
 

@@ -165,7 +165,7 @@ compatibility boundaries and known limits.
   [separate noncommercial licenses](docs/reference/licensing.md).
 - Lens correction (distortion, TCA, vignetting), crop, rotate, straighten, flip
   and perspective correction, plus normal X3F rendering for supported Sigma
-  DP1S, Merrill and Quattro files (scope and limits (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)).
+  DP1S, Merrill and Quattro files ([scope and limits](lutools/docs/x3f-rendering.md)).
 
 </details>
 
@@ -205,7 +205,7 @@ compatibility boundaries and known limits.
   settings, cancellation and retry.
 - Pencil markers and thumbnails showing your adjustments, 1:1 viewport ROI
   zoom, desktop Edit / Select / Preview workspaces, and opt-in redacted
-  diagnostic logging (contract (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`)).
+  diagnostic logging ([contract](docs/reference/diagnostic-logging.md)).
 - System Open With, file drop and photo sharing; multiple photos open as a
   collection.
 - Six interface languages: English, 简体中文, 日本語, Deutsch, Español and
@@ -297,11 +297,11 @@ forks run on hosted CI.
 Editing happens entirely on your device. Anonymous usage statistics are
 on by default and can be turned off in the app. They never include photos,
 previews, file names, paths or EXIF data. See the
-usage statistics contract (`docs/reference/rum-analytics.md` in git history `079a60a7b`). Optional
+[usage statistics contract](docs/reference/rum-analytics.md). Optional
 diagnostic session recording is off by default, bounded to a 30-minute lease,
 redacts local paths and media file names, and stays offline unless you
 explicitly export or upload a bundle; see the
-diagnostic logging contract (`docs/reference/diagnostic-logging.md` in git history `079a60a7b`).
+[diagnostic logging contract](docs/reference/diagnostic-logging.md).
 
 ## License
 

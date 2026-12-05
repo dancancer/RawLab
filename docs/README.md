@@ -27,12 +27,13 @@ published packages, checksums and package provenance.
 - [Edit JSON and Agent interface](../lutools/docs/edit-json.md)
 - [Native DCP look](reference/formats/native-dcp-look.md) and [DCP HueSatMap/Metal](reference/formats/dcp-hsm-metal.md)
 - [Universal LUT contract](reference/formats/universal-lut.md), LUT preparation (`lutools/docs/lut-preparation.md` in git history `079a60a7b`) and [Fujifilm LUT compatibility](reference/formats/fuji-lut-compatibility.md)
-- Native-client lens correction (`docs/reference/platforms/lens-correction.md` in git history `079a60a7b`)
-- RUM privacy, events and packaging contract (`docs/reference/rum-analytics.md` in git history `079a60a7b`)
+- [Native-client lens correction](reference/platforms/lens-correction.md)
+- [RUM privacy, events and packaging contract](reference/rum-analytics.md)
 - [Bundled looks and source audit](luts/README.md), [licensing and attribution](reference/licensing.md)
 
 ## Architecture And Design
 
+- [Architecture baseline (synced to `079a60a7b` / 0.15 cut point)](architecture/baseline.md): layered topology, frozen C ABI (`RFB1` TLV / store / GPU surface), SQLite WAL persistence, MCP worker protocol, CI contracts and index of retained authoritative docs
 - [Sony Wi-Fi photo transfer design](design/camera-transfer/sony-wifi-design.md), [experimental desktop tool](../tools/camera-transfer/README.md) and camera vendor SDK survey (`docs/design/camera-transfer/vendor-sdk-survey.md` in git history `079a60a7b`): Sony α7C II protocol and macOS import experiment; other platforms and brands remain outside the implementation
 - UI/UX interaction contract (`docs/design/editor-workspace/ui-ux-interaction-contract.md` in git history `079a60a7b`): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; iteration record (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `079a60a7b`)
 - Edited-photo markers and previews (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`): four-platform pencil markers, saved-effect thumbnails, mobile filters and iOS Recently Opened
@@ -42,10 +43,10 @@ published packages, checksums and package provenance.
 - Workspace sub-requirements (`docs/design/editor-workspace/requirements.md` in git history `079a60a7b`) and native sub-design (`docs/design/editor-workspace/technical-design.md` in git history `079a60a7b`), ITER-02 based on the r4 four-platform prototype
 - Active architecture and performance review, 2026-10-18 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`), with separate historical measurements and current-code static recheck
 - Active cross-camera preset roadmap (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`), including outstanding quality gates
-- Owner transformation ADR, 2026-11-19 (`docs/architecture/adr-2026-11-19-owner-transformation.md` in git history `079a60a7b`): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
+- [Owner transformation ADR, 2026-11-19](architecture/adr-2026-11-19-owner-transformation.md): root causes, overturned decisions, four-wave roadmap exit criteria and settled D1-D7 rulings
 - Edit memory and batch export design (`docs/design/2026-10-09-edit-memory-batch-export/README.md` in git history `079a60a7b`)
 - Phone HDR photo design (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) and Android/Windows scope (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`): four-client gain-map import, basic editing, HDR/SDR previews and compatible JPEG output; supported systems and remaining device coverage are listed in the [0.11.0 release notes](releases/v0.11/v0.11.0.md)
-- Normal X3F rendering (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
+- [Normal X3F rendering](../lutools/docs/x3f-rendering.md): supported Sigma camera families, rendering modes, CPU execution and compatibility limits
 
 ## Releases
 

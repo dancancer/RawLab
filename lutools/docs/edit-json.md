@@ -418,7 +418,7 @@ all four curve canvases shares the render evaluator. CLI capabilities exposes
 The macOS and Windows Agent adapters emit schema 5 and preserve the photo's
 selected identity, including old records restored as version 1. Ordinary
 parameter changes, resets and batch snapshots do not implicitly upgrade it.
-See the processing-version contract (`lutools/docs/processing-version.md` in git history `079a60a7b`) for the compatibility
+See the [processing-version contract](processing-version.md) for the compatibility
 baseline, cache isolation, platform boundaries and explicit conversion policy.
 
 ## V6 phone HDR
@@ -477,7 +477,7 @@ are unsupported. Ordinary display adjustments and compatible looks remain availa
 `--capabilities --json` exposes `result.x3f.normal_available`, the minimum recipe version
 and mode names. Recipe syntax can be normalized without the renderer, while
 normal rendering returns an explicit error in builds without X3F support. Camera
-and saved-parameter admission are described in the X3F contract (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`).
+and saved-parameter admission are described in the [X3F contract](x3f-rendering.md).
 
 ## V8 HDR tone
 

@@ -1,6 +1,6 @@
 # RawLab
 
-Cross-platform RAW/photo editor (`lutools` C++17 core, `Shared/RawLabKit` Swift, `RawLab` iOS, `RawLabMac`, `RawLabAndroid`, `RawLabWindows`, `tools/mcp` Python). Machine-enforced contracts live in `scripts/ci/`.
+Cross-platform RAW/photo editor (`lutools` C++17 core, `Shared/RawLabKit` Swift, `RawLab` iOS, `RawLabMac`, `RawLabAndroid`, `RawLabWindows`, `tools/mcp` Python). Architecture overview: [baseline.md](docs/architecture/baseline.md). Machine-enforced contracts live in `scripts/ci/`.
 
 ## Authorization & Governance
 

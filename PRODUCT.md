@@ -102,7 +102,7 @@ library.
   ProRAW scope (`docs/design/hdr-photos/proraw.md` in git history `079a60a7b`).
 - Supported raster and RAW boundaries include opaque 16-bit integer RGB PNG on all
   four clients, 16-bit RGB TIFF on macOS/iOS/Windows, SDR HEIF on Windows and Android
-  9+, Normal vs. Legacy X3F rendering (X3F scope (`lutools/docs/x3f-rendering.md` in git history `079a60a7b`)),
+  9+, Normal vs. Legacy X3F rendering ([X3F scope](lutools/docs/x3f-rendering.md)),
   full-sensor development for Sony cropped-aspect RAWs, 16-bit linear rendered DNG
   with embedded sRGB thumbnail/preview, and overflow-checked native-size processing
   up to ~2.1 gigapixels (subject to available device memory).
@@ -143,7 +143,7 @@ library.
   camera calibration or a certified match to the author's intended appearance.
   Preserve the [LUT color contract](docs/reference/formats/lut-color-contract-v1.md).
 - Local photo processing and edit storage are distinct from user-controllable
-  usage statistics. The statistics and privacy contract (`docs/reference/rum-analytics.md` in git history `079a60a7b`)
+  usage statistics. The [statistics and privacy contract](docs/reference/rum-analytics.md)
   excludes photo content, previews, file names/paths and EXIF from collection.
 - Roadmap entries and prototypes record intent, not implementation or device
   acceptance. Refer to release records such as the
