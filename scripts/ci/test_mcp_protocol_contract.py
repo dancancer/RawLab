@@ -1,0 +1,280 @@
+"""Cross-language contract guards for rawlab_mcp protocol parity, thin-adapter layering, and store lock filenames."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+C_HEADER = ROOT / "lutools/include/sony2fuji/ffi/sony2fuji_c.h"
+CLI_AGENT_CPP = ROOT / "lutools/src/cli/agent_commands.cpp"
+MCP_PKG_DIR = ROOT / "tools/mcp/src/rawlab_mcp"
+MCP_ADAPTER = MCP_PKG_DIR / "adapter.py"
+MCP_SERVER = MCP_PKG_DIR / "server.py"
+ADJUSTMENT_SPEC = ROOT / "Shared/specs/adjustment-fields-v1.json"
+SCHEMA_DIR = ROOT / "lutools/docs"
+
+FORBIDDEN_MCP_IMPORTS = frozenset({
+    "PIL",
+    "Pillow",
+    "PyOpenColorIO",
+    "colour",
+    "cv2",
+    "imageio",
+    "numpy",
+    "rawpy",
+    "scipy",
+    "skimage",
+})
+EXTRA_PROTOCOL_ERROR_CODES = frozenset({"invalid_recipe"})
+STORE_FILENAMES = ("edits.json", "presets.json")
+WRITE_MODES = frozenset({"w", "a", "x", "r+", "w+", "a+", "x+", "wb", "ab", "xb", "r+b", "w+b", "a+b", "x+b"})
+
+
+def parse_c_status_enum(header_text: str) -> dict[str, int]:
+    """Extract `{ENUM_NAME: int_value}` from `typedef enum sony2fuji_status`."""
+    match = re.search(
+        r"typedef\s+enum\s+sony2fuji_status\s*\{([^}]*)\}\s*sony2fuji_status\s*;",
+        header_text,
+        re.S,
+    )
+    if not match:
+        raise ValueError("Could not locate `typedef enum sony2fuji_status` in header")
+    entries: dict[str, int] = {}
+    next_value = 0
+    for raw_line in match.group(1).splitlines():
+        line = re.sub(r"//.*", "", raw_line).strip().rstrip(",")
+        if not line:
+            continue
+        item = re.match(r"^(SONY2FUJI_STATUS_[A-Z0-9_]+)(?:\s*=\s*(-?\d+))?$", line)
+        if not item:
+            raise ValueError(f"Unexpected enumerator syntax: {line!r}")
+        name = item.group(1)
+        val = int(item.group(2)) if item.group(2) is not None else next_value
+        entries[name] = val
+        next_value = val + 1
+    return entries
+
+
+def status_enum_to_code(enum_name: str) -> str:
+    prefix = "SONY2FUJI_STATUS_"
+    if not enum_name.startswith(prefix):
+        raise ValueError(f"Invalid status enumerator name: {enum_name!r}")
+    return enum_name[len(prefix):].lower()
+
+
+def parse_cli_status_code_map(cpp_text: str) -> dict[str, str]:
+    """Extract `case SONY2FUJI_STATUS_*: return "...";` pairs from `statusCode(...)`."""
+    match = re.search(r"statusCode\s*\(\s*sony2fuji_status\s+\w+\s*\)\s*\{([\s\S]*?)^\}", cpp_text, re.M)
+    if not match:
+        raise ValueError("Could not locate `statusCode(sony2fuji_status ...)` in agent_commands.cpp")
+    return dict(
+        re.findall(r'case\s+(SONY2FUJI_STATUS_[A-Z0-9_]+)\s*:\s*return\s+"([^"]+)"\s*;', match.group(1))
+    )
+
+
+def parse_adapter_constants(py_text: str) -> dict[str, object]:
+    """Extract top-level protocol constants from `adapter.py` via AST (no runtime imports required)."""
+    tree = ast.parse(py_text)
+    found: dict[str, object] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name in {"RECIPE_VERSIONS", "MIN_NATIVE_STATUS", "MAX_NATIVE_STATUS"}:
+                found[name] = ast.literal_eval(node.value)
+            elif name == "VALID_ERROR_CODES":
+                if (
+                    isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == "frozenset"
+                    and len(node.value.args) == 1
+                ):
+                    found[name] = frozenset(ast.literal_eval(node.value.args[0]))
+                else:
+                    found[name] = frozenset(ast.literal_eval(node.value))
+    return found
+
+
+def find_forbidden_mcp_imports(rel_path: str, py_text: str) -> list[str]:
+    """Reject image-decoding or color/curve math libraries inside the thin MCP adapter."""
+    tree = ast.parse(py_text, filename=rel_path)
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root_pkg = alias.name.split(".", 1)[0]
+                if root_pkg in FORBIDDEN_MCP_IMPORTS:
+                    violations.append(f"{rel_path}:{node.lineno}: forbidden import `{alias.name}`")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            root_pkg = node.module.split(".", 1)[0]
+            if root_pkg in FORBIDDEN_MCP_IMPORTS:
+                violations.append(f"{rel_path}:{node.lineno}: forbidden import from `{node.module}`")
+    return violations
+
+
+def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
+    """Reject direct Python writes to `edits.json` or `presets.json` (must delegate to sony2fuji CLI)."""
+    tree = ast.parse(py_text, filename=rel_path)
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        src = ast.unparse(node)
+        if not any(name in src for name in STORE_FILENAMES):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "open":
+            mode = "r"
+            if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+                mode = node.args[1].value
+            for kw in node.keywords:
+                if kw.arg == "mode" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    mode = kw.value.value
+            if any(ch in mode for ch in ("w", "a", "x", "+")) or mode in WRITE_MODES:
+                violations.append(f"{rel_path}:{node.lineno}: direct open() write to desktop store")
+        elif isinstance(func, ast.Attribute) and func.attr in {"write_text", "write_bytes", "replace", "rename", "unlink"}:
+            violations.append(f"{rel_path}:{node.lineno}: direct Path.{func.attr}() mutation of desktop store")
+        elif isinstance(func, ast.Attribute) and func.attr == "open":
+            mode = "r"
+            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                mode = node.args[0].value
+            for kw in node.keywords:
+                if kw.arg == "mode" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    mode = kw.value.value
+            if any(ch in mode for ch in ("w", "a", "x", "+")):
+                violations.append(f"{rel_path}:{node.lineno}: direct Path.open() write to desktop store")
+    # Also forbid os.replace/fcntl/msvcrt locking in rawlab_mcp since locking lives in gui_store.cpp.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in {"fcntl", "msvcrt"}:
+                    violations.append(f"{rel_path}:{node.lineno}: OS file lock `{alias.name}` belongs in lutools gui_store")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in {"fcntl", "msvcrt"}:
+            violations.append(f"{rel_path}:{node.lineno}: OS file lock `{node.module}` belongs in lutools gui_store")
+    return violations
+
+
+def discover_schema_versions(schema_dir: Path) -> set[int]:
+    versions: set[int] = set()
+    for path in schema_dir.glob("edit-json-v*.schema.json"):
+        match = re.match(r"^edit-json-v(\d+)\.schema\.json$", path.name)
+        if match:
+            versions.add(int(match.group(1)))
+    return versions
+
+
+def find_store_lock_parity_violations(root: Path) -> list[str]:
+    """Verify POSIX and Windows lock filenames match across C++, Python, Swift, Kotlin, and C#."""
+    checks = (
+        ("lutools/src/core/gui_store.cpp", ('".edits.lock"', '".presets.lock"', '"edits.json.lock"', '"presets.json.lock"')),
+        ("tools/mcp/src/rawlab_mcp/gui_sync.py", ('".edits.lock"', '".presets.lock"', '"edits.json.lock"', '"presets.json.lock"')),
+        ("Shared/RawLabKit/EditPersistenceCodec.swift", ('".edits.lock"',)),
+        ("Shared/RawLabKit/AdjustmentPresetStore.swift", ('".presets.lock"',)),
+        ("RawLabAndroid/app/src/main/java/com/rawlab/android/settings/EditPersistence.kt", ('".edits.lock"',)),
+        ("RawLabAndroid/app/src/main/java/com/rawlab/android/presets/AdjustmentPresetStore.kt", ('".presets.lock"',)),
+        ("RawLabWindows/Core/EditPersistence.cs", ('".lock"',)),
+        ("RawLabWindows/Core/AdjustmentPresetStore.cs", ('".lock"',)),
+    )
+    violations: list[str] = []
+    for rel, required_tokens in checks:
+        path = root / rel
+        if not path.is_file():
+            violations.append(f"{rel}: missing store lock source file")
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in required_tokens:
+            if token not in text:
+                violations.append(f"{rel}: missing canonical lock filename token {token}")
+    return violations
+
+
+class McpProtocolContractTests(unittest.TestCase):
+    def test_status_enum_matches_cli_and_mcp_adapter(self) -> None:
+        enum_map = parse_c_status_enum(C_HEADER.read_text(encoding="utf-8"))
+        self.assertEqual(enum_map["SONY2FUJI_STATUS_OK"], 0)
+        self.assertGreaterEqual(max(enum_map.values()), 8)
+
+        cli_map = parse_cli_status_code_map(CLI_AGENT_CPP.read_text(encoding="utf-8"))
+        expected_cli_map = {name: status_enum_to_code(name) for name in enum_map}
+        self.assertEqual(cli_map, expected_cli_map, "CLI statusCode() drifted from sony2fuji_status enum")
+
+        constants = parse_adapter_constants(MCP_ADAPTER.read_text(encoding="utf-8"))
+        expected_error_codes = {
+            status_enum_to_code(name) for name, value in enum_map.items() if value != 0
+        } | EXTRA_PROTOCOL_ERROR_CODES
+        self.assertEqual(constants.get("VALID_ERROR_CODES"), expected_error_codes)
+        self.assertEqual(constants.get("MIN_NATIVE_STATUS"), 1)
+        self.assertEqual(constants.get("MAX_NATIVE_STATUS"), max(enum_map.values()))
+
+    def test_adapter_recipe_versions_match_json_schemas(self) -> None:
+        schema_versions = discover_schema_versions(SCHEMA_DIR)
+        self.assertGreaterEqual(len(schema_versions), 20)
+        constants = parse_adapter_constants(MCP_ADAPTER.read_text(encoding="utf-8"))
+        self.assertEqual(constants.get("RECIPE_VERSIONS"), schema_versions)
+
+    def test_mcp_package_stays_thin_cli_adapter(self) -> None:
+        py_files = sorted(MCP_PKG_DIR.glob("*.py"))
+        self.assertGreaterEqual(len(py_files), 6)
+        violations: list[str] = []
+        for path in py_files:
+            rel = path.relative_to(ROOT).as_posix()
+            text = path.read_text(encoding="utf-8")
+            violations.extend(find_forbidden_mcp_imports(rel, text))
+            violations.extend(find_direct_store_writes(rel, text))
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_server_v014_transfer_fields_exist_in_spec(self) -> None:
+        tree = ast.parse(MCP_SERVER.read_text(encoding="utf-8"))
+        declared = None
+        for node in tree.body:
+            if (
+                isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "_V014_TRANSFER_FIELDS"
+            ):
+                declared = ast.literal_eval(node.value)
+                break
+        self.assertIsNotNone(declared, "_V014_TRANSFER_FIELDS missing from server.py")
+        self.assertEqual(len(declared), len(set(declared)), "Duplicate entry in _V014_TRANSFER_FIELDS")
+        spec = json.loads(ADJUSTMENT_SPEC.read_text(encoding="utf-8"))
+        transferable = {
+            entry["field_id"]
+            for entry in spec["fields"]
+            if entry.get("protocol", {}).get("transferable")
+        }
+        missing = sorted(set(declared) - transferable)
+        self.assertEqual(missing, [], f"_V014_TRANSFER_FIELDS missing from adjustment-fields-v1.json: {missing}")
+
+    def test_cross_platform_store_lock_filenames_match(self) -> None:
+        violations = find_store_lock_parity_violations(ROOT)
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_negative_detectors_fail_on_injected_drift(self) -> None:
+        self.assertTrue(find_forbidden_mcp_imports("bad.py", "import numpy as np\n"))
+        self.assertTrue(find_forbidden_mcp_imports("bad.py", "from PIL import Image\n"))
+        self.assertTrue(find_direct_store_writes("bad.py", 'open("Edits/edits.json", "w").write("{}")\n'))
+        self.assertTrue(find_direct_store_writes("bad.py", '(d / "presets.json").write_text("{}")\n'))
+        self.assertTrue(find_direct_store_writes("bad.py", "import fcntl\n"))
+
+        drifted_header = """
+        typedef enum sony2fuji_status {
+            SONY2FUJI_STATUS_OK = 0,
+            SONY2FUJI_STATUS_AI_NOT_READY = 8,
+            SONY2FUJI_STATUS_NEW_ERROR = 9
+        } sony2fuji_status;
+        """
+        parsed = parse_c_status_enum(drifted_header)
+        self.assertEqual(max(parsed.values()), 9)
+        self.assertNotEqual(
+            max(parsed.values()),
+            parse_adapter_constants(MCP_ADAPTER.read_text(encoding="utf-8"))["MAX_NATIVE_STATUS"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

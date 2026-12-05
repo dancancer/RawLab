@@ -1,0 +1,145 @@
+"""Enforce repository hygiene, single-source generator CI gates, and CODEOWNERS sync."""
+
+from __future__ import annotations
+
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+CODEOWNERS = ROOT / ".github/CODEOWNERS"
+PR_TEMPLATE = ROOT / ".github/PULL_REQUEST_TEMPLATE.md"
+
+FORBIDDEN_RAW_SUFFIXES = frozenset({
+    ".3fr", ".arw", ".cr2", ".cr3", ".dcr", ".erf", ".iiq", ".kdc",
+    ".mrw", ".nef", ".nrw", ".orf", ".pef", ".raf", ".rw2", ".srw", ".x3f",
+})
+FORBIDDEN_SECRET_SUFFIXES = frozenset({".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"})
+FORBIDDEN_OS_JUNK_NAMES = frozenset({".DS_Store", "Thumbs.db"})
+FORBIDDEN_DIR_SEGMENTS = frozenset({".agy-staff", ".superpowers", ".venv"})
+FORBIDDEN_LEDGER_NAMES = frozenset({".dsh-kanban.json"})
+FORBIDDEN_PREFIXES = ("build/", "docs/superpowers/")
+BUILD_SUBDIR_RE = re.compile(r"^lutools/build-[^/]+/")
+
+# Explicit non-secret version pin files using `.env` suffix.
+ALLOWED_ENV_FILES = frozenset({"RawLabAndroid/scripts/rum-sdk.env"})
+SECRET_KEY_RE = re.compile(r"(?i)(secret|token|password|api[_-]?key|private[_-]?key|credential)\s*=")
+
+
+def check_tracked_paths(paths: list[str]) -> list[str]:
+    violations: list[str] = []
+    for rel in paths:
+        posix = PurePosixPath(rel)
+        name = posix.name
+        lower_suffix = posix.suffix.lower()
+        parts = set(posix.parts[:-1])
+
+        if name in FORBIDDEN_OS_JUNK_NAMES:
+            violations.append(f"{rel}: OS metadata file must not be tracked")
+        if name in FORBIDDEN_LEDGER_NAMES or (name.lower().endswith(".json") and "kanban" in name.lower()):
+            violations.append(f"{rel}: live kanban/ledger file must not be tracked (use GitHub Issues/Projects)")
+        if parts & FORBIDDEN_DIR_SEGMENTS:
+            violations.append(f"{rel}: local tool/virtualenv directory must not be tracked")
+        if rel.startswith(FORBIDDEN_PREFIXES) or BUILD_SUBDIR_RE.match(rel):
+            violations.append(f"{rel}: forbidden build or ephemeral plan directory")
+        if lower_suffix in FORBIDDEN_RAW_SUFFIXES:
+            violations.append(f"{rel}: real camera RAW file must not be tracked")
+        if lower_suffix in FORBIDDEN_SECRET_SUFFIXES:
+            violations.append(f"{rel}: credential/key file must not be tracked")
+        if (name == ".env" or name.startswith(".env.") or lower_suffix == ".env") and rel not in ALLOWED_ENV_FILES:
+            violations.append(f"{rel}: .env file must not be tracked (secrets belong outside repo)")
+    return violations
+
+
+def parse_codeowners_paths(text: str) -> list[str]:
+    paths: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        paths.append(line.split()[0])
+    return paths
+
+
+def extract_pr_template_codeowners_paths(template_text: str) -> list[str]:
+    """Return any backticked `/...` paths on the CODEOWNERS checklist line (empty if template delegates to file)."""
+    for line in template_text.splitlines():
+        if "CODEOWNERS" in line:
+            return re.findall(r"`(/[^`]+)`", line)
+    return []
+
+
+class RepoGovernanceHygieneTests(unittest.TestCase):
+    def test_no_forbidden_raw_secret_build_or_kanban_files_tracked(self) -> None:
+        tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
+        self.assertGreater(len(tracked), 100)
+        violations = check_tracked_paths(tracked)
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_allowed_env_files_contain_no_secrets(self) -> None:
+        for rel in sorted(ALLOWED_ENV_FILES):
+            path = ROOT / rel
+            self.assertTrue(path.is_file(), f"Remove stale ALLOWED_ENV_FILES entry: {rel}")
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(SECRET_KEY_RE.search(text), f"{rel} appears to contain a secret assignment")
+
+    def test_every_generator_supports_check_and_is_wired_in_ci(self) -> None:
+        generators = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "scripts").glob("*/generate.py"))
+        self.assertGreaterEqual(len(generators), 4)
+        ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
+        missing: list[str] = []
+        for rel in generators:
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            if "--check" not in src:
+                missing.append(f"{rel}: missing --check mode")
+            pattern = re.compile(rf"python3?\s+{re.escape(rel)}\s+[^\n]*--check\b")
+            if not pattern.search(ci_text):
+                missing.append(f"{rel}: not invoked with --check in .github/workflows/ci.yml")
+        self.assertEqual(missing, [], "\n".join(missing))
+
+    def test_pr_template_codeowners_paths_never_drift(self) -> None:
+        owner_paths = parse_codeowners_paths(CODEOWNERS.read_text(encoding="utf-8"))
+        self.assertGreater(len(owner_paths), 0)
+        cited = extract_pr_template_codeowners_paths(PR_TEMPLATE.read_text(encoding="utf-8"))
+        if cited:
+            self.assertEqual(
+                cited,
+                owner_paths,
+                "PR template inline CODEOWNERS paths drifted from .github/CODEOWNERS",
+            )
+
+    def test_negative_hygiene_detector_rejects_forbidden_artifacts(self) -> None:
+        bad_samples = (
+            ".dsh-kanban.json",
+            "docs/kanban-board.json",
+            ".DS_Store",
+            "RawLab/.DS_Store",
+            ".env",
+            "secrets/signing.p12",
+            "certs/release.pem",
+            "samples/DSC00001.ARW",
+            "samples/test.x3f",
+            "lutools/build-macos/sony2fuji",
+            "build/output.app",
+            "docs/superpowers/plan.md",
+            ".agy-staff/state.json",
+            "tools/mcp/.venv/bin/python",
+        )
+        for sample in bad_samples:
+            with self.subTest(sample=sample):
+                self.assertNotEqual(check_tracked_paths([sample]), [], f"Expected rejection for {sample}")
+        self.assertEqual(
+            check_tracked_paths([
+                "RawLabAndroid/scripts/rum-sdk.env",
+                "lutools/tests/fixtures/synthetic.dng",
+                "README.md",
+            ]),
+            [],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
