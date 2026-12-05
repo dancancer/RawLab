@@ -185,9 +185,9 @@ Use `SONY2FUJI_INTENT_PREVIEW` and `preview_long_edge` for previews. Select BUFF
 | 输出尺寸无效 / Invalid output size | NATIVE 或正数 EXACT 尺寸 / NATIVE or positive EXACT dimensions |
 | 内存或延迟过高 / Excessive memory or latency | 有界预览、串行队列、释放缓冲 / Bounded previews, serial work and buffer release |
 
-[公共头文件](../../include/sony2fuji/ffi/sony2fuji_c.h)是当前接口依据；[C API 说明](../../include/sony2fuji/ffi/sony2fuji_c.h)中的历史示例应与头文件和本页核对。[色彩约定](../../docs/color-contract.md)定义 LUT 输入及白平衡行为。
+[公共头文件](../../include/sony2fuji/ffi/sony2fuji_c.h)是当前接口依据；[C API 说明](../../include/sony2fuji/ffi/sony2fuji_c.h)中的历史示例应与头文件和本页核对。色彩约定 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)定义 LUT 输入及白平衡行为。
 
-The [public header](../../include/sony2fuji/ffi/sony2fuji_c.h) is the current interface reference. Cross-check historical examples in the [C API notes](../../include/sony2fuji/ffi/sony2fuji_c.h) against the header and this page. The [color contract](../../docs/color-contract.md) defines LUT input and white-balance behavior.
+The [public header](../../include/sony2fuji/ffi/sony2fuji_c.h) is the current interface reference. Cross-check historical examples in the [C API notes](../../include/sony2fuji/ffi/sony2fuji_c.h) against the header and this page. The color contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`) defines LUT input and white-balance behavior.
 
 2026-10-09 已完成三个架构的 XCFramework、模拟器 Debug 应用和未签名设备 Release 应用构建；iOS 模拟器上 9 款相机通过 RAW/白平衡回归，其中 3 款通过 Metal 回归，并通过真实 Sony RAW 的应用导出测试。Nikon HE* 样片按预期返回不支持错误。详见相机兼容性验证记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `185f0fcc1`)。设备构建通过不等于真机运行或内存验证。
 

@@ -2,7 +2,7 @@
 
 This is the project procedure for local checks, automatic CI and requested
 verification. [Development rules](../../AGENTS.md) and
-[integration rules](integration-workflow.md) use this procedure; workflow changes
+integration rules (`docs/process/integration-workflow.md` in git history `185f0fcc1`) use this procedure; workflow changes
 must update it together with the executable policy tests.
 
 The [workflow](../../.github/workflows/ci.yml) verifies PRs targeting `development`,

@@ -90,6 +90,6 @@ RAW 浮点中间文件缓存到本目录的 `.cache/`。更换源 RAW、核心�
 
 ## 来源
 
-- 本仓库的 [色彩约定](../../lutools/docs/color-contract.md) 和 `color_converter.cpp`：工作空间矩阵及 F-Log2 数值约定。
+- 本仓库的 色彩约定 (`lutools/docs/color-contract.md` in git history `185f0fcc1`) 和 `color_converter.cpp`：工作空间矩阵及 F-Log2 数值约定。
 - [Fujifilm 官方 LUT 页面](https://www.fujifilm-x.com/global/support/download/lut/)：参考 LUT 来源背景；本地文件用于比较，不等同于已确认其开源许可。
 - [Bjorn Ottosson 的 Oklab 原始说明](https://bottosson.github.io/posts/oklab/)：采用作者公开为 public domain 的线性 sRGB / Oklab 转换公式。

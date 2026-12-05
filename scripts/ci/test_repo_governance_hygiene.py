@@ -20,8 +20,9 @@ FORBIDDEN_RAW_SUFFIXES = frozenset({
 FORBIDDEN_SECRET_SUFFIXES = frozenset({".jks", ".key", ".keystore", ".p12", ".pem", ".pfx"})
 FORBIDDEN_OS_JUNK_NAMES = frozenset({".DS_Store", "Thumbs.db"})
 FORBIDDEN_DIR_SEGMENTS = frozenset({".agy-staff", ".superpowers", ".venv"})
-FORBIDDEN_LEDGER_NAMES = frozenset({".dsh-kanban.json"})
-FORBIDDEN_PREFIXES = ("build/", "docs/superpowers/")
+FORBIDDEN_LEDGER_NAMES = frozenset({".dsh-kanban.json", "PROJECT_SUMMARY.md"})
+FORBIDDEN_PREFIXES = ("build/", "docs/superpowers/", "docs/integration/", "docs/archive/", ".impeccable/review/")
+FORBIDDEN_LEDGER_MD_RE = re.compile(r"(?:^|/)(?:.*task-table.*|pr\d+-alignment.*)\.md$", re.I)
 BUILD_SUBDIR_RE = re.compile(r"^lutools/build-[^/]+/")
 
 # Explicit non-secret version pin files using `.env` suffix.
@@ -39,8 +40,8 @@ def check_tracked_paths(paths: list[str]) -> list[str]:
 
         if name in FORBIDDEN_OS_JUNK_NAMES:
             violations.append(f"{rel}: OS metadata file must not be tracked")
-        if name in FORBIDDEN_LEDGER_NAMES or (name.lower().endswith(".json") and "kanban" in name.lower()):
-            violations.append(f"{rel}: live kanban/ledger file must not be tracked (use GitHub Issues/Projects)")
+        if name in FORBIDDEN_LEDGER_NAMES or (name.lower().endswith(".json") and "kanban" in name.lower()) or FORBIDDEN_LEDGER_MD_RE.search(rel):
+            violations.append(f"{rel}: live kanban/ledger/obsolete summary file must not be tracked (use GitHub Issues/Projects)")
         if parts & FORBIDDEN_DIR_SEGMENTS:
             violations.append(f"{rel}: local tool/virtualenv directory must not be tracked")
         if rel.startswith(FORBIDDEN_PREFIXES) or BUILD_SUBDIR_RE.match(rel):
@@ -125,6 +126,12 @@ class RepoGovernanceHygieneTests(unittest.TestCase):
             "lutools/build-macos/sony2fuji",
             "build/output.app",
             "docs/superpowers/plan.md",
+            "docs/integration/editing-iteration/README.md",
+            "docs/archive/README.md",
+            "Shared/strings/pr74-alignment.md",
+            "docs/b-task-table.md",
+            "lutools/PROJECT_SUMMARY.md",
+            ".impeccable/review/ios-editor-v4/README.md",
             ".agy-staff/state.json",
             "tools/mcp/.venv/bin/python",
         )

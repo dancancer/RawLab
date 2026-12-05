@@ -80,7 +80,7 @@ library.
   RAW-only without a vignetting switch on macOS and Windows, while Bayer HDR RAW
   camera development exposes vignetting on desktop), looks, master recipes and user
   presets. Input formats, export formats and available controls remain platform-
-  and mode-specific; use the [rendering contract](lutools/docs/color-contract.md)
+  and mode-specific; use the rendering contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`)
   and platform guides linked from [the documentation index](docs/README.md).
 - HDR editing is available across all four clients (macOS 15+, iOS, Android API 34+
   display with SDR fallback, and Windows FP16 scRGB with SDR fallback), supporting
@@ -96,10 +96,10 @@ library.
   for compatible Bayer RAW HDR on Apple Silicon macOS and Windows). Exports include
   gain-map HDR JPEG on all four clients, HDR HEIF on supported macOS/iOS runtimes,
   and SDR JPEG / 16-bit PNG / 16-bit linear rendered DNG. Boundaries are recorded in
-  the [HDR design](docs/design/hdr-photos/technical-design.md),
-  [Android/Windows HDR scope](docs/design/hdr-photos/android-windows.md),
-  [camera RAW HDR scope](docs/design/hdr-photos/camera-raw.md) and
-  [ProRAW scope](docs/design/hdr-photos/proraw.md).
+  the HDR design (`docs/design/hdr-photos/technical-design.md` in git history `185f0fcc1`),
+  Android/Windows HDR scope (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`),
+  camera RAW HDR scope (`docs/design/hdr-photos/camera-raw.md` in git history `185f0fcc1`) and
+  ProRAW scope (`docs/design/hdr-photos/proraw.md` in git history `185f0fcc1`).
 - Supported raster and RAW boundaries include opaque 16-bit integer RGB PNG on all
   four clients, 16-bit RGB TIFF on macOS/iOS/Windows, SDR HEIF on Windows and Android
   9+, Normal vs. Legacy X3F rendering ([X3F scope](lutools/docs/x3f-rendering.md)),
@@ -115,14 +115,14 @@ library.
   JPEG resize/recompress) and foreground still-photo tethered shooting (live view,
   shutter, parameter read/write, tap-to-focus, live focus frames with lock
   confirmation, and focus area controls). See
-  [mobile camera workspaces](docs/design/camera-transfer/android-camera-ui.md).
+  mobile camera workspaces (`docs/design/camera-transfer/android-camera-ui.md` in git history `185f0fcc1`).
 - Source photos remain read-only. Persisted edits, presets and batch settings
   preserve their versioned meaning. Opening a pre-v3 SDR non-recipe edit can start
   an automatic appearance-preserving migration: fit the new parameters, validate the
   full-source render, and atomically retain the original settings before adoption.
   Excessive error keeps the old version; a persistent rollback restores the entire
   original edit and stops automatic retries for that photo. See the
-  [migration contract](lutools/docs/processing-migration.md). Corrupt edit records,
+  migration contract (`lutools/docs/processing-migration.md` in git history `185f0fcc1`). Corrupt edit records,
   presets, looks or batch journals are quarantined individually so the rest of the
   library remains usable; batch records retain up to 30 days / 100 jobs and tether
   records 90 days, while camera originals and Android system-opened private copies
@@ -131,7 +131,7 @@ library.
   thumbnails; iOS and Android add All/Edited/Unedited filters, and iOS Recently
   Opened retains up to 100 photos (~2 GiB of bounded local copies; removing a recent
   record preserves the original photo and saved adjustments). See the
-  [edited-photo preview contract](docs/design/editor-workspace/edited-photo-previews.md).
+  edited-photo preview contract (`docs/design/editor-workspace/edited-photo-previews.md` in git history `185f0fcc1`).
 - Preview and export follow the same processing semantics. A reduced preview is
   not evidence of full-resolution quality, and numerical correctness is distinct
   from a subjective preference for a look.
@@ -141,9 +141,9 @@ library.
   fall back to CPU neural inference. Device support must be verified separately.
 - LUT compatibility settings describe declared color assumptions, not measured
   camera calibration or a certified match to the author's intended appearance.
-  Preserve the [LUT color contract](docs/reference/formats/lut-color-contract-v1.md).
+  Preserve the LUT color contract (`docs/reference/formats/lut-color-contract-v1.md` in git history `185f0fcc1`).
 - Local photo processing and edit storage are distinct from user-controllable
-  usage statistics. The [statistics and privacy contract](docs/reference/rum-analytics.md)
+  usage statistics. The statistics and privacy contract (`docs/reference/rum-analytics.md` in git history `185f0fcc1`)
   excludes photo content, previews, file names/paths and EXIF from collection.
 - Roadmap entries and prototypes record intent, not implementation or device
   acceptance. Refer to release records such as the
@@ -168,7 +168,7 @@ components retain the attribution and usage limits recorded in
   establish camera-wide calibration or image-quality claims.
 - [Bundled looks](Shared/BundledLooks/), [master recipes](Shared/master-recipes.json)
   and the [LUT source audit](docs/luts/README.md) provide real product assets and
-  provenance. [Design assets](docs/design/README.md) document existing interfaces
+  provenance. Design assets (`docs/design/README.md` in git history `185f0fcc1`) document existing interfaces
   and proposed flows; their approval and implementation states remain separate.
 
 ## Product Principles

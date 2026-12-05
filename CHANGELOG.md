@@ -790,7 +790,7 @@ See the [v0.4.0 release notes](docs/releases/v0.4/v0.4.0.md). Import support doe
 - v0.3.0 的 Mac 自定义外观导入支持 `.cube` 和 `.rlook`；该版本不包含移动端自定义外观导入、完整 Lightroom 渲染或全部 DCP 阶段。
   In v0.3.0, Mac imports `.cube` and `.rlook`; that release does not include mobile custom-look import, full Lightroom rendering or complete DCP-stage coverage.
 
-详见 [v0.3.0 发布说明](docs/releases/v0.3/v0.3.0.md)和 [LUT 准备工具文档](lutools/docs/lut-preparation.md)。
+详见 [v0.3.0 发布说明](docs/releases/v0.3/v0.3.0.md)和 LUT 准备工具文档 (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`)。
 
 ## [0.2.1]
 

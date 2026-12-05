@@ -250,6 +250,25 @@ class McpProtocolContractTests(unittest.TestCase):
         missing = sorted(set(declared) - transferable)
         self.assertEqual(missing, [], f"_V014_TRANSFER_FIELDS missing from adjustment-fields-v1.json: {missing}")
 
+    def test_gui_sync_exposes_finite_json_guard_with_allow_nan_false(self) -> None:
+        gui_sync_text = (MCP_PKG_DIR / "gui_sync.py").read_text(encoding="utf-8")
+        tree = ast.parse(gui_sync_text)
+        func_names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+        self.assertIn("require_finite_json", func_names, "gui_sync.py must expose shared upfront finite-float guard")
+        self.assertIn("allow_nan=False", gui_sync_text, "gui_sync.py must serialize JSON with allow_nan=False")
+        # Every json.dumps call in rawlab_mcp request serialization must pass allow_nan=False.
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "dumps"
+            ):
+                allow_nan = [kw for kw in node.keywords if kw.arg == "allow_nan"]
+                self.assertTrue(
+                    allow_nan and isinstance(allow_nan[0].value, ast.Constant) and allow_nan[0].value.value is False,
+                    f"gui_sync.py:{node.lineno}: json.dumps must specify allow_nan=False",
+                )
+
     def test_cross_platform_store_lock_filenames_match(self) -> None:
         violations = find_store_lock_parity_violations(ROOT)
         self.assertEqual(violations, [], "\n".join(violations))

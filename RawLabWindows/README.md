@@ -1,5 +1,5 @@
 # RawLab Windows
-镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见[跨平台说明](../docs/reference/platforms/lens-correction.md)。`build-remote.py --workspace C:/RawLabBuild/<feature>` 可隔离远程构建目录。
+镜头校正与共享核心一致，支持畸变、横向色差、自动/手动匹配及自动裁边，配置接入逐照片记忆和批量任务。离线数据库、依赖和功能边界见跨平台说明 (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`)。`build-remote.py --workspace C:/RawLabBuild/<feature>` 可隔离远程构建目录。
 
 
 原生 WPF / .NET 8 Windows x64 客户端，复用 Mac 版的 C++ / LibRaw 显影管线。
@@ -28,7 +28,7 @@ HDR JPEG 重新生成 ISO/XMP 增益图；显式 SDR JPEG、PNG16、渲染型 DN
 HDR 处理使用 CPU 多核，GPU Force 明确拒绝。HDR 显示使用硬件 Direct3D 11 的 FP16
 scRGB swap chain，需要当前显示器启用 HDR；RDP、虚拟显示器及能力不足时显示 SDR。
 裁切和裁切警告叠层使用 SDR canvas 保留交互；真实 HDR 亮度需物理设备验收。
-来源指纹、双图、缓存和格式边界见[平台对齐设计](../docs/design/hdr-photos/android-windows.md)。
+来源指纹、双图、缓存和格式边界见平台对齐设计 (`docs/design/hdr-photos/android-windows.md` in git history `185f0fcc1`)。
 
 Apple ProRAW DNG 仍按普通 RAW 打开并使用既有 SDR 显影；只有用户显式开启 HDR 编辑时，
 Windows 才要求严格的 ProRAW container4 探测并使用 portable decoder revision2。HDR 编辑中的
@@ -122,7 +122,7 @@ AI 准备、预览和导出失败时自动保存本地诊断，最近 20 份存�
 AI 不支持 CPU 模式。普通显影选择 CPU 时，AI 仍请求硬件 DirectML；Auto 和 Force
 的神经网络失败都直接报错，软件适配器和不可用硬件不能替代硬件 GPU。
 官方 ISP 始终使用 CPU。DirectML 要求可用的 D3D12 硬件和驱动；普通显影的 D3D11
-后端与 AI 推理后端分别记录。算法边界见[接入契约](../docs/architecture/dualdn-inline-denoise.md)。
+后端与 AI 推理后端分别记录。算法边界见接入契约 (`docs/architecture/dualdn-inline-denoise.md` in git history `185f0fcc1`)。
 
 带模型构建的 `-Test` 会加入 DirectML 数值检查及 AI 窗口生命周期检查。
 完整照片验证需要另行使用受支持样片运行 `dualdn_probe`，再执行测试程序的
@@ -205,7 +205,7 @@ JPEG 和 PNG 导出自动保留可读取的相机、镜头、拍摄时间、快�
 目录（含 Perl、源码和许可证）；无需用户另行安装。请保留完整安装包目录。
 
 不支持任意输入色彩空间的 CUBE；需声明兼容的 Fuji F-Log/F-Log2/F-Log2C
-输入和 BT.709 显示或受支持的 Log 输出。RLOOK 使用 CPU 回退，不是 Direct3D 原生 DCP 加速；CUBE/RLOOK 导入仍逐文件验证并引用外部路径；DCP 由共享核心转换为托管 RLOOK、逐文件原生校验并报告失败，失败时保留共享编译器提供的具体原因。细节与色彩约定见 [处理契约](../lutools/docs/color-contract.md)。
+输入和 BT.709 显示或受支持的 Log 输出。RLOOK 使用 CPU 回退，不是 Direct3D 原生 DCP 加速；CUBE/RLOOK 导入仍逐文件验证并引用外部路径；DCP 由共享核心转换为托管 RLOOK、逐文件原生校验并报告失败，失败时保留共享编译器提供的具体原因。细节与色彩约定见 处理契约 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)。
 显示 Kelvin 是相机校准估计，不等同于 Lightroom 私有配置值。
 
 ## 打开、缩放与性能

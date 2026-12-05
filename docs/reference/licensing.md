@@ -77,7 +77,7 @@ LGPL/CDDL terms. Sigma X3F tools retain Roland Karlsson's BSD-style notice.
 JPEG-compressed DNG uses libjpeg-turbo 3.1.3 with its IJG/BSD/zlib notices.
 PNG export uses libspng 0.7.4 (`BSD-2-Clause AND libpng-2.0`), with its BSD-2-Clause and libpng-2.0 notices retained.
 Source revisions and format boundaries are recorded in
-[RAW format support](raw-format-support.md). Their notices accompany all native clients.
+RAW format support (`docs/reference/raw-format-support.md` in git history `185f0fcc1`). Their notices accompany all native clients.
 
 Profile-based lens correction uses unmodified Lensfun 0.3.4 (LGPL-3.0).
 The vendored DB1 snapshot is separately licensed under CC BY-SA 3.0, with its
@@ -89,7 +89,7 @@ proxy-libintl; Android also links GNU libiconv/libcharset, Windows bundled TRE.
 Their original license texts accompany the clients. Pinned source URLs, hashes,
 the iOS GLib availability-probe adjustment and complete rebuild commands live in
 `lutools/cmake/lens-dependencies.json`, `build-lens-dependencies.py` and
-[the native platform notes](platforms/lens-correction.md). Preserve those sources
+the native platform notes (`docs/reference/platforms/lens-correction.md` in git history `185f0fcc1`). Preserve those sources
 and the application's corresponding source when redistributing a binary.
 
 The optional edit JSON CLI adapter uses unmodified nlohmann JSON 3.12.0 (MIT).
@@ -115,7 +115,7 @@ model license's noncommercial terms. Free availability of RawLab does not grant
 commercial model rights to downstream users.
 
 Model revision, original weight SHA-256, conversion protocol and packaging
-boundaries are recorded in [the DualDn contract](../architecture/dualdn-inline-denoise.md).
+boundaries are recorded in the DualDn contract (`docs/architecture/dualdn-inline-denoise.md` in git history `185f0fcc1`).
 The catalog pins the exact converted package checksums, and each downloadable
 model archive retains its upstream license files. The separate CI numerical
 replay tensor archive (`scripts/ci/ai-replay-tensors.json`, hosted on `assets-v1`

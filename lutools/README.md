@@ -4,9 +4,9 @@
 
 A C++ core and CLI for developing cross-brand RAW files and applying Fujifilm F-Log2 LUTs. The historical `sony2fuji` API names remain unchanged.
 
-原生桌面体验见 [RawLab Mac](../RawLabMac/README.md)。色彩流程与验收边界以[照片渲染约定](docs/color-contract.md)为准。
+原生桌面体验见 [RawLab Mac](../RawLabMac/README.md)。色彩流程与验收边界以照片渲染约定 (`lutools/docs/color-contract.md` in git history `185f0fcc1`)为准。
 
-See [RawLab Mac](../RawLabMac/README.md) for the native desktop editor. The [photo rendering contract](docs/color-contract.md) defines the color pipeline and its verification limits.
+See [RawLab Mac](../RawLabMac/README.md) for the native desktop editor. The photo rendering contract (`lutools/docs/color-contract.md` in git history `185f0fcc1`) defines the color pipeline and its verification limits.
 
 ## 功能 / Features
 
@@ -14,7 +14,7 @@ See [RawLab Mac](../RawLabMac/README.md) for the native desktop editor. The [pho
   LibRaw decoding, floating-point camera matrices, and linear exposure/white balance preserve negative and super-white working values.
 - F-Gamut 转换、F-Log2 编码和 CUBE 三线性插值，支持中性与胶片结果混合。
   F-Gamut conversion, F-Log2 encoding and trilinear CUBE interpolation, with neutral/film blending.
-- 可选[通用 LUT 准备工具](docs/lut-preparation.md)：按明确的输入输出色彩约定适配外部 LUT，适配 DCP 外观，并检查烘焙误差。
+- 可选通用 LUT 准备工具 (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`)：按明确的输入输出色彩约定适配外部 LUT，适配 DCP 外观，并检查烘焙误差。
   Optional offline LUT preparation supports explicit color contracts, DCP appearance adaptation and measured baking error without changing native dependencies.
 - DCP 可编译为 `.rlook`，由共享核心在 CPU / Metal 上直接计算，避免整张 RGB CUBE 的烘焙误差；支持 D65 HueSatMap 校准阶段，桌面导入同时支持 `.cube` 和 `.rlook`。
 - 输出 JPEG 与真正的 16-bit PNG；共享 C API 供 Mac、iOS 和 Android 集成。
@@ -124,7 +124,7 @@ F-Log/F-Log2/F-Log2C 输入和 Log 输出均已接入 GPU。Auto 在后端失败
 
 F-Log/F-Log2/F-Log2C inputs and Log outputs have GPU implementations. Auto falls back on backend failure; Force requires actual GPU execution. Metal and Android GLES were exercised; the matching D3D11 changes await Windows verification. Missing or incompatible input declarations remain unsupported.
 
-其他约定的 LUT 先通过[准备工具](docs/lut-preparation.md)转换为兼容 CUBE。macOS/Android/Windows 可导入兼容文件；iOS 仍使用内置资源，本轮没有新增文件导入界面。
+其他约定的 LUT 先通过准备工具 (`lutools/docs/lut-preparation.md` in git history `185f0fcc1`)转换为兼容 CUBE。macOS/Android/Windows 可导入兼容文件；iOS 仍使用内置资源，本轮没有新增文件导入界面。
 
 Prepare other explicitly described LUTs with the offline adapter before import. macOS/Android/Windows accept compatible custom files; iOS still uses bundled resources and has no new custom-file picker in this change.
 

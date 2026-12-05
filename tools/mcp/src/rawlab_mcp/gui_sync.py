@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -147,7 +148,26 @@ def _build_sync_photo_edit_request(
     }
 
 
+def require_finite_json(value: Any, *, label: str = "payload") -> None:
+    """Recursively reject NaN/Infinity before serializing or issuing any CLI store write."""
+    if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise AdapterError(f"Non-finite float in {label}: {value!r}", "invalid_argument")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            require_finite_json(item, label=f"{label}.{key}")
+        return
+    if isinstance(value, (list, tuple)):
+        for idx, item in enumerate(value):
+            require_finite_json(item, label=f"{label}[{idx}]")
+        return
+
+
 def _encode_request_json(payload: dict[str, Any]) -> str:
+    require_finite_json(payload, label="request")
     try:
         return json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as e:
