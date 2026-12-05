@@ -574,7 +574,7 @@ internal class SonySshTunnel private constructor(
             var matchedProbe: SshHostProbe? = null
             var mismatchError: SshFingerprintMismatchException? = null
             val rawSocketHolder = arrayOfNulls<Socket>(1)
-            val kbAttempts = AtomicInteger(0)
+            val passwordSubmitted = AtomicBoolean(false)
 
             val session = jsch.getSession(trimmedUser, address.hostAddress ?: address.hostName, port).apply {
                 // 必须在 connect 之前设置：握手读超时由 connect(timeoutMs) 控制，认证后 JSch 先把这里的间隔装到
@@ -583,7 +583,10 @@ internal class SonySshTunnel private constructor(
                 // 连续 KEEPALIVE_COUNT_MAX 次无任何回应才判定断开。
                 serverAliveCountMax = KEEPALIVE_COUNT_MAX
                 setServerAliveInterval(keepAliveMs)
-                setPassword(password)
+                // 不预设 session.setPassword(password)：统一经 UserInfo / UIKeyboardInteractive 按 passwordSubmitted
+                // 单次闸门发放凭据，避免输错一次密码在 keyboard-interactive 重试及 password 回退间重复提交 4–6 次，
+                // 直接打满相机端 PAM (pam_tally2 / ssh_auth_failed_count) 失败锁定阈值。
+                setConfig("MaxAuthTries", "1")
                 setConfig("StrictHostKeyChecking", "yes")
                 setConfig("PreferredAuthentications", "keyboard-interactive,password")
                 setConfig("enable_auth_none", "yes")
@@ -611,7 +614,8 @@ internal class SonySshTunnel private constructor(
                 setUserInfo(object : UserInfo, UIKeyboardInteractive {
                     override fun getPassphrase(): String? = null
                     override fun getPassword(): String = password
-                    override fun promptPassword(message: String?): Boolean = true
+                    override fun promptPassword(message: String?): Boolean =
+                        passwordSubmitted.compareAndSet(false, true)
                     override fun promptPassphrase(message: String?): Boolean = false
                     override fun promptYesNo(message: String?): Boolean = false
                     override fun showMessage(message: String?) = Unit
@@ -624,7 +628,7 @@ internal class SonySshTunnel private constructor(
                     ): Array<String>? {
                         if (prompt == null) return null
                         if (prompt.isEmpty()) return emptyArray()
-                        if (kbAttempts.incrementAndGet() > 2) return null
+                        if (!passwordSubmitted.compareAndSet(false, true)) return null
                         return Array(prompt.size) { password }
                     }
                 })
