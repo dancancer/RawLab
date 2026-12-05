@@ -7,6 +7,10 @@
 #include <Metal/Metal.h>
 #include <TargetConditionals.h>
 #include <dispatch/dispatch.h>
+#if defined(TARGET_OS_OSX) && TARGET_OS_OSX
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -101,23 +105,50 @@ struct MetalLibraryLoadResult {
 
 inline bool metalDeviceAllowsPrecompiledAndArchive(id<MTLDevice> device) {
 #if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
-    // Apple's iOS Simulator MTLDevice has nil architecture; calling newLibraryWithData: or
-    // MTLBinaryArchive triggers an abort in +[MTLLoader sliceIDForDevice:...]. Use source compile.
+    // Apple's iOS Simulator MTLDevice has nil targetDeviceArchitecture; calling
+    // newLibraryWithData: or MTLBinaryArchive triggers an abort in
+    // +[MTLLoader sliceIDForDevice:...]. Use source compile.
     (void)device;
     return false;
 #else
     if (!device) return false;
     if (@available(macOS 14.0, iOS 17.0, *)) {
         if ([device respondsToSelector:@selector(architecture)]) {
-            // Although MTLDevice.architecture is annotated nonnull, paravirtual / virtualized
-            // Metal devices (such as macOS x86_64 hosted VMs) return nil at runtime and abort
-            // inside +[MTLLoader sliceIDForDevice:...] on newLibraryWithData: or MTLBinaryArchive.
+            // Although MTLDevice.architecture is annotated nonnull, virtualized Metal devices
+            // either return nil (e.g. MTLSimDevice) or inherit -[_MTLDevice architecture], which
+            // wraps a nil underlying targetDeviceArchitecture into MTLArchitecture(0, 0) whose
+            // name is @"Unknown" — while +[MTLLoader sliceIDForDevice:...] aborts on nil target
+            // architecture during newLibraryWithData: and MTLBinaryArchive operations.
             id arch = device.architecture;
             if (arch == nil) {
                 return false;
             }
+            if ([arch respondsToSelector:@selector(name)]) {
+                NSString* archName = ((MTLArchitecture*)arch).name;
+                if (!archName || archName.length == 0 ||
+                    [archName caseInsensitiveCompare:@"unknown"] == NSOrderedSame) {
+                    return false;
+                }
+            }
         }
     }
+#if defined(TARGET_OS_OSX) && TARGET_OS_OSX
+    // +[MTLLoader sliceIDForDevice:legacyDriverVersion:airntDriverVersion:] asserts directly on
+    // -[MTLDevice targetDeviceArchitecture] != nil. Guard with dynamic lookup and return-type
+    // inspection on macOS desktop only so even virtual drivers that synthesize a non-"Unknown"
+    // public architecture name safely fall back to newLibraryWithSource:.
+    const SEL targetArchSel = NSSelectorFromString(@"targetDeviceArchitecture");
+    if (Method targetArchMethod = class_getInstanceMethod(object_getClass(device), targetArchSel)) {
+        char retType[8] = {};
+        method_getReturnType(targetArchMethod, retType, sizeof(retType));
+        if (retType[0] == '@') {
+            auto getTargetArch = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend);
+            if (getTargetArch(device, targetArchSel) == nil) {
+                return false;
+            }
+        }
+    }
+#endif
     return true;
 #endif
 }
