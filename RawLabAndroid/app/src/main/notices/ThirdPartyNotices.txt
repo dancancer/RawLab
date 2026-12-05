@@ -80,7 +80,9 @@ Full license: nikon-he/LICENSE.LGPL-2.1.
 This product includes DNG technology under license by Adobe.
 Adobe DNG SDK 1.7.1 Build 2724 and its bundled JPEG XL/Brotli/Highway/skcms
 sources are pinned by lutools/cmake/dng-sdk.cmake and statically linked for
-JPEG XL DNG decoding. The SDK's XMP editing and command-line validator are
+JPEG XL DNG decoding; the bundled Google Highway library (Apache-2.0 / BSD-3-Clause)
+is also statically linked into the shared core for runtime dynamic-dispatch SIMD
+(lutools/cmake/highway.cmake). The SDK's XMP editing and command-line validator are
 disabled; missing qDNGUseXMP guards in dng_jxl.cpp are added by the local adapter.
 Source: https://download.adobe.com/pub/adobe/dng/dng_sdk_1_7_1_2724_20260908.zip
 Full notices: Adobe-DNG-SDK-1.7.1-LICENSE.txt, JPEG-XL-LICENSE.txt,
@@ -107,6 +109,12 @@ included as NDK-libcxx-NOTICE in the generated APK assets.
 
 The shared DCP compiler uses JSON for Modern C++ (Niels Lohmann), under MIT.
 Its original notice is included as licenses/nlohmann-JSON-MIT.txt.
+
+Local edit and preset WAL persistence statically compiles the vendored SQLite
+3.54.1 amalgamation (3540100, Public Domain Dedication):
+https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+SHA-256: 0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
+Source provenance and dedication are retained in lutools/third_party/sqlite3/NOTICE.
 
 Strict JSON validation uses Jackson Core 2.18.3
 (com.fasterxml.jackson.core:jackson-core:2.18.3, https://github.com/FasterXML/jackson-core),

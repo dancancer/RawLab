@@ -71,7 +71,7 @@ internal static class AgentRecipeChecks
             var agent=Path.Combine(output,"frozen-agent-"+item.Id+".png");var path=Path.Combine(output,"frozen-"+item.Id+".json");
             var state=job.Settings.Restore();var text=Recipe(item.Input,state,job.Look,agent,job.LongEdge);
             AssertTargetWhiteBalance(item.Input,state,text,"Frozen batch "+item.Id);
-            File.WriteAllText(path,text);RunCli("--recipe",path,"--json");
+            File.WriteAllText(path,text);RunCli("--recipe",path,"--gpu","off","--json");
             Compare(item.Output!,agent,"Frozen batch and per-target Agent FINAL");
         }
         check(hash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(raw))) && targetHash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(target))),"Agent parity preserves external RAW and the distinct-WB target bytes");
@@ -83,7 +83,7 @@ internal static class AgentRecipeChecks
             var state=new Adjustments{Lens=new(true,candidate.HasTca,true,true,candidate.Id)};
             var agent=Path.Combine(output,"lens-agent.png");var path=Path.Combine(output,"lens.json");
             File.WriteAllText(path,lensEngine.AgentRecipe(target,state,null,agent));
-            using var result=JsonDocument.Parse(RunCli("--recipe",path,"--lens-database",database,"--json"));
+            using var result=JsonDocument.Parse(RunCli("--recipe",path,"--lens-database",database,"--gpu","off","--json"));
             check(result.RootElement.GetProperty("result").GetProperty("lens_correction").GetProperty("applied_distortion").GetBoolean(),"Agent reports the actually applied manual lens calibration");
             var gui=lensEngine.Render(target,state,null,0,statistics:false,clipping:false)!;
             check(gui.Lens?.AppliedDistortion==true,"GUI FINAL applies the same selected manual lens calibration");
@@ -109,14 +109,16 @@ internal static class AgentRecipeChecks
             if(!state.Denoise.Enabled)check(denoise.GetProperty("wavelet").GetProperty("luma").GetInt32()==0 &&
                 denoise.GetProperty("wavelet").GetProperty("chroma").GetInt32()==46 && denoise.GetProperty("wavelet").GetProperty("coarse").GetInt32()==50,"Disabled wavelet emits canonical defaults: "+name);
             var path=Path.Combine(output,name+".json");File.WriteAllText(path,text);
-            RunCli("--recipe",path,"--print-recipe");RunCli("--recipe",path,"--json");
+            RunCli("--recipe",path,"--print-recipe");RunCli("--recipe",path,"--gpu","off","--json");
             engine.Render(input,state,film,0,output:gui,longEdge:edge);Compare(gui,agent,"GUI and Agent FINAL: "+name);
             if(name=="mixed")
             {
-                var preview=Path.Combine(output,"exact-preview.png");RunCli("--recipe",path,"--preview",preview,"--long-edge",edge.ToString(),"--json");
+                var preview=Path.Combine(output,"exact-preview.png");RunCli("--recipe",path,"--preview",preview,"--long-edge",edge.ToString(),"--gpu","off","--json");
                 Compare(agent,preview,"CLI exact preview retains FINAL geometry");
                 var frame=engine.Render(input,state,film,edge,statistics:false,clipping:false)!;
                 BufferParity(frame.Image,preview,"GUI exact preview and FINAL geometry");
+                var autoPreview=Path.Combine(output,"exact-preview-auto.png");RunCli("--recipe",path,"--preview",autoPreview,"--long-edge",edge.ToString(),"--json");
+                CompareClose(agent,autoPreview,"CLI default GpuMode::Auto matches CPU reference within 2 DN");
             }
         }
         void AssertTargetWhiteBalance(string input,Adjustments state,string text,string name)
@@ -153,6 +155,23 @@ internal static class AgentRecipeChecks
             var first=new byte[a.PixelWidth*a.PixelHeight*6];var second=new byte[first.Length];
             a.CopyPixels(first,a.PixelWidth*6,0);b.CopyPixels(second,b.PixelWidth*6,0);
             check(first.SequenceEqual(second),"Independent decoded PNG16 pixels match exactly: "+name);
+        }
+        void CompareClose(string expected,string actual,string name)
+        {
+            BitmapSource Read(string path){using var file=File.OpenRead(path);return BitmapFrame.Create(file,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);}
+            var a=Read(expected);var b=Read(actual);
+            check(a.Format==PixelFormats.Rgb48 && b.Format==PixelFormats.Rgb48 && a.PixelWidth==b.PixelWidth && a.PixelHeight==b.PixelHeight,"Both same-sized outputs are real PNG16: "+name);
+            var first=new byte[a.PixelWidth*a.PixelHeight*6];var second=new byte[first.Length];
+            a.CopyPixels(first,a.PixelWidth*6,0);b.CopyPixels(second,b.PixelWidth*6,0);
+            var maxDiff=0;
+            for(var i=0;i<first.Length;i+=2)
+            {
+                var lv=first[i] | (first[i+1] << 8);
+                var rv=second[i] | (second[i+1] << 8);
+                var d=Math.Abs(lv-rv);
+                if(d>maxDiff)maxDiff=d;
+            }
+            check(maxDiff<=514,$"{name} (maxDiff16={maxDiff})");
         }
         string RunCli(params string[] arguments)
         {
