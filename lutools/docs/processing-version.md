@@ -39,7 +39,7 @@ Mac、Windows、iOS、Android 编辑与 CLI 使用独立的处理身份。旧像
 处理身份固定为 `{"family":"rawlab","version":1|2|3,"quality":"standard"}`。
 版本 1 使用 LibRaw 原默认插值选择（普通三色 Bayer 为 AHD）和旧 SWT；
 版本 2 使用 Bayer VNG 和 C5 EAW。版本 3 沿用版本 2 的去马赛克和降噪，
-采用[基础调节 v3](basic-controls-v3.md)的高光、阴影、对比度、黑白场、鲜艳度与氛围处理。
+采用基础调节 v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)的高光、阴影、对比度、黑白场、鲜艳度与氛围处理。
 曝光仍为线性光中的 EV 倍率，饱和度保留现有亮度与色差混合。非 Bayer 输入仍走 LibRaw 原有插值路径。
 未知成员、算法族、版本或质量档位均拒绝；不能退回默认并覆盖编辑库或批量日志。
 
@@ -94,7 +94,7 @@ OpenMP 时仍走原实现，非 Bayer VNG 也不启用此优化。性能优化�
 普通 SDR 曝光的客户端范围为 `[-5,5] EV`；HDR 主曝光及 SDR rendition 保留各自的
 `[-4,4] EV` 契约，不能因共用数值控件扩大 HDR 范围。处理版本不等于文件格式版本。
 手动切换版本保留数值，并可能改变画面；它不构成保留外观的参数迁移。
-四端的打开流程接入[自动迁移与回退](processing-migration.md)：后台尝试换算，超限保留旧版，
+四端的打开流程接入自动迁移与回退 (`lutools/docs/processing-migration.md` in git history `079a60a7b`)：后台尝试换算，超限保留旧版，
 成功后在“照片处理设置”提供持久回退。手动切换不触发这套误差验收。
 
 ## 接入验收

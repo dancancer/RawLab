@@ -3,7 +3,7 @@
 HDR processing versions 1 through 7 have their own versioning, separate from RAW
 processing. Version 2 adds a luminance stage after the version 1 adjustments.
 The supported input and state rules are in the
-[HDR design](../../docs/design/hdr-photos/technical-design.md).
+HDR design (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`).
 
 ## Working values and order
 

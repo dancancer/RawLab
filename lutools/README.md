@@ -14,7 +14,7 @@ See [RawLab Mac](../RawLabMac/README.md) for the native desktop editor. The [pho
   LibRaw decoding, floating-point camera matrices, and linear exposure/white balance preserve negative and super-white working values.
 - F-Gamut 转换、F-Log2 编码和 CUBE 三线性插值，支持中性与胶片结果混合。
   F-Gamut conversion, F-Log2 encoding and trilinear CUBE interpolation, with neutral/film blending.
-- 可选[通用 LUT 准备工具](docs/lut-preparation.md)：按明确的输入输出色彩约定适配外部 LUT，适配 DCP 外观，并检查烘焙误差。
+- 可选通用 LUT 准备工具 (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)：按明确的输入输出色彩约定适配外部 LUT，适配 DCP 外观，并检查烘焙误差。
   Optional offline LUT preparation supports explicit color contracts, DCP appearance adaptation and measured baking error without changing native dependencies.
 - DCP 可编译为 `.rlook`，由共享核心在 CPU / Metal 上直接计算，避免整张 RGB CUBE 的烘焙误差；支持 D65 HueSatMap 校准阶段，桌面导入同时支持 `.cube` 和 `.rlook`。
 - 输出 JPEG 与真正的 16-bit PNG；共享 C API 供 Mac、iOS 和 Android 集成。
@@ -112,9 +112,9 @@ RAW 格式支持取决于 LibRaw。Panasonic S5 II RW2 的 encoding 8 需要 Lib
 
 RAW format support depends on LibRaw. Panasonic S5 II RW2 encoding 8 requires the LibRaw 0.22 series; 0.21.x identifies the camera but decodes it as noise. Run real-RAW regressions, including decoder error checks, with `RAWLAB_TEST_RAW=/path/to/sample.rw2 bash lutools/test.sh`; photos are not bundled. Validation with Sony ARW, Panasonic S5 II RW2 and optional local DJI DNG fixtures does not establish color calibration for every brand, model or illuminant.
 
-源码依赖构建还会应用 `cmake/patch-libraw.cmake` 中的相机校准、元数据、裁切和 X-Trans 并发修复。系统库不自动获得这些补丁；外部/iOS LibRaw 构建也需应用同一脚本并重新编译。逐样片验证和仍不支持的 HE* 压缩见[兼容性报告](../docs/archive/compatibility/raw-2026-10-09.md)。
+源码依赖构建还会应用 `cmake/patch-libraw.cmake` 中的相机校准、元数据、裁切和 X-Trans 并发修复。系统库不自动获得这些补丁；外部/iOS LibRaw 构建也需应用同一脚本并重新编译。逐样片验证和仍不支持的 HE* 压缩见兼容性报告 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`)。
 
-Source dependency builds also apply `cmake/patch-libraw.cmake` for calibration, metadata, crop and X-Trans concurrency fixes. System libraries do not receive these patches automatically; external/iOS LibRaw builds must apply the same script before rebuilding. See the [compatibility report](../docs/archive/compatibility/raw-2026-10-09.md) for sample-level validation and unsupported HE* compression.
+Source dependency builds also apply `cmake/patch-libraw.cmake` for calibration, metadata, crop and X-Trans concurrency fixes. System libraries do not receive these patches automatically; external/iOS LibRaw builds must apply the same script before rebuilding. See the compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`) for sample-level validation and unsupported HE* compression.
 
 照片 API 接受 F-Gamut / F-Log、F-Gamut / F-Log2，以及 F-Gamut C / F-Log2C 输入，要求声明 BT.709 输出色域。普通外观名称不设白名单，按应用 sRGB 显示约定解释；明确的 F-Log/F-Log2/F-Log2C 输出会先解码，再经过中性显示转换。校验依据声明，不分析表格的实际传递函数。内置胶片列表仍排除技术转换和 WDR，但可以自定义导入。
 
@@ -124,7 +124,7 @@ F-Log/F-Log2/F-Log2C 输入和 Log 输出均已接入 GPU。Auto 在后端失败
 
 F-Log/F-Log2/F-Log2C inputs and Log outputs have GPU implementations. Auto falls back on backend failure; Force requires actual GPU execution. Metal and Android GLES were exercised; the matching D3D11 changes await Windows verification. Missing or incompatible input declarations remain unsupported.
 
-其他约定的 LUT 先通过[准备工具](docs/lut-preparation.md)转换为兼容 CUBE。macOS/Android/Windows 可导入兼容文件；iOS 仍使用内置资源，本轮没有新增文件导入界面。
+其他约定的 LUT 先通过准备工具 (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)转换为兼容 CUBE。macOS/Android/Windows 可导入兼容文件；iOS 仍使用内置资源，本轮没有新增文件导入界面。
 
 Prepare other explicitly described LUTs with the offline adapter before import. macOS/Android/Windows accept compatible custom files; iOS still uses bundled resources and has no new custom-file picker in this change.
 
@@ -160,7 +160,7 @@ Tests requiring optional RAW fixtures are omitted when those files are absent. M
 ## 集成与参考 / Integration and References
 
 - [Mac 客户端 / Mac editor](../RawLabMac/README.md)
-- [平台集成说明 / Platform integration](docs/platform-integration.md)
+- 平台集成说明 / Platform integration (`lutools/docs/platform-integration.md` in git history `079a60a7b`)
 - [iOS 指南 / iOS guide](platform/ios/README.md)
 - [Android 指南 / Android guide](../RawLabAndroid/README.md)
 - [富士 F-Log2 LUT 说明 / Fujifilm F-Log2 LUT overview](F-Log2/F-Log2_LUT_overview_Ver.1.1E.pdf)

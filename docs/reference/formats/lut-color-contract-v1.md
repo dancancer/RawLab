@@ -249,7 +249,7 @@ python -m lutools.lutprep verify-reference documented.cube \
 Exit 0 means agreement at the supplied samples/tolerance; 1 means mismatch; 2
 means invalid evidence or unsupported processing. The report retains per-sample
 errors and **appearance: unverified**. It never promotes a LUT's UI status.
-Follow the [look reference protocol](../../../lutools/docs/look-reference.md) for
+Follow the look reference protocol (`lutools/docs/look-reference.md` in git history `079a60a7b`) for
 controlled author-software/camera exports with matched exposure, WB, base style,
 skin/gray/sky/foliage and highlight ramps. Missing author outputs are an acceptance
 gap, not a zero-error result. Internal numerical or CPU/GPU agreement is insufficient.

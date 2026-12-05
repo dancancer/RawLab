@@ -40,11 +40,18 @@ Changing strength never rewrites the controls stored in the photo.
 - Signed new scalar controls scale around zero and clamp to `[-100, 100]`.
 - Grading scales saturation only, clamped to `[0, 100]`; the selected hue stays
   available at zero saturation.
-- A custom curve keeps each x coordinate and scales its displacement from the
-  identity line: `y' = x + strength * (y - x)`. Zero strength is identity; 100%
-  retains the original points. Other strengths clamp y to `[0, 1]` and use a
-  left-to-right nondecreasing envelope. Fixed endpoints remain `(0, 0)` and
-  `(1, 1)`, including extreme manual curves at 200%.
+- A custom curve scales interior points at fixed `x` around the identity line:
+  `y' = x + strength * (y - x)`. Endpoints scale their displacement from
+  `(0, 0)` and `(1, 1)` respectively (`x0' = x0 * strength`,
+  `y0' = y0 * strength`; `xLast' = 1 + (xLast - 1) * strength`,
+  `yLast' = 1 + (yLast - 1) * strength`), so unmoved endpoints remain at `(0, 0)`
+  and `(1, 1)` while lifted or shifted endpoints follow strength. Zero strength
+  is identity `[(0, 0), (1, 1)]`; 100% retains the original points. Other
+  strengths clamp endpoint `x` to `[0, 1]` with strict ascending order
+  (separating colliding endpoints by ULP via `nextafter`/`nextUp`/`nextDown`),
+  and clamp `y` to `[0, 1]` with a left-to-right nondecreasing envelope. See
+  `lutools/src/core/adjustment_transfer.cpp` (`scaleCurveShape`) and
+  `Shared/RawLabKit/ToneCurveSettings.swift` (`ToneCurveShape.scaled(by:)`).
 - The legacy S-curve amount also follows strength for v4. Custom mode suppresses
   that amount, as it does outside a recipe.
 
@@ -101,7 +108,7 @@ saturation and tint:
 | Daniel Casson / Wilson Lee / Luiz Clas / Ivan Ivanchenko | Retain the existing color parameters; new controls remain neutral pending a stronger reference basis |
 
 Default clarity and dehaze remain zero. Their nonzero values require the CPU
-photo path under the [atmosphere contract](../../lutools/docs/atmosphere-v1.md);
+photo path under the atmosphere contract (`lutools/docs/atmosphere-v1.md` in git history `079a60a7b`);
 adding them indiscriminately would alter both existing atmosphere and rendering
 cost. The current controls do not produce local lighting, optical blur or real
 halation.

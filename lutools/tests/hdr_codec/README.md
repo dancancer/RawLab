@@ -2,7 +2,7 @@
 
 This is the HDR-00 feasibility harness, separate from the shipping SDR decoder.
 It does not enable HDR import, advertise client support, or change existing rendering.
-The [technical design](../../../docs/design/hdr-photos/technical-design.md) owns the intended product contract.
+The technical design (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) owns the intended product contract.
 
 ## Reproduce
 

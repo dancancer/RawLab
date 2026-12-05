@@ -186,7 +186,7 @@ compatibility boundaries and known limits.
   clients, keeping separate HDR and SDR edits.
 - HDR looks, HDR peak limit and separate controls for the SDR base image.
 - Export gain-map HDR JPEG, explicit SDR results, or HDR HEIF on macOS/iOS when
-  the system supports it. See the [HDR scope](docs/design/hdr-photos/camera-raw.md).
+  the system supports it. See the HDR scope (`docs/design/hdr-photos/camera-raw.md` in git history `079a60a7b`).
 
 </details>
 
@@ -282,14 +282,14 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 - [Documentation index](docs/README.md): guides, references and design documents
 - [Release notes (v0.14.1)](docs/releases/v0.14/v0.14.1.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
-- [Product roadmap (Chinese)](docs/architecture/roadmap.md)
+- Product roadmap (Chinese) (`docs/architecture/roadmap.md` in git history `079a60a7b`)
 
 ## Contributing
 
 Issues and pull requests are welcome. The project uses Gitflow: branch from
 `development` and open your PR against `development`. Before you start, read
-the [repository guidelines](AGENTS.md), the [CI and verification SOP](docs/process/ci.md)
-and the [localization guide](docs/process/localization.md). Pull requests from
+the [repository guidelines](AGENTS.md), the CI and verification SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
+and the localization guide (`docs/process/localization.md` in git history `079a60a7b`). Pull requests from
 forks run on hosted CI.
 
 ## Privacy

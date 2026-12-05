@@ -153,7 +153,7 @@ class MutationAnchorTests(unittest.TestCase):
             baseline = _run_test_script(test_target, root)
             self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
 
-            active_doc = root / "PRODUCT.md"
+            active_doc = root / "README.md"
             active_doc.write_text(
                 active_doc.read_text(encoding="utf-8") + "\n[Injected dead link](does/not/exist.md)\n",
                 encoding="utf-8",
