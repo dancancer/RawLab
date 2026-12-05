@@ -73,6 +73,7 @@ APPLE_ONLY_TEST_SOURCES = {
     "hdr_image_tests.mm",
     "metal_lut_bounds_tests.mm",
     "metal_lut_init_retry_tests.mm",
+    "metal_wave3a_gpu_tests.mm",
     "metal_workspace_tests.mm",
     "noise_aware_sharpen_metal_failure_tests.mm",
     "rendered_dng_imageio_tests.mm",
@@ -99,8 +100,10 @@ AI_MODEL_ONLY_TEST_SOURCES = {
     "dualdn_onnx_tests.cpp",
 }
 GLSLANG_ONLY_TEST_SOURCES = {
+    "gles_hdr_gpu_tests.cpp",
     "gles_photo_pixel_tests.cpp",
     "gles_renderer_retry_tests.cpp",
+    "gles_wave3c_gpu_tests.cpp",
 }
 
 

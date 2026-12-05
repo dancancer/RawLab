@@ -66,11 +66,27 @@ internal static class RasterChecks
             }
             check(forcedDefaultOk || forcedDefaultUnsupported,"Direct Force GPU on raster either executes on D3D11 hardware or reports Force GPU unsupported when no adapter is available");
 
-            var geomUnsupported=false;
             var geomSettings=new Adjustments{Geometry=new(0,0,1,1,0,false,false,3.0,0,0)};
-            try{forced.Render(png,geomSettings,null,32,statistics:false,clipping:false);}
-            catch(InvalidOperationException error) when(error.Message==Loc.Text("当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。")){geomUnsupported=true;}
-            check(geomUnsupported,"Direct Force GPU on raster with active geometry remains explicitly unsupported");
+            if(forcedDefaultOk)
+            {
+                var forcedGeom=forced.Render(png,geomSettings,null,32,statistics:false,clipping:false)!;
+                check(forcedGeom.Backend==3,"Direct Force GPU on raster with active geometry executes on D3D11 hardware backend");
+            }
+            else
+            {
+                var geomUnsupported=false;
+                try{forced.Render(png,geomSettings,null,32,statistics:false,clipping:false);}
+                catch(InvalidOperationException error) when(error.Message==Loc.Text("当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。")){geomUnsupported=true;}
+                check(geomUnsupported,"Direct Force GPU on raster with active geometry reports Force GPU unsupported when no adapter is available");
+            }
+
+            // Steep custom tone curve (3 * dy / dx = 30 > 16) exceeds GPU Bezier derivative bound and
+            // must remain strictly rejected under Force GPU on all hosts.
+            var steepCurveUnsupported=false;
+            var steepCurveSettings=new Adjustments{Curve=ToneCurveSettings.Identity.Inserting(0.05,0.5)};
+            try{forced.Render(png,steepCurveSettings,null,32,statistics:false,clipping:false);}
+            catch(InvalidOperationException error) when(error.Message==Loc.Text("当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。")){steepCurveUnsupported=true;}
+            check(steepCurveUnsupported,"Direct Force GPU on raster with steep non-GPU curve remains explicitly unsupported");
         }
         var identity=engine.Render(png,new(),null,0,statistics:false,clipping:false)!;
         check(identity.WhiteBalance==null && identity.Baseline==0 && identity.Lens==null,"Raster frame has no RAW WB, baseline or lens report");

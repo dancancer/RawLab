@@ -22,6 +22,53 @@
 }
 @end
 
+// Simulates a macOS x86_64 VM / paravirtual MTLDevice whose -architecture returns nil despite
+// supporting -newLibraryWithData:error: and -newBinaryArchiveWithDescriptor:error:.
+@interface NilArchMetallibDevice : LutInitDevice
+@property (nonatomic, assign) BOOL calledPrecompiled;
+@property (nonatomic, assign) BOOL calledBinaryArchive;
+- (id)architecture;
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError**)error;
+- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor*)descriptor error:(NSError**)error;
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
+                                                             options:(MTLPipelineOption)options
+                                                          reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
+                                                               error:(NSError**)error;
+@end
+
+@implementation NilArchMetallibDevice
+- (id)architecture { return nil; }
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError**)error {
+    (void)data;
+    (void)error;
+    self.calledPrecompiled = YES;
+    return (id<MTLLibrary>)[LutInitDevice new];
+}
+- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor*)descriptor error:(NSError**)error {
+    (void)descriptor;
+    (void)error;
+    self.calledBinaryArchive = YES;
+    return (id<MTLBinaryArchive>)[NSObject new];
+}
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
+                                                             options:(MTLPipelineOption)options
+                                                          reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
+                                                               error:(NSError**)error {
+    (void)descriptor;
+    (void)options;
+    (void)reflection;
+    (void)error;
+    return (id<MTLComputePipelineState>)[NSObject new];
+}
+@end
+
+@interface ValidArchMetallibDevice : NilArchMetallibDevice
+@end
+
+@implementation ValidArchMetallibDevice
+- (id)architecture { return [NSObject new]; }
+@end
+
 static int deviceAttempts = 0;
 static id<MTLDevice> createTestDevice() {
     ++deviceAttempts;
@@ -52,5 +99,24 @@ int main() {
         (id<MTLDevice>)[LutInitDevice new], "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
     require(fallbackLoaded.library != nil && !fallbackLoaded.usedPrecompiled,
             "mock device without newLibraryWithData:error: falls back to source compile");
+
+    NilArchMetallibDevice* nilArchDev = [NilArchMetallibDevice new];
+    auto nilArchLoaded = sony2fuji::loadMetalLibraryWithFallback(
+        (id<MTLDevice>)nilArchDev, "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
+    require(nilArchLoaded.library != nil && !nilArchLoaded.usedPrecompiled &&
+            !nilArchDev.calledPrecompiled && !nilArchDev.calledBinaryArchive &&
+            nilArchLoaded.binaryArchive == nil,
+            "device with nil architecture skips precompiled metallib and binary archive");
+
+    ValidArchMetallibDevice* validArchDev = [ValidArchMetallibDevice new];
+    auto validArchLoaded = sony2fuji::loadMetalLibraryWithFallback(
+        (id<MTLDevice>)validArchDev, "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
+#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
+    require(validArchLoaded.library != nil && !validArchLoaded.usedPrecompiled,
+            "simulator always skips precompiled metallib");
+#else
+    require(validArchLoaded.library != nil && validArchLoaded.usedPrecompiled && validArchDev.calledPrecompiled,
+            "device with non-nil architecture uses precompiled metallib");
+#endif
     return 0;
 }

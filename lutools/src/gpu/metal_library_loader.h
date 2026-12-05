@@ -99,6 +99,29 @@ struct MetalLibraryLoadResult {
     bool archiveDirty = false;
 };
 
+inline bool metalDeviceAllowsPrecompiledAndArchive(id<MTLDevice> device) {
+#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
+    // Apple's iOS Simulator MTLDevice has nil architecture; calling newLibraryWithData: or
+    // MTLBinaryArchive triggers an abort in +[MTLLoader sliceIDForDevice:...]. Use source compile.
+    (void)device;
+    return false;
+#else
+    if (!device) return false;
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        if ([device respondsToSelector:@selector(architecture)]) {
+            // Although MTLDevice.architecture is annotated nonnull, paravirtual / virtualized
+            // Metal devices (such as macOS x86_64 hosted VMs) return nil at runtime and abort
+            // inside +[MTLLoader sliceIDForDevice:...] on newLibraryWithData: or MTLBinaryArchive.
+            id arch = device.architecture;
+            if (arch == nil) {
+                return false;
+            }
+        }
+    }
+    return true;
+#endif
+}
+
 inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
     id<MTLDevice> device,
     const char* libraryName,
@@ -110,13 +133,7 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
 ) {
     MetalLibraryLoadResult result;
     if (!device) return result;
-#if defined(TARGET_OS_SIMULATOR) && TARGET_OS_SIMULATOR
-    // Apple's iOS Simulator MTLDevice has nil architecture; calling newLibraryWithData: or
-    // MTLBinaryArchive triggers an abort in +[MTLLoader sliceIDForDevice:...]. Use source compile.
-    const bool allowPrecompiledAndArchive = false;
-#else
-    const bool allowPrecompiledAndArchive = true;
-#endif
+    const bool allowPrecompiledAndArchive = metalDeviceAllowsPrecompiledAndArchive(device);
     if (allowPrecompiledAndArchive && embeddedBytes && embeddedSize > 0 &&
         [device respondsToSelector:@selector(newLibraryWithData:error:)]) {
         dispatch_data_t data = dispatch_data_create(
