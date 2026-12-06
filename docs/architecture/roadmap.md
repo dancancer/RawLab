@@ -1,0 +1,94 @@
+# RawLab 产品与技术演进路线图（`v0.15.0` → `v1.0.0`）
+
+> **同步基线**：`origin/development` @ `0b9b0559c`（**`v0.15.0`，build `28`**，见 [version.json](../../Shared/version.json)、[v0.15.0.md](../releases/v0.15/v0.15.0.md)、[baseline.md](baseline.md)）。  
+> **动态追踪**：实时任务状态与逐 PR 验收证据统一维护在 GitHub Milestones / Issues（`#776`–`#786`）；历史 `v0.15` 之前旧版路线图可通过 `git show 079a60a7b:docs/architecture/roadmap.md` 查阅。  
+> **定位提醒**：路线图条目记录已确认的规划意图，**不代表已实现或已通过真机/GPU 验收**；已发布能力边界以对应版本 Release Notes 与 [PRODUCT.md](../../PRODUCT.md) 为准。
+
+---
+
+## 1. 已确认的演进决策（2026-12-06）
+
+1. **先做局部蒙版**：`v0.16.0` 直接主攻 **`Mask Stack v1` 非破坏性局部蒙版与轻量污点修复 v1**；随后 `v0.17.0` 交付广色域 / `16-bit` TIFF 与快照/样片对照；`v0.18.0` 交付原生智能暗房助手（上线即一步联动全局滑块、参数化局部蒙版与快照保护，避免二次重构协议）。
+2. **原生智能暗房助手桌面先行**：`v0.18.0` 由 **macOS + Windows 桌面端**首发，同步将编排协议、Schema 与四重安全护栏沉淀在共享层，移动端后续按需接入。
+3. **`v0.15.1` 单独发版**：Windows GPU 适配器加固与 `v0.14.0` 遗留已知问题独立走维护版发布，不与 `v0.16.0` 混包；在途 PR `#767`（`feature/rawlab-analog`）继续占用 **SDR Edit JSON schema `v21`**，`v0.16.0` 新特性从 **`v22`** 起步。
+4. **Android 同期开放 `16-bit TIFF`**：`v0.17.0` 广色域导出与 `16-bit` 无损压缩 TIFF 在 macOS / Windows / iOS / Android **四端同期开放**（Android 侧采用分条流式写盘与显式原生内存上限预检）。
+
+---
+
+## 2. 演进总览与 GitHub 追踪索引
+
+```mermaid
+flowchart LR
+    V150["v0.15.0 已发布\n全驻留 GPU + SQLite WAL\n+ v0.14 色彩光学 + HDR GPU"]
+    V151["v0.15.1 维护版\nWindows GPU 加固\n+ 遗留缺陷清零"]
+    V160["v0.16.0 局部光影\nMask Stack v1\n+ 污点修复 v1"]
+    V170["v0.17.0 交付与对照\n广色域 / 16-bit TIFF\n+ 快照与样片对照"]
+    V180["v0.18.0 智能暗房\nAgent Mode v1\n(Mac / Win 先行)"]
+    V190["v0.19.0 AI 蒙版\n语义与人像五官\n+ 三维景深蒙版"]
+    V100["v1.0.0 旗舰收官\nAI 2x 超分 + HDR 齐平\n+ 多相机定量校准"]
+    V150 --> V151 --> V160 --> V170 --> V180 --> V190 --> V100
+```
+
+| 里程碑 | 阶段主题 | 追踪 Issue | 核心交付摘要 |
+| :--- | :--- | :--- | :--- |
+| **`v0.15.1`** | 独立维护与 GPU 加固 | [#776](https://github.com/dancancer/RawLab/issues/776) | Windows DXGI/D3D11 适配器策略加固（关联 `#147`）、`v0.14.0` 遗留已知问题（[v0.14.0.md](../releases/v0.14/v0.14.0.md)）、`#768` 评估 |
+| **`v0.16.0`** | 局部二次布光与污点修复 | Epic [#781](https://github.com/dancancer/RawLab/issues/781)（W0 [#777](https://github.com/dancancer/RawLab/issues/777) · W1A [#778](https://github.com/dancancer/RawLab/issues/778) · W1B [#779](https://github.com/dancancer/RawLab/issues/779) · W2 [#780](https://github.com/dancancer/RawLab/issues/780)） | `Mask Stack v1`（线性/径向/边缘画笔 + 亮度/颜色/低饱和保护 + 布尔组合 + 三端 GPU 多 Pass）+ `Spot Heal / Clone v1` |
+| **`v0.17.0`** | 专业交付与对照工作流 | [#782](https://github.com/dancancer/RawLab/issues/782) · [#783](https://github.com/dancancer/RawLab/issues/783) | 广色域导出与 `16-bit` 无损压缩 TIFF（**四端同期含 Android**）+ SQLite 命名快照与同屏样片对照 *(与 `v0.16.0` 正交，可并行)* |
+| **`v0.18.0`** | 原生智能暗房助手 v1 | [#784](https://github.com/dancancer/RawLab/issues/784) | macOS / Windows 桌面端先行，BYOK 云端 + 本地离线 VLM，首版联动全局 + `Mask Stack v1` 渐变/范围蒙版与单步 Undo |
+| **`v0.19.0`** | 端侧 AI 语义与景深蒙版 | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 `Mask Stack v2`（5 类通用语义 + 6 类人像五官）+ 多摄原生/单目 `16-bit` 深度蒙版 + `catalog.json` v2 |
+| **`v1.0.0`** | 全平台旗舰收官 | [#786](https://github.com/dancancer/RawLab/issues/786) | AI 2× 分块超分（硬件 GPU 专用）+ HDR 算子齐平 + 多品牌相机同场景定量 `ΔE` 校准门禁 |
+
+---
+
+## 3. 已交付基线回顾（`v0.11` – `v0.15.0`）
+
+以下早期路线图核心能力均已交付并合入 `development`（详见 [CHANGELOG.md](../../CHANGELOG.md)）：
+
+- **曲线与分级（`v0.11`–`v0.13`）**：四端四通道（RGB / R / G / B）Tone Curve v2、自由端点 `X/Y`、Luminosity 仅明度模式、4 分区参数曲线与画布靶向拖拽；三区 Color Grading v2（独立明亮度、全局轮、混合、平衡）。
+- **白平衡、降噪与定量检视（`v0.12`–`v0.13`）**：画布白平衡吸管（含死白保护）、SDR 光栅相对白平衡、桌面 DualDn `0–100%` 连续线性残差混合、实时 `RGB + HSB` 采样（4 几何锚点 + 直方图游标）与 5 种无损诊断视图。
+- **交付与 Agent 遥测底座（`v0.12`–`v0.15`）**：JPEG `sRGB IEC61966-2.1` `APP2 ICC_PROFILE`、8-bit 确定性抖动、缩放后输出锐化、四端 `16-bit` 无损 PNG 导出（`libspng` 加速）；原生 `B→S→H` 诊断 C ABI、CLI `--analyze` / `--sample`、`rawlab_mcp` 与 `--worker` 常驻进程、桌面热重载。
+- **色彩科学、胶片光学与空间细节（`v0.14.0`）**：Camera Calibration、Point Color（8 swatch + `variance` 收敛）、Selective Color（9 CMYK 组）、Classic B&W 8 通道混色器、Halation、Bloom、非对称负片颗粒（135/120）、Texture、明度 USM v2（四端边缘蒙版预览）、去紫/绿边与桌面端 AI 降噪模型按需下载。
+- **性能与存储重构（`v0.15.0`）**：Metal（含嵌入式预编译 `.metallib`）/ D3D11 / GLES 3.1 全驻留 SDR GPU 管线、`DisplayBuffer` 与 1:1 `ViewportROI` 上 GPU、三端 HDR GPU 加速（[hdr_gpu.cpp](../../lutools/src/gpu/hdr_gpu.cpp)）、Google Highway SIMD 分条滤波、桌面三阶段并发批导、`SQLite 3.54.1` WAL 统一存储（[edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp)）与 `RFB1` 二进制 TLV 参数通道（[params_binary_tlv.h](../../lutools/src/core/params_binary_tlv.h)）。
+
+---
+
+## 4. 下一核心里程碑：`v0.16.0` 执行波次（`Mask Stack v1` + `Spot Heal v1`）
+
+1. **Wave 0 · 共享契约锁定（[#777](https://github.com/dancancer/RawLab/issues/777)）**
+   - 预留 SDR Edit JSON schema `v21` 给 PR `#767`，定义 `edit-json-v22.schema.json`（空蒙版/空修瑕时继续输出最低兼容 schema 版本）。
+   - 所有控制点、画笔笔触与修复点统一存于**归一化未裁切源图坐标系 `[0, 1]²`**，正逆几何映射严格收敛在 `lutools`。
+   - 经 `sony2fuji_apply_params` 与 `RFB1` 二进制 TLV 事务提交（非法输入原子回滚）；**禁止新增冻结 `sony2fuji_session_set_*` setter**。
+   - 初版容量上限：`<= 16` 蒙版层、`<= 16` 子组件/层、`<= 128` 污点修复点；[adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json) 保持 `divergent_fields <= 60`（零新增分歧）。
+2. **Wave 1A · `Mask Stack v1` 核心与三端 GPU（[#778](https://github.com/dancancer/RawLab/issues/778)）**
+   - 子组件：线性渐变、双圈羽化径向渐变、边缘感知画笔、亮度范围、颜色范围、低饱和保护；支持 `Add / Subtract / Intersect / Invert` 布尔合成与洋红遮罩染色预览。
+   - 14 项局部算子（曝光、对比度、高光、阴影、黑白场、色温/色调、曲线、饱和度、色相偏移、纹理、清晰度、去朦胧、锐化、降噪），无激活蒙版时零额外 GPU Pass。
+   - Metal / D3D11 / GLES 3.1 全驻留多 Pass 合成 + CPU 参考实现，误差 `<= 2` RGB8 DN，`Force GPU` 诚实准入。
+3. **Wave 1B · `Spot Heal / Clone v1` 核心算子（[#779](https://github.com/dancancer/RawLab/issues/779)）**
+   - 圆形与胶囊涂抹修复点（`Heal` / `Clone`、半径、羽化、不透明度、自动纹理相似寻源 + 手动源点）。
+   - 置于去马赛克 / WB / 镜头几何之后、局部蒙版与全局色调曲线之前，支持 ROI 瓦片一致求值。
+4. **Wave 2 · 四端原生画布 UX 与传输（[#780](https://github.com/dancancer/RawLab/issues/780)）**
+   - 四端原生图层栈、手柄/画笔/吸管交互、洋红预览开关、Undo/Redo 与草稿状态保留。
+   - 复制/粘贴调整新增 `masks` / `heal` 独立勾选组（**默认不勾选**）；补齐 6 语种文案与 CLI/MCP `v22` 支持。
+5. **Wave 3 · 终验门禁**
+   - 连续旋转/裁切/拉直/透视后，预览、1:1 ROI 与全尺寸导出对齐误差 `<= 1 px`；
+   - 无蒙版历史配方零偏差且 `tests/e2e_perf/` 性能无退化；
+   - 切图与内存压力时释放所有遮罩/临时 GPU 缓存；四端本地真包启动冒烟。
+
+---
+
+## 5. 后续里程碑关键架构要点
+
+- **`v0.17.0` 广色域与 `16-bit` TIFF（[#782](https://github.com/dancancer/RawLab/issues/782)）**：复用仓内已链接的 `libtiff`、`libspng`（`spng_set_iccp`）、`rawlab_lcms`（非 Apple）/`ColorSync`（Apple）与 `ColorConverter` 矩阵（[common.h](../../lutools/include/sony2fuji/common.h)）。**前置必查**：审计线性 sRGB 管线各阶段 clamp 点，避免将 sRGB 截断数据套入广色域容器；Classic TIFF 强制 `< 4 GiB` 溢出预检；Android 端分条流式写盘并校验原生内存预算。
+- **`v0.17.0` 快照与同屏样片对照（[#783](https://github.com/dancancer/RawLab/issues/783)）**：在 `edits.db` 新增 `edit_snapshots` 表（SDR / HDR 独立），复用 `ScopedFileLock` + `.notify` / 纪元围栏；恢复快照走单步 Undo；参考样片严格只读不落库，切图/内存压力立即释放缓存。
+- **`v0.18.0` 原生智能暗房助手 v1（[#784](https://github.com/dancancer/RawLab/issues/784)）**：默认离线；云端 BYOK 密钥存 Keychain / DPAPI（日志脱敏），首次外发图像须显式知情同意；本地 VLM 结合 `B→S→H` 遥测；2–3 步有界推演 + 最多 1 次自动收敛；四重护栏（Schema 钳位防 `NaN/Inf`、激进跃变二次确认、零落盘分屏试看、单步原子 Undo）。
+- **`v0.19.0` AI 语义与景深蒙版（[#785](https://github.com/dancancer/RawLab/issues/785)）**：仅硬件加速后端（Apple Vision/Core ML、Windows DirectML、Android GPU/NNAPI），**绝不静默回退 CPU 神经网络推理**；扩展 [catalog.json](../../Shared/ai-models/catalog.json) v2 前须完成权重许可证审计（优先系统原生 API 或商用友好许可，与 `GPL-3.0-only` 核心隔离）。
+- **`v1.0.0` 收官（[#786](https://github.com/dancancer/RawLab/issues/786)）**：AI 2× 超分复用 DualDn 分块调度与硬件专用边界；HDR 管线（[sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)、[hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)）择优补齐 `v0.14` 色彩/光学算子与 `Mask Stack`；主流相机同场景受控 `ΔE` 校准验证。
+
+---
+
+## 6. 治理与不变量护栏
+
+- 遵循 [AGENTS.md](../../AGENTS.md)、[color-contract.md](../../lutools/docs/color-contract.md) 与 [integration-workflow.md](../process/integration-workflow.md)。
+- 触及 [CODEOWNERS](../../.github/CODEOWNERS) 路径的 PR 强制要求绑定当前 head/base SHA 的独立复核。
+- 所有发版（含 `v0.15.1` 维护版）遵循 [release-packaging-guide.md](../process/release-packaging-guide.md) 并完成真包本地启动冒烟。
+- **产品边界（明确不做）**：不做像素图层合成、手工高低频磨皮画笔、液化塑形与生成式 AI 扩图/换天；重度像素精修通过 `v0.17.0` 的 `16-bit` 广色域 TIFF 交由外部软件接力。
