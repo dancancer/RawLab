@@ -88,67 +88,60 @@ internal fun assertPixelClose(expected: Int, actual: Int, tolerance: Int, messag
 internal fun changedPixels(left: NativeFrame, right: NativeFrame, threshold: Int): Int {
     assertEquals(left.width, right.width)
     assertEquals(left.height, right.height)
-    val a = left.bitmap()
-    val b = right.bitmap()
-    return try {
-        var changed = 0
-        for (y in 0 until a.height) for (x in 0 until a.width) {
-            val first = a.getPixel(x, y)
-            val second = b.getPixel(x, y)
-            val delta = max(
-                abs(Color.red(first) - Color.red(second)),
-                max(abs(Color.green(first) - Color.green(second)), abs(Color.blue(first) - Color.blue(second))),
-            )
-            if (delta > threshold) changed++
-        }
-        changed
-    } finally {
-        a.recycle()
-        b.recycle()
+    val a = left.pixels
+    val b = right.pixels
+    var changed = 0
+    for (index in 0 until left.width * left.height) {
+        val offset = index * 4
+        val delta = max(
+            abs((a[offset].toInt() and 0xFF) - (b[offset].toInt() and 0xFF)),
+            max(
+                abs((a[offset + 1].toInt() and 0xFF) - (b[offset + 1].toInt() and 0xFF)),
+                abs((a[offset + 2].toInt() and 0xFF) - (b[offset + 2].toInt() and 0xFF)),
+            ),
+        )
+        if (delta > threshold) changed++
     }
+    return changed
 }
 
 internal fun assertFramesClose(expected: NativeFrame, actual: NativeFrame, tolerance: Int) {
     assertEquals(expected.width, actual.width)
     assertEquals(expected.height, actual.height)
-    val expectedBitmap = expected.bitmap()
-    val actualBitmap = actual.bitmap()
-    try {
-        for (y in 0 until expectedBitmap.height) for (x in 0 until expectedBitmap.width) {
-            val first = expectedBitmap.getPixel(x, y)
-            val second = actualBitmap.getPixel(x, y)
-            assertTrue(
-                "pixel mismatch at ($x,$y)",
+    val a = expected.pixels
+    val b = actual.pixels
+    for (y in 0 until expected.height) for (x in 0 until expected.width) {
+        val offset = (y * expected.width + x) * 4
+        assertTrue(
+            "pixel mismatch at ($x,$y)",
+            max(
+                abs((a[offset].toInt() and 0xFF) - (b[offset].toInt() and 0xFF)),
                 max(
-                    abs(Color.red(first) - Color.red(second)),
-                    max(abs(Color.green(first) - Color.green(second)), abs(Color.blue(first) - Color.blue(second))),
-                ) <= tolerance,
-            )
-        }
-    } finally {
-        expectedBitmap.recycle()
-        actualBitmap.recycle()
+                    abs((a[offset + 1].toInt() and 0xFF) - (b[offset + 1].toInt() and 0xFF)),
+                    abs((a[offset + 2].toInt() and 0xFF) - (b[offset + 2].toInt() and 0xFF)),
+                ),
+            ) <= tolerance,
+        )
     }
 }
 
 internal fun assertFrameMatchesBitmap(frame: NativeFrame, bitmap: Bitmap, tolerance: Int) {
-    val expected = frame.bitmap()
-    try {
-        assertEquals(expected.width, bitmap.width)
-        assertEquals(expected.height, bitmap.height)
-        for (y in 0 until expected.height) for (x in 0 until expected.width) {
-            val first = expected.getPixel(x, y)
-            val second = bitmap.getPixel(x, y)
-            assertTrue(
-                "preview/final pixel mismatch at ($x,$y)",
+    assertEquals(frame.width, bitmap.width)
+    assertEquals(frame.height, bitmap.height)
+    val expected = frame.pixels
+    for (y in 0 until frame.height) for (x in 0 until frame.width) {
+        val offset = (y * frame.width + x) * 4
+        val second = bitmap.getPixel(x, y)
+        assertTrue(
+            "preview/final pixel mismatch at ($x,$y)",
+            max(
+                abs((expected[offset].toInt() and 0xFF) - Color.red(second)),
                 max(
-                    abs(Color.red(first) - Color.red(second)),
-                    max(abs(Color.green(first) - Color.green(second)), abs(Color.blue(first) - Color.blue(second))),
-                ) <= tolerance,
-            )
-        }
-    } finally {
-        expected.recycle()
+                    abs((expected[offset + 1].toInt() and 0xFF) - Color.green(second)),
+                    abs((expected[offset + 2].toInt() and 0xFF) - Color.blue(second)),
+                ),
+            ) <= tolerance,
+        )
     }
 }
 

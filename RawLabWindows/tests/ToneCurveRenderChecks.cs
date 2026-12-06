@@ -51,6 +51,7 @@ internal static class ToneCurveRenderChecks
         var recipeFile=Path.Combine(output,"curve.json");File.WriteAllText(recipeFile,recipe);
         var start=new ProcessStartInfo(cli){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         start.ArgumentList.Add("--recipe");start.ArgumentList.Add(recipeFile);
+        start.ArgumentList.Add("--gpu");start.ArgumentList.Add("off");
         using(var process=Process.Start(start)!) {
             var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
             if(!process.WaitForExit(60000)){process.Kill(true);throw new TimeoutException("Curve recipe CLI timeout");}
@@ -90,6 +91,7 @@ internal static class ToneCurveRenderChecks
         File.WriteAllText(v2RecipeFile, v2Recipe);
         var v2Start = new ProcessStartInfo(cli){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         v2Start.ArgumentList.Add("--recipe"); v2Start.ArgumentList.Add(v2RecipeFile);
+        v2Start.ArgumentList.Add("--gpu"); v2Start.ArgumentList.Add("off");
         using (var process = Process.Start(v2Start)!) {
             _ = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(60000)) { process.Kill(true); throw new TimeoutException("Curve v2 CLI timeout"); }
@@ -119,12 +121,13 @@ internal static class ToneCurveRenderChecks
         File.WriteAllText(fxRecipeFile, fxRecipe);
         var fxStart = new ProcessStartInfo(cli){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
         fxStart.ArgumentList.Add("--recipe"); fxStart.ArgumentList.Add(fxRecipeFile);
+        fxStart.ArgumentList.Add("--gpu"); fxStart.ArgumentList.Add("off");
         using (var process = Process.Start(fxStart)!) {
             _ = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(60000)) { process.Kill(true); throw new TimeoutException("Curve free-X CLI timeout"); }
             check(process.ExitCode == 0, "Curve free-X CLI succeeds: " + stderr.GetAwaiter().GetResult());
         }
-        check(Bytes(Load(fxGui)).SequenceEqual(Bytes(Load(fxAgent))), "Native free-X export and Agent schema v17 FINAL pixels agree");
+        check(Bytes(Load(fxGui)).SequenceEqual(Bytes(Load(fxAgent))), "Native free-X export and Agent schema v18 FINAL pixels agree");
         settings.Curve=new();check(Preview(settings).SequenceEqual(legacy),"Legacy clears the reused custom session");
         check(Preview(neutral).SequenceEqual(baseline),"Reset clears complete curve state");
     }

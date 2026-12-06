@@ -21,7 +21,15 @@ import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HslSettings
 import com.rawlab.android.settings.LensSettings
 import com.rawlab.android.settings.PhotoEffectsSettings
+import com.rawlab.android.settings.ToneCurveMode
+import com.rawlab.android.settings.ToneCurvePoint
+import com.rawlab.android.settings.ToneCurveSettings
 import com.rawlab.android.testing.syntheticRlook
+
+private val STEEP_UNSUPPORTED_CURVE = ToneCurveSettings(
+    mode = ToneCurveMode.CUSTOM,
+    points = listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.05, 0.5), ToneCurvePoint(1.0, 1.0)),
+)
 
 @RunWith(AndroidJUnit4::class)
 class NativeProcessorTest {
@@ -112,20 +120,47 @@ class NativeProcessorTest {
                     assertEquals(exact.height, exported.height)
                     exported.recycle()
                     processor.setGpuMode(NativeProcessor.FORCE)
-                    assertThrows(java.io.IOException::class.java) { processor.preview(input, null, settings, 300, false) }
+                    val forcePreviewGles = try {
+                        val forcedPreview = processor.preview(input, null, settings, 300, false)
+                        assertEquals(2, forcedPreview.backend)
+                        val previewDelta = exact.pixels.indices.maxOf { idx ->
+                            kotlin.math.abs((exact.pixels[idx].toInt() and 255) - (forcedPreview.pixels[idx].toInt() and 255))
+                        }
+                        assertTrue("FORCE perspective preview CPU/GLES parity max DN=$previewDelta", previewDelta <= 2)
+                        true
+                    } catch (error: NativeProcessingException) {
+                        assertTrue("Unexpected FORCE preview error: ${error.message}", error.isForceGpuUnsupported)
+                        false
+                    }
                     val sentinel = output.readBytes()
-                    assertThrows(java.io.IOException::class.java) { processor.export(input, null, settings, output, ExportFormat.PNG, 300) }
-                    assertArrayEquals(sentinel, output.readBytes())
+                    val forceExportGles = try {
+                        assertEquals(2, processor.export(input, null, settings, output, ExportFormat.PNG, 300))
+                        true
+                    } catch (error: NativeProcessingException) {
+                        assertTrue("Unexpected FORCE export error: ${error.message}", error.isForceGpuUnsupported)
+                        assertArrayEquals(sentinel, output.readBytes())
+                        false
+                    }
+                    val unsupported = settings.copy(curve = STEEP_UNSUPPORTED_CURVE)
+                    val steepSentinel = output.readBytes()
+                    assertThrows(java.io.IOException::class.java) { processor.preview(input, null, unsupported, 300, false) }
+                    assertThrows(java.io.IOException::class.java) { processor.export(input, null, unsupported, output, ExportFormat.PNG, 300) }
+                    assertArrayEquals(steepSentinel, output.readBytes())
                     processor.setGpuMode(NativeProcessor.AUTO)
                     val automatic = processor.preview(input, null, settings, 300, false)
                     assertEquals(exact.geometryWidth, automatic.geometryWidth)
                     assertEquals(exact.geometryHeight, automatic.geometryHeight)
-                    assertEquals(0, automatic.backend)
-                    assertEquals(0, processor.export(input, null, settings, output, ExportFormat.PNG, 300))
-                    NativeProcessor(NativeProcessor.AUTO).use { fresh ->
-                        assertEquals(0, fresh.export(input, null, settings, reference, ExportFormat.PNG, 300))
+                    assertEquals(if (forcePreviewGles) 2 else 0, automatic.backend)
+                    val autoDelta = exact.pixels.indices.maxOf { idx ->
+                        kotlin.math.abs((exact.pixels[idx].toInt() and 255) - (automatic.pixels[idx].toInt() and 255))
                     }
-                    assertArrayEquals("AUTO FINAL keeps the active-geometry CPU reporting contract", reference.readBytes(), output.readBytes())
+                    assertTrue("AUTO perspective preview CPU parity max DN=$autoDelta", autoDelta <= 2)
+                    val expectedExportBackend = if (forceExportGles) 2 else 0
+                    assertEquals(expectedExportBackend, processor.export(input, null, settings, output, ExportFormat.PNG, 300))
+                    NativeProcessor(NativeProcessor.AUTO).use { fresh ->
+                        assertEquals(expectedExportBackend, fresh.export(input, null, settings, reference, ExportFormat.PNG, 300))
+                    }
+                    assertArrayEquals("AUTO FINAL perspective export is deterministic across sessions", reference.readBytes(), output.readBytes())
                     processor.setGpuMode(NativeProcessor.CPU)
                 }
                 assertArrayEquals(original.pixels, processor.preview(input, null, EditSettings(), 300, false).pixels)
@@ -311,8 +346,14 @@ class NativeProcessorTest {
                 assertArrayEquals(off.pixels, processor.preview(input, null,
                     settings.copy(denoise = settings.denoise.copy(enabled = false)), 1600, false).pixels)
                 processor.setGpuMode(NativeProcessor.FORCE)
+                val forcedWavelet = processor.preview(input, null, settings, 1600, false)
+                assertEquals(2, forcedWavelet.backend)
+                val forcedDiff = clean.pixels.indices.maxOf { index ->
+                    kotlin.math.abs((clean.pixels[index].toInt() and 255) - (forcedWavelet.pixels[index].toInt() and 255))
+                }
+                assertTrue("Forced wavelet GLES CPU parity max DN=$forcedDiff", forcedDiff <= 2)
                 assertThrows(java.io.IOException::class.java) {
-                    processor.preview(input, null, settings, 1600, false)
+                    processor.preview(input, null, settings.copy(curve = STEEP_UNSUPPORTED_CURVE), 1600, false)
                 }
                 processor.setGpuMode(NativeProcessor.AUTO)
                 val gpu = processor.preview(input, null, settings, 1600, false)
@@ -415,10 +456,15 @@ class NativeProcessorTest {
                     assertEquals("File export must report its actual backend", if (mode == NativeProcessor.CPU) 0 else 2, backend)
                 }
             }
-            val look = File(root, "cpu-only.rlook").apply { writeBytes(syntheticRlook()) }
+            val look = File(root, "admitted.rlook").apply { writeBytes(syntheticRlook()) }
             NativeProcessor(NativeProcessor.AUTO).use { processor ->
-                val backend: Any = processor.export(input, look, EditSettings(customWb = true), File(root, "fallback.png"), ExportFormat.PNG, 300)
-                assertEquals("AUTO file export must report actual CPU fallback", 0, backend)
+                val rlookBackend: Any = processor.export(input, look, EditSettings(customWb = true), File(root, "rlook-gles.png"), ExportFormat.PNG, 300)
+                assertEquals("AUTO DCP .rlook file export executes on GLES", 2, rlookBackend)
+                val fallbackBackend: Any = processor.export(
+                    input, look, EditSettings(customWb = true, curve = STEEP_UNSUPPORTED_CURVE),
+                    File(root, "fallback.png"), ExportFormat.PNG, 300,
+                )
+                assertEquals("AUTO steep-curve file export must report actual CPU fallback", 0, fallbackBackend)
             }
         } finally { root.deleteRecursively() }
     }

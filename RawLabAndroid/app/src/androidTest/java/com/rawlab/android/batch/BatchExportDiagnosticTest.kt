@@ -39,9 +39,6 @@ class BatchExportDiagnosticTest {
             else -> error("Unknown GPU mode: $modeName")
         }
         val denoise = arguments.getString("batchDiagnosticDenoise", "true")!!.toBooleanStrict()
-        require(mode != NativeProcessor.FORCE || !denoise) {
-            "C5 denoise is CPU-only; use auto or cpu for this diagnostic"
-        }
         val runId = UUID.randomUUID().toString()
         val artifacts = File(context.getExternalFilesDir(null), "batch-diagnostic/$modeName-$denoise-$runId").apply { mkdirs() }
         val root = File(context.cacheDir, "batch-diagnostic-${System.nanoTime()}").apply { mkdirs() }
@@ -80,7 +77,8 @@ class BatchExportDiagnosticTest {
                     val output = File(artifacts, "result.jpg")
                     val exportStarted = SystemClock.elapsedRealtime()
                     record("export-start")
-                    processor.export(input, null, settings, output, ExportFormat.JPEG)
+                    val exportBackend = processor.export(input, null, settings, output, ExportFormat.JPEG)
+                    result.put("exportBackend", exportBackend)
                     result.put("exportMs", SystemClock.elapsedRealtime() - exportStarted)
                     val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(output.path, size)
