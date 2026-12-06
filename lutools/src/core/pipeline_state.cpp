@@ -382,6 +382,8 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.outputLongEdge = recipe.outputLongEdge;
     state.outputSharpening = recipe.outputSharpening;
     state.geometry = recipe.geometry;
+    state.localMasks = recipe.localMasks;
+    state.spotHeal = recipe.spotHeal;
     return applyEditState(state, /*preserveUnsetAiBlend=*/true);
 }
 
@@ -432,6 +434,8 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->sharpenV2 = state.sharpenV2;
         state_->defringe = state.defringe;
         state_->filmOptics = state.filmOptics;
+        state_->localMasks = state.localMasks;
+        state_->spotHeal = state.spotHeal;
         state_->toneCurve = std::move(validated.masterCurve);
         state_->channelCurves = std::move(validated.channelCurves);
         state_->curveApplyToLuminosity = state.curveApplyToLuminosity;
@@ -632,6 +636,8 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->sharpenV2 = candidate.sharpenV2;
         state_->defringe = candidate.defringe;
         state_->filmOptics = candidate.filmOptics;
+        state_->localMasks = candidate.localMasks;
+        state_->spotHeal = candidate.spotHeal;
         state_->toneCurve = std::move(validated.masterCurve);
         state_->channelCurves = std::move(validated.channelCurves);
         state_->curveApplyToLuminosity = candidate.curveApplyToLuminosity;

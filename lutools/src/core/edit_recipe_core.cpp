@@ -525,6 +525,335 @@ void readMasterRecipeWb(const Json& master, const std::string& path, MasterRecip
     }
 }
 
+MaskPoint readMaskPoint(const Json& obj, float lo, float hi, const std::string& path) {
+    fields(obj, path, {"x", "y"});
+    required(obj, "x", path);
+    required(obj, "y", path);
+    return MaskPoint{
+        number(obj, "x", 0.0f, lo, hi, path),
+        number(obj, "y", 0.0f, lo, hi, path)
+    };
+}
+
+std::string readOptionalLabel(const Json& obj, const char* key, size_t maxBytes, const std::string& path) {
+    if (!obj.contains(key) || obj.at(key).is_null()) return {};
+    const auto value = optionalText(obj.at(key), path + "." + key, true);
+    if (!validLocalEditUtf8(value, maxBytes)) {
+        throw std::invalid_argument(path + "." + key + " exceeds max length or contains invalid characters");
+    }
+    return value;
+}
+
+void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
+    fields(root, "edits.local_masks", {"layers"});
+    const auto& layers = required(root, "layers", "edits.local_masks");
+    if (!layers.is_array()) {
+        throw std::invalid_argument("edits.local_masks.layers must be an array");
+    }
+    if (layers.size() > kLocalMaskMaxLayers) {
+        throw std::invalid_argument("edits.local_masks.layers exceeds maximum layer count");
+    }
+    LocalMaskStackOptions parsed{};
+    parsed.layers.reserve(layers.size());
+    size_t totalBrushPoints = 0;
+
+    for (size_t li = 0; li < layers.size(); ++li) {
+        const auto& lj = layers[li];
+        const std::string lpath = "edits.local_masks.layers[" + std::to_string(li) + "]";
+        fields(lj, lpath, {"id", "name", "enabled", "inverted", "amount", "components", "adjustments"});
+
+        LocalMaskLayer layer{};
+        layer.id = readOptionalLabel(lj, "id", kLocalMaskMaxIdBytes, lpath);
+        layer.name = readOptionalLabel(lj, "name", kLocalMaskMaxNameBytes, lpath);
+        layer.enabled = !lj.contains("enabled") || boolean(lj, "enabled", lpath) != 0;
+        layer.inverted = boolean(lj, "inverted", lpath) != 0;
+        layer.amount = number(lj, "amount", 100.0f, 0.0, 100.0, lpath);
+
+        if (lj.contains("components")) {
+            const auto& comps = lj.at("components");
+            if (!comps.is_array()) {
+                throw std::invalid_argument(lpath + ".components must be an array");
+            }
+            if (comps.size() > kLocalMaskMaxComponentsPerLayer) {
+                throw std::invalid_argument(lpath + ".components exceeds maximum component count");
+            }
+            layer.components.reserve(comps.size());
+            for (size_t ci = 0; ci < comps.size(); ++ci) {
+                const auto& cj = comps[ci];
+                const std::string cpath = lpath + ".components[" + std::to_string(ci) + "]";
+                const auto kindStr = text(required(cj, "kind", cpath), cpath + ".kind");
+
+                MaskComponent comp{};
+                const char* variantKey = nullptr;
+                if (kindStr == "linear_gradient") {
+                    comp.kind = MaskComponentKind::LinearGradient;
+                    variantKey = "linear";
+                } else if (kindStr == "radial_gradient") {
+                    comp.kind = MaskComponentKind::RadialGradient;
+                    variantKey = "radial";
+                } else if (kindStr == "brush") {
+                    comp.kind = MaskComponentKind::Brush;
+                    variantKey = "brush";
+                } else if (kindStr == "luminance_range") {
+                    comp.kind = MaskComponentKind::LuminanceRange;
+                    variantKey = "luminance_range";
+                } else if (kindStr == "color_range") {
+                    comp.kind = MaskComponentKind::ColorRange;
+                    variantKey = "color_range";
+                } else if (kindStr == "low_sat_protect") {
+                    comp.kind = MaskComponentKind::LowSatProtect;
+                    variantKey = "low_sat_protect";
+                } else {
+                    throw std::invalid_argument(cpath + ".kind is unsupported");
+                }
+                fields(cj, cpath, {"id", "kind", "op", "enabled", "inverted", "opacity", variantKey});
+
+                comp.id = readOptionalLabel(cj, "id", kLocalMaskMaxIdBytes, cpath);
+                if (cj.contains("op")) {
+                    const auto opStr = text(cj.at("op"), cpath + ".op");
+                    if (opStr == "add") comp.op = MaskBooleanOp::Add;
+                    else if (opStr == "subtract") comp.op = MaskBooleanOp::Subtract;
+                    else if (opStr == "intersect") comp.op = MaskBooleanOp::Intersect;
+                    else throw std::invalid_argument(cpath + ".op must be add, subtract or intersect");
+                }
+                comp.enabled = !cj.contains("enabled") || boolean(cj, "enabled", cpath) != 0;
+                comp.inverted = boolean(cj, "inverted", cpath) != 0;
+                comp.opacity = number(cj, "opacity", 100.0f, 0.0, 100.0, cpath);
+
+                const auto& vj = required(cj, variantKey, cpath);
+                const std::string vpath = cpath + "." + variantKey;
+                switch (comp.kind) {
+                    case MaskComponentKind::LinearGradient: {
+                        fields(vj, vpath, {"start", "end", "feather"});
+                        comp.linear.start = readMaskPoint(
+                            required(vj, "start", vpath), kLocalMaskMinCoord, kLocalMaskMaxCoord, vpath + ".start");
+                        comp.linear.end = readMaskPoint(
+                            required(vj, "end", vpath), kLocalMaskMinCoord, kLocalMaskMaxCoord, vpath + ".end");
+                        comp.linear.feather = number(vj, "feather", 100.0f, 0.0, 100.0, vpath);
+                        break;
+                    }
+                    case MaskComponentKind::RadialGradient: {
+                        fields(vj, vpath, {"center", "radius_x", "radius_y", "rotation_deg", "feather", "midpoint"});
+                        comp.radial.center = readMaskPoint(
+                            required(vj, "center", vpath), kLocalMaskMinCoord, kLocalMaskMaxCoord, vpath + ".center");
+                        required(vj, "radius_x", vpath);
+                        required(vj, "radius_y", vpath);
+                        comp.radial.radiusX = number(vj, "radius_x", 0.25f, kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius, vpath);
+                        comp.radial.radiusY = number(vj, "radius_y", 0.25f, kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius, vpath);
+                        comp.radial.rotationDeg = number(vj, "rotation_deg", 0.0f, -180.0, 180.0, vpath);
+                        comp.radial.feather = number(vj, "feather", 50.0f, 0.0, 100.0, vpath);
+                        comp.radial.midpoint = number(vj, "midpoint", 50.0f, 0.0, 100.0, vpath);
+                        break;
+                    }
+                    case MaskComponentKind::Brush: {
+                        fields(vj, vpath, {"strokes"});
+                        const auto& strokes = required(vj, "strokes", vpath);
+                        if (!strokes.is_array()) {
+                            throw std::invalid_argument(vpath + ".strokes must be an array");
+                        }
+                        if (strokes.size() > kLocalMaskMaxStrokesPerBrush) {
+                            throw std::invalid_argument(vpath + ".strokes exceeds maximum stroke count");
+                        }
+                        comp.brush.strokes.reserve(strokes.size());
+                        for (size_t si = 0; si < strokes.size(); ++si) {
+                            const auto& sj = strokes[si];
+                            const std::string spath = vpath + ".strokes[" + std::to_string(si) + "]";
+                            fields(sj, spath, {"radius", "feather", "flow", "density", "auto_mask", "erase", "points"});
+                            required(sj, "radius", spath);
+                            BrushStroke stroke{};
+                            stroke.radius = number(sj, "radius", 0.03f, kLocalMaskMinBrushRadius, kLocalMaskMaxBrushRadius, spath);
+                            stroke.feather = number(sj, "feather", 50.0f, 0.0, 100.0, spath);
+                            stroke.flow = number(sj, "flow", 100.0f, 0.0, 100.0, spath);
+                            stroke.density = number(sj, "density", 100.0f, 0.0, 100.0, spath);
+                            stroke.autoMask = boolean(sj, "auto_mask", spath) != 0;
+                            stroke.erase = boolean(sj, "erase", spath) != 0;
+                            const auto& pts = required(sj, "points", spath);
+                            if (!pts.is_array() || pts.empty() || pts.size() > kLocalMaskMaxPointsPerStroke) {
+                                throw std::invalid_argument(spath + ".points must contain 1..512 points");
+                            }
+                            if (pts.size() > kLocalMaskMaxTotalBrushPoints - totalBrushPoints) {
+                                throw std::invalid_argument("edits.local_masks total brush points exceed maximum budget");
+                            }
+                            totalBrushPoints += pts.size();
+                            stroke.points.reserve(pts.size());
+                            for (size_t pi = 0; pi < pts.size(); ++pi) {
+                                stroke.points.push_back(readMaskPoint(
+                                    pts[pi], kLocalMaskBrushMinCoord, kLocalMaskBrushMaxCoord,
+                                    spath + ".points[" + std::to_string(pi) + "]"));
+                            }
+                            comp.brush.strokes.push_back(std::move(stroke));
+                        }
+                        break;
+                    }
+                    case MaskComponentKind::LuminanceRange: {
+                        fields(vj, vpath, {"low", "high", "low_feather", "high_feather"});
+                        required(vj, "low", vpath);
+                        required(vj, "high", vpath);
+                        comp.luminanceRange.low = number(vj, "low", 0.0f, 0.0, 1.0, vpath);
+                        comp.luminanceRange.high = number(vj, "high", 1.0f, 0.0, 1.0, vpath);
+                        if (comp.luminanceRange.low > comp.luminanceRange.high) {
+                            throw std::invalid_argument(vpath + ".low must be <= high");
+                        }
+                        comp.luminanceRange.lowFeather = number(vj, "low_feather", 0.1f, 0.0, 1.0, vpath);
+                        comp.luminanceRange.highFeather = number(vj, "high_feather", 0.1f, 0.0, 1.0, vpath);
+                        break;
+                    }
+                    case MaskComponentKind::ColorRange: {
+                        fields(vj, vpath, {"src_hue", "src_saturation", "src_luminance", "range", "hue_range", "sat_range", "lum_range"});
+                        required(vj, "src_hue", vpath);
+                        required(vj, "src_saturation", vpath);
+                        required(vj, "src_luminance", vpath);
+                        const auto& hueVal = vj.at("src_hue");
+                        if (!hueVal.is_number()) {
+                            throw std::invalid_argument(vpath + ".src_hue must be a number");
+                        }
+                        const double hue = hueVal.get<double>();
+                        if (!std::isfinite(hue) || hue < 0.0 || hue >= 360.0) {
+                            throw std::invalid_argument(vpath + ".src_hue must be in [0, 360)");
+                        }
+                        comp.colorRange.srcHue = static_cast<float>(hue);
+                        if (comp.colorRange.srcHue >= 360.0f) {
+                            throw std::invalid_argument(vpath + ".src_hue must be in [0, 360)");
+                        }
+                        comp.colorRange.srcSaturation = number(vj, "src_saturation", 0.5f, 0.0, 1.0, vpath);
+                        comp.colorRange.srcLuminance = number(vj, "src_luminance", 0.5f, 0.0, 1.0, vpath);
+                        comp.colorRange.range = number(vj, "range", 50.0f, 0.0, 100.0, vpath);
+                        comp.colorRange.hueRange = number(vj, "hue_range", 50.0f, 0.0, 100.0, vpath);
+                        comp.colorRange.satRange = number(vj, "sat_range", 50.0f, 0.0, 100.0, vpath);
+                        comp.colorRange.lumRange = number(vj, "lum_range", 50.0f, 0.0, 100.0, vpath);
+                        break;
+                    }
+                    case MaskComponentKind::LowSatProtect: {
+                        fields(vj, vpath, {"threshold", "feather", "strength"});
+                        comp.lowSatProtect.threshold = number(vj, "threshold", 0.35f, 0.0, 1.0, vpath);
+                        comp.lowSatProtect.feather = number(vj, "feather", 0.25f, 0.0, 1.0, vpath);
+                        comp.lowSatProtect.strength = number(vj, "strength", 100.0f, 0.0, 100.0, vpath);
+                        break;
+                    }
+                }
+                layer.components.push_back(std::move(comp));
+            }
+        }
+
+        if (lj.contains("adjustments")) {
+            const auto& aj = lj.at("adjustments");
+            const std::string apath = lpath + ".adjustments";
+            fields(aj, apath, {
+                "exposure_ev", "contrast", "highlights", "shadows", "black_point", "white_point",
+                "temperature", "tint", "tone_curve", "saturation", "hue_shift",
+                "texture", "clarity", "dehaze", "sharpening", "denoise"
+            });
+            auto& adj = layer.adjustments;
+            adj.exposureEv = number(aj, "exposure_ev", 0.0f, -4.0, 4.0, apath);
+            adj.contrast = number(aj, "contrast", 0.0f, -1.0, 1.0, apath);
+            adj.highlights = number(aj, "highlights", 0.0f, -1.0, 1.0, apath);
+            adj.shadows = number(aj, "shadows", 0.0f, -1.0, 1.0, apath);
+            adj.blackPoint = number(aj, "black_point", 0.0f, -1.0, 1.0, apath);
+            adj.whitePoint = number(aj, "white_point", 0.0f, -1.0, 1.0, apath);
+            adj.temperature = number(aj, "temperature", 0.0f, -100.0, 100.0, apath);
+            adj.tint = number(aj, "tint", 0.0f, -100.0, 100.0, apath);
+            if (aj.contains("tone_curve")) {
+                readToneCurve(aj.at("tone_curve"), adj.toneCurve, ToneCurveEndpoints::Free);
+            }
+            adj.saturation = number(aj, "saturation", 0.0f, -1.0, 1.0, apath);
+            adj.hueShift = number(aj, "hue_shift", 0.0f, -180.0, 180.0, apath);
+            adj.texture = number(aj, "texture", 0.0f, -1.0, 1.0, apath);
+            adj.clarity = number(aj, "clarity", 0.0f, -1.0, 1.0, apath);
+            adj.dehaze = number(aj, "dehaze", 0.0f, -1.0, 1.0, apath);
+            adj.sharpening = number(aj, "sharpening", 0.0f, -1.0, 1.0, apath);
+            adj.denoise = number(aj, "denoise", 0.0f, 0.0, 1.0, apath);
+        }
+
+        parsed.layers.push_back(std::move(layer));
+    }
+
+    if (!parsed.valid()) {
+        throw std::invalid_argument("edits.local_masks is invalid");
+    }
+    out = std::move(parsed);
+}
+
+void readSpotHeal(const Json& root, SpotHealOptions& out) {
+    fields(root, "edits.spot_heal", {"items"});
+    const auto& items = required(root, "items", "edits.spot_heal");
+    if (!items.is_array()) {
+        throw std::invalid_argument("edits.spot_heal.items must be an array");
+    }
+    if (items.size() > kSpotHealMaxItems) {
+        throw std::invalid_argument("edits.spot_heal.items exceeds maximum item count");
+    }
+    SpotHealOptions parsed{};
+    parsed.items.reserve(items.size());
+    size_t totalPoints = 0;
+
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto& ij = items[i];
+        const std::string ipath = "edits.spot_heal.items[" + std::to_string(i) + "]";
+        fields(ij, ipath, {"id", "mode", "shape", "source_mode", "enabled", "radius", "feather", "opacity", "target", "source", "points"});
+
+        SpotHealItem item{};
+        item.id = readOptionalLabel(ij, "id", kSpotHealMaxIdBytes, ipath);
+
+        const auto modeStr = text(required(ij, "mode", ipath), ipath + ".mode");
+        if (modeStr == "heal") item.mode = SpotHealMode::Heal;
+        else if (modeStr == "clone") item.mode = SpotHealMode::Clone;
+        else throw std::invalid_argument(ipath + ".mode must be heal or clone");
+
+        const auto shapeStr = text(required(ij, "shape", ipath), ipath + ".shape");
+        if (shapeStr == "circle") item.shape = SpotHealShape::Circle;
+        else if (shapeStr == "stroke") item.shape = SpotHealShape::Stroke;
+        else throw std::invalid_argument(ipath + ".shape must be circle or stroke");
+
+        const auto srcModeStr = text(required(ij, "source_mode", ipath), ipath + ".source_mode");
+        if (srcModeStr == "auto") item.sourceMode = SpotHealSourceMode::Auto;
+        else if (srcModeStr == "manual") item.sourceMode = SpotHealSourceMode::Manual;
+        else throw std::invalid_argument(ipath + ".source_mode must be auto or manual");
+
+        item.enabled = !ij.contains("enabled") || boolean(ij, "enabled", ipath) != 0;
+        required(ij, "radius", ipath);
+        item.radius = number(ij, "radius", 0.01f, kSpotHealMinRadius, kSpotHealMaxRadius, ipath);
+        item.feather = number(ij, "feather", 50.0f, 0.0, 100.0, ipath);
+        item.opacity = number(ij, "opacity", 100.0f, 0.0, 100.0, ipath);
+
+        const MaskPoint tgt = readMaskPoint(required(ij, "target", ipath), 0.0f, 1.0f, ipath + ".target");
+        item.target = SpotHealPoint{tgt.x, tgt.y};
+
+        if (item.sourceMode == SpotHealSourceMode::Manual) {
+            const MaskPoint src = readMaskPoint(required(ij, "source", ipath), 0.0f, 1.0f, ipath + ".source");
+            item.source = SpotHealPoint{src.x, src.y};
+        } else if (ij.contains("source") && !ij.at("source").is_null()) {
+            throw std::invalid_argument(ipath + ".source requires source_mode=manual");
+        }
+
+        if (item.shape == SpotHealShape::Circle) {
+            if (ij.contains("points") && !ij.at("points").is_null()) {
+                throw std::invalid_argument(ipath + ".points requires shape=stroke");
+            }
+        } else {
+            const auto& pts = required(ij, "points", ipath);
+            if (!pts.is_array() || pts.size() < 2u || pts.size() > kSpotHealMaxPointsPerStroke) {
+                throw std::invalid_argument(ipath + ".points must contain 2..256 points");
+            }
+            if (pts.size() > kSpotHealMaxTotalPoints - totalPoints) {
+                throw std::invalid_argument("edits.spot_heal total stroke points exceed maximum budget");
+            }
+            totalPoints += pts.size();
+            item.points.reserve(pts.size());
+            for (size_t pi = 0; pi < pts.size(); ++pi) {
+                const MaskPoint p = readMaskPoint(pts[pi], 0.0f, 1.0f, ipath + ".points[" + std::to_string(pi) + "]");
+                item.points.push_back(SpotHealPoint{p.x, p.y});
+            }
+        }
+
+        parsed.items.push_back(std::move(item));
+    }
+
+    if (!parsed.valid()) {
+        throw std::invalid_argument("edits.spot_heal is invalid");
+    }
+    out = std::move(parsed);
+}
+
 void readCameraDevelopment(const Json& camera, const std::string& path, bool sessionMode, CanonicalHdrSettings& hdr) {
     if (sessionMode) {
         fields(camera, path, {
@@ -966,13 +1295,14 @@ CanonicalEditState parseSdrState(
 
     const bool allowV12 = version >= 17 || sessionMode;
     const bool allowV14 = version >= 20 || sessionMode;
+    const bool allowV16 = version >= 22 || sessionMode;
     if (!sessionMode || root.contains("edits")) {
         const auto& edits = required(root, "edits", "recipe");
         if (sessionMode) {
             fields(edits, "edits", {
                 "exposure", "white_balance", "look", "geometry", "tone", "color",
                 "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction",
-                "ai_denoise_blend", "master_recipe"
+                "local_masks", "spot_heal", "ai_denoise_blend", "master_recipe"
             });
         } else if (version == 1) {
             fields(edits, "edits", {"exposure", "white_balance", "look"});
@@ -980,6 +1310,8 @@ CanonicalEditState parseSdrState(
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry"});
         } else if (version == 4) {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "detail", "hsl", "effects", "denoise", "lens_correction"});
+        } else if (version >= 22) {
+            fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"});
         } else {
             fields(edits, "edits", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction"});
         }
@@ -1056,6 +1388,13 @@ CanonicalEditState parseSdrState(
 
         if (edits.contains("geometry")) {
             readGeometry(edits.at("geometry"), parsed, version != 2);
+        }
+
+        if (allowV16 && edits.contains("local_masks")) {
+            readLocalMasks(edits.at("local_masks"), parsed.localMasks);
+        }
+        if (allowV16 && edits.contains("spot_heal")) {
+            readSpotHeal(edits.at("spot_heal"), parsed.spotHeal);
         }
 
         if (sessionMode && edits.contains("ai_denoise_blend")) {
@@ -1191,6 +1530,8 @@ RenderParams CanonicalSdrRecipe::toRenderParams() const {
     params.bw = bw;
     params.sharpenV2 = sharpenV2;
     params.defringe = defringe;
+    params.localMasks = localMasks;
+    params.spotHeal = spotHeal;
     params.customCurve = ToneCurve(toneCurve, freeEndpoints);
     for (size_t i = 0; i < 3; ++i) {
         params.channelCurves[i] = ToneCurve(channelCurves[i], freeEndpoints);
@@ -1263,6 +1604,8 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.outputLongEdge = outputLongEdge;
     sdr.outputSharpening = outputSharpening;
     sdr.geometry = geometry;
+    sdr.localMasks = localMasks;
+    sdr.spotHeal = spotHeal;
     return sdr;
 }
 
@@ -1420,7 +1763,7 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         !atmosphere.valid() || !colorGrading.valid() || !parametricCurve.valid() ||
         !calibration.valid() || !pointColor.valid() || !selectiveColor.valid() ||
         !bw.valid() || !sharpenV2.valid() || !defringe.valid() ||
-        !filmOptics.valid() ||
+        !filmOptics.valid() || !localMasks.valid() || !spotHeal.valid() ||
         outputSharpening < OutputSharpening::Off || outputSharpening > OutputSharpening::High) {
         return false;
     }
@@ -1619,7 +1962,9 @@ bool parseCanonicalEditState(
             const uint32_t hdrVer = hdrProcessingVersionForSchema(version);
             if (hdrVer != 0) {
                 isHdrFamily = true;
-            } else if (version != 17 && version != 18 && version != 20 && (version < 1 || version > 7)) {
+            } else if (version != 17 && version != 18 && version != 20 && version != 22 &&
+                       (version < 1 || version > 7)) {
+                // Note: schema_version 21 is reserved for rawlab-analog (PR #767).
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }
         } else {

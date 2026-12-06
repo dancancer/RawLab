@@ -674,3 +674,49 @@ extensions while preserving full backward compatibility with historical recipes
 
 The CLI advertises `20` in `recipe_versions`, and `serializeEditRecipe` emits
 `<= 18` when all v0.14.0 fields are default and `20` when active.
+
+## v21 (reserved)
+
+SDR `schema_version` `21` (and `RFB1` binary TLV range `0x0900–0x091F`) is
+reserved for the in-flight `rawlab-analog` host integration (PR `#767`).
+
+## v22: SDR Mask Stack v1 and Spot Heal / Clone v1 (`v0.16.0` Wave 0)
+
+SDR [schema 22](edit-json-v22.schema.json) freezes the `v0.16.0` non-destructive
+local masking (`edits.local_masks`) and lightweight spot removal
+(`edits.spot_heal`) contracts while preserving lowest-compatible schema emission
+(`20` when only v0.14 fields are active, `<= 18` when all v0.14/v0.16 fields are
+at defaults):
+
+- **Coordinate contract**: all gradient endpoints, radial centers, brush strokes,
+  and spot-heal targets/sources are stored in **normalized uncropped oriented
+  source image coordinates** (`[0, 1]^2` covers the source canvas; gradient
+  handles allow `[-2, 3]` and brush strokes allow `[-1, 2]` so edge-feathered
+  selections remain natural). Forward/inverse projection to cropped/rotated/
+  perspective outputs uses the single-source `lutools` C ABI helpers
+  `sony2fuji_geometry_output_norm_to_source_norm` and
+  `sony2fuji_geometry_source_norm_to_output_norm`.
+- **`edits.local_masks.layers`** (up to `16` layers, up to `16` `components` per
+  layer, up to `32768` total brush points across the photo):
+  - Component kinds: `linear_gradient`, `radial_gradient`, `brush` (up to `128`
+    strokes per component, `1..512` points per stroke, with `auto_mask` and
+    `erase` flags), `luminance_range` (`low <= high`), `color_range` (3D HSB
+    matching `point_color` conventions), and `low_sat_protect`.
+  - Boolean composition: `op` in `"add" | "subtract" | "intersect"`, plus
+    per-component and per-layer `enabled`, `inverted`, and `opacity`/`amount`.
+  - `adjustments`: zero-identity local deltas (`exposure_ev` `[-4, 4]`,
+    `contrast`/`highlights`/`shadows`/`black_point`/`white_point`/`saturation`/
+    `texture`/`clarity`/`dehaze`/`sharpening` `[-1, 1]`, `temperature`/`tint`
+    `[-100, 100]`, `hue_shift` `[-180, 180]`, `denoise` `[0, 1]`, and optional
+    free-endpoint `tone_curve`).
+- **`edits.spot_heal.items`** (up to `128` primitives, up to `8192` total stroke
+  points across the photo): `mode` (`"heal"` | `"clone"`), `shape` (`"circle"` |
+  `"stroke"` with `2..256` points), `source_mode` (`"auto"` | `"manual"`
+  requiring `source`), `radius` `[0.0005, 0.25]`, `feather` `[0, 100]`, `opacity`
+  `[0, 100]`, and unit-square `target` / `source` / `points`.
+- **Single parameter channel & `RFB1` binary TLV**: transmitted via
+  `sony2fuji_apply_params` / `sony2fuji_apply_params_binary` using SDR-only
+  nullable blob tags `Tag::LocalMasks` (`0x0A00`) and `Tag::SpotHeal` (`0x0A01`)
+  with atomic rollback on malformed or out-of-range frames. No frozen
+  `sony2fuji_session_set_*` setters are added.
+

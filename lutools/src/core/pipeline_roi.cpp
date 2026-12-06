@@ -235,6 +235,8 @@ RenderStatus Pipeline::processPreviewRoi(
     local.bw = state_->bwMixer;
     local.sharpenV2 = state_->sharpenV2;
     local.defringe = state_->defringe;
+    local.localMasks = state_->localMasks;
+    local.spotHeal = state_->spotHeal;
     local.atmosphereSourceWidth = canvasW;
     local.atmosphereSourceHeight = canvasH;
     local.processingVersion = state_->processingVersion;

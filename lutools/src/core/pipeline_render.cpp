@@ -670,6 +670,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.bw = state.bwMixer;
     local_.sharpenV2 = state.sharpenV2;
     local_.defringe = state.defringe;
+    local_.localMasks = state.localMasks;
+    local_.spotHeal = state.spotHeal;
     local_.atmosphereSourceWidth = atmosphereSourceWidth_;
     local_.atmosphereSourceHeight = atmosphereSourceHeight_;
     local_.processingVersion = state.processingVersion;

@@ -40,6 +40,7 @@ add_library(d3d11_test_backend STATIC
     "${core}/src/core/photo_selective_color.cpp" "${core}/src/core/photo_bw_mixer.cpp"
     "${core}/src/core/photo_sharpen_v2.cpp" "${core}/src/core/photo_defringe.cpp"
     "${core}/src/core/photo_film_optics.cpp"
+    "${core}/src/core/photo_local_masks.cpp" "${core}/src/core/photo_spot_heal.cpp"
     "${core}/src/core/photo_geometry.cpp" "${core}/src/core/cpu_executor.cpp"
     "${core}/src/core/simd_hwy.cpp"
     "${core}/src/core/dcp_look.cpp" "${core}/src/core/pinned_source_file.cpp"

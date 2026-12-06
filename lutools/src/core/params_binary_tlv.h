@@ -225,7 +225,13 @@ enum class Tag : uint16_t {
     HdrCamDevCameraProfilePath = 0x080B,
     HdrCamDevCameraProfileSha256 = 0x080C,
     HdrCamDevUseAi = 0x080D,
-    HdrCamDevProcessingVersion = 0x080E
+    HdrCamDevProcessingVersion = 0x080E,
+
+    // 0x0900-0x091F: Reserved for Analog extension (PR #767 coordination)
+
+    // 0x0A00-0x0A1F: Local Masking & Spot Heal (SDR v22+, SDR-only)
+    LocalMasks = 0x0A00,
+    SpotHeal = 0x0A01
 };
 
 class FrameBuilder {
@@ -248,6 +254,8 @@ public:
     void addPointColor(const PointColorOptions& pointColor);
     void addSelectiveColor(const SelectiveColorOptions& selectiveColor);
     void addBwMixer(const BwMixerOptions& bw);
+    void addLocalMasks(const LocalMaskStackOptions& localMasks);
+    void addSpotHeal(const SpotHealOptions& spotHeal);
     void addWavelet(const WaveletDenoiseOptions& wavelet);
 
     void addRawRecord(uint16_t tag, uint8_t valueType, uint8_t flags, const void* data, uint32_t len);
