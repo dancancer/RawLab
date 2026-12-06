@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
-  <a href="docs/releases/v0.15/v0.15.0.md">What's new in 0.15</a> ·
+  <a href="docs/releases/v0.15/v0.15.1.md">What's new in 0.15</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -73,7 +73,7 @@ earlier). Recent `0.14` releases also introduced **Camera Calibration**,
 **Halation / Bloom / Negative Asymmetric Grain**, **GPU spatial detail &
 Defringe**, **on-demand desktop AI denoise model downloads**, and **Sony QR
 Wi-Fi connect**. See the
-[0.15.0 release notes](docs/releases/v0.15/v0.15.0.md) for full details,
+[0.15.1 release notes](docs/releases/v0.15/v0.15.1.md) (and [0.15.0 baseline](docs/releases/v0.15/v0.15.0.md)) for full details,
 compatibility boundaries and known limits.
 
 ## Screenshots
@@ -281,7 +281,7 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 ## Documentation
 
 - [Documentation index](docs/README.md): guides, references and design documents
-- [Release notes (v0.15.0)](docs/releases/v0.15/v0.15.0.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.15.1)](docs/releases/v0.15/v0.15.1.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
 - Product roadmap (Chinese) (`docs/architecture/roadmap.md` in git history `079a60a7b`)
 
