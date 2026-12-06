@@ -1769,10 +1769,10 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                 if (!okMode || !okTemp || !okTint) {
                     throw TransferError(TransferErrorReason::Incompatible, "color.white_balance");
                 }
-                if (defaultRecipeTint) {
+                if (fullRecipe) {
                     state["color.white_balance.mode"] = "none";
                     state["color.white_balance.temperature_kelvin"] = nullptr;
-                    state["color.white_balance.tint"] = tintV;
+                    state["color.white_balance.tint"] = tintV.is_number() ? tintV : Json(0.0);
                 }
             } else if (!targetIsRaw && !parsed.source.isRaw) {
                 if (parsed.values.contains("color.white_balance.mode")) {
@@ -1915,7 +1915,14 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
             } else if (std::string(fid) == "light.curve.parametric") {
                 state[fid] = Refinement::invertParametric(expected, targetRefinementScale, preferred);
             } else {
-                state[fid] = Refinement::invertGradingWheel(expected, targetRefinementScale, preferred);
+                try {
+                    state[fid] = Refinement::invertGradingWheel(expected, targetRefinementScale, preferred);
+                } catch (const TransferError& err) {
+                    if (err.reason == TransferErrorReason::Unrepresentable) {
+                        throw TransferError(TransferErrorReason::Unrepresentable, fid);
+                    }
+                    throw;
+                }
             }
         }
     }
@@ -2011,13 +2018,14 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                         state[lk] = parsed.values.at(lk);
                     }
                 }
-                if (state.value("geometry.lens.profile_id", Json(nullptr)) == "__rawlab_manual_selection_required__") {
-                    throw TransferError(TransferErrorReason::Unrepresentable, "geometry.lens.profile_id");
-                }
                 const bool anyEnabled =
                     state.value("geometry.lens.distortion", false) ||
                     state.value("geometry.lens.tca", false) ||
                     state.value("geometry.lens.vignetting", false);
+                if (anyEnabled &&
+                    state.value("geometry.lens.profile_id", Json(nullptr)) == "__rawlab_manual_selection_required__") {
+                    throw TransferError(TransferErrorReason::Unrepresentable, "geometry.lens.profile_id");
+                }
                 if (anyEnabled && !lensValid) {
                     throw TransferError(TransferErrorReason::Incompatible, "target lens calibration unavailable");
                 }

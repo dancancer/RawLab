@@ -441,14 +441,16 @@ public sealed class AdjustmentPayload
         {
             Native.DcpBlob normBlob = default, errBlob = default;
             var status = Native.sony2fuji_transfer_validate_json(json, ref normBlob, ref errBlob);
-            var normalizedJson = Native.ConsumeBlobUtf8(ref normBlob);
+            _ = Native.ConsumeBlobUtf8(ref normBlob);
             if (status != 0)
             {
                 var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
                 throw NativeDomainHelpers.MapTransferException(reason, message);
             }
             _ = Native.ConsumeBlobUtf8(ref errBlob);
-            return ParseCore(string.IsNullOrWhiteSpace(normalizedJson) ? json : normalizedJson, skipNativeValidation: true);
+            // Parse the original raw JSON rather than the re-serialized native blob so
+            // duplicate object keys (silently collapsed by nlohmann::json::parse) are rejected.
+            return ParseCore(json, skipNativeValidation: true);
         }
         return ParseCore(json, skipNativeValidation: false);
     }

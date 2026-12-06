@@ -11,14 +11,17 @@ internal static class AdjustmentHistoryChecks
         var root=Path.Combine(Path.GetTempPath(),"RawLab-transfer-"+Guid.NewGuid());Directory.CreateDirectory(root);
         try {
             var file=Path.Combine(root,"photo.ARW");File.WriteAllText(file,"original");
-            var store=new EditStore(Path.Combine(root,"edits"));var initial=store.ReadState(file);
+            var storeDir=Path.Combine(root,"json-edits");
+            var store=new EditStore(storeDir);
+            Check(!store.IsNativeSqliteBacked,"Raw edits.json history test must run against JSON registry mode");
+            var initial=store.ReadState(file);
             Check(initial.Edit==null,"unsaved photo starts without record");
 
             var settings=new Adjustments();settings.Set(Parameter.Exposure,1);
             var one=new SavedEdit(initial.Identity,settings.Capture(),null);
             var saved=store.SaveState(initial.Identity,one);
             Check(saved.Edit?.Settings.Values[1]==1,"ordinary SaveState writes the requested appearance");
-            var firstDocument=JsonNode.Parse(File.ReadAllText(Path.Combine(root,"edits","edits.json")))!.AsObject();
+            var firstDocument=JsonNode.Parse(File.ReadAllText(Path.Combine(storeDir,"edits.json")))!.AsObject();
             Check(!firstDocument.ContainsKey("Revisions"),"new edit registry does not create the removed Revisions map");
 
             var deleted=store.SaveState(initial.Identity,null);

@@ -956,6 +956,7 @@ final class EditorModel {
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
         externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel()
+        viewportTileEngine.reset(forNewSource: true)
     }
 }
 

@@ -300,7 +300,13 @@ public static class AdjustmentTransfer
             ["ai_denoise_enabled"] = target.Settings.AIDenoiseEnabled,
             ["lens_valid"] = true,
             ["available_looks"] = context.AvailableLookIDs?.ToArray(),
-            ["as_shot_wb"] = context.CameraWhiteBalance is { } wb ? new[] { wb.Temperature, wb.Tint } : null,
+            ["as_shot_wb"] = context.CameraWhiteBalance is { } wb
+                ? new[] { wb.Temperature, wb.Tint }
+                : (target.Settings.AsShotTemperature is { } asTemp && target.Settings.AsShotTint is { } asTint &&
+                   double.IsFinite(asTemp) && double.IsFinite(asTint) &&
+                   asTemp is >= 2000 and <= 50000 && asTint is >= -150 and <= 150)
+                    ? new[] { asTemp, asTint }
+                    : null,
             ["seed_payload"] = targetRecipe == null ? null : new
             {
                 payload_version = 1,

@@ -45,9 +45,11 @@ bool initContext(MetalContext& context) {
 }
 
 MetalContext* getMetalContext() {
-    static MetalContext context;
-    static std::mutex mutex;
-    std::lock_guard<std::mutex> lock(mutex);
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const contextPtr = new MetalContext();
+    static auto* const mutexPtr = new std::mutex();
+    MetalContext& context = *contextPtr;
+    std::lock_guard<std::mutex> lock(*mutexPtr);
     // 失败不缓存比 TTL 少一套计时状态；只发布完整上下文，失败的 ARC 资源随候选对象释放。
     if (!context.ready) {
         MetalContext candidate;

@@ -30,8 +30,9 @@ internal static class EditDurabilityChecks
         {
             var photo = Path.Combine(root, "proraw.dng");
             File.WriteAllText(photo, "proraw-fixture");
-            var storeDirectory = Path.Combine(root, "edits");
+            var storeDirectory = Path.Combine(root, "json-edits");
             var store = new EditStore(storeDirectory);
+            Check(!store.IsNativeSqliteBacked, "Raw edits.json durability test must run against JSON registry mode");
 
             var initial = new Adjustments {
                 HDR = new HDRSettings { Mode = HDRMode.Sdr, Exposure = -0.5 }
@@ -162,8 +163,9 @@ internal static class EditDurabilityChecks
             foreach (var path in new[] { badPhoto, badJsonPhoto, goodPhoto, untouchedPhoto })
                 File.WriteAllText(path, "raw-" + Path.GetFileName(path));
 
-            var storeDirectory = Path.Combine(root, "edits");
+            var storeDirectory = Path.Combine(root, "json-edits");
             var store = new EditStore(storeDirectory);
+            Check(!store.IsNativeSqliteBacked, "Raw edits.json durability test must run against JSON registry mode");
             foreach (var path in new[] { badPhoto, badJsonPhoto, goodPhoto, untouchedPhoto })
             {
                 var initial = new Adjustments { Processing = ProcessingIdentity.C5 };
@@ -346,8 +348,9 @@ internal static class EditDurabilityChecks
             var allPhotos = new[] { outOfRangePhoto, emptyHslPhoto, emptyValuesPhoto, nullValuesPhoto, receiptPhoto, healthyPhoto };
             foreach (var path in allPhotos) File.WriteAllText(path, "raw-" + Path.GetFileName(path));
 
-            var storeDirectory = Path.Combine(root, "edits");
+            var storeDirectory = Path.Combine(root, "json-edits");
             var store = new EditStore(storeDirectory);
+            Check(!store.IsNativeSqliteBacked, "Raw edits.json durability test must run against JSON registry mode");
             foreach (var path in allPhotos)
             {
                 var id = OriginalIdentity.Read(path);
@@ -524,8 +527,9 @@ internal static class EditDurabilityChecks
             File.WriteAllText(brokenReceiptPhoto, "raw-1");
             File.WriteAllText(healthyPhoto, "raw-2");
 
-            var storeDirectory = Path.Combine(root, "edits");
+            var storeDirectory = Path.Combine(root, "json-edits");
             var store = new EditStore(storeDirectory);
+            Check(!store.IsNativeSqliteBacked, "Raw edits.json durability test must run against JSON registry mode");
             var brokenId = OriginalIdentity.Read(brokenReceiptPhoto);
             var healthyId = OriginalIdentity.Read(healthyPhoto);
 

@@ -57,8 +57,9 @@ internal static class ProRAWHDRChecks
         {
             var dng = Path.Combine(tempRoot, "photo.dng");
             File.WriteAllText(dng, "proraw-fixture");
-            var storeDir = Path.Combine(tempRoot, "edits");
+            var storeDir = Path.Combine(tempRoot, "json-edits");
             var store = new EditStore(storeDir);
+            check(!store.IsNativeSqliteBacked, "Raw edits.json ProRAW decode version test must run against JSON registry mode");
             store.Save(dng, sdrDormant.Capture(), null);
             var reopened = new EditStore(storeDir);
             var loaded = reopened.ReadState(dng);

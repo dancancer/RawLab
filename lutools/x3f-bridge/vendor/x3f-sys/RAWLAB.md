@@ -32,6 +32,11 @@ The local changes preserve the existing output for neutral Merrill controls:
 - `src/float_front/parallel_tests.rs`: compare all highlight pixels, saturation
   and dense maps, and all despeckle records and repaired pixels across thread
   counts, including row padding and nonzero repairs.
+- `src/io.rs`: drop `#[no_mangle]` from `legacy_offset` and `auto_legacy_offset`
+  (both already blocklisted in `build.rs` and referenced solely via Rust
+  `crate::*` items in `src/entropy.rs`) so static links combining
+  `librawlab_x3f.a` and LibRaw's `libraw_r.a` (`x3f_utils_patched.cpp`) do not
+  collide on unmangled global symbols.
 
 The original stage and kernel
 regressions remain available from the bridge's locked dependency graph:

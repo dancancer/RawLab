@@ -405,9 +405,14 @@ final class MacViewportTileEngine {
         lock.withLock {
             generation &+= 1
             _ = cache.resetIfFrameChanged(nil)
-            if forNewSource {
-                tileEngine?.releaseSurfaceCaches()
-                tileEngine = nil
+        }
+        if forNewSource {
+            // Keep `tileEngine` strictly confined to the serial tile queue so
+            // `releaseSurfaceCaches()` cannot mutate dictionaries during an in-flight tile render.
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.tileEngine?.releaseSurfaceCaches()
+                self.tileEngine = nil
             }
         }
     }
@@ -470,14 +475,14 @@ final class MacViewportTileEngine {
                 let stillValid = self.lock.withLock { self.generation == expectedGen }
                 guard stillValid else { return }
                 do {
-                    let activeTileEngine: RenderEngine = try self.lock.withLock {
-                        if let existing = self.tileEngine,
-                           existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
-                            return existing
-                        }
+                    let activeTileEngine: RenderEngine
+                    if let existing = self.tileEngine,
+                       existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+                        activeTileEngine = existing
+                    } else {
                         let created = try RenderEngine()
                         self.tileEngine = created
-                        return created
+                        activeTileEngine = created
                     }
                     let rendered = try activeTileEngine.renderViewportTile(
                         file,
