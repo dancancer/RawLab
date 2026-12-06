@@ -125,8 +125,11 @@ inline bool metalDeviceAllowsPrecompiledAndArchive(id<MTLDevice> device) {
             }
             if ([arch respondsToSelector:@selector(name)]) {
                 NSString* archName = ((MTLArchitecture*)arch).name;
-                if (!archName || archName.length == 0 ||
-                    [archName caseInsensitiveCompare:@"unknown"] == NSOrderedSame) {
+                NSString* trimmed = archName
+                    ? [archName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                    : nil;
+                if (!trimmed || trimmed.length == 0 ||
+                    [trimmed caseInsensitiveCompare:@"unknown"] == NSOrderedSame) {
                     return false;
                 }
             }

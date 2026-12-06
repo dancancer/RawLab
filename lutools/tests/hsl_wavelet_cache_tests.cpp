@@ -392,11 +392,21 @@ void verifyProbeBeforeRenderReusesCpuWavelet(
     const auto pixels = render(session.get(), request);
     const auto afterRender = sony2fuji::waveletCacheDiagnostics(session.get());
     require(!pixels.empty(), label + ": empty render");
+    const bool nativeGpu = rawlabtest::nativeGpuAvailable();
+    const bool gpuCompiled = rawlabtest::nativeBackend != SONY2FUJI_BACKEND_CPU;
+    const bool waveletVersionSupportedOnGpu =
+        version == SONY2FUJI_PROCESSING_LEGACY || version == SONY2FUJI_PROCESSING_C5_V2;
     const bool expectsGpuRender = (gpuMode == SONY2FUJI_GPU_AUTO || gpuMode == SONY2FUJI_GPU_FORCE) &&
-        rawlabtest::nativeGpuAvailable();
+        nativeGpu && waveletVersionSupportedOnGpu;
+    const bool autoFallbackNoGpu = waveletVersionSupportedOnGpu &&
+        gpuMode == SONY2FUJI_GPU_AUTO && gpuCompiled && !nativeGpu;
     if (expectsGpuRender) {
         require(afterRender.filterRuns == 2 && afterRender.appliedRuns == 2 && afterRender.analysisHits == 1,
             label + ": GPU render after CPU wavelet probe did not reuse analysis");
+    } else if (autoFallbackNoGpu) {
+        require(afterRender.filterRuns == 3 && afterRender.appliedRuns == 2 &&
+                afterRender.analysisHits == 2 && afterRender.outputHits == afterProbe.outputHits,
+            label + ": Auto fallback render after CPU wavelet probe diagnostics mismatch");
     } else {
         require(afterRender.filterRuns == 1 && afterRender.appliedRuns == 1,
             label + ": render after CPU wavelet probe recomputed wavelet");

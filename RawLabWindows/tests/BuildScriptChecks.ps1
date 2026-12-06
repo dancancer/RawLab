@@ -84,7 +84,7 @@ try {
     }
     $badZip=Join-Path $tempRoot 'bad-model.zip'
     Compress-Archive -Path "$badPkgDir/*" -DestinationPath $badZip
-    function Invoke-SmokeProbe([string[]]$Arguments) {
+    function Invoke-SmokeProbe([string[]]$Arguments, [hashtable]$EnvOverrides = $null) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = 'powershell.exe'
         $psi.Arguments = ($Arguments | ForEach-Object {
@@ -96,6 +96,13 @@ try {
         # Hosted CI runs this file under PowerShell 7, whose PSModulePath makes the child Windows PowerShell 5.1
         # load the PowerShell 7 Archive module (Expand-Archive then fails on .NET Framework). Let the child rebuild its own.
         $psi.EnvironmentVariables.Remove('PSModulePath')
+        if($null -ne $EnvOverrides){
+            foreach($k in $EnvOverrides.Keys){
+                $v = $EnvOverrides[$k]
+                if($null -eq $v){ $psi.EnvironmentVariables.Remove($k) }
+                else { $psi.EnvironmentVariables[$k] = [string]$v }
+            }
+        }
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $p = [System.Diagnostics.Process]::Start($psi)
@@ -133,6 +140,111 @@ try {
     }
     if(Test-Path -LiteralPath $smokeWork2){throw "smoke-windows-gpu.ps1 leaked WorkRoot: $smokeWork2"}
     Write-Output 'PASS smoke-windows-gpu.ps1 rejects bundled AI\DualDn and missing ai-model-catalog.json.'
+
+    # Verify default RAWLAB_APPDATA_ROOT isolation, shader-cache cleanup, caller override, and env restoration.
+    $validPkgDir=Join-Path $tempRoot 'pkg-valid-layout'
+    New-Item -ItemType Directory -Force (Join-Path $validPkgDir 'ExifTool') | Out-Null
+    foreach($f in @('RawLab.exe','sony2fuji.dll','sony2fuji.exe','onnxruntime.dll','DirectML.dll','ai-model-catalog.json','ExifTool/ExifTool.exe')) {
+        [IO.File]::WriteAllText((Join-Path $validPkgDir $f),'x')
+    }
+    $validZip=Join-Path $tempRoot 'valid-layout.zip'
+    Compress-Archive -Path "$validPkgDir/*" -DestinationPath $validZip
+
+    $probeSrc=Join-Path $tempRoot 'EnvProbe.cs'
+    $probeExe=Join-Path $tempRoot 'EnvProbe.exe'
+    [IO.File]::WriteAllText($probeSrc,@'
+using System;
+using System.IO;
+public static class RawLabEnvProbe {
+    public static int Main(string[] args) {
+        string root = Environment.GetEnvironmentVariable("RAWLAB_APPDATA_ROOT");
+        bool cached = false;
+        if (!string.IsNullOrWhiteSpace(root)) {
+            string dir = Path.Combine(root, "shader-cache");
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "smoke.dxbc");
+            File.WriteAllText(file, "dxbc");
+            cached = File.Exists(file);
+        }
+        string line = "PROBE_APPDATA=" + (root == null ? "<null>" : "[" + root + "]") + ";CACHED=" + cached;
+        string reportPath = Environment.GetEnvironmentVariable("RAWLAB_TEST_PROBE_OUT");
+        if (!string.IsNullOrEmpty(reportPath)) {
+            File.WriteAllText(reportPath, line);
+        }
+        Console.WriteLine(line);
+        return 1;
+    }
+}
+'@)
+    $compileScript=Join-Path $tempRoot 'compile-probe.ps1'
+    [IO.File]::WriteAllText($compileScript,@'
+param([string]$Src,[string]$Out)
+$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition ([IO.File]::ReadAllText($Src)) -OutputType ConsoleApplication -OutputAssembly $Out
+'@)
+    $comp=Invoke-SmokeProbe @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$compileScript,$probeSrc,$probeExe)
+    if($comp.Code -ne 0 -or !(Test-Path -LiteralPath $probeExe -PathType Leaf)){
+        throw "Failed to compile EnvProbe.exe (exit=$($comp.Code)): $($comp.Output)"
+    }
+
+    $invokeInProc=Join-Path $tempRoot 'invoke-smoke.ps1'
+    [IO.File]::WriteAllText($invokeInProc,@'
+param([string]$Smoke,[string]$Zip,[string]$Probe,[string]$Model,[string]$Raw,[string]$Work,[string]$StateOut)
+$ErrorActionPreference='Continue'
+& $Smoke -PackageZip $Zip -DualDnProbe $Probe -ModelDir $Model -ProbeRaw $Raw -CliRaw $Raw -WorkRoot $Work
+$code=$LASTEXITCODE
+$after=[Environment]::GetEnvironmentVariable('RAWLAB_APPDATA_ROOT','Process')
+$afterTag=$(if($null -eq $after){'<null>'}else{'[' + $after + ']'})
+# Write exact values to a sidecar file so Windows PowerShell 5.1 80/120-column console wrapping cannot split long paths.
+[IO.File]::WriteAllText($StateOut, "SMOKE_EXIT=$code`nAFTER_APPDATA=$afterTag")
+'@)
+
+    $smokeWork3=Join-Path $tempRoot 'smoke-work-unset'
+    $probeReport3=Join-Path $tempRoot 'probe-unset.txt'
+    $stateReport3=Join-Path $tempRoot 'state-unset.txt'
+    $expectedIso3=[IO.Path]::GetFullPath((Join-Path $smokeWork3 'appdata'))
+    $r3=Invoke-SmokeProbe @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$invokeInProc,
+        $SmokeScript,$validZip,$probeExe,$extModel,$stubFile,$smokeWork3,$stateReport3) @{ RAWLAB_APPDATA_ROOT = $null; RAWLAB_TEST_PROBE_OUT = $probeReport3 }
+    $rep3=$(if(Test-Path -LiteralPath $probeReport3 -PathType Leaf){[IO.File]::ReadAllText($probeReport3).Trim()}else{'<missing>'})
+    $st3=$(if(Test-Path -LiteralPath $stateReport3 -PathType Leaf){[IO.File]::ReadAllText($stateReport3)}else{'<missing>'})
+    if($r3.Code -ne 0 -or $st3 -ne "SMOKE_EXIT=1`nAFTER_APPDATA=<null>" -or
+       $rep3 -ne "PROBE_APPDATA=[$expectedIso3];CACHED=True"){
+        throw "smoke-windows-gpu.ps1 did not isolate or restore unset RAWLAB_APPDATA_ROOT (exit=$($r3.Code), probe=$rep3, state=$st3): $($r3.Output)"
+    }
+    if(Test-Path -LiteralPath $smokeWork3){throw "smoke-windows-gpu.ps1 leaked isolated WorkRoot: $smokeWork3"}
+
+    $smokeWork4=Join-Path $tempRoot 'smoke-work-blank'
+    $probeReport4=Join-Path $tempRoot 'probe-blank.txt'
+    $stateReport4=Join-Path $tempRoot 'state-blank.txt'
+    $expectedIso4=[IO.Path]::GetFullPath((Join-Path $smokeWork4 'appdata'))
+    $r4=Invoke-SmokeProbe @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$invokeInProc,
+        $SmokeScript,$validZip,$probeExe,$extModel,$stubFile,$smokeWork4,$stateReport4) @{ RAWLAB_APPDATA_ROOT = '   '; RAWLAB_TEST_PROBE_OUT = $probeReport4 }
+    $rep4=$(if(Test-Path -LiteralPath $probeReport4 -PathType Leaf){[IO.File]::ReadAllText($probeReport4).Trim()}else{'<missing>'})
+    $st4=$(if(Test-Path -LiteralPath $stateReport4 -PathType Leaf){[IO.File]::ReadAllText($stateReport4)}else{'<missing>'})
+    if($r4.Code -ne 0 -or $st4 -ne "SMOKE_EXIT=1`nAFTER_APPDATA=[   ]" -or
+       $rep4 -ne "PROBE_APPDATA=[$expectedIso4];CACHED=True"){
+        throw "smoke-windows-gpu.ps1 did not isolate or restore whitespace RAWLAB_APPDATA_ROOT (exit=$($r4.Code), probe=$rep4, state=$st4): $($r4.Output)"
+    }
+    if(Test-Path -LiteralPath $smokeWork4){throw "smoke-windows-gpu.ps1 leaked isolated WorkRoot (blank env): $smokeWork4"}
+
+    $customAppData=Join-Path $tempRoot 'custom-appdata'
+    New-Item -ItemType Directory -Force $customAppData | Out-Null
+    $smokeWork5=Join-Path $tempRoot 'smoke-work-explicit'
+    $probeReport5=Join-Path $tempRoot 'probe-explicit.txt'
+    $stateReport5=Join-Path $tempRoot 'state-explicit.txt'
+    $r5=Invoke-SmokeProbe @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$invokeInProc,
+        $SmokeScript,$validZip,$probeExe,$extModel,$stubFile,$smokeWork5,$stateReport5) @{ RAWLAB_APPDATA_ROOT = $customAppData; RAWLAB_TEST_PROBE_OUT = $probeReport5 }
+    $rep5=$(if(Test-Path -LiteralPath $probeReport5 -PathType Leaf){[IO.File]::ReadAllText($probeReport5).Trim()}else{'<missing>'})
+    $st5=$(if(Test-Path -LiteralPath $stateReport5 -PathType Leaf){[IO.File]::ReadAllText($stateReport5)}else{'<missing>'})
+    if($r5.Code -ne 0 -or $st5 -ne "SMOKE_EXIT=1`nAFTER_APPDATA=[$customAppData]" -or
+       $rep5 -ne "PROBE_APPDATA=[$customAppData];CACHED=True"){
+        throw "smoke-windows-gpu.ps1 did not preserve explicit RAWLAB_APPDATA_ROOT (exit=$($r5.Code), probe=$rep5, state=$st5): $($r5.Output)"
+    }
+    if(!(Test-Path -LiteralPath (Join-Path $customAppData 'shader-cache/smoke.dxbc') -PathType Leaf)){
+        throw "smoke-windows-gpu.ps1 deleted or skipped explicit RAWLAB_APPDATA_ROOT shader-cache file."
+    }
+    if(Test-Path -LiteralPath $smokeWork5){throw "smoke-windows-gpu.ps1 leaked WorkRoot (explicit env): $smokeWork5"}
+    Write-Output 'PASS smoke-windows-gpu.ps1 isolates unset/blank RAWLAB_APPDATA_ROOT, restores env in finally, and preserves explicit overrides.'
 } finally {
     if(Test-Path -LiteralPath $tempRoot){Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue}
 }

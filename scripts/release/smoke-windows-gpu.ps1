@@ -19,7 +19,10 @@
                 sony2fuji_ai_available()=1 and sony2fuji_ai_hardware_available()=1, and any
                 loaded onnxruntime.dll / DirectML.dll comes from the package, not System32.
   The work directory (and -StagingDir when given) is removed in finally and must be gone
-  afterwards. %LOCALAPPDATA%\RawLab is fingerprinted before and after; any change fails.
+  afterwards. When RAWLAB_APPDATA_ROOT is unset or whitespace, it defaults to
+  $WorkRoot\appdata (so D3D11 persistent shader-cache writes stay isolated and are removed
+  with $WorkRoot) and is restored to its previous value in finally. %LOCALAPPDATA%\RawLab
+  is fingerprinted before and after; any change fails.
   The GUI is never launched.
 
   Launch from the release Mac through the native Windows OpenSSH on port 2222 (port 22 is WSL):
@@ -111,6 +114,8 @@ public static class RawLabSmokeMitigation {
 $stateBefore = Get-LocalStateSnapshot
 if (-not $WorkRoot) { $WorkRoot = Join-Path ([IO.Path]::GetTempPath()) ("rawlab-gpu-smoke-" + [Guid]::NewGuid().ToString('N')) }
 $failure = $null
+$savedAppDataRoot = [Environment]::GetEnvironmentVariable('RAWLAB_APPDATA_ROOT', 'Process')
+$overrodeAppDataRoot = $false
 # Guards run inside try so a refused run still removes the staged inputs.
 try {
     foreach ($required in @($PackageZip, $DualDnProbe, $ProbeRaw, $CliRaw)) {
@@ -131,6 +136,11 @@ try {
 
     $package = Join-Path $WorkRoot 'pkg'
     New-Item -ItemType Directory -Force $package | Out-Null
+    if ([string]::IsNullOrWhiteSpace($savedAppDataRoot)) {
+        $isolatedAppData = (New-Item -ItemType Directory -Force (Join-Path $WorkRoot 'appdata')).FullName
+        [Environment]::SetEnvironmentVariable('RAWLAB_APPDATA_ROOT', $isolatedAppData, 'Process')
+        $overrodeAppDataRoot = $true
+    }
     Expand-Archive -LiteralPath $PackageZip -DestinationPath $package -Force
     $app = Get-ChildItem -LiteralPath $package -Recurse -Filter 'RawLab.exe' | Select-Object -First 1
     if (-not $app) { throw 'RawLab.exe not found in the release ZIP.' }
@@ -218,6 +228,9 @@ Write-Output ("available={0};hardware={1};foreign={2}" -f $available, $hardware,
 } catch {
     $failure = $_
 } finally {
+    if ($overrodeAppDataRoot) {
+        [Environment]::SetEnvironmentVariable('RAWLAB_APPDATA_ROOT', $savedAppDataRoot, 'Process')
+    }
     foreach ($path in @($WorkRoot, $StagingDir)) {
         # Antivirus may briefly hold freshly extracted executables; retry before reporting.
         for ($attempt = 1; $path -and (Test-Path -LiteralPath $path) -and $attempt -le 3; $attempt++) {

@@ -9,6 +9,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
+#include "gpu/dxgi_adapter_policy.h"
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
@@ -110,7 +111,7 @@ public:
                 if (result == DXGI_ERROR_NOT_FOUND) break;
                 checked(result);
                 DXGI_ADAPTER_DESC1 desc{}; checked(adapter->GetDesc1(&desc));
-                if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) adapters.push_back(adapter);
+                if (isHardwareDxgiAdapterDesc(desc)) adapters.push_back(adapter);
             }
             std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
                 DXGI_ADAPTER_DESC1 x{}, y{}; a->GetDesc1(&x); b->GetDesc1(&y);
@@ -323,7 +324,7 @@ public:
                 checked(result);
                 DXGI_ADAPTER_DESC1 desc{};
                 checked(adapter->GetDesc1(&desc));
-                if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) adapters.push_back(adapter);
+                if (isHardwareDxgiAdapterDesc(desc)) adapters.push_back(adapter);
             }
             std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
                 DXGI_ADAPTER_DESC1 x{}, y{};

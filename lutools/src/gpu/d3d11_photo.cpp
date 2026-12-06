@@ -21,6 +21,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
+#include "gpu/dxgi_adapter_policy.h"
 #include <wrl/client.h>
 #ifdef RGB
 #undef RGB
@@ -340,7 +341,7 @@ struct D3D11PhotoRenderer::Impl {
             ComPtr<IDXGIAdapter1> adapter;
             if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
             DXGI_ADAPTER_DESC1 desc{};
-            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && isHardwareDxgiAdapterDesc(desc))
                 adapters.push_back(adapter);
         }
         std::stable_sort(adapters.begin(), adapters.end(), [](const auto& a, const auto& b) {
@@ -376,7 +377,7 @@ struct D3D11PhotoRenderer::Impl {
                 if (SUCCEEDED(adapter.As(&adapter1)) && adapter1 && SUCCEEDED(adapter1->GetDesc1(&adesc))) {
                     adapterLuid = adesc.AdapterLuid;
                     hasAdapterLuid = true;
-                    isSoftwareAdapter = (adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                    isSoftwareAdapter = isSoftwareDxgiAdapterDesc(adesc);
                 }
             }
         }
@@ -2949,7 +2950,7 @@ bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noex
             ComPtr<IDXGIAdapter1> adapter;
             if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
             DXGI_ADAPTER_DESC1 desc{};
-            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && isHardwareDxgiAdapterDesc(desc)) {
                 adapters.push_back(adapter);
             }
         }
@@ -2974,7 +2975,7 @@ bool d3d11SupportsSharedSurface(uint32_t& outLuidLow, int32_t& outLuidHigh) noex
                     SUCCEEDED(dxgiDevice->GetAdapter(&chosenAdapter)) && chosenAdapter &&
                     SUCCEEDED(chosenAdapter.As(&chosenAdapter1)) && chosenAdapter1 &&
                     SUCCEEDED(chosenAdapter1->GetDesc1(&adesc)) &&
-                    !(adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                    isHardwareDxgiAdapterDesc(adesc)) {
                     outLuidLow = static_cast<uint32_t>(adesc.AdapterLuid.LowPart);
                     outLuidHigh = static_cast<int32_t>(adesc.AdapterLuid.HighPart);
                     return true;

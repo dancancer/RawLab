@@ -2,6 +2,7 @@
 #include <d3d11.h>
 #include <d3d9.h>
 #include <dxgi1_6.h>
+#include "gpu/dxgi_adapter_policy.h"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -88,7 +89,7 @@ struct Surface {
         ComPtr<IDXGIAdapter1> selected;DXGI_OUTPUT_DESC1 output{};
         for(unsigned a=0;!selected;++a) {
             ComPtr<IDXGIAdapter1> adapter;if(FAILED(factory->EnumAdapters1(a,&adapter)))break;
-            DXGI_ADAPTER_DESC1 description{};if(FAILED(adapter->GetDesc1(&description)) || description.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)continue;
+            DXGI_ADAPTER_DESC1 description{};if(FAILED(adapter->GetDesc1(&description)) || !sony2fuji::isHardwareDxgiAdapterDesc(description))continue;
             for(unsigned o=0;;++o) {
                 // A display output can be unavailable in a noninteractive Windows session.
                 ComPtr<IDXGIOutput> item;if(FAILED(adapter->EnumOutputs(o,&item)))break;
@@ -257,7 +258,7 @@ struct DxgiDeviceCache {
             ComPtr<IDXGIAdapter1> adapter;
             if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
             DXGI_ADAPTER_DESC1 desc{};
-            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && sony2fuji::isHardwareDxgiAdapterDesc(desc)) {
                 if ((targetLow != 0 || targetHigh != 0) &&
                     (static_cast<uint32_t>(desc.AdapterLuid.LowPart) != targetLow ||
                      static_cast<int32_t>(desc.AdapterLuid.HighPart) != targetHigh)) {

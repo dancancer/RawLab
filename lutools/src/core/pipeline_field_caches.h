@@ -82,6 +82,7 @@ private:
     RenderStatus preflightAndResolveSource();
     RenderStatus loadLookAndAdmitGpu();
     RenderStatus prepareWorkingPixelsAndFieldCaches();
+    void ensureCpuBasicToneField();
     std::optional<RenderStatus> dispatchGpuOrCpuStages();
     RenderStatus finalizeAndWriteOutput(
         bool gpuAppliedGeometry = false,
