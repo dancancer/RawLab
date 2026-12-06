@@ -520,8 +520,9 @@ private fun CameraTask(state: CameraImportState, needsOriginalJpeg: Boolean) {
                     )
                 }
             }
-            LinearProgressIndicator(progress = { ((job.savedBytes + state.currentBytes).toFloat() / job.totalBytes.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            Text("${bytes((job.savedBytes + state.currentBytes).coerceAtMost(job.totalBytes))} / ${bytes(job.totalBytes)}", style = MaterialTheme.typography.bodySmall)
+            val transferred = state.transferredBytes(job)
+            LinearProgressIndicator(progress = { (transferred.toFloat() / job.totalBytes.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            Text("${bytes(transferred)} / ${bytes(job.totalBytes)}", style = MaterialTheme.typography.bodySmall)
             if (state.transferring) Text(stringResource(R.string.camera_foreground), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         LazyColumn(Modifier.weight(1f)) {
@@ -545,14 +546,13 @@ private fun CameraTask(state: CameraImportState, needsOriginalJpeg: Boolean) {
                         }
                     }
                     Text(stringResource(when {
-                        state.currentKey == item.photo.key -> R.string.camera_progress
+                        item.saved != null -> if (item.duplicate) R.string.camera_duplicate else R.string.camera_saved
+                        state.currentKey == item.photo.key || item.photo.key in state.inFlightBytes -> R.string.camera_progress
                         item.skipped -> R.string.transfer_skipped
                         item.problem == CameraMediaProblem.MISSING || item.problem == CameraMediaProblem.REMOTE_MISSING -> R.string.camera_original_missing
                         item.problem == CameraMediaProblem.CHANGED -> R.string.camera_original_changed
                         item.problem?.needsOriginalJpeg == true -> R.string.camera_jpeg_processing_failed
                         item.error != null -> R.string.camera_original_unavailable
-                        item.duplicate -> R.string.camera_duplicate
-                        item.saved != null -> R.string.camera_saved
                         else -> R.string.camera_waiting
                     }), modifier = Modifier.padding(start = 8.dp).widthIn(max = 110.dp), style = MaterialTheme.typography.labelMedium)
                 }

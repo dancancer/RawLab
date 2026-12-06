@@ -202,7 +202,11 @@ struct CameraFocusPointResult {
 final class SonyCameraSession {
     static let maximumListedAssets = 10_000
     static let maximumMobilePages = 1_000
+    static let mobileDownloadChunkSize: UInt64 = 16 << 20
+    static let fallbackMobileDownloadChunkSize: UInt64 = 4 << 20
+    static let progressReportInterval: UInt64 = 512 << 10
     static let slotDatesLimit = CameraWire.slotDatesLimit
+    private static let chunkSizeRejectionCodes: Set<UInt16> = [0x201d, 0x2006, 0x2002]
     private static let remoteInitRetryOps: Set<UInt16> = [0x923b, 0x923c]
     private static let remoteInitRetryCodes: Set<UInt16> = [0x2002, 0x2005, 0x201e]
 
@@ -216,6 +220,7 @@ final class SonyCameraSession {
     private(set) var remoteReady = false
     private(set) var contentsEntered = false
     private var remoteReadyAt: TimeInterval = 0
+    private var activeMobileDownloadChunkSize: UInt64 = SonyCameraSession.mobileDownloadChunkSize
     private let stateLock = NSLock()
     private var stopping = false, capturing = false
 
@@ -554,21 +559,53 @@ final class SonyCameraSession {
                               consume: (Data) throws -> Void) throws -> String {
         try checkRunning()
         guard asset.owner == id, asset.snapshot.transferable else { throw CameraProtocolError.invalid("Camera original is outside this session or budget") }
-        var digest = SHA256(), received: UInt64 = 0, prefix = Data()
+        var digest = SHA256(), received: UInt64 = 0, lastReported: UInt64 = 0, prefix = Data()
         func receive(_ data: Data) throws {
             try checkRunning()
             if prefix.count < 4 { prefix.append(data.prefix(4 - prefix.count)) }
             try consume(data)
-            digest.update(data: data); received += UInt64(data.count); progress(received)
+            digest.update(data: data)
+            received += UInt64(data.count)
+            if received == asset.snapshot.size || lastReported == 0 || received - lastReported >= Self.progressReportInterval {
+                lastReported = received
+                progress(received)
+            }
         }
         if family == .mobile {
             let slot = asset.snapshot.effectiveSlot
             while received < asset.snapshot.size {
-                let count = min(UInt64(3 << 20), asset.snapshot.size - received)
-                let bytes = try client.operation(0x923d, parameters: [asset.snapshot.content, slot << 24 | asset.snapshot.file,
-                    UInt32(truncatingIfNeeded: received), UInt32(received >> 32), UInt32(count)], requiresData: true, limit: Int(count))
-                guard bytes.count == count else { throw CameraProtocolError.transientTransfer("Original chunk size changed") }
-                try receive(bytes)
+                var attemptChunkLimit = activeMobileDownloadChunkSize
+                var retryingWithFallback = false
+                while true {
+                    let count = min(attemptChunkLimit, asset.snapshot.size - received)
+                    let startOffset = received
+                    do {
+                        try client.streamOperation(
+                            0x923d,
+                            parameters: [asset.snapshot.content, slot << 24 | asset.snapshot.file,
+                                         UInt32(truncatingIfNeeded: startOffset), UInt32(startOffset >> 32), UInt32(count)],
+                            requiresData: true,
+                            limit: count,
+                            exactSize: nil,
+                            sink: receive
+                        )
+                    } catch CameraProtocolError.response(_, let code)
+                        where !retryingWithFallback && received == startOffset && count > Self.fallbackMobileDownloadChunkSize &&
+                            Self.chunkSizeRejectionCodes.contains(code) && !stopped {
+                        attemptChunkLimit = Self.fallbackMobileDownloadChunkSize
+                        retryingWithFallback = true
+                        continue
+                    }
+                    guard received - startOffset == count else { throw CameraProtocolError.transientTransfer("Original chunk size changed") }
+                    if retryingWithFallback {
+                        activeMobileDownloadChunkSize = Self.fallbackMobileDownloadChunkSize
+                    }
+                    if received > lastReported {
+                        lastReported = received
+                        progress(received)
+                    }
+                    break
+                }
             }
             guard try hasMobileAsset(asset) else { throw CameraProtocolError.transientTransfer("Original metadata changed during transfer") }
         } else {
