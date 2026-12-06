@@ -122,6 +122,7 @@ internal static class X3fModeResetChecks
         RunPureRepairChecks();
         RunOpenRepairAndMigrationChecks();
         RunOpenRepairCasReloadSyncChecks();
+        RunOpenRepairWriteFailureChecks();
         RunReadOnlyPathChecks();
         RunUnopenedTransferSessionPrepareChecks();
 
@@ -655,7 +656,7 @@ internal static class X3fModeResetChecks
             // 1) Concurrent write during open still has broken normal X3F flags + v2 processing:
             //    reload repairs the concurrent record on disk and keeps Record, Settings and session in sync.
             var repairLoadCalls = 0;
-            var (reloadedRepairedRecord, reloadedRepairedSettings) = session.RepairLegacyNormalX3fOnOpen(
+            var (reloadedRepairedRecord, reloadedRepairedSettings, reloadedRepairedError) = session.RepairLegacyNormalX3fOnOpen(
                 raceNeedsRepairX3f,
                 path =>
                 {
@@ -670,7 +671,8 @@ internal static class X3fModeResetChecks
                     return (state, restored);
                 });
 
-            Check(repairLoadCalls == 2 &&
+            Check(reloadedRepairedError == null &&
+                  repairLoadCalls == 2 &&
                   !reloadedRepairedSettings.AIDenoiseEnabled &&
                   !reloadedRepairedSettings.Lens.Enabled &&
                   reloadedRepairedSettings[Parameter.Exposure] == 1.75 &&
@@ -735,7 +737,7 @@ internal static class X3fModeResetChecks
             //    reload adopts the clean concurrent record without an extra disk write.
             var cleanLoadCalls = 0;
             var writesAfterCleanConcurrent = 0;
-            var (reloadedCleanRecord, reloadedCleanSettings) = session.RepairLegacyNormalX3fOnOpen(
+            var (reloadedCleanRecord, reloadedCleanSettings, reloadedCleanError) = session.RepairLegacyNormalX3fOnOpen(
                 raceAlreadyCleanX3f,
                 path =>
                 {
@@ -764,7 +766,8 @@ internal static class X3fModeResetChecks
                     return (state, restored);
                 });
 
-            Check(cleanLoadCalls == 2 &&
+            Check(reloadedCleanError == null &&
+                  cleanLoadCalls == 2 &&
                   writes == writesAfterCleanConcurrent &&
                   reloadedCleanSettings[Parameter.Exposure] == 2.0 &&
                   !reloadedCleanSettings.AIDenoiseEnabled &&
@@ -777,6 +780,167 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void RunOpenRepairWriteFailureChecks()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-x3f-open-write-fail-" + Guid.NewGuid());
+        Directory.CreateDirectory(root);
+        var lockPath = string.Empty;
+        try
+        {
+            var brokenX3f = Path.Combine(root, "broken-write-fail.X3F");
+            var nullLensX3f = Path.Combine(root, "null-lens-write-fail.X3F");
+            File.WriteAllText(brokenX3f, "FOVb-broken-write-fail");
+            File.WriteAllText(nullLensX3f, "FOVb-null-lens-write-fail");
+
+            var editDir = Path.Combine(root, "edits");
+            var seedStore = new EditStore(editDir);
+            var isNativeSqlite = seedStore.IsNativeSqliteBacked;
+
+            var initialBroken = new Adjustments
+            {
+                X3fMode = X3fMode.Normal,
+                AIDenoiseEnabled = true,
+                Lens = new LensSettings(
+                    Distortion: true,
+                    Tca: true,
+                    AutoCrop: false,
+                    Manual: true,
+                    ProfileId: "sigma-35",
+                    FocalLength: 35,
+                    CropFactor: 1.5,
+                    Vignetting: true),
+            };
+            initialBroken.Set(Parameter.Exposure, 0.9);
+            seedStore.Save(brokenX3f, initialBroken.Capture(), "builtin:classic.cube");
+
+            var nullLensBroken = new Adjustments
+            {
+                X3fMode = X3fMode.Normal,
+                AIDenoiseEnabled = true,
+            };
+            nullLensBroken.Set(Parameter.Exposure, -0.4);
+            seedStore.Save(nullLensX3f, nullLensBroken.Capture() with { Lens = null }, null);
+
+            Exception? injectedFailure = new IOException("disk full");
+            var store = new EditStore(editDir, (path, value) =>
+            {
+                if (injectedFailure != null) throw injectedFailure;
+                if (!isNativeSqlite) AtomicJson.Write(path, value);
+            });
+            var session = new AdjustmentTransferSession(store);
+
+            // 1) IOException and UnauthorizedAccessException degrade gracefully without aborting open.
+            foreach (var failure in new Exception[] { new IOException("disk full"), new UnauthorizedAccessException("read-only edit store") })
+            {
+                injectedFailure = failure;
+                var result = session.RepairLegacyNormalX3fOnOpen(brokenX3f);
+                Check(ReferenceEquals(result.WriteError, failure) &&
+                      !result.Settings.AIDenoiseEnabled &&
+                      !result.Settings.Lens.Enabled &&
+                      result.Settings[Parameter.Exposure] == 0.9 &&
+                      result.Record.Edit is
+                      {
+                          Look: "builtin:classic.cube",
+                          Settings:
+                          {
+                              X3fMode: X3fMode.Normal,
+                              AIDenoiseEnabled: false,
+                              Lens: { Enabled: false, ProfileId: "sigma-35", AutoCrop: false },
+                          }
+                      } &&
+                      result.Record.Edit.Settings.SameAs(result.Settings.Capture()) &&
+                      session.IsCurrentSave(result.Record) &&
+                      session.Transactions.Count == 0 &&
+                      store.ReadState(brokenX3f).Edit!.Settings is { AIDenoiseEnabled: true, Lens: { Distortion: true, Tca: true, Vignetting: true } },
+                    $"Open repair write failure ({failure.GetType().Name}) keeps repaired in-memory record and leaves disk untouched");
+            }
+
+            // 2) Originally-null Lens block stays null when open repair write fails.
+            injectedFailure = new IOException("disk full");
+            var nullLensResult = session.RepairLegacyNormalX3fOnOpen(nullLensX3f);
+            Check(nullLensResult.WriteError is IOException &&
+                  !nullLensResult.Settings.AIDenoiseEnabled &&
+                  nullLensResult.Settings[Parameter.Exposure] == -0.4 &&
+                  nullLensResult.Record.Edit is { Settings: { AIDenoiseEnabled: false, Lens: null } },
+                "Open repair write failure preserves null Lens block in memory");
+
+            // 3) Exhausted CAS retries degrade gracefully instead of aborting open.
+            injectedFailure = new AdjustmentOperationExpiredException();
+            var casLoadCalls = 0;
+            var casResult = session.RepairLegacyNormalX3fOnOpen(brokenX3f, path =>
+            {
+                casLoadCalls++;
+                var state = store.ReadState(path);
+                return (state, state.Edit!.Settings.Restore());
+            });
+            Check(casLoadCalls == 3 &&
+                  casResult.WriteError is AdjustmentOperationExpiredException &&
+                  !casResult.Settings.AIDenoiseEnabled &&
+                  !casResult.Settings.Lens.Enabled,
+                "Exhausted CAS retries during X3F open repair degrade gracefully after 3 attempts");
+
+            // 4) UnusableEditRecordException and PhotoChangedException still propagate.
+            foreach (var fatal in new Exception[] { new UnusableEditRecordException("corrupt"), new PhotoChangedException() })
+            {
+                injectedFailure = fatal;
+                var threw = false;
+                try
+                {
+                    _ = session.RepairLegacyNormalX3fOnOpen(brokenX3f);
+                }
+                catch (Exception ex) when (ReferenceEquals(ex, fatal))
+                {
+                    threw = true;
+                }
+                Check(threw, $"Open repair write must rethrow {fatal.GetType().Name}");
+            }
+
+            // 5) Real JSON read-only lock file degrades cleanly without throwing (always runs via non-"Edits" dir).
+            var jsonEditDir = Path.Combine(root, "json-edits");
+            var jsonSeedStore = new EditStore(jsonEditDir);
+            Check(!jsonSeedStore.IsNativeSqliteBacked,
+                "Dedicated json-edits directory must exercise JSON-backed EditStore even when native SQLite is available");
+            jsonSeedStore.Save(brokenX3f, initialBroken.Capture(), "builtin:classic.cube");
+            lockPath = Path.Combine(jsonEditDir, "edits.json.lock");
+            File.WriteAllText(lockPath, string.Empty);
+            File.SetAttributes(lockPath, FileAttributes.ReadOnly);
+            var realStore = new EditStore(jsonEditDir);
+            var realSession = new AdjustmentTransferSession(realStore);
+            var roResult = realSession.RepairLegacyNormalX3fOnOpen(brokenX3f);
+            Check(roResult.WriteError is UnauthorizedAccessException or IOException &&
+                  !roResult.Settings.AIDenoiseEnabled &&
+                  !roResult.Settings.Lens.Enabled,
+                "Read-only edits.json.lock degrades gracefully on X3F open repair");
+            File.SetAttributes(lockPath, FileAttributes.Normal);
+            lockPath = string.Empty;
+
+            // 6) Once writable again, a subsequent user edit persists repaired flags and Undo restores repaired baseline.
+            injectedFailure = new IOException("temporary full");
+            var degraded = session.RepairLegacyNormalX3fOnOpen(brokenX3f);
+            injectedFailure = null;
+            var edited = degraded.Settings.Clone();
+            edited.Set(Parameter.Exposure, 1.45);
+            var committed = session.CommitEdit(
+                degraded.Record,
+                new SavedEdit(degraded.Record.Identity, edited.Capture(), degraded.Record.Edit!.Look));
+            Check(committed.Status == AdjustmentStatus.Applied &&
+                  store.ReadState(brokenX3f).Edit!.Settings is { AIDenoiseEnabled: false, Lens: { Enabled: false, ProfileId: "sigma-35" } } &&
+                  Math.Abs(store.ReadState(brokenX3f).Edit!.Settings.Values[(int)Parameter.Exposure] - 1.45) < 1e-6,
+                "Later user edit after failed X3F open repair persists repaired flags to disk");
+            var undone = session.UndoPhoto(brokenX3f).Single();
+            Check(undone.Status == AdjustmentStatus.Applied &&
+                  undone.Saved!.Edit!.Settings is { AIDenoiseEnabled: false, Lens: { Enabled: false, ProfileId: "sigma-35" } } &&
+                  Math.Abs(undone.Saved.Edit.Settings.Values[(int)Parameter.Exposure] - 0.9) < 1e-6,
+                "Undo after later user edit returns to repaired baseline without resurrecting stale X3F flags");
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(lockPath) && File.Exists(lockPath))
+                File.SetAttributes(lockPath, FileAttributes.Normal);
             Directory.Delete(root, recursive: true);
         }
     }

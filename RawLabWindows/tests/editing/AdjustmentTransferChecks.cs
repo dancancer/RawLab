@@ -818,19 +818,50 @@ internal static class AdjustmentTransferChecks
                  (Native.IsNativeLibraryAvailable() && ex.Detail == badField.ID()))) { }
         }
 
-        // Pins parity between the Double-storing clients (Windows and Swift) when rawExact is already in range, not that the rejection is desirable.
+        // Android Float32 slider-endpoint strengths (63%, 126%, 153%) paste cleanly onto Double-storing clients
+        // whenever an exact Float32 render match exists, storing the exact endpoint or float-solved Double.
         var android63Payload = new AdjustmentPayload(
             new AdjustmentSource("android-63.ARW", true, 3, new AdjustmentRecipeContext(recipe.Id, 0.6299999952316284, 4)),
             new Dictionary<F, JsonElement> { [F.Exposure] = Value(5.0) });
         var target63 = MakeV4(0.63);
         target63.Set(Parameter.Exposure, 0.0);
+        var pasted63 = Prepare(android63Payload, target63, recipeContext).Settings;
+        Check(pasted63.Values[(int)Parameter.Exposure] == 5.0 &&
+              (float)(pasted63.Values[(int)Parameter.Exposure] * 0.63) == 3.15f,
+            $"Android 63% exposure=5.0 onto 0.63 target must store 5.0 (got {pasted63.Values[(int)Parameter.Exposure]:R})");
+
+        var android126Payload = new AdjustmentPayload(
+            new AdjustmentSource("android-126.ARW", true, 3, new AdjustmentRecipeContext(recipe.Id, 1.2599999904632568, 4)),
+            new Dictionary<F, JsonElement> { [F.Exposure] = Value(-5.0) });
+        var target126 = MakeV4(1.26);
+        target126.Set(Parameter.Exposure, 0.0);
+        var pasted126 = Prepare(android126Payload, target126, recipeContext).Settings;
+        Check(pasted126.Values[(int)Parameter.Exposure] == -5.0 &&
+              (float)(pasted126.Values[(int)Parameter.Exposure] * 1.26) == -6.3f,
+            $"Android 126% exposure=-5.0 onto 1.26 target must store -5.0 (got {pasted126.Values[(int)Parameter.Exposure]:R})");
+
+        var android153Payload = new AdjustmentPayload(
+            new AdjustmentSource("android-153.ARW", true, 3, new AdjustmentRecipeContext(recipe.Id, 1.5299999713897705, 4)),
+            new Dictionary<F, JsonElement> { [F.Exposure] = Value(5.0) });
+        var target153 = MakeV4(1.53);
+        target153.Set(Parameter.Exposure, 0.0);
+        var pasted153 = Prepare(android153Payload, target153, recipeContext).Settings;
+        Check(pasted153.Values[(int)Parameter.Exposure] == 4.999999750673381 &&
+              (float)(pasted153.Values[(int)Parameter.Exposure] * 1.53) == (float)(5.0 * 1.5299999713897705),
+            $"Android 153% exposure=5.0 onto 1.53 target must match exact Float32 render (got {pasted153.Values[(int)Parameter.Exposure]:R})");
+
+        // Boundary guard: at 9%, f32(0.09) > 0.09 produces wanted=0.450000018f > f32(5.0 * 0.09)=0.449999988f (genuinely out of render range).
+        var android9Payload = new AdjustmentPayload(
+            new AdjustmentSource("android-9.ARW", true, 3, new AdjustmentRecipeContext(recipe.Id, 0.09000000357627869, 4)),
+            new Dictionary<F, JsonElement> { [F.Exposure] = Value(5.0) });
+        var target9 = MakeV4(0.09);
+        target9.Set(Parameter.Exposure, 0.0);
         try
         {
-            Prepare(android63Payload, target63, recipeContext);
-            throw new Exception("Android 63% exposure=5.0 onto 0.63 target should match Swift/development rejection");
+            Prepare(android9Payload, target9, recipeContext);
+            throw new Exception("Android 9% exposure=5.0 onto 0.09 target exceeds Float32 render range and must stay rejected");
         }
-        catch (AdjustmentTransferException ex) when (ex.Failure == AdjustmentFailure.Unrepresentable &&
-            ex.Detail == Loc.Text("调整记录无效，原有文件未被覆盖。")) { }
+        catch (AdjustmentTransferException ex) when (ex.Failure == AdjustmentFailure.Unrepresentable) { }
 
         Console.WriteLine("PASS: Windows global color-grading wheel strength conversion checks");
     }

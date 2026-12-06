@@ -533,8 +533,70 @@ void testAdjustmentTransferAndFixtures() {
             }
             ++checked;
         }
-        assert(checked == 84);
+        assert(checked == 88);
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
+    }
+
+    // 7. Exact IEEE-754 stored-bit checks for Android Float32 slider-endpoint strength quantization boundaries
+    {
+        auto makeSeedTarget = [](double targetStrength) {
+            return Json{
+                {"kind", "sdr_raw"},
+                {"supports_raw_denoise", true},
+                {"lens_valid", true},
+                {"available_looks", Json::array({"recipe:hamada_daylight_v2"})},
+                {"as_shot_wb", Json::array({5200.0, 8.0})},
+                {"seed_payload", {
+                    {"payload_version", 1},
+                    {"scope_version", 1},
+                    {"source", {
+                        {"identifier", "seed.ARW"},
+                        {"is_raw", true},
+                        {"processing_version", 3},
+                        {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", targetStrength}, {"settings_version", 4}}},
+                    }},
+                    {"values", {
+                        {"looks.reference", {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}}},
+                        {"looks.strength", targetStrength},
+                        {"light.exposure", 0.0},
+                    }},
+                }},
+            };
+        };
+        auto makePayload = [](double sourceStrength, double exposure) {
+            return Json{
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {
+                    {"identifier", "android-endpoint.ARW"},
+                    {"is_raw", true},
+                    {"processing_version", 3},
+                    {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", sourceStrength}, {"settings_version", 4}}},
+                }},
+                {"values", {{"light.exposure", exposure}}},
+            };
+        };
+
+        const Json r63 = prepareTransferJson(makePayload(0.6299999952316284, 5.0), makeSeedTarget(0.63));
+        assert(r63.at("status") == "applied");
+        assert(r63.at("state").at("light.exposure").get<double>() == 5.0);
+
+        const Json r126 = prepareTransferJson(makePayload(1.2599999904632568, -5.0), makeSeedTarget(1.26));
+        assert(r126.at("status") == "applied");
+        assert(r126.at("state").at("light.exposure").get<double>() == -5.0);
+
+        const Json r153 = prepareTransferJson(makePayload(1.5299999713897705, 5.0), makeSeedTarget(1.53));
+        assert(r153.at("status") == "applied");
+        assert(r153.at("state").at("light.exposure").get<double>() == 4.999999750673381);
+
+        bool threw9 = false;
+        try {
+            (void)prepareTransferJson(makePayload(0.09000000357627869, 5.0), makeSeedTarget(0.09));
+        } catch (const std::exception&) {
+            threw9 = true;
+        }
+        assert(threw9);
+        std::cout << "  [OK] Android Float32 slider-endpoint exact quantization boundary checks\n";
     }
 }
 

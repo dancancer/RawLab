@@ -448,6 +448,8 @@ internal sealed class EditorPersistenceCoordinator
         if (CurrentPath == null || CurrentRecord == null)
             return new ExternalReloadResult(ExternalReloadAction.None, ExternalReloadBanner);
 
+        diskRecord = X3fModeReset.RepairLegacyNormalX3f(diskRecord).State;
+
         if (HasPendingSaves)
         {
             Volatile.Write(ref deferredExternalEditsCheck, true);

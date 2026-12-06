@@ -575,6 +575,136 @@ public sealed class MainWindowDecompositionTests
             Assert.NotNull(assembly.GetType(controllerName));
         }
     }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void EditorDocumentController_LegacyNormalX3fWriteFailureDegradesWithDiagnosticError()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var paths = AppPaths.CreateIsolated(Path.Combine(root, "x3f-open"));
+            Directory.CreateDirectory(paths.Root);
+            File.WriteAllText(paths.UsageSettingsPath, "{\"Enabled\":false}");
+            var photosDir = Path.Combine(root, "photos");
+            Directory.CreateDirectory(photosDir);
+            var x3fPath = Path.Combine(photosDir, "legacy.X3F");
+            File.WriteAllText(x3fPath, "FOVb-legacy-x3f-write-fail");
+            var identity = OriginalIdentity.Read(x3fPath);
+
+            var seedStore = new EditStore(paths.EditsDirectory);
+            var isNativeSqlite = seedStore.IsNativeSqliteBacked;
+            var broken = new Adjustments
+            {
+                X3fMode = X3fMode.Normal,
+                AIDenoiseEnabled = true,
+                Lens = new LensSettings(
+                    Distortion: true,
+                    Tca: false,
+                    AutoCrop: false,
+                    Manual: true,
+                    ProfileId: "sigma-40",
+                    FocalLength: 40,
+                    CropFactor: 1.5,
+                    Vignetting: true),
+            };
+            broken.Set(Parameter.Exposure, 0.65);
+            seedStore.Save(x3fPath, broken.Capture(), null);
+
+            var failWrites = true;
+            var store = new EditStore(paths.EditsDirectory, (path, value) =>
+            {
+                if (failWrites) throw new IOException("simulated read-only edit store");
+                if (!isNativeSqlite) AtomicJson.Write(path, value);
+            });
+            var analytics = new UsageAnalytics(paths.UsageSettingsPath, new UnavailableUsageAnalyticsTransport());
+            using var controller = new EditorDocumentController(
+                paths,
+                analytics,
+                store,
+                () => store,
+                null);
+
+            controller.File = x3fPath;
+            controller.Persistence.AdvanceOpenRevision();
+            var (restored, hasSaved) = controller.ApplyRestoredEdits(x3fPath, null, (_, _) => false);
+
+            Assert.True(hasSaved);
+            Assert.False(controller.EditDirty);
+            Assert.False(controller.Settings.AIDenoiseEnabled);
+            Assert.False(controller.Settings.Lens.Enabled);
+            Assert.Equal("sigma-40", controller.Settings.Lens.ProfileId);
+            Assert.Equal(0.65, controller.Settings[Parameter.Exposure], precision: 6);
+            Assert.False(restored.Edit!.Settings.AIDenoiseEnabled);
+            Assert.False(restored.Edit.Settings.Lens!.Enabled);
+            Assert.True(seedStore.ReadState(x3fPath).Edit!.Settings.AIDenoiseEnabled);
+
+            var snapshot = controller.DiagnosticSession.GetSnapshot();
+            Assert.Equal(1, snapshot.RecentErrorCount);
+            var report = controller.DiagnosticSession.BuildReportPackage();
+            Assert.Contains("editPersistence", report.RecentErrorsJson, StringComparison.Ordinal);
+            Assert.Contains("repairLegacyNormalX3fOnOpen", report.RecentErrorsJson, StringComparison.Ordinal);
+
+            // External edits notification while disk still holds the un-repaired legacy record must neither
+            // resurrect stale X3F flags nor raise a spurious reload banner (clean or with unsaved manual draft).
+            var rawUnrepairedOnDisk = seedStore.ReadState(x3fPath);
+            var cleanNoop = controller.EvaluateExternalEditsRecord(
+                rawUnrepairedOnDisk,
+                null,
+                (new SavedEdit(identity, controller.Settings.Capture(), null), false, controller.Settings.AsShot));
+            Assert.Equal(ExternalReloadAction.None, cleanNoop.Action);
+            Assert.False(cleanNoop.BannerState.Visible);
+            Assert.False(controller.Settings.AIDenoiseEnabled);
+            Assert.False(controller.Settings.Lens.Enabled);
+
+            var dirtyDraft = controller.Settings.Clone();
+            dirtyDraft.Set(Parameter.Exposure, 0.9);
+            var dirtyNoop = controller.EvaluateExternalEditsRecord(
+                rawUnrepairedOnDisk,
+                null,
+                (new SavedEdit(identity, dirtyDraft.Capture(), null), true, controller.Settings.AsShot));
+            Assert.Equal(ExternalReloadAction.None, dirtyNoop.Action);
+            Assert.False(dirtyNoop.BannerState.Visible);
+
+            // Genuine external exposure change on a still-broken legacy X3F record reloads exposure
+            // while keeping AIDenoiseEnabled and Lens switches repaired in memory.
+            var externalBroken = broken.Clone();
+            externalBroken.Set(Parameter.Exposure, 0.25);
+            var externalBrokenRecord = new PhotoEditState(identity, new SavedEdit(identity, externalBroken.Capture(), null));
+            var adoptedResult = controller.EvaluateExternalEditsRecord(
+                externalBrokenRecord,
+                null,
+                (new SavedEdit(identity, controller.Settings.Capture(), null), false, controller.Settings.AsShot));
+            Assert.Equal(ExternalReloadAction.AutoReload, adoptedResult.Action);
+            Assert.NotNull(adoptedResult.AdoptedRecord);
+            Assert.False(adoptedResult.AdoptedRecord!.Edit!.Settings.AIDenoiseEnabled);
+            Assert.False(adoptedResult.AdoptedRecord.Edit.Settings.Lens!.Enabled);
+            Assert.Equal(0.25, adoptedResult.AdoptedRecord.Edit.Settings.Restore()[Parameter.Exposure], precision: 6);
+
+            failWrites = false;
+            controller.Ready = true;
+            controller.Settings.Set(Parameter.Exposure, 1.1);
+            controller.MarkEdited(false, () => { }, () => { }, () => { }, () => { }, () => { }, () => { });
+            var savedOk = controller.SaveEditsSync(
+                clearMigrationReceipt: false,
+                stopSaveTimer: () => { },
+                getOrReadViewSource: () => identity,
+                lookLibrary: null,
+                onApplied: _ => { },
+                onFailed: _ => { },
+                onDeferredReloadReady: () => { },
+                setSaveNotice: (_, _, _) => { });
+            Assert.True(savedOk);
+            var persisted = seedStore.ReadState(x3fPath).Edit!.Settings;
+            Assert.False(persisted.AIDenoiseEnabled);
+            Assert.False(persisted.Lens!.Enabled);
+            Assert.Equal(1.1, persisted.Restore()[Parameter.Exposure], precision: 6);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }
 
 public sealed class MainWindowCanvasGeometryTests
