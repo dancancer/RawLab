@@ -1,11 +1,12 @@
 #include "directml_device.h"
+#include "gpu/dxgi_adapter_policy.h"
 #include <limits>
 #include <stdexcept>
 #include <tuple>
 
 namespace sony2fuji::ai {
 bool isDirectMLHardware(uint32_t flags, uint32_t vendor, uint32_t device) {
-    return !(flags & 2) && !(vendor == 0x1414 && device == 0x8c);
+    return sony2fuji::isHardwareDxgiAdapter(flags, vendor, device);
 }
 
 DirectMLAdapter selectDirectMLAdapter(const std::vector<DirectMLAdapter>& adapters, const std::string& requestedID) {

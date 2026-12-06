@@ -134,10 +134,9 @@ int main(int argc, char** argv) {
         assert(sony2fuji_process(session,&request,&rejected) == SONY2FUJI_STATUS_OK);
         assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
         sony2fuji_release_buffer(&rejected);
-    } else if (rawlabtest::nativeBackend != SONY2FUJI_BACKEND_CPU) {
-        assert(sony2fuji_process(session,&request,&rejected) == SONY2FUJI_STATUS_PROCESSING_ERROR);
-        assert(!rejected.data && rejected.size_bytes == 0);
     } else {
+        // Without a hardware GPU adapter (or on a CPU-only build), Force GPU reports UNSUPPORTED
+        // rather than masking WARP or reporting a runtime device fault.
         assert(sony2fuji_process(session,&request,&rejected) == SONY2FUJI_STATUS_UNSUPPORTED);
         assert(!rejected.data && rejected.size_bytes == 0);
     }

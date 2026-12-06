@@ -1,4 +1,5 @@
 #include "ai/directml_device.h"
+#include "gpu/dxgi_adapter_policy.h"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -50,6 +51,33 @@ int main() {
                 "The legacy preference fallback ignored dedicated memory");
         require(!isDirectMLHardware(2, 0x10de, 1) && !isDirectMLHardware(0, 0x1414, 0x8c),
                 "Software/WARP adapter was accepted");
+        struct FakeDxgiDesc {
+            uint32_t Flags;
+            uint32_t VendorId;
+            uint32_t DeviceId;
+        };
+        require(!sony2fuji::isHardwareDxgiAdapter(0u, 0x1414u, 0x008cu) &&
+                    sony2fuji::isSoftwareDxgiAdapter(0u, 0x1414u, 0x008cu),
+                "Microsoft Basic Render Driver with flags=0 must be classified as software");
+        require(!sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x1414u, 0x008cu}) &&
+                    sony2fuji::isSoftwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x1414u, 0x008cu}),
+                "DXGI adapter descriptor with (flags=0, vendor=0x1414, device=0x008c) must be rejected");
+        require(!sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{2u, 0x1414u, 0x008cu}) &&
+                    !sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{2u, 0x10deu, 0x2684u}) &&
+                    !sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{3u, 0x1002u, 0x744cu}),
+                "DXGI software-flagged adapters must be rejected");
+        require(sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x10deu, 0x2684u}) &&
+                    sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x1002u, 0x744cu}) &&
+                    sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x8086u, 0x56a0u}) &&
+                    sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{1u, 0x10deu, 0x2684u}) &&
+                    sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x1414u, 0x008du}) &&
+                    sony2fuji::isHardwareDxgiAdapterDesc(FakeDxgiDesc{0u, 0x10deu, 0x008cu}),
+                "Hardware DXGI adapters and non-WARP Microsoft/0x008c IDs must be accepted");
+        require(isDirectMLHardware(0u, 0x10deu, 0x2684u) ==
+                    sony2fuji::isHardwareDxgiAdapter(0u, 0x10deu, 0x2684u) &&
+                    isDirectMLHardware(0u, 0x1414u, 0x008cu) ==
+                        sony2fuji::isHardwareDxgiAdapter(0u, 0x1414u, 0x008cu),
+                "DirectML hardware predicate must match shared DXGI adapter policy");
         require(directMLAdapterIdentity(intel) != directMLAdapterIdentity(nvidia),
                 "Two devices shared a runtime cache identity");
         auto newDriver = nvidia; newDriver.driverVersion = "32.0.15.0000";

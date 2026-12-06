@@ -4,6 +4,18 @@ import SwiftUI
 import Metal
 import MetalKit
 
+private final class IOSFakeMetalArch: NSObject {
+    private let rawName: NSString?
+    init(_ name: String?) { self.rawName = name as NSString? }
+    @objc func name() -> NSString? { rawName }
+}
+
+private final class IOSFakeArchDevice: NSObject {
+    private let archObj: AnyObject?
+    init(architecture: AnyObject?) { self.archObj = architecture }
+    @objc func architecture() -> AnyObject? { archObj }
+}
+
 private final class TestLinearHDRImage: HDRLinearDisplayImage {
     let width: Int
     let height: Int
@@ -389,5 +401,21 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
         let drawsAfter = raceMTK.drawCallCount
         try check(callsBeforeRelease == 2 && callsAfter == 2 && drawsBeforeRelease == 0 && drawsAfter == 0,
                   "iOS stale .sdr completion after .automatic cache hit does not overwrite or redraw (calls=\(callsBeforeRelease)->\(callsAfter), draws=\(drawsBeforeRelease)->\(drawsAfter))")
+
+        // Metal architecture guard: simulator always disables precompiled/archive; public arch check rejects nil/empty/Unknown without trapping.
+        #if targetEnvironment(simulator)
+        try check(!HDRCanvasRenderer.allowsPrecompiledAndArchive(for: device),
+                  "iOS Simulator always skips precompiled metallib and binary archive")
+        #endif
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(IOSFakeArchDevice(architecture: nil)),
+                  "iOS nil MTLDevice.architecture is rejected without trapping")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(IOSFakeArchDevice(architecture: IOSFakeMetalArch(nil))),
+                  "iOS nil MTLArchitecture.name is rejected without trapping")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(IOSFakeArchDevice(architecture: IOSFakeMetalArch(""))),
+                  "iOS empty MTLArchitecture.name is rejected")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(IOSFakeArchDevice(architecture: IOSFakeMetalArch("Unknown"))),
+                  "iOS Unknown MTLArchitecture.name is rejected")
+        try check(HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(IOSFakeArchDevice(architecture: IOSFakeMetalArch("applegpu_g15s"))),
+                  "iOS valid MTLArchitecture.name is allowed")
     }
 }

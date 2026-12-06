@@ -84,6 +84,20 @@
 - (id)architecture { return [FakeMetalArchitecture architectureWithName:@"Unknown"]; }
 @end
 
+@interface EmptyArchMetallibDevice : NilArchMetallibDevice
+@end
+
+@implementation EmptyArchMetallibDevice
+- (id)architecture { return [FakeMetalArchitecture architectureWithName:@""]; }
+@end
+
+@interface WhitespaceArchMetallibDevice : NilArchMetallibDevice
+@end
+
+@implementation WhitespaceArchMetallibDevice
+- (id)architecture { return [FakeMetalArchitecture architectureWithName:@"   "]; }
+@end
+
 @interface ValidArchMetallibDevice : NilArchMetallibDevice
 @end
 
@@ -98,6 +112,14 @@
 
 @implementation NilTargetArchMetallibDevice
 - (id)targetDeviceArchitecture { return nil; }
+@end
+
+@interface ValidTargetArchMetallibDevice : ValidArchMetallibDevice
+- (id)targetDeviceArchitecture;
+@end
+
+@implementation ValidTargetArchMetallibDevice
+- (id)targetDeviceArchitecture { return [FakeMetalArchitecture architectureWithName:@"applegpu_g15s"]; }
 @end
 #endif
 
@@ -154,6 +176,22 @@ int main() {
             unknownArchLoaded.binaryArchive == nil,
             "device with Unknown architecture name skips precompiled metallib and binary archive");
 
+    EmptyArchMetallibDevice* emptyArchDev = [EmptyArchMetallibDevice new];
+    auto emptyArchLoaded = sony2fuji::loadMetalLibraryWithFallback(
+        (id<MTLDevice>)emptyArchDev, "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
+    require(emptyArchLoaded.library != nil && !emptyArchLoaded.usedPrecompiled &&
+            !emptyArchDev.calledPrecompiled && !emptyArchDev.calledBinaryArchive &&
+            emptyArchLoaded.binaryArchive == nil,
+            "device with empty architecture name skips precompiled metallib and binary archive");
+
+    WhitespaceArchMetallibDevice* wsArchDev = [WhitespaceArchMetallibDevice new];
+    auto wsArchLoaded = sony2fuji::loadMetalLibraryWithFallback(
+        (id<MTLDevice>)wsArchDev, "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
+    require(wsArchLoaded.library != nil && !wsArchLoaded.usedPrecompiled &&
+            !wsArchDev.calledPrecompiled && !wsArchDev.calledBinaryArchive &&
+            wsArchLoaded.binaryArchive == nil,
+            "device with whitespace architecture name skips precompiled metallib and binary archive");
+
 #if defined(TARGET_OS_OSX) && TARGET_OS_OSX
     NilTargetArchMetallibDevice* nilTargetArchDev = [NilTargetArchMetallibDevice new];
     auto nilTargetArchLoaded = sony2fuji::loadMetalLibraryWithFallback(
@@ -162,6 +200,16 @@ int main() {
             !nilTargetArchDev.calledPrecompiled && !nilTargetArchDev.calledBinaryArchive &&
             nilTargetArchLoaded.binaryArchive == nil,
             "macOS device with nil targetDeviceArchitecture skips precompiled metallib and binary archive");
+
+    const char* shaderVal = std::getenv("MTL_SHADER_VALIDATION");
+    const bool shaderValidationActive = shaderVal && shaderVal[0] == '1';
+    ValidTargetArchMetallibDevice* validTargetArchDev = [ValidTargetArchMetallibDevice new];
+    auto validTargetArchLoaded = sony2fuji::loadMetalLibraryWithFallback(
+        (id<MTLDevice>)validTargetArchDev, "lut", kFakeMetallib, sizeof(kFakeMetallib), @"kernel void k(){}", nil);
+    require(validTargetArchLoaded.library != nil && validTargetArchLoaded.usedPrecompiled &&
+            validTargetArchDev.calledPrecompiled &&
+            (shaderValidationActive || (validTargetArchDev.calledBinaryArchive && validTargetArchLoaded.binaryArchive != nil)),
+            "macOS device with explicit non-nil targetDeviceArchitecture uses precompiled metallib and binary archive");
 #endif
 
     ValidArchMetallibDevice* validArchDev = [ValidArchMetallibDevice new];
