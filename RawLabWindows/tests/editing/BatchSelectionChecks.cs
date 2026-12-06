@@ -241,8 +241,11 @@ static class BatchSelectionChecks
             var oldLookCopy=oldJob.Items[0].Frozen!.Look!;
             var oldLookBytes=File.ReadAllBytes(oldLookCopy);
             var jobPath=Path.Combine(journal.DirectoryPath,"job.json");
-            var expectedOldFiles=new[]{Path.GetFullPath(jobPath),Path.GetFullPath(oldLookCopy)}
+            var expectedOldFiles=Directory.GetFiles(journal.DirectoryPath).Select(Path.GetFullPath)
                 .OrderBy(path=>path,StringComparer.OrdinalIgnoreCase).ToArray();
+            Check(expectedOldFiles.Contains(Path.GetFullPath(jobPath),StringComparer.OrdinalIgnoreCase) &&
+                  expectedOldFiles.Contains(Path.GetFullPath(oldLookCopy),StringComparer.OrdinalIgnoreCase),
+                "Baseline completed batch journal directory contains job.json and frozen look file");
 
             var newSettingsA=new Adjustments();newSettingsA.Set(Parameter.Exposure,1.0);
             var newSettingsB=new Adjustments();newSettingsB.Set(Parameter.Contrast,1.2);
@@ -311,7 +314,14 @@ static class BatchSelectionChecks
                 stages.All(entry=>entry.Pool && entry.Thread!=freezeCaller),"FreezeAsync runs FreezeCore stages on a thread-pool thread");
             Check(journal.Load()?.Id==committedJob.Id && !File.Exists(oldLookCopy),
                 "Successful FreezeAsync persists the new job and releases the previous completed job's look file");
-            var expectedNewFiles=committedJob.Items.Select(item=>item.Frozen!.Look!).Append(jobPath)
+            var expectedNewList=committedJob.Items.Select(item=>item.Frozen!.Look!).Append(jobPath).ToList();
+            if(Native.IsNativeLibraryAvailable()) {
+                expectedNewList.Add(Path.Combine(journal.DirectoryPath,$"{committedJob.Id:D}.json"));
+                expectedNewList.Add(Path.Combine(journal.DirectoryPath,$"{committedJob.Id:D}.rows"));
+                var lockPath=Path.Combine(journal.DirectoryPath,".batch.lock");
+                if(File.Exists(lockPath)) expectedNewList.Add(lockPath);
+            }
+            var expectedNewFiles=expectedNewList
                 .Select(Path.GetFullPath).OrderBy(path=>path,StringComparer.OrdinalIgnoreCase).ToArray();
             var filesAfterCommit=Directory.GetFiles(journal.DirectoryPath).Select(Path.GetFullPath)
                 .OrderBy(path=>path,StringComparer.OrdinalIgnoreCase).ToArray();

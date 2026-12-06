@@ -110,21 +110,24 @@ internal static class ProcessingMigrationChecks
         try
         {
             var file = Path.Combine(root, "photo.ARW"); File.WriteAllText(file, "raw");
-            var store = new EditStore(Path.Combine(root, "edits"));
+            var storeDir = Path.Combine(root, "json-edits");
+            var store = new EditStore(storeDir);
+            Check(!store.IsNativeSqliteBacked, "Raw edits.json migration CAS test must run against JSON registry mode");
             var identity = OriginalIdentity.Read(file); var before = Source(identity);
             store.SaveState(identity, before);
             var invalidValues=(double[])before.Settings.Values.Clone();invalidValues[(int)Parameter.Exposure]=99;
             var invalid=new SavedEdit(identity,before.Settings with { Values=invalidValues, Processing=ProcessingIdentity.Current },before.Look);
-            var failedBytes=File.ReadAllBytes(Path.Combine(root,"edits","edits.json"));
+            var editsPath = Path.Combine(storeDir, "edits.json");
+            var failedBytes=File.ReadAllBytes(editsPath);
             try { store.CommitProcessingMigration(identity,before,invalid,ProcessingMigrationReceipt.Migrated); throw new Exception("invalid migration was committed"); }
             catch (InvalidDataException) { }
-            Check(File.ReadAllBytes(Path.Combine(root,"edits","edits.json")).SequenceEqual(failedBytes) && store.Find(file)!.Settings.SameAs(before.Settings),
+            Check(File.ReadAllBytes(editsPath).SequenceEqual(failedBytes) && store.Find(file)!.Settings.SameAs(before.Settings),
                 "failed migration validation is atomic and preserves the old settings");
             var candidate = ProcessingMigration.TryBuildCandidate(before, Result(), out var converted) ? converted! : throw new Exception("candidate");
-            var failingStore=new EditStore(Path.Combine(root,"edits"),(_,_)=>throw new IOException("injected migration write failure"));
+            var failingStore=new EditStore(storeDir,(_,_)=>throw new IOException("injected migration write failure"));
             try { failingStore.CommitProcessingMigration(identity,before,candidate,ProcessingMigrationReceipt.Migrated); throw new Exception("failed migration write was committed"); }
             catch (IOException error) when (error.Message.Contains("injected",StringComparison.Ordinal)) { }
-            Check(File.ReadAllBytes(Path.Combine(root,"edits","edits.json")).SequenceEqual(failedBytes) &&
+            Check(File.ReadAllBytes(editsPath).SequenceEqual(failedBytes) &&
                   store.Find(file)!.Settings.SameAs(before.Settings),
                 "write failure is atomic and preserves the old settings");
             var saved = store.CommitProcessingMigration(identity, before, candidate, ProcessingMigrationReceipt.Migrated);
@@ -145,7 +148,7 @@ internal static class ProcessingMigrationChecks
             catch (AdjustmentOperationExpiredException) { }
             Check(store.Find(file)!.Settings.Values[(int)Parameter.Exposure] == 2.2,
                 "CAS conflict leaves the concurrent edit intact");
-            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "edits", "edits.json")));
+            using var document = JsonDocument.Parse(File.ReadAllText(editsPath));
             Check(Math.Abs(document.RootElement.GetProperty("Records").GetProperty(identity.Path).GetProperty("Settings").GetProperty("Values")[1].GetDouble() - 2.2) < 1e-9,
                 "CAS test retains the complete atomically written registry");
         }

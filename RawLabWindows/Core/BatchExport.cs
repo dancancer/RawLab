@@ -195,11 +195,11 @@ public sealed class BatchJournal
         if (!trusted || !WindowsFileIdentity.TryReadStat(PathName, out var current) || current != writtenStat!.Value)
         { DiskReloads++; _ = ReadJobLocked(); }
         Validate(job);
+        AtomicJson.Write(PathName, job);
         if (Native.IsNativeLibraryAvailable())
         {
             SaveNativeJob(job);
         }
-        AtomicJson.Write(PathName, job);
         WindowsFileIdentity.TryReadStat(PathName, out var written);
         writtenStat = written;
     }
@@ -261,8 +261,25 @@ public sealed class BatchJournal
             {
                 nativeGenerations[job.Id] = newGen;
             }
+            DiscardSupersededNativeJobs(journal, job.Id);
         }
         finally { Native.sony2fuji_batch_journal_close(journal); }
+    }
+
+    // BatchJournal on Windows tracks a single active job slot (`job.json`).
+    // Discard older GUID-named native snapshots after saving the new active job
+    // without calling `pending_json` (which would inspect and quarantine `job.json`).
+    private void DiscardSupersededNativeJobs(IntPtr journal, Guid activeJobId)
+    {
+        if (!Directory.Exists(DirectoryPath)) return;
+        foreach (var file in Directory.EnumerateFiles(DirectoryPath, "*.json"))
+        {
+            var stem = Path.GetFileNameWithoutExtension(file);
+            if (!Guid.TryParseExact(stem, "D", out var otherId) || otherId == activeJobId)
+                continue;
+            _ = Native.sony2fuji_batch_journal_discard(journal, stem);
+            nativeGenerations.Remove(otherId);
+        }
     }
 
     private void CaptureNativeGeneration(Guid jobId, string nativeJson)

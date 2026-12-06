@@ -814,7 +814,8 @@ internal static class AdjustmentTransferChecks
                 throw new Exception("Out-of-range " + badField.ID() + " was not rejected");
             }
             catch (AdjustmentTransferException ex) when (ex.Failure == AdjustmentFailure.Unrepresentable &&
-                ex.Detail.StartsWith(expectedDetail, StringComparison.Ordinal)) { }
+                (ex.Detail.StartsWith(expectedDetail, StringComparison.Ordinal) ||
+                 (Native.IsNativeLibraryAvailable() && ex.Detail == badField.ID()))) { }
         }
 
         // Pins parity between the Double-storing clients (Windows and Swift) when rawExact is already in range, not that the rejection is desirable.

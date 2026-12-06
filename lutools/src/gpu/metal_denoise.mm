@@ -63,7 +63,9 @@ PipelineSet buildPipelines(id<MTLDevice> device, id<MTLCommandQueue> queue) {
 }
 
 PipelineSet& sharedPipelines() {
-    static PipelineSet value;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const valuePtr = new PipelineSet();
+    PipelineSet& value = *valuePtr;
     static std::once_flag once;
     std::call_once(once, [&] {
         @autoreleasepool {
@@ -362,8 +364,9 @@ struct StandaloneMetalFilterState {
 };
 
 StandaloneMetalFilterState& standaloneState() {
-    static StandaloneMetalFilterState state;
-    return state;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const state = new StandaloneMetalFilterState();
+    return *state;
 }
 
 MetalFilterDevice& ensureScopedDevice(sony2fuji::FilterExecutionContext& ctx) {
@@ -428,7 +431,9 @@ EawPipelineSet buildEawPipelines(id<MTLDevice> device, id<MTLCommandQueue> queue
 }
 
 EawPipelineSet& sharedEawPipelines() {
-    static EawPipelineSet value;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const valuePtr = new EawPipelineSet();
+    EawPipelineSet& value = *valuePtr;
     static std::once_flag once;
     std::call_once(once, [&] {
         @autoreleasepool {

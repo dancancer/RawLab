@@ -229,13 +229,13 @@ static _ANCHOR_NEW_FROM_FILE: unsafe extern "C" fn(*mut FILE) -> *mut x3f_t = x3
 
 // `legacy_offset` / `auto_legacy_offset` — global tunables for the
 // older Huffman decoder. Originally `int legacy_offset = 0;` and
-// `bool_t auto_legacy_offset = 1;` in src/x3f_io.c. The bindgen-
-// generated extern declarations in entropy.rs and globals.rs resolve
-// to these definitions at link time.
-#[no_mangle]
+// `bool_t auto_legacy_offset = 1;` in src/x3f_io.c. Both vars are
+// blocklisted in build.rs and consumed only inside Rust via `crate::*`
+// (`entropy.rs`), so they stay Rust-mangled instead of `#[no_mangle]`
+// to avoid duplicate-symbol linker errors against LibRaw's
+// `x3f_utils_patched.cpp` when statically linking both libraries.
 pub static mut legacy_offset: libc::c_int = 0;
 
-#[no_mangle]
 pub static mut auto_legacy_offset: libc::c_int = 1;
 
 unsafe fn cleanup_huffman_tree(htp: *mut x3f_hufftree_t) {
@@ -692,6 +692,30 @@ mod parser_tests {
                 assert!(id.data.is_null() && id.tru.is_null());
                 x3f_delete(reader);
             });
+        }
+    }
+
+    #[test]
+    fn legacy_offset_globals_do_not_export_unmangled_c_symbols() {
+        // Revert-to-red anchor for LibRaw `x3f_utils_patched.cpp` static link collisions:
+        // restoring `#[no_mangle]` on `io::legacy_offset` or `io::auto_legacy_offset`
+        // fails compilation/linking here with duplicate symbol errors.
+        #[no_mangle]
+        static legacy_offset: libc::c_int = 42;
+        #[no_mangle]
+        static auto_legacy_offset: libc::c_int = 7;
+
+        let c_legacy = std::hint::black_box(&raw const legacy_offset);
+        let c_auto = std::hint::black_box(&raw const auto_legacy_offset);
+        let rust_legacy = std::hint::black_box(&raw const crate::legacy_offset);
+        let rust_auto = std::hint::black_box(&raw const crate::auto_legacy_offset);
+        assert_ne!(c_legacy, rust_legacy);
+        assert_ne!(c_auto, rust_auto);
+        unsafe {
+            assert_eq!(*c_legacy, 42);
+            assert_eq!(*c_auto, 7);
+            assert_eq!(*rust_legacy, 0);
+            assert_eq!(*rust_auto, 1);
         }
     }
 }

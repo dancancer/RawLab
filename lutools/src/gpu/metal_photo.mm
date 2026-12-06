@@ -311,9 +311,16 @@ struct CachedLUT {
 };
 
 constexpr size_t kMaxCachedLUTs = 8;
-std::mutex gLUTCacheMutex;
-std::vector<CachedLUT> gLUTCache;
-uint64_t gLUTClock = 0;
+struct LUTCacheState {
+    std::mutex mutex;
+    std::vector<CachedLUT> entries;
+    uint64_t clock = 0;
+};
+LUTCacheState& lutCacheState() {
+    // Process-lifetime GPU texture cache: skip __cxa_atexit teardown racing background queues.
+    static auto* const state = new LUTCacheState();
+    return *state;
+}
 
 struct DcpParams {
     float input[9], output[9], exposure;
@@ -324,16 +331,26 @@ struct CachedDcp {
     std::shared_ptr<const DcpLook> owner;
     id<MTLBuffer> params = nil, data = nil;
 };
-std::mutex gDcpCacheMutex;
-CachedDcp gDcpCache;
+struct DcpCacheState {
+    std::mutex mutex;
+    CachedDcp entry;
+};
+DcpCacheState& dcpCacheState() {
+    // Process-lifetime GPU buffer cache: skip __cxa_atexit teardown racing background queues.
+    static auto* const state = new DcpCacheState();
+    return *state;
+}
 
 static const std::string& kShaderSource = sony2fuji::photoCoreMetalShaderSource();
 static const std::string& kSpatialShaderSource = sony2fuji::photoSpatialMetalShaderSource();
 
 MetalContext& metalContext() {
-    static MetalContext context;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown so exit() cannot
+    // release ARC Metal objects while background render queues are still running.
+    static auto* const contextPtr = new MetalContext();
+    MetalContext& context = *contextPtr;
     static std::once_flag once;
-    std::call_once(once, [] {
+    std::call_once(once, [&] {
         @autoreleasepool {
             context.device = MTLCreateSystemDefaultDevice();
             if (!context.device) {
@@ -506,8 +523,9 @@ id<MTLBuffer> makeBuffer(id<MTLDevice> device, size_t length) {
 }
 
 bool getCachedDcp(MetalContext& context, const std::shared_ptr<const DcpLook>& look, CachedDcp& result) {
-    std::lock_guard<std::mutex> lock(gDcpCacheMutex);
-    if (gDcpCache.owner == look && gDcpCache.params && gDcpCache.data) { result = gDcpCache; return true; }
+    auto& dcpState = dcpCacheState();
+    std::lock_guard<std::mutex> lock(dcpState.mutex);
+    if (dcpState.entry.owner == look && dcpState.entry.params && dcpState.entry.data) { result = dcpState.entry; return true; }
     const auto& stages = look->stages();
     DcpParams params{};
     for (size_t i = 0; i < 9; ++i) { params.input[i] = stages.input[i]; params.output[i] = stages.output[i]; }
@@ -531,7 +549,7 @@ bool getCachedDcp(MetalContext& context, const std::shared_ptr<const DcpLook>& l
     if (!cached.params || !cached.data) return false;
     std::memcpy(cached.params.contents, &params, sizeof(params));
     std::memcpy(cached.data.contents, data.data(), data.size() * sizeof(float));
-    gDcpCache = cached;
+    dcpState.entry = cached;
     result = cached;
     return true;
 }
@@ -589,11 +607,12 @@ bool getCachedLUT(
     if (!lut || !lut->isValid() || !result) {
         return false;
     }
+    auto& lutState = lutCacheState();
     {
-        std::lock_guard<std::mutex> lock(gLUTCacheMutex);
-        for (auto& cached : gLUTCache) {
+        std::lock_guard<std::mutex> lock(lutState.mutex);
+        for (auto& cached : lutState.entries) {
             if (cached.key == lut.get()) {
-                cached.lastUsed = ++gLUTClock;
+                cached.lastUsed = ++lutState.clock;
                 *result = cached;
                 return true;
             }
@@ -613,23 +632,23 @@ bool getCachedLUT(
     created.domainMin = lut->domainMin();
     created.domainMax = lut->domainMax();
 
-    std::lock_guard<std::mutex> lock(gLUTCacheMutex);
-    for (auto& cached : gLUTCache) {
+    std::lock_guard<std::mutex> lock(lutState.mutex);
+    for (auto& cached : lutState.entries) {
         if (cached.key == lut.get()) {
-            cached.lastUsed = ++gLUTClock;
+            cached.lastUsed = ++lutState.clock;
             *result = cached;
             return true;
         }
     }
-    created.lastUsed = ++gLUTClock;
-    if (gLUTCache.size() >= kMaxCachedLUTs) {
+    created.lastUsed = ++lutState.clock;
+    if (lutState.entries.size() >= kMaxCachedLUTs) {
         const auto oldest = std::min_element(
-            gLUTCache.begin(), gLUTCache.end(),
+            lutState.entries.begin(), lutState.entries.end(),
             [](const CachedLUT& a, const CachedLUT& b) { return a.lastUsed < b.lastUsed; }
         );
-        gLUTCache.erase(oldest);
+        lutState.entries.erase(oldest);
     }
-    gLUTCache.push_back(created);
+    lutState.entries.push_back(created);
     *result = created;
     return true;
 }
