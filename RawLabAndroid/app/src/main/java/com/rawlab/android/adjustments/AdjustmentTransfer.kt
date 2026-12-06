@@ -121,11 +121,12 @@ object AdjustmentTransfer {
             targetDoc.put("as_shot_wb", JSONArray().put(camTemp.toDouble()).put(camTint.toDouble()))
         }
         if (targetRecipe != null) {
+            val lookObj = payload[AdjustmentField.LOOK]?.objectValue
+            val keepsRecipeContext = lookObj == null ||
+                (lookObj["kind"]?.text == "recipe" &&
+                    payload.fields.containsAll(AdjustmentField.recipeDependencies(payload.source.recipe?.settingsVersion ?: 3)))
             val seedStrength = payload.source.recipe
-                ?.takeIf {
-                    it.strength.toFloat() == target.strength &&
-                        (it.id == targetRecipe.id || payload[AdjustmentField.STRENGTH] == null)
-                }
+                ?.takeIf { it.strength.toFloat() == target.strength && keepsRecipeContext }
                 ?.strength
                 ?: targetRecipe.strength
             val seedValues = originalValues.toMutableMap().apply {

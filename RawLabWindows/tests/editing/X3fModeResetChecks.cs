@@ -899,22 +899,24 @@ internal static class X3fModeResetChecks
                 Check(threw, $"Open repair write must rethrow {fatal.GetType().Name}");
             }
 
-            // 5) Real JSON read-only lock file degrades cleanly without throwing.
-            if (!isNativeSqlite)
-            {
-                lockPath = Path.Combine(editDir, "edits.json.lock");
-                File.WriteAllText(lockPath, string.Empty);
-                File.SetAttributes(lockPath, FileAttributes.ReadOnly);
-                var realStore = new EditStore(editDir);
-                var realSession = new AdjustmentTransferSession(realStore);
-                var roResult = realSession.RepairLegacyNormalX3fOnOpen(brokenX3f);
-                Check(roResult.WriteError is UnauthorizedAccessException or IOException &&
-                      !roResult.Settings.AIDenoiseEnabled &&
-                      !roResult.Settings.Lens.Enabled,
-                    "Read-only edits.json.lock degrades gracefully on X3F open repair");
-                File.SetAttributes(lockPath, FileAttributes.Normal);
-                lockPath = string.Empty;
-            }
+            // 5) Real JSON read-only lock file degrades cleanly without throwing (always runs via non-"Edits" dir).
+            var jsonEditDir = Path.Combine(root, "json-edits");
+            var jsonSeedStore = new EditStore(jsonEditDir);
+            Check(!jsonSeedStore.IsNativeSqliteBacked,
+                "Dedicated json-edits directory must exercise JSON-backed EditStore even when native SQLite is available");
+            jsonSeedStore.Save(brokenX3f, initialBroken.Capture(), "builtin:classic.cube");
+            lockPath = Path.Combine(jsonEditDir, "edits.json.lock");
+            File.WriteAllText(lockPath, string.Empty);
+            File.SetAttributes(lockPath, FileAttributes.ReadOnly);
+            var realStore = new EditStore(jsonEditDir);
+            var realSession = new AdjustmentTransferSession(realStore);
+            var roResult = realSession.RepairLegacyNormalX3fOnOpen(brokenX3f);
+            Check(roResult.WriteError is UnauthorizedAccessException or IOException &&
+                  !roResult.Settings.AIDenoiseEnabled &&
+                  !roResult.Settings.Lens.Enabled,
+                "Read-only edits.json.lock degrades gracefully on X3F open repair");
+            File.SetAttributes(lockPath, FileAttributes.Normal);
+            lockPath = string.Empty;
 
             // 6) Once writable again, a subsequent user edit persists repaired flags and Undo restores repaired baseline.
             injectedFailure = new IOException("temporary full");

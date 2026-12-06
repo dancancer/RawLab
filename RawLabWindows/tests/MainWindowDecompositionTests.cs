@@ -645,6 +645,42 @@ public sealed class MainWindowDecompositionTests
             Assert.Contains("editPersistence", report.RecentErrorsJson, StringComparison.Ordinal);
             Assert.Contains("repairLegacyNormalX3fOnOpen", report.RecentErrorsJson, StringComparison.Ordinal);
 
+            // External edits notification while disk still holds the un-repaired legacy record must neither
+            // resurrect stale X3F flags nor raise a spurious reload banner (clean or with unsaved manual draft).
+            var rawUnrepairedOnDisk = seedStore.ReadState(x3fPath);
+            var cleanNoop = controller.EvaluateExternalEditsRecord(
+                rawUnrepairedOnDisk,
+                null,
+                (new SavedEdit(identity, controller.Settings.Capture(), null), false, controller.Settings.AsShot));
+            Assert.Equal(ExternalReloadAction.None, cleanNoop.Action);
+            Assert.False(cleanNoop.BannerState.Visible);
+            Assert.False(controller.Settings.AIDenoiseEnabled);
+            Assert.False(controller.Settings.Lens.Enabled);
+
+            var dirtyDraft = controller.Settings.Clone();
+            dirtyDraft.Set(Parameter.Exposure, 0.9);
+            var dirtyNoop = controller.EvaluateExternalEditsRecord(
+                rawUnrepairedOnDisk,
+                null,
+                (new SavedEdit(identity, dirtyDraft.Capture(), null), true, controller.Settings.AsShot));
+            Assert.Equal(ExternalReloadAction.None, dirtyNoop.Action);
+            Assert.False(dirtyNoop.BannerState.Visible);
+
+            // Genuine external exposure change on a still-broken legacy X3F record reloads exposure
+            // while keeping AIDenoiseEnabled and Lens switches repaired in memory.
+            var externalBroken = broken.Clone();
+            externalBroken.Set(Parameter.Exposure, 0.25);
+            var externalBrokenRecord = new PhotoEditState(identity, new SavedEdit(identity, externalBroken.Capture(), null));
+            var adoptedResult = controller.EvaluateExternalEditsRecord(
+                externalBrokenRecord,
+                null,
+                (new SavedEdit(identity, controller.Settings.Capture(), null), false, controller.Settings.AsShot));
+            Assert.Equal(ExternalReloadAction.AutoReload, adoptedResult.Action);
+            Assert.NotNull(adoptedResult.AdoptedRecord);
+            Assert.False(adoptedResult.AdoptedRecord!.Edit!.Settings.AIDenoiseEnabled);
+            Assert.False(adoptedResult.AdoptedRecord.Edit.Settings.Lens!.Enabled);
+            Assert.Equal(0.25, adoptedResult.AdoptedRecord.Edit.Settings.Restore()[Parameter.Exposure], precision: 6);
+
             failWrites = false;
             controller.Ready = true;
             controller.Settings.Set(Parameter.Exposure, 1.1);
