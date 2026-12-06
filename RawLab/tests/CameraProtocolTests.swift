@@ -218,6 +218,42 @@ import Foundation
         try check(verifyProbes.count == 1 && verifyProbes[0].cursor == expectedCursor,
                   "#552 readOriginal verifies asset via 1 incremental 0x923c probe at created-1 (actual count=\(verifyProbes.count), cursors=\(verifyProbes.map(\.cursor)))")
 
+        // 1b. P0: Mobile RAW+JPEG pairs share previewGroupKey while distinct shots/slots/legacy do not
+        let pairOwner = UUID()
+        let pairRaw = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 1, storage: 0, format: 0, name: "DSC04165.ARW", size: 44_000_000,
+            created: "1700000001000", modified: "", slot: 1))
+        let pairJpg = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 2, storage: 0, format: 0, name: "DSC04165.JPG", size: 22_000_000,
+            created: "1700000001000", modified: "", slot: 1))
+        let pairSlot2 = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 1, storage: 0, format: 0, name: "DSC04165.ARW", size: 44_000_000,
+            created: "1700000001000", modified: "", slot: 2))
+        let legacyObj = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 1, storage: 0x00010001, format: 0x3801, name: "DSC04165.JPG", size: 22_000_000,
+            created: "20261201T150000", modified: "", slot: 1))
+        try check(pairRaw.id != pairJpg.id && pairRaw.thumbnailCacheKey == pairJpg.thumbnailCacheKey,
+                  "P0: Mobile RAW+JPEG pair shares thumbnailCacheKey")
+        try check(pairRaw.thumbnailCacheKey != pairSlot2.thumbnailCacheKey && pairRaw.thumbnailCacheKey != legacyObj.thumbnailCacheKey,
+                  "P0: Distinct slot and legacy assets do not collide on thumbnailCacheKey")
+
+        // 1c. P1: 0x923d streams in bounded 64 KiB slices and uses 4 MiB chunks
+        let multiChunkSize: UInt64 = (4 << 20) + 128
+        let streamEntries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)] = [
+            (content: 7777, file: 1, name: "DSC07777.ARW", size: multiChunkSize, created: 1_700_000_999_000)
+        ]
+        let streamChannel = MockMobileCameraChannel(entries: streamEntries, deviceInfo: mobileDeviceInfo())
+        let streamSession = try SonyCameraSession(client: CameraPTPClient(command: streamChannel, event: nil), purpose: .importing)
+        let streamAssets = try streamSession.listAssets()
+        var progressUpdates = 0
+        var lastReceived: UInt64 = 0
+        let streamDigest = try streamSession.originalDigest(streamAssets[0]) { bytes in
+            progressUpdates += 1
+            lastReceived = bytes
+        }
+        try check(streamDigest.count == 64 && lastReceived == multiChunkSize && progressUpdates > 2,
+                  "P1: 0x923d streams 4 MiB chunk in bounded slices (progressUpdates=\(progressUpdates))")
+
         // 2. Removed/mutated asset on card with >100 newer assets after it: stops early in 1 probe (page.cursor > targetCreated)
         let missingTarget = listed[120]
         let missingExpectedCursor = UInt64(missingTarget.snapshot.created)! - 1

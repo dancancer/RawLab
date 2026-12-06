@@ -242,6 +242,11 @@ final class CameraWorkspaceBackend {
     private var storage: CameraOriginalStore?
     private let ownerLock = NSLock()
     private var active: IOSCameraRun?
+    private let previewLock = NSLock()
+    private var pendingLargePreviews: [(asset: CameraRemoteAsset, run: IOSCameraRun)] = []
+    private var pendingSmallPreviews: [(key: String, asset: CameraRemoteAsset, run: IOSCameraRun)] = []
+    private var pendingSmallPreviewKeys: Set<String> = []
+    private var previewPumpScheduled = false
     private let clientID: UUID
     private let shutterTimeout: TimeInterval
     private let importHeartbeatInterval: TimeInterval
@@ -1249,14 +1254,69 @@ final class CameraWorkspaceBackend {
         }
     }
     func thumbnail(_ asset: CameraRemoteAsset, run: IOSCameraRun, large: Bool) {
-        queue.async {
-            guard self.owns(run), !run.receiving else { return }
+        var shouldSchedule = false
+        previewLock.lock()
+        if large {
+            pendingLargePreviews.append((asset: asset, run: run))
+        } else {
+            let cacheKey = asset.thumbnailCacheKey
+            if pendingSmallPreviewKeys.insert(cacheKey).inserted {
+                pendingSmallPreviews.append((key: cacheKey, asset: asset, run: run))
+            } else if let idx = pendingSmallPreviews.firstIndex(where: { $0.key == cacheKey && $0.run === run }) {
+                let entry = pendingSmallPreviews.remove(at: idx)
+                pendingSmallPreviews.append(entry)
+            }
+        }
+        if !previewPumpScheduled {
+            previewPumpScheduled = true
+            shouldSchedule = true
+        }
+        previewLock.unlock()
+        if shouldSchedule {
+            queue.async { self.drainNextPreview() }
+        }
+    }
+
+    private func drainNextPreview() {
+        while true {
+            previewLock.lock()
+            let next: (asset: CameraRemoteAsset, run: IOSCameraRun, large: Bool)?
+            if let largeItem = pendingLargePreviews.popLast() {
+                next = (largeItem.asset, largeItem.run, true)
+            } else if let smallItem = pendingSmallPreviews.popLast() {
+                pendingSmallPreviewKeys.remove(smallItem.key)
+                next = (smallItem.asset, smallItem.run, false)
+            } else {
+                previewPumpScheduled = false
+                next = nil
+            }
+            previewLock.unlock()
+
+            guard let item = next else { return }
+            if !self.owns(item.run) || item.run.receiving {
+                continue
+            }
+            let cacheKey = item.asset.thumbnailCacheKey
             do {
-                let data = try run.currentSession().preview(asset, large: large)
-                run.emit(large ? .preview(data) : .thumbnail(asset.id, data))
-            } catch CameraProtocolError.response { run.emit(large ? .previewUnavailable : .thumbnail(asset.id, Data())) }
-            catch CameraProtocolError.unsupported { run.emit(large ? .previewUnavailable : .thumbnail(asset.id, Data())) }
-            catch { self.failure(error, run: run) }
+                let data = try item.run.currentSession().preview(item.asset, large: item.large)
+                item.run.emit(item.large ? .preview(data) : .thumbnail(cacheKey, data))
+            } catch CameraProtocolError.response {
+                item.run.emit(item.large ? .previewUnavailable : .thumbnail(cacheKey, Data()))
+            } catch CameraProtocolError.unsupported {
+                item.run.emit(item.large ? .previewUnavailable : .thumbnail(cacheKey, Data()))
+            } catch {
+                self.failure(error, run: item.run)
+            }
+            previewLock.lock()
+            let stillHasMore = !pendingLargePreviews.isEmpty || !pendingSmallPreviews.isEmpty
+            if !stillHasMore {
+                previewPumpScheduled = false
+            }
+            previewLock.unlock()
+            if stillHasMore {
+                queue.async { self.drainNextPreview() }
+            }
+            return
         }
     }
     func setParameter(_ code: UInt16, value: Int64, run: IOSCameraRun) {

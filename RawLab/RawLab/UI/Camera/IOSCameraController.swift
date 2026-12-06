@@ -290,13 +290,33 @@ struct IOSCameraImportPreferences: Codable {
             incrementalJobID = id
             if !importPreferences.incremental { setIncrementalMode(true) }
         case .progress(let id, let bytes, let total): progress = (id, bytes, total)
-        case .thumbnail(let id, let bytes):
-            pendingThumbnails.remove(id)
-            if let image = Self.decode(bytes, edge: 512) { cache(image, key: id) }
-            else { unavailableThumbnails.insert(id) }
+        case .thumbnail(let cacheKey, let bytes):
+            let owner = callbackOwner
+            if bytes.isEmpty {
+                pendingThumbnails.remove(cacheKey)
+                unavailableThumbnails.insert(cacheKey)
+            } else {
+                Task { [weak self] in
+                    let image = await Task.detached(priority: .userInitiated) {
+                        Self.decode(bytes, edge: 512)
+                    }.value
+                    guard let self, self.callbackOwner == owner else { return }
+                    self.pendingThumbnails.remove(cacheKey)
+                    if let image { self.cache(image, key: cacheKey) }
+                    else { self.unavailableThumbnails.insert(cacheKey) }
+                }
+            }
         case .preview(let bytes):
-            previewLoading = false; preview = Self.decode(bytes, edge: 2048)
-            if preview == nil { notice = L10n.text("预览不可用") }
+            let owner = callbackOwner
+            Task { [weak self] in
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    Self.decode(bytes, edge: 2048)
+                }.value
+                guard let self, self.callbackOwner == owner else { return }
+                self.previewLoading = false
+                self.preview = decoded
+                if decoded == nil { self.notice = L10n.text("预览不可用") }
+            }
         case .previewUnavailable: previewLoading = false; notice = L10n.text("预览不可用")
         case .parameterFinished(let confirmed):
             parameterBusy = false
@@ -582,14 +602,18 @@ struct IOSCameraImportPreferences: Codable {
         receivingSavedToPhotoLibraryCount = 0; receivingOriginals = []
         backend.refreshImport(run)
     }
+    func thumbnailImage(for asset: CameraRemoteAsset) -> UIImage? {
+        thumbnails[asset.thumbnailCacheKey]
+    }
     func thumbnail(_ asset: CameraRemoteAsset) {
-        guard let run, phase == .browsing, thumbnails[asset.id] == nil, !unavailableThumbnails.contains(asset.id),
-              pendingThumbnails.insert(asset.id).inserted else { return }
+        let key = asset.thumbnailCacheKey
+        guard let run, phase == .browsing, thumbnails[key] == nil, !unavailableThumbnails.contains(key),
+              pendingThumbnails.insert(key).inserted else { return }
         backend.thumbnail(asset, run: run, large: false)
     }
     func showPreview(_ asset: CameraRemoteAsset) {
         guard let run, !busy else { return }
-        preview = thumbnails[asset.id]; previewLoading = true
+        preview = thumbnailImage(for: asset); previewLoading = true
         backend.thumbnail(asset, run: run, large: true)
     }
     func setParameter(_ descriptor: CameraProperty, value: Int64) {
@@ -663,7 +687,7 @@ struct IOSCameraImportPreferences: Codable {
     }
     private func cache(_ image: UIImage, key: String) {
         thumbnails[key] = image; thumbnailOrder.removeAll { $0 == key }; thumbnailOrder.append(key)
-        while thumbnailOrder.count > 64 { thumbnails.removeValue(forKey: thumbnailOrder.removeFirst()) }
+        while thumbnailOrder.count > 192 { thumbnails.removeValue(forKey: thumbnailOrder.removeFirst()) }
     }
     nonisolated private static func decodeURL(_ url: URL, edge: Int) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }

@@ -24,34 +24,53 @@ public final class SonyMobileSession implements CameraMediaSession {
         @Override public CameraMediaSession.FailureKind getKind() { return CameraMediaSession.responseFailureKind(operation, code); }
     }
     private final Socket command, event;
+    private final DataInputStream commandIn, eventIn;
+    private final OutputStream commandOut, eventOut;
     private final Reporter report;
     private int transaction;
     private volatile boolean closed;
+    public static final int DOWNLOAD_CHUNK_BYTES = 16 << 20;
+    public static final int FALLBACK_DOWNLOAD_CHUNK_BYTES = 4 << 20;
     private static final int LIMIT = 8 << 20;
+    private static final int STREAM_LIMIT = 16 << 20;
+    private static final int PROGRESS_REPORT_INTERVAL_BYTES = 512 << 10;
+    private int activeDownloadChunkBytes = DOWNLOAD_CHUNK_BYTES;
     private static final int MAX_SCAN_PAGES = 1000;
     private static final int SLOT_DATES_LIMIT = 256 << 10;
     private static final int THUMBNAIL_LIMIT = 2 << 20;
     private static final int LARGE_PREVIEW_LIMIT = 8 << 20;
+    private static final int SOCKET_RECEIVE_BUFFER_BYTES = 512 << 10;
+    private static final int COMMAND_STREAM_BUFFER_BYTES = 128 << 10;
+    private static final int EVENT_STREAM_BUFFER_BYTES = 16 << 10;
+    private static final int STREAM_READ_SLICE_BYTES = 64 << 10;
     private static final Set<Integer> ALLOWED = new HashSet<>(Arrays.asList(0x1001, 0x1002, 0x1003, 0x1004, 0x1007, 0x1008, 0x1009, 0x9201, 0x9202, 0x923b, 0x923c, 0x923d, 0x923e));
+
+    private interface DataSink {
+        void accept(byte[] buffer, int offset, int length) throws IOException;
+    }
 
     public SonyMobileSession(SocketFactory factory, InetAddress address, UUID guid, Reporter reporter) throws IOException {
         report = reporter;
         command = factory.createSocket();
         event = factory.createSocket();
         try {
+            // 连接前调大 TCP 接收窗口，避免 5 GHz 高速传图在分块停等间退化。
+            try { command.setReceiveBufferSize(SOCKET_RECEIVE_BUFFER_BYTES); } catch (SocketException ignored) {}
             command.connect(new InetSocketAddress(address, 15740), 10000); command.setSoTimeout(15000); command.setTcpNoDelay(true);
+            commandIn = new DataInputStream(new BufferedInputStream(command.getInputStream(), COMMAND_STREAM_BUFFER_BYTES));
+            commandOut = command.getOutputStream();
             byte[] initCmd = SonyCameraNative.initCmdPacket(guid, "RawLab Android", 0x10000);
-            OutputStream cmdOut = command.getOutputStream();
-            cmdOut.write(initCmd); cmdOut.flush();
-            Packet ack = readPacket(command, 4096);
+            commandOut.write(initCmd); commandOut.flush();
+            Packet ack = readPacket(commandIn, 4096);
             if (ack.type != 2) throw new IOException("PTP/IP command rejected type=" + ack.type);
             int number = SonyCameraNative.nativeParseInitCmdAck(ack.bytes);
             report.report("ptpip_command_acknowledged");
             event.connect(new InetSocketAddress(address, 15740), 10000); event.setSoTimeout(15000);
+            eventIn = new DataInputStream(new BufferedInputStream(event.getInputStream(), EVENT_STREAM_BUFFER_BYTES));
+            eventOut = event.getOutputStream();
             byte[] initEvt = SonyCameraNative.nativeInitEvtPacket(number);
-            OutputStream evtOut = event.getOutputStream();
-            evtOut.write(initEvt); evtOut.flush();
-            Packet ea = readPacket(event, 4096);
+            eventOut.write(initEvt); eventOut.flush();
+            Packet ea = readPacket(eventIn, 4096);
             if (ea.type != 4 || ea.bytes.length != 0) throw new IOException("Invalid PTP/IP event acknowledgement");
             event.setSoTimeout(0); event.setTcpNoDelay(true);
             report.report("ptpip_event_acknowledged");
@@ -59,10 +78,9 @@ public final class SonyMobileSession implements CameraMediaSession {
             new Thread(() -> {
                 try {
                     while (!closed) {
-                        Packet packet = readPacket(event, 4096);
+                        Packet packet = readPacket(eventIn, 4096);
                         if (packet.type == 13 && packet.bytes.length == 0) {
-                            OutputStream eo = event.getOutputStream();
-                            eo.write(probeResp); eo.flush();
+                            eventOut.write(probeResp); eventOut.flush();
                         } else if (packet.type == 8) {
                             SonyCameraNative.nativeParseEvent(packet.bytes);
                         } else {
@@ -225,12 +243,55 @@ public final class SonyMobileSession implements CameraMediaSession {
         MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); } catch (NoSuchAlgorithmException error) { throw new IOException(error); }
         long offset = 0;
+        final byte[] headerPrefix = new byte[4];
+        final int[] headerLen = {0};
+        boolean headerValidated = false;
         while (offset < asset.size) {
-            int size = (int)Math.min(3 << 20, asset.size - offset);
-            byte[] bytes = operation(0x923d, new int[]{asset.content, (asset.slot << 24) | asset.file, (int)offset, (int)(offset >>> 32), size}, true, size);
-            if (bytes.length != size) throw new CameraMediaSession.PhotoTransferException("Original photo chunk length mismatch");
-            if (offset == 0) validateHeader(asset.name, bytes);
-            destination.write(bytes); digest.update(bytes); offset += bytes.length;
+            int chunkLimit = activeDownloadChunkBytes;
+            int size = (int)Math.min(chunkLimit, asset.size - offset);
+            final long chunkStart = offset;
+            final long[] chunkReceived = {0L};
+            final long[] lastReported = {0L};
+            long received;
+            try {
+                received = operationStream(
+                    0x923d,
+                    new int[]{asset.content, (asset.slot << 24) | asset.file, (int)offset, (int)(offset >>> 32), size},
+                    true,
+                    size,
+                    (buf, off, len) -> {
+                        if (chunkStart == 0 && headerLen[0] < headerPrefix.length) {
+                            int copy = Math.min(len, headerPrefix.length - headerLen[0]);
+                            System.arraycopy(buf, off, headerPrefix, headerLen[0], copy);
+                            headerLen[0] += copy;
+                        }
+                        destination.write(buf, off, len);
+                        digest.update(buf, off, len);
+                        chunkReceived[0] += len;
+                        if (chunkReceived[0] - lastReported[0] >= PROGRESS_REPORT_INTERVAL_BYTES) {
+                            lastReported[0] = chunkReceived[0];
+                            listener.transferred(chunkStart + chunkReceived[0], asset.size);
+                        }
+                    }
+                );
+            } catch (ResponseException rejected) {
+                // 部分旧机身可能拒绝超过 4 MiB 的 0x923d 分块；未输出字节且非瞬时忙碌时安全回退到 4 MiB。
+                if (chunkReceived[0] == 0
+                    && size > FALLBACK_DOWNLOAD_CHUNK_BYTES
+                    && rejected.getKind() != CameraMediaSession.FailureKind.TRANSIENT_READ
+                    && rejected.code != 0x2003
+                    && !closed) {
+                    activeDownloadChunkBytes = FALLBACK_DOWNLOAD_CHUNK_BYTES;
+                    continue;
+                }
+                throw rejected;
+            }
+            if (received != size) throw new CameraMediaSession.PhotoTransferException("Original photo chunk length mismatch");
+            if (!headerValidated) {
+                validateHeader(asset.name, headerLen[0] == headerPrefix.length ? headerPrefix : Arrays.copyOf(headerPrefix, headerLen[0]));
+                headerValidated = true;
+            }
+            offset += received;
             listener.transferred(offset, asset.size);
             report.report("photo_bytes " + offset + "/" + asset.size);
         }
@@ -284,6 +345,15 @@ public final class SonyMobileSession implements CameraMediaSession {
             String base = content + ":" + file + ":" + name + ":" + size + ":" + created;
             return slot == 1 ? base : "s" + slot + ":" + base;
         }
+        /**
+         * 网格缩略图共享键：手机协议（0x923c）下同一次拍摄的 RAW+JPEG 共享 (slot, content, created)，
+         * 复用同一张相机内嵌缩略图可减少一半 0x923e 往返；旧机型按对象键独立缓存。
+         */
+        public String previewGroupKey() {
+            return legacyObjectKey == null
+                ? "mobile:s" + slot + ":c" + content + ":t" + created
+                : "legacy:" + key();
+        }
         public String resumeIdentity() { return legacyObjectKey == null ? "mobile:" + key() : "legacy:" + legacyObjectKey; }
         boolean same(Asset other) { return slot == other.slot && content == other.content && file == other.file && name.equals(other.name) && size == other.size && created == other.created; }
     }
@@ -314,29 +384,124 @@ public final class SonyMobileSession implements CameraMediaSession {
         }
     }
 
+    private synchronized long operationStream(int op, int[] parameters, boolean requireData, int limit, DataSink sink) throws IOException {
+        if (!ALLOWED.contains(op) || parameters.length > 5 || limit < 0 || limit > STREAM_LIMIT) throw new IOException("Operation outside mobile experiment allowlist");
+        if (closed) throw new IOException("Camera session is closed");
+        for (int attempt = 0; ; attempt++) {
+            final boolean[] emitted = {false};
+            try {
+                return exchangeStream(op, parameters, requireData, limit, (buf, off, len) -> {
+                    emitted[0] = true;
+                    sink.accept(buf, off, len);
+                });
+            } catch (ResponseException response) {
+                if (emitted[0] || response.getKind() != CameraMediaSession.FailureKind.TRANSIENT_READ || attempt >= 2 || closed) throw response;
+                try { Thread.sleep(100L * (attempt + 1)); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    close();
+                    throw new IOException("Camera read interrupted", interrupted);
+                }
+            } catch (IOException failure) {
+                close();
+                throw failure;
+            }
+        }
+    }
+
+    private long exchangeStream(int op, int[] parameters, boolean requireData, int limit, DataSink sink) throws IOException {
+        int tid = op == 0x1002 ? (transaction = 0) : ++transaction;
+        byte[] opReq = SonyCameraNative.nativeOpReqPacket(1, op, tid, parameters);
+        commandOut.write(opReq); commandOut.flush();
+        boolean started = false, ended = false;
+        long expected = -1;
+        long received = 0;
+        byte[] probeResp = null;
+        byte[] header = new byte[8];
+        byte[] tidBytes = new byte[4];
+        byte[] slice = null;
+        int maxPacket = Math.max(4096, limit + 4);
+        for (int packets = 0; packets < 10000; packets++) {
+            commandIn.readFully(header);
+            long[] parsed = SonyCameraNative.nativeParseHeader(header, maxPacket);
+            int type = (int)parsed[0];
+            int payloadSize = (int)parsed[1];
+            if (type == 9) {
+                byte[] payload = new byte[payloadSize];
+                commandIn.readFully(payload);
+                long[] start = SonyCameraNative.nativeParseStartData(payload);
+                if (started || (int)start[0] != tid) throw new IOException("Invalid PTP start data");
+                expected = start[1];
+                if (expected < 0 || expected > limit) throw new IOException("PTP data exceeds budget");
+                started = true;
+            } else if (type == 10 || type == 12) {
+                if (!started || ended || payloadSize < 4) throw new IOException("PTP data transaction mismatch");
+                commandIn.readFully(tidBytes);
+                int dataTid = (tidBytes[0] & 0xFF) | ((tidBytes[1] & 0xFF) << 8)
+                    | ((tidBytes[2] & 0xFF) << 16) | ((tidBytes[3] & 0xFF) << 24);
+                if (dataTid != tid) throw new IOException("PTP data transaction mismatch");
+                int remaining = payloadSize - 4;
+                if (remaining > limit - received || received + remaining > expected) throw new IOException("PTP data exceeds declared length");
+                if (remaining > 0) {
+                    if (slice == null) slice = new byte[Math.min(STREAM_READ_SLICE_BYTES, Math.max(4096, (int)Math.min(expected, STREAM_READ_SLICE_BYTES)))];
+                    while (remaining > 0) {
+                        int want = Math.min(slice.length, remaining);
+                        commandIn.readFully(slice, 0, want);
+                        sink.accept(slice, 0, want);
+                        received += want;
+                        remaining -= want;
+                    }
+                }
+                if (type == 12) {
+                    if (received != expected) throw new IOException("Incomplete PTP data");
+                    ended = true;
+                }
+            } else if (type == 7) {
+                byte[] payload = new byte[payloadSize];
+                commandIn.readFully(payload);
+                int[] resp = SonyCameraNative.nativeParseResponse(payload);
+                int code = resp[0];
+                if (resp[1] != tid) throw new IOException("PTP response transaction mismatch");
+                if (started && !ended) throw new IOException("PTP response before complete data");
+                if (code != 0x2001) throw new ResponseException(op, code);
+                if (requireData && !started) throw new IOException("PTP response before complete data");
+                report.report(String.format(Locale.ROOT, "ptp_complete op=0x%04x bytes=%d", op, received));
+                return received;
+            } else if (type == 13 && payloadSize == 0) {
+                if (probeResp == null) probeResp = SonyCameraNative.nativeProbeRespPacket();
+                commandOut.write(probeResp); commandOut.flush();
+            } else {
+                throw new IOException("Unexpected PTP/IP packet " + type);
+            }
+        }
+        throw new IOException("PTP packet budget exceeded");
+    }
+
     private byte[] exchange(int op, int[] parameters, boolean requireData, int limit) throws IOException {
         int tid = op == 0x1002 ? (transaction = 0) : ++transaction;
         byte[] opReq = SonyCameraNative.nativeOpReqPacket(1, op, tid, parameters);
-        OutputStream cmdOut = command.getOutputStream();
-        cmdOut.write(opReq); cmdOut.flush();
+        commandOut.write(opReq); commandOut.flush();
         boolean started = false, ended = false;
         long expected = -1;
-        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        ByteArrayOutputStream data = null;
         byte[] probeResp = null;
         for (int packets = 0; packets < 10000; packets++) {
-            Packet packet = readPacket(command, Math.max(4096, limit + 4));
+            Packet packet = readPacket(commandIn, Math.max(4096, limit + 4));
             if (packet.type == 9) {
                 long[] start = SonyCameraNative.nativeParseStartData(packet.bytes);
                 if (started || (int)start[0] != tid) throw new IOException("Invalid PTP start data");
                 expected = start[1];
                 if (expected < 0 || expected > limit) throw new IOException("PTP data exceeds budget");
+                data = new ByteArrayOutputStream((int)expected);
                 started = true;
             } else if (packet.type == 10 || packet.type == 12) {
-                Reader r = new Reader(packet.bytes);
-                if (!started || ended || r.i32() != tid) throw new IOException("PTP data transaction mismatch");
+                if (!started || ended || packet.bytes.length < 4) throw new IOException("PTP data transaction mismatch");
+                int dataTid = (packet.bytes[0] & 0xFF) | ((packet.bytes[1] & 0xFF) << 8)
+                    | ((packet.bytes[2] & 0xFF) << 16) | ((packet.bytes[3] & 0xFF) << 24);
+                if (dataTid != tid) throw new IOException("PTP data transaction mismatch");
                 int size = packet.bytes.length - 4;
                 if (size > limit - data.size() || data.size() + size > expected) throw new IOException("PTP data exceeds declared length");
-                data.write(r.take(size));
+                data.write(packet.bytes, 4, size);
                 if (packet.type == 12) {
                     if (data.size() != expected) throw new IOException("Incomplete PTP data");
                     ended = true;
@@ -348,11 +513,12 @@ public final class SonyMobileSession implements CameraMediaSession {
                 if (started && !ended) throw new IOException("PTP response before complete data");
                 if (code != 0x2001) throw new ResponseException(op, code);
                 if (requireData && !started) throw new IOException("PTP response before complete data");
-                report.report(String.format(Locale.ROOT, "ptp_complete op=0x%04x bytes=%d", op, data.size()));
-                return data.toByteArray();
+                byte[] out = data == null ? new byte[0] : data.toByteArray();
+                report.report(String.format(Locale.ROOT, "ptp_complete op=0x%04x bytes=%d", op, out.length));
+                return out;
             } else if (packet.type == 13 && packet.bytes.length == 0) {
                 if (probeResp == null) probeResp = SonyCameraNative.nativeProbeRespPacket();
-                cmdOut.write(probeResp); cmdOut.flush();
+                commandOut.write(probeResp); commandOut.flush();
             }
             else throw new IOException("Unexpected PTP/IP packet " + packet.type);
         }
@@ -376,7 +542,9 @@ public final class SonyMobileSession implements CameraMediaSession {
         OutputStream out = socket.getOutputStream(); out.write(packet); out.flush();
     }
     static Packet readPacket(Socket socket, int max) throws IOException {
-        DataInputStream in = new DataInputStream(socket.getInputStream());
+        return readPacket(new DataInputStream(socket.getInputStream()), max);
+    }
+    static Packet readPacket(DataInputStream in, int max) throws IOException {
         byte[] header = new byte[8];
         in.readFully(header);
         long[] parsed = SonyCameraNative.nativeParseHeader(header, max);

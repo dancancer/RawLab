@@ -912,9 +912,10 @@ struct CameraSkipAndLimitTests {
         try check(initialScan.assets.count == 2, "I14: Session 1 queues both 50 MB RAW files")
         controller.startIncremental(initialScan)
         try await waitUntil(timeout: 15) { controller.phase == .browsing && store.snapshot.originals.count == 2 }
+        let expectedChunks = (50_000_000 + Int(SonyCameraSession.mobileDownloadChunkSize) - 1) / Int(SonyCameraSession.mobileDownloadChunkSize)
         try check(activeChannel.bytesReadByName["DSC01002.ARW"] == 50_000_000 &&
-                  (activeChannel.downloadAttempts["DSC01002.ARW"] ?? 0) == 16,
-                  "I14: Session 1 performs full 50,000,000-byte download (16 x 3 MiB chunks)")
+                  (activeChannel.downloadAttempts["DSC01002.ARW"] ?? 0) == expectedChunks,
+                  "I14: Session 1 performs full 50,000,000-byte download (\(expectedChunks) x \(SonyCameraSession.mobileDownloadChunkSize >> 20) MiB chunks)")
         controller.stop()
 
         // Session 2: Disconnect & reconnect (new SonyCameraSession UUID + reassigned PTP content handles + new +250ms shot).
@@ -2120,7 +2121,7 @@ struct CameraSkipAndLimitTests {
         }
         let entries = [
             FakeSonyCameraEntry(content: 1, name: "DSC08301.ARW", createdMillis: baseMillis + 1_000, bytes: makeLargeRAW(size: 262_144, seed: 0x61)),
-            FakeSonyCameraEntry(content: 2, name: "DSC08302.ARW", createdMillis: baseMillis + 2_000, bytes: makeLargeRAW(size: (3 << 20) + 4096, seed: 0x62)),
+            FakeSonyCameraEntry(content: 2, name: "DSC08302.ARW", createdMillis: baseMillis + 2_000, bytes: makeLargeRAW(size: Int(SonyCameraSession.mobileDownloadChunkSize) + 4096, seed: 0x62)),
             FakeSonyCameraEntry(content: 3, name: "DSC08303.ARW", createdMillis: baseMillis + 3_000, bytes: makeLargeRAW(size: 8192, seed: 0x63))
         ]
         let photo1ObservedOnUI = DispatchSemaphore(value: 0)

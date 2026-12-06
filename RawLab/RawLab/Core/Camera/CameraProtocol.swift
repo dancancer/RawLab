@@ -229,12 +229,20 @@ struct CameraAssetSnapshot: Codable, Hashable {
         let base = "\(storage):\(content):\(file):\(format):\(name):\(size):\(created):\(modified)"
         return effectiveSlot == 1 ? base : "slot\(effectiveSlot):\(base)"
     }
+    /// Mobile RAW+JPEG pairs from the same shot share `(slot, content, created)` and reuse one thumbnail RPC.
+    var previewGroupKey: String {
+        if storage == 0 {
+            return "mobile:s\(effectiveSlot):c\(content):t\(created)"
+        }
+        return "legacy:\(key)"
+    }
     var transferable: Bool { size > 0 && size <= 1 << 30 }
 }
 struct CameraRemoteAsset: Identifiable, Hashable {
     let owner: UUID
     let snapshot: CameraAssetSnapshot
     var id: String { "\(owner.uuidString):\(snapshot.key)" }
+    var thumbnailCacheKey: String { "\(owner.uuidString):\(snapshot.previewGroupKey)" }
 }
 enum CameraPropertyValue: Equatable {
     case number(Int64), text(String), opaque
