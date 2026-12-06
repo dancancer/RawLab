@@ -910,11 +910,28 @@ public enum AdjustmentTransfer {
             let hslScale = settings.recipeSettingsVersion >= 3 ? scale : 1
             guard hslScale != 0 || value == 0 else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             let raw = hslScale == 0 ? 0 : value / hslScale
-            if hslScale != 1, raw.isFinite, let range, !range.contains(raw) {
-                var candidate = settings
-                try assignHSL(min(range.upperBound, max(range.lowerBound, raw)), field: field, to: &candidate)
-                if Float(effectiveNumbers(candidate, context: context)[field]!) == Float(value) {
-                    settings = candidate; return
+            let wanted = Float(value)
+            if hslScale != 1, raw.isFinite, let range {
+                if !range.contains(raw) {
+                    var candidate = settings
+                    try assignHSL(min(range.upperBound, max(range.lowerBound, raw)), field: field, to: &candidate)
+                    if Float(effectiveNumbers(candidate, context: context)[field]!) == wanted {
+                        settings = candidate; return
+                    }
+                } else {
+                    var preferred = settings
+                    try assignHSL(raw, field: field, to: &preferred)
+                    if Float(effectiveNumbers(preferred, context: context)[field]!) == wanted {
+                        settings = preferred; return
+                    }
+                    let rawFloat = hslScale == 0 ? 0 : Double(wanted) / hslScale
+                    if rawFloat.isFinite {
+                        var fallback = settings
+                        try assignHSL(min(range.upperBound, max(range.lowerBound, rawFloat)), field: field, to: &fallback)
+                        if Float(effectiveNumbers(fallback, context: context)[field]!) == wanted {
+                            settings = fallback; return
+                        }
+                    }
                 }
             }
             try assignHSL(raw, field: field, to: &settings); return
@@ -923,11 +940,28 @@ public enum AdjustmentTransfer {
         if isRecipeScaled(field, version: settings.recipeSettingsVersion) {
             guard scale != 0 || value == identity else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             let raw = scale == 0 ? identity : identity + (value - identity) / scale
-            if scale != 1, raw.isFinite, let range, !range.contains(raw) {
-                var candidate = settings
-                candidate[keyPath: scalarKeys[field]!] = min(range.upperBound, max(range.lowerBound, raw))
-                if Float(effectiveNumbers(candidate, context: context)[field]!) == Float(value) {
-                    settings = candidate; return
+            let wanted = Float(value)
+            if scale != 1, raw.isFinite, let range {
+                if !range.contains(raw) {
+                    var candidate = settings
+                    candidate[keyPath: scalarKeys[field]!] = min(range.upperBound, max(range.lowerBound, raw))
+                    if Float(effectiveNumbers(candidate, context: context)[field]!) == wanted {
+                        settings = candidate; return
+                    }
+                } else {
+                    var preferred = settings
+                    preferred[keyPath: scalarKeys[field]!] = raw
+                    if Float(effectiveNumbers(preferred, context: context)[field]!) == wanted {
+                        settings = preferred; return
+                    }
+                    let rawFloat = scale == 0 ? identity : identity + (Double(wanted) - identity) / scale
+                    if rawFloat.isFinite {
+                        var fallback = settings
+                        fallback[keyPath: scalarKeys[field]!] = min(range.upperBound, max(range.lowerBound, rawFloat))
+                        if Float(effectiveNumbers(fallback, context: context)[field]!) == wanted {
+                            settings = fallback; return
+                        }
+                    }
                 }
             }
             settings[keyPath: scalarKeys[field]!] = raw
@@ -1324,14 +1358,24 @@ public enum AdjustmentTransfer {
         }
         settings.whiteBalanceMode = .custom; settings.temperature = desired.temperature
         if settings.masterRecipeID != nil {
-            let delta = desired.tint - (try targetCamera(target ?? settings, context: context)).tint, scale = settings.recipeScale
+            let camTint = (try targetCamera(target ?? settings, context: context)).tint
+            let delta = desired.tint - camTint, scale = settings.recipeScale
             guard scale != 0 || delta == 0 else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
             let raw = scale == 0 ? 0 : delta / scale
             settings.tint = raw
-            if raw.isFinite, !Adjustments.tintRange.contains(raw) {
-                var clamped = settings
-                clamped.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, raw))
-                if renderWB(clamped, context: context) == desired { settings = clamped }
+            if raw.isFinite {
+                if !Adjustments.tintRange.contains(raw) {
+                    var clamped = settings
+                    clamped.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, raw))
+                    if renderWB(clamped, context: context) == desired { settings = clamped }
+                } else if scale != 0, renderWB(settings, context: context) != desired {
+                    let rawFloat = (Double(Float(desired.tint)) - camTint) / scale
+                    if rawFloat.isFinite {
+                        var fallback = settings
+                        fallback.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, rawFloat))
+                        if renderWB(fallback, context: context) == desired { settings = fallback }
+                    }
+                }
             }
         } else { settings.tint = desired.tint }
         guard renderWB(settings, context: context) == desired else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }

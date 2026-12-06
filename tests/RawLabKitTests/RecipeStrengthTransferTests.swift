@@ -730,6 +730,98 @@ final class RecipeStrengthTransferTests: XCTestCase {
         assertSameRenderFloat(AdjustmentTransfer.renderWB(iosTintPasted, context: iosContext.withIOSCapabilities()).tint, 8.15, "iOS rendered relative tint at 0.001")
     }
 
+    func testAndroidFloatStrengthEndpointPastesOnMacAndIOS() throws {
+        let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
+        let cases: [(label: String, srcStrength: Double, tgtStrength: Double, sourceValue: Double, expectedStored: Double)] = [
+            ("63% +5.0", 0.6299999952316284, 0.63, 5.0, 5.0),
+            ("126% -5.0", 1.2599999904632568, 1.26, -5.0, -5.0),
+            ("153% +5.0", 1.5299999713897705, 1.53, 5.0, 4.999999750673381),
+        ]
+        for item in cases {
+            let payload = try AdjustmentTransferPayload(
+                source: .init(
+                    identifier: "android-\(item.label).ARW",
+                    isRaw: true,
+                    processingVersion: 3,
+                    recipe: .init(id: recipe.id, strength: item.srcStrength, settingsVersion: 4)
+                ),
+                values: [AdjustmentTransferField.exposure.rawValue: .number(item.sourceValue)]
+            )
+            var target = makeRecipeSettings(recipe, strength: item.tgtStrength, version: 4)
+            target.exposure = 0.0
+            let expectedRender = item.sourceValue * item.srcStrength
+
+            let macPasted = try MacAdjustmentTransfer.prepare(payload: payload, target: macState(target), context: macContext).settings
+            XCTAssertEqual(macPasted.exposure, item.expectedStored, "Mac stored exposure for \(item.label)")
+            assertSameRenderFloat(
+                AdjustmentTransfer.effectiveNumbers(macPasted, context: macContext.withMacCapabilities())[.exposure]!,
+                expectedRender,
+                "Mac rendered exposure for \(item.label)"
+            )
+
+            let iosPasted = try IOSAdjustmentTransfer.prepare(payload: payload, target: PhotoEditState(settings: target), context: iosContext).settings
+            XCTAssertEqual(iosPasted.exposure, item.expectedStored, "iOS stored exposure for \(item.label)")
+            assertSameRenderFloat(
+                AdjustmentTransfer.effectiveNumbers(iosPasted, context: iosContext.withIOSCapabilities())[.exposure]!,
+                expectedRender,
+                "iOS rendered exposure for \(item.label)"
+            )
+        }
+
+        // Relative tint midpoint tie: cam=-24, tint=150, f32(0.139) -> 0.139.
+        let tintIosCtx = IOSAdjustmentTransferContext(
+            identifier: "tint.ARW",
+            isRaw: true,
+            availableLookIDs: ["recipe:\(recipeID)"],
+            cameraTemperature: 5200,
+            cameraTint: -24
+        )
+        let tintPayload = try AdjustmentTransferPayload(
+            source: .init(
+                identifier: "android-tint-139.ARW",
+                isRaw: true,
+                processingVersion: 3,
+                recipe: .init(id: recipe.id, strength: 0.13899999856948853, settingsVersion: 4)
+            ),
+            values: [
+                AdjustmentTransferField.whiteBalanceMode.rawValue: .string("camera"),
+                AdjustmentTransferField.temperature.rawValue: .null,
+                AdjustmentTransferField.tint.rawValue: .number(150.0),
+            ]
+        )
+        var tintTarget = makeRecipeSettings(recipe, strength: 0.139, version: 4)
+        tintTarget.resolveWhiteBalance(WhiteBalance(temperature: 5200, tint: -24))
+        tintTarget.tint = 0.0
+        let expectedTint = -24.0 + 150.0 * 0.13899999856948853
+        let macTint = try MacAdjustmentTransfer.prepare(payload: tintPayload, target: macState(tintTarget), context: macContext).settings
+        assertSameRenderFloat(AdjustmentTransfer.renderWB(macTint, context: macContext.withMacCapabilities()).tint, expectedTint, "Mac rendered tint 0.139")
+        let iosTint = try IOSAdjustmentTransfer.prepare(payload: tintPayload, target: PhotoEditState(settings: tintTarget), context: tintIosCtx).settings
+        assertSameRenderFloat(AdjustmentTransfer.renderWB(iosTint, context: tintIosCtx.withIOSCapabilities()).tint, expectedTint, "iOS rendered tint 0.139")
+
+        // Boundary guard: 9% f32(0.09) > 0.09 yields Float32 render strictly above f32(5.0 * 0.09).
+        let outOfRangePayload = try AdjustmentTransferPayload(
+            source: .init(
+                identifier: "android-9.ARW",
+                isRaw: true,
+                processingVersion: 3,
+                recipe: .init(id: recipe.id, strength: 0.09000000357627869, settingsVersion: 4)
+            ),
+            values: [AdjustmentTransferField.exposure.rawValue: .number(5.0)]
+        )
+        var target9 = makeRecipeSettings(recipe, strength: 0.09, version: 4)
+        target9.exposure = 0.0
+        XCTAssertThrowsError(try MacAdjustmentTransfer.prepare(payload: outOfRangePayload, target: macState(target9), context: macContext)) { err in
+            guard case AdjustmentTransferError.unrepresentable = err else {
+                return XCTFail("Expected Mac unrepresentable for 9% boundary, got \(err)")
+            }
+        }
+        XCTAssertThrowsError(try IOSAdjustmentTransfer.prepare(payload: outOfRangePayload, target: PhotoEditState(settings: target9), context: iosContext)) { err in
+            guard case AdjustmentTransferError.unrepresentable = err else {
+                return XCTFail("Expected iOS unrepresentable for 9% boundary, got \(err)")
+            }
+        }
+    }
+
     func testOutOfRangeRequestsPreserveExactRejectionDetailStringsOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
 

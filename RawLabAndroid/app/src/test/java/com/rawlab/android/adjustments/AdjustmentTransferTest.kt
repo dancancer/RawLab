@@ -861,6 +861,45 @@ class AdjustmentTransferTest {
         assertEquals("light.curve.parametric", thrown.field)
     }
 
+    @Test fun crossRecipeDoubleEndpointAtMatchingFloatStrengthPassesNativeGate() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2", "recipe:other_recipe_v4"),
+        )
+        for (pct in listOf(3, 63, 126, 153)) {
+            val strengthDouble = pct / 100.0
+            val strengthFloat = strengthDouble.toFloat()
+            val payload = AdjustmentPayload(
+                AdjustmentSource(
+                    "desktop-$pct.ARW",
+                    true,
+                    3,
+                    AdjustmentRecipeContext("other_recipe_v4", strengthDouble, 4),
+                ),
+                mapOf(F.EXPOSURE to AdjustmentValue.Number(-5.0)),
+            )
+            val target = EditSettings(
+                recipeID = "hamada_daylight_v2",
+                strength = strengthFloat,
+                masterRecipeSettingsVersion = 4,
+            )
+            val pasted = prepare(payload, target, ctx)
+            assertEquals(-5.0f, pasted.exposure)
+        }
+
+        // Guard: genuinely out-of-range cross-recipe paste remains rejected.
+        val tooStrong = AdjustmentPayload(
+            AdjustmentSource("desktop-50.ARW", true, 3, AdjustmentRecipeContext("other_recipe_v4", 0.50, 4)),
+            mapOf(F.EXPOSURE to AdjustmentValue.Number(-5.0)),
+        )
+        val quarterTarget = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.25f,
+            masterRecipeSettingsVersion = 4,
+        )
+        val rejected = assertThrows(AdjustmentTransferException::class.java) { prepare(tooStrong, quarterTarget, ctx) }
+        assertEquals(AdjustmentFailure.UNREPRESENTABLE, rejected.reason)
+    }
+
     @Test fun whiteBalanceUsesTargetCalibrationAndFixedValuesRemainFixed() {
         val source = EditSettings(recipeID = "r", strength = .5f, tint = 12f)
         val relative = capture(source, F.WHITE_BALANCE_MODE, F.TEMPERATURE, F.TINT)

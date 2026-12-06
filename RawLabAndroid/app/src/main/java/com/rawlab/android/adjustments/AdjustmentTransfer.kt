@@ -122,7 +122,10 @@ object AdjustmentTransfer {
         }
         if (targetRecipe != null) {
             val seedStrength = payload.source.recipe
-                ?.takeIf { it.id == targetRecipe.id && it.strength.toFloat() == target.strength }
+                ?.takeIf {
+                    it.strength.toFloat() == target.strength &&
+                        (it.id == targetRecipe.id || payload[AdjustmentField.STRENGTH] == null)
+                }
                 ?.strength
                 ?: targetRecipe.strength
             val seedValues = originalValues.toMutableMap().apply {
