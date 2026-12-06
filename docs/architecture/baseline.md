@@ -1,6 +1,6 @@
 # RawLab 架构基线（Architecture Baseline）
 
-> **同步基线**：`origin/development` @ `079a60a7b`（同时为 `release/0.15.0` 的切出基线；`development` 上 [Shared/version.json](../../Shared/version.json) 仍为 `0.14.1` / build `27`，待 0.15.0 发版回合后更新）。  
+> **同步基线**：`origin/development` @ `0b9b0559c`（`v0.15.0` / build `28` 已回合至 `development`，见 [Shared/version.json](../../Shared/version.json)；目录文件数、测试套件数与清单条目数沿用 `079a60a7b` 切出快照）。  
 > **维护原则**：本文档只记录无法从单一文件直观看到的跨模块结构、协议边界与权威真源入口；文中出现的目录文件数、测试套件数与清单条目数均为 `079a60a7b` 基线快照。具体字段枚举、资源数量、版本号与脚本清单直接以仓库内机器可读规格和 `scripts/ci/` 契约测试为准，避免正文与代码漂移。
 
 ## 1. 总体分层与仓库拓扑
@@ -97,7 +97,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
 所有活跃相对链接均受 `scripts/ci/test_doc_links.py` 保护；已裁撤的历史文档可通过 `git show 079a60a7b:<path>` 查阅。
 
 - **治理与流程**：[AGENTS.md](../../AGENTS.md) · [多 PR 集成协作规范](../process/integration-workflow.md) · [统一发版打包指南](../process/release-packaging-guide.md) · [桌面发版补充](../process/desktop-release.md)
-- **产品与设计**：[PRODUCT.md](../../PRODUCT.md) · [DESIGN.md](../../DESIGN.md) · [design.json](../../.impeccable/design.json)
+- **产品与设计**：[PRODUCT.md](../../PRODUCT.md) · [DESIGN.md](../../DESIGN.md) · [产品路线图](roadmap.md) · [design.json](../../.impeccable/design.json)
 - **核心架构与 ADR**：[Owner 架构改造 ADR (2026-11-19)](adr-2026-11-19-owner-transformation.md) · [DualDn 降噪接入](dualdn-inline-denoise.md) · [RAW AI 降噪路径路由](raw-ai-format-routing.md) · [大师配方规格](master-recipes.md)
 - **核心契约（`lutools/docs/`）**：[色彩与渲染契约](../../lutools/docs/color-contract.md) · [HDR 色彩契约](../../lutools/docs/hdr-color-contract.md) · [Edit JSON 与 Agent 接口](../../lutools/docs/edit-json.md) · [图像处理版本兼容](../../lutools/docs/processing-version.md) · [处理并发与取消契约](../../lutools/docs/processing-concurrency.md) · [X3F 显影契约](../../lutools/docs/x3f-rendering.md)
 - **格式与平台参考**：[RAW 格式支持清单](../reference/raw-format-support.md) · [Native DCP Look](../reference/formats/native-dcp-look.md) · [DCP HueSatMap / Metal](../reference/formats/dcp-hsm-metal.md) · [Universal LUT](../reference/formats/universal-lut.md) · [Fujifilm LUT 兼容](../reference/formats/fuji-lut-compatibility.md) · [LUT 色彩契约 v1](../reference/formats/lut-color-contract-v1.md) · [SPP X3F 解码管线](../reference/formats/spp-x3f-decoding-pipeline.md) · [原生镜头校正](../reference/platforms/lens-correction.md) · [RUM 使用统计契约](../reference/rum-analytics.md) · [故障诊断日志契约](../reference/diagnostic-logging.md) · [许可与归属](../reference/licensing.md)
