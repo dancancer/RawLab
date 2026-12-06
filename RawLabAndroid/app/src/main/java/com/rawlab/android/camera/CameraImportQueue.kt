@@ -293,15 +293,34 @@ internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, pe
         synchronized(callbackLock) { onJob(updated) }
     }
 
+    fun awaitFutureUninterruptibly(future: Future<PipelinedPublishOutcome>) {
+        var interrupted = false
+        try {
+            while (true) {
+                try {
+                    future.get()
+                    return
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                } catch (_: Throwable) {
+                    return
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
     fun drainPendingPublish(): CameraImportJob? {
         val future = pendingPublish ?: return null
-        pendingPublish = null
         val outcome = try {
-            future.get()
+            future.get().also { pendingPublish = null }
         } catch (interrupted: InterruptedException) {
+            // 保留 pendingPublish 供外层 finally 不可中断地等待后台 publish 结束，避免提前释放 storeLock。
             Thread.currentThread().interrupt()
             throw IOException("Camera publish interrupted", interrupted)
         } catch (exec: ExecutionException) {
+            pendingPublish = null
             val cause = exec.cause
             if (cause is IOException) throw cause
             throw IOException("Camera publish failed", cause)
@@ -340,59 +359,23 @@ internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, pe
             var handedToPublisher = false
             try {
                 var downloadedDigest: String? = null
+                var downloadFailure: IOException? = null
                 try {
                     // `.part` 不 fsync：拷入 MediaStore 并校验前崩溃本就整张重下，耐久性锚在 WAL/journal 与
                     // media.write 的 sync 上；page cache 中的 .part 被断电丢弃不影响正确性，省一次整张 fsync。
-                    val digest = FileOutputStream(part).use { output ->
+                    downloadedDigest = FileOutputStream(part).use { output ->
                         download(item.photo, output)
                     }
-                    downloadedDigest = digest
-                    // 先等待前一张（若在后台发布）完成，保证 WAL/journal 严格按序推进且最多 1 张在途发布。
-                    drainPendingPublish()?.let { pausedJob -> return pausedJob }
-                    permit.check()
-                    val hasNextPending = pos + 1 < pendingIndices.size
-                    val canPipeline = hasNextPending && latest.jpegOptions(item) == null
-                    if (canPipeline) {
-                        val executor = publishExecutor ?: Executors.newSingleThreadExecutor { runnable ->
-                            Thread(runnable, "camera-import-publish").apply { isDaemon = true }
-                        }.also { publishExecutor = it }
-                        val snapshotForPublish = latest
-                        handedToPublisher = true
-                        pendingPublish = executor.submit(Callable {
-                            try {
-                                val published = store.publish(snapshotForPublish, index, part, digest, permit)
-                                emitJob(published)
-                                PipelinedPublishOutcome.Published(published)
-                            } catch (error: IOException) {
-                                try {
-                                    permit.check()
-                                } catch (stopped: IOException) {
-                                    return@Callable PipelinedPublishOutcome.Fatal(stopped)
-                                }
-                                if (error is CameraJPEGGainMapAdjustmentException || error is CameraJPEGMemoryException) {
-                                    val problem = if (error is CameraJPEGGainMapAdjustmentException) CameraMediaProblem.HDR_GAIN_MAP
-                                    else CameraMediaProblem.JPEG_MEMORY
-                                    val items = snapshotForPublish.items.toMutableList()
-                                    items[index] = items[index].copy(digest = digest, problem = problem, error = null)
-                                    val paused = snapshotForPublish.copy(items = items, status = CameraJobStatus.PAUSED).also(store::save)
-                                    emitJob(paused)
-                                    PipelinedPublishOutcome.Paused(paused)
-                                } else if (continueOnPhotoError && isPerPhotoImportFailure(error, isSessionAlive)) {
-                                    PipelinedPublishOutcome.ItemFailure(index, error)
-                                } else {
-                                    PipelinedPublishOutcome.Fatal(error)
-                                }
-                            } finally {
-                                part.delete()
-                            }
-                        })
-                    } else {
-                        latest = store.publish(latest, index, part, digest, permit)
-                        emitJob(latest)
-                    }
                 } catch (error: IOException) {
-                    // 若前一张在途发布已先结束或触发暂停，先收敛其状态再处理当前下载异常。
-                    runCatching { drainPendingPublish() }.getOrNull()?.let { pausedJob -> return pausedJob }
+                    downloadFailure = error
+                }
+                // 先在当前下载异常块之外排空前一张的后台发布：
+                // 1) 前一张若发生 Fatal（如空间不足/MediaStore 失败/源文件变化），立即向上抛出，绝不被当前下载异常吞掉，
+                //    也绝不会用旧 latest 覆盖前一张已写入 WAL 的 prepared 锚；
+                // 2) 前一张若成功或触发 Paused/ItemFailure，latest 会先收敛到最新状态再继续处理当前照片。
+                drainPendingPublish()?.let { pausedJob -> return pausedJob }
+                if (downloadFailure != null) {
+                    val error = downloadFailure
                     permit.check()
                     if (error is CameraJPEGGainMapAdjustmentException || error is CameraJPEGMemoryException) {
                         val problem = if (error is CameraJPEGGainMapAdjustmentException) CameraMediaProblem.HDR_GAIN_MAP
@@ -411,18 +394,94 @@ internal fun receiveCameraJob(store: CameraImportStore, job: CameraImportJob, pe
                     }
                     throw error
                 }
+                val digest = checkNotNull(downloadedDigest)
+                permit.check()
+                val hasNextPending = pos + 1 < pendingIndices.size
+                val canPipeline = hasNextPending && latest.jpegOptions(item) == null
+                if (canPipeline) {
+                    val executor = publishExecutor ?: Executors.newSingleThreadExecutor { runnable ->
+                        Thread(runnable, "camera-import-publish").apply { isDaemon = true }
+                    }.also { publishExecutor = it }
+                    val snapshotForPublish = latest
+                    handedToPublisher = true
+                    pendingPublish = executor.submit(Callable {
+                        try {
+                            val published = store.publish(snapshotForPublish, index, part, digest, permit)
+                            emitJob(published)
+                            PipelinedPublishOutcome.Published(published)
+                        } catch (error: IOException) {
+                            try {
+                                permit.check()
+                            } catch (stopped: IOException) {
+                                return@Callable PipelinedPublishOutcome.Fatal(stopped)
+                            }
+                            if (error is CameraJPEGGainMapAdjustmentException || error is CameraJPEGMemoryException) {
+                                val problem = if (error is CameraJPEGGainMapAdjustmentException) CameraMediaProblem.HDR_GAIN_MAP
+                                else CameraMediaProblem.JPEG_MEMORY
+                                val items = snapshotForPublish.items.toMutableList()
+                                items[index] = items[index].copy(digest = digest, problem = problem, error = null)
+                                val paused = snapshotForPublish.copy(items = items, status = CameraJobStatus.PAUSED).also(store::save)
+                                emitJob(paused)
+                                PipelinedPublishOutcome.Paused(paused)
+                            } else if (continueOnPhotoError && isPerPhotoImportFailure(error, isSessionAlive)) {
+                                PipelinedPublishOutcome.ItemFailure(index, error)
+                            } else {
+                                PipelinedPublishOutcome.Fatal(error)
+                            }
+                        } finally {
+                            part.delete()
+                        }
+                    })
+                } else {
+                    try {
+                        latest = store.publish(latest, index, part, digest, permit)
+                        emitJob(latest)
+                    } catch (error: IOException) {
+                        permit.check()
+                        if (error is CameraJPEGGainMapAdjustmentException || error is CameraJPEGMemoryException) {
+                            val problem = if (error is CameraJPEGGainMapAdjustmentException) CameraMediaProblem.HDR_GAIN_MAP
+                            else CameraMediaProblem.JPEG_MEMORY
+                            val items = latest.items.toMutableList()
+                            items[index] = latest.items[index].copy(digest = digest, problem = problem, error = null)
+                            return latest.copy(items = items, status = CameraJobStatus.PAUSED).also(store::save)
+                        }
+                        if (continueOnPhotoError && isPerPhotoImportFailure(error, isSessionAlive)) {
+                            val items = latest.items.toMutableList()
+                            items[index] = latest.items[index].copy(error = error.message ?: error.javaClass.simpleName)
+                            latest = latest.copy(items = items)
+                            store.save(latest)
+                            emitJob(latest)
+                            continue
+                        }
+                        throw error
+                    }
+                }
             } finally {
                 if (!handedToPublisher) part.delete()
             }
         }
         drainPendingPublish()?.let { pausedJob -> return pausedJob }
     } finally {
-        // 确保在释放 storeLock 前等待任何在途发布线程退出并清理其 .part 文件。
+        // 不可中断地等待在途发布任务彻底退出并清理 .part 文件，确保释放 storeLock 时后台线程不再触碰 store。
         pendingPublish?.let { inFlight ->
             pendingPublish = null
-            runCatching { inFlight.get() }
+            awaitFutureUninterruptibly(inFlight)
         }
-        publishExecutor?.shutdownNow()
+        publishExecutor?.let { executor ->
+            executor.shutdown()
+            var interrupted = false
+            try {
+                while (!executor.isTerminated) {
+                    try {
+                        if (executor.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS)) break
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
     }
     val finished = latest.items.all { it.saved != null }
     val settledWithSkips = !finished && latest.items.any { it.skipped } && latest.items.all { it.saved != null || it.skipped }

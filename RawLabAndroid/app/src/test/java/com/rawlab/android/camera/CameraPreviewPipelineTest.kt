@@ -2,18 +2,22 @@ package com.rawlab.android.camera
 
 import com.rawlab.android.camera.protocol.SonyMobileSession
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -274,5 +278,235 @@ class CameraPreviewPipelineTest {
             listOf(40_000_000L, 40_000_000L, 48_000_000L, 48_000_000L, 80_000_000L, 80_000_000L, 80_000_000L, 100_000_000L),
             asyncSamples,
         )
+    }
+
+    @Test
+    fun pipelinedPublishFatalErrorIsNotSwallowedWhenNextPhotoDownloadFails() {
+        val journalDir = tempFolder.newFolder("journals-fatal")
+        val partialDir = tempFolder.newFolder("partials-fatal")
+        val raw1 = byteArrayOf(0x49, 0x49, 0x2a, 0x00, 1, 2, 3, 4)
+        val raw2 = byteArrayOf(0x49, 0x49, 0x2a, 0x00, 5, 6, 7, 8)
+        val raw3 = byteArrayOf(0x49, 0x49, 0x2a, 0x00, 9, 10, 11, 12)
+        val p1WriteEntered = java.util.concurrent.CountDownLatch(1)
+        val p2Failed = java.util.concurrent.CountDownLatch(1)
+        val p3Downloaded = java.util.concurrent.atomic.AtomicBoolean(false)
+        val preparedUris = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        fun sha256(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        val media = object : com.rawlab.android.photo.MediaPhotoAccess {
+            private var seq = 0
+            override fun createPending(name: String, relativePath: String, mime: String, token: String): com.rawlab.android.photo.MediaPhoto {
+                val uri = "content://fatal/${++seq}"
+                preparedUris += uri
+                return com.rawlab.android.photo.MediaPhoto(uri, name, relativePath, pending = true)
+            }
+            override fun write(uri: String, source: File) {
+                p1WriteEntered.countDown()
+                p2Failed.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                throw java.io.IOException("ENOSPC: No space left on device")
+            }
+            override fun publish(uri: String): com.rawlab.android.photo.MediaPhoto =
+                com.rawlab.android.photo.MediaPhoto(uri, "x", "Pictures/RawLab/", pending = false)
+            override fun deletePending(uri: String) {}
+            override fun inspect(uri: String): com.rawlab.android.photo.MediaPhoto? = null
+            override fun stat(uri: String): com.rawlab.android.photo.MediaPhotoStat? = null
+            override fun open(uri: String): java.io.InputStream = throw java.io.FileNotFoundException()
+            override fun remember(uri: String, size: Long, digest: String) {}
+            override fun cleanupOrphans(referenced: Set<String>) {}
+        }
+
+        val store = CameraImportStore(journalDir, partialDir, media) {
+            CameraCaptureDate(java.time.LocalDateTime.of(2026, 12, 1, 12, 0), java.time.ZoneOffset.UTC)
+        }
+        val photos = listOf(
+            CameraPhoto("mobile:s1:c1:f1", "DSC00001.ARW", raw1.size.toLong(), 1_000L),
+            CameraPhoto("mobile:s1:c2:f2", "DSC00002.ARW", raw2.size.toLong(), 2_000L),
+            CameraPhoto("mobile:s1:c3:f3", "DSC00003.ARW", raw3.size.toLong(), 3_000L),
+        )
+        val job = store.create("cam-fatal", photos, CameraImportDestination())
+        val permit = CameraTransferPermit()
+
+        val thrown = try {
+            receiveCameraJob(store, job, permit, continueOnPhotoError = true, download = { photo, out ->
+                when (photo.key) {
+                    "mobile:s1:c1:f1" -> {
+                        out.write(raw1)
+                        sha256(raw1)
+                    }
+                    "mobile:s1:c2:f2" -> {
+                        assertTrue("Expected p1 publish to enter media.write",
+                            p1WriteEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        p2Failed.countDown()
+                        throw CameraPhotoImportException("PTP 0x2009 missing object")
+                    }
+                    else -> {
+                        p3Downloaded.set(true)
+                        out.write(raw3)
+                        sha256(raw3)
+                    }
+                }
+            })
+            null
+        } catch (err: java.io.IOException) {
+            err
+        }
+
+        assertNotNull("Fatal ENOSPC from p1 publish must not be swallowed", thrown)
+        assertTrue("Expected ENOSPC fatal error, got: ${thrown?.message}", thrown?.message?.contains("ENOSPC") == true)
+        assertFalse("Must not continue to photo 3 after fatal publish error", p3Downloaded.get())
+        // 验证 p1 写入的 WAL prepared 锚没有被旧 latest 覆盖截断。
+        val walFile = File(journalDir, "${job.id}.wal")
+        assertTrue("Expected p1 WAL anchor preserved on fatal publish error", walFile.isFile && walFile.length() > 0L)
+        val merged = store.mergedView(job.id)
+        assertEquals(preparedUris.first(), merged?.items?.first()?.prepared?.uri)
+    }
+
+    @Test
+    fun pipelinedPublishWaitsUninterruptiblyBeforeReturningOnInterrupt() {
+        val journalDir = tempFolder.newFolder("journals-int")
+        val partialDir = tempFolder.newFolder("partials-int")
+        val mediaDir = tempFolder.newFolder("media-int")
+        val raw1 = byteArrayOf(0x49, 0x49, 0x2a, 0x00, 1, 2, 3, 4)
+        val raw2 = byteArrayOf(0x49, 0x49, 0x2a, 0x00, 5, 6, 7, 8)
+        val p1WriteEntered = java.util.concurrent.CountDownLatch(1)
+        val allowP1Finish = java.util.concurrent.CountDownLatch(1)
+        val p1PublishCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun sha256(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        val media = object : com.rawlab.android.photo.MediaPhotoAccess {
+            private var seq = 0
+            private val files = java.util.concurrent.ConcurrentHashMap<String, File>()
+            private val rows = java.util.concurrent.ConcurrentHashMap<String, com.rawlab.android.photo.MediaPhoto>()
+            override fun createPending(name: String, relativePath: String, mime: String, token: String): com.rawlab.android.photo.MediaPhoto {
+                val id = ++seq
+                val uri = "content://int/$id"
+                val photo = com.rawlab.android.photo.MediaPhoto(uri, name, relativePath, pending = true)
+                rows[uri] = photo
+                files[uri] = File(mediaDir, "$id-$name")
+                return photo
+            }
+            override fun write(uri: String, source: File) {
+                source.copyTo(files.getValue(uri), overwrite = true)
+                if (uri.endsWith("/1")) {
+                    p1WriteEntered.countDown()
+                    allowP1Finish.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    p1PublishCompleted.set(true)
+                }
+            }
+            override fun publish(uri: String): com.rawlab.android.photo.MediaPhoto {
+                val published = rows.getValue(uri).copy(pending = false)
+                rows[uri] = published
+                return published
+            }
+            override fun deletePending(uri: String) { rows.remove(uri); files.remove(uri)?.delete() }
+            override fun inspect(uri: String): com.rawlab.android.photo.MediaPhoto? = rows[uri]
+            override fun stat(uri: String): com.rawlab.android.photo.MediaPhotoStat? {
+                val f = files[uri]?.takeIf { it.isFile } ?: return null
+                return com.rawlab.android.photo.MediaPhotoStat(f.length(), f.lastModified())
+            }
+            override fun open(uri: String): java.io.InputStream = files.getValue(uri).inputStream()
+            override fun remember(uri: String, size: Long, digest: String) {}
+            override fun cleanupOrphans(referenced: Set<String>) {}
+        }
+
+        val store = CameraImportStore(journalDir, partialDir, media) {
+            CameraCaptureDate(java.time.LocalDateTime.of(2026, 12, 1, 12, 0), java.time.ZoneOffset.UTC)
+        }
+        val photos = listOf(
+            CameraPhoto("mobile:s1:c1:f1", "DSC00001.ARW", raw1.size.toLong(), 1_000L),
+            CameraPhoto("mobile:s1:c2:f2", "DSC00002.ARW", raw2.size.toLong(), 2_000L),
+        )
+        val job = store.create("cam-int", photos, CameraImportDestination())
+        val permit = CameraTransferPermit()
+        val callerReturnedAfterPublishDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val callerInterruptedRestored = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val caller = Thread {
+            try {
+                receiveCameraJob(store, job, permit, download = { photo, out ->
+                    val payload = if (photo.key == "mobile:s1:c1:f1") raw1 else raw2
+                    out.write(payload)
+                    sha256(payload)
+                })
+            } catch (_: java.io.IOException) {
+                // expected interruption exception
+            } finally {
+                callerReturnedAfterPublishDone.set(p1PublishCompleted.get())
+                callerInterruptedRestored.set(Thread.interrupted())
+            }
+        }
+        caller.start()
+        assertTrue(p1WriteEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(50)
+        caller.interrupt()
+        Thread.sleep(80)
+        assertTrue("Caller must wait until background publish finishes before returning", caller.isAlive)
+        allowP1Finish.countDown()
+        caller.join(5_000)
+        assertFalse(caller.isAlive)
+        assertTrue("Background publish must finish before receiveCameraJob returns", callerReturnedAfterPublishDone.get())
+        assertTrue("Interrupt flag must be preserved after uninterruptible drain", callerInterruptedRestored.get())
+    }
+
+    @Test
+    fun schedulerCancelAllDetachesRunningEntryAndRecoversFromLoaderCancellation() = runBlocking {
+        val scheduler = CameraPreviewScheduler(this, Dispatchers.Default)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val staleStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        val staleCall = async {
+            scheduler.fetch("k-shared", highPriority = false) {
+                staleStarted.complete(Unit)
+                gate.await()
+                null // 模拟旧代次 loader 返回 null
+            }
+        }
+        staleStarted.await()
+        scheduler.cancelAll()
+
+        // 即使旧条目仍在阻塞，重连后的新请求不得合并到旧条目，必须触发新 loader。
+        val freshBytes = byteArrayOf(7, 8, 9)
+        val freshCall = async {
+            scheduler.fetch("k-shared", highPriority = false) { freshBytes }
+        }
+        gate.complete(Unit)
+        assertNull(staleCall.await())
+        assertArrayEquals(freshBytes, freshCall.await())
+
+        // loader 自身抛出 CancellationException（但 scope 未取消）不得卡死后续队列。
+        val afterGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val cancellingCall = async {
+            scheduler.fetch("k-cancel", highPriority = true) {
+                firstStarted.complete(Unit)
+                afterGate.await()
+                throw kotlinx.coroutines.CancellationException("loader-only cancel")
+            }
+        }
+        firstStarted.await()
+        val survivorCall = async {
+            scheduler.fetch("k-survivor", highPriority = false) { byteArrayOf(42) }
+        }
+        afterGate.complete(Unit)
+        assertNull(cancellingCall.await())
+        assertArrayEquals(byteArrayOf(42), survivorCall.await())
+    }
+
+    @Test
+    fun diskCacheSweepsOrphanTmpFilesAndMemoryBudgetScalesWithHeap() {
+        val dir = tempFolder.newFolder("disk-tmp-sweep")
+        val orphanTmp = File(dir, "abandoned.jpg.tmp").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        assertTrue(orphanTmp.isFile)
+        val cache = CameraPreviewDiskCache(dir, maxBytes = 1024L)
+        assertNull(cache.get("missing"))
+        assertFalse("Orphan .tmp should be swept on first initialization", orphanTmp.exists())
+
+        assertEquals(12 * 1024 * 1024, previewMemoryBudgetBytes(64L * 1024 * 1024, 8, 12 * 1024 * 1024, 64 * 1024 * 1024))
+        assertEquals(32 * 1024 * 1024, previewMemoryBudgetBytes(256L * 1024 * 1024, 8, 12 * 1024 * 1024, 64 * 1024 * 1024))
+        assertEquals(64 * 1024 * 1024, previewMemoryBudgetBytes(1024L * 1024 * 1024, 8, 12 * 1024 * 1024, 64 * 1024 * 1024))
     }
 }

@@ -116,6 +116,7 @@ struct IOSCameraImportPreferences: Codable {
     private var updatingListingLimitNotice = false
     private var unavailableThumbnails: Set<String> = []
     private var pendingThumbnails: Set<String> = []
+    private var previewRequestID: UInt64 = 0
     private var thumbnailOrder: [String] = []
     private var run: IOSCameraRun?
     private var sessionStartedAt = Date.distantFuture
@@ -202,6 +203,7 @@ struct IOSCameraImportPreferences: Codable {
         scanning = false; cardListingProgress = nil; incrementalJobID = nil; contentsFamily = nil
         customCutoff = nil; includeUndated = false
         assets = []; manualAssets = []; selection = []; thumbnails = [:]; pendingThumbnails = []; unavailableThumbnails = []; thumbnailOrder = []
+        previewRequestID &+= 1
         latestOriginal = nil; previewLoading = false
         properties = [:]; device = nil; writable = false; shutterReady = false; parameterBusy = false
         canCancelTouchFocus = false
@@ -290,11 +292,12 @@ struct IOSCameraImportPreferences: Codable {
             incrementalJobID = id
             if !importPreferences.incremental { setIncrementalMode(true) }
         case .progress(let id, let bytes, let total): progress = (id, bytes, total)
-        case .thumbnail(let cacheKey, let bytes):
+        case .thumbnail(let cacheKey, let assetKey, let bytes):
             let owner = callbackOwner
             if bytes.isEmpty {
                 pendingThumbnails.remove(cacheKey)
-                unavailableThumbnails.insert(cacheKey)
+                // 失败只拉黑当前文件本身，不拉黑共享 cacheKey，允许同组 RAW+JPEG 的另一张继续尝试。
+                unavailableThumbnails.insert(assetKey)
             } else {
                 Task { [weak self] in
                     let image = await Task.detached(priority: .userInitiated) {
@@ -303,21 +306,24 @@ struct IOSCameraImportPreferences: Codable {
                     guard let self, self.callbackOwner == owner else { return }
                     self.pendingThumbnails.remove(cacheKey)
                     if let image { self.cache(image, key: cacheKey) }
-                    else { self.unavailableThumbnails.insert(cacheKey) }
+                    else { self.unavailableThumbnails.insert(assetKey) }
                 }
             }
-        case .preview(let bytes):
+        case .preview(let bytes, let requestID):
+            guard requestID == previewRequestID else { return }
             let owner = callbackOwner
             Task { [weak self] in
                 let decoded = await Task.detached(priority: .userInitiated) {
                     Self.decode(bytes, edge: 2048)
                 }.value
-                guard let self, self.callbackOwner == owner else { return }
+                guard let self, self.callbackOwner == owner, self.previewRequestID == requestID else { return }
                 self.previewLoading = false
                 self.preview = decoded
                 if decoded == nil { self.notice = L10n.text("预览不可用") }
             }
-        case .previewUnavailable: previewLoading = false; notice = L10n.text("预览不可用")
+        case .previewUnavailable(let requestID):
+            guard requestID == previewRequestID else { return }
+            previewLoading = false; notice = L10n.text("预览不可用")
         case .parameterFinished(let confirmed):
             parameterBusy = false
             if !confirmed { notice = L10n.text("设置结果未确认，请重新连接后检查。") }
@@ -388,6 +394,7 @@ struct IOSCameraImportPreferences: Codable {
     func stop(completion: @escaping () -> Void = {}) {
         let previous = run
         callbackOwner = UUID(); run = nil; phase = .paused; parameterBusy = false
+        previewRequestID &+= 1
         canCancelTouchFocus = false; shutterReady = false
         focusController.reset(preserveLastRatio: false)
         previewLoading = false; pendingThumbnails = []; scanning = false; cardListingProgress = nil; progress = nil; listingLimitExceeded = false
@@ -607,14 +614,16 @@ struct IOSCameraImportPreferences: Codable {
     }
     func thumbnail(_ asset: CameraRemoteAsset) {
         let key = asset.thumbnailCacheKey
-        guard let run, phase == .browsing, thumbnails[key] == nil, !unavailableThumbnails.contains(key),
+        guard let run, phase == .browsing, thumbnails[key] == nil, !unavailableThumbnails.contains(asset.id),
               pendingThumbnails.insert(key).inserted else { return }
         backend.thumbnail(asset, run: run, large: false)
     }
     func showPreview(_ asset: CameraRemoteAsset) {
         guard let run, !busy else { return }
+        previewRequestID &+= 1
+        let requestID = previewRequestID
         preview = thumbnailImage(for: asset); previewLoading = true
-        backend.thumbnail(asset, run: run, large: true)
+        backend.thumbnail(asset, run: run, large: true, requestID: requestID)
     }
     func setParameter(_ descriptor: CameraProperty, value: Int64) {
         guard let run, phase == .ready, writable, !parameterBusy, !focusBusy, descriptor.accepts(value) else { return }
@@ -661,11 +670,13 @@ struct IOSCameraImportPreferences: Codable {
     }
     func showPreview(_ original: CameraStoredOriginal) {
         let owner = callbackOwner
+        previewRequestID &+= 1
+        let requestID = previewRequestID
         preview = thumbnails[original.id.uuidString]; previewLoading = true
         backend.originalThumbnailURL(original.id) { [weak self] result in
             let image = (try? result.get()).flatMap { Self.decodeURL($0, edge: 2048) }
             Task { @MainActor in
-                guard let self, self.callbackOwner == owner else { return }
+                guard let self, self.callbackOwner == owner, self.previewRequestID == requestID else { return }
                 self.previewLoading = false
                 if let image { self.preview = image }
                 else { self.notice = L10n.text("预览不可用") }

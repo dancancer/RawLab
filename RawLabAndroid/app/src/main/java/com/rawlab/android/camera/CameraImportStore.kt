@@ -201,8 +201,9 @@ internal class CameraImportStore(private val directory: File, private val tempor
     }
 
     private fun isPartialForJob(id: String, file: File): Boolean {
-        if (file.parentFile?.canonicalFile != temporary.canonicalFile) return false
-        val name = file.name
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        if (canonical.parentFile != temporary.canonicalFile) return false
+        val name = canonical.name
         if (name == "$id.part") return true
         if (!name.startsWith("$id-") || !name.endsWith(".part")) return false
         val suffix = name.removePrefix("$id-").removeSuffix(".part")

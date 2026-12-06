@@ -6,10 +6,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.HashMap
 import java.util.LinkedHashMap
 
 /**
@@ -21,23 +23,42 @@ internal class CameraPreviewDiskCache(
     private val maxBytes: Long = DEFAULT_MAX_BYTES,
     private val maxEntryBytes: Int = MAX_ENTRY_BYTES,
 ) {
+    private data class DiskEntry(val size: Long, var mtime: Long)
+
     private val lock = Any()
+    private var initialized = false
+    private val index = HashMap<String, DiskEntry>()
+    private var totalBytes = 0L
 
     fun get(key: String): ByteArray? = synchronized(lock) {
+        ensureInitializedLocked()
         val file = entryFile(key)
-        if (!file.isFile) return null
+        if (!file.isFile) {
+            index.remove(file.name)?.let { totalBytes = (totalBytes - it.size).coerceAtLeast(0L) }
+            return null
+        }
         val bytes = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        val now = System.currentTimeMillis()
         // 更新 mtime 用于 LRU 淘汰；失败不影响命中返回。
-        runCatching { file.setLastModified(System.currentTimeMillis()) }
+        runCatching { file.setLastModified(now) }
+        val existing = index[file.name]
+        if (existing != null) {
+            existing.mtime = now
+        } else {
+            val size = bytes.size.toLong()
+            index[file.name] = DiskEntry(size, now)
+            totalBytes += size
+        }
         bytes
     }
 
     fun put(key: String, bytes: ByteArray) {
         if (bytes.isEmpty() || bytes.size > maxEntryBytes || maxBytes <= 0L) return
         synchronized(lock) {
+            ensureInitializedLocked()
             if (!directory.exists() && !directory.mkdirs()) return
             val target = entryFile(key)
-            val tmp = File(directory, "${target.name}.tmp")
+            val tmp = File(directory, "${target.name}$TMP_SUFFIX")
             try {
                 tmp.writeBytes(bytes)
                 replaceFileAtomically(tmp, target)
@@ -45,24 +66,54 @@ internal class CameraPreviewDiskCache(
                 tmp.delete()
                 return
             }
-            evictLocked()
+            val now = target.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+            val newSize = bytes.size.toLong()
+            val previous = index.put(target.name, DiskEntry(newSize, now))
+            totalBytes = (totalBytes - (previous?.size ?: 0L) + newSize).coerceAtLeast(0L)
+            if (totalBytes > maxBytes) {
+                evictLocked()
+            }
         }
     }
 
     fun clear() = synchronized(lock) {
         directory.listFiles().orEmpty().forEach { it.delete() }
+        index.clear()
+        totalBytes = 0L
+        initialized = true
+    }
+
+    private fun ensureInitializedLocked() {
+        if (initialized) return
+        initialized = true
+        index.clear()
+        totalBytes = 0L
+        val files = directory.listFiles() ?: return
+        for (file in files) {
+            if (!file.isFile) continue
+            val name = file.name
+            if (name.endsWith(TMP_SUFFIX)) {
+                file.delete()
+                continue
+            }
+            if (!name.endsWith(ENTRY_SUFFIX)) continue
+            val size = file.length()
+            index[name] = DiskEntry(size, file.lastModified())
+            totalBytes += size
+        }
+        if (totalBytes > maxBytes) {
+            evictLocked()
+        }
     }
 
     private fun evictLocked() {
-        val files = directory.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(ENTRY_SUFFIX) }
-        var total = files.sumOf { it.length() }
-        if (total <= maxBytes) return
-        val ordered = files.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
-        for (file in ordered) {
-            if (total <= maxBytes) break
-            val size = file.length()
-            if (file.delete()) {
-                total -= size
+        val ordered = index.entries.sortedWith(compareBy<Map.Entry<String, DiskEntry>> { it.value.mtime }.thenBy { it.key })
+        for (entry in ordered) {
+            if (totalBytes <= maxBytes) break
+            val file = File(directory, entry.key)
+            if (file.delete() || !file.exists()) {
+                totalBytes = (totalBytes - entry.value.size).coerceAtLeast(0L)
+                index.remove(entry.key)
             }
         }
     }
@@ -73,6 +124,7 @@ internal class CameraPreviewDiskCache(
         const val DEFAULT_MAX_BYTES = 48L * 1024 * 1024
         const val MAX_ENTRY_BYTES = 2 * 1024 * 1024
         private const val ENTRY_SUFFIX = ".jpg"
+        private const val TMP_SUFFIX = ".tmp"
 
         internal fun hashKey(key: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(StandardCharsets.UTF_8))
@@ -176,9 +228,9 @@ internal class CameraPreviewScheduler(
             cancelledEntries = highStack.toList() + normalStack.toList()
             highStack.clear()
             normalStack.clear()
-            for (entry in cancelledEntries) {
-                if (entries[entry.key] === entry) entries.remove(entry.key)
-            }
+            // 连同正在执行中的旧条目一起从合并表摘除（pump 完成后按引用身份清理），
+            // 避免重连/重载时新请求合并到已失效代次的在途任务而永久落入 Unavailable。
+            entries.clear()
         }
         for (entry in cancelledEntries) {
             entry.deferred.complete(null)
@@ -200,12 +252,26 @@ internal class CameraPreviewScheduler(
             val bytes = try {
                 next.loader()
             } catch (cancelled: CancellationException) {
+                if (!scope.isActive) {
+                    val remaining: List<Entry>
+                    synchronized(lock) {
+                        if (entries[next.key] === next) entries.remove(next.key)
+                        remaining = highStack.toList() + normalStack.toList()
+                        highStack.clear()
+                        normalStack.clear()
+                        entries.clear()
+                        draining = false
+                    }
+                    next.deferred.cancel(cancelled)
+                    for (queued in remaining) queued.deferred.cancel(cancelled)
+                    throw cancelled
+                }
+                // scope 仍存活时仅当前 loader 被取消：解除当前条目并继续排空队列中的其它项。
                 synchronized(lock) {
                     if (entries[next.key] === next) entries.remove(next.key)
-                    draining = false
                 }
-                next.deferred.cancel(cancelled)
-                throw cancelled
+                next.deferred.complete(null)
+                continue
             } catch (_: Throwable) {
                 null
             }
@@ -215,4 +281,15 @@ internal class CameraPreviewScheduler(
             next.deferred.complete(bytes)
         }
     }
+}
+
+internal fun previewMemoryBudgetBytes(
+    maxHeapBytes: Long,
+    divisor: Int,
+    minBytes: Int,
+    maxBytes: Int,
+): Int {
+    if (maxHeapBytes <= 0L || divisor <= 0) return minBytes
+    val scaled = (maxHeapBytes / divisor).coerceIn(minBytes.toLong(), maxBytes.toLong())
+    return scaled.toInt()
 }

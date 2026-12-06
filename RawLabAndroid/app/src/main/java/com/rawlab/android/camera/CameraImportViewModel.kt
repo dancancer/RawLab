@@ -263,11 +263,45 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         val address: InetAddress,
         val cameraId: String,
     )
-    private val smallPreviews = object : android.util.LruCache<String, Bitmap>(64 * 1024 * 1024) {
+    private val smallPreviewBudgetBytes = previewMemoryBudgetBytes(
+        maxHeapBytes = Runtime.getRuntime().maxMemory(),
+        divisor = 8,
+        minBytes = 12 * 1024 * 1024,
+        maxBytes = 64 * 1024 * 1024,
+    )
+    private val largePreviewBudgetBytes = previewMemoryBudgetBytes(
+        maxHeapBytes = Runtime.getRuntime().maxMemory(),
+        divisor = 16,
+        minBytes = 6 * 1024 * 1024,
+        maxBytes = 24 * 1024 * 1024,
+    )
+    private val smallPreviews = object : android.util.LruCache<String, Bitmap>(smallPreviewBudgetBytes) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
-    private val largePreviews = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private val largePreviews = object : android.util.LruCache<String, Bitmap>(largePreviewBudgetBytes) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val memoryCallbacks = object : android.content.ComponentCallbacks2 {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() {
+            smallPreviews.evictAll()
+            largePreviews.evictAll()
+        }
+        @Suppress("DEPRECATION")
+        override fun onTrimMemory(level: Int) {
+            when {
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                    level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    smallPreviews.evictAll()
+                    largePreviews.evictAll()
+                }
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                    largePreviews.evictAll()
+                    smallPreviews.trimToSize(smallPreviewBudgetBytes / 2)
+                }
+            }
+        }
     }
     private val previewDiskCache = CameraPreviewDiskCache(File(application.cacheDir, "camera-previews"))
     private val previewScheduler = CameraPreviewScheduler(viewModelScope, Dispatchers.IO)
@@ -294,6 +328,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
 
     init {
+        application.registerComponentCallbacks(memoryCallbacks)
         val destination = runCatching { CameraImportDestination(
             preferences.getString("destination-directory", "RawLab/Camera")!!,
             CameraDirectoryGrouping.valueOf(preferences.getString("destination-grouping", CameraDirectoryGrouping.CAPTURE_DAY.name)!!))
@@ -1304,7 +1339,8 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         val memoryCache = if (large) largePreviews else smallPreviews
         memoryCache.get(cacheKey)?.let { return it }
         val current = generation
-        if (!large) {
+        val allowDiskCache = !large && asset.created > 0L
+        if (allowDiskCache) {
             val cachedBytes = withContext(Dispatchers.IO) { previewDiskCache.get(cacheKey) }
             if (cachedBytes != null) {
                 if (current != generation) return null
@@ -1317,7 +1353,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             }
         }
         if (mutable.value.transferring) return null
-        val bytes = previewScheduler.fetch(key = cacheKey, highPriority = large) {
+        val bytes = previewScheduler.fetch(key = "g$current:$cacheKey", highPriority = large) {
             val raw = sessionLock.withLock {
                 if (current != generation || mutable.value.transferring) return@withLock null
                 try {
@@ -1332,7 +1368,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                     null
                 }
             }
-            if (raw != null && !large && current == generation) {
+            if (raw != null && allowDiskCache && current == generation) {
                 viewModelScope.launch(Dispatchers.IO) { previewDiskCache.put(cacheKey, raw) }
             }
             raw
@@ -1453,6 +1489,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         }
     }
     override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterComponentCallbacks(memoryCallbacks) }
         generation++; pendingConnected = null; pendingAuthTarget = null
         listingWork?.cancel(); listingWork = null
         previewScheduler.cancelAll()

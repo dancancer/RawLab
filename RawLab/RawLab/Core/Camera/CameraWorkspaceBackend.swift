@@ -109,9 +109,9 @@ enum IOSCameraEvent {
     case manifest(CameraOriginalManifest)
     case incrementalJob(UUID)
     case progress(UUID, UInt64, UInt64)
-    case thumbnail(String, Data)
-    case preview(Data)
-    case previewUnavailable
+    case thumbnail(cacheKey: String, assetKey: String, data: Data)
+    case preview(Data, requestID: UInt64)
+    case previewUnavailable(requestID: UInt64)
     case parameterFinished(Bool)
     case focusFinished(error: Error?, focusLocked: Bool)
     case frame(Data, [CameraLiveViewFrame], Date, UUID)
@@ -243,7 +243,7 @@ final class CameraWorkspaceBackend {
     private let ownerLock = NSLock()
     private var active: IOSCameraRun?
     private let previewLock = NSLock()
-    private var pendingLargePreviews: [(asset: CameraRemoteAsset, run: IOSCameraRun)] = []
+    private var pendingLargePreviews: [(asset: CameraRemoteAsset, run: IOSCameraRun, requestID: UInt64)] = []
     private var pendingSmallPreviews: [(key: String, asset: CameraRemoteAsset, run: IOSCameraRun)] = []
     private var pendingSmallPreviewKeys: Set<String> = []
     private var previewPumpScheduled = false
@@ -1253,11 +1253,13 @@ final class CameraWorkspaceBackend {
             try self.startImportListing(run, session: session)
         }
     }
-    func thumbnail(_ asset: CameraRemoteAsset, run: IOSCameraRun, large: Bool) {
+    func thumbnail(_ asset: CameraRemoteAsset, run: IOSCameraRun, large: Bool, requestID: UInt64 = 0) {
         var shouldSchedule = false
         previewLock.lock()
         if large {
-            pendingLargePreviews.append((asset: asset, run: run))
+            // 快速切图（A -> B -> C）时直接顶掉同会话旧的待拉大图，只保留最新请求，避免 LIFO 倒序覆盖界面。
+            pendingLargePreviews.removeAll { $0.run === run }
+            pendingLargePreviews.append((asset: asset, run: run, requestID: requestID))
         } else {
             let cacheKey = asset.thumbnailCacheKey
             if pendingSmallPreviewKeys.insert(cacheKey).inserted {
@@ -1280,12 +1282,12 @@ final class CameraWorkspaceBackend {
     private func drainNextPreview() {
         while true {
             previewLock.lock()
-            let next: (asset: CameraRemoteAsset, run: IOSCameraRun, large: Bool)?
+            let next: (asset: CameraRemoteAsset, run: IOSCameraRun, large: Bool, requestID: UInt64)?
             if let largeItem = pendingLargePreviews.popLast() {
-                next = (largeItem.asset, largeItem.run, true)
+                next = (largeItem.asset, largeItem.run, true, largeItem.requestID)
             } else if let smallItem = pendingSmallPreviews.popLast() {
                 pendingSmallPreviewKeys.remove(smallItem.key)
-                next = (smallItem.asset, smallItem.run, false)
+                next = (smallItem.asset, smallItem.run, false, 0)
             } else {
                 previewPumpScheduled = false
                 next = nil
@@ -1297,13 +1299,20 @@ final class CameraWorkspaceBackend {
                 continue
             }
             let cacheKey = item.asset.thumbnailCacheKey
+            let assetKey = item.asset.id
             do {
                 let data = try item.run.currentSession().preview(item.asset, large: item.large)
-                item.run.emit(item.large ? .preview(data) : .thumbnail(cacheKey, data))
+                item.run.emit(item.large
+                    ? .preview(data, requestID: item.requestID)
+                    : .thumbnail(cacheKey: cacheKey, assetKey: assetKey, data: data))
             } catch CameraProtocolError.response {
-                item.run.emit(item.large ? .previewUnavailable : .thumbnail(cacheKey, Data()))
+                item.run.emit(item.large
+                    ? .previewUnavailable(requestID: item.requestID)
+                    : .thumbnail(cacheKey: cacheKey, assetKey: assetKey, data: Data()))
             } catch CameraProtocolError.unsupported {
-                item.run.emit(item.large ? .previewUnavailable : .thumbnail(cacheKey, Data()))
+                item.run.emit(item.large
+                    ? .previewUnavailable(requestID: item.requestID)
+                    : .thumbnail(cacheKey: cacheKey, assetKey: assetKey, data: Data()))
             } catch {
                 self.failure(error, run: item.run)
             }

@@ -368,6 +368,87 @@ public final class SonyMobileSessionTest {
     }
 
     @Test
+    public void downloadDoesNotFallbackOrDowngradeOnObjectHandleOrSessionErrors() throws Exception {
+        final int largeSize = SonyMobileSession.FALLBACK_DOWNLOAD_CHUNK_BYTES + 4096;
+        byte[] photo2 = new byte[largeSize];
+        photo2[0] = 0x49;
+        photo2[1] = 0x49;
+        photo2[2] = 0x2a;
+        photo2[3] = 0x00;
+        List<Integer> requestedSizes = new CopyOnWriteArrayList<>();
+        try (FakeServer server = new FakeServer(command -> {
+            // Photo 1: 0x2009 InvalidObjectHandle -> must NOT retry at 4 MiB or downgrade chunk size.
+            Request missing = readRequest(command);
+            assertEquals(0x923d, missing.operation);
+            requestedSizes.add(missing.parameters[4]);
+            SonyMobileSession.writePacket(command, 7, concat(SonyMobileSession.u16(0x2009),
+                    SonyMobileSession.u32(missing.transaction)));
+
+            // Photo 2: must still request full >4 MiB chunk!
+            Request second = readRequest(command);
+            assertEquals(0x923d, second.operation);
+            requestedSizes.add(second.parameters[4]);
+            sendData(command, second.transaction, photo2, photo2.length);
+
+            Request list = readRequest(command);
+            assertEquals(0x923c, list.operation);
+            byte[] contents = contentsPage(CONTENT + 1, FILE, "DSC00002.ARW", photo2.length, 124);
+            sendData(command, list.transaction, contents, contents.length);
+        })) {
+            try (SonyMobileSession session = new SonyMobileSession(server.factory(),
+                    InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                SonyMobileSession.Device dev = new SonyMobileSession.Device("Sony Corporation", "ILCE-7CM2",
+                        "2.00", new java.util.HashSet<>(Arrays.asList(0x923c, 0x923d)));
+                SonyMobileSession.Asset missingAsset = new SonyMobileSession.Asset(
+                        session, CONTENT, FILE, "DSC00001.ARW", largeSize, 123);
+                try {
+                    session.download(dev, missingAsset, new ByteArrayOutputStream());
+                    fail("expected 0x2009 response error");
+                } catch (SonyMobileSession.ResponseException expected) {
+                    assertEquals(0x2009, expected.code);
+                }
+
+                SonyMobileSession.Asset okAsset = new SonyMobileSession.Asset(
+                        session, CONTENT + 1, FILE, "DSC00002.ARW", photo2.length, 124);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                session.download(dev, okAsset, out);
+                assertArrayEquals(photo2, out.toByteArray());
+            }
+            server.finish();
+        }
+        assertEquals(Arrays.asList(largeSize, largeSize), requestedSizes);
+    }
+
+    @Test
+    public void exchangeStreamRejectsOversizedControlPacketBeforeAllocation() throws Exception {
+        final int largeSize = SonyMobileSession.FALLBACK_DOWNLOAD_CHUNK_BYTES + 4096;
+        try (FakeServer server = new FakeServer(command -> {
+            Request download = readRequest(command);
+            assertEquals(0x923d, download.operation);
+            // Send only the 8-byte header of a malformed StartData (type=9) claiming 8192-byte payload.
+            byte[] badHeader = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(8192 + 8).putInt(9).array();
+            command.getOutputStream().write(badHeader);
+            command.getOutputStream().flush();
+        })) {
+            try (SonyMobileSession session = new SonyMobileSession(server.factory(),
+                    InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                SonyMobileSession.Device dev = new SonyMobileSession.Device("Sony Corporation", "ILCE-7CM2",
+                        "2.00", new java.util.HashSet<>(Arrays.asList(0x923c, 0x923d)));
+                SonyMobileSession.Asset asset = new SonyMobileSession.Asset(
+                        session, CONTENT, FILE, "DSC00001.ARW", largeSize, 123);
+                try {
+                    session.download(dev, asset, new ByteArrayOutputStream());
+                    fail("expected oversized StartData control packet rejection");
+                } catch (IOException expected) {
+                    assertTrue(expected.getMessage().contains("Invalid PTP start data"));
+                }
+            }
+            server.finish();
+        }
+    }
+
+    @Test
     public void downloadStreamsPacketSlicesBeforeEndDataArrives() throws Exception {
         final int firstPartLen = 128 << 10;
         final int secondPartLen = 64 << 10;

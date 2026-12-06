@@ -33,8 +33,13 @@ public final class SonyMobileSession implements CameraMediaSession {
     public static final int FALLBACK_DOWNLOAD_CHUNK_BYTES = 4 << 20;
     private static final int LIMIT = 8 << 20;
     private static final int STREAM_LIMIT = 16 << 20;
+    private static final int CONTROL_PACKET_MAX_PAYLOAD = 4096;
     private static final int PROGRESS_REPORT_INTERVAL_BYTES = 512 << 10;
     private int activeDownloadChunkBytes = DOWNLOAD_CHUNK_BYTES;
+
+    private static boolean isChunkSizeRejection(int responseCode) {
+        return responseCode == 0x201d || responseCode == 0x2006 || responseCode == 0x2002;
+    }
     private static final int MAX_SCAN_PAGES = 1000;
     private static final int SLOT_DATES_LIMIT = 256 << 10;
     private static final int THUMBNAIL_LIMIT = 2 << 20;
@@ -247,53 +252,61 @@ public final class SonyMobileSession implements CameraMediaSession {
         final int[] headerLen = {0};
         boolean headerValidated = false;
         while (offset < asset.size) {
-            int chunkLimit = activeDownloadChunkBytes;
-            int size = (int)Math.min(chunkLimit, asset.size - offset);
-            final long chunkStart = offset;
-            final long[] chunkReceived = {0L};
-            final long[] lastReported = {0L};
-            long received;
-            try {
-                received = operationStream(
-                    0x923d,
-                    new int[]{asset.content, (asset.slot << 24) | asset.file, (int)offset, (int)(offset >>> 32), size},
-                    true,
-                    size,
-                    (buf, off, len) -> {
-                        if (chunkStart == 0 && headerLen[0] < headerPrefix.length) {
-                            int copy = Math.min(len, headerPrefix.length - headerLen[0]);
-                            System.arraycopy(buf, off, headerPrefix, headerLen[0], copy);
-                            headerLen[0] += copy;
+            int attemptChunkLimit = activeDownloadChunkBytes;
+            boolean retryingWithFallback = false;
+            while (true) {
+                int size = (int)Math.min(attemptChunkLimit, asset.size - offset);
+                final long chunkStart = offset;
+                final long[] chunkReceived = {0L};
+                final long[] lastReported = {0L};
+                long received;
+                try {
+                    received = operationStream(
+                        0x923d,
+                        new int[]{asset.content, (asset.slot << 24) | asset.file, (int)offset, (int)(offset >>> 32), size},
+                        true,
+                        size,
+                        (buf, off, len) -> {
+                            if (chunkStart == 0 && headerLen[0] < headerPrefix.length) {
+                                int copy = Math.min(len, headerPrefix.length - headerLen[0]);
+                                System.arraycopy(buf, off, headerPrefix, headerLen[0], copy);
+                                headerLen[0] += copy;
+                            }
+                            destination.write(buf, off, len);
+                            digest.update(buf, off, len);
+                            chunkReceived[0] += len;
+                            if (chunkReceived[0] - lastReported[0] >= PROGRESS_REPORT_INTERVAL_BYTES) {
+                                lastReported[0] = chunkReceived[0];
+                                listener.transferred(chunkStart + chunkReceived[0], asset.size);
+                            }
                         }
-                        destination.write(buf, off, len);
-                        digest.update(buf, off, len);
-                        chunkReceived[0] += len;
-                        if (chunkReceived[0] - lastReported[0] >= PROGRESS_REPORT_INTERVAL_BYTES) {
-                            lastReported[0] = chunkReceived[0];
-                            listener.transferred(chunkStart + chunkReceived[0], asset.size);
-                        }
+                    );
+                } catch (ResponseException rejected) {
+                    // 仅对参数/尺寸类拒绝（0x201D/0x2006/0x2002）尝试 4 MiB 回退；且只在 4 MiB 重试真正成功后才持久降级。
+                    if (!retryingWithFallback
+                        && chunkReceived[0] == 0
+                        && size > FALLBACK_DOWNLOAD_CHUNK_BYTES
+                        && isChunkSizeRejection(rejected.code)
+                        && !closed) {
+                        attemptChunkLimit = FALLBACK_DOWNLOAD_CHUNK_BYTES;
+                        retryingWithFallback = true;
+                        continue;
                     }
-                );
-            } catch (ResponseException rejected) {
-                // 部分旧机身可能拒绝超过 4 MiB 的 0x923d 分块；未输出字节且非瞬时忙碌时安全回退到 4 MiB。
-                if (chunkReceived[0] == 0
-                    && size > FALLBACK_DOWNLOAD_CHUNK_BYTES
-                    && rejected.getKind() != CameraMediaSession.FailureKind.TRANSIENT_READ
-                    && rejected.code != 0x2003
-                    && !closed) {
-                    activeDownloadChunkBytes = FALLBACK_DOWNLOAD_CHUNK_BYTES;
-                    continue;
+                    throw rejected;
                 }
-                throw rejected;
+                if (received != size) throw new CameraMediaSession.PhotoTransferException("Original photo chunk length mismatch");
+                if (retryingWithFallback) {
+                    activeDownloadChunkBytes = FALLBACK_DOWNLOAD_CHUNK_BYTES;
+                }
+                if (!headerValidated) {
+                    validateHeader(asset.name, headerLen[0] == headerPrefix.length ? headerPrefix : Arrays.copyOf(headerPrefix, headerLen[0]));
+                    headerValidated = true;
+                }
+                offset += received;
+                listener.transferred(offset, asset.size);
+                report.report("photo_bytes " + offset + "/" + asset.size);
+                break;
             }
-            if (received != size) throw new CameraMediaSession.PhotoTransferException("Original photo chunk length mismatch");
-            if (!headerValidated) {
-                validateHeader(asset.name, headerLen[0] == headerPrefix.length ? headerPrefix : Arrays.copyOf(headerPrefix, headerLen[0]));
-                headerValidated = true;
-            }
-            offset += received;
-            listener.transferred(offset, asset.size);
-            report.report("photo_bytes " + offset + "/" + asset.size);
         }
         destination.flush();
         if (!hasAsset(device, asset)) throw new CameraMediaSession.PhotoTransferException(CameraMediaSession.FailureKind.SOURCE_CHANGED, "Camera photo metadata changed during transfer");
@@ -427,6 +440,7 @@ public final class SonyMobileSession implements CameraMediaSession {
             int type = (int)parsed[0];
             int payloadSize = (int)parsed[1];
             if (type == 9) {
+                if (payloadSize > CONTROL_PACKET_MAX_PAYLOAD) throw new IOException("Invalid PTP start data");
                 byte[] payload = new byte[payloadSize];
                 commandIn.readFully(payload);
                 long[] start = SonyCameraNative.nativeParseStartData(payload);
@@ -457,6 +471,7 @@ public final class SonyMobileSession implements CameraMediaSession {
                     ended = true;
                 }
             } else if (type == 7) {
+                if (payloadSize > CONTROL_PACKET_MAX_PAYLOAD) throw new IOException("Invalid PTP response");
                 byte[] payload = new byte[payloadSize];
                 commandIn.readFully(payload);
                 int[] resp = SonyCameraNative.nativeParseResponse(payload);
