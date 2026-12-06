@@ -57,7 +57,7 @@ import ImageIO
             require((tone["s_curve"] as! NSNumber).doubleValue == 0 && (tone["curve"] as! [String: Any])["mode"] as? String == "custom",
                 "Mac Agent emits custom curve with scalar zero")
             try data.write(to: recipe)
-            let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", recipe.path]
+            let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", recipe.path, "--gpu", "off"]
             try process.run(); process.waitUntilExit(); require(process.terminationStatus == 0, "Mac curve Agent recipe succeeds")
             let nativeImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(output as CFURL, nil)!, 0, nil)!
             let agentImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(agent as CFURL, nil)!, 0, nil)!
@@ -108,7 +108,7 @@ import ImageIO
             let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             require((obj["schema_version"] as? Int) == 17, "v2 Agent emits schema_version 17")
             try data.write(to: v2Recipe)
-            let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", v2Recipe.path]
+            let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", v2Recipe.path, "--gpu", "off"]
             try process.run(); process.waitUntilExit(); require(process.terminationStatus == 0, "Mac v2 curve Agent recipe succeeds")
             let nativeImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(v2Out as CFURL, nil)!, 0, nil)!
             let agentImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(v2Agent as CFURL, nil)!, 0, nil)!
@@ -139,7 +139,7 @@ import ImageIO
             let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             require((obj["schema_version"] as? Int) == 18, "free-X Agent emits schema_version 18")
             try data.write(to: fxRecipe)
-            let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", fxRecipe.path]
+            let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", fxRecipe.path, "--gpu", "off"]
             try process.run(); process.waitUntilExit(); require(process.terminationStatus == 0, "Mac free-X Agent recipe succeeds")
             let nativeImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(fxOut as CFURL, nil)!, 0, nil)!
             let agentImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(fxAgent as CFURL, nil)!, 0, nil)!

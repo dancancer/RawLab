@@ -60,8 +60,6 @@ import ImageIO
                     throw RenderError.failed("DNG export did not execute Metal")
                 }
                 if mode == SONY2FUJI_GPU_AUTO {
-                    // 13f068d84 起 basic_v3 在 Metal 上加速，c5Wavelet 仅在内部按 cpuC5 走 CPU；
-                    // 无 atmosphere 时 Auto 走 Metal 管线。
                     guard engine.lastBackend == SONY2FUJI_BACKEND_METAL else {
                         throw RenderError.failed("DNG Auto export did not execute Metal")
                     }
@@ -85,7 +83,7 @@ import ImageIO
                 print("PASS: \(label), ImageIO decode, single/batch exact DNG match, original unchanged")
             }
         }
-        // atmosphere（clarity/dehaze）仍为 CPU-only，Auto DNG 导出应诚实回退 CPU 并与 OFF 逐字节一致。
+        // atmosphere（clarity/dehaze）已准入 Metal GPU；Auto DNG 导出走 Metal 并与 CPU 在显示容差内一致。
         var atmosphereSettings = settings
         atmosphereSettings.clarity = 15
         let cpuEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
@@ -96,10 +94,56 @@ import ImageIO
                                  output: atmosphereCPU, exportLongEdge: 1536)
         _ = try autoEngine.render(input, settings: atmosphereSettings, lut: lut, edge: nil,
                                   output: atmosphereAuto, exportLongEdge: 1536)
-        guard autoEngine.lastBackend == SONY2FUJI_BACKEND_CPU,
-              try Data(contentsOf: atmosphereAuto) == Data(contentsOf: atmosphereCPU) else {
-            throw RenderError.failed("DNG Auto atmosphere fallback did not match CPU")
+        func displayBytes(_ url: URL) throws -> (Int, Int, [UInt8]) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw RenderError.failed("Cannot decode rendered DNG: \(url.lastPathComponent)")
+            }
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            pixels.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                    bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            return (image.width, image.height, pixels)
         }
-        print("PASS: atmosphere DNG Auto fallback matches CPU bytes exactly")
+        let (cw, ch, cPixels) = try displayBytes(atmosphereCPU)
+        let (aw, ah, aPixels) = try displayBytes(atmosphereAuto)
+        let atmosphereDelta = zip(aPixels, cPixels).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        guard autoEngine.lastBackend == SONY2FUJI_BACKEND_METAL,
+              aw == cw, ah == ch, atmosphereDelta <= 2 else {
+            throw RenderError.failed("DNG Auto atmosphere Metal export mismatch (backend=\(autoEngine.lastBackend), max=\(atmosphereDelta))")
+        }
+        print("PASS: atmosphere DNG Auto executes on Metal and matches CPU (max \(atmosphereDelta)/255)")
+        // 陡峭自定义曲线（3 * dy / dx = 30 > 16）超出 GPU Bezier 导数上限，Auto 须诚实回退 CPU 且独立会话与 OFF 逐字节一致。
+        var fallbackSettings = atmosphereSettings
+        fallbackSettings.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
+        let fallbackCPU = output.appendingPathComponent("fallback-cpu-1536.dng")
+        let fallbackAuto = output.appendingPathComponent("fallback-auto-1536.dng")
+        let fallbackCpuEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+        let fallbackAutoEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
+        _ = try fallbackCpuEngine.render(input, settings: fallbackSettings, lut: lut, edge: nil,
+                                         output: fallbackCPU, exportLongEdge: 1536)
+        _ = try fallbackAutoEngine.render(input, settings: fallbackSettings, lut: lut, edge: nil,
+                                          output: fallbackAuto, exportLongEdge: 1536)
+        guard fallbackAutoEngine.lastBackend == SONY2FUJI_BACKEND_CPU,
+              try Data(contentsOf: fallbackAuto) == Data(contentsOf: fallbackCPU) else {
+            throw RenderError.failed("DNG Auto steep-curve fallback did not match CPU (backend=\(fallbackAutoEngine.lastBackend))")
+        }
+        print("PASS: steep-curve DNG Auto fallback matches CPU bytes exactly")
+        let forceEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
+        let forceRejected = output.appendingPathComponent("fallback-force-1536.dng")
+        do {
+            _ = try forceEngine.render(input, settings: fallbackSettings, lut: lut, edge: nil,
+                                       output: forceRejected, exportLongEdge: 1536)
+            throw RenderError.failed("DNG Force accepted unsupported steep curve")
+        } catch RenderError.failed(let message) {
+            guard message == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
+                  !FileManager.default.fileExists(atPath: forceRejected.path) else {
+                throw RenderError.failed("Unexpected DNG Force rejection: \(message)")
+            }
+        }
+        print("PASS: steep-curve DNG Force rejected without publishing file")
     }
 }

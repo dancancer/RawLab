@@ -61,24 +61,32 @@ internal static class AgentRecipeTestTool
         _ = state.RenderGrading.NativeConfig();
         var x3f=PhotoInput.IsX3f(path);
         var hasV2Curve=state.RenderCurve.HasV2Extensions;
-        var curveSchema=state.RenderCurve.HasFreeEndpointX ? 18 : 17;
-        if(!x3f && !hasV2Curve && toneControls.Vibrance==0 && state.RenderGrading.IsDefault)return json;
+        var hasV2Grading=state.RenderGrading.HasV2Extensions;
+        var v2Schema=state.RenderCurve.HasFreeEndpointX ? 18 : 17;
+        if(!x3f && !hasV2Curve && !hasV2Grading && toneControls.Vibrance==0 && state.RenderGrading.IsDefault)return json;
         var result=System.Text.Json.Nodes.JsonNode.Parse(json)!;
-        if(hasV2Curve) {
-            result["schema_version"]=curveSchema;
+        if(hasV2Curve || hasV2Grading) {
+            result["schema_version"]=v2Schema;
         }
         if(x3f) {
-            result["schema_version"]=hasV2Curve ? curveSchema : 7;
+            result["schema_version"]=(hasV2Curve || hasV2Grading) ? v2Schema : 7;
             result["x3f_mode"]=state.X3fMode switch { X3fMode.Normal => "normal-v1", X3fMode.Legacy => "legacy", _ => throw new InvalidDataException("Invalid X3F rendering mode") };
         }
         if(toneControls.Vibrance!=0) result["edits"]!["color"]=new System.Text.Json.Nodes.JsonObject { ["vibrance"]=toneControls.Vibrance };
         if (!state.RenderGrading.IsDefault) {
+            static System.Text.Json.Nodes.JsonObject WheelJson(ColorGradingWheel wheel) {
+                var node = new System.Text.Json.Nodes.JsonObject {
+                    ["hue"] = wheel.NativeHue, ["saturation"] = (float)wheel.Saturation };
+                if (wheel.Luminance != 0.0) node["luminance"] = wheel.Luminance;
+                return node;
+            }
             var grading = new System.Text.Json.Nodes.JsonObject();
             foreach (var zone in Enum.GetValues<ColorGradingZone>()) {
-                var wheel = state.RenderGrading[zone];
-                grading[zone.ToString().ToLowerInvariant()] = new System.Text.Json.Nodes.JsonObject {
-                    ["hue"] = wheel.NativeHue, ["saturation"] = (float)wheel.Saturation };
+                grading[zone.ToString().ToLowerInvariant()] = WheelJson(state.RenderGrading[zone]);
             }
+            if (!state.RenderGrading.Global.IsDefault) grading["global"] = WheelJson(state.RenderGrading.Global);
+            if (state.RenderGrading.Blending != 50.0) grading["blending"] = state.RenderGrading.Blending;
+            if (state.RenderGrading.Balance != 0.0) grading["balance"] = state.RenderGrading.Balance;
             result["edits"]!["color_grading"] = grading;
         }
         return result.ToJsonString(options);

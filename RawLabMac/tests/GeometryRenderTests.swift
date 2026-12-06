@@ -53,17 +53,19 @@ import Darwin
                   native.nativeWidth == width && native.nativeHeight == height,
                   "rotation and normalized crop use the same native geometry as the CLI")
         let source = [UInt8](bytes(baseline.image)), actual = [UInt8](bytes(native.image))
-        var mapped = true
+        var maxMappedDelta = 0
         for y in 0..<height {
             for x in 0..<width {
                 // Clockwise turn followed by horizontal flip transposes pixels.
+                // Coordinate-hashed TPDF 8-bit quantization dithering (-0.498..+0.498 LSB) allows up to 1 DN shift after transpose/crop.
                 let from = (left + x) * baseline.image.bytesPerRow + (top + y) * 4
                 let to = y * native.image.bytesPerRow + x * 4
-                if source[from..<from + 4] != actual[to..<to + 4] { mapped = false; break }
+                for channel in 0..<4 {
+                    maxMappedDelta = max(maxMappedDelta, abs(Int(source[from + channel]) - Int(actual[to + channel])))
+                }
             }
-            if !mapped { break }
         }
-        try check(mapped, "Mac rotation, flip and crop preserve the exact mapped pixels")
+        try check(maxMappedDelta <= 1, "Mac rotation, flip and crop preserve mapped pixels within TPDF dither tolerance (max \(maxMappedDelta)/255)")
         settings.setGeometry(.straightenDegrees, to: 7.5)
         let edge = min(512, max(width, height))
         let preview = try cpu.render(raw, settings: settings, lut: nil, edge: edge)!
@@ -75,14 +77,20 @@ import Darwin
                   "active geometry uses the reduced viewport while preserving output and native dimensions")
         let accelerated = try auto.render(raw, settings: settings, lut: nil, edge: edge)!
         let geometryDelta = zip(bytes(accelerated.image), bytes(preview.image)).map { abs(Int($0) - Int($1)) }.max()!
-        try check(auto.lastBackend == SONY2FUJI_BACKEND_CPU && geometryDelta <= 2,
-                  "GPU Auto reports CPU geometry and maintains CPU parity (max \(geometryDelta)/255)")
+        try check(auto.lastBackend == SONY2FUJI_BACKEND_METAL && geometryDelta <= 2,
+                  "GPU Auto accelerates geometry on Metal and maintains CPU parity (max \(geometryDelta)/255)")
+        let forcedGeometry = try forced.render(raw, settings: settings, lut: nil, edge: edge)!
+        let forcedDelta = zip(bytes(forcedGeometry.image), bytes(preview.image)).map { abs(Int($0) - Int($1)) }.max()!
+        try check(forced.lastBackend == SONY2FUJI_BACKEND_METAL && forcedDelta <= 2,
+                  "GPU Force accelerates geometry on Metal and maintains CPU parity (max \(forcedDelta)/255)")
+        var unsupported = settings
+        unsupported.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
         do {
-            _ = try forced.render(raw, settings: settings, lut: nil, edge: edge)
-            throw RenderError.failed("Force GPU must reject unavailable geometry acceleration")
+            _ = try forced.render(raw, settings: unsupported, lut: nil, edge: edge)
+            throw RenderError.failed("Force GPU must reject unsupported steep curve")
         } catch RenderError.failed(let message) {
-            try check(message != "Force GPU must reject unavailable geometry acceleration",
-                      "GPU Force rejects unsupported geometry instead of pretending GPU success")
+            try check(message == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
+                      "GPU Force rejects unsupported steep curve instead of pretending GPU success")
         }
         let exact = try cpu.render(raw, settings: settings, lut: nil, edge: nil)!
         let actualPixels = try cpu.render(raw, settings: settings, lut: nil, edge: nil, viewportPreview: true)!
@@ -113,32 +121,37 @@ import Darwin
         model.updatePreviewLongEdge(512)
         model.open(raw)
         try wait("initial model rendering") { !model.busy && model.result != nil }
-        let original = model.neutral!.image
+        let original = model.neutral!
         var geometry = GeometrySettings()
         geometry.quarterTurns = 1; geometry.flipVertical = true
         geometry.cropWidth = 0.75; geometry.cropX = 0.125
         geometry.cropHeight = 0.5; geometry.cropY = 0.25; geometry.straightenDegrees = -4
         model.settings.geometry = geometry
-        try wait("geometry reference and preview") { !model.busy && model.result?.nativeWidth == model.neutral?.image.width }
-        let neutral = model.neutral!.image
-        try check(neutral !== original && model.result!.nativeHeight == neutral.height,
+        try wait("geometry reference and preview") {
+            !model.busy && model.result?.nativeWidth != nil &&
+                model.result?.nativeWidth == model.neutral?.nativeWidth &&
+                model.neutral?.image !== original.image
+        }
+        let neutral = model.neutral!
+        try check(neutral.image !== original.image && model.result!.nativeHeight == neutral.nativeHeight,
                   "original comparison and current edit share the same native geometric canvas")
         let engine = try RenderEngine()
-        let expected = try engine.render(raw, settings: model.settings.neutralGeometrySettings, lut: nil, edge: nil)!
-        try check(bytes(expected.image) == bytes(neutral), "comparison neutral uses the shared core geometry")
+        let expected = try engine.render(raw, settings: model.settings.neutralGeometrySettings, lut: nil, edge: nil,
+                                         referenceLongEdge: MacReferenceFramePolicy.longEdgeCap)!
+        try check(bytes(expected.image) == bytes(neutral.image), "comparison neutral uses the shared core geometry")
         model.settings.exposure = 0.5
         try wait("color change on transformed canvas") { !model.busy }
-        try check(model.neutral!.image === neutral, "color adjustments reuse the geometric neutral cache")
+        try check(model.neutral!.image === neutral.image, "color adjustments reuse the geometric neutral cache")
         model.fullResolution = true
         try wait("100 percent geometry view") { !model.busy && !model.detailLoading }
-        try check(model.result!.nativeWidth == neutral.width && model.result!.nativeHeight == neutral.height &&
-                  (!model.detailTiles.isEmpty || model.result!.pixelWidth == neutral.width),
+        try check(model.result!.nativeWidth == neutral.nativeWidth && model.result!.nativeHeight == neutral.nativeHeight &&
+                  (!model.detailTiles.isEmpty || model.result!.pixelWidth == neutral.nativeWidth),
                   "100 percent geometry view preserves geometric native dimensions with tiled detail")
         try check(model.prepareBatch() && model.batch?.job.settings.geometrySettings == geometry,
                   "editor freezes current geometry in its batch snapshot")
         model.settings.reset(.geometry)
-        try wait("identity reset") { !model.busy && model.neutral?.image === original }
-        try check(model.neutral!.image === original && model.result!.nativeWidth == original.width,
+        try wait("identity reset") { !model.busy && model.neutral?.image === original.image }
+        try check(model.neutral!.image === original.image && model.result!.nativeWidth == original.nativeWidth,
                   "reset restores the immutable original reference and native dimensions")
         try check(model.batch?.job.settings.geometrySettings == geometry, "batch snapshot is independent of later editor geometry reset")
     }

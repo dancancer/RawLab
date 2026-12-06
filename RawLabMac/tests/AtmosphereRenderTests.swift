@@ -40,8 +40,10 @@ import ImageIO
             _ = try engine.render(url, settings: settings, lut: nil, edge: 73, interactive: true, viewportPreview: true)
             require(try bytes(settings) == changed, "FINAL atmosphere pixels survive interactive preview")
             let auto = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
-            require(try auto.render(url, settings: settings, lut: nil, edge: nil)!.image.dataProvider!.data! as Data == changed,
-                "Auto atmosphere matches the CPU path")
+            let autoBytes = try auto.render(url, settings: settings, lut: nil, edge: nil)!.image.dataProvider!.data! as Data
+            let autoDelta = zip(autoBytes, changed).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            require(auto.lastBackend == SONY2FUJI_BACKEND_METAL && autoBytes.count == changed.count && autoDelta <= 2,
+                "Auto atmosphere executes on Metal within CPU tolerance (max \(autoDelta)/255)")
             let output = directory.appendingPathComponent("output.png"), reference = directory.appendingPathComponent("reference.png")
             _ = try engine.render(url, settings: settings, lut: nil, edge: nil, output: output)
             let fresh = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
@@ -55,7 +57,7 @@ import ImageIO
                 require((effects["clarity"] as! NSNumber).floatValue == config.clarity && (effects["dehaze"] as! NSNumber).floatValue == config.dehaze,
                     "Mac Agent converts atmosphere values once")
                 try data.write(to: recipe)
-                let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", recipe.path]
+                let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = ["--recipe", recipe.path, "--gpu", "off"]
                 try process.run(); process.waitUntilExit(); require(process.terminationStatus == 0, "Mac atmosphere Agent recipe succeeds")
                 let nativeImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(output as CFURL, nil)!, 0, nil)!
                 let agentImage = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(agent as CFURL, nil)!, 0, nil)!

@@ -224,10 +224,20 @@ import Darwin
         let auto = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
         let transformed = try auto.render(raw, settings: settings, lut: nil, edge: edge)!
         let delta = maximumDelta([UInt8](bytes(transformed.image)), [UInt8](bytes(expected.image)))
-        try check(auto.lastBackend == SONY2FUJI_BACKEND_CPU && delta <= 2,
-                  "active perspective under GPU Auto reports CPU geometry and agrees with CPU (max \(delta)/255)")
-        try reject("GPU Force rejects unsupported perspective instead of reporting accelerated geometry") {
-            _ = try force.render(raw, settings: settings, lut: nil, edge: edge)
+        try check(auto.lastBackend == SONY2FUJI_BACKEND_METAL && delta <= 2,
+                  "active perspective under GPU Auto executes on Metal and agrees with CPU (max \(delta)/255)")
+        let forcedTransformed = try force.render(raw, settings: settings, lut: nil, edge: edge)!
+        let forcedDelta = maximumDelta([UInt8](bytes(forcedTransformed.image)), [UInt8](bytes(expected.image)))
+        try check(force.lastBackend == SONY2FUJI_BACKEND_METAL && forcedDelta <= 2,
+                  "active perspective under GPU Force executes on Metal and agrees with CPU (max \(forcedDelta)/255)")
+        var unsupported = settings
+        unsupported.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
+        do {
+            _ = try force.render(raw, settings: unsupported, lut: nil, edge: edge)
+            throw RenderError.failed("GPU Force must reject unsupported steep curve")
+        } catch RenderError.failed(let message) {
+            try check(message == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
+                      "GPU Force rejects unsupported steep curve instead of reporting GPU success")
         }
         let reset = try force.render(raw, settings: Adjustments(), lut: nil, edge: edge)!
         try check(force.lastBackend == SONY2FUJI_BACKEND_METAL && maximumDelta([UInt8](bytes(reset.image)), [UInt8](bytes(baseline.image))) <= 2,

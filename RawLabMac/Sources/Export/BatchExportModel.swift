@@ -72,13 +72,20 @@ private final class BatchPipelineEnginePool: @unchecked Sendable {
     }
 
     func drain(keeping primary: RenderEngine?) -> RenderEngine? {
-        lock.withLock {
+        let (kept, stranded): (RenderEngine?, Int) = lock.withLock {
             let kept = primary ?? available.first ?? prepared.first?.engine
+            let stranded = prepared.count
             available.removeAll()
             prepared.removeAll()
             kept?.releaseSurfaceCaches()
-            return kept
+            return (kept, stranded)
         }
+        // Release permits still held by handed-off Stage 1 engines skipped on cancel/failure,
+        // otherwise DispatchSemaphore traps in _dispatch_semaphore_dispose on deinit.
+        for _ in 0..<stranded {
+            permit.signal()
+        }
+        return kept
     }
 }
 

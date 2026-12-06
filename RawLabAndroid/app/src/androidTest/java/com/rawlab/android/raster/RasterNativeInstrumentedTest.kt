@@ -29,6 +29,9 @@ import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HslSettings
 import com.rawlab.android.settings.PhotoEffectsSettings
+import com.rawlab.android.settings.ToneCurveMode
+import com.rawlab.android.settings.ToneCurvePoint
+import com.rawlab.android.settings.ToneCurveSettings
 
 @RunWith(AndroidJUnit4::class)
 class RasterNativeInstrumentedTest {
@@ -98,15 +101,15 @@ class RasterNativeInstrumentedTest {
                     assertEquals(1, pixels.height)
                     assertEquals(0xFF336699.toInt(), pixels.getPixel(0, 0))
                     assertEquals(0xFFCC8040.toInt(), pixels.getPixel(1, 0))
+                    assertEquals(0, processor.export(input, null, EditSettings(), output, ExportFormat.PNG, null, PhotoInputKind.RASTER))
+                    val final = checkNotNull(BitmapFactory.decodeFile(output.path))
+                    try {
+                        assertFrameMatchesBitmap(preview, final, 0)
+                    } finally {
+                        final.recycle()
+                    }
                 } finally {
                     pixels.recycle()
-                }
-                assertEquals(0, processor.export(input, null, EditSettings(), output, ExportFormat.PNG, null, PhotoInputKind.RASTER))
-                val final = checkNotNull(BitmapFactory.decodeFile(output.path))
-                try {
-                    assertFrameMatchesBitmap(preview, final, 0)
-                } finally {
-                    final.recycle()
                 }
                 assertThrows(IOException::class.java) {
                     processor.preview(hdr, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
@@ -234,10 +237,33 @@ class RasterNativeInstrumentedTest {
                     assertEquals(AppStrings.text(R.string.force_gpu_unsupported), error.message)
                 }
 
-                // Active geometry on raster remains strictly rejected under Force GPU on all devices.
+                // Active geometry on raster is admitted on GLES 3.1 GPU within resident limits;
+                // without GLES compute support it surfaces UNSUPPORTED_FORCE_GPU rather than CPU.
                 val geometrySettings = EditSettings(geometry = GeometrySettings(straightenDegrees = 3.5f))
+                val geometryCpu = NativeProcessor(NativeProcessor.CPU).use { cpuProc ->
+                    cpuProc.preview(input, null, geometrySettings, 1600, false, PhotoInputKind.RASTER)
+                }
+                try {
+                    val forcedGeometry = processor.preview(input, null, geometrySettings, 1600, false, PhotoInputKind.RASTER)
+                    assertEquals(2, forcedGeometry.backend)
+                    assertFramesClose(geometryCpu, forcedGeometry, 2)
+                } catch (error: NativeProcessingException) {
+                    assertTrue(error.isForceGpuUnsupported)
+                    assertEquals(NativeProcessingException.UNSUPPORTED, error.status)
+                    assertEquals(NativeProcessingException.UNSUPPORTED_FORCE_GPU, error.unsupportedReason)
+                    assertEquals(AppStrings.text(R.string.force_gpu_unsupported), error.message)
+                }
+
+                // Steep custom curve (3 * dy / dx = 30 > 16) exceeds the GPU Bezier derivative bound
+                // and remains strictly rejected under Force GPU on all devices.
+                val steepCurveSettings = geometrySettings.copy(
+                    curve = ToneCurveSettings(
+                        mode = ToneCurveMode.CUSTOM,
+                        points = listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.05, 0.5), ToneCurvePoint(1.0, 1.0)),
+                    ),
+                )
                 val error = assertThrows(NativeProcessingException::class.java) {
-                    processor.preview(input, null, geometrySettings, 1600, false, PhotoInputKind.RASTER)
+                    processor.preview(input, null, steepCurveSettings, 1600, false, PhotoInputKind.RASTER)
                 }
                 assertTrue(error.isForceGpuUnsupported)
                 assertEquals(NativeProcessingException.UNSUPPORTED, error.status)
