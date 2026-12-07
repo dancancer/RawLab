@@ -4,6 +4,7 @@
 #include "core/hdr_progress.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_basic_controls_v3.h"
+#include "core/photo_local_masks.h"
 #include "core/pipeline.h"
 #include "core/processing_cancellation.h"
 #include "core/wavelet_cache.h"
@@ -42,6 +43,8 @@ struct PipelineFieldCaches {
 
     BasicToneFieldCacheEntry basicToneFieldCache{};
     uint64_t basicToneFieldBuildCount = 0;
+    LocalMaskPreparedCache localMaskCache{};
+    uint64_t lastSourceIdentityKey = 0;
     ClarityField clarityField{};
     DehazeAnalysis dehazeAnalysis{};
     WaveletRenderCache waveletCache{};

@@ -311,10 +311,14 @@ RenderStatus Pipeline::finishOutput(
          params.outputTarget != RenderOutputTarget::GpuSurface)) {
         viewportCache_->roiGuideCache = {};
         clearViewportRawCache();
+        if (fieldCaches_) {
+            fieldCaches_->localMaskCache.reset();
+        }
         if (!state_->retainCachesAcrossExactRender) {
             if (rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
                 rawCache_->rawCache.reset();
                 rawCache_->resetProcessorAndWbValidity();
+                if (fieldCaches_) fieldCaches_->lastSourceIdentityKey = 0;
             }
             if (runtime_) {
                 runtime_->releaseGpuSourceCaches();

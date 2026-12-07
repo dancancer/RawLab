@@ -371,6 +371,8 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     FilmOpticsOptions filmOptics{};
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
+    bool localMasksCurveGpuSupported = true;
+    bool hasPreLookStages = false;
     std::string lookPath;
     float lookStrength = 1.0f;
     std::string stateInputPath;
@@ -385,6 +387,8 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         masterCurveGpuSupported = state_->toneCurve.gpuSupported();
         channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
             [](const auto& curve) { return curve.gpuSupported(); });
+        localMasksCurveGpuSupported = state_->localMasks.gpuSupported();
+        hasPreLookStages = state_->localMasks.active() || state_->spotHeal.active();
         if (state_->hasCommittedEditState) {
             lookPath = state_->committedEditState.lookPath;
             lookStrength = state_->committedEditState.lookStrength;
@@ -422,6 +426,8 @@ RenderStatus Pipeline::supportsFastFullResGpu(
                 validated.channelCurves[0].gpuSupported() &&
                 validated.channelCurves[1].gpuSupported() &&
                 validated.channelCurves[2].gpuSupported();
+            localMasksCurveGpuSupported = parsed.localMasks.gpuSupported();
+            hasPreLookStages = parsed.localMasks.active() || parsed.spotHeal.active();
             lookPath = std::move(parsed.lookPath);
             lookStrength = parsed.lookStrength;
             stateInputPath = std::move(parsed.inputPath);
@@ -446,7 +452,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     // fall back to CPU.
     const bool legacyWaveletCpuOnly =
         wavelet.active() && (pv == ProcessingVersion::Legacy || !waveletDenoiseAvailable());
-    if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported) {
+    if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported || !localMasksCurveGpuSupported) {
         return RenderStatus::Ok;
     }
 
@@ -502,6 +508,9 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (useDcp && !caps.supportsDcp) {
         return RenderStatus::Ok;
     }
+    if (hasPreLookStages && !caps.fitsResidentFullRes) {
+        return RenderStatus::Ok;
+    }
 #elif defined(SONY2FUJI_ENABLE_GLES)
     if (gpuCheckW > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
         gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
@@ -511,12 +520,28 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (runtime_ && runtime_->glesRenderer && !runtime_->glesRenderer->isReadyForQuery()) {
         return RenderStatus::Ok;
     }
+    if (hasPreLookStages) {
+        const bool fitsResident = (runtime_ && runtime_->glesRenderer)
+            ? runtime_->glesRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH)
+            : GlesPhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH);
+        if (!fitsResident) {
+            return RenderStatus::Ok;
+        }
+    }
 #elif defined(SONY2FUJI_ENABLE_D3D11)
     if (gpuCheckW > 65535u || gpuCheckH > 65535u || D3D11PhotoRenderer::disabledByEnvironment()) {
         return RenderStatus::Ok;
     }
     if (runtime_ && runtime_->d3dRenderer && !runtime_->d3dRenderer->isReadyForQuery()) {
         return RenderStatus::Ok;
+    }
+    if (hasPreLookStages) {
+        const bool fitsResident = (runtime_ && runtime_->d3dRenderer)
+            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH)
+            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH);
+        if (!fitsResident) {
+            return RenderStatus::Ok;
+        }
     }
 #endif
 

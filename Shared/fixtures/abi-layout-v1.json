@@ -860,6 +860,22 @@
       ]
     },
     {
+      "name": "sony2fuji_mask_overlay_options_v1",
+      "size": 48,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "layer_index", "offset": 8, "size": 4},
+        {"name": "layer_id", "offset": 16, "size": 8},
+        {"name": "opacity", "offset": 24, "size": 4},
+        {"name": "tint_r", "offset": 28, "size": 4},
+        {"name": "tint_g", "offset": 32, "size": 4},
+        {"name": "tint_b", "offset": 36, "size": 4},
+        {"name": "apply_geometry", "offset": 40, "size": 4},
+        {"name": "reserved0", "offset": 44, "size": 4}
+      ]
+    },
+    {
       "name": "sony2fuji_gpu_surface_desc_v1",
       "size": 64,
       "fields": [
@@ -2360,6 +2376,12 @@
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_buffer*", "float", "float", "sony2fuji_buffer*"],
       "symbol": "sony2fuji_render_sharpen_mask_preview"
+    },
+    {
+      "name": "sony2fuji_session_render_mask_overlay",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const sony2fuji_render_options_v1*", "const sony2fuji_mask_overlay_options_v1*", "const sony2fuji_buffer*", "sony2fuji_buffer*"],
+      "symbol": "sony2fuji_session_render_mask_overlay"
     },
     {
       "name": "sony2fuji_point_color_preview_swatch",

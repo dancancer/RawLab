@@ -6,6 +6,7 @@
 #include "gpu/metal_dcp_shader.h"
 #include "gpu/metal_effects_shader.h"
 #include "gpu/photo_film_optics_shader.h"
+#include "gpu/photo_local_masks_shader.h"
 #include "core/photo_film_optics.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_defringe.h"
@@ -245,6 +246,8 @@ struct MetalContext {
     id<MTLComputePipelineState> sharpenPrepVPipeline = nil;
     id<MTLComputePipelineState> sharpenMaskHPipeline = nil;
     id<MTLComputePipelineState> sharpenApplyPipeline = nil;
+    id<MTLComputePipelineState> localMasksExecutePipeline = nil;
+    id<MTLComputePipelineState> localMasksSampleAnchorsPipeline = nil;
 
     // Wave 3A GPU pipelines (Core + Spatial)
     id<MTLComputePipelineState> basicFieldGuidePipeline = nil;
@@ -439,6 +442,8 @@ MetalContext& metalContext() {
                 context.chromaCoarseDownsampleAreaPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"chromaCoarseDownsampleArea");
                 context.chromaCoarseUpsampleAddPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"chromaCoarseUpsampleAdd");
                 context.chromaCoarseFinalizePipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"chromaCoarseFinalize");
+                context.localMasksExecutePipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksExecute");
+                context.localMasksSampleAnchorsPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksSampleAnchors");
                 sony2fuji::commitMetalBinaryArchive(spatialLoaded);
             } else {
                 NSLog(@"RawLab spatial Metal compilation failed: %@", spatialError);
@@ -1039,6 +1044,28 @@ inline uint64_t fnvHashVal(uint64_t h, const T& value) noexcept {
     return fnvHashAppend(h, &value, sizeof(T));
 }
 
+inline uint64_t fnvHashSpotHeal(uint64_t h, const sony2fuji::SpotHealOptions& sh) noexcept {
+    const uint32_t count = static_cast<uint32_t>(sh.items.size());
+    h = fnvHashVal(h, count);
+    for (const auto& item : sh.items) {
+        h = fnvHashVal(h, item.mode);
+        h = fnvHashVal(h, item.shape);
+        h = fnvHashVal(h, item.enabled);
+        h = fnvHashVal(h, item.radius);
+        h = fnvHashVal(h, item.feather);
+        h = fnvHashVal(h, item.opacity);
+        h = fnvHashVal(h, item.sourceMode);
+        h = fnvHashVal(h, item.target);
+        h = fnvHashVal(h, item.source);
+        const uint32_t pCount = static_cast<uint32_t>(item.points.size());
+        h = fnvHashVal(h, pCount);
+        if (pCount > 0u) {
+            h = fnvHashAppend(h, item.points.data(), pCount * sizeof(item.points[0]));
+        }
+    }
+    return h;
+}
+
 struct MetalPhotoSession {
     id<MTLBuffer> sourceBuffer = nil;
     uint64_t sourceRevision = 0;
@@ -1093,6 +1120,12 @@ struct MetalPhotoSession {
     id<MTLBuffer> foExcessBuf = nil;
     id<MTLBuffer> foTmpBuf = nil;
     id<MTLBuffer> foCoreBuf = nil;
+    id<MTLBuffer> localMaskDescBuf = nil;
+    id<MTLBuffer> localMaskWork0Buf = nil;
+    id<MTLBuffer> localMaskWork1Buf = nil;
+    id<MTLBuffer> localMaskAuxBuf = nil;
+    uint64_t localMaskDescHash = 0;
+    bool localMaskDescNeedsSample = false;
 
     uint64_t sourceUploads = 0;
     uint64_t commandBuffers = 0;
@@ -1154,6 +1187,12 @@ struct MetalPhotoSession {
         foExcessBuf = nil;
         foTmpBuf = nil;
         foCoreBuf = nil;
+        localMaskDescBuf = nil;
+        localMaskWork0Buf = nil;
+        localMaskWork1Buf = nil;
+        localMaskAuxBuf = nil;
+        localMaskDescHash = 0;
+        localMaskDescNeedsSample = false;
     }
 
     size_t sourceCacheBytes() const noexcept {
@@ -1173,7 +1212,8 @@ struct MetalPhotoSession {
             len(chromaTmp2Buf) + len(chromaTmp3Buf) + len(chromaScalarABuf) + len(chromaScalarBBuf) +
             len(chromaGuidedABuf) + len(chromaGuidedBBuf) + len(chromaPatchWorkBuf) +
             len(chromaTileNoiseBuf) + len(chromaProfileBuf) +
-            len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf);
+            len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf) +
+            len(localMaskDescBuf) + len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
     }
 };
 
@@ -1640,6 +1680,11 @@ bool renderPhotoMetalImpl(
     }
     const bool fullResident = inputBytes <= budget && workBytes <= budget &&
         geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
+    if (!fullResident && renderParams.hasPreLookLinearStages()) {
+        return failWith(sony2fuji::GpuFailureKind::Unsupported,
+            sony2fuji::GpuBackendFault::UnsupportedCapability,
+            "Pre-look linear stages require full GPU resident buffers on Metal");
+    }
     if (!fullResident && surfaceTexture != nil) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
@@ -1819,6 +1864,7 @@ bool renderPhotoMetalImpl(
                 bfKey = fnvHashVal(bfKey, gpuBasicFieldH);
                 bfKey = fnvHashVal(bfKey, toSRGB);
                 bfKey = fnvHashVal(bfKey, unitWb);
+                bfKey = fnvHashSpotHeal(bfKey, renderParams.spotHeal);
             }
             const bool bfCacheHit = session && bfKey != 0 &&
                 session->basicFieldGpuKey == bfKey && session->basicBaseFieldBuf != nil &&
@@ -1950,6 +1996,185 @@ bool renderPhotoMetalImpl(
             }
             std::swap(current, next);
         }
+        if (renderParams.localMasks.active()) {
+            if (!context.localMasksExecutePipeline || !context.localMasksSampleAnchorsPipeline) {
+                return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                    sony2fuji::GpuBackendFault::UnsupportedCapability,
+                    "Metal local masks pipeline unavailable");
+            }
+            float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+            sony2fuji::fillRoiNormalizedRect(renderParams.roiMap, lmRoiRect);
+            sony2fuji::LocalMaskGpuPackResult lmPack;
+            if (!sony2fuji::packLocalMasksGpuDescriptor(
+                    renderParams.localMasks, renderParams.precomputedLocalMaskAnchors,
+                    static_cast<int>(processingWidth), static_cast<int>(processingHeight), lmRoiRect, lmPack)) {
+                return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                    sony2fuji::GpuBackendFault::UnsupportedCapability,
+                    "Local masks descriptor packing failed for Metal");
+            }
+            const size_t descBytes = lmPack.words.size() * sizeof(uint32_t);
+            const bool needAnchorSample = lmPack.anyAutoMask && (renderParams.precomputedLocalMaskAnchors == nullptr);
+            id<MTLBuffer> lmDescBuf = session
+                ? acquireMetalBuffer(context.device, session->localMaskDescBuf, descBytes, budget)
+                : makeBuffer(context.device, descBytes);
+            if (!lmDescBuf) {
+                return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                    sony2fuji::GpuBackendFault::UnsupportedCapability,
+                    "Failed to allocate Metal local masks descriptor buffer");
+            }
+            const bool canReuseCachedDesc = session && !needAnchorSample &&
+                !session->localMaskDescNeedsSample && session->localMaskDescHash == lmPack.descriptorHash &&
+                lmDescBuf.length >= descBytes;
+            if (!canReuseCachedDesc) {
+                std::memcpy(lmDescBuf.contents, lmPack.words.data(), descBytes);
+                if (session) {
+                    session->localMaskDescHash = lmPack.descriptorHash;
+                    session->localMaskDescNeedsSample = needAnchorSample;
+                }
+            }
+            auto dispatchLm = [&](id<MTLComputePipelineState> pl, const sony2fuji::LocalMaskDispatchParams& lp,
+                                  id<MTLBuffer> sBuf, id<MTLBuffer> dBuf, id<MTLBuffer> aBuf, size_t threads) -> bool {
+                if (!pl || !sBuf || !dBuf || threads == 0) return false;
+                const NSUInteger maxT = pl.maxTotalThreadsPerThreadgroup;
+                if (maxT == 0) return false;
+                [activeEnc setComputePipelineState:pl];
+                [activeEnc setBytes:&lp length:sizeof(lp) atIndex:0];
+                [activeEnc setBuffer:sBuf offset:0 atIndex:1];
+                [activeEnc setBuffer:dBuf offset:0 atIndex:2];
+                if (pl == context.localMasksExecutePipeline) {
+                    [activeEnc setBuffer:(aBuf ? aBuf : sBuf) offset:0 atIndex:3];
+                    [activeEnc setBuffer:lmDescBuf offset:0 atIndex:4];
+                }
+                const NSUInteger tg = std::min<NSUInteger>(256, maxT);
+                [activeEnc dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(threads), 1, 1)
+                    threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+                return true;
+            };
+            auto makeLmDispatch = [&](uint32_t layerIdx, sony2fuji::LocalMaskGpuPassMode mode,
+                                      uint32_t bKind = 0u, uint32_t bRad = 0u, float bSigma = 1.0f) {
+                sony2fuji::LocalMaskDispatchParams lp{};
+                lp.width = processingWidth;
+                lp.height = processingHeight;
+                lp.rows = processingHeight;
+                lp.layerIndex = layerIdx;
+                lp.passMode = static_cast<uint32_t>(mode);
+                lp.blurKind = bKind;
+                lp.blurRadius = bRad;
+                lp.blurSigma = bSigma;
+                lp.auxRows = processingHeight;
+                lp.srcRows = processingHeight;
+                lp.dstWidth = processingWidth;
+                lp.dstHeight = processingHeight;
+                lp.totalPoints = lmPack.totalPoints;
+                return lp;
+            };
+            if (needAnchorSample && lmPack.totalPoints > 0u) {
+                const auto spAnchor = makeLmDispatch(0u, sony2fuji::LocalMaskGpuPassMode::SampleAnchors);
+                if (!dispatchLm(context.localMasksSampleAnchorsPipeline, spAnchor, current, lmDescBuf, nil, lmPack.totalPoints)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal local masks anchor sampling pass");
+                }
+            }
+            id<MTLBuffer> lmWork0 = nil;
+            id<MTLBuffer> lmWork1 = nil;
+            id<MTLBuffer> lmAux = nil;
+            if (lmPack.anySpatialOps) {
+                lmWork0 = session ? acquireMetalBuffer(context.device, session->localMaskWork0Buf, workBytes, budget)
+                                  : makeBuffer(context.device, workBytes);
+                lmWork1 = session ? acquireMetalBuffer(context.device, session->localMaskWork1Buf, workBytes, budget)
+                                  : makeBuffer(context.device, workBytes);
+                lmAux = session ? acquireMetalBuffer(context.device, session->localMaskAuxBuf, workBytes, budget)
+                                : makeBuffer(context.device, workBytes);
+                if (!lmWork0 || !lmWork1 || !lmAux) {
+                    return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                        sony2fuji::GpuBackendFault::UnsupportedCapability,
+                        "Failed to allocate Metal local masks spatial scratch buffers");
+                }
+            }
+            for (uint32_t li = 0u; li < static_cast<uint32_t>(lmPack.layers.size()); ++li) {
+                const auto& meta = lmPack.layers[li];
+                if (!meta.hasSpatialOps) {
+                    const auto lp = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::NonSpatial);
+                    if (!dispatchLm(context.localMasksExecutePipeline, lp, current, next, current, processingCount)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal local masks non-spatial pass");
+                    }
+                    std::swap(current, next);
+                    continue;
+                }
+                if (!dispatchLm(context.localMasksExecutePipeline,
+                        makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::PrepSrgb),
+                        current, lmWork0, current, processingCount)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal local masks prep sRGB pass");
+                }
+                id<MTLBuffer> curW = lmWork0;
+                id<MTLBuffer> altW = lmWork1;
+                if (meta.hasDehaze) {
+                    const auto lpH = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurH,
+                        static_cast<uint32_t>(sony2fuji::LocalMaskGpuBlurKind::DehazeMin), meta.dehazeRadius, 1.0f);
+                    const auto lpV = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurVApply,
+                        static_cast<uint32_t>(sony2fuji::LocalMaskGpuBlurKind::DehazeMin), meta.dehazeRadius, 1.0f);
+                    if (!dispatchLm(context.localMasksExecutePipeline, lpH, curW, lmAux, curW, processingCount) ||
+                        !dispatchLm(context.localMasksExecutePipeline, lpV, curW, altW, lmAux, processingCount)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal local masks dehaze pass");
+                    }
+                    std::swap(curW, altW);
+                }
+                if (meta.hasDenoise) {
+                    const auto lpD = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::Denoise5x5);
+                    if (!dispatchLm(context.localMasksExecutePipeline, lpD, curW, altW, curW, processingCount)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal local masks denoise pass");
+                    }
+                    std::swap(curW, altW);
+                }
+                auto runGaussianStage = [&](sony2fuji::LocalMaskGpuBlurKind kind, uint32_t rad, float sigma) -> bool {
+                    const auto lpH = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurH,
+                        static_cast<uint32_t>(kind), rad, sigma);
+                    const auto lpV = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurVApply,
+                        static_cast<uint32_t>(kind), rad, sigma);
+                    if (!dispatchLm(context.localMasksExecutePipeline, lpH, curW, lmAux, curW, processingCount) ||
+                        !dispatchLm(context.localMasksExecutePipeline, lpV, curW, altW, lmAux, processingCount)) {
+                        return false;
+                    }
+                    std::swap(curW, altW);
+                    return true;
+                };
+                if (meta.hasClarity &&
+                    !runGaussianStage(sony2fuji::LocalMaskGpuBlurKind::ClarityGaussian, meta.clarityRadius, meta.claritySigma)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal local masks clarity pass");
+                }
+                if (meta.hasTexture &&
+                    !runGaussianStage(sony2fuji::LocalMaskGpuBlurKind::TextureGaussian, meta.textureRadius, meta.textureSigma)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal local masks texture pass");
+                }
+                if (meta.hasSharpening &&
+                    !runGaussianStage(sony2fuji::LocalMaskGpuBlurKind::SharpenGaussian, meta.sharpenRadius, meta.sharpenSigma)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal local masks sharpening pass");
+                }
+                if (!dispatchLm(context.localMasksExecutePipeline,
+                        makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::SpatialBlend),
+                        current, next, curW, processingCount)) {
+                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to encode Metal local masks blend pass");
+                }
+                std::swap(current, next);
+            }
+        }
         if (useDcp) *static_cast<uint32_t*>(invalid.contents) = 0;
         if (!runPhotoStage(useDcp ? context.baseDcpPipeline : context.baseLutPipeline,
                            useLUT ? cachedLUT.texture : nil, useDcp ? &cachedDcp : nullptr)) {
@@ -1991,6 +2216,8 @@ bool renderPhotoMetalImpl(
             dehazeKey = fnvHashVal(dehazeKey, renderParams.basicV3);
             dehazeKey = fnvHashVal(dehazeKey, renderParams.basicTone);
             dehazeKey = fnvHashVal(dehazeKey, renderParams.defringe);
+            dehazeKey = fnvHashVal(dehazeKey, sony2fuji::hashLocalMaskStack(renderParams.localMasks));
+            dehazeKey = fnvHashSpotHeal(dehazeKey, renderParams.spotHeal);
             dehazeKey = fnvHashVal(dehazeKey, renderParams.roiMap);
             const void* lutPtr = renderParams.lut.get();
             const void* dcpPtr = renderParams.dcp.get();
@@ -3945,6 +4172,11 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
         const size_t budget = metalBandBudget(context.device);
         const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
         caps.dimensionsSupported = rowBytes > 0 && rowBytes <= budget;
+        caps.residentBudgetBytes = budget;
+        const size_t fullRgbBytes = pixelCount * sizeof(RGB);
+        caps.fitsResidentFullRes = caps.ready && caps.dimensionsSupported &&
+            fullRgbBytes > 0 && fullRgbBytes <= budget &&
+            (pixelCount * 4u) <= budget;
         return caps;
     }
 }

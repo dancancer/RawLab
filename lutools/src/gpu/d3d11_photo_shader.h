@@ -6,6 +6,7 @@
 #include "photo_color_grading_shader.h"
 #include "photo_tone_curve_shader.h"
 #include "photo_color_science_shader.h"
+#include "photo_local_masks_shader.h"
 #include <cstdint>
 namespace sony2fuji {
 inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + R"hlsl(
@@ -180,7 +181,7 @@ float2 sampleBasicToneField(uint2 coord, uint2 coordSize) {
 float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
     uint evalPhase = band.w;
     float3 pixel = inputColor;
-    if (evalPhase != 2u && evalPhase != 3u) {
+    if (evalPhase != 2u && evalPhase != 3u && evalPhase != 5u) {
         float3 scene=csApplyCalibration(float3(dot(toSrgb[0].xyz,inputColor),dot(toSrgb[1].xyz,inputColor),dot(toSrgb[2].xyz,inputColor))*exposureStrength.xyz);
         if(basicV3.y!=0) {
             float2 si=sampleBasicToneField(coord,coordSize);
@@ -2105,6 +2106,119 @@ void chromaCoarseFinalize(uint3 id : SV_DispatchThreadID) {
     float norm = sqrt(dot(corr, corr));
     float limit = 0.5 * srvProfile[0].sigma * 0.35 * conf;
     uavAb[gid] = base + corr * min(1.0, limit / max(norm, 1e-8));
+}
+)hlsl";
+
+struct alignas(16) D3DLocalMaskGpuParams {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t layerIndex = 0;
+    uint32_t passMode = 0;
+    uint32_t blurKind = 0;
+    uint32_t blurRadius = 0;
+    float blurSigma = 1.0f;
+    uint32_t baseIndex = 0;
+    uint32_t totalPoints = 0;
+    uint32_t pad0 = 0;
+    uint32_t pad1 = 0;
+    uint32_t pad2 = 0;
+};
+static_assert(sizeof(D3DLocalMaskGpuParams) == 48);
+
+inline const std::string kD3DLocalMaskShader = std::string(R"hlsl(
+cbuffer LocalMaskCb : register(b0) {
+    uint lmWidth;
+    uint lmHeight;
+    uint lmLayerIndex;
+    uint lmPassMode;
+    uint lmBlurKind;
+    uint lmBlurRadius;
+    float lmBlurSigma;
+    uint lmBaseIndex;
+    uint lmTotalPoints;
+    uint lmPad0;
+    uint lmPad1;
+    uint lmPad2;
+};
+StructuredBuffer<float3> lmSrc : register(t0);
+StructuredBuffer<uint> lmDesc : register(t1);
+StructuredBuffer<float3> lmAux : register(t2);
+RWStructuredBuffer<float3> lmDst : register(u0);
+RWStructuredBuffer<uint> lmDescRW : register(u1);
+
+float3 lmLoadBufferPixel(StructuredBuffer<float3> buf, int x, int y, uint w, uint h) {
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
+    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    return buf[cy * w + cx];
+}
+
+#define LM_FN
+#define LM_V2 float2
+#define LM_V3 float3
+#define LM_V4 float4
+#define LM_V2C(x, y) float2((x), (y))
+#define LM_V3C(x, y, z) float3((x), (y), (z))
+#define LM_V4C(x, y, z, w) float4((x), (y), (z), (w))
+#define LM_LERP(a, b, t) lerp((a), (b), (t))
+#define LM_DESC_U(idx) lmDesc[(idx)]
+#define LM_DESC_F(idx) asfloat(lmDesc[(idx)])
+#define LM_CTX_DECL
+#define LM_CTX_ARG
+#define LM_SRC_LOAD(ix, iy) lmLoadBufferPixel(lmSrc, (ix), (iy), lmWidth, lmHeight)
+#define LM_AUX_LOAD(ix, iy) lmLoadBufferPixel(lmAux, (ix), (iy), lmWidth, lmHeight)
+)hlsl") + photoLocalMasksShaderBody() + R"hlsl(
+#undef LM_FN
+#undef LM_V2
+#undef LM_V3
+#undef LM_V4
+#undef LM_V2C
+#undef LM_V3C
+#undef LM_V4C
+#undef LM_LERP
+#undef LM_DESC_U
+#undef LM_DESC_F
+#undef LM_CTX_DECL
+#undef LM_CTX_ARG
+#undef LM_SRC_LOAD
+#undef LM_AUX_LOAD
+
+[numthreads(128, 1, 1)]
+void localMasksExecute(uint3 id : SV_DispatchThreadID) {
+    uint gid = lmBaseIndex + id.x;
+    uint count = lmWidth * lmHeight;
+    if (gid >= count) return;
+    int x = int(gid % lmWidth);
+    int y = int(gid / lmWidth);
+    float3 outCol = float3(0.0, 0.0, 0.0);
+    if (lmPassMode == 0u) {
+        outCol = lmNonSpatialLayerPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
+    } else if (lmPassMode == 1u) {
+        outCol = lmPrepSrgbPixel(x, y, lmLayerIndex);
+    } else if (lmPassMode == 2u) {
+        outCol = lmBlurHPixel(x, y, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
+    } else if (lmPassMode == 3u) {
+        outCol = lmBlurVApplyPixel(x, y, lmLayerIndex, lmBlurKind, int(lmBlurRadius), lmBlurSigma);
+    } else if (lmPassMode == 4u) {
+        outCol = lmDenoise5x5Pixel(x, y, lmLayerIndex);
+    } else {
+        outCol = lmSpatialBlendPixel(x, y, lmWidth, lmHeight, lmLayerIndex);
+    }
+    lmDst[gid] = outCol;
+}
+
+[numthreads(128, 1, 1)]
+void localMasksSampleAnchors(uint3 id : SV_DispatchThreadID) {
+    uint gid = lmBaseIndex + id.x;
+    if (gid >= lmTotalPoints) return;
+    uint ptsOff = lmDescRW[12u];
+    uint pBase = ptsOff + gid * 8u;
+    float u = asfloat(lmDescRW[pBase + 0u]);
+    float v = asfloat(lmDescRW[pBase + 1u]);
+    float4 anc = lmSampleAnchorColor(u, v, lmWidth, lmHeight);
+    lmDescRW[pBase + 2u] = asuint(anc.x);
+    lmDescRW[pBase + 3u] = asuint(anc.y);
+    lmDescRW[pBase + 4u] = asuint(anc.z);
+    lmDescRW[pBase + 5u] = asuint(anc.w);
 }
 )hlsl";
 }

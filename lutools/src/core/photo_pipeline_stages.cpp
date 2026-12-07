@@ -1367,7 +1367,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     }
 
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
-    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook);
+    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook || params.localMasks.active());
     const bool deferBasicTone = buildField && fieldAfterCalibration;
     const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
         ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
@@ -1381,7 +1381,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const RenderStatus lookPrepStatus = PreparedPhotoLook::create(
         params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
-        !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
+        !params.hasPreLookLinearStages() && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
 
     if (canFuseLook) {
         if (lookPrepStatus != RenderStatus::Ok) return lookPrepStatus;
@@ -1492,7 +1492,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
         if (pass.stopBeforeHsl) return RenderStatus::Ok;
     } else {
-        if (prepBasicTone.active && fullPixelGrid) {
+        const bool preLookSplit = params.hasPreLookLinearStages();
+        if (prepBasicTone.active && fullPixelGrid && !preLookSplit) {
             const int width = image.width;
             parallelRowRanges(image.height, width, [&](int firstRow, int lastRow) {
                 for (int py = firstRow; py < lastRow; ++py) {
@@ -1517,12 +1518,20 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                     p.r *= pass.exposureWB.r;
                     p.g *= pass.exposureWB.g;
                     p.b *= pass.exposureWB.b;
-                    if (prepCal.active) {
+                    if (prepCal.active && !preLookSplit) {
                         p = applyCameraCalibrationPixel(p, prepCal);
                     }
                     image.pixels[i] = p;
                 }
             });
+            // [3] Spot Heal runs here in Wave 1B (#779) before [4] CameraCalibration -> BasicToneV3 -> Defringe.
+            if (preLookSplit && prepCal.active) {
+                parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+                    for (size_t i = first; i < last; ++i) {
+                        image.pixels[i] = applyCameraCalibrationPixel(image.pixels[i], prepCal);
+                    }
+                });
+            }
             if (deferBasicTone) {
                 ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
                 basicField = &ownField;
@@ -1534,10 +1543,25 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (basicToneActive) {
             params.highlights = params.shadows = 0.0f;
         }
-        if (guide && !guideNeedsLook) return RenderStatus::Ok;
+        if (guide && !guideNeedsLook && !params.localMasks.active()) return RenderStatus::Ok;
         if (params.defringe.active()) {
             applyDefringe(image, params.defringe);
         }
+        if (params.localMasks.active()) {
+            const LocalMaskPreparedAnchors* anchors = pass.localMaskAnchors;
+            if (guide && pass.localMaskAnchorsOut != nullptr) {
+                *pass.localMaskAnchorsOut = prepareLocalMaskAnchors(image, params.localMasks);
+                anchors = pass.localMaskAnchorsOut;
+            }
+            if (!guide || guideNeedsLook) {
+                applyLocalMasks(
+                    image,
+                    params.localMasks,
+                    guide ? SubRectMap{} : pass.roiMap,
+                    anchors);
+            }
+        }
+        if (guide && !guideNeedsLook) return RenderStatus::Ok;
 
         const RenderStatus status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
             pass.displayInput, pass.lookConfig);

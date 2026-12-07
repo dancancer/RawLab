@@ -50,6 +50,8 @@ struct CpuStagePass {
     // 分析场：Full 可带入尺寸匹配的 Basic 场并以 dehaze 作去雾缓存；RoiGuide 写出、RoiTile 读入同一组场。
     const BasicToneV3Field* basicField = nullptr;
     BasicToneV3Field* basicFieldOut = nullptr;
+    const LocalMaskPreparedAnchors* localMaskAnchors = nullptr;
+    LocalMaskPreparedAnchors* localMaskAnchorsOut = nullptr;
     DehazeAnalysis* dehaze = nullptr;
     ClarityField* clarity = nullptr;
     FilmOpticsField* filmOptics = nullptr;

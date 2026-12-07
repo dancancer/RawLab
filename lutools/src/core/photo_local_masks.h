@@ -198,6 +198,11 @@ struct LocalMaskAdjustments {
 
     bool valid() const;
     bool active() const;
+    bool gpuSupported() const;
+    bool hasSpatialOps() const noexcept {
+        return dehaze != 0.0f || denoise > 0.0f || clarity != 0.0f ||
+               texture != 0.0f || sharpening != 0.0f;
+    }
     bool operator==(const LocalMaskAdjustments& other) const noexcept;
 };
 
@@ -212,6 +217,9 @@ struct LocalMaskLayer {
 
     bool valid() const;
     bool active() const;
+    bool maskActive() const;
+    bool gpuSupported() const;
+    bool needsGuide(bool forOverlay = false) const;
     size_t brushPointCount() const noexcept;
     bool operator==(const LocalMaskLayer& other) const noexcept;
 };
@@ -221,6 +229,8 @@ struct LocalMaskStackOptions {
 
     bool valid() const;
     bool active() const;
+    bool gpuSupported() const;
+    bool needsGuide(bool forOverlay = false) const;
     bool isDefault() const noexcept { return layers.empty(); }
     size_t totalBrushPoints() const noexcept;
 
@@ -229,8 +239,80 @@ struct LocalMaskStackOptions {
     }
 };
 
+struct LocalMaskPreparedAnchors {
+    std::vector<float> rgbaLum; // 4 floats (R, G, B, Luma) per brush point in deterministic active layer/component/stroke/point order
+    uint64_t stackHash = 0;
+    bool includesInactiveAdjustments = false;
+
+    bool empty() const noexcept { return rgbaLum.empty(); }
+    bool valid() const noexcept { return (rgbaLum.size() % 4u) == 0u; }
+};
+
+enum class LocalMaskCacheTargetKind : uint8_t {
+    FullFrame = 0,
+    RoiGuide = 1
+};
+
+struct LocalMaskPreparedCacheKey {
+    uint64_t sourceIdentityKey = 0;
+    LocalMaskCacheTargetKind targetKind = LocalMaskCacheTargetKind::FullFrame;
+    int workingWidth = 0;
+    int workingHeight = 0;
+    uint64_t appearanceKey = 0;
+    uint64_t spotHealHash = 0;
+    uint64_t localMasksHash = 0;
+    uint64_t calibHash = 0;
+    uint64_t basicToneHash = 0;
+    uint64_t defringeHash = 0;
+
+    bool operator==(const LocalMaskPreparedCacheKey& other) const noexcept {
+        return sourceIdentityKey == other.sourceIdentityKey &&
+               targetKind == other.targetKind &&
+               workingWidth == other.workingWidth &&
+               workingHeight == other.workingHeight &&
+               appearanceKey == other.appearanceKey &&
+               spotHealHash == other.spotHealHash &&
+               localMasksHash == other.localMasksHash &&
+               calibHash == other.calibHash &&
+               basicToneHash == other.basicToneHash &&
+               defringeHash == other.defringeHash;
+    }
+};
+
+struct LocalMaskPreparedCache {
+    bool valid = false;
+    LocalMaskPreparedCacheKey key{};
+    LocalMaskPreparedAnchors anchors{};
+
+    const LocalMaskPreparedAnchors* find(const LocalMaskPreparedCacheKey& k) const noexcept {
+        if (!valid || !(key == k)) return nullptr;
+        return &anchors;
+    }
+    void store(const LocalMaskPreparedCacheKey& k, LocalMaskPreparedAnchors a) {
+        key = k;
+        anchors = std::move(a);
+        valid = true;
+    }
+    void reset() noexcept {
+        valid = false;
+        key = LocalMaskPreparedCacheKey{};
+        anchors = LocalMaskPreparedAnchors{};
+    }
+};
+
 // Shared UTF-8 control-character-free validator used by mask/spot labels and IDs.
 bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept;
+
+uint64_t hashLocalMaskStack(const LocalMaskStackOptions& options) noexcept;
+int computeLocalMaskRoiHalo(const LocalMaskStackOptions& options, int canvasW, int canvasH);
+void computeLocalMaskWbGains(float temperature, float tint, float& outR, float& outG, float& outB) noexcept;
+
+LocalMaskPreparedAnchors prepareLocalMaskAnchors(
+    const ImageData& stage4Image,
+    const LocalMaskStackOptions& options,
+    const SubRectMap* roiMap = nullptr,
+    bool includeInactiveAdjustments = false
+);
 
 // Thin single-source coordinate projection wrappers delegating to photo_geometry.
 bool projectMaskPointOutputToSource(
@@ -248,7 +330,23 @@ bool projectMaskPointSourceToOutput(
     MaskPoint& outOutputNorm
 );
 
-// Wave 0 contract stub: exact zero-value bypass until Wave 1A (#778).
 void applyLocalMasks(ImageData& image, const LocalMaskStackOptions& options);
+void applyLocalMasks(
+    ImageData& image,
+    const LocalMaskStackOptions& options,
+    const SubRectMap& roiMap,
+    const LocalMaskPreparedAnchors* precomputedAnchors
+);
+
+// Evaluates uncropped stage-[5] scalar mask weights [0, 1] for view-only overlay preview.
+bool evaluateLocalMaskOverlayWeights(
+    const ImageData& stage4Image,
+    const LocalMaskStackOptions& options,
+    int32_t layerIndex,
+    const char* layerId,
+    const SubRectMap& roiMap,
+    const LocalMaskPreparedAnchors* precomputedAnchors,
+    std::vector<float>& outWeights
+);
 
 } // namespace sony2fuji

@@ -28,6 +28,8 @@ public:
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
+    static bool fitsDefaultResidentBudget(uint32_t w, uint32_t h) noexcept;
+    bool fitsResidentBudget(uint32_t w, uint32_t h) const noexcept;
     void* glesDisplayHandle() const noexcept;
     void* glesContextHandle() const noexcept;
     void* glesSurfaceHandle() const noexcept;

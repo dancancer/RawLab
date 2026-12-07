@@ -165,16 +165,18 @@ void testLocalMasksAndSpotHealContracts() {
             "non-inverted layer with empty components must be inactive", __FILE__, __LINE__);
     }
 
-    // Wave 0 stubs are exact no-ops.
+    // Wave 0 SpotHeal stub remains an exact no-op; Wave 1A applyLocalMasks is active and alters pixels.
     {
         ImageData tiny{};
         tiny.width = 1;
         tiny.height = 1;
         tiny.pixels = {RGB(0.25f, 0.5f, 0.75f)};
-        applyLocalMasks(tiny, masks);
         applySpotHeal(tiny, heal);
         require(tiny.pixels[0].r == 0.25f && tiny.pixels[0].g == 0.5f && tiny.pixels[0].b == 0.75f,
-            "Wave 0 local mask and spot heal stubs must not alter pixels", __FILE__, __LINE__);
+            "Wave 0 spot heal stub must not alter pixels", __FILE__, __LINE__);
+        applyLocalMasks(tiny, masks);
+        require(tiny.pixels[0].r != 0.25f || tiny.pixels[0].g != 0.5f || tiny.pixels[0].b != 0.75f,
+            "Active local masks must alter pixels", __FILE__, __LINE__);
     }
 
     // FullSnapshot RFB1 encode -> apply -> inspect round-trip + signed zero normalization.
