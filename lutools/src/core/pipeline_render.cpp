@@ -167,6 +167,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
         [](const auto& curve) { return curve.active(); });
     features_.defringe = state.defringe.active();
     features_.sharpenV2Luminance = state.sharpenV2.luminanceV2 && local_.sharpening > 0.0f;
+    features_.localMasks = state.localMasks.active();
 
     // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
     // 只有导出才把工作图移走缓存来省一次整幅拷贝。
@@ -198,6 +199,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     admissionFacts_.masterCurveGpuSupported = state.toneCurve.gpuSupported();
     admissionFacts_.channelCurvesGpuSupported = std::all_of(state.channelCurves.begin(), state.channelCurves.end(),
         [](const auto& curve) { return curve.gpuSupported(); });
+    admissionFacts_.localMaskCurveGpuSupported = state.localMasks.gpuSupported();
     admissionFacts_.c5Wavelet = c5Wavelet_;
     admissionFacts_.c5WaveletGpuSupported = kGpuBackendCompiled && waveletDenoiseAvailable();
     admissionFacts_.roiActive = roiActive_;
@@ -445,6 +447,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             rawCache.resetDecodedRawCache();
             rawCache.resetProcessorAndWbValidity();
             caches.basicToneFieldCache = {};
+            caches.localMaskCache.reset();
+            caches.lastSourceIdentityKey = 0;
             viewport.clearViewportRawCache();
             if (runtime) {
                 runtime->releaseGpuSourceCaches();
@@ -467,6 +471,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     }
     checkProcessingCancellation();
     if (colorSpace_ == ColorSpace::SonyNative) return RenderStatus::Unsupported;
+    pipeline_.syncSourceIdentityKey(
+        pipeline_.computeSourceIdentityKey(local_, colorSpace_, isLinear_));
 
     atmosphereSourceWidth_ = image_.width;
     atmosphereSourceHeight_ = image_.height;

@@ -422,6 +422,30 @@ public:
         ProcessingMigrationResult& outResult
     );
 
+    struct MaskOverlayOptions {
+        int32_t layerIndex = -1;
+        const char* layerId = nullptr;
+        float opacity = 1.0f;
+        float tintR = 0.0f;
+        float tintG = 0.0f;
+        float tintB = 0.0f;
+        bool applyGeometry = true;
+    };
+    struct MaskOverlayBaseView {
+        const void* data = nullptr;
+        size_t sizeBytes = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t strideBytes = 0;
+        PixelBufferFormat format = PixelBufferFormat::RGBA8;
+    };
+    RenderStatus renderMaskOverlayWithOptions(
+        const RenderExecutionOptions& options,
+        const MaskOverlayOptions& overlayOptions,
+        const MaskOverlayBaseView* baseImage,
+        OwnedPixelBuffer& outOverlay
+    );
+
 private:
     friend class PipelineRenderEngine;
 
@@ -440,6 +464,13 @@ private:
         MigrationFrame* migrationFrame = nullptr,
         ImageData* outImage = nullptr
     );
+
+    // pipeline_helpers.cpp / pipeline_raw.cpp / pipeline_io.cpp cache lifecycle
+    void releaseWorkspaces();
+    void releaseCaches();
+    uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
+    uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
+    void syncSourceIdentityKey(uint64_t key);
 
     // pipeline_raw.cpp
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;

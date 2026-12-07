@@ -1,0 +1,1186 @@
+#pragma once
+
+#include "core/photo_local_masks.h"
+#include "gpu/photo_tone_curve_shader.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace sony2fuji {
+
+constexpr uint32_t kLocalMaskGpuHeaderWords = 16u;
+constexpr uint32_t kLocalMaskGpuLayerWords = 292u;
+constexpr uint32_t kLocalMaskGpuComponentWords = 20u;
+constexpr uint32_t kLocalMaskGpuStrokeWords = 12u;
+constexpr uint32_t kLocalMaskGpuPointWords = 8u;
+
+enum class LocalMaskGpuPassMode : uint32_t {
+    NonSpatial = 0u,
+    PrepSrgb = 1u,
+    BlurH = 2u,
+    BlurVApply = 3u,
+    Denoise5x5 = 4u,
+    SpatialBlend = 5u,
+    SampleAnchors = 6u,
+};
+
+enum class LocalMaskGpuBlurKind : uint32_t {
+    DehazeMin = 0u,
+    ClarityGaussian = 1u,
+    TextureGaussian = 2u,
+    SharpenGaussian = 3u,
+};
+
+struct alignas(16) LocalMaskGpuHeader {
+    uint32_t workWidth = 0u;
+    uint32_t workHeight = 0u;
+    uint32_t fullWorkWidth = 0u;
+    uint32_t fullWorkHeight = 0u;
+
+    float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f}; // offsetX, offsetY, scaleX, scaleY
+
+    uint32_t layerCount = 0u;
+    uint32_t layersWordOffset = kLocalMaskGpuHeaderWords;
+    uint32_t componentsWordOffset = 0u;
+    uint32_t strokesWordOffset = 0u;
+
+    uint32_t pointsWordOffset = 0u;
+    uint32_t totalWords = 0u;
+    uint32_t totalPoints = 0u;
+    uint32_t flags = 0u; // bit 0 = anyAutoMask, bit 1 = anySpatialOps
+};
+static_assert(sizeof(LocalMaskGpuHeader) == 64, "LocalMaskGpuHeader layout");
+static_assert(sizeof(LocalMaskGpuHeader) == kLocalMaskGpuHeaderWords * 4u, "LocalMaskGpuHeader words");
+
+struct alignas(16) LocalMaskGpuLayer {
+    float adjustments[24]{};
+    float curveRanges[32][4]{};
+    float curveTangents[32][4]{};
+
+    uint32_t componentOffset = 0u;
+    uint32_t componentCount = 0u;
+    uint32_t inverted = 0u;
+    uint32_t hasSpatialOps = 0u;
+
+    uint32_t curveCount = 0u;
+    uint32_t tightBboxValid = 0u;
+    float amountNorm = 1.0f;
+    uint32_t spatialFlags = 0u; // bit0=dehaze, bit1=denoise, bit2=clarity, bit3=texture, bit4=sharpening
+
+    float bbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
+};
+static_assert(sizeof(LocalMaskGpuLayer) == 1168, "LocalMaskGpuLayer layout");
+static_assert(sizeof(LocalMaskGpuLayer) == kLocalMaskGpuLayerWords * 4u, "LocalMaskGpuLayer words");
+
+struct alignas(16) LocalMaskGpuComponent {
+    uint32_t kind = 0u;
+    uint32_t op = 0u;
+    uint32_t inverted = 0u;
+    uint32_t strokeCount = 0u;
+
+    float opacityNorm = 1.0f;
+    uint32_t strokeOffset = 0u;
+    uint32_t _pad0 = 0u;
+    uint32_t _pad1 = 0u;
+
+    float p0[4]{};
+    float p1[4]{};
+    float p2[4]{};
+};
+static_assert(sizeof(LocalMaskGpuComponent) == 80, "LocalMaskGpuComponent layout");
+static_assert(sizeof(LocalMaskGpuComponent) == kLocalMaskGpuComponentWords * 4u, "LocalMaskGpuComponent words");
+
+struct alignas(16) LocalMaskGpuStroke {
+    float radius = 0.03f;
+    float featherNorm = 0.5f;
+    float flowNorm = 1.0f;
+    float densityNorm = 1.0f;
+
+    uint32_t erase = 0u;
+    uint32_t autoMask = 0u;
+    uint32_t pointOffset = 0u;
+    uint32_t pointCount = 0u;
+
+    float bbox[4]{0.0f, 0.0f, 1.0f, 1.0f};
+};
+static_assert(sizeof(LocalMaskGpuStroke) == 48, "LocalMaskGpuStroke layout");
+static_assert(sizeof(LocalMaskGpuStroke) == kLocalMaskGpuStrokeWords * 4u, "LocalMaskGpuStroke words");
+
+struct alignas(16) LocalMaskGpuPoint {
+    float x = 0.0f;
+    float y = 0.0f;
+    float anchorR = 0.0f;
+    float anchorG = 0.0f;
+
+    float anchorB = 0.0f;
+    float anchorLum = 0.0f;
+    float _pad0 = 0.0f;
+    float _pad1 = 0.0f;
+};
+static_assert(sizeof(LocalMaskGpuPoint) == 32, "LocalMaskGpuPoint layout");
+static_assert(sizeof(LocalMaskGpuPoint) == kLocalMaskGpuPointWords * 4u, "LocalMaskGpuPoint words");
+
+struct alignas(16) LocalMaskDispatchParams {
+    uint32_t width = 0u;
+    uint32_t height = 0u;
+    uint32_t rowOffset = 0u;
+    uint32_t rows = 0u;
+
+    uint32_t srcRowOffset = 0u;
+    uint32_t auxRowOffset = 0u;
+    uint32_t layerIndex = 0u;
+    uint32_t passMode = 0u;
+
+    uint32_t blurKind = 0u;
+    uint32_t blurRadius = 0u;
+    float blurSigma = 1.0f;
+    uint32_t auxRows = 0u;
+
+    uint32_t srcRows = 0u;
+    uint32_t dstWidth = 0u;
+    uint32_t dstHeight = 0u;
+    uint32_t totalPoints = 0u;
+};
+static_assert(sizeof(LocalMaskDispatchParams) == 64, "LocalMaskDispatchParams layout");
+
+struct LocalMaskGpuLayerDispatchMeta {
+    bool hasSpatialOps = false;
+    bool hasDehaze = false;
+    bool hasDenoise = false;
+    bool hasClarity = false;
+    bool hasTexture = false;
+    bool hasSharpening = false;
+    uint32_t dehazeRadius = 4u;
+    float claritySigma = 3.0f;
+    uint32_t clarityRadius = 9u;
+    float textureSigma = 1.0f;
+    uint32_t textureRadius = 3u;
+    float sharpenSigma = 0.8f;
+    uint32_t sharpenRadius = 3u;
+};
+
+struct LocalMaskGpuPackResult {
+    std::vector<uint32_t> words;
+    std::vector<LocalMaskGpuLayerDispatchMeta> layers;
+    uint32_t totalPoints = 0u;
+    bool anyAutoMask = false;
+    bool anySpatialOps = false;
+    uint64_t descriptorHash = 0u;
+};
+
+inline uint32_t lmFloatToBits(float v) noexcept {
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+template <typename StructT>
+inline void lmAppendStructWords(const StructT& s, std::vector<uint32_t>& outWords) {
+    static_assert((sizeof(StructT) % 4u) == 0u, "Struct size must be word-aligned");
+    const size_t base = outWords.size();
+    outWords.resize(base + sizeof(StructT) / 4u);
+    std::memcpy(outWords.data() + base, &s, sizeof(StructT));
+}
+
+inline void lmComputeBrushStrokeBounds(
+    const BrushStroke& stroke,
+    float fullWorkW,
+    float fullWorkH,
+    float outBbox[4]
+) noexcept {
+    if (stroke.points.empty()) {
+        outBbox[0] = 1.0f;
+        outBbox[1] = 1.0f;
+        outBbox[2] = 0.0f;
+        outBbox[3] = 0.0f;
+        return;
+    }
+    const float refDim = std::max(fullWorkW, fullWorkH);
+    const float rx = stroke.radius * (refDim / std::max(fullWorkW, 1.0f)) + 1.0e-4f;
+    const float ry = stroke.radius * (refDim / std::max(fullWorkH, 1.0f)) + 1.0e-4f;
+    float minX = stroke.points[0].x;
+    float maxX = stroke.points[0].x;
+    float minY = stroke.points[0].y;
+    float maxY = stroke.points[0].y;
+    for (size_t i = 1; i < stroke.points.size(); ++i) {
+        minX = std::min(minX, stroke.points[i].x);
+        maxX = std::max(maxX, stroke.points[i].x);
+        minY = std::min(minY, stroke.points[i].y);
+        maxY = std::max(maxY, stroke.points[i].y);
+    }
+    outBbox[0] = minX - rx;
+    outBbox[1] = minY - ry;
+    outBbox[2] = maxX + rx;
+    outBbox[3] = maxY + ry;
+}
+
+inline bool packLocalMasksGpuDescriptor(
+    const LocalMaskStackOptions& options,
+    const LocalMaskPreparedAnchors* precomputedAnchors,
+    int workW,
+    int workH,
+    const float roiRect[4],
+    LocalMaskGpuPackResult& out
+) {
+    out = LocalMaskGpuPackResult{};
+    if (workW <= 0 || workH <= 0 || !options.valid() || !options.active()) {
+        return false;
+    }
+
+    const float roiOffsetX = roiRect ? roiRect[0] : 0.0f;
+    const float roiOffsetY = roiRect ? roiRect[1] : 0.0f;
+    const float roiScaleX = (roiRect && roiRect[2] > 1.0e-6f) ? roiRect[2] : 1.0f;
+    const float roiScaleY = (roiRect && roiRect[3] > 1.0e-6f) ? roiRect[3] : 1.0f;
+    const float fullWorkW = static_cast<float>(workW) / std::max(roiScaleX, 1.0e-6f);
+    const float fullWorkH = static_cast<float>(workH) / std::max(roiScaleY, 1.0e-6f);
+    const float refDim = std::max(fullWorkW, fullWorkH);
+
+    std::vector<LocalMaskGpuLayer> gpuLayers;
+    std::vector<LocalMaskGpuComponent> gpuComponents;
+    std::vector<LocalMaskGpuStroke> gpuStrokes;
+    std::vector<LocalMaskGpuPoint> gpuPoints;
+    size_t anchorCursor = 0u;
+
+    for (const auto& layer : options.layers) {
+        if (!layer.active()) continue;
+        LocalMaskGpuLayer gl{};
+        LocalMaskGpuLayerDispatchMeta meta{};
+        const auto& adj = layer.adjustments;
+
+        float wbR = 1.0f;
+        float wbG = 1.0f;
+        float wbB = 1.0f;
+        computeLocalMaskWbGains(adj.temperature, adj.tint, wbR, wbG, wbB);
+
+        gl.adjustments[0] = std::exp2(adj.exposureEv);
+        gl.adjustments[1] = wbR;
+        gl.adjustments[2] = wbG;
+        gl.adjustments[3] = wbB;
+        gl.adjustments[4] = adj.dehaze;
+        gl.adjustments[5] = adj.highlights;
+        gl.adjustments[6] = adj.shadows;
+        gl.adjustments[7] = adj.whitePoint;
+        gl.adjustments[8] = adj.blackPoint;
+        gl.adjustments[9] = adj.contrast;
+        gl.adjustments[10] = std::max(
+            0.0f,
+            (1.0f + 0.5f * adj.highlights + 0.35f * adj.whitePoint) * (1.0f + 0.25f * adj.contrast));
+        gl.adjustments[11] = adj.hueShift;
+        gl.adjustments[12] = adj.saturation;
+        gl.adjustments[13] = adj.denoise;
+        gl.adjustments[14] = adj.clarity;
+        gl.adjustments[15] = adj.texture;
+        gl.adjustments[16] = adj.sharpening;
+
+        const float claritySigma = std::clamp(refDim * 0.014f, 3.0f, 32.0f);
+        const float textureSigma = std::clamp(refDim * 0.0022f, 1.0f, 8.0f);
+        const float sharpenSigma = std::clamp(refDim * 0.0012f, 0.8f, 3.0f);
+        const int dehazeRadius = std::clamp(static_cast<int>(std::lround(refDim * 0.008f)), 4, 24);
+        gl.adjustments[17] = claritySigma;
+        gl.adjustments[18] = textureSigma;
+        gl.adjustments[19] = sharpenSigma;
+        gl.adjustments[20] = adj.exposureEv;
+        gl.adjustments[21] = adj.temperature;
+        gl.adjustments[22] = adj.tint;
+        gl.adjustments[23] = static_cast<float>(dehazeRadius);
+
+        if (adj.toneCurve.mode == ToneCurveMode::Custom) {
+            const ToneCurve curve(adj.toneCurve, ToneCurveEndpoints::Free);
+            if (!curve.gpuSupported()) {
+                return false;
+            }
+            if (curve.active()) {
+                const ToneCurveGpuParameters tcGpu = toneCurveGpuParameters(curve);
+                gl.curveCount = tcGpu.count;
+                std::memcpy(gl.curveRanges, tcGpu.ranges, sizeof(gl.curveRanges));
+                std::memcpy(gl.curveTangents, tcGpu.tangents, sizeof(gl.curveTangents));
+            }
+        }
+
+        meta.hasDehaze = adj.dehaze != 0.0f;
+        meta.hasDenoise = adj.denoise > 0.0f;
+        meta.hasClarity = adj.clarity != 0.0f;
+        meta.hasTexture = adj.texture != 0.0f;
+        meta.hasSharpening = adj.sharpening != 0.0f;
+        meta.hasSpatialOps = meta.hasDehaze || meta.hasDenoise || meta.hasClarity || meta.hasTexture || meta.hasSharpening;
+        meta.dehazeRadius = static_cast<uint32_t>(dehazeRadius);
+        meta.claritySigma = claritySigma;
+        meta.clarityRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::ceil(3.0f * claritySigma))));
+        meta.textureSigma = textureSigma;
+        meta.textureRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::ceil(3.0f * textureSigma))));
+        meta.sharpenSigma = sharpenSigma;
+        meta.sharpenRadius = static_cast<uint32_t>(std::max(1, static_cast<int>(std::ceil(3.0f * sharpenSigma))));
+
+        gl.spatialFlags = (meta.hasDehaze ? 1u : 0u) |
+                          (meta.hasDenoise ? 2u : 0u) |
+                          (meta.hasClarity ? 4u : 0u) |
+                          (meta.hasTexture ? 8u : 0u) |
+                          (meta.hasSharpening ? 16u : 0u);
+        gl.hasSpatialOps = meta.hasSpatialOps ? 1u : 0u;
+        gl.inverted = layer.inverted ? 1u : 0u;
+        gl.amountNorm = std::clamp(layer.amount * 0.01f, 0.0f, 1.0f);
+        gl.componentOffset = static_cast<uint32_t>(gpuComponents.size());
+
+        bool tightCandidate = !layer.inverted;
+        bool hasBoundedComp = false;
+        float bboxMinX = 1.0f;
+        float bboxMinY = 1.0f;
+        float bboxMaxX = 0.0f;
+        float bboxMaxY = 0.0f;
+        auto expandBbox = [&](float x0, float y0, float x1, float y1) {
+            if (x1 < x0 || y1 < y0) return;
+            if (!hasBoundedComp) {
+                bboxMinX = x0;
+                bboxMinY = y0;
+                bboxMaxX = x1;
+                bboxMaxY = y1;
+                hasBoundedComp = true;
+            } else {
+                bboxMinX = std::min(bboxMinX, x0);
+                bboxMinY = std::min(bboxMinY, y0);
+                bboxMaxX = std::max(bboxMaxX, x1);
+                bboxMaxY = std::max(bboxMaxY, y1);
+            }
+        };
+
+        for (const auto& comp : layer.components) {
+            if (!comp.enabled || comp.opacity <= 0.0f) continue;
+            if (comp.inverted) {
+                tightCandidate = false;
+            }
+            LocalMaskGpuComponent gc{};
+            gc.kind = static_cast<uint32_t>(comp.kind);
+            gc.op = static_cast<uint32_t>(comp.op);
+            gc.inverted = comp.inverted ? 1u : 0u;
+            gc.opacityNorm = std::clamp(comp.opacity * 0.01f, 0.0f, 1.0f);
+
+            switch (comp.kind) {
+            case MaskComponentKind::LinearGradient: {
+                tightCandidate = false;
+                gc.p0[0] = comp.linear.start.x;
+                gc.p0[1] = comp.linear.start.y;
+                gc.p0[2] = comp.linear.end.x;
+                gc.p0[3] = comp.linear.end.y;
+                gc.p1[0] = std::clamp(comp.linear.feather * 0.01f, 0.0f, 1.0f);
+                break;
+            }
+            case MaskComponentKind::RadialGradient: {
+                const float rad = comp.radial.rotationDeg * (3.14159265358979323846f / 180.0f);
+                const float cosA = std::cos(rad);
+                const float sinA = std::sin(rad);
+                const float rx = std::max(comp.radial.radiusX, 1.0e-4f);
+                const float ry = std::max(comp.radial.radiusY, 1.0e-4f);
+                const float featherNorm = std::clamp(comp.radial.feather * 0.01f, 0.0f, 1.0f);
+                const float midNorm = std::clamp(comp.radial.midpoint * 0.01f, 0.05f, 0.95f);
+                const float midExp = std::log(0.5f) / std::log(midNorm);
+                gc.p0[0] = comp.radial.center.x;
+                gc.p0[1] = comp.radial.center.y;
+                gc.p0[2] = rx;
+                gc.p0[3] = ry;
+                gc.p1[0] = cosA;
+                gc.p1[1] = sinA;
+                gc.p1[2] = featherNorm;
+                gc.p1[3] = midExp;
+                const float hx = std::sqrt(rx * rx * cosA * cosA + ry * ry * sinA * sinA) + 1.0e-4f;
+                const float hy = std::sqrt(rx * rx * sinA * sinA + ry * ry * cosA * cosA) + 1.0e-4f;
+                expandBbox(
+                    comp.radial.center.x - hx,
+                    comp.radial.center.y - hy,
+                    comp.radial.center.x + hx,
+                    comp.radial.center.y + hy);
+                break;
+            }
+            case MaskComponentKind::Brush: {
+                gc.strokeOffset = static_cast<uint32_t>(gpuStrokes.size());
+                gc.strokeCount = static_cast<uint32_t>(comp.brush.strokes.size());
+                for (const auto& stroke : comp.brush.strokes) {
+                    LocalMaskGpuStroke gs{};
+                    gs.radius = std::max(stroke.radius, 1.0e-5f);
+                    gs.featherNorm = std::clamp(stroke.feather * 0.01f, 0.0f, 1.0f);
+                    gs.flowNorm = std::clamp(stroke.flow * 0.01f, 0.0f, 1.0f);
+                    gs.densityNorm = std::clamp(stroke.density * 0.01f, 0.0f, 1.0f);
+                    gs.erase = stroke.erase ? 1u : 0u;
+                    gs.autoMask = stroke.autoMask ? 1u : 0u;
+                    gs.pointOffset = static_cast<uint32_t>(gpuPoints.size());
+                    gs.pointCount = static_cast<uint32_t>(stroke.points.size());
+                    lmComputeBrushStrokeBounds(stroke, fullWorkW, fullWorkH, gs.bbox);
+                    if (!stroke.erase && !stroke.points.empty()) {
+                        expandBbox(gs.bbox[0], gs.bbox[1], gs.bbox[2], gs.bbox[3]);
+                    }
+                    if (stroke.autoMask) {
+                        out.anyAutoMask = true;
+                    }
+                    for (const auto& pt : stroke.points) {
+                        LocalMaskGpuPoint gp{};
+                        gp.x = pt.x;
+                        gp.y = pt.y;
+                        if (precomputedAnchors != nullptr &&
+                            (anchorCursor * 4u + 3u) < precomputedAnchors->rgbaLum.size()) {
+                            gp.anchorR = precomputedAnchors->rgbaLum[anchorCursor * 4u + 0u];
+                            gp.anchorG = precomputedAnchors->rgbaLum[anchorCursor * 4u + 1u];
+                            gp.anchorB = precomputedAnchors->rgbaLum[anchorCursor * 4u + 2u];
+                            gp.anchorLum = precomputedAnchors->rgbaLum[anchorCursor * 4u + 3u];
+                        }
+                        ++anchorCursor;
+                        gpuPoints.push_back(gp);
+                    }
+                    gpuStrokes.push_back(gs);
+                }
+                break;
+            }
+            case MaskComponentKind::LuminanceRange: {
+                tightCandidate = false;
+                gc.p0[0] = comp.luminanceRange.low;
+                gc.p0[1] = comp.luminanceRange.high;
+                gc.p0[2] = comp.luminanceRange.lowFeather;
+                gc.p0[3] = comp.luminanceRange.highFeather;
+                break;
+            }
+            case MaskComponentKind::ColorRange: {
+                tightCandidate = false;
+                const float rangeScale = 0.25f + 1.50f * (comp.colorRange.range * 0.01f);
+                const float hueHalf = std::max(4.0f, (5.0f + 0.55f * comp.colorRange.hueRange) * rangeScale);
+                const float satHalf = std::max(0.05f, (0.08f + 0.44f * (comp.colorRange.satRange * 0.01f)) * rangeScale);
+                const float lumHalf = std::max(0.05f, (0.08f + 0.44f * (comp.colorRange.lumRange * 0.01f)) * rangeScale);
+                gc.p0[0] = comp.colorRange.srcHue;
+                gc.p0[1] = comp.colorRange.srcSaturation;
+                gc.p0[2] = comp.colorRange.srcLuminance;
+                gc.p0[3] = hueHalf;
+                gc.p1[0] = satHalf;
+                gc.p1[1] = lumHalf;
+                break;
+            }
+            case MaskComponentKind::LowSatProtect: {
+                tightCandidate = false;
+                gc.p0[0] = comp.lowSatProtect.threshold;
+                gc.p0[1] = comp.lowSatProtect.feather;
+                gc.p0[2] = std::clamp(comp.lowSatProtect.strength * 0.01f, 0.0f, 1.0f);
+                break;
+            }
+            }
+            gpuComponents.push_back(gc);
+        }
+
+        gl.componentCount = static_cast<uint32_t>(gpuComponents.size()) - gl.componentOffset;
+        if (tightCandidate && hasBoundedComp) {
+            gl.tightBboxValid = 1u;
+            gl.bbox[0] = bboxMinX;
+            gl.bbox[1] = bboxMinY;
+            gl.bbox[2] = bboxMaxX;
+            gl.bbox[3] = bboxMaxY;
+        } else if (tightCandidate && !hasBoundedComp) {
+            gl.tightBboxValid = 1u;
+            gl.bbox[0] = 1.0f;
+            gl.bbox[1] = 1.0f;
+            gl.bbox[2] = 0.0f;
+            gl.bbox[3] = 0.0f;
+        } else {
+            gl.tightBboxValid = 0u;
+            gl.bbox[0] = 0.0f;
+            gl.bbox[1] = 0.0f;
+            gl.bbox[2] = 1.0f;
+            gl.bbox[3] = 1.0f;
+        }
+
+        if (meta.hasSpatialOps) {
+            out.anySpatialOps = true;
+        }
+        gpuLayers.push_back(gl);
+        out.layers.push_back(meta);
+    }
+
+    if (gpuLayers.empty()) {
+        return false;
+    }
+
+    LocalMaskGpuHeader hdr{};
+    hdr.workWidth = static_cast<uint32_t>(workW);
+    hdr.workHeight = static_cast<uint32_t>(workH);
+    hdr.fullWorkWidth = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(fullWorkW))));
+    hdr.fullWorkHeight = static_cast<uint32_t>(std::max(1, static_cast<int>(std::lround(fullWorkH))));
+    hdr.roiRect[0] = roiOffsetX;
+    hdr.roiRect[1] = roiOffsetY;
+    hdr.roiRect[2] = roiScaleX;
+    hdr.roiRect[3] = roiScaleY;
+    hdr.layerCount = static_cast<uint32_t>(gpuLayers.size());
+    hdr.layersWordOffset = kLocalMaskGpuHeaderWords;
+    hdr.componentsWordOffset = hdr.layersWordOffset + hdr.layerCount * kLocalMaskGpuLayerWords;
+    hdr.strokesWordOffset = hdr.componentsWordOffset +
+        static_cast<uint32_t>(gpuComponents.size()) * kLocalMaskGpuComponentWords;
+    hdr.pointsWordOffset = hdr.strokesWordOffset +
+        static_cast<uint32_t>(gpuStrokes.size()) * kLocalMaskGpuStrokeWords;
+    hdr.totalWords = hdr.pointsWordOffset +
+        static_cast<uint32_t>(gpuPoints.size()) * kLocalMaskGpuPointWords;
+    hdr.totalPoints = static_cast<uint32_t>(gpuPoints.size());
+    hdr.flags = (out.anyAutoMask ? 1u : 0u) | (out.anySpatialOps ? 2u : 0u);
+
+    out.totalPoints = hdr.totalPoints;
+    out.words.reserve(hdr.totalWords);
+    lmAppendStructWords(hdr, out.words);
+    for (const auto& l : gpuLayers) lmAppendStructWords(l, out.words);
+    for (const auto& c : gpuComponents) lmAppendStructWords(c, out.words);
+    for (const auto& s : gpuStrokes) lmAppendStructWords(s, out.words);
+    for (const auto& p : gpuPoints) lmAppendStructWords(p, out.words);
+
+    uint64_t h = 14695981039346656037ULL;
+    for (uint32_t w : out.words) {
+        h ^= static_cast<uint64_t>(w);
+        h *= 1099511628211ULL;
+    }
+    out.descriptorHash = h;
+    return true;
+}
+
+// Cross-backend local masks shader body.
+// Callers define before pasting this body:
+//   LM_FN, LM_V2, LM_V3, LM_V4, LM_V2C(x,y), LM_V3C(x,y,z), LM_V4C(x,y,z,w),
+//   LM_LERP(a,b,t), LM_DESC_U(idx), LM_DESC_F(idx),
+//   LM_CTX_DECL, LM_CTX_ARG,
+//   LM_SRC_LOAD(ix, iy), LM_AUX_LOAD(ix, iy)
+inline std::string photoLocalMasksShaderBody() {
+    std::string out;
+    out.reserve(28000);
+    out.append(R"lm(
+LM_FN float lmClamp01(float x) {
+    return clamp(x, 0.0, 1.0);
+}
+LM_FN LM_V3 lmClamp01_v3(LM_V3 v) {
+    return clamp(v, LM_V3C(0.0, 0.0, 0.0), LM_V3C(1.0, 1.0, 1.0));
+}
+LM_FN float lmSafeSmoothstep(float e0, float e1, float x) {
+    if (e1 <= e0) return (x >= e1) ? 1.0 : 0.0;
+    float t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+LM_FN float lmExtLinearToSrgbScalar(float x) {
+    return (x <= 0.0031308) ? (12.92 * x) : (1.055 * pow(max(x, 0.0031308), 1.0 / 2.4) - 0.055);
+}
+LM_FN float lmExtSrgbToLinearScalar(float v) {
+    return (v <= 0.04045) ? (v / 12.92) : pow(max((v + 0.055) / 1.055, 0.04045 / 12.92 + 0.0001), 2.4);
+}
+LM_FN LM_V3 lmExtLinearToSrgb(LM_V3 c) {
+    return LM_V3C(lmExtLinearToSrgbScalar(c.x), lmExtLinearToSrgbScalar(c.y), lmExtLinearToSrgbScalar(c.z));
+}
+LM_FN LM_V3 lmExtSrgbToLinear(LM_V3 c) {
+    return LM_V3C(lmExtSrgbToLinearScalar(c.x), lmExtSrgbToLinearScalar(c.y), lmExtSrgbToLinearScalar(c.z));
+}
+LM_FN float lmRec709Luma(LM_V3 c) {
+    return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+}
+LM_FN float lmWrapHue360(float h) {
+    float w = h - 360.0 * floor(h / 360.0);
+    if (w < 0.0) w += 360.0;
+    if (w >= 360.0) w -= 360.0;
+    return w;
+}
+LM_FN LM_V3 lmRgbToHsb(LM_V3 rgb) {
+    float r = lmClamp01(rgb.x);
+    float g = lmClamp01(rgb.y);
+    float b = lmClamp01(rgb.z);
+    float maxC = max(r, max(g, b));
+    float minC = min(r, min(g, b));
+    float delta = maxC - minC;
+    float bright = maxC;
+    float sat = (maxC <= 0.0) ? 0.0 : (delta / maxC);
+    float hue = 0.0;
+    if (delta > 1.0e-6) {
+        float seg = 0.0;
+        if (maxC == r) {
+            seg = (g - b) / delta + ((g < b) ? 6.0 : 0.0);
+        } else if (maxC == g) {
+            seg = (b - r) / delta + 2.0;
+        } else {
+            seg = (r - g) / delta + 4.0;
+        }
+        hue = lmWrapHue360(seg * 60.0);
+    }
+    return LM_V3C(hue, sat, bright);
+}
+LM_FN LM_V3 lmRgbToHsl(LM_V3 rgb) {
+    float r = lmClamp01(rgb.x);
+    float g = lmClamp01(rgb.y);
+    float b = lmClamp01(rgb.z);
+    float mx = max(r, max(g, b));
+    float mn = min(r, min(g, b));
+    float d = mx - mn;
+    float l = 0.5 * (mx + mn);
+    float s = (d <= 1.0e-6) ? 0.0 : (d / max(1.0 - abs(2.0 * l - 1.0), 1.0e-6));
+    float h = 0.0;
+    if (d > 1.0e-6) {
+        float seg = 0.0;
+        if (mx == r) {
+            seg = (g - b) / d + ((g < b) ? 6.0 : 0.0);
+        } else if (mx == g) {
+            seg = (b - r) / d + 2.0;
+        } else {
+            seg = (r - g) / d + 4.0;
+        }
+        h = lmWrapHue360(seg * 60.0);
+    }
+    return LM_V3C(h, clamp(s, 0.0, 1.0), clamp(l, 0.0, 1.0));
+}
+LM_FN LM_V3 lmHslToRgb(LM_V3 hsl) {
+    float h = lmWrapHue360(hsl.x);
+    float s = lmClamp01(hsl.y);
+    float l = lmClamp01(hsl.z);
+    float C = (1.0 - abs(2.0 * l - 1.0)) * s;
+    float hp = h / 60.0;
+    float hMod2 = hp - 2.0 * floor(hp * 0.5);
+    float X = C * (1.0 - abs(hMod2 - 1.0));
+    float m = l - 0.5 * C;
+    LM_V3 rgb1 = LM_V3C(0.0, 0.0, 0.0);
+    if (hp < 1.0) rgb1 = LM_V3C(C, X, 0.0);
+    else if (hp < 2.0) rgb1 = LM_V3C(X, C, 0.0);
+    else if (hp < 3.0) rgb1 = LM_V3C(0.0, C, X);
+    else if (hp < 4.0) rgb1 = LM_V3C(0.0, X, C);
+    else if (hp < 5.0) rgb1 = LM_V3C(X, 0.0, C);
+    else rgb1 = LM_V3C(C, 0.0, X);
+    return lmClamp01_v3(LM_V3C(rgb1.x + m, rgb1.y + m, rgb1.z + m));
+}
+LM_FN float lmHsShadows(float value, float shadows) {
+    if (shadows == 0.0) return value;
+    float t = clamp(shadows, -1.0, 1.0);
+    float gamma = (t > 0.0) ? (1.0 - t * 0.5) : (1.0 + (-t) * 0.5);
+    return pow(max(clamp(value, 0.0, 1.0), 1.0e-7), gamma) * (value > 0.0 ? 1.0 : 0.0);
+}
+LM_FN float lmHsHighlights(float value, float highlights) {
+    if (highlights == 0.0) return value;
+    float t = clamp(highlights, -1.0, 1.0);
+    float inv = 1.0 - clamp(value, 0.0, 1.0);
+    float gamma = (t > 0.0) ? (1.0 - t * 0.5) : (1.0 + (-t) * 0.5);
+    float p = (inv > 0.0) ? pow(inv, gamma) : 0.0;
+    return 1.0 - p;
+}
+LM_FN LM_V3 lmApplyHighlightsShadows(LM_V3 pixel, float highlights, float shadows) {
+    if (highlights == 0.0 && shadows == 0.0) return pixel;
+    float luminance = lmRec709Luma(pixel);
+    float adjusted = lmHsHighlights(lmHsShadows(luminance, shadows), highlights);
+    if (luminance > 0.0) {
+        float ratio = adjusted / luminance;
+        return LM_V3C(pixel.x * ratio, pixel.y * ratio, pixel.z * ratio);
+    }
+    return LM_V3C(adjusted, adjusted, adjusted);
+}
+LM_FN LM_V3 lmApplyBlackWhite(LM_V3 pixel, float blackPoint, float whitePoint) {
+    if (blackPoint == 0.0 && whitePoint == 0.0) return pixel;
+    float y = lmRec709Luma(pixel);
+    float bT = clamp(y / 0.35, 0.0, 1.0);
+    float bSmooth = bT * bT * (3.0 - 2.0 * bT);
+    float wT = clamp((y - 0.65) / 0.35, 0.0, 1.0);
+    float wSmooth = wT * wT * (3.0 - 2.0 * wT);
+    float offset = 0.20 * (blackPoint * (1.0 - bSmooth) + whitePoint * wSmooth);
+    return lmClamp01_v3(LM_V3C(pixel.x + offset, pixel.y + offset, pixel.z + offset));
+}
+LM_FN float lmPchipSegment(float x, float x0, float x1, float y0, float y1, float m0, float m1) {
+    float t = clamp((x - x0) / max(x1 - x0, 1.0e-7), 0.0, 1.0);
+    float u = 1.0 - t;
+    float y = (1.0 + 2.0 * t) * u * u * y0 + t * u * u * m0
+        + t * t * (3.0 - 2.0 * t) * y1 - t * t * u * m1;
+    return clamp(y, y0, y1);
+}
+LM_FN float lmEvalLayerCurveScalar(uint layerBase, uint curveCount, float v LM_CTX_DECL) {
+    float x = lmClamp01(v);
+    float xFirst = LM_DESC_F(layerBase + 24u);
+    float yFirst = LM_DESC_F(layerBase + 26u);
+    if (x <= xFirst) return yFirst;
+    uint lastBase = layerBase + 24u + (curveCount - 1u) * 4u;
+    float xLast = LM_DESC_F(lastBase + 1u);
+    float yLast = LM_DESC_F(lastBase + 3u);
+    if (x >= xLast) return yLast;
+    for (uint i = 0u; i < curveCount; ++i) {
+        uint rOff = layerBase + 24u + i * 4u;
+        float x0 = LM_DESC_F(rOff + 0u);
+        float x1 = LM_DESC_F(rOff + 1u);
+        if (x <= x1 || (i + 1u) == curveCount) {
+            float y0 = LM_DESC_F(rOff + 2u);
+            float y1 = LM_DESC_F(rOff + 3u);
+            uint tOff = layerBase + 152u + i * 4u;
+            float m0 = LM_DESC_F(tOff + 0u);
+            float m1 = LM_DESC_F(tOff + 1u);
+            return lmPchipSegment(x, x0, x1, y0, y1, m0, m1);
+        }
+    }
+    return x;
+}
+LM_FN LM_V3 lmApplyToneAndColorPostDehaze(LM_V3 s, uint layerBase LM_CTX_DECL) {
+    float highlights = LM_DESC_F(layerBase + 5u);
+    float shadows = LM_DESC_F(layerBase + 6u);
+    float whitePoint = LM_DESC_F(layerBase + 7u);
+    float blackPoint = LM_DESC_F(layerBase + 8u);
+    float contrast = LM_DESC_F(layerBase + 9u);
+    float hueShift = LM_DESC_F(layerBase + 11u);
+    float saturation = LM_DESC_F(layerBase + 12u);
+    uint curveCount = LM_DESC_U(layerBase + 284u);
+
+    s = lmApplyHighlightsShadows(s, highlights, shadows);
+    s = lmClamp01_v3(s);
+    s = lmApplyBlackWhite(s, blackPoint, whitePoint);
+    if (contrast != 0.0) {
+        float cf = 1.0 + contrast * 0.6;
+        s = lmClamp01_v3(LM_V3C(
+            (s.x - 0.5) * cf + 0.5,
+            (s.y - 0.5) * cf + 0.5,
+            (s.z - 0.5) * cf + 0.5));
+    }
+    if (curveCount > 0u) {
+        s = LM_V3C(
+            lmEvalLayerCurveScalar(layerBase, curveCount, s.x LM_CTX_ARG),
+            lmEvalLayerCurveScalar(layerBase, curveCount, s.y LM_CTX_ARG),
+            lmEvalLayerCurveScalar(layerBase, curveCount, s.z LM_CTX_ARG));
+    }
+    if (hueShift != 0.0 || saturation != 0.0) {
+        LM_V3 hsl = lmRgbToHsl(s);
+        hsl.x = lmWrapHue360(hsl.x + hueShift);
+        hsl.y = lmClamp01(hsl.y * (1.0 + saturation));
+        s = lmHslToRgb(hsl);
+    }
+    return s;
+}
+)lm");
+    out.append(R"lm(
+LM_FN float lmEvalComponentWeight(
+    uint compBase,
+    float u,
+    float v,
+    float scaleX,
+    float scaleY,
+    LM_V3 srgb01,
+    float luma,
+    LM_V3 hsb,
+    uint strokesWordOffset,
+    uint pointsWordOffset
+    LM_CTX_DECL
+) {
+    uint kind = LM_DESC_U(compBase + 0u);
+    if (kind == 0u) {
+        // LinearGradient
+        float sx = LM_DESC_F(compBase + 8u);
+        float sy = LM_DESC_F(compBase + 9u);
+        float ex = LM_DESC_F(compBase + 10u);
+        float ey = LM_DESC_F(compBase + 11u);
+        float featherNorm = LM_DESC_F(compBase + 12u);
+        float dx = ex - sx;
+        float dy = ey - sy;
+        float len2 = dx * dx + dy * dy;
+        if (len2 <= 1.0e-10) return 0.0;
+        float t = ((u - sx) * dx + (v - sy) * dy) / len2;
+        float halfSpan = 0.5 * max(featherNorm, 1.0e-4);
+        return 1.0 - lmSafeSmoothstep(0.5 - halfSpan, 0.5 + halfSpan, t);
+    }
+    if (kind == 1u) {
+        // RadialGradient
+        float cx = LM_DESC_F(compBase + 8u);
+        float cy = LM_DESC_F(compBase + 9u);
+        float radX = max(LM_DESC_F(compBase + 10u), 1.0e-4);
+        float radY = max(LM_DESC_F(compBase + 11u), 1.0e-4);
+        float cosA = LM_DESC_F(compBase + 12u);
+        float sinA = LM_DESC_F(compBase + 13u);
+        float featherNorm = LM_DESC_F(compBase + 14u);
+        float midExp = LM_DESC_F(compBase + 15u);
+        float dx = u - cx;
+        float dy = v - cy;
+        float rx = dx * cosA + dy * sinA;
+        float ry = -dx * sinA + dy * cosA;
+        float ux = rx / radX;
+        float uy = ry / radY;
+        float d = sqrt(ux * ux + uy * uy);
+        if (d >= 1.0) return 0.0;
+        float inner = 1.0 - featherNorm;
+        if (d <= inner) return 1.0;
+        float t = clamp((d - inner) / max(1.0 - inner, 1.0e-4), 0.0, 1.0);
+        float tMid = (t > 0.0) ? pow(t, midExp) : 0.0;
+        return 0.5 * (1.0 + cos(3.1415926535897932 * tMid));
+    }
+    if (kind == 2u) {
+        // Brush
+        uint strokeCount = LM_DESC_U(compBase + 3u);
+        uint strokeOffset = LM_DESC_U(compBase + 5u);
+        float px = u * scaleX;
+        float py = v * scaleY;
+        float brushAlpha = 0.0;
+        for (uint si = 0u; si < strokeCount; ++si) {
+            uint sBase = strokesWordOffset + (strokeOffset + si) * 12u;
+            float bx0 = LM_DESC_F(sBase + 8u);
+            float by0 = LM_DESC_F(sBase + 9u);
+            float bx1 = LM_DESC_F(sBase + 10u);
+            float by1 = LM_DESC_F(sBase + 11u);
+            if (u < bx0 || u > bx1 || v < by0 || v > by1) continue;
+            float radius = max(LM_DESC_F(sBase + 0u), 1.0e-5);
+            float featherNorm = LM_DESC_F(sBase + 1u);
+            float flowNorm = LM_DESC_F(sBase + 2u);
+            float densityNorm = LM_DESC_F(sBase + 3u);
+            uint isErase = LM_DESC_U(sBase + 4u);
+            uint autoMask = LM_DESC_U(sBase + 5u);
+            uint ptOffset = LM_DESC_U(sBase + 6u);
+            uint ptCount = LM_DESC_U(sBase + 7u);
+            if (ptCount == 0u) continue;
+            float inner = 1.0 - featherNorm;
+            float strokeMax = 0.0;
+            if (ptCount == 1u) {
+                uint pBase = pointsWordOffset + ptOffset * 8u;
+                float ax = LM_DESC_F(pBase + 0u) * scaleX;
+                float ay = LM_DESC_F(pBase + 1u) * scaleY;
+                float dx = px - ax;
+                float dy = py - ay;
+                float dNorm = sqrt(dx * dx + dy * dy) / radius;
+                if (dNorm < 1.0) {
+                    float wSpat = (dNorm <= inner)
+                        ? 1.0
+                        : 0.5 * (1.0 + cos(3.1415926535897932 * clamp((dNorm - inner) / max(1.0 - inner, 1.0e-4), 0.0, 1.0)));
+                    float wEdge = 1.0;
+                    if (autoMask != 0u) {
+                        LM_V3 anc = LM_V3C(LM_DESC_F(pBase + 2u), LM_DESC_F(pBase + 3u), LM_DESC_F(pBase + 4u));
+                        float ancL = LM_DESC_F(pBase + 5u);
+                        LM_V3 dc = srgb01 - anc;
+                        float distC2 = dot(dc, dc);
+                        float dL = luma - ancL;
+                        float dea2 = 0.5 * distC2 + 0.5 * dL * dL;
+                        wEdge = exp(-dea2 / (2.0 * 0.14 * 0.14));
+                    }
+                    strokeMax = wSpat * wEdge;
+                }
+            } else {
+                for (uint pi = 0u; pi + 1u < ptCount; ++pi) {
+                    uint p0Base = pointsWordOffset + (ptOffset + pi) * 8u;
+                    uint p1Base = p0Base + 8u;
+                    float ax = LM_DESC_F(p0Base + 0u) * scaleX;
+                    float ay = LM_DESC_F(p0Base + 1u) * scaleY;
+                    float bx = LM_DESC_F(p1Base + 0u) * scaleX;
+                    float by = LM_DESC_F(p1Base + 1u) * scaleY;
+                    float abx = bx - ax;
+                    float aby = by - ay;
+                    float ab2 = abx * abx + aby * aby;
+                    float tSeg = (ab2 <= 1.0e-12) ? 0.0 : clamp(((px - ax) * abx + (py - ay) * aby) / ab2, 0.0, 1.0);
+                    float qx = ax + tSeg * abx;
+                    float qy = ay + tSeg * aby;
+                    float dx = px - qx;
+                    float dy = py - qy;
+                    float dNorm = sqrt(dx * dx + dy * dy) / radius;
+                    if (dNorm < 1.0) {
+                        float wSpat = (dNorm <= inner)
+                            ? 1.0
+                            : 0.5 * (1.0 + cos(3.1415926535897932 * clamp((dNorm - inner) / max(1.0 - inner, 1.0e-4), 0.0, 1.0)));
+                        float wEdge = 1.0;
+                        if (autoMask != 0u) {
+                            LM_V3 a0 = LM_V3C(LM_DESC_F(p0Base + 2u), LM_DESC_F(p0Base + 3u), LM_DESC_F(p0Base + 4u));
+                            LM_V3 a1 = LM_V3C(LM_DESC_F(p1Base + 2u), LM_DESC_F(p1Base + 3u), LM_DESC_F(p1Base + 4u));
+                            LM_V3 anc = LM_LERP(a0, a1, tSeg);
+                            float ancL = LM_LERP(LM_DESC_F(p0Base + 5u), LM_DESC_F(p1Base + 5u), tSeg);
+                            LM_V3 dc = srgb01 - anc;
+                            float distC2 = dot(dc, dc);
+                            float dL = luma - ancL;
+                            float dea2 = 0.5 * distC2 + 0.5 * dL * dL;
+                            wEdge = exp(-dea2 / (2.0 * 0.14 * 0.14));
+                        }
+                        strokeMax = max(strokeMax, wSpat * wEdge);
+                    }
+                }
+            }
+            float strokeVal = min(densityNorm, clamp(strokeMax * flowNorm * densityNorm, 0.0, 1.0));
+            if (isErase == 0u) {
+                brushAlpha = 1.0 - (1.0 - brushAlpha) * (1.0 - strokeVal);
+            } else {
+                brushAlpha = brushAlpha * (1.0 - strokeVal);
+            }
+        }
+        return clamp(brushAlpha, 0.0, 1.0);
+    }
+    if (kind == 3u) {
+        // LuminanceRange
+        float low = LM_DESC_F(compBase + 8u);
+        float high = LM_DESC_F(compBase + 9u);
+        float lowF = LM_DESC_F(compBase + 10u);
+        float highF = LM_DESC_F(compBase + 11u);
+        float lo = (low <= 0.0) ? 1.0 : ((lowF <= 0.0) ? (luma >= low ? 1.0 : 0.0) : lmSafeSmoothstep(max(0.0, low - lowF), low, luma));
+        float hi = (high >= 1.0) ? 1.0 : ((highF <= 0.0) ? (luma <= high ? 1.0 : 0.0) : (1.0 - lmSafeSmoothstep(high, min(1.0, high + highF), luma)));
+        return clamp(lo * hi, 0.0, 1.0);
+    }
+    if (kind == 4u) {
+        // ColorRange
+        float srcHue = LM_DESC_F(compBase + 8u);
+        float srcSat = LM_DESC_F(compBase + 9u);
+        float srcLum = LM_DESC_F(compBase + 10u);
+        float hueHalf = LM_DESC_F(compBase + 11u);
+        float satHalf = LM_DESC_F(compBase + 12u);
+        float lumHalf = LM_DESC_F(compBase + 13u);
+        float dh = abs(hsb.x - srcHue);
+        if (dh > 180.0) dh = 360.0 - dh;
+        float nh = min(1.0, dh / hueHalf);
+        float ns = min(1.0, abs(hsb.y - srcSat) / satHalf);
+        float nl = min(1.0, abs(hsb.z - srcLum) / lumHalf);
+        float d = min(1.0, sqrt(nh * nh + ns * ns + nl * nl));
+        return 1.0 - d * d * (3.0 - 2.0 * d);
+    }
+    // LowSatProtect (kind == 5)
+    float threshold = LM_DESC_F(compBase + 8u);
+    float feather = LM_DESC_F(compBase + 9u);
+    float strengthNorm = LM_DESC_F(compBase + 10u);
+    float rawProt = (threshold >= 1.0) ? 1.0 : (1.0 - lmSafeSmoothstep(threshold, threshold + max(feather, 1.0e-4), hsb.y));
+    return clamp(rawProt * strengthNorm, 0.0, 1.0);
+}
+)lm");
+    out.append(R"lm(
+LM_FN float lmEvalLayerWeight(
+    uint layerIndex,
+    float u,
+    float v,
+    LM_V3 baseLinearRgb
+    LM_CTX_DECL
+) {
+    uint fullW = LM_DESC_U(2u);
+    uint fullH = LM_DESC_U(3u);
+    float refDim = float(max(fullW, fullH));
+    float scaleX = float(fullW) / max(refDim, 1.0);
+    float scaleY = float(fullH) / max(refDim, 1.0);
+
+    uint layersWordOffset = LM_DESC_U(9u);
+    uint componentsWordOffset = LM_DESC_U(10u);
+    uint strokesWordOffset = LM_DESC_U(11u);
+    uint pointsWordOffset = LM_DESC_U(12u);
+
+    uint layerBase = layersWordOffset + layerIndex * 292u;
+    uint tightValid = LM_DESC_U(layerBase + 285u);
+    if (tightValid != 0u) {
+        float bx0 = LM_DESC_F(layerBase + 288u);
+        float by0 = LM_DESC_F(layerBase + 289u);
+        float bx1 = LM_DESC_F(layerBase + 290u);
+        float by1 = LM_DESC_F(layerBase + 291u);
+        if (u < bx0 || u > bx1 || v < by0 || v > by1) {
+            return 0.0;
+        }
+    }
+
+    LM_V3 srgb01 = lmClamp01_v3(lmExtLinearToSrgb(baseLinearRgb));
+    float luma = lmRec709Luma(srgb01);
+    LM_V3 hsb = lmRgbToHsb(srgb01);
+
+    uint compOffset = LM_DESC_U(layerBase + 280u);
+    uint compCount = LM_DESC_U(layerBase + 281u);
+    uint layerInv = LM_DESC_U(layerBase + 282u);
+    float amountNorm = LM_DESC_F(layerBase + 286u);
+
+    float layerAlpha = 0.0;
+    bool hasFirst = false;
+    for (uint ci = 0u; ci < compCount; ++ci) {
+        uint cBase = componentsWordOffset + (compOffset + ci) * 20u;
+        float rawW = lmEvalComponentWeight(
+            cBase, u, v, scaleX, scaleY, srgb01, luma, hsb, strokesWordOffset, pointsWordOffset LM_CTX_ARG);
+        if (LM_DESC_U(cBase + 2u) != 0u) {
+            rawW = 1.0 - rawW;
+        }
+        float cw = clamp(rawW * LM_DESC_F(cBase + 4u), 0.0, 1.0);
+        uint op = LM_DESC_U(cBase + 1u);
+        if (!hasFirst) {
+            layerAlpha = (op == 1u) ? 0.0 : cw;
+            hasFirst = true;
+        } else if (op == 0u) {
+            layerAlpha = 1.0 - (1.0 - layerAlpha) * (1.0 - cw);
+        } else if (op == 1u) {
+            layerAlpha = layerAlpha * (1.0 - cw);
+        } else {
+            layerAlpha = layerAlpha * cw;
+        }
+    }
+    if (!hasFirst) {
+        return (layerInv != 0u) ? amountNorm : 0.0;
+    }
+    if (layerInv != 0u) {
+        layerAlpha = 1.0 - layerAlpha;
+    }
+    return clamp(layerAlpha * amountNorm, 0.0, 1.0);
+}
+LM_FN LM_V3 lmNonSpatialLayerPixel(
+    int x,
+    int y,
+    uint width,
+    uint height,
+    uint layerIndex
+    LM_CTX_DECL
+) {
+    LM_V3 baseLin = LM_SRC_LOAD(x, y);
+    float u = LM_DESC_F(4u) + ((float(x) + 0.5) / float(max(width, 1u))) * LM_DESC_F(6u);
+    float v = LM_DESC_F(5u) + ((float(y) + 0.5) / float(max(height, 1u))) * LM_DESC_F(7u);
+    float finalW = lmEvalLayerWeight(layerIndex, u, v, baseLin LM_CTX_ARG);
+    if (finalW <= 1.0e-6) {
+        return baseLin;
+    }
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    float expMul = LM_DESC_F(layerBase + 0u);
+    LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
+    LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
+    LM_V3 extS = lmExtLinearToSrgb(expLin);
+    LM_V3 s = lmClamp01_v3(extS);
+    LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
+    float hrScale = LM_DESC_F(layerBase + 10u);
+    LM_V3 sAdj = lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
+    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale, sAdj.y + hr.y * hrScale, sAdj.z + hr.z * hrScale);
+    LM_V3 outLin = lmExtSrgbToLinear(outExt);
+    return LM_LERP(baseLin, outLin, finalW);
+}
+LM_FN LM_V3 lmPrepSrgbPixel(int x, int y, uint layerIndex LM_CTX_DECL) {
+    LM_V3 baseLin = LM_SRC_LOAD(x, y);
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    float expMul = LM_DESC_F(layerBase + 0u);
+    LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
+    LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
+    LM_V3 s = lmClamp01_v3(lmExtLinearToSrgb(expLin));
+    if (LM_DESC_F(layerBase + 4u) == 0.0) {
+        s = lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
+    }
+    return s;
+}
+LM_FN LM_V3 lmSpatialBlendPixel(
+    int x,
+    int y,
+    uint width,
+    uint height,
+    uint layerIndex
+    LM_CTX_DECL
+) {
+    LM_V3 baseLin = LM_SRC_LOAD(x, y);
+    float u = LM_DESC_F(4u) + ((float(x) + 0.5) / float(max(width, 1u))) * LM_DESC_F(6u);
+    float v = LM_DESC_F(5u) + ((float(y) + 0.5) / float(max(height, 1u))) * LM_DESC_F(7u);
+    float finalW = lmEvalLayerWeight(layerIndex, u, v, baseLin LM_CTX_ARG);
+    if (finalW <= 1.0e-6) {
+        return baseLin;
+    }
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    float expMul = LM_DESC_F(layerBase + 0u);
+    LM_V3 wbGain = LM_V3C(LM_DESC_F(layerBase + 1u), LM_DESC_F(layerBase + 2u), LM_DESC_F(layerBase + 3u));
+    LM_V3 expLin = LM_V3C(baseLin.x * expMul * wbGain.x, baseLin.y * expMul * wbGain.y, baseLin.z * expMul * wbGain.z);
+    LM_V3 extS = lmExtLinearToSrgb(expLin);
+    LM_V3 hr = max(extS - LM_V3C(1.0, 1.0, 1.0), LM_V3C(0.0, 0.0, 0.0));
+    float hrScale = LM_DESC_F(layerBase + 10u);
+    LM_V3 sAdj = LM_AUX_LOAD(x, y);
+    LM_V3 outExt = LM_V3C(sAdj.x + hr.x * hrScale, sAdj.y + hr.y * hrScale, sAdj.z + hr.z * hrScale);
+    LM_V3 outLin = lmExtSrgbToLinear(outExt);
+    return LM_LERP(baseLin, outLin, finalW);
+}
+)lm");
+    out.append(R"lm(
+LM_FN LM_V3 lmBlurHPixel(int x, int y, uint blurKind, int radius, float sigma LM_CTX_DECL) {
+    if (blurKind == 0u) {
+        float mn = 1.0;
+        for (int dx = -radius; dx <= radius; ++dx) {
+            LM_V3 p = LM_SRC_LOAD(x + dx, y);
+            mn = min(mn, min(p.x, min(p.y, p.z)));
+        }
+        return LM_V3C(mn, mn, mn);
+    }
+    float invTwoS2 = 0.5 / max(sigma * sigma, 1.0e-4);
+    LM_V3 accum = LM_V3C(0.0, 0.0, 0.0);
+    float sumW = 0.0;
+    for (int dx = -radius; dx <= radius; ++dx) {
+        float d = float(dx);
+        float w = exp(-d * d * invTwoS2);
+        accum = accum + LM_SRC_LOAD(x + dx, y) * w;
+        sumW += w;
+    }
+    return accum / max(sumW, 1.0e-6);
+}
+LM_FN LM_V3 lmBlurVApplyPixel(int x, int y, uint layerIndex, uint blurKind, int radius, float sigma LM_CTX_DECL) {
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    LM_V3 s = LM_SRC_LOAD(x, y);
+    if (blurKind == 0u) {
+        float dark = 1.0;
+        for (int dy = -radius; dy <= radius; ++dy) {
+            LM_V3 pH = LM_AUX_LOAD(x, y + dy);
+            dark = min(dark, pH.x);
+        }
+        float dehaze = LM_DESC_F(layerBase + 4u);
+        if (dehaze > 0.0) {
+            float t = max(0.15, 1.0 - dehaze * 0.85 * dark);
+            s = lmClamp01_v3((s - LM_V3C(0.95, 0.95, 0.95)) / t + LM_V3C(0.95, 0.95, 0.95));
+        } else if (dehaze < 0.0) {
+            float k = (-dehaze) * 0.65 * (1.0 - dark);
+            s = lmClamp01_v3(LM_LERP(s, LM_V3C(0.95, 0.95, 0.95), k));
+        }
+        return lmApplyToneAndColorPostDehaze(s, layerBase LM_CTX_ARG);
+    }
+    float invTwoS2 = 0.5 / max(sigma * sigma, 1.0e-4);
+    LM_V3 accum = LM_V3C(0.0, 0.0, 0.0);
+    float sumW = 0.0;
+    for (int dy = -radius; dy <= radius; ++dy) {
+        float d = float(dy);
+        float w = exp(-d * d * invTwoS2);
+        accum = accum + LM_AUX_LOAD(x, y + dy) * w;
+        sumW += w;
+    }
+    LM_V3 blurred = accum / max(sumW, 1.0e-6);
+    if (blurKind == 1u) {
+        // clarity
+        float clarity = LM_DESC_F(layerBase + 14u);
+        float l = lmRec709Luma(s);
+        float midtoneMask = 4.0 * l * (1.0 - l);
+        LM_V3 detail = s - blurred;
+        return lmClamp01_v3(s + detail * (clarity * 0.45 * midtoneMask));
+    }
+    if (blurKind == 2u) {
+        // texture
+        float textureAmt = LM_DESC_F(layerBase + 15u);
+        return lmClamp01_v3(s + (s - blurred) * (textureAmt * 0.55));
+    }
+    // sharpening (blurKind == 3u)
+    float sharpen = LM_DESC_F(layerBase + 16u);
+    if (sharpen > 0.0) {
+        LM_V3 detail = s - blurred;
+        float mag = sqrt(dot(detail, detail));
+        float mask = lmSafeSmoothstep(0.002, 0.012, mag);
+        return lmClamp01_v3(s + detail * (sharpen * 1.25 * mask));
+    }
+    return lmClamp01_v3(LM_LERP(s, blurred, clamp(-sharpen, 0.0, 1.0)));
+}
+LM_FN LM_V3 lmDenoise5x5Pixel(int x, int y, uint layerIndex LM_CTX_DECL) {
+    uint layerBase = LM_DESC_U(9u) + layerIndex * 292u;
+    float denoise = clamp(LM_DESC_F(layerBase + 13u), 0.0, 1.0);
+    LM_V3 center = LM_SRC_LOAD(x, y);
+    if (denoise <= 0.0) return center;
+    float lCenter = lmRec709Luma(center);
+    float invTwoSs2 = 0.5 / (1.6 * 1.6);
+    float sigmaR = 0.04 + 0.14 * denoise;
+    float invTwoSr2 = 0.5 / (sigmaR * sigmaR);
+    LM_V3 accum = LM_V3C(0.0, 0.0, 0.0);
+    float sumW = 0.0;
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            LM_V3 q = LM_SRC_LOAD(x + dx, y + dy);
+            float lq = lmRec709Luma(q);
+            float dL = lq - lCenter;
+            float dist2 = float(dx * dx + dy * dy);
+            float w = exp(-dist2 * invTwoSs2 - (dL * dL) * invTwoSr2);
+            accum = accum + q * w;
+            sumW += w;
+        }
+    }
+    LM_V3 filtered = accum / max(sumW, 1.0e-6);
+    return lmClamp01_v3(LM_LERP(center, filtered, denoise));
+}
+LM_FN LM_V4 lmSampleAnchorColor(float u, float v, uint width, uint height LM_CTX_DECL) {
+    float wF = float(max(width, 1u));
+    float hF = float(max(height, 1u));
+    float fx = clamp(u, 0.0, 1.0) * wF - 0.5;
+    float fy = clamp(v, 0.0, 1.0) * hF - 0.5;
+    int x0 = int(floor(fx));
+    int y0 = int(floor(fy));
+    float tx = clamp(fx - float(x0), 0.0, 1.0);
+    float ty = clamp(fy - float(y0), 0.0, 1.0);
+    LM_V3 c00 = LM_SRC_LOAD(x0, y0);
+    LM_V3 c10 = LM_SRC_LOAD(x0 + 1, y0);
+    LM_V3 c01 = LM_SRC_LOAD(x0, y0 + 1);
+    LM_V3 c11 = LM_SRC_LOAD(x0 + 1, y0 + 1);
+    LM_V3 c0 = LM_LERP(c00, c10, tx);
+    LM_V3 c1 = LM_LERP(c01, c11, tx);
+    LM_V3 lin = LM_LERP(c0, c1, ty);
+    LM_V3 srgb = lmClamp01_v3(lmExtLinearToSrgb(lin));
+    float l = lmRec709Luma(srgb);
+    return LM_V4C(srgb.x, srgb.y, srgb.z, l);
+}
+)lm");
+    return out;
+}
+
+} // namespace sony2fuji

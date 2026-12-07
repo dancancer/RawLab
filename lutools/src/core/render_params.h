@@ -211,6 +211,12 @@ struct RenderParams {
     uint32_t previewLongEdge = 0;
     RenderIntent intent = RenderIntent::Final;
 
+    const LocalMaskPreparedAnchors* precomputedLocalMaskAnchors = nullptr;
+
+    bool hasPreLookLinearStages() const noexcept {
+        return spotHeal.active() || localMasks.active();
+    }
+
     bool needsToneAdjustments() const noexcept {
         return exposureEV != 0.0f || brightness != 1.0f ||
                contrast != 1.0f || saturation != 1.0f ||
@@ -283,7 +289,7 @@ struct RenderParams {
                hsl.valid() && toneControls.valid() && colorGrading.valid() &&
                calibration.valid() && pointColor.valid() && selectiveColor.valid() &&
                bw.valid() && sharpenV2.valid() && defringe.valid() &&
-               localMasks.valid() && spotHeal.valid() &&
+               localMasks.valid() && localMasks.gpuSupported() && spotHeal.valid() &&
                customCurve.gpuSupported() && !(customCurve.custom() && toneCurve != 0.0f) &&
                channelCurves[0].gpuSupported() && channelCurves[1].gpuSupported() && channelCurves[2].gpuSupported() &&
                parametricCurve.valid() &&

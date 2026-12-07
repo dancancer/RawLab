@@ -2,6 +2,7 @@
 
 #include "gpu/photo_color_grading_shader.h"
 #include "gpu/photo_color_science_shader.h"
+#include "gpu/photo_local_masks_shader.h"
 #include "gpu/photo_log_shader.h"
 #include "gpu/photo_spatial_shader.h"
 #include "gpu/photo_tone_curve_shader.h"
@@ -2380,6 +2381,106 @@ kernel void chromaCoarseFinalize(
     float norm = sqrt(dot(corr, corr));
     float limit = 0.5f * profile.sigma * 0.35f * profile.confidence;
     ab[gid] = base + corr * min(1.0f, limit / max(norm, 1e-8f));
+}
+
+struct LocalMaskDispatchParams {
+    uint width;
+    uint height;
+    uint rowOffset;
+    uint rows;
+    uint srcRowOffset;
+    uint auxRowOffset;
+    uint layerIndex;
+    uint passMode;
+    uint blurKind;
+    uint blurRadius;
+    float blurSigma;
+    uint auxRows;
+    uint srcRows;
+    uint dstWidth;
+    uint dstHeight;
+    uint totalPoints;
+};
+
+inline float3 lmLoadPixel(device const packed_float3* buf, int x, int y, uint w, uint h) {
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
+    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    return float3(buf[cy * w + cx]);
+}
+
+#define LM_FN inline
+#define LM_V2 float2
+#define LM_V3 float3
+#define LM_V4 float4
+#define LM_V2C(x, y) float2((x), (y))
+#define LM_V3C(x, y, z) float3((x), (y), (z))
+#define LM_V4C(x, y, z, w) float4((x), (y), (z), (w))
+#define LM_LERP(a, b, t) mix((a), (b), (t))
+#define LM_DESC_U(idx) lmDesc[(idx)]
+#define LM_DESC_F(idx) as_type<float>(lmDesc[(idx)])
+#define LM_CTX_DECL , device const uint* lmDesc, device const packed_float3* lmSrc, device const packed_float3* lmAux, constant LocalMaskDispatchParams& lmP
+#define LM_CTX_ARG , lmDesc, lmSrc, lmAux, lmP
+#define LM_SRC_LOAD(ix, iy) lmLoadPixel(lmSrc, (ix), (iy), lmP.width, lmP.height)
+#define LM_AUX_LOAD(ix, iy) lmLoadPixel(lmAux, (ix), (iy), lmP.width, lmP.height)
+)metal" + photoLocalMasksShaderBody() + R"metal(
+#undef LM_FN
+#undef LM_V2
+#undef LM_V3
+#undef LM_V4
+#undef LM_V2C
+#undef LM_V3C
+#undef LM_V4C
+#undef LM_LERP
+#undef LM_DESC_U
+#undef LM_DESC_F
+#undef LM_CTX_DECL
+#undef LM_CTX_ARG
+#undef LM_SRC_LOAD
+#undef LM_AUX_LOAD
+
+kernel void localMasksExecute(
+    constant LocalMaskDispatchParams& lmP [[buffer(0)]],
+    device const packed_float3* lmSrc [[buffer(1)]],
+    device packed_float3* lmDst [[buffer(2)]],
+    device const packed_float3* lmAux [[buffer(3)]],
+    device const uint* lmDesc [[buffer(4)]],
+    uint gid [[thread_position_in_grid]]) {
+    uint count = lmP.width * lmP.height;
+    if (gid >= count) return;
+    int x = int(gid % lmP.width);
+    int y = int(gid / lmP.width);
+    float3 out = float3(0.0f);
+    if (lmP.passMode == 0u) {
+        out = lmNonSpatialLayerPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmP);
+    } else if (lmP.passMode == 1u) {
+        out = lmPrepSrgbPixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmP);
+    } else if (lmP.passMode == 2u) {
+        out = lmBlurHPixel(x, y, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmP);
+    } else if (lmP.passMode == 3u) {
+        out = lmBlurVApplyPixel(x, y, lmP.layerIndex, lmP.blurKind, int(lmP.blurRadius), lmP.blurSigma, lmDesc, lmSrc, lmAux, lmP);
+    } else if (lmP.passMode == 4u) {
+        out = lmDenoise5x5Pixel(x, y, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmP);
+    } else {
+        out = lmSpatialBlendPixel(x, y, lmP.width, lmP.height, lmP.layerIndex, lmDesc, lmSrc, lmAux, lmP);
+    }
+    lmDst[gid] = packed_float3(out);
+}
+
+kernel void localMasksSampleAnchors(
+    constant LocalMaskDispatchParams& lmP [[buffer(0)]],
+    device const packed_float3* lmSrc [[buffer(1)]],
+    device uint* lmDescRW [[buffer(2)]],
+    uint gid [[thread_position_in_grid]]) {
+    if (gid >= lmP.totalPoints) return;
+    uint ptsOff = lmDescRW[12u];
+    uint pBase = ptsOff + gid * 8u;
+    float u = as_type<float>(lmDescRW[pBase + 0u]);
+    float v = as_type<float>(lmDescRW[pBase + 1u]);
+    float4 anc = lmSampleAnchorColor(u, v, lmP.width, lmP.height, lmDescRW, lmSrc, lmSrc, lmP);
+    lmDescRW[pBase + 2u] = as_type<uint>(anc.x);
+    lmDescRW[pBase + 3u] = as_type<uint>(anc.y);
+    lmDescRW[pBase + 4u] = as_type<uint>(anc.z);
+    lmDescRW[pBase + 5u] = as_type<uint>(anc.w);
 }
 )metal";
     return source;

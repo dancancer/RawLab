@@ -51,10 +51,12 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
 
     bool curvesGpuUnsupported = false;
     if (facts.gpuBackendCompiled) {
-        curvesGpuUnsupported = !facts.masterCurveGpuSupported || !facts.channelCurvesGpuSupported;
+        curvesGpuUnsupported = !facts.masterCurveGpuSupported || !facts.channelCurvesGpuSupported ||
+            (f.localMasks && !facts.localMaskCurveGpuSupported);
         admission.cpuOnlyStages = curvesGpuUnsupported;
     } else {
-        curvesGpuUnsupported = f.channelCurves || !facts.masterCurveGpuSupported;
+        curvesGpuUnsupported = f.channelCurves || !facts.masterCurveGpuSupported ||
+            (f.localMasks && !facts.localMaskCurveGpuSupported);
         admission.cpuOnlyStages = f.stagedOperatorActive() || curvesGpuUnsupported || f.masterCurve;
     }
     const auto cpuStageFallbackReason = [&]() {
