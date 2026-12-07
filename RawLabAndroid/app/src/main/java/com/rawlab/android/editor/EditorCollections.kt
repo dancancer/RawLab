@@ -51,6 +51,7 @@ internal class EditorCollections(private val storage: PhotoStorage, parentScope:
     }
     fun photo(id: String) = imported[id]
     fun owns(file: File) = imported.values.any { it.file == file } || deferredRelease.containsKey(file.absolutePath)
+    fun ownedFiles(): Set<File> = (imported.values.map { it.file } + deferredRelease.values.map { it.file }).toSet()
     fun releaseDeferred() {
         deferredRelease.entries.removeAll { (_, photo) ->
             if (imported.values.any { it.file == photo.file }) true

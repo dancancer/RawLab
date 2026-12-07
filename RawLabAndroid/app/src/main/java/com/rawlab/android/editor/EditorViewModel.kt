@@ -769,6 +769,48 @@ class EditorViewModel internal constructor(
     fun closeBatch() = batchHolder.closeBatch()
     fun onBackground() = previewCoordinator.onBackground()
 
+    internal fun protectedWorkingCopyFiles(): Set<File> {
+        val result = LinkedHashSet<File>()
+        state.value.photo?.file?.let(result::add)
+        result.addAll(collectionHolder.ownedFiles())
+        batch.value?.state?.value?.job?.let { job ->
+            result.add(job.source.sourceFile)
+            job.source.lookFile?.let(result::add)
+            for (row in job.rows) {
+                result.add(row.target.sourceFile)
+                row.target.frozen?.lookFile?.let(result::add)
+            }
+        }
+        for (job in pendingBatch.value) {
+            result.add(job.source.sourceFile)
+            job.source.lookFile?.let(result::add)
+            for (row in job.rows) {
+                result.add(row.target.sourceFile)
+                row.target.frozen?.lookFile?.let(result::add)
+            }
+        }
+        return result
+    }
+
+    suspend fun inspectLocalImportedCopiesBytes(): Long = withContext(dependencies.ioDispatcher) {
+        com.rawlab.android.photo.SettingsCacheCleaner.inspectLocalImportedCopiesBytes(
+            cacheDir = appContext.cacheDir,
+            journalRoot = File(appContext.filesDir, "RawLab/BatchJobs"),
+            protectedFiles = protectedWorkingCopyFiles(),
+            includeSystemPhotoImports = systemPhotoRequests.value.isEmpty() && state.value.operation == Operation.NONE,
+        )
+    }
+
+    suspend fun clearLocalImportedCopiesCache(): Long = withContext(dependencies.ioDispatcher) {
+        if (state.value.operation != Operation.NONE || collection.value.busy || batch.value != null) 0L
+        else com.rawlab.android.photo.SettingsCacheCleaner.clearLocalImportedCopies(
+            cacheDir = appContext.cacheDir,
+            journalRoot = File(appContext.filesDir, "RawLab/BatchJobs"),
+            protectedFiles = protectedWorkingCopyFiles(),
+            includeSystemPhotoImports = systemPhotoRequests.value.isEmpty(),
+        )
+    }
+
     override fun onCleared() {
         appContext.unregisterComponentCallbacks(memoryCallbacks)
         clearSharpenMaskPreviewCache()

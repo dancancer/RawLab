@@ -409,7 +409,7 @@ struct MacAIDenoiseControls: View {
     }
 }
 
-private struct MacAIModelLicenseSheet: View {
+struct MacAIModelLicenseSheet: View {
     @Environment(\.dismiss) private var dismiss
     let installedDirectory: URL?
 

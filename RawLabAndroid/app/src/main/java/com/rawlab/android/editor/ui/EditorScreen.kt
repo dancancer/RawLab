@@ -46,14 +46,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.text.format.Formatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 import com.rawlab.android.R
-import com.rawlab.android.about.LanguageMenu
 import com.rawlab.android.analytics.UsageFilmKind
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.*
@@ -74,8 +70,6 @@ import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.camera.CameraOriginalsSummary
 import com.rawlab.android.photo.PhotoInfo
 import com.rawlab.android.photo.PhotoInfoReader
-import com.rawlab.android.photo.RetainedCopiesSummary
-import com.rawlab.android.photo.SystemPhotoStore
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRRenditionSettings
@@ -156,6 +150,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+    onSettings: () -> Unit = {},
 ) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
         listOf(it.comparisonEnabled, it.preferredMode.ordinal, it.margins, it.infoMode, it.purePreview)
@@ -191,7 +186,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     var resetError by remember { mutableStateOf<Int?>(null) }
     var pendingLeave by remember(state.photo?.identity, state.photo?.file?.absolutePath) { mutableStateOf<(() -> Unit)?>(null) }
     var pendingSystemPhoto by remember { mutableStateOf<SystemPhotoOpenRequest?>(null) }
-    var settings by rememberSaveable { mutableStateOf(false) }
     var adjusting by remember { mutableStateOf(false) }
     LaunchedEffect(tool) { if (tool == 9) tool = 8 }
     LaunchedEffect(state.edits.isHDREditing) { if (quickPresetsVisible) onClosePresets(); tool = if (state.edits.isHDREditing) 2 else EditorAdjustmentRules.normalizeTool(tool, false) }
@@ -199,6 +193,13 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("editor", android.content.Context.MODE_PRIVATE) }
     var haptics by rememberSaveable { mutableStateOf(preferences.getBoolean("haptics", true)) }
+    DisposableEffect(preferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "haptics") haptics = prefs.getBoolean("haptics", true)
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     fun leave(action: () -> Unit) {
         if (pendingAll) return
         onCancelAdjustment()
@@ -352,29 +353,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         }) }
     val sourceKey = "${state.photo?.identity?.value}:${state.photo?.file?.absolutePath}"
     val liveSourceKey by rememberUpdatedState(sourceKey)
-    if (settings) AlertDialog(onDismissRequest = { settings = false }, title = { Text(stringResource(R.string.editor_settings)) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.gpu_auto), Modifier.weight(1f))
-                Switch(state.gpuEnabled, onGpuChange, enabled = state.operation == Operation.NONE)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.adjustment_haptics), Modifier.weight(1f))
-                Switch(haptics, { haptics = it; preferences.edit().putBoolean("haptics", it).apply() })
-            }
-            LanguageMenu()
-            HorizontalDivider()
-            SystemPhotoStorageSection(
-                enabled = state.operation == Operation.NONE && systemPhotoRequest == null,
-                directory = remember(context) { File(context.filesDir, "system-photos") },
-            )
-            CameraOriginalsStorageSection(
-                enabled = state.operation == Operation.NONE && systemPhotoRequest == null,
-                inspect = cameraOriginalsInspect,
-                pending = cameraOriginalsPending,
-                prune = cameraOriginalsPrune,
-            )
-        } }, confirmButton = { TextButton(onClick = { settings = false }) { Text(stringResource(R.string.confirm)) } })
     val liveTarget by rememberUpdatedState(hslTarget)
     val hdrMode = state.edits.isHDREditing
     val liveHDRMode by rememberUpdatedState(hdrMode)
@@ -458,8 +436,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         onDispose { lifecycle.removeObserver(observer); view = view.cancelHold(); liveTarget.cancel(); liveWbProbe.cancel(); livePointColorProbe.cancel() }
     }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(windowFocused, menu, settings, zoomMenu, pendingLeave, preparedReset, state.recoverUnusableRecord, state.operation) {
-        if (!windowFocused || menu || settings || zoomMenu || pendingLeave != null || preparedReset != null || state.recoverUnusableRecord || state.operation != Operation.NONE) { view = view.cancelHold(); liveTarget.cancel(); liveWbProbe.cancel(); livePointColorProbe.cancel() }
+    LaunchedEffect(windowFocused, menu, zoomMenu, pendingLeave, preparedReset, state.recoverUnusableRecord, state.operation) {
+        if (!windowFocused || menu || zoomMenu || pendingLeave != null || preparedReset != null || state.recoverUnusableRecord || state.operation != Operation.NONE) { view = view.cancelHold(); liveTarget.cancel(); liveWbProbe.cancel(); livePointColorProbe.cancel() }
     }
     BackHandler(quickPresetsVisible) { onClosePresets() }
     BackHandler(view.purePreview) { togglePure() }
@@ -726,6 +704,15 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         }, navigationIcon = {
             ToolIcon(if (state.photo != null) Icons.AutoMirrored.Outlined.ArrowBack else AppIcons.Outlined.PhotoLibrary, R.string.open_album, state.operation == Operation.NONE) { leave(onAlbum) }
         }, actions = {
+            if (state.photo == null) {
+                IconButton(
+                    onClick = { leave(onSettings) },
+                    enabled = state.operation == Operation.NONE,
+                    modifier = Modifier.testTag("editor.settings.toolbar"),
+                ) {
+                    Icon(AppIcons.Outlined.Settings, contentDescription = stringResource(R.string.app_settings))
+                }
+            }
             IconButton(onClick = { onCancelAdjustment(); onCamera() }, enabled = state.operation == Operation.NONE,
                 modifier = Modifier.testTag("editor-camera")) {
                 Icon(AppIcons.Outlined.CameraAlt, stringResource(R.string.camera_title))
@@ -800,14 +787,18 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     DropdownMenuItem(text = { Text(stringResource(R.string.editor_zoom_display)) }, enabled = state.preview != null && state.draft == null,
                         leadingIcon = { Icon(AppIcons.Outlined.ZoomIn, null) }, onClick = { menu = false; zoomMenu = true })
                     HorizontalDivider()
-                    DropdownMenuItem(text = { Text(stringResource(R.string.editor_settings)) },
-                        leadingIcon = { Icon(Icons.Outlined.Settings, null) }, onClick = { menu = false; settings = true })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.app_settings)) },
+                        modifier = Modifier.testTag("editor.settings.menu"),
+                        leadingIcon = { Icon(AppIcons.Outlined.Settings, null) },
+                        onClick = { menu = false; leave(onSettings) },
+                    )
                     DropdownMenuItem(text = { Text(stringResource(R.string.licenses)) },
                         leadingIcon = { Icon(AppIcons.Outlined.Description, null) }, onClick = { menu = false; leave(onLicenses) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.about_rawlab)) },
                         leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { menu = false; leave(onAbout) })
                     if (updateVersion != null) DropdownMenuItem(text = { Text(stringResource(R.string.view_update)) },
-                        leadingIcon = { Icon(AppIcons.Outlined.SystemUpdate, null) }, onClick = { menu = false; leave(onAbout) })
+                        leadingIcon = { Icon(AppIcons.Outlined.SystemUpdate, null) }, onClick = { menu = false; leave(onSettings) })
                 }
                 DropdownMenu(zoomMenu, { zoomMenu = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.zoom_fit)) }, onClick = { zoomMenu = false; photoCanvas.view = com.rawlab.android.editor.canvas.PhotoViewTransform() })
@@ -1078,263 +1069,6 @@ internal fun HDRCameraDevelopmentRows(settings: HDRCameraDevelopmentSettings, en
         TextButton(onClick = { apply(draft) }, enabled = enabled && draft != settings, modifier = Modifier.testTag("hdr-camera-apply")) {
             Text(stringResource(R.string.adjustment_apply))
         }
-    }
-}
-
-private sealed interface StorageCleanupFeedback {
-    data class Cleared(val fileCount: Int, val totalBytes: Long) : StorageCleanupFeedback
-    data object Failed : StorageCleanupFeedback
-}
-
-@Composable
-private fun SystemPhotoStorageSection(enabled: Boolean, directory: File) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var summary by remember(directory) { mutableStateOf<RetainedCopiesSummary?>(null) }
-    var loading by remember(directory) { mutableStateOf(true) }
-    var clearing by remember(directory) { mutableStateOf(false) }
-    var confirmTarget by remember(directory) { mutableStateOf<RetainedCopiesSummary?>(null) }
-    var feedback by remember(directory) { mutableStateOf<StorageCleanupFeedback?>(null) }
-    LaunchedEffect(directory) {
-        loading = true
-        try {
-            summary = withContext(Dispatchers.IO) { SystemPhotoStore.inspectRetainedCopies(directory) }
-        } catch (_: IOException) {
-            summary = null
-            feedback = StorageCleanupFeedback.Failed
-        } finally {
-            loading = false
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.storage_section_title), style = MaterialTheme.typography.titleSmall)
-        summary?.let { current ->
-            Text(
-                stringResource(
-                    R.string.storage_system_photo_copies_summary,
-                    current.fileCount,
-                    Formatter.formatShortFileSize(context, current.totalBytes),
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("settings-system-photos-summary"),
-            )
-        }
-        OutlinedButton(
-            onClick = {
-                scope.launch {
-                    loading = true
-                    feedback = null
-                    try {
-                        val latest = withContext(Dispatchers.IO) { SystemPhotoStore.inspectRetainedCopies(directory) }
-                        summary = latest
-                        confirmTarget = latest
-                    } catch (_: IOException) {
-                        feedback = StorageCleanupFeedback.Failed
-                    } finally {
-                        loading = false
-                    }
-                }
-            },
-            enabled = enabled && !loading && !clearing,
-            modifier = Modifier.testTag("settings-clear-system-photos"),
-        ) {
-            Text(stringResource(R.string.storage_clear_system_photo_copies))
-        }
-        when (val currentFeedback = feedback) {
-            is StorageCleanupFeedback.Cleared -> Text(
-                stringResource(
-                    R.string.storage_clear_system_photo_copies_done,
-                    currentFeedback.fileCount,
-                    Formatter.formatShortFileSize(context, currentFeedback.totalBytes),
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("settings-system-photos-feedback"),
-            )
-            StorageCleanupFeedback.Failed -> Text(
-                stringResource(R.string.storage_clear_system_photo_copies_failed),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("settings-system-photos-feedback"),
-            )
-            null -> Unit
-        }
-    }
-    confirmTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!clearing) confirmTarget = null },
-            title = { Text(stringResource(R.string.storage_clear_system_photo_copies)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.storage_clear_system_photo_copies_confirm,
-                        target.fileCount,
-                        Formatter.formatShortFileSize(context, target.totalBytes),
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            clearing = true
-                            try {
-                                val cleared = withContext(Dispatchers.IO) { SystemPhotoStore.clearRetainedCopies(directory) }
-                                val refreshed = withContext(Dispatchers.IO) {
-                                    runCatching { SystemPhotoStore.inspectRetainedCopies(directory) }
-                                        .getOrDefault(RetainedCopiesSummary(0, 0L))
-                                }
-                                summary = refreshed
-                                feedback = StorageCleanupFeedback.Cleared(cleared.fileCount, cleared.totalBytes)
-                            } catch (_: IOException) {
-                                val refreshed = withContext(Dispatchers.IO) {
-                                    runCatching { SystemPhotoStore.inspectRetainedCopies(directory) }.getOrNull()
-                                }
-                                if (refreshed != null) summary = refreshed
-                                feedback = StorageCleanupFeedback.Failed
-                            } finally {
-                                clearing = false
-                                confirmTarget = null
-                            }
-                        }
-                    },
-                    enabled = !clearing,
-                    modifier = Modifier.testTag("settings-clear-system-photos-confirm"),
-                ) {
-                    Text(stringResource(R.string.storage_clear_confirm_action))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { confirmTarget = null },
-                    enabled = !clearing,
-                    modifier = Modifier.testTag("settings-clear-system-photos-cancel"),
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
-}
-
-// Q6：相机原件不自动删，这里是设置区里的手动清理入口。入口经 CameraImportViewModel 走
-// storeLock 与传输互斥，清理后重新加载 jobs，相机页与磁盘记录保持同步（B2.4）；
-// 确认框按「将要删除」的待清理条目计数（Should 5），摘要行仍显示目录总量。
-@Composable
-private fun CameraOriginalsStorageSection(enabled: Boolean,
-    inspect: suspend () -> CameraOriginalsSummary?,
-    pending: suspend () -> CameraOriginalsSummary?,
-    prune: suspend () -> CameraOriginalsSummary?,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var summary by remember { mutableStateOf<CameraOriginalsSummary?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var clearing by remember { mutableStateOf(false) }
-    var confirmTarget by remember { mutableStateOf<CameraOriginalsSummary?>(null) }
-    var feedback by remember { mutableStateOf<StorageCleanupFeedback?>(null) }
-    LaunchedEffect(Unit) {
-        loading = true
-        summary = inspect()
-        if (summary == null) feedback = StorageCleanupFeedback.Failed
-        loading = false
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        summary?.let { current ->
-            Text(
-                stringResource(
-                    R.string.storage_camera_originals_summary,
-                    current.fileCount,
-                    Formatter.formatShortFileSize(context, current.totalBytes),
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("settings-camera-originals-summary"),
-            )
-        }
-        OutlinedButton(
-            onClick = {
-                scope.launch {
-                    loading = true
-                    feedback = null
-                    // 确认框统计将删除的待清理条目，摘要行保留目录总量。
-                    val latest = inspect()
-                    val target = pending()
-                    summary = latest
-                    confirmTarget = if (latest == null || target == null) null else target
-                    if (latest == null || target == null) feedback = StorageCleanupFeedback.Failed
-                    loading = false
-                }
-            },
-            enabled = enabled && !loading && !clearing,
-            modifier = Modifier.testTag("settings-clear-camera-originals"),
-        ) {
-            Text(stringResource(R.string.storage_clear_camera_originals))
-        }
-        when (val currentFeedback = feedback) {
-            is StorageCleanupFeedback.Cleared -> Text(
-                stringResource(
-                    R.string.storage_clear_camera_originals_done,
-                    currentFeedback.fileCount,
-                    Formatter.formatShortFileSize(context, currentFeedback.totalBytes),
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("settings-camera-originals-feedback"),
-            )
-            StorageCleanupFeedback.Failed -> Text(
-                stringResource(R.string.storage_clear_camera_originals_failed),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("settings-camera-originals-feedback"),
-            )
-            null -> Unit
-        }
-    }
-    confirmTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!clearing) confirmTarget = null },
-            title = { Text(stringResource(R.string.storage_clear_camera_originals)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.storage_clear_camera_originals_confirm,
-                        target.fileCount,
-                        Formatter.formatShortFileSize(context, target.totalBytes),
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            clearing = true
-                            val cleared = prune()
-                            val refreshed = inspect()
-                            if (refreshed != null) summary = refreshed
-                            feedback = if (cleared == null) StorageCleanupFeedback.Failed
-                                else StorageCleanupFeedback.Cleared(cleared.fileCount, cleared.totalBytes)
-                            clearing = false
-                            confirmTarget = null
-                        }
-                    },
-                    enabled = !clearing,
-                    modifier = Modifier.testTag("settings-clear-camera-originals-confirm"),
-                ) {
-                    Text(stringResource(R.string.storage_clear_confirm_action))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { confirmTarget = null },
-                    enabled = !clearing,
-                    modifier = Modifier.testTag("settings-clear-camera-originals-cancel"),
-                ) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
     }
 }
 

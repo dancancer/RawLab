@@ -28,43 +28,77 @@ public partial class MainWindow
         catch (Exception error) { Report(error); }
     }
 
-    private void SettingsClicked(object sender, RoutedEventArgs e)
+    internal bool CanOpenSettings =>
+        !UpdateInstallationActive &&
+        !documentController.Closing &&
+        workspaceController.SoftwareUpdateWindow?.IsVisible != true &&
+        !OwnedWindows.OfType<Window>().Any(w => w.IsVisible && w is not AboutWindow);
+
+    internal SettingsWindow CreateSettingsWindow() => new(
+        GpuMode.SelectedIndex,
+        workspaceController.AiPreference,
+        RenderEngine.GetAIDevices(true),
+        workspaceController.AiJob.State.IsRunning || documentController.Exporting || documentController.AutoExposing,
+        owner => ExportAIDiagnostics(owner, null),
+        workspaceController.AiDiagnostics.Latest() != null,
+        () => ShowSoftwareUpdates(true),
+        documentController.Paths.LanguagePreferencePath,
+        documentController.DiagnosticSession,
+        inspectorController.ExpansionMode,
+        aiPackageManager: workspaceController.AiModelManager,
+        editedPreviewsDirectory: workspaceController.PhotoPreviewCacheDirectory ?? documentController.Paths.EditedPhotoPreviewCacheDirectory,
+        onClearEditedPreviews: ClearEditedPreviewCache,
+        usageAnalytics: documentController.UsageAnalytics,
+        appPaths: documentController.Paths,
+        canRemoveAiModel: () => CanRemoveDownloadedAIModel,
+        beforeRemoveAiModel: () =>
+        {
+            if (!previewController.Scheduler.Busy && !documentController.Exporting && previewController.Engine != null)
+                previewController.DisposeEngine();
+        })
+    { Owner = this };
+
+    private void ClearEditedPreviewCache()
     {
+        SettingsWindow.ClearCacheDirectoryFiles(
+            workspaceController.PhotoPreviewCacheDirectory ?? documentController.Paths.EditedPhotoPreviewCacheDirectory);
+        workspaceController.PhotoPreviewsInstance?.RefreshAll();
+    }
+
+    internal void OpenSettings()
+    {
+        if (!CanOpenSettings) return;
         PreserveUpdateNavigation();
         var focus = Keyboard.FocusedElement;
-        var dialog = new SettingsWindow(
-            GpuMode.SelectedIndex,
-            workspaceController.AiPreference,
-            RenderEngine.GetAIDevices(true),
-            workspaceController.AiJob.State.IsRunning || documentController.Exporting || documentController.AutoExposing,
-            owner => ExportAIDiagnostics(owner, null),
-            workspaceController.AiDiagnostics.Latest() != null,
-            () => ShowSoftwareUpdates(true),
-            documentController.Paths.LanguagePreferencePath,
-            documentController.DiagnosticSession,
-            inspectorController.ExpansionMode)
-        { Owner = this };
+        var dialog = CreateSettingsWindow();
         if (dialog.ShowDialog() == true)
         {
-            try
-            {
-                if (workspaceController.AiPreference != dialog.AIPreference)
-                {
-                    workspaceController.AiPreferenceStore.Save(dialog.AIPreference);
-                    workspaceController.AiPreference = dialog.AIPreference;
-                    ResetAITask();
-                    documentController.ExactReady = false;
-                    RefreshControls();
-                    Schedule();
-                }
-                if (inspectorController.ExpansionMode != dialog.ExpansionMode)
-                    SetInspectorExpansionMode(dialog.ExpansionMode);
-                if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
-            }
-            catch (Exception error) { Report(error); }
+            ApplySettingsDialog(dialog);
         }
         if (workspaceController.SoftwareUpdateWindow?.IsVisible != true && focus is UIElement control && control.IsVisible) control.Focus();
     }
+
+    internal void ApplySettingsDialog(SettingsWindow dialog)
+    {
+        try
+        {
+            if (workspaceController.AiPreference != dialog.AIPreference)
+            {
+                workspaceController.AiPreferenceStore.Save(dialog.AIPreference);
+                workspaceController.AiPreference = dialog.AIPreference;
+                ResetAITask();
+                documentController.ExactReady = false;
+                RefreshControls();
+                Schedule();
+            }
+            if (inspectorController.ExpansionMode != dialog.ExpansionMode)
+                SetInspectorExpansionMode(dialog.ExpansionMode);
+            if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
+        }
+        catch (Exception error) { Report(error); }
+    }
+
+    private void SettingsClicked(object sender, RoutedEventArgs e) => OpenSettings();
 
     private void ResetCurrentToolClicked(object sender, RoutedEventArgs e) =>
         RequestReset(new(EditorResetKind.Tool, Tool: inspectorController.CurrentTool));

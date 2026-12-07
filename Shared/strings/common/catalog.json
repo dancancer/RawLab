@@ -111,6 +111,14 @@
     "ja": "AI ノイズ低減強度",
     "zh-Hans": "AI 降噪强度"
   },
+  "AI 降噪模型管理": {
+    "de": "KI-Entrauschungsmodellpaket",
+    "en": "AI Denoise Model Package",
+    "es": "Paquete de modelos de reducción de ruido IA",
+    "fr": "Modèles de débruitage IA",
+    "ja": "AI ノイズ除去モデル管理",
+    "zh-Hans": "AI 降噪模型管理"
+  },
   "AI 降噪模型许可": {
     "de": "Lizenzen für KI-Entrauschungsmodelle",
     "en": "AI Denoise Model Licenses",
@@ -270,6 +278,22 @@
     "fr": "Fuji",
     "ja": "Fuji",
     "zh-Hans": "Fuji"
+  },
+  "GPU 自动": {
+    "de": "GPU automatisch",
+    "en": "GPU automatic",
+    "es": "GPU automático",
+    "fr": "GPU automatique",
+    "ja": "GPU 自動",
+    "zh-Hans": "GPU 自动"
+  },
+  "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。": {
+    "de": "„GPU automatisch“ wechselt bei fehlender Hardware oder zu wenig Speicher auf die CPU; „GPU erzwingen“ meldet Fehler direkt ohne stillen Rückfall.",
+    "en": "GPU automatic falls back to CPU when hardware or memory is unavailable; Force GPU fails explicitly instead of falling back silently.",
+    "es": "«GPU automático» recurre a la CPU cuando falta hardware o memoria; «Forzar GPU» falla explícitamente sin retroceso silencioso.",
+    "fr": "« GPU automatique » bascule sur le CPU si le matériel ou la mémoire est indisponible ; « Forcer le GPU » échoue explicitement sans repli silencieux.",
+    "ja": "「GPU 自動」はハードウェア非対応やメモリ不足時に CPU へ自動フォールバックします。「GPUを強制」はサイレントフォールバックせず明示的にエラーを返します。",
+    "zh-Hans": "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。"
   },
   "GitHub 仓库": {
     "de": "GitHub-Repository",
@@ -1158,6 +1182,14 @@
     "fr": "Contour progressif haut",
     "ja": "ハイライトぼかし",
     "zh-Hans": "亮部羽化"
+  },
+  "仅 CPU": {
+    "de": "Nur CPU",
+    "en": "CPU only",
+    "es": "Solo CPU",
+    "fr": "CPU uniquement",
+    "ja": "CPUのみ",
+    "zh-Hans": "仅 CPU"
   },
   "仅 RAW 照片支持镜头校正。": {
     "de": "Die Objektivkorrektur ist nur für RAW-Fotos verfügbar.",
@@ -2903,6 +2935,14 @@
     "ja": "SSID とパスワードが表示されたら、手動接続画面に入力してください。システムの Wi-Fi 設定で接続し、戻って「接続済み、続ける」をタップすることもできます。",
     "zh-Hans": "如果相机显示 SSID 和密码，打开手动连接页并填写；也可先在系统 Wi-Fi 设置中加入该网络，再返回点击“已连接，继续”。"
   },
+  "存储与缓存": {
+    "de": "Speicher & Cache",
+    "en": "Storage & Cache",
+    "es": "Almacenamiento y caché",
+    "fr": "Stockage et cache",
+    "ja": "ストレージとキャッシュ",
+    "zh-Hans": "存储与缓存"
+  },
   "安装支持与恢复说明": {
     "de": "Installationshilfe und Wiederherstellungsanleitung",
     "en": "Installation support and recovery instructions",
@@ -3751,6 +3791,14 @@
     "ja": "{0} 件のファイルを整理し、{1} を解放しました。",
     "zh-Hans": "已清理 {0} 个文件，释放 {1}。"
   },
+  "已清理缓存。": {
+    "de": "Cache geleert.",
+    "en": "Cache cleared.",
+    "es": "Caché borrada.",
+    "fr": "Cache vidé.",
+    "ja": "キャッシュを消去しました。",
+    "zh-Hans": "已清理缓存。"
+  },
   "已清除本地诊断日志。": {
     "de": "Lokale Diagnoseprotokolle wurden gelöscht.",
     "en": "Local diagnostic logs cleared.",
@@ -3798,6 +3846,14 @@
     "fr": "Modifiée",
     "ja": "編集済み",
     "zh-Hans": "已编辑"
+  },
+  "已编辑缩略图缓存": {
+    "de": "Cache für bearbeitete Miniaturen",
+    "en": "Edited Thumbnail Cache",
+    "es": "Caché de miniaturas editadas",
+    "fr": "Cache des vignettes modifiées",
+    "ja": "編集済みサムネイルキャッシュ",
+    "zh-Hans": "已编辑缩略图缓存"
   },
   "已自动升级，原设置已保留。": {
     "de": "Automatisch aktualisiert. Ursprüngliche Einstellungen sind gespeichert.",
@@ -4055,6 +4111,14 @@
     "ja": "新しいテザー撮影を開始",
     "zh-Hans": "开始新的联机"
   },
+  "强制 GPU": {
+    "de": "GPU erzwingen",
+    "en": "Force GPU",
+    "es": "Forzar GPU",
+    "fr": "Forcer le GPU",
+    "ja": "GPUを強制",
+    "zh-Hans": "强制 GPU"
+  },
   "强度": {
     "de": "Intensität",
     "en": "Intensity",
@@ -4239,6 +4303,14 @@
     "ja": "シャッター",
     "zh-Hans": "快门"
   },
+  "性能与 AI": {
+    "de": "Leistung & KI",
+    "en": "Performance & AI",
+    "es": "Rendimiento e IA",
+    "fr": "Performances et IA",
+    "ja": "パフォーマンスと AI",
+    "zh-Hans": "性能与 AI"
+  },
   "恢复上次联机": {
     "de": "Letzte Tether-Aufnahme fortsetzen",
     "en": "Resume last tethering",
@@ -4422,6 +4494,14 @@
     "fr": "Ouvrir le dossier des licences",
     "ja": "ライセンスフォルダを開く",
     "zh-Hans": "打开许可文件夹"
+  },
+  "打开设置…": {
+    "de": "Einstellungen öffnen…",
+    "en": "Open Settings…",
+    "es": "Abrir ajustes…",
+    "fr": "Ouvrir les réglages…",
+    "ja": "設定を開く…",
+    "zh-Hans": "打开设置…"
   },
   "扫描相机二维码": {
     "de": "Kamera-QR-Code scannen",
@@ -5655,6 +5735,22 @@
     "ja": "通常のノイズ除去設定は保持されています。AI ノイズ除去をオフにすると元に戻ります。",
     "zh-Hans": "普通降噪参数已保留，关闭 AI 降噪即可恢复。"
   },
+  "智能修图助手（v0.18 预留）": {
+    "de": "Intelligenter Bearbeitungsassistent (Reserviert für v0.18)",
+    "en": "Smart Editing Assistant (Reserved for v0.18)",
+    "es": "Asistente de edición inteligente (reservado para v0.18)",
+    "fr": "Assistant de retouche intelligent (réservé pour v0.18)",
+    "ja": "スマート現像アシスタント（v0.18 予定）",
+    "zh-Hans": "智能修图助手（v0.18 预留）"
+  },
+  "智能助手": {
+    "de": "Intelligenter Assistent",
+    "en": "Smart Assistant",
+    "es": "Asistente inteligente",
+    "fr": "Assistant intelligent",
+    "ja": "スマートアシスタント",
+    "zh-Hans": "智能助手"
+  },
   "暂停联机": {
     "de": "Tether-Aufnahme pausieren",
     "en": "Pause tethering",
@@ -6086,6 +6182,14 @@
     "fr": "Les appareils non testés peuvent aussi se connecter",
     "ja": "未検証のカメラも接続できます",
     "zh-Hans": "未验证的机型也可以连接"
+  },
+  "本机导入副本缓存": {
+    "de": "Lokale Importkopien",
+    "en": "Local Imported Copies",
+    "es": "Copias locales importadas",
+    "fr": "Copies locales importées",
+    "ja": "端末内の読み込みコピー",
+    "zh-Hans": "本机导入副本缓存"
   },
   "本次会话历史": {
     "de": "Sitzungsverlauf",
@@ -7239,6 +7343,14 @@
     "ja": "明瞭度",
     "zh-Hans": "清晰度"
   },
+  "清理不会删除原照片、编辑参数、预设或已导入的外观。": {
+    "de": "Das Leeren des Caches löscht niemals Originalfotos, Bearbeitungen, Vorgaben oder importierte Looks.",
+    "en": "Clearing cache never deletes original photos, edits, presets, or imported looks.",
+    "es": "Borrar la caché nunca elimina las fotos originales, los ajustes, los preajustes ni los looks importados.",
+    "fr": "Vider le cache ne supprime jamais les photos originales, les réglages, les préréglages ni les looks importés.",
+    "ja": "キャッシュを消去しても、元の写真、編集パラメータ、プリセット、読み込み済みのルックは削除されません。",
+    "zh-Hans": "清理不会删除原照片、编辑参数、预设或已导入的外观。"
+  },
   "清理已导出的相机原件": {
     "de": "Exportierte Kamera-Originale bereinigen",
     "en": "Clear exported camera originals",
@@ -7254,6 +7366,22 @@
     "fr": "Échec du nettoyage des originaux exportés de l’appareil photo. Réessayez.",
     "ja": "書き出したカメラ原本をクリーンアップできませんでした。もう一度お試しください。",
     "zh-Hans": "清理已导出的相机原件失败，请重试。"
+  },
+  "清理本机副本": {
+    "de": "Lokale Kopien löschen",
+    "en": "Clear Local Copies",
+    "es": "Borrar copias locales",
+    "fr": "Supprimer les copies locales",
+    "ja": "読み込みコピーを消去",
+    "zh-Hans": "清理本机副本"
+  },
+  "清理缓存": {
+    "de": "Cache leeren",
+    "en": "Clear Cache",
+    "es": "Borrar caché",
+    "fr": "Vider le cache",
+    "ja": "キャッシュを消去",
+    "zh-Hans": "清理缓存"
   },
   "清空选择": {
     "de": "Auswahl aufheben",
@@ -7310,6 +7438,14 @@
     "fr": "Film urbain vintage chaud et riche, ombres stables et propres, hautes lumières dorées et récit de déambulation",
     "ja": "暖かく艶のあるレトロ都市フィルム、濁りのない落ち着いた暗部、暖金のハイライトと旅する物語感",
     "zh-Hans": "温暖油润复古城市胶片，暗部沉稳不脏，温润暖金高光与漫游故事感"
+  },
+  "渲染加速": {
+    "de": "Rendering-Beschleunigung",
+    "en": "Rendering acceleration",
+    "es": "Aceleración del renderizado",
+    "fr": "Accélération du rendu",
+    "ja": "レンダリングアクセラレーション",
+    "zh-Hans": "渲染加速"
   },
   "渲染型 DNG 未生成。": {
     "de": "Das entwickelte DNG wurde nicht erstellt.",
@@ -7750,6 +7886,14 @@
     "fr": "Les photos originales de l’appareil seront conservées.",
     "ja": "カメラ内の元の写真は保持されます。",
     "zh-Hans": "相机中的原照片会保留。"
+  },
+  "相机传输缓存": {
+    "de": "Kameraübertragungs-Cache",
+    "en": "Camera Transfer Cache",
+    "es": "Caché de transferencia de cámara",
+    "fr": "Cache de transfert appareil photo",
+    "ja": "カメラ転送キャッシュ",
+    "zh-Hans": "相机传输缓存"
   },
   "相机密钥指纹已变化，请与相机屏幕重新核对后再输入凭据。": {
     "de": "Der Schlüssel-Fingerabdruck der Kamera hat sich geändert. Prüfen Sie den Fingerabdruck auf dem Kamerabildschirm, bevor Sie die Zugangsdaten erneut eingeben.",
@@ -9015,6 +9159,14 @@
     "ja": "設定",
     "zh-Hans": "设置"
   },
+  "设置…": {
+    "de": "Einstellungen…",
+    "en": "Settings…",
+    "es": "Ajustes…",
+    "fr": "Réglages…",
+    "ja": "設定…",
+    "zh-Hans": "设置…"
+  },
   "设置结果未确认，请重新连接后检查。": {
     "de": "Das Ergebnis der Einstellung wurde nicht bestätigt. Verbinden Sie sich erneut und prüfen Sie es.",
     "en": "The setting result was not confirmed. Reconnect and check again.",
@@ -9927,6 +10079,14 @@
     "ja": "写真ごとに書き出す",
     "zh-Hans": "逐张导出"
   },
+  "通用": {
+    "de": "Allgemein",
+    "en": "General",
+    "es": "General",
+    "fr": "Général",
+    "ja": "一般",
+    "zh-Hans": "通用"
+  },
   "通道边界像素：方案 {0}% · 参考 {1}%": {
     "de": "Pixel an Kanalgrenzen: Option {0}% · Referenz {1}%",
     "en": "Channel-boundary pixels: candidate {0}% · reference {1}%",
@@ -10543,6 +10703,22 @@
     "ja": "カラー",
     "zh-Hans": "色彩"
   },
+  "隐私与更新": {
+    "de": "Datenschutz & Updates",
+    "en": "Privacy & Updates",
+    "es": "Privacidad y actualizaciones",
+    "fr": "Confidentialité et mises à jour",
+    "ja": "プライバシーとアップデート",
+    "zh-Hans": "隐私与更新"
+  },
+  "隐私与诊断": {
+    "de": "Datenschutz & Diagnose",
+    "en": "Privacy & Diagnostics",
+    "es": "Privacidad y diagnósticos",
+    "fr": "Confidentialité et diagnostics",
+    "ja": "プライバシーと診断",
+    "zh-Hans": "隐私与诊断"
+  },
   "隐藏密码": {
     "de": "Passwort ausblenden",
     "en": "Hide password",
@@ -11062,6 +11238,14 @@
     "fr": "Désactivé par défaut. Activez cette option pour reproduire un problème, puis enregistrez l’archive sur l’appareil ou envoyez-la.",
     "ja": "既定ではオフです。問題発生時にオンにして操作を再現し、診断パッケージを端末に保存するかアップロードしてください。",
     "zh-Hans": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。"
+  },
+  "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
+    "de": "Standardmäßig vollständig offline. Künftige Vorschläge in natürlicher Sprache und eigene API-Schlüssel werden hier konfiguriert, ohne Originalfotos hochzuladen.",
+    "en": "Offline by default. Future natural-language grading suggestions and BYOK API keys will be configured here without uploading original photos.",
+    "es": "Totalmente sin conexión de forma predeterminada. Las futuras sugerencias en lenguaje natural y claves API propias se configurarán aquí sin subir las fotos originales.",
+    "fr": "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.",
+    "ja": "デフォルトで完全オフライン動作です。将来の自然言語レタッチ提案や独自 API キーはここで設定され、元画像がアップロードされることはありません。",
+    "zh-Hans": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
   },
   "默认降噪设置": {
     "de": "Standard-Rauschreduzierung",

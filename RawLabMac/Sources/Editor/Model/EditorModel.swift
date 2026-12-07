@@ -35,6 +35,7 @@ final class EditorModel {
         var selectedPointColorSwatchIndex = 0
         var selectedSelectiveColorBandIndex = 0
         var presetLibraryRevision: UInt64 = 0
+        var gpuModePreference = MacGPUModePreference.current()
     }
 
     @Observable
@@ -284,6 +285,31 @@ final class EditorModel {
             collapsedExclusiveTool = nil
         }
         cancelInactiveCanvasProbes()
+    }
+    var gpuModePreference: MacGPUModePreference {
+        settingsState.gpuModePreference
+    }
+    func setGPUModePreference(_ next: MacGPUModePreference, persist: Bool = true, defaults: UserDefaults = .standard) {
+        if persist {
+            defaults.set(next.rawValue, forKey: MacGPUModePreference.preferenceKey)
+        }
+        let current = settingsState.gpuModePreference
+        let currentCore = desiredEngineGPUMode
+        guard current != next || currentCore != next.coreMode else { return }
+        settingsState.gpuModePreference = next
+        setDesiredEngineGPUMode(next.coreMode)
+        viewportTileEngine.setGPUMode(next.coreMode)
+        exactPreviewCache.useScope(nil)
+        clearDetailTiles(evictCache: true)
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.originalCache = nil
+            self.geometryReferenceCache = nil
+            self.invalidateManagedEngine()
+        }
+        if file != nil {
+            schedule(forceExact: true)
+        }
     }
     var resetConfirmation: PreparedReset? {
         get { documentState.resetConfirmation }
@@ -886,6 +912,14 @@ final class EditorModel {
     @ObservationIgnored var engine: RenderEngine?
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
     @ObservationIgnored private var managedEngineID: ObjectIdentifier?
+    @ObservationIgnored private let engineConfigLock = NSLock()
+    @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
+    private var desiredEngineGPUMode: sony2fuji_gpu_mode {
+        engineConfigLock.withLock { _desiredEngineGPUMode }
+    }
+    private func setDesiredEngineGPUMode(_ mode: sony2fuji_gpu_mode) {
+        engineConfigLock.withLock { _desiredEngineGPUMode = mode }
+    }
     // 与请求调度器一样，仅主线程访问。
     @ObservationIgnored var exactPreviewCache = MacExactPreviewCache()
     // 仅渲染队列读写；主线程使用已发布的来源身份。
@@ -1007,8 +1041,13 @@ final class EditorModel {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
     @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    static let defaultEditedThumbnailCacheDirectory: URL = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
+    static let didClearEditedThumbnailCacheNotification = Notification.Name("RawLabMac.EditorModel.didClearEditedThumbnailCache")
     let editDirectory: URL
     let presetDirectory: URL
+    let editedThumbnailCacheDirectory: URL
     let batchJournal: MacBatchJournal
     @ObservationIgnored var updateJournalLoadFailed = false
     @ObservationIgnored var saveWork: DispatchWorkItem?
@@ -1075,6 +1114,7 @@ final class EditorModel {
          editDirectory: URL = MacEditPersistence.defaultDirectory,
          batchDirectory: URL = MacBatchJournal.defaultDirectory,
          presetDirectory: URL = AdjustmentPresetStore.defaultDirectory,
+         editedThumbnailCacheDirectory: URL = EditorModel.defaultEditedThumbnailCacheDirectory,
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
@@ -1085,6 +1125,11 @@ final class EditorModel {
         self.onUsage = onUsage
         self.editDirectory = editDirectory
         self.presetDirectory = presetDirectory
+        self.editedThumbnailCacheDirectory = editedThumbnailCacheDirectory
+        let initialGPUMode = MacGPUModePreference.current()
+        settingsState.gpuModePreference = initialGPUMode
+        _desiredEngineGPUMode = initialGPUMode.coreMode
+        viewportTileEngine.setGPUMode(initialGPUMode.coreMode)
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
         batchJournal = MacBatchJournal(directory: batchDirectory)
         aiModelPackageState = aiModelManager.state
@@ -1188,6 +1233,7 @@ extension EditorModel {
     /// 仅在 `queue` 上调用：获取当前渲染引擎；由编辑器自行创建的默认引擎会在模型目录变化或原片同路径替换时重建，
     /// 外部或测试显式注入的自定义配置引擎则保留原配置（同路径替换时仅重置其底层会话）。
     func ensureEngine(forceRecreate: Bool = false) throws -> RenderEngine {
+        let desiredMode = desiredEngineGPUMode
         if let existing = engine {
             if managedEngineID != ObjectIdentifier(existing) {
                 if forceRecreate {
@@ -1195,14 +1241,53 @@ extension EditorModel {
                 }
                 return existing
             }
-            if !forceRecreate && existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+            if !forceRecreate
+                && existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory
+                && existing.currentGPUMode == desiredMode {
                 return existing
             }
         }
-        let created = try RenderEngine()
+        let created = try RenderEngine(gpuMode: desiredMode)
         engine = created
         managedEngineID = ObjectIdentifier(created)
         return created
+    }
+
+    static func directoryByteCount(at directory: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    static func clearEditedThumbnailCacheFiles(at directory: URL) {
+        if let entries = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            for entry in entries {
+                try? FileManager.default.removeItem(at: entry)
+            }
+        }
+        PhotoThumbnails.shared.clearEditedThumbnails()
+        NotificationCenter.default.post(name: didClearEditedThumbnailCacheNotification, object: directory)
+    }
+
+    func editedThumbnailCacheBytes() -> Int64 {
+        Self.directoryByteCount(at: editedThumbnailCacheDirectory)
+    }
+
+    func clearEditedThumbnailCache() {
+        completedEditPreview = nil
+        Self.clearEditedThumbnailCacheFiles(at: editedThumbnailCacheDirectory)
     }
 
     func invalidateManagedEngine() {

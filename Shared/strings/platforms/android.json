@@ -288,6 +288,12 @@
       "source": "RawLab",
       "types": []
     },
+    "app_settings": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "设置",
+      "types": []
+    },
     "app_version": {
       "file": "strings.xml",
       "formats": [
@@ -5776,6 +5782,18 @@
       "source": "从文件导入",
       "types": []
     },
+    "open_settings_button": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "打开设置…",
+      "types": []
+    },
+    "open_settings_ellipsis": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "设置…",
+      "types": []
+    },
     "output_custom_size": {
       "file": "strings.xml",
       "formats": [],
@@ -6594,6 +6612,96 @@
       "file": "strings.xml",
       "formats": [],
       "source": "系统设置",
+      "types": []
+    },
+    "settings_assistant_reserved_desc": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。",
+      "types": []
+    },
+    "settings_assistant_reserved_title": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "智能修图助手（v0.18 预留）",
+      "types": []
+    },
+    "settings_cache_cleared": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已清理缓存。",
+      "types": []
+    },
+    "settings_cache_reassurance": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清理不会删除原照片、编辑参数、预设或已导入的外观。",
+      "types": []
+    },
+    "settings_camera_transfer_cache": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "相机传输缓存",
+      "types": []
+    },
+    "settings_clear_cache": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清理缓存",
+      "types": []
+    },
+    "settings_clear_local_copies": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清理本机副本",
+      "types": []
+    },
+    "settings_edited_thumbnail_cache": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已编辑缩略图缓存",
+      "types": []
+    },
+    "settings_local_imported_copies": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "本机导入副本缓存",
+      "types": []
+    },
+    "settings_tab_assistant": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "智能助手",
+      "types": []
+    },
+    "settings_tab_general": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "通用",
+      "types": []
+    },
+    "settings_tab_performance": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "性能与 AI",
+      "types": []
+    },
+    "settings_tab_privacy": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "隐私与诊断",
+      "types": []
+    },
+    "settings_tab_privacy_updates": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "隐私与更新",
+      "types": []
+    },
+    "settings_tab_storage": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "存储与缓存",
       "types": []
     },
     "shadows": {

@@ -16,12 +16,14 @@ struct EditorView: View {
         self.viewCommands = viewCommands
         _photoPreviews = StateObject(wrappedValue: MacEditedPhotoPreviews(
             editDirectory: model.editDirectory,
+            cacheDirectory: model.editedThumbnailCacheDirectory,
             aiModelAccessTracker: model.aiModelAccessTracker
         ))
     }
     @StateObject private var browser = MacWorkspaceBrowserState()
     @AppStorage("workspace.files.width") private var savedLibraryWidth = Double(MacWorkspaceLayout.defaultLibraryWidth)
     @AppStorage("workspace.adjustments.width") private var savedInspectorWidth = Double(MacWorkspaceLayout.defaultInspectorWidth)
+    @AppStorage(MacViewingState.defaultMarginsPreferenceKey) private var savedPhotoMargins = true
     @State private var libraryResizeWidth: CGFloat?
     @State private var inspectorResizeWidth: CGFloat?
     @State private var viewing = MacViewingState()
@@ -103,6 +105,16 @@ struct EditorView: View {
         .preferredColorScheme(.dark)
         .onChange(of: clipping, initial: true) { _, enabled in
             model.setClippingOverlayEnabled(enabled)
+        }
+        .onChange(of: savedPhotoMargins, initial: true) { _, margins in
+            if viewing.margins != margins {
+                viewing.margins = margins
+            }
+        }
+        .onChange(of: viewing.margins) { _, margins in
+            if savedPhotoMargins != margins {
+                savedPhotoMargins = margins
+            }
         }
     }
 
@@ -1009,7 +1021,12 @@ struct EditorView: View {
         viewCommands.actualPixels = actualPixels
         viewCommands.zoomIn = { zoom(1.25) }
         viewCommands.zoomOut = { zoom(1 / 1.25) }
-        viewCommands.setMargins = { viewing.margins = $0 }
+        viewCommands.setMargins = {
+            viewing.margins = $0
+            if savedPhotoMargins != $0 {
+                savedPhotoMargins = $0
+            }
+        }
         viewCommands.toggleCompare = { viewing.toggle() }
         viewCommands.selectCompareMode = { viewing.select($0) }
         viewCommands.closeCompare = { viewing.close() }

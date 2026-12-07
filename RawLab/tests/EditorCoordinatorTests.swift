@@ -558,7 +558,14 @@ struct EditorCoordinatorTests {
         coordinator.dismissProcessingContext()
         check(!coordinator.showingProcessingContext, "dismissProcessingContext hides sheet")
         coordinator.presentPrivacy()
-        check(coordinator.showingPrivacy, "presentPrivacy shows privacy sheet")
+        check(coordinator.showingPrivacy, "presentPrivacy shows global settings/privacy sheet")
+        coordinator.showingPrivacy = false
+        check(!coordinator.showingAbout, "showingAbout starts false")
+        coordinator.presentAbout()
+        check(coordinator.showingAbout, "presentAbout shows About sheet")
+        coordinator.showingAbout = false
+        check(EditorCoordinator.defaultPhotoMarginPreferenceKey == "rawlab.photoMargin.enabled",
+              "EditorCoordinator exposes stable default photo margin preference key")
         coordinator.presentCameraWorkspace()
         check(coordinator.showingCameraWorkspace, "presentCameraWorkspace shows camera workspace")
     }

@@ -116,6 +116,15 @@ public partial class MainWindow
     {
         // 编辑区已禁用；让横幅和菜单继续收到 Tab、Enter、空格等标准导航键。
         if (UpdateInstallationActive) return;
+        if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (CanOpenSettings)
+            {
+                OpenSettings();
+                e.Handled = true;
+            }
+            return;
+        }
         var viewingKey = ViewingKey(e);
         var startsBeforeKey = viewingKey == Key.Oem5 && !previewController.BeforeKeyDown;
         if (viewingKey == Key.Oem5) previewController.BeforeKeyDown = true;

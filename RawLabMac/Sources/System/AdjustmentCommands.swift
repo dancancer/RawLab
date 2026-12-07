@@ -102,7 +102,7 @@ final class MacViewCommandState: ObservableObject {
     @Published var canToggleInspector = true
     @Published var canOpenHistogram = false
     @Published var canZoom = false
-    @Published var margins = true
+    @Published var margins = (UserDefaults.standard.object(forKey: MacViewingState.defaultMarginsPreferenceKey) as? Bool) ?? true
     @Published var canCompare = false
     @Published var compareEnabled = false
     @Published var compareMode: MacCompareMode = .sideBySide
@@ -193,6 +193,14 @@ final class MacViewCommandState: ObservableObject {
 
     func performIfActive(_ condition: Bool, action: () -> Void) {
         performIfActive(condition, keyWindow: NSApp?.keyWindow, action: action)
+    }
+
+    func applyDefaultMargins(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: MacViewingState.defaultMarginsPreferenceKey)
+        if margins != enabled {
+            margins = enabled
+        }
+        setMargins(enabled)
     }
 }
 

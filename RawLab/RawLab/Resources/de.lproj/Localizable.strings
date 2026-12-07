@@ -217,6 +217,7 @@
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "Farbton, Sättigung und Helligkeit aller acht Farbbereiche werden auf 0 zurückgesetzt. Andere Anpassungen bleiben unverändert.";
 "共 %d 个相机原件，占用 %@。" = "%d Kamera-Originale belegen %@";
 "关" = "Aus";
+"关于 RawLab" = "Über RawLab";
 "关闭" = "Schließen";
 "关闭对比" = "Vergleich ausschalten";
 "关闭观察层" = "Kontrollansicht aus";
@@ -346,6 +347,7 @@
 "大师配方" = "Master-Rezept";
 "如何连接" = "Verbindungsanleitung";
 "如果相机显示 SSID 和密码，打开手动连接页并填写；也可先在系统 Wi-Fi 设置中加入该网络，再返回点击“已连接，继续”。" = "Wenn die Kamera SSID und Passwort anzeigt, geben Sie beides auf der manuellen Verbindungsseite ein. Alternativ verbinden Sie das Netzwerk in den System-Wi-Fi-Einstellungen und tippen nach der Rückkehr auf Verbunden, weiter.";
+"存储与缓存" = "Speicher & Cache";
 "完成" = "Fertig";
 "完整原件保存在 RawLab 的持久存储中，结束联机或清理编辑缓存不会删除它们。" = "Vollständige Originale werden in RawLab gespeichert. Das Beenden der Tether-Aufnahme oder Löschen des Bearbeitungscaches entfernt sie nicht.";
 "完整范围" = "Vollbereich";
@@ -449,12 +451,14 @@
 "已校正%@" = "Korrigiert: %@";
 "已根据文件中的颜色线索预填部分配置，请核对。" = "Einige Einstellungen wurden aus den Farbangaben der Datei übernommen. Bitte prüfen Sie diese.";
 "已清理 %d 个文件，释放 %@。" = "%d Dateien bereinigt, %@ freigegeben.";
+"已清理缓存。" = "Cache geleert.";
 "已清除本地诊断日志。" = "Lokale Diagnoseprotokolle wurden gelöscht.";
 "已生成 %@ 个渲染型 DNG" = "Entwickelte DNG-Dateien erstellt: %@";
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Entwickelte DNG-Dateien erstellt: %@ (nicht am gewählten Ort gespeichert)";
 "已生成渲染型 DNG，未另存到所选位置。" = "Entwickeltes DNG erstellt, aber nicht am gewählten Ort gespeichert.";
 "已确认相机同时将原件保存到存储卡。" = "Ich habe bestätigt, dass die Kamera Originale auch auf der Speicherkarte speichert.";
 "已编辑" = "Bearbeitet";
+"已编辑缩略图缓存" = "Cache für bearbeitete Miniaturen";
 "已自动升级，原设置已保留。" = "Automatisch aktualisiert. Ursprüngliche Einstellungen sind gespeichert.";
 "已获取相机 Wi-Fi 信息" = "Kamera-Wi-Fi-Daten abgerufen";
 "已调整" = "Bearbeitet";
@@ -528,6 +532,7 @@
 "打开相机智能手机连接，在系统「设置 → 无线局域网」加入相机显示的 Wi-Fi（无互联网属正常情况），再返回点击“已连接，继续”。" = "Öffnen Sie die Smartphone-Verbindung an der Kamera, treten Sie dem angezeigten WLAN unter „Einstellungen → WLAN“ bei (kein Internet ist normal) und tippen Sie dann auf „Verbunden, weiter“.";
 "打开系统设置" = "Systemeinstellungen öffnen";
 "打开编辑" = "Im Editor öffnen";
+"打开设置…" = "Einstellungen öffnen…";
 "扫描相机二维码" = "Kamera-QR-Code scannen";
 "批量导出" = "Stapel-Export";
 "批量编辑" = "Stapelbearbeitung";
@@ -676,6 +681,8 @@
 "明暗" = "Tonwert";
 "显示图像" = "Anzeigebild";
 "显示密码" = "Passwort anzeigen";
+"智能修图助手（v0.18 预留）" = "Intelligenter Bearbeitungsassistent (Reserviert für v0.18)";
+"智能助手" = "Intelligenter Assistent";
 "暂停联机" = "Tether-Aufnahme pausieren";
 "暂无可导出的错误日志。" = "Es ist kein Fehlerprotokoll zum Exportieren vorhanden.";
 "暂无编辑历史。" = "Noch kein Bearbeitungsverlauf.";
@@ -726,6 +733,7 @@
 "未调整" = "Unbearbeitet";
 "未选择任何调整。" = "Keine Anpassungen ausgewählt.";
 "未验证的机型也可以连接" = "Auch ungetestete Kameras können verbunden werden";
+"本机导入副本缓存" = "Lokale Importkopien";
 "本次会话历史" = "Sitzungsverlauf";
 "本次批量导出效果" = "Ergebnis dieses Stapel-Exports";
 "来源有未提交调整，请先应用或放弃。" = "Übernehmen oder verwerfen Sie zuerst die unbestätigten Anpassungen der Quelle.";
@@ -847,9 +855,12 @@
 "添加选区" = "Komponente hinzufügen";
 "添加锚点" = "Anker setzen";
 "清晰度" = "Klarheit";
+"清理不会删除原照片、编辑参数、预设或已导入的外观。" = "Das Leeren des Caches löscht niemals Originalfotos, Bearbeitungen, Vorgaben oder importierte Looks.";
 "清理原件" = "Originale bereinigen";
 "清理已导出的相机原件" = "Exportierte Kamera-Originale bereinigen";
 "清理已导出的相机原件失败，请重试。" = "Bereinigen der exportierten Kamera-Originale fehlgeschlagen. Bitte erneut versuchen.";
+"清理本机副本" = "Lokale Kopien löschen";
+"清理缓存" = "Cache leeren";
 "清空笔触" = "Pinselstriche löschen";
 "清空选择" = "Auswahl aufheben";
 "清除搜索" = "Suche löschen";
@@ -916,6 +927,7 @@
 "相机 Wi-Fi 通常无法访问互联网，请保持连接。" = "Das Kamera-Wi-Fi hat normalerweise keinen Internetzugang. Bleiben Sie verbunden.";
 "相机中没有可导入的 RAW 或 JPEG 照片。" = "Auf der Kamera sind keine importierbaren RAW- oder JPEG-Fotos.";
 "相机中的原照片会保留。" = "Die Originalfotos auf der Kamera bleiben erhalten.";
+"相机传输缓存" = "Kameraübertragungs-Cache";
 "相机密钥指纹已变化，请与相机屏幕重新核对后再输入凭据。" = "Der Schlüssel-Fingerabdruck der Kamera hat sich geändert. Prüfen Sie den Fingerabdruck auf dem Kamerabildschirm, bevor Sie die Zugangsdaten erneut eingeben.";
 "相机密钥指纹（请与相机屏幕核对）" = "Kameraschlüssel-Fingerabdruck (mit Kamerabildschirm abgleichen)";
 "相机数据或原件校验未通过，已暂停。" = "Kameradaten oder Originalprüfung fehlgeschlagen. Der Vorgang ist pausiert.";
@@ -1063,6 +1075,8 @@
 "视频范围（10 位 64–940）" = "Videobereich (10 Bit 64–940)";
 "计算与参考的差异" = "Abweichung von der Referenz berechnen";
 "记录详细诊断日志" = "Detaillierte Diagnoseprotokolle aufzeichnen";
+"设置" = "Einstellungen";
+"设置…" = "Einstellungen…";
 "设置结果未确认，请重新连接后检查。" = "Das Ergebnis der Einstellung wurde nicht bestätigt. Verbinden Sie sich erneut und prüfen Sie es.";
 "访问验证失败，请核对相机屏幕中的用户名与密码。" = "Zugriffsauthentifizierung fehlgeschlagen. Prüfen Sie Benutzername und Passwort auf dem Kamerabildschirm.";
 "诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。" = "Diagnosepakete enthalten nur App-Version, Systemumgebung, Schrittzusammenfassungen und Fehlercodes. Fotodaten, Dateinamen und persönliche Pfade sind ausgeschlossen.";
@@ -1173,6 +1187,7 @@
 "选择镜头配置文件" = "Objektivprofil auswählen";
 "选择预览照片" = "Vorschaubild auswählen";
 "透视" = "Perspektive";
+"通用" = "Allgemein";
 "通过蓝牙唤醒相机 Wi-Fi；系统自动加入不可用时，可复制密码后在系统设置连接。" = "Weckt das Kamera-Wi-Fi per Bluetooth auf. Wenn automatisches Beitreten nicht verfügbar ist, können Sie das Passwort kopieren und in den Einstellungen verbinden.";
 "通道边界像素：方案 %@% · 参考 %@%" = "Pixel an Kanalgrenzen: Option %@%% · Referenz %@%%";
 "部分功能不可用时，检查相机模式。已验证型号仅作参考，其他 Sony 相机也可以尝试连接。" = "Prüfen Sie bei fehlenden Funktionen den Kameramodus. Geprüfte Modelle dienen nur als Referenz; auch andere Sony-Kameras können verbunden werden.";
@@ -1250,6 +1265,7 @@
 "降噪参数" = "Rauschminderungseinstellungen";
 "降噪粗色斑" = "Farbflecken";
 "降噪色彩" = "Farbe";
+"隐私与诊断" = "Datenschutz & Diagnose";
 "隐私设置" = "Datenschutzeinstellungen";
 "隐藏密码" = "Passwort ausblenden";
 "隐藏照片信息" = "Fotoinformationen ausblenden";
@@ -1315,4 +1331,5 @@
 "默认" = "Standard";
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Standard: %@; Bereich: %@ bis %@; Schrittweite: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Standardmäßig deaktiviert. Aktivieren Sie diese Option zur Fehlerreproduktion und speichern Sie das Diagnosepaket anschließend auf dem Gerät oder laden Sie es hoch.";
+"默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Standardmäßig vollständig offline. Künftige Vorschläge in natürlicher Sprache und eigene API-Schlüssel werden hier konfiguriert, ohne Originalfotos hochzuladen.";
 "默认降噪设置" = "Standard-Rauschreduzierung";

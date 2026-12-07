@@ -111,6 +111,7 @@ struct IOSPhotoPreviewPlan {
         }
     }
     let recentStore: RecentPhotoStore?
+    let editedPreviewCacheDirectory: URL
     private let worker: IOSPhotoPreviewWorker
     private var memoryWarningObserver: NSObjectProtocol?
 
@@ -121,9 +122,11 @@ struct IOSPhotoPreviewPlan {
         do { if store == nil { store = try RecentPhotoStore.appStore() } }
         catch { self.error = error.localizedDescription }
         self.recentStore = store
+        let resolvedCacheDirectory = cacheDirectory ??
+            FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
+        self.editedPreviewCacheDirectory = resolvedCacheDirectory
         worker = IOSPhotoPreviewWorker(
-            cacheDirectory: cacheDirectory ??
-                FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RawLab/EditedPhotoPreviews"),
+            cacheDirectory: resolvedCacheDirectory,
             digestCache: digestCache)
         let workerRef = worker
         memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -217,6 +220,81 @@ struct IOSPhotoPreviewPlan {
             try await worker.accept(source, record: record, image: image, look: look, editDirectory: editDirectory, recentStore: recentStore)
             revision &+= 1
         } catch { /* 可重建缓存的失败不改变编辑保存状态。 */ }
+    }
+
+    nonisolated static func directoryByteCount(at directory: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    func editedPreviewCacheBytes() async -> Int64 {
+        let dir = editedPreviewCacheDirectory
+        return await Task.detached(priority: .utility) {
+            Self.directoryByteCount(at: dir)
+        }.value
+    }
+
+    func clearEditedPreviewCache() async {
+        let dir = editedPreviewCacheDirectory
+        await Task.detached(priority: .utility) {
+            if let entries = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                for entry in entries {
+                    try? FileManager.default.removeItem(at: entry)
+                }
+            }
+        }.value
+        revision &+= 1
+    }
+
+    func localCopiesCacheBytes(extraStagingDirectory: URL? = nil) async -> Int64 {
+        let recentDir = recentStore?.directory
+        return await Task.detached(priority: .utility) {
+            var total: Int64 = 0
+            if let recentDir {
+                total += Self.directoryByteCount(at: recentDir)
+            }
+            if let extraStagingDirectory {
+                total += Self.directoryByteCount(at: extraStagingDirectory)
+            }
+            return total
+        }.value
+    }
+
+    func clearLocalCopiesCache(
+        preservingIdentityKeys: Set<String> = [],
+        extraStagingDirectory: URL? = nil,
+        cleanExtraStaging: Bool = false,
+        editDirectory: URL?
+    ) async {
+        let store = recentStore
+        await Task.detached(priority: .utility) {
+            if let store, let photos = try? store.records() {
+                for photo in photos where !preservingIdentityKeys.contains(photo.id) {
+                    try? store.remove(photo.id)
+                }
+            }
+            if cleanExtraStaging, let extraStagingDirectory,
+               let entries = try? FileManager.default.contentsOfDirectory(at: extraStagingDirectory, includingPropertiesForKeys: nil) {
+                for entry in entries {
+                    try? FileManager.default.removeItem(at: entry)
+                }
+            }
+        }.value
+        await reload(editDirectory: editDirectory)
+        revision &+= 1
     }
 }
 

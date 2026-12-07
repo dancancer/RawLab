@@ -515,6 +515,20 @@ final class PhotoThumbnails: @unchecked Sendable {
         invalidateEdited(atPath: PhotoThumbnailCacheKey.canonicalPath(for: url))
     }
 
+    func clearEditedThumbnails() {
+        lock.lock()
+        defer { lock.unlock() }
+        let candidatePaths = Set(keysByPath.keys).union(trackedEditStates.keys)
+        for path in candidatePaths {
+            let removedKeys = removeEditedKeysLocked(atPath: path)
+            let transitioned = markEditedInvalidatedLocked(atPath: path)
+            if removedKeys || transitioned {
+                editGenerations[path, default: 0] &+= 1
+                _editedInvalidationCount += 1
+            }
+        }
+    }
+
     @discardableResult
     func invalidateEdited(atPath path: String) -> Bool {
         lock.lock(); defer { lock.unlock() }

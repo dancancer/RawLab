@@ -424,7 +424,11 @@ public partial class MainWindow
     {
         if (workspaceController.AboutWindow == null)
         {
-            var window = new AboutWindow(workspaceController.DesktopUpdates.CurrentVersion, documentController.UsageAnalytics) { Owner = this };
+            var window = new AboutWindow(
+                workspaceController.DesktopUpdates.CurrentVersion,
+                documentController.UsageAnalytics,
+                () => Dispatcher.BeginInvoke(OpenSettings))
+            { Owner = this };
             workspaceController.AboutWindow = window;
             window.Closed += (_, _) => workspaceController.AboutWindow = null;
             window.Show();

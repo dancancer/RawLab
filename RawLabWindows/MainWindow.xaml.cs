@@ -108,6 +108,12 @@ public partial class MainWindow : Window
         exportStagingDirectory = appPaths.ExportStagingDirectory;
 
         InitializeComponent();
+        var openSettingsCommand = new RoutedUICommand("OpenSettings", "OpenSettings", typeof(MainWindow));
+        CommandBindings.Add(new CommandBinding(
+            openSettingsCommand,
+            (_, _) => OpenSettings(),
+            (_, args) => args.CanExecute = CanOpenSettings));
+        InputBindings.Add(new KeyBinding(openSettingsCommand, Key.OemComma, ModifierKeys.Control));
         CaptureInspectorElementHomes();
         InitializeAI();
         inspectorController.LoadLooks(lookLibraryDirectory, appPaths);

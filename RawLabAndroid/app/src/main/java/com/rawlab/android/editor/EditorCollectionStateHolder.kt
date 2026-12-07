@@ -48,6 +48,7 @@ internal class EditorCollectionStateHolder(
     fun close(onReleased: () -> Unit) = collections.close(onReleased)
     fun photo(id: String) = collections.photo(id)
     fun owns(file: File) = collections.owns(file)
+    fun ownedFiles(): Set<File> = collections.ownedFiles()
     fun releaseDeferred() = collections.releaseDeferred()
     fun opened(id: String) = collections.opened(id)
     fun synchronized(id: UUID, changed: Boolean) = collections.synchronized(id, changed)

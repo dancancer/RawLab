@@ -419,9 +419,26 @@ final class MacViewportTileEngine {
     private let cache = ViewportTileCache(byteBudget: 112 * 1024 * 1024, maxCount: 36)
     private var tileEngine: RenderEngine?
     private var generation: UInt64 = 0
+    private var desiredGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
 
     var cachedBytes: Int { lock.withLock { cache.totalBytes } }
     var cachedTileCount: Int { lock.withLock { cache.tiles.count } }
+
+    func setGPUMode(_ mode: sony2fuji_gpu_mode) {
+        let changed = lock.withLock { () -> Bool in
+            guard desiredGPUMode != mode else { return false }
+            desiredGPUMode = mode
+            generation &+= 1
+            _ = cache.resetIfFrameChanged(nil)
+            return true
+        }
+        guard changed else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.tileEngine?.releaseSurfaceCaches()
+            self.tileEngine = nil
+        }
+    }
 
     func reset(forNewSource: Bool) {
         lock.withLock {
@@ -498,11 +515,13 @@ final class MacViewportTileEngine {
                 guard stillValid else { return }
                 do {
                     let activeTileEngine: RenderEngine
+                    let targetGPUMode = self.lock.withLock { self.desiredGPUMode }
                     if let existing = self.tileEngine,
-                       existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+                       existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory,
+                       existing.currentGPUMode == targetGPUMode {
                         activeTileEngine = existing
                     } else {
-                        let created = try RenderEngine()
+                        let created = try RenderEngine(gpuMode: targetGPUMode)
                         self.tileEngine = created
                         activeTileEngine = created
                     }

@@ -519,6 +519,23 @@ private struct MacAcceptedPhotoPreview {
                 }
             }
             .store(in: &persistenceCancellables)
+
+        NotificationCenter.default.publisher(for: EditorModel.didClearEditedThumbnailCacheNotification)
+            .sink { [weak self] _ in
+                let clearAction = { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.accepted = nil
+                    self.thumbnails.clearEditedThumbnails()
+                    _ = self.invalidateAllTrackedEdited()
+                    self.refresh()
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { clearAction() }
+                } else {
+                    Task { @MainActor in clearAction() }
+                }
+            }
+            .store(in: &persistenceCancellables)
     }
 
     private func invalidateAllTrackedEdited() -> Bool {

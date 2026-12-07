@@ -100,6 +100,10 @@
       "formats": [],
       "source": "AI 降噪显卡"
     },
+    "AI 降噪模型管理": {
+      "formats": [],
+      "source": "AI 降噪模型管理"
+    },
     "AI 降噪模型许可": {
       "formats": [],
       "source": "AI 降噪模型许可"
@@ -236,6 +240,10 @@
     "GPU 自动": {
       "formats": [],
       "source": "GPU 自动"
+    },
+    "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。": {
+      "formats": [],
+      "source": "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。"
     },
     "GitHub 仓库": {
       "formats": [],
@@ -1476,6 +1484,10 @@
       "formats": [],
       "source": "失败时自动保存本地诊断；导出后可手动发送，不包含照片内容。"
     },
+    "存储与缓存": {
+      "formats": [],
+      "source": "存储与缓存"
+    },
     "安装支持与恢复说明": {
       "formats": [],
       "source": "安装支持与恢复说明"
@@ -1895,6 +1907,10 @@
       "formats": [],
       "source": "已根据文件中的颜色线索预填部分配置，请核对。"
     },
+    "已清理缓存。": {
+      "formats": [],
+      "source": "已清理缓存。"
+    },
     "已清除本地诊断日志。": {
       "formats": [],
       "source": "已清除本地诊断日志。"
@@ -1918,6 +1934,10 @@
     "已编辑": {
       "formats": [],
       "source": "已编辑"
+    },
+    "已编辑缩略图缓存": {
+      "formats": [],
+      "source": "已编辑缩略图缓存"
     },
     "已自动升级，原设置已保留。": {
       "formats": [],
@@ -2144,6 +2164,10 @@
       "formats": [],
       "source": "快门"
     },
+    "性能与 AI": {
+      "formats": [],
+      "source": "性能与 AI"
+    },
     "恢复当前照片的全部调整，不改写原始照片。": {
       "formats": [],
       "source": "恢复当前照片的全部调整，不改写原始照片。"
@@ -2211,6 +2235,10 @@
     "打开许可文件夹": {
       "formats": [],
       "source": "打开许可文件夹"
+    },
+    "打开设置…": {
+      "formats": [],
+      "source": "打开设置…"
     },
     "批量任务记录尚未安全保存": {
       "formats": [],
@@ -2736,6 +2764,14 @@
     "普通降噪参数已保留，关闭 AI 降噪即可恢复。": {
       "formats": [],
       "source": "普通降噪参数已保留，关闭 AI 降噪即可恢复。"
+    },
+    "智能修图助手（v0.18 预留）": {
+      "formats": [],
+      "source": "智能修图助手（v0.18 预留）"
+    },
+    "智能助手": {
+      "formats": [],
+      "source": "智能助手"
     },
     "暂无修复点": {
       "formats": [],
@@ -3464,6 +3500,14 @@
     "清晰度": {
       "formats": [],
       "source": "清晰度"
+    },
+    "清理不会删除原照片、编辑参数、预设或已导入的外观。": {
+      "formats": [],
+      "source": "清理不会删除原照片、编辑参数、预设或已导入的外观。"
+    },
+    "清理缓存": {
+      "formats": [],
+      "source": "清理缓存"
     },
     "清空选择": {
       "formats": [],
@@ -4281,6 +4325,10 @@
       "formats": [],
       "source": "设置"
     },
+    "设置…": {
+      "formats": [],
+      "source": "设置…"
+    },
     "诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。": {
       "formats": [],
       "source": "诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。"
@@ -4712,6 +4760,10 @@
       "formats": [],
       "source": "逐张导出"
     },
+    "通用": {
+      "formats": [],
+      "source": "通用"
+    },
     "通道边界像素：方案 {0}% · 参考 {1}%": {
       "formats": [
         "{0}",
@@ -5079,6 +5131,14 @@
       "formats": [],
       "source": "降噪预设"
     },
+    "隐私与更新": {
+      "formats": [],
+      "source": "隐私与更新"
+    },
+    "隐私与诊断": {
+      "formats": [],
+      "source": "隐私与诊断"
+    },
     "霓虹都市 · 冷青粉紫": {
       "formats": [],
       "source": "霓虹都市 · 冷青粉紫"
@@ -5338,6 +5398,10 @@
       "formats": [],
       "source": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。"
     },
+    "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
+      "formats": [],
+      "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+    },
     "默认范围": {
       "formats": [],
       "source": "默认范围"
@@ -5562,14 +5626,6 @@
       "ja": "GPU は CPU にフォールバックしました：{0}（{1}）",
       "zh-Hans": "GPU 已回退至 CPU：{0}（{1}）"
     },
-    "GPU 自动": {
-      "de": "GPU automatisch",
-      "en": "GPU automatic",
-      "es": "GPU automático",
-      "fr": "GPU automatique",
-      "ja": "GPU 自動",
-      "zh-Hans": "GPU 自动"
-    },
     "HDR 模式暂不支持局部蒙版与污点修复": {
       "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
       "en": "Local masks and spot heal are unavailable in HDR mode.",
@@ -5705,14 +5761,6 @@
       "fr": "Aperçu interactif",
       "ja": "インタラクティブプレビュー",
       "zh-Hans": "交互预览"
-    },
-    "仅 CPU": {
-      "de": "Nur CPU",
-      "en": "CPU only",
-      "es": "Solo CPU",
-      "fr": "CPU uniquement",
-      "ja": "CPUのみ",
-      "zh-Hans": "仅 CPU"
     },
     "从列表移除根目录": {
       "de": "Stammordner aus der Liste entfernen",
@@ -6065,14 +6113,6 @@
       "fr": "Appliquer les réglages",
       "ja": "調整を適用",
       "zh-Hans": "应用调整"
-    },
-    "强制 GPU": {
-      "de": "GPU erzwingen",
-      "en": "Force GPU",
-      "es": "Forzar GPU",
-      "fr": "Forcer le GPU",
-      "ja": "GPUを強制",
-      "zh-Hans": "强制 GPU"
     },
     "当前 DCP 外观（.rlook）需要 CPU 显影": {
       "de": "DCP-Look (.rlook) erfordert CPU-Verarbeitung",
@@ -6577,14 +6617,6 @@
       "fr": "Aucune photo cible pour l’application. Réincluez des photos ou sélectionnez-en à nouveau.",
       "ja": "適用できる対象がありません。スキップを解除するか選び直してください。",
       "zh-Hans": "没有可应用的目标，请取消跳过或重新选择。"
-    },
-    "渲染加速": {
-      "de": "Rendering-Beschleunigung",
-      "en": "Rendering acceleration",
-      "es": "Aceleración del renderizado",
-      "fr": "Accélération du rendu",
-      "ja": "レンダリングアクセラレーション",
-      "zh-Hans": "渲染加速"
     },
     "滑动对比": {
       "de": "Vergleich mit Schieberegler",

@@ -147,6 +147,27 @@ internal class EditedPhotoPreviewCache(
         }
     }
 
+    @Synchronized fun sizeBytes(): Long {
+        ensureLoaded()
+        return totalBytes
+    }
+
+    @Synchronized fun clear(): Long {
+        ensureLoaded()
+        val freed = totalBytes
+        for (file in directory.listFiles().orEmpty()) {
+            if (file.isFile && (file.extension == "preview" || file.extension == "tmp")) {
+                fileSystem.delete(file)
+            }
+        }
+        for (key in index.keys.toList()) {
+            fileSystem.delete(location(key))
+        }
+        index.clear()
+        totalBytes = 0L
+        return freed
+    }
+
     private fun location(key: String): File {
         require(isValidKey(key))
         return File(directory, "$key.preview")

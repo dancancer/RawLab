@@ -31,6 +31,7 @@
 "AI 降噪已取消。" = "Reducción de ruido con IA cancelada.";
 "AI 降噪强度" = "Intensidad de reducción de ruido IA";
 "AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。" = "La reducción de ruido con IA aún no se puede copiar. Elige Personalizado para copiar otros ajustes.";
+"AI 降噪模型管理" = "Paquete de modelos de reducción de ruido IA";
 "AI 降噪模型许可" = "Licencias de los modelos de reducción de ruido por IA";
 "AI 降噪结果连续未就绪，请重试。" = "El resultado de la reducción de ruido con IA sigue sin estar disponible. Inténtalo de nuevo.";
 "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。" = "La reducción de ruido con IA requiere una GPU Apple Silicon y macOS 14.4 o posterior.";
@@ -52,6 +53,8 @@
 "DNG 已执行内嵌 Stage3 处理，未叠加校正" = "El procesamiento DNG Stage 3 integrado ya se aplicó; se omitió la corrección adicional";
 "DNG 已生成，但任务记录未更新，请先核对保存结果。" = "Se creó el DNG, pero no se actualizó el registro de la tarea. Verifique primero el archivo guardado.";
 "Fuji" = "Fuji";
+"GPU 自动" = "GPU automático";
+"GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。" = "«GPU automático» recurre a la CPU cuando falta hardware o memoria; «Forzar GPU» falla explícitamente sin retroceso silencioso.";
 "GitHub 仓库" = "Repositorio de GitHub";
 "HDR Agent 配方仅支持 HDR JPEG 输出。" = "Las recetas HDR Agent solo admiten salida JPEG HDR.";
 "HDR HEIF 需要启用 HDR 编辑。" = "Activa la edición HDR para exportar HEIF HDR.";
@@ -151,6 +154,7 @@
 "亮度降噪" = "Reducción de ruido de luminancia";
 "亮部" = "Claros";
 "亮部羽化" = "Desvanecimiento alto";
+"仅 CPU" = "Solo CPU";
 "仅 RAW 照片支持镜头校正。" = "La corrección de lente solo está disponible para fotos RAW.";
 "仅作用于明度" = "Solo luminancia";
 "仅包含此目录中的 RAW，不包含子目录。" = "Solo se incluyen los RAW de esta carpeta, no los de subcarpetas.";
@@ -364,6 +368,7 @@
 "大小" = "Tamaño";
 "大师配方" = "Receta maestra";
 "大师配方外观文件不可用。" = "El archivo de look de la receta maestra no está disponible.";
+"存储与缓存" = "Almacenamiento y caché";
 "安装支持与恢复说明" = "Asistencia para la instalación e instrucciones de recuperación";
 "安装更新" = "Instalar actualización";
 "完成" = "Listo";
@@ -467,11 +472,13 @@
 "已有批量任务，请先完成或结束该任务。" = "Primero completa o finaliza la tarea por lotes existente.";
 "已校正%@" = "Corregido: %@";
 "已根据文件中的颜色线索预填部分配置，请核对。" = "Se han rellenado algunos ajustes con la información de color del archivo. Revísalos.";
+"已清理缓存。" = "Caché borrada.";
 "已清除本地诊断日志。" = "Se borraron los registros de diagnóstico locales.";
 "已生成 %@ 个渲染型 DNG" = "Archivos DNG revelados creados: %@";
 "已生成 %@ 个渲染型 DNG，未另存到所选位置" = "Archivos DNG revelados creados: %@ (no se guardaron en la ubicación elegida)";
 "已生成渲染型 DNG，未另存到所选位置。" = "Se creó el DNG revelado, pero no se guardó en la ubicación elegida.";
 "已编辑" = "Editada";
+"已编辑缩略图缓存" = "Caché de miniaturas editadas";
 "已自动升级，原设置已保留。" = "Actualizado automáticamente. Se conservan los ajustes originales.";
 "已调整" = "Ajustado";
 "已跳过" = "Omitida";
@@ -505,6 +512,7 @@
 "开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。" = "Al activarse, Aliyun procesa los recuentos de uso de funciones y almacena los datos en China continental. El SDK puede recopilar identificadores del dispositivo, información del dispositivo y del sistema, red/IP, región y datos de sesión.";
 "开启对比" = "Activar comparación";
 "开始导出 %@ 张" = "Iniciar exportación (%@)";
+"强制 GPU" = "Forzar GPU";
 "强度" = "Intensidad";
 "强度为 0，其他参数会保留。" = "La intensidad es 0. Los demás ajustes se conservan.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Contraste fuerte, sombras profundas cian frío, negros contenidos y toques de luz cálida";
@@ -521,6 +529,7 @@
 "径向渐变" = "Degradado radial";
 "待处理" = "Requiere atención";
 "待选择的镜头配置" = "Se debe elegir un perfil de lente";
+"性能与 AI" = "Rendimiento e IA";
 "恢复当前照片的全部调整，不改写原始照片。" = "Restablece todos los ajustes de la foto actual. La foto original no se modificará.";
 "恢复更新前的数据" = "Restaurar los datos anteriores a la actualización";
 "恢复自动高度" = "Restaurar altura automática";
@@ -541,6 +550,7 @@
 "打开文件夹" = "Abrir carpeta";
 "打开照片" = "Abrir foto";
 "打开许可文件夹" = "Abrir carpeta de licencias";
+"打开设置…" = "Abrir ajustes…";
 "批量任务记录尚未安全保存" = "El registro de la tarea por lotes aún no se ha guardado de forma segura";
 "批量导出" = "Exportación por lotes";
 "批量编辑" = "Edición por lotes";
@@ -698,6 +708,8 @@
 "显示输出高光与黑位裁切" = "Mostrar el clipping de las altas luces y del nivel de negros de salida";
 "普通图片未使用 AI 降噪" = "No se usó la reducción de ruido con IA en las imágenes normales";
 "普通降噪参数已保留，关闭 AI 降噪即可恢复。" = "Los ajustes normales de reducción de ruido se conservan. Desactiva la IA para restaurarlos.";
+"智能修图助手（v0.18 预留）" = "Asistente de edición inteligente (reservado para v0.18)";
+"智能助手" = "Asistente inteligente";
 "暂无可导出的错误日志。" = "No hay ningún registro de errores para exportar.";
 "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。" = "No hay capas de máscara. Haz clic en «Nueva máscara» para añadir un degradado, pincel o máscara de rango.";
 "暂无编辑历史。" = "Aún no hay historial de edición.";
@@ -891,6 +903,8 @@
 "添加色板" = "Añadir muestra";
 "添加锚点" = "Fijar ancla";
 "清晰度" = "Claridad";
+"清理不会删除原照片、编辑参数、预设或已导入的外观。" = "Borrar la caché nunca elimina las fotos originales, los ajustes, los preajustes ni los looks importados.";
+"清理缓存" = "Borrar caché";
 "清空选择" = "Borrar selección";
 "清除搜索" = "Borrar búsqueda";
 "清除日志" = "Borrar registros";
@@ -898,6 +912,7 @@
 "清除笔画" = "Borrar trazos";
 "清除锚点" = "Borrar anclas";
 "温暖油润复古城市胶片，暗部沉稳不脏，温润暖金高光与漫游故事感" = "Película urbana vintage cálida y rica, sombras estables y limpias, altas luces doradas y sensación de historia errante";
+"渲染加速" = "Aceleración del renderizado";
 "渲染型 DNG 未生成。" = "No se creó el DNG revelado.";
 "源明亮度" = "Luminancia de origen";
 "源色相" = "Tono de origen";
@@ -1099,6 +1114,8 @@
 "视频范围（10 位 64–940）" = "Rango de vídeo (10 bits 64–940)";
 "计算与参考的差异" = "Calcular la diferencia con la referencia";
 "记录详细诊断日志" = "Registrar diagnósticos detallados";
+"设置" = "Ajustes";
+"设置…" = "Ajustes…";
 "诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。" = "Los paquetes de diagnóstico solo incluyen la versión de la aplicación, el entorno del sistema, resúmenes de pasos y códigos de error. Se excluyen fotos, nombres de archivo y rutas personales.";
 "诊断包已保存，可通过微信、小红书或 Issue 发送给开发者。" = "Paquete de diagnóstico guardado. Puedes enviar el archivo ZIP al desarrollador por GitHub Issues o mensajería.";
 "诊断码：%@" = "Código de diagnóstico: %@";
@@ -1201,6 +1218,7 @@
 "选择预览照片" = "Elegir foto de vista previa";
 "选片" = "Selección";
 "透视" = "Perspectiva";
+"通用" = "General";
 "通道边界像素：方案 %@% · 参考 %@%" = "Píxeles en los límites de canal: candidato %@%% · referencia %@%%";
 "配方" = "Receta";
 "配方 LUT" = "LUT de receta";
@@ -1279,6 +1297,8 @@
 "降噪已停用，参数会保留。" = "La reducción de ruido está desactivada. Los ajustes se conservan.";
 "降噪粗色斑" = "Manchas";
 "降噪色彩" = "Color";
+"隐私与更新" = "Privacidad y actualizaciones";
+"隐私与诊断" = "Privacidad y diagnósticos";
 "隐藏照片信息" = "Ocultar información de la foto";
 "霓虹都市 · 冷青粉紫" = "Ciudad de neón · cian frío y rosa púrpura";
 "青" = "Cian";
@@ -1339,4 +1359,5 @@
 "黑色 (K)" = "Negro (K)";
 "默认值：%@；范围：%@ 至 %@；步进：%@。" = "Valor predeterminado: %@; rango: de %@ a %@; incremento: %@.";
 "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。" = "Desactivado por defecto. Actívalo para reproducir un problema y luego guarda el paquete en tu dispositivo o súbelo.";
+"默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。" = "Totalmente sin conexión de forma predeterminada. Las futuras sugerencias en lenguaje natural y claves API propias se configurarán aquí sin subir las fotos originales.";
 "默认降噪设置" = "Ajustes de reducción de ruido predeterminados";

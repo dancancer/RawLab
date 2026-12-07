@@ -124,6 +124,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try localMaskAndSpotHealChecks(root: root, first: first, second: second)
         try waveAP0Checks(root: root, first: first)
         try waveBChecks(root: root, first: first)
+        try waveCChecks(root: root, first: first)
     }
 
     static func asyncCommitAndTerminationFlushChecks(root: URL, photo: URL) throws {
@@ -1250,5 +1251,135 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         }
         try check(model.selectedFilmID == lookID && model.missingFilm,
                   "switchToNeutralLook is undoable through adjustment history")
+    }
+
+    static func waveCChecks(root: URL, first: URL) throws {
+        let dir = root.appendingPathComponent("wave-c-checks")
+        let cacheDir = dir.appendingPathComponent("edited-preview-cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+
+        // 1. MacGPUModePreference parsing, defaults, and UserDefaults round-trip
+        try check(MacGPUModePreference.parse(nil) == .auto &&
+                  MacGPUModePreference.parse("") == .auto &&
+                  MacGPUModePreference.parse("unknown") == .auto &&
+                  MacGPUModePreference.parse("auto") == .auto &&
+                  MacGPUModePreference.parse("cpuOnly") == .cpuOnly &&
+                  MacGPUModePreference.parse("forceGPU") == .forceGPU,
+                  "MacGPUModePreference parses raw values and defaults unknown/empty to .auto")
+        try check(MacGPUModePreference.auto.coreMode == SONY2FUJI_GPU_AUTO &&
+                  MacGPUModePreference.cpuOnly.coreMode == SONY2FUJI_GPU_OFF &&
+                  MacGPUModePreference.forceGPU.coreMode == SONY2FUJI_GPU_FORCE,
+                  "MacGPUModePreference maps each option to its exact core sony2fuji_gpu_mode")
+
+        let suiteName = "rawlab-wave-c-gpu-\(UUID().uuidString)"
+        let suiteDefaults = UserDefaults(suiteName: suiteName)!
+        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        try check(MacGPUModePreference.current(defaults: suiteDefaults) == .auto,
+                  "MacGPUModePreference.current defaults to .auto when unset")
+
+        // 2. EditorModel GPU mode switching recreates RenderEngine and re-schedules open preview
+        let model = EditorModel(
+            lookDirectory: dir.appendingPathComponent("looks"),
+            editDirectory: dir.appendingPathComponent("edits"),
+            batchDirectory: dir.appendingPathComponent("batch"),
+            presetDirectory: dir.appendingPathComponent("presets"),
+            editedThumbnailCacheDirectory: cacheDir
+        )
+        let photo = dir.appendingPathComponent("wave-c.png")
+        try FileManager.default.copyItem(at: first, to: photo)
+        model.open(photo)
+        try rendered(model)
+        let initialEngineMode: sony2fuji_gpu_mode? = model.queue.sync { model.engine?.currentGPUMode }
+        try check(model.gpuModePreference == .auto && initialEngineMode == SONY2FUJI_GPU_AUTO,
+                  "EditorModel starts with .auto GPU mode preference and SONY2FUJI_GPU_AUTO engine")
+
+        model.setGPUModePreference(.cpuOnly, persist: true, defaults: suiteDefaults)
+        try rendered(model)
+        let (cpuEngineMode, cpuBackend): (sony2fuji_gpu_mode?, sony2fuji_render_backend?) = model.queue.sync {
+            (model.engine?.currentGPUMode, model.engine?.lastBackend)
+        }
+        try check(MacGPUModePreference.current(defaults: suiteDefaults) == .cpuOnly &&
+                  model.gpuModePreference == .cpuOnly &&
+                  cpuEngineMode == SONY2FUJI_GPU_OFF &&
+                  cpuBackend == SONY2FUJI_BACKEND_CPU,
+                  "Switching GPU mode to .cpuOnly persists to UserDefaults, recreates RenderEngine with SONY2FUJI_GPU_OFF, and renders on CPU")
+
+        // Force GPU on SDR runs on Metal when hardware is present (never falling back to CPU), and rejects CPU-only HDR honestly
+        model.setGPUModePreference(.forceGPU, persist: true, defaults: suiteDefaults)
+        let forceSDRDeadline = Date().addingTimeInterval(15)
+        while model.busy && Date() < forceSDRDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        let (forcedEngineMode, forcedBackend): (sony2fuji_gpu_mode?, sony2fuji_render_backend?) = model.queue.sync {
+            (model.engine?.currentGPUMode, model.engine?.lastBackend)
+        }
+        try check(MacGPUModePreference.current(defaults: suiteDefaults) == .forceGPU &&
+                  forcedEngineMode == SONY2FUJI_GPU_FORCE &&
+                  ((model.error == nil && forcedBackend == SONY2FUJI_BACKEND_METAL) || (model.previewOutdated && model.error != nil)),
+                  "Force GPU recreates RenderEngine with SONY2FUJI_GPU_FORCE and never silently executes on CPU")
+
+        model.settings.hdr = HDRSettings()
+        let forceHDRDeadline = Date().addingTimeInterval(15)
+        while model.busy && Date() < forceHDRDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(model.previewOutdated && model.error != nil,
+                  "Force GPU rejects CPU-only HDR path honestly without silent CPU fallback")
+
+        model.settings.hdr = nil
+        model.setGPUModePreference(.auto, persist: true, defaults: suiteDefaults)
+        try rendered(model)
+        let recoveredEngineMode: sony2fuji_gpu_mode? = model.queue.sync { model.engine?.currentGPUMode }
+        try check(MacGPUModePreference.current(defaults: suiteDefaults) == .auto &&
+                  recoveredEngineMode == SONY2FUJI_GPU_AUTO &&
+                  !model.previewOutdated && model.error == nil && model.result != nil,
+                  "Switching GPU mode back to .auto restores SONY2FUJI_GPU_AUTO preview cleanly")
+
+        // 3. Edited thumbnail cache live byte measurement and disk + memory clear
+        model.settings.exposure = 0.85
+        try check(model.saveEdits(), "Save edited photo before testing edited thumbnail cache clear")
+        try rendered(model)
+        let dummyPreviewA = cacheDir.appendingPathComponent("digestA.preview")
+        let dummyPreviewB = cacheDir.appendingPathComponent("digestB.preview")
+        try Data(repeating: 0xAB, count: 4096).write(to: dummyPreviewA)
+        try Data(repeating: 0xCD, count: 2048).write(to: dummyPreviewB)
+        try check(model.editedThumbnailCacheBytes() == 6144,
+                  "editedThumbnailCacheBytes sums cached preview files on disk")
+
+        let uneditedKey = PhotoThumbnailCacheKey(uneditedFileAt: photo)!
+        let editedKey = PhotoThumbnailCacheKey(
+            path: uneditedKey.path,
+            fileSize: uneditedKey.fileSize,
+            modified: uneditedKey.modified,
+            fileNumber: uneditedKey.fileNumber,
+            maxPixelSize: 256,
+            appliesAdjustments: true,
+            adjustmentRevision: "rev-wave-c"
+        )
+        let sampleThumb = NSImage(cgImage: model.result!.image, size: NSSize(width: 8, height: 6))
+        PhotoThumbnails.shared.store(sampleThumb, for: uneditedKey)
+        PhotoThumbnails.shared.store(sampleThumb, for: editedKey)
+        try check(PhotoThumbnails.shared.cachedImage(for: uneditedKey) != nil &&
+                  PhotoThumbnails.shared.cachedImage(for: editedKey) != nil &&
+                  model.completedEditPreview != nil,
+                  "Both unedited and edited thumbnails are populated in memory before cache clear")
+
+        var clearNotificationReceived = false
+        let observer = NotificationCenter.default.addObserver(
+            forName: EditorModel.didClearEditedThumbnailCacheNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            clearNotificationReceived = true
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        model.clearEditedThumbnailCache()
+        try check(model.editedThumbnailCacheBytes() == 0 &&
+                  model.completedEditPreview == nil &&
+                  clearNotificationReceived &&
+                  PhotoThumbnails.shared.cachedImage(for: editedKey) == nil &&
+                  PhotoThumbnails.shared.cachedImage(for: uneditedKey) != nil,
+                  "clearEditedThumbnailCache removes disk preview files, evicts in-memory edited thumbnails while preserving unedited thumbnails, and notifies observers")
     }
 }

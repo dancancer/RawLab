@@ -331,6 +331,7 @@ final class EditorCoordinator {
         var batchExportHandle: (any EditorBatchExportHandle)?
         var showingExportSize = false
         var showingPrivacy = false
+        var showingAbout = false
         var exportLongEdge: Int?
         var exportOutputSharpening: OutputSharpening = .off
         var singleExportFormat: BatchOutputFormat = .jpeg
@@ -895,9 +896,15 @@ final class EditorCoordinator {
         get { exportState.showingExportSize }
         set { exportState.showingExportSize = newValue }
     }
+    static let defaultPhotoMarginPreferenceKey = "rawlab.photoMargin.enabled"
+
     var showingPrivacy: Bool {
         get { exportState.showingPrivacy }
         set { exportState.showingPrivacy = newValue }
+    }
+    var showingAbout: Bool {
+        get { exportState.showingAbout }
+        set { exportState.showingAbout = newValue }
     }
     var exportLongEdge: Int? {
         get { exportState.exportLongEdge }
@@ -2121,6 +2128,10 @@ final class EditorCoordinator {
 
     func presentPrivacy() {
         showingPrivacy = true
+    }
+
+    func presentAbout() {
+        showingAbout = true
     }
 
     func presentUnreadableLooks() {

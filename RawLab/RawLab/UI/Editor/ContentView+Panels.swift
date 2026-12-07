@@ -21,6 +21,16 @@ extension ContentView {
                 .opacity(rulerFocusOpacity)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if !viewModel.hasImage {
+                Button {
+                    coordinator.presentPrivacy()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .disabled(editorBusy)
+                .accessibilityLabel(L10n.text("设置"))
+                .accessibilityIdentifier("editor.settings.toolbar")
+            }
             Button {
                 coordinator.presentCameraWorkspace()
             } label: { Image(systemName: "camera") }
@@ -169,26 +179,14 @@ extension ContentView {
                         .accessibilityIdentifier("inspection.overlay.menu")
                 }
                 Section {
-                    Menu(L10n.text("语言")) {
-                        Picker(L10n.text("语言"), selection: $languagePreference) {
-                            ForEach(AppLanguage.allCases) { Text($0.nativeName).tag($0.rawValue) }
-                        }
-                    }.accessibilityIdentifier("settings.language")
-                    Toggle(L10n.text("调整触觉反馈"), isOn: $adjustmentHapticsEnabled)
-                        .accessibilityIdentifier("settings.haptics")
                     Button { coordinator.presentPrivacy() } label: {
-                        Label(L10n.text("隐私设置"), systemImage: "gearshape")
+                        Label(L10n.text("设置…"), systemImage: "gearshape")
                     }
                     .accessibilityIdentifier("editor.privacy.open")
-                    Button { coordinator.presentPrivacy() } label: {
-                        Label(L10n.text("故障诊断"), systemImage: "stethoscope")
+                    Button { coordinator.presentAbout() } label: {
+                        Label(L10n.text("关于 RawLab"), systemImage: "info.circle")
                     }
-                    .accessibilityIdentifier("diagnostics.open")
-                    Button(action: exportErrorDiagnostics) {
-                        Label(L10n.text("导出错误日志"), systemImage: "doc.text")
-                    }
-                    .disabled(!canStartFileExport)
-                    .accessibilityIdentifier("diagnostics.export")
+                    .accessibilityIdentifier("editor.about.open")
                 }
             } label: {
                 Image(systemName: "ellipsis")

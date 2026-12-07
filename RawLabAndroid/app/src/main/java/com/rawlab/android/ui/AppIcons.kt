@@ -1,5 +1,7 @@
 package com.rawlab.android.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1831,6 +1833,8 @@ internal object AppIcons {
                     close()
                 }
             }.also { _saveAlt = it }
+        val Settings: ImageVector
+            get() = Icons.Outlined.Settings
         private var _settingsBackupRestore: ImageVector? = null
         val SettingsBackupRestore: ImageVector
             get() = _settingsBackupRestore ?: materialIcon("Outlined.SettingsBackupRestore", autoMirrored = false) {
