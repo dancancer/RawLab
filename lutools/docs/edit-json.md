@@ -350,7 +350,7 @@ groups, and requires one additional root object:
 
 The supported versions are `1` (released v0.8.2 RAW/SWT behavior), `2`
 (Bayer VNG and C5 EAW denoising), and `3` (v2 RAW/denoise with
-[basic controls v3](basic-controls-v3.md)). All use quality `standard`.
+basic controls v3 (`lutools/docs/basic-controls-v3.md` in git history `079a60a7b`)). All use quality `standard`.
 Unknown members, families, versions or quality values are rejected before
 rendering or creating output. The processing version is independent of
 `schema_version`, the result protocol and request v2.
@@ -365,7 +365,7 @@ Schema 5 also accepts optional `edits.tone.black_point`,
 `edits.tone.white_point`, and `edits.color.vibrance`, each a finite number in
 `[-1,1]`, default zero. These are resolved core values, independent of legacy
 contrast/saturation and master-recipe strength. The
-[tone controls v1 contract](tone-controls-v1.md) defines their stage and numerical
+tone controls v1 contract (`lutools/docs/tone-controls-v1.md` in git history `079a60a7b`) defines their stage and numerical
 behavior. Existing v5 recipes without them remain valid and retain the same
 normalized form; zero-valued additive keys are omitted during normalization.
 Schemas 1–4 reject the new fields, and serialization refuses to discard nonzero
@@ -374,7 +374,7 @@ version, minimum recipe version, stable field names and range in `tone_controls`
 
 Schema 5 also accepts optional `edits.effects.clarity` and `edits.effects.dehaze`,
 each a finite number in `[-1,1]`, default zero. They drive the atmosphere stage
-documented in [atmosphere v1](atmosphere-v1.md); schemas 1–4 reject both keys, and
+documented in atmosphere v1 (`lutools/docs/atmosphere-v1.md` in git history `079a60a7b`); schemas 1–4 reject both keys, and
 serialization never discards a nonzero value into an older schema.
 
 Schema 5 also accepts an optional `edits.color_grading` object with
@@ -390,7 +390,7 @@ omits `color_grading`, preserving the previous normalized form. Schemas 1–4
 reject the field; serialization never silently discards grading into an older
 schema. Native processing uses the independent 32-byte color-grading config
 v1, after HSL and before chroma denoising. See the
-[grading numerical contract](color-grading-v1.md) for the candidate formulas,
+grading numerical contract (`lutools/docs/color-grading-v1.md` in git history `079a60a7b`) for the candidate formulas,
 quality admission and exact zero-saturation bypass. CLI capabilities reports
 the actual config version, minimum recipe version, zone names and ranges.
 
@@ -409,7 +409,7 @@ legacy value in the photo record but emit scalar zero for rendering. Missing
 array, including `{ "mode": "legacy", "points": [] }` for old v5 input.
 Schemas 1–4 reject this field and cannot serialize an active custom curve.
 
-The [tone curve v1 contract](tone-curve-v1.md) defines monotone PCHIP, exact
+The tone curve v1 contract (`lutools/docs/tone-curve-v1.md` in git history `079a60a7b`) defines monotone PCHIP, exact
 identity bypass, fixed endpoints and precision admission. The independent
 544-byte native config leaves request v2 unchanged. The native sampler used by
 all four curve canvases shares the render evaluator. CLI capabilities exposes

@@ -12,6 +12,7 @@ fi
 RAW="${1:-${RAWLAB_TEST_RAW:-$ROOT/lutools/examples/DJI_20250602164503_0444_D.DNG}}"
 test -f "$RAW" || { echo 'Set RAWLAB_TEST_RAW or pass an existing RAW path' >&2; exit 1; }
 test -f "$BUILD/libsony2fuji_core.a" || { echo 'Build the Mac core first: bash RawLabMac/build.sh' >&2; exit 1; }
+rawlab_mac_native_env
 rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
     -parse-as-library -O -module-cache-path "$OUT/ModuleCache" \
     "$ROOT/RawLabMac/tests/MacPerspectiveIntegrationTests.swift" \

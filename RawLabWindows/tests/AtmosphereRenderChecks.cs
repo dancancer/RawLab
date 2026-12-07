@@ -48,6 +48,7 @@ internal static class AtmosphereRenderChecks
             var recipeFile=Path.Combine(output,name+".json");File.WriteAllText(recipeFile,recipe);
             var start=new ProcessStartInfo(cli){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
             start.ArgumentList.Add("--recipe");start.ArgumentList.Add(recipeFile);
+            start.ArgumentList.Add("--gpu");start.ArgumentList.Add("off");
             using var process=Process.Start(start)!;
             var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
             if(!process.WaitForExit(60000)) { process.Kill(true);throw new TimeoutException("Atmosphere recipe CLI timeout"); }

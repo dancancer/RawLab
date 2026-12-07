@@ -3,6 +3,7 @@ import SwiftUI
 import MetalKit
 import Observation
 import IOSurface
+import ObjectiveC.runtime
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -35,6 +36,7 @@ enum HDRCanvasTesting {
     static var isActiveOverride: (() -> Bool)?
     static var headroomOverride: (() -> Double)?
     static var onDraw: ((MTKView) -> Void)?
+    static var precompiledLibraryURLOverride: URL?
 }
 
 struct HDRCanvas: View {
@@ -217,7 +219,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
     private static var _compiledPipelineBuildCount = 0
 
-    private static func archiveURL(for device: MTLDevice) -> URL? {
+    static func archiveURL(for device: MTLDevice) -> URL? {
         let envDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
         let baseDir: URL
         if let envDir, !envDir.isEmpty {
@@ -246,6 +248,79 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         return baseDir.appendingPathComponent("hdr_canvas_\(key).metallibarchive")
     }
 
+    private static func objcObjectGetter(
+        on object: AnyObject,
+        selectorName: String,
+        allowForwarding: Bool
+    ) -> (invoked: Bool, value: AnyObject?) {
+        guard let nsObject = object as? NSObjectProtocol else {
+            return (false, nil)
+        }
+        let selector = NSSelectorFromString(selectorName)
+        if let cls: AnyClass = object_getClass(object),
+           let method = class_getInstanceMethod(cls, selector) {
+            var returnType = [CChar](repeating: 0, count: 8)
+            method_getReturnType(method, &returnType, returnType.count)
+            guard returnType[0] == CChar(UInt8(ascii: "@")) else {
+                return (false, nil)
+            }
+            return (true, nsObject.perform(selector)?.takeUnretainedValue())
+        }
+        if allowForwarding, nsObject.responds(to: selector) {
+            return (true, nsObject.perform(selector)?.takeUnretainedValue())
+        }
+        return (false, nil)
+    }
+
+    // Mirrors sony2fuji::metalDeviceAllowsPrecompiledAndArchive() in metal_library_loader.h.
+    // Avoids Swift's non-optional `device.architecture` / `arch.name` getters because virtualized
+    // Metal devices can return nil at runtime and trigger a Swift bridge trap.
+    static func deviceArchitectureAllowsPrecompiledAndArchive(_ device: AnyObject) -> Bool {
+        autoreleasepool {
+            if #available(macOS 14.0, iOS 17.0, *) {
+                let archResult = objcObjectGetter(on: device, selectorName: "architecture", allowForwarding: true)
+                if archResult.invoked {
+                    guard let arch = archResult.value else {
+                        return false
+                    }
+                    let nameResult = objcObjectGetter(on: arch, selectorName: "name", allowForwarding: true)
+                    if nameResult.invoked {
+                        guard let archName = nameResult.value as? String else {
+                            return false
+                        }
+                        let trimmed = archName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("unknown") == .orderedSame {
+                            return false
+                        }
+                    }
+                }
+            }
+            #if os(macOS)
+            // +[MTLLoader sliceIDForDevice:legacyDriverVersion:airntDriverVersion:] aborts on
+            // nil targetDeviceArchitecture on virtualized macOS devices. Guarded to macOS only so
+            // iOS targets carry zero private API selector references.
+            let targetResult = objcObjectGetter(
+                on: device,
+                selectorName: "targetDeviceArchitecture",
+                allowForwarding: false
+            )
+            if targetResult.invoked, targetResult.value == nil {
+                return false
+            }
+            #endif
+            return true
+        }
+    }
+
+    static func allowsPrecompiledAndArchive(for device: MTLDevice) -> Bool {
+        #if targetEnvironment(simulator)
+        _ = device
+        return false
+        #else
+        return deviceArchitectureAllowsPrecompiledAndArchive(device)
+        #endif
+    }
+
     private static func pipelines(for device: MTLDevice) throws -> CachedMetalPipelines {
         let key = device.registryID
         pipelineCacheLock.lock()
@@ -255,8 +330,11 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         }
         pipelineCacheLock.unlock()
 
+        let allowPrecompiledAndArchive = Self.allowsPrecompiledAndArchive(for: device)
         var library: MTLLibrary?
-        if let libURL = Bundle.main.url(forResource: "HDRCanvas", withExtension: "metallib") {
+        if allowPrecompiledAndArchive,
+           let libURL = HDRCanvasTesting.precompiledLibraryURLOverride
+            ?? Bundle.main.url(forResource: "HDRCanvas", withExtension: "metallib") {
             library = try? device.makeLibrary(URL: libURL)
         }
         let resolvedLibrary = try library ?? device.makeLibrary(source: Self.metalSource, options: nil)
@@ -277,7 +355,8 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         var archiveFileURL: URL?
         var archiveFromDisk = false
         let shaderValidation = ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] == "1"
-        if !shaderValidation,
+        if allowPrecompiledAndArchive,
+           !shaderValidation,
            #available(macOS 11.0, iOS 14.0, *),
            let url = archiveURL(for: device) {
             archiveFileURL = url

@@ -143,6 +143,14 @@ final class CameraPTPClient {
         try exchange(0x1009, parameters: [handle], requiresData: true, limit: size, exactSize: size, sink: sink)
     }
 
+    func streamOperation(_ operation: UInt16, parameters: [UInt32] = [], requiresData: Bool = true,
+                         limit: UInt64, exactSize: UInt64? = nil, sink: (Data) throws -> Void) throws {
+        let streamLimit = max(UInt64(CameraWire.dataLimit), SonyCameraSession.mobileDownloadChunkSize)
+        guard limit <= streamLimit else { throw CameraProtocolError.invalid("PTP operation budget") }
+        try exchange(operation, parameters: parameters, requiresData: requiresData,
+                     limit: limit, exactSize: exactSize, sink: sink)
+    }
+
     private func exchange(_ operation: UInt16, parameters: [UInt32], outgoing: Data? = nil,
                           requiresData: Bool, limit: UInt64, exactSize: UInt64? = nil,
                           sink: (Data) throws -> Void) throws {

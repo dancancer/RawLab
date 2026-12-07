@@ -3,6 +3,60 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.15.1]
+
+### Changed
+
+- **Sony Mobile Camera Thumbnails, 16 MiB Streaming Transfer & BLE Wake (Android & iOS, `#787`)**:
+  Shared mobile RAW+JPEG pair thumbnails (`0x923e` halved), added Android 48 MiB
+  bounded LRU disk cache and priority/LIFO scheduler, switched iOS thumbnail
+  queue to large-priority + LIFO (`64 → 192` cache) with off-`@MainActor`
+  decode, upgraded `0x923d` streaming transfers to `16 MiB` (with automatic
+  `4 MiB` fallback, Android `WifiLock` and dual-slot async MediaStore publish,
+  and iOS `bufferedOffset` cursor), and replaced fixed `3s × 8` BLE `cc06`
+  polling with progressive backoff (`[0.5, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0 × 6]s`).
+- **Documentation, Roadmap & Governance Lints (`#774`, `#788`)**: Replaced
+  enforceable agent prose with executable `scripts/ci/` lints and JSON Apple
+  shell manifest, synced `PRODUCT.md` and `docs/architecture/baseline.md`, and
+  added the `v0.15.1–v1.0.0` roadmap (`docs/architecture/roadmap.md`).
+
+### Fixed
+
+- **GPU Adapter Hardening, Metal Architecture Guard & Smoke Isolation (`#789`, `#776`)**:
+  Unified DXGI WARP software-adapter filtering (`dxgi_adapter_policy.h`) across
+  D3D11 and DirectML so virtualized `Microsoft Basic Render Driver` (`flags = 0`)
+  never reports as hardware GPU, guarded `HDRCanvas.swift` Metal library/archive
+  creation against `nil`/empty/`"Unknown"` device architecture names, and
+  isolated `RAWLAB_APPDATA_ROOT` by default in `smoke-windows-gpu.ps1`.
+- **Carried-Over `v0.14.0` Known Issues (`#796`, `#776`)**:
+  - Fixed rare zero-tolerance adjustment-paste rejections of Android `Float32`
+    slider-endpoint strengths across Swift (`RawLabKit`), Windows C#, C++
+    (`lutools`, aligning `scalarBounds("light.exposure")` to `[-5.0, 5.0]`), and
+    Android cross-recipe `seedStrength` handling; added 4 shared quantization
+    boundary scenarios (`84 → 88`).
+  - Fixed iOS QR scanner preview orientation on landscape / iPad via
+    `AVCaptureDevice.RotationCoordinator` KVO and `effectiveGeometry` fallback
+    (`videoRotationAngle`), resumed cleanly after cancelled pull-down dismissal,
+    and removed `[weak self]` capture from `deinit`.
+  - Degraded gracefully on Windows when writing back an auto-repaired legacy
+    normal-mode X3F edit record fails on open (keeping repaired in-memory
+    settings, recording `editPersistence` / `repairLegacyNormalX3fOnOpen`
+    diagnostics, and normalizing `diskRecord` in `EvaluateExternalEditsRecord`
+    to prevent external hot-reload flag resurrection).
+- **Runtime, Native Transfer, Link & Batch Stability (`#787`, `#790`, `#795`)**:
+  Eliminated intermittent macOS shutdown `SIGSEGV` (`#793`) by converting
+  process-lifetime Metal singletons/caches to immortal heap allocations and
+  confining `MacViewportTileEngine` to its serial queue; removed `#[no_mangle]`
+  from Rust-internal `x3f-sys` `legacy_offset` globals to fix iOS static-link
+  collisions (`#792`); resolved Windows `EditWorkflowTests` native transfer and
+  batch journal bugs (`#791`), `BatchPipelineEnginePool.drain` semaphore leak,
+  Android batch import progress jump-backs, and 26 stale Tier B tests across
+  four platforms.
+
+Version `0.15.1`, build `29`. See the
+[release notes](docs/releases/v0.15/v0.15.1.md) for compatibility, known
+issues, and coverage.
+
 ## [0.15.0]
 
 ### Added
@@ -692,7 +746,7 @@ processing core is unchanged from 0.8.0.
 
 Version `0.8.0`, build `12`. See [release notes](docs/releases/v0.8/v0.8.0.md),
 [source rebuild instructions](docs/releases/v0.8/v0.8.0-source.md) and
-[release acceptance](docs/archive/releases/v0.8/preparation.md). AI denoise/upscaling,
+release acceptance (`docs/archive/releases/v0.8/preparation.md` in git history `079a60a7b`). AI denoise/upscaling,
 HDR export, video generation and mobile Agent/MCP are not part of this release.
 
 ## [0.7.0] - 2026-10-14
@@ -728,7 +782,7 @@ HDR export, video generation and mobile Agent/MCP are not part of this release.
 Version `0.7.0`, build `11`. Available release packages include signed Android,
 ad-hoc signed macOS15 arm64 and Windows x64; iOS distribution signing is absent.
 See [release notes](docs/releases/v0.7/v0.7.0.md),
-[release verification](docs/archive/releases/v0.7/0.7.0-release.md) and
+release verification (`docs/archive/releases/v0.7/0.7.0-release.md` in git history `079a60a7b`) and
 [corresponding-source instructions](docs/releases/v0.7/v0.7.0-source.md).
 
 ## [0.6.0] - 2026-10-12
@@ -772,10 +826,10 @@ Version `0.6.0`, build `10`, with all clients rebuilt from the release source.
 
 See the [v0.6.0 release notes](docs/releases/v0.6/v0.6.0.md),
 [source rebuild instructions](docs/releases/v0.6/v0.6.0-source.md),
-[release verification](docs/archive/releases/v0.6/0.6.0.md),
+release verification (`docs/archive/releases/v0.6/0.6.0.md` in git history `079a60a7b`),
 [Chinese update notes](docs/releases/v0.6/master-recipes-update.md),
-[cross-platform verification](docs/archive/recipes/cross-platform-master-recipes-20261011.md)
-and [recipe HSL calibration](docs/archive/recipes/master-recipes-hsl-20261011.md).
+cross-platform verification (`docs/archive/recipes/cross-platform-master-recipes-20261011.md` in git history `079a60a7b`)
+and recipe HSL calibration (`docs/archive/recipes/master-recipes-hsl-20261011.md` in git history `079a60a7b`).
 
 ## [0.5.1] - 2026-10-10
 
@@ -798,7 +852,7 @@ and [recipe HSL calibration](docs/archive/recipes/master-recipes-hsl-20261011.md
 - Preserve the previous EGL context and correctly order GLES filter teardown.
 
 See [v0.5.1 release notes](docs/releases/v0.5/v0.5.1.md),
-[release verification](docs/archive/releases/v0.5/0.5.1.md) and
+release verification (`docs/archive/releases/v0.5/0.5.1.md` in git history `079a60a7b`) and
 [the cross-platform implementation evidence](https://github.com/dancancer/RawLab/blob/a38ac6065f747cc43ddbee1c8df232c049b288d2/docs/archive/verification/verification-cross-platform-effects-gpu-denoise-2026-10-10.md).
 
 ## [0.5.0] - 2026-10-10
@@ -827,7 +881,7 @@ See [v0.5.1 release notes](docs/releases/v0.5/v0.5.1.md),
   source rather than reuse previous installers or native libraries.
 
 See [v0.5.0 release notes](docs/releases/v0.5/v0.5.0.md) and
-[release verification](docs/archive/releases/v0.5/0.5.0.md).
+release verification (`docs/archive/releases/v0.5/0.5.0.md` in git history `079a60a7b`).
 
 ## v0.4.1 更新 / What's New
 
@@ -838,9 +892,9 @@ See [v0.5.0 release notes](docs/releases/v0.5/v0.5.0.md) and
 - Windows 新增 Mac 发起的远程编译入口；iOS 新增可复现的三架构 XCFramework 构建。移动设备峰值内存及 Windows 真显卡验证的边界见发布说明。
   Adds remote Windows builds from Mac and reproducible three-architecture iOS frameworks. See release notes for mobile memory and Windows hardware-GPU validation limits.
 
-详见 [v0.4.1 发布说明](docs/releases/v0.4/v0.4.1.md)和[逐机型兼容性记录](docs/archive/compatibility/raw-2026-10-09.md)。
+详见 [v0.4.1 发布说明](docs/releases/v0.4/v0.4.1.md)和逐机型兼容性记录 (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`)。
 
-See the [v0.4.1 release notes](docs/releases/v0.4/v0.4.1.md) and [camera compatibility report](docs/archive/compatibility/raw-2026-10-09.md).
+See the [v0.4.1 release notes](docs/releases/v0.4/v0.4.1.md) and camera compatibility report (`docs/archive/compatibility/raw-2026-10-09.md` in git history `079a60a7b`).
 
 ## v0.4.0 更新 / Previous Features
 
@@ -866,7 +920,7 @@ See the [v0.4.0 release notes](docs/releases/v0.4/v0.4.0.md). Import support doe
 - v0.3.0 的 Mac 自定义外观导入支持 `.cube` 和 `.rlook`；该版本不包含移动端自定义外观导入、完整 Lightroom 渲染或全部 DCP 阶段。
   In v0.3.0, Mac imports `.cube` and `.rlook`; that release does not include mobile custom-look import, full Lightroom rendering or complete DCP-stage coverage.
 
-详见 [v0.3.0 发布说明](docs/releases/v0.3/v0.3.0.md)和 [LUT 准备工具文档](lutools/docs/lut-preparation.md)。
+详见 [v0.3.0 发布说明](docs/releases/v0.3/v0.3.0.md)和 LUT 准备工具文档 (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)。
 
 ## [0.2.1]
 

@@ -861,6 +861,73 @@ class AdjustmentTransferTest {
         assertEquals("light.curve.parametric", thrown.field)
     }
 
+    @Test fun crossRecipeDoubleEndpointAtMatchingFloatStrengthPassesNativeGate() {
+        val ctx = context.copy(
+            availableLookIDs = setOf("recipe:hamada_daylight_v2", "recipe:other_recipe_v4"),
+        )
+        for (pct in listOf(3, 63, 126, 153)) {
+            val strengthDouble = pct / 100.0
+            val strengthFloat = strengthDouble.toFloat()
+            val payload = AdjustmentPayload(
+                AdjustmentSource(
+                    "desktop-$pct.ARW",
+                    true,
+                    3,
+                    AdjustmentRecipeContext("other_recipe_v4", strengthDouble, 4),
+                ),
+                mapOf(F.EXPOSURE to AdjustmentValue.Number(-5.0)),
+            )
+            val target = EditSettings(
+                recipeID = "hamada_daylight_v2",
+                strength = strengthFloat,
+                masterRecipeSettingsVersion = 4,
+            )
+            val pasted = prepare(payload, target, ctx)
+            assertEquals(-5.0f, pasted.exposure)
+        }
+
+        // Guard: genuinely out-of-range cross-recipe paste remains rejected.
+        val tooStrong = AdjustmentPayload(
+            AdjustmentSource("desktop-50.ARW", true, 3, AdjustmentRecipeContext("other_recipe_v4", 0.50, 4)),
+            mapOf(F.EXPOSURE to AdjustmentValue.Number(-5.0)),
+        )
+        val quarterTarget = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.25f,
+            masterRecipeSettingsVersion = 4,
+        )
+        val rejected = assertThrows(AdjustmentTransferException::class.java) { prepare(tooStrong, quarterTarget, ctx) }
+        assertEquals(AdjustmentFailure.UNREPRESENTABLE, rejected.reason)
+
+        // Cross-recipe strength-only paste at matching nominal strength (0.09 -> 0.09f) keeps unselected +-5.0 exposure valid.
+        val strengthOnly09 = AdjustmentPayload(
+            AdjustmentSource("desktop-09.ARW", true, 3, AdjustmentRecipeContext("other_recipe_v4", 0.09, 4)),
+            mapOf(F.STRENGTH to AdjustmentValue.Number(0.09)),
+        )
+        val target09 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 0.09f,
+            masterRecipeSettingsVersion = 4,
+            exposure = 5.0f,
+        )
+        assertEquals(5.0f, prepare(strengthOnly09, target09, ctx).exposure)
+
+        // Switching look to neutral at 105% (s_f < s_d) must keep target's Float strength so rendered exposure == 5.0f stays valid.
+        val neutralLook105 = AdjustmentPayload(
+            AdjustmentSource("desktop-105.ARW", true, 3, AdjustmentRecipeContext("other_recipe_v4", 1.05, 4)),
+            mapOf(F.LOOK to AdjustmentValue.Object(mapOf("kind" to AdjustmentValue.Text("neutral"), "id" to AdjustmentValue.Null))),
+        )
+        val target105 = EditSettings(
+            recipeID = "hamada_daylight_v2",
+            strength = 1.05f,
+            masterRecipeSettingsVersion = 4,
+            exposure = 4.761905f,
+        )
+        val pastedNeutral = prepare(neutralLook105, target105, ctx)
+        assertEquals(null, pastedNeutral.recipeID)
+        assertEquals(5.0f, pastedNeutral.exposure)
+    }
+
     @Test fun whiteBalanceUsesTargetCalibrationAndFixedValuesRemainFixed() {
         val source = EditSettings(recipeID = "r", strength = .5f, tint = 12f)
         val relative = capture(source, F.WHITE_BALANCE_MODE, F.TEMPERATURE, F.TINT)

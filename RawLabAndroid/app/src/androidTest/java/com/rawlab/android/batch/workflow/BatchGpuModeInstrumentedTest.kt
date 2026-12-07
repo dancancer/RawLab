@@ -37,8 +37,16 @@ import com.rawlab.android.photo.PhotoStorage
 import com.rawlab.android.settings.DenoiseSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.PhotoIdentity
+import com.rawlab.android.settings.ToneCurveMode
+import com.rawlab.android.settings.ToneCurvePoint
+import com.rawlab.android.settings.ToneCurveSettings
 import com.rawlab.android.testing.ForegroundTestRule
 import com.rawlab.android.testing.syntheticRlook
+
+private val STEEP_UNSUPPORTED_CURVE = ToneCurveSettings(
+    mode = ToneCurveMode.CUSTOM,
+    points = listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.05, 0.5), ToneCurvePoint(1.0, 1.0)),
+)
 
 class BatchGpuModeInstrumentedTest {
     val compose = createAndroidComposeRule<MainActivity>()
@@ -88,7 +96,6 @@ class BatchGpuModeInstrumentedTest {
     }
 
     @Test fun resumedBatchWithGpuDisabledUsesCpuForPreviewAndOriginalSizeCleanExport() {
-        // 对比度属于 BasicV3 基础控制（00aa7e20da 起按契约走 CPU 管线）；改用饱和度保持 GLES 资格。
         val settings = EditSettings(customWb = true, exposure = .5f, saturation = 1.2f,
             denoise = DenoiseSettings(true, 10f, 72f, 100f))
         withBatch(gpuEnabled = false, settings = settings, resumed = true, format = ExportFormat.JPEG) { batch ->
@@ -97,7 +104,7 @@ class BatchGpuModeInstrumentedTest {
                 compose.runOnUiThread { batch.continueUnfinished() }
                 compose.waitUntil(60_000) {
                     Thread.getAllStackTraces().values.any { stack -> stack.any {
-                        it.className == NativeProcessor::class.java.name && it.methodName == "nativeProcess"
+                        it.className == NativeProcessor::class.java.name && it.methodName == "nativeProcessCommitted"
                     } }
                 }
                 status("injectedFailure nativeProcessActive=true")
@@ -109,7 +116,7 @@ class BatchGpuModeInstrumentedTest {
     }
 
     @Test fun enabledNewAndResumedBatchesUseGlesInsteadOfBeingPinnedToCpu() {
-        // contrast 会触发基础控制 CPU 回退（GLES 契约）；saturation 仍要求后端 2 且保持 CPU/GLES 像素可区分。
+        // 使用饱和度保持 GLES 后端 2 且 CPU/GLES 像素可区分。
         val settings = EditSettings(customWb = true, exposure = .5f, saturation = 1.2f)
         for (resumed in listOf(true, false)) {
             withBatch(gpuEnabled = true, settings = settings, resumed = resumed, longEdge = 300) { batch ->
@@ -120,7 +127,7 @@ class BatchGpuModeInstrumentedTest {
     }
 
     @Test fun enabledNewAndResumedBatchesExportOriginalSizeCleanWithAuto() {
-        // 同上：饱和度不触发基础控制 CPU 回退，AUTO 原始尺寸导出仍须报告 GLES 后端。
+        // AUTO 原始尺寸 clean 导出须报告 GLES 后端。
         val settings = EditSettings(customWb = true, exposure = .5f, saturation = 1.2f,
             denoise = DenoiseSettings(true, 10f, 72f, 100f))
         for (resumed in listOf(true, false)) {
@@ -132,13 +139,25 @@ class BatchGpuModeInstrumentedTest {
         }
     }
 
+    // Keep exact method name referenced by RawLabAndroid/tests/batch-gpu.sh.
+    // DCP .rlook is admitted on GLES; combine with a steep custom curve (3 * dy / dx = 30 > 16)
+    // to retain Auto CPU fallback and Force export rejection coverage alongside .rlook staging.
     @Test fun enabledNewAndResumedBatchesFallBackForCpuOnlyRlookWhileForceExportFails() {
-        val settings = EditSettings(film = "synthetic-fallback", customWb = true, exposure = .5f)
+        val settings = EditSettings(
+            film = "synthetic-fallback",
+            customWb = true,
+            exposure = .5f,
+            curve = STEEP_UNSUPPORTED_CURVE,
+        )
         for (resumed in listOf(true, false)) {
             withBatch(gpuEnabled = true, settings = settings, resumed = resumed, longEdge = 300,
                 rlook = true) { batch ->
                 val source = batch.state.value.job.source
                 val target = batch.state.value.job.rows.single().target.sourceFile
+                NativeProcessor(NativeProcessor.AUTO).use { processor ->
+                    val admitted = processor.preview(target, source.lookFile, source.settings.copy(curve = ToneCurveSettings()), 1280, true)
+                    assertEquals("DCP .rlook alone executes on GLES under AUTO", 2, admitted.backend)
+                }
                 val rejected = File(target.parentFile, "force-rejected.png")
                 val sentinel = byteArrayOf(7, 11, 19)
                 rejected.writeBytes(sentinel)
@@ -153,7 +172,7 @@ class BatchGpuModeInstrumentedTest {
                     assertEquals(0, frame.backend)
                     val expected = frame.bitmap()
                     val actual = runBlocking { batch.preview(batch.state.value.job.rows.single().target) }
-                    try { assertTrue("AUTO batch preview falls back for RLOOK", actual.sameAs(expected)) }
+                    try { assertTrue("AUTO batch preview falls back for unsupported steep curve", actual.sameAs(expected)) }
                     finally { expected.recycle(); actual.recycle() }
                 }
                 status("rlook forceExportRejected=true existingOutputUnchanged=true autoPreviewBackend=0")
@@ -290,20 +309,19 @@ class BatchGpuModeInstrumentedTest {
         val backendLog = android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
             "logcat -d --pid=${android.os.Process.myPid()} -v raw -s RawLabBatch:I")).use { it.bufferedReader().readText() }
         val reports = backendLog.lineSequence().filter { it.startsWith("job=${completed.id} exportBackend=") }.toList()
-        val expectedBackend = if (referenceMode == NativeProcessor.CPU || !completed.source.settings.geometry.isIdentity) 0 else 2
-        assertEquals("The actual batch render must report its own backend exactly once",
-            listOf("job=${completed.id} exportBackend=$expectedBackend"), reports)
-        status("$label actualBatchExportBackend=$expectedBackend job=${completed.id}")
         assertEquals(format, completed.outputFormat)
         assertEquals(longEdge, completed.outputLongEdge)
         val output = Uri.parse(requireNotNull(completed.rows.single().outputUri))
         val actual = context.contentResolver.openInputStream(output)!!.use { requireNotNull(BitmapFactory.decodeStream(it)) }
         try {
-            val reference = referenceExport(completed, referenceMode, "reference${format.suffix}")
+            val (reference, expectedBackend) = referenceExport(completed, referenceMode, "reference${format.suffix}")
+            assertEquals("The actual batch render must report its own backend exactly once",
+                listOf("job=${completed.id} exportBackend=$expectedBackend"), reports)
+            status("$label actualBatchExportBackend=$expectedBackend job=${completed.id}")
             try { assertTrue("$label final export pixels", actual.sameAs(reference)) }
             finally { reference.recycle() }
             if (distinguishCpu) {
-                val cpu = referenceExport(completed, NativeProcessor.CPU, "cpu-reference${format.suffix}")
+                val (cpu, _) = referenceExport(completed, NativeProcessor.CPU, "cpu-reference${format.suffix}")
                 try { assertFalse("Final export must distinguish AUTO/GLES from CPU", actual.sameAs(cpu)) }
                 finally { cpu.recycle() }
             }
@@ -311,15 +329,22 @@ class BatchGpuModeInstrumentedTest {
         } finally { actual.recycle() }
     }
 
-    private fun referenceExport(job: BatchJob, mode: Int, name: String): Bitmap {
+    private fun referenceExport(job: BatchJob, mode: Int, name: String): Pair<Bitmap, Int> {
         val target = job.rows.single().target.sourceFile
         val file = File(target.parentFile, name)
-        NativeProcessor(mode).use {
-            val backend = it.export(target, job.source.lookFile, job.source.settings, file, job.outputFormat, job.outputLongEdge)
-            assertEquals("Reference export reports actual backend", if (mode == NativeProcessor.CPU || !job.source.settings.geometry.isIdentity) 0 else 2, backend)
-            status("reference mode=$mode actualExportBackend=$backend")
+        val backend = NativeProcessor(mode).use {
+            val actualBackend = it.export(target, job.source.lookFile, job.source.settings, file, job.outputFormat, job.outputLongEdge)
+            val allowed = when {
+                mode == NativeProcessor.CPU || job.source.settings.curve == STEEP_UNSUPPORTED_CURVE -> listOf(0)
+                // Active geometry runs on GLES (2) within the 64 MiB resident SSBO limit (~5.59 MP) and falls back to CPU (0) above it.
+                !job.source.settings.geometry.isIdentity -> listOf(0, 2)
+                else -> listOf(2)
+            }
+            assertTrue("Reference export reports expected backend $allowed but got $actualBackend", actualBackend in allowed)
+            status("reference mode=$mode actualExportBackend=$actualBackend")
+            actualBackend
         }
-        return requireNotNull(BitmapFactory.decodeFile(file.path))
+        return requireNotNull(BitmapFactory.decodeFile(file.path)) to backend
     }
 
     private fun status(message: String) {

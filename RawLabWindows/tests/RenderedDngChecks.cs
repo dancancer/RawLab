@@ -124,7 +124,10 @@ internal static class RenderedDngChecks
         var targetSnapshot = targetSettings.Capture();
         foreach (var target in targets) store.Save(target, targetSnapshot, null);
         store.Save(source, frozen, "validation-look");
-        var editHash = Digest(Path.Combine(storePath, "edits.json"));
+        var sqliteBacked = store.IsNativeSqliteBacked;
+        var editNotifyBefore = store.LastNotifySequence;
+        var editHash = sqliteBacked ? Array.Empty<byte>() : Digest(Path.Combine(storePath, "edits.json"));
+        if (sqliteBacked) Check(File.Exists(Path.Combine(storePath, "edits.db")), "EditStore uses native SQLite edits.db");
         FeatureRegressionChecks.Run(Check);
         using (var cpu = new RenderEngine(0))
         {
@@ -153,23 +156,41 @@ internal static class RenderedDngChecks
         }
         using (var auto = new RenderEngine(1))
         {
+            var nativeGpuAvailable = auto.Render(source, new Adjustments(), null, 128)!.Backend == 3;
             var backend = ExportPair(auto, source, settings, look, output, "auto");
-            Check(backend is 0 or 3, "Auto DNG reports CPU fallback or actual Direct3D 11");
+            Check(nativeGpuAvailable ? backend == 3 : backend == 0,
+                nativeGpuAvailable
+                    ? "Auto DNG executes admitted active C5 on actual Direct3D 11"
+                    : "Auto DNG reports CPU fallback when no hardware Direct3D 11 adapter is available");
             auto.SetGpuMode(2);
-            var rejected = false; var forced = Path.Combine(output, "force.dng");
-            try { auto.Render(source, settings, look, 0, output: forced, longEdge: 128); }
+            var forced = Path.Combine(output, "force.dng");
+            if (nativeGpuAvailable)
+            {
+                auto.Render(source, settings, look, 0, output: forced, longEdge: 128);
+                Check(auto.LastBackend == 3 && File.Exists(forced),
+                    "Force DNG executes admitted active C5 on actual Direct3D 11");
+            }
+            else
+            {
+                var noAdapterRejected = false;
+                try { auto.Render(source, settings, look, 0, output: forced, longEdge: 128); }
+                catch (InvalidOperationException error) when (IsExpectedForceGpuRejectionMessage(error.Message))
+                { noAdapterRejected = true; Console.WriteLine("FORCE no-adapter rejection=" + error.Message); }
+                Check(noAdapterRejected && !File.Exists(forced), "Force rejects without a hardware Direct3D 11 adapter");
+            }
+            // Steep custom curve (3 * dy / dx = 30 > 16) exceeds the GPU Bezier derivative bound on all hosts.
+            var unsupportedSettings = settings.Clone();
+            unsupportedSettings.Curve = ToneCurveSettings.Identity.Inserting(0.05, 0.5);
+            var rejected = false; var forceRejected = Path.Combine(output, "force-rejected.dng");
+            try { auto.Render(source, unsupportedSettings, look, 0, output: forceRejected, longEdge: 128); }
             catch (InvalidOperationException error) when (IsExpectedForceGpuRejectionMessage(error.Message))
             { rejected = true; Console.WriteLine("FORCE rejection=" + error.Message); }
-            Check(rejected && !File.Exists(forced), "Force cannot publish CPU C5 as GPU output");
+            Check(rejected && !File.Exists(forceRejected), "Force rejects unsupported steep curve without publishing DNG");
         }
         Check(frozen.SameAs(settings.Capture()), "Native exports do not change the frozen adjustments");
         var sentinel = Path.Combine(output, "target-a-Velvia.dng"); File.WriteAllText(sentinel, "existing output");
         var sentinelHash = Digest(sentinel); var single = File.ReadAllBytes(Path.Combine(output, "auto.dng"));
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        foreach (var resource in new[] { "FileTreeStyles.xaml", "Controls.xaml" })
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary {
-                Source = new Uri("/RawLab;component/" + resource, UriKind.Relative)
-            });
+        _ = TestWindowState.CreateApplication();
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var batch = new BatchExportWindow(job, journal);
         try
@@ -212,7 +233,10 @@ internal static class RenderedDngChecks
                 "Simulated running journal removes its known partial DNG and restores waiting");
             partialJournal.Discard(pending);
             var reopened = new EditStore(storePath);
-            Check(editHash.SequenceEqual(Digest(Path.Combine(storePath, "edits.json"))) &&
+            var storeUnchanged = sqliteBacked
+                ? reopened.IsNativeSqliteBacked && reopened.LastNotifySequence == editNotifyBefore
+                : editHash.SequenceEqual(Digest(Path.Combine(storePath, "edits.json")));
+            Check(storeUnchanged &&
                 targets.All(target => reopened.Find(target)!.Settings.SameAs(targetSnapshot)) &&
                 reopened.Find(source)!.Settings.SameAs(frozen), "Single and batch preserve source and target edit records");
             Check(new[] { fixture, source }.Concat(targets).All(path => fixtureHash.SequenceEqual(Digest(path))),

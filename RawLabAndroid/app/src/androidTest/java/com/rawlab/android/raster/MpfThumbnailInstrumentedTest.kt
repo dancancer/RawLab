@@ -55,22 +55,28 @@ class MpfThumbnailInstrumentedTest {
                     val frame = processor.preview(input, null, EditSettings(), 1600, false, PhotoInputKind.RASTER)
                     assertEquals(48, frame.width)
                     assertEquals(32, frame.height)
-                    assertEquals(0, frame.backend)
+                    if (mode == NativeProcessor.CPU) {
+                        assertEquals(0, frame.backend)
+                    } else {
+                        assertTrue("AUTO raster preview reports CPU or GLES backend", frame.backend in listOf(0, 2))
+                    }
+                    assertEquals("Source and MPF preview should select the same backend", reference.backend, frame.backend)
                     assertArrayEquals(reference.pixels, frame.pixels)
-                    assertEquals(0, processor.export(input, null, EditSettings(), output,
-                        ExportFormat.PNG, null, PhotoInputKind.RASTER))
+                    val exportBackend = processor.export(input, null, EditSettings(), output,
+                        ExportFormat.PNG, null, PhotoInputKind.RASTER)
+                    if (mode == NativeProcessor.CPU) {
+                        assertEquals(0, exportBackend)
+                    } else {
+                        assertTrue("AUTO raster export reports CPU or GLES backend", exportBackend in listOf(0, 2))
+                    }
                     val exported = checkNotNull(BitmapFactory.decodeFile(output.path))
-                    val expected = reference.bitmap()
                     try {
                         assertEquals(48, exported.width)
                         assertEquals(32, exported.height)
-                        val originalPixels = IntArray(48 * 32)
-                        val exportedPixels = IntArray(48 * 32)
-                        expected.getPixels(originalPixels, 0, 48, 0, 0, 48, 32)
-                        exported.getPixels(exportedPixels, 0, 48, 0, 0, 48, 32)
-                        assertArrayEquals(originalPixels, exportedPixels)
+                        // Compare via NativeFrame.pixels (handles HARDWARE bitmaps without recycling backingBitmap).
+                        assertFrameMatchesBitmap(reference, exported, if (reference.backend == 2 || exportBackend == 2) 1 else 0)
                     }
-                    finally { expected.recycle(); exported.recycle() }
+                    finally { exported.recycle() }
                 }
             }
         } finally { root.deleteRecursively() }

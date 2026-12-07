@@ -1,0 +1,386 @@
+{
+  "schema_version": 1,
+  "description": "Explicit ownership registry for local/targeted Apple shell test scripts not directly invoked by ci.yml, apple-models.sh, build.sh, or release guides.",
+  "scripts": {
+    "RawLab/tests/adjustment-history-model.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/adjustment-ruler-enabled.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/batch-publication.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/bundled-look-artwork.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/bundled-luts.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/camera-import-fault-tolerance.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/camera-skip-and-limit.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/document-import-ui.sh": {
+      "platform": "ios",
+      "kind": "local_ui",
+      "note": "Local targeted UI harness."
+    },
+    "RawLab/tests/editor-ui.sh": {
+      "platform": "ios",
+      "kind": "local_simulator_ui",
+      "note": "Requires dedicated IOS_SIMULATOR_UDID simulator seeded with its Photos fixture."
+    },
+    "RawLab/tests/geometry-processing.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/hdr-batch.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/hdr-history.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/hdr-missing-resources.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/hdr-processing.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/hdr-sdr-preview.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/import-state.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/ios-photo-previews.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/lens-dng-export.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/native-value-wheel-layout.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/photo-entry.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/preview-performance.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/processor-export.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/raster-export.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/raw-import-history.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/raw-unpack-export.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/recent-photo-ui.sh": {
+      "platform": "ios",
+      "kind": "local_ui",
+      "note": "Local targeted UI harness."
+    },
+    "RawLab/tests/seed-sim-ui-fixtures.sh": {
+      "platform": "ios",
+      "kind": "local_simulator_helper",
+      "note": "Seeds the Photos library fixtures expected by EditorUITests / EditorV4UITests on a dedicated iOS simulator."
+    },
+    "RawLab/tests/subtool-menu-draft.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/viewing-canvas.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/viewing-render.sh": {
+      "platform": "ios",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLab/tests/viewport-state.sh": {
+      "platform": "ios",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLab/tests/x3f-workflow.sh": {
+      "platform": "ios",
+      "kind": "local_x3f_native",
+      "note": "Local X3F workflow harness (requires Sigma X3F support/fixtures)."
+    },
+    "RawLabMac/tests/agent-sdr-fallback.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/atmosphere-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/batch-import-presentation.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/batch-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/chroma-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/compact-controls-presentation.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/core-link.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Shared link-flag helper for the native core static library (including Core ML AI denoise frameworks on Apple Silicon)."
+    },
+    "RawLabMac/tests/denoise-model.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/edit-memory.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/file-browser.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/folder-drop.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/fuji-compatibility.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/geometry-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/geometry-viewport.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/hdr-agent.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/hdr-batch.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/hdr-history.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/hdr-sdr-preview.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/horizontal-picker-native.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/hsl-target-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/lens-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/lens-settings.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/lut-preview.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-canvas-input.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-crop-presentation.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-lens-draft-controls.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-lens-draft-presentation.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-menu-commands.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-perspective-integration.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-straighten-preview.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/mac-ui-smoke.sh": {
+      "platform": "macos",
+      "kind": "local_ui",
+      "note": "Local targeted UI harness."
+    },
+    "RawLabMac/tests/mac-viewing-model.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/master-recipe-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/native-env.sh": {
+      "platform": "macos",
+      "kind": "local_env_helper",
+      "note": "Configures macOS native Swift test targets to reuse built dependencies matching the target architecture."
+    },
+    "RawLabMac/tests/parameter-value.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/processing-migration-input.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/proraw-stream.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/rendered-dng.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/sparkle-bundle.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/sparkle-signature.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/tone-curve-input.sh": {
+      "platform": "macos",
+      "kind": "local_targeted",
+      "note": "Local targeted Apple test harness."
+    },
+    "RawLabMac/tests/tone-curve-render.sh": {
+      "platform": "macos",
+      "kind": "local_native_targeted",
+      "note": "Local targeted native rendering/export harness."
+    },
+    "RawLabMac/tests/update-ui.sh": {
+      "platform": "macos",
+      "kind": "local_ui",
+      "note": "Local targeted UI harness."
+    },
+    "RawLabMac/tests/x3f-workflow.sh": {
+      "platform": "macos",
+      "kind": "local_x3f_native",
+      "note": "Local X3F workflow harness (requires Sigma X3F support/fixtures)."
+    }
+  }
+}

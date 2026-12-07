@@ -5,6 +5,22 @@
 
 int main() {
     try {
+        auto makeDesc = [](UINT flags, UINT vendor, UINT device) {
+            DXGI_ADAPTER_DESC1 desc{};
+            desc.Flags = flags;
+            desc.VendorId = vendor;
+            desc.DeviceId = device;
+            return desc;
+        };
+        if (sony2fuji::isHardwareDxgiAdapterDesc(makeDesc(0u, 0x1414u, 0x008cu))) {
+            throw std::runtime_error("WARP adapter with Flags=0 must be rejected");
+        }
+        if (sony2fuji::isHardwareDxgiAdapterDesc(makeDesc(DXGI_ADAPTER_FLAG_SOFTWARE, 0x10deu, 0x2684u))) {
+            throw std::runtime_error("DXGI_ADAPTER_FLAG_SOFTWARE adapter must be rejected");
+        }
+        if (!sony2fuji::isHardwareDxgiAdapterDesc(makeDesc(0u, 0x10deu, 0x2684u))) {
+            throw std::runtime_error("Hardware DXGI adapter must be accepted");
+        }
         Surface value;
         if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&value.device,nullptr,&value.context)))return 77;
         if(!value.pipeline())throw std::runtime_error("HDR shaders failed to compile");

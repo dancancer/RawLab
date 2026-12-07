@@ -364,6 +364,12 @@ internal static class ComparisonDefaultChecks
             CreateNoWindow = true
         };
         if (driver.Assembly != null) start.ArgumentList.Add(driver.Assembly);
+        var currentPath = start.Environment.TryGetValue("PATH", out var existingPath)
+            ? existingPath
+            : Environment.GetEnvironmentVariable("PATH");
+        start.Environment["PATH"] = string.IsNullOrEmpty(currentPath)
+            ? AppContext.BaseDirectory
+            : AppContext.BaseDirectory + Path.PathSeparator + currentPath;
         foreach (var value in new[] { hostPid.ToString(), profile, raw, fixtures.Png, fixtures.Jpeg, phase })
             start.ArgumentList.Add(value);
         var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start UIA driver.");

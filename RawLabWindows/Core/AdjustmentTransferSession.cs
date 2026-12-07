@@ -26,6 +26,7 @@ public enum AdjustmentHistoryAction { Paste, Edit, Preset, Synchronize }
 public enum AdjustmentHistoryState { Applied, Undone, RedoInvalidated }
 public sealed record AdjustmentHistoryPart(Guid ID,Guid? PriorHead,OriginalIdentity Identity,string DisplayName,SavedEdit? Before,SavedEdit? After,AdjustmentHistoryState State);
 public sealed record AdjustmentHistoryTransaction(Guid ID,AdjustmentHistoryAction Action,IReadOnlySet<AdjustmentField> Fields,IReadOnlyList<AdjustmentHistoryPart> Parts);
+internal readonly record struct OpenX3fRepairResult(PhotoEditState Record,Adjustments Settings,Exception? WriteError=null);
 
 // 编辑器线程拥有提交与历史；prepare 可在独立资源队列运行，不修改会话。
 public sealed class AdjustmentTransferSession(EditStore store)
@@ -42,21 +43,29 @@ public sealed class AdjustmentTransferSession(EditStore store)
     public AdjustmentPayload? Clipboard {get;private set;}
     public bool IsCurrentSave(PhotoEditState saved)=>saved.SameAs(knownRecords.GetValueOrDefault(saved.Identity.Path));
     internal void RememberExternalSave(PhotoEditState saved)=>Remember(saved);
+    private static bool TryBuildLegacyNormalX3fRepair(
+        PhotoEditState loaded,Adjustments settings,out PhotoEditState repairedState)
+    {
+        repairedState=loaded;
+        if(loaded.Edit is not {} edit)return false;
+        var candidate=settings.Clone();
+        if(!candidate.RepairLegacyNormalX3f(loaded.Identity.Path))return false;
+        var repaired=candidate.Capture();
+        if(edit.Settings.Lens==null)repaired=repaired with {Lens=null};
+        repairedState=loaded with {Edit=edit with {Settings=repaired}};
+        return true;
+    }
     internal PhotoEditState RepairLegacyNormalX3f(PhotoEditState loaded,Adjustments settings)
     {
         ArgumentNullException.ThrowIfNull(loaded);
         ArgumentNullException.ThrowIfNull(settings);
-        if(loaded.Edit is not {} edit)return loaded;
-        var candidate=settings.Clone();
-        if(!candidate.RepairLegacyNormalX3f(loaded.Identity.Path))return loaded;
-        var repaired=candidate.Capture();
-        if(edit.Settings.Lens==null)repaired=repaired with {Lens=null};
-        var saved=store.SaveState(loaded.Identity,edit with {Settings=repaired},expectedCurrent:loaded);
+        if(!TryBuildLegacyNormalX3fRepair(loaded,settings,out var repairedState))return loaded;
+        var saved=store.SaveState(loaded.Identity,repairedState.Edit!,expectedCurrent:loaded);
         settings.SelectX3fMode(X3fMode.Normal);
         RememberExternalSave(saved);
         return saved;
     }
-    internal (PhotoEditState Record,Adjustments Settings) RepairLegacyNormalX3fOnOpen(
+    internal OpenX3fRepairResult RepairLegacyNormalX3fOnOpen(
         string input,Func<string,(PhotoEditState Record,Adjustments Settings)>? load = null)
     {
         load ??= path => {
@@ -66,14 +75,28 @@ public sealed class AdjustmentTransferSession(EditStore store)
         for(var attempt=0;;attempt++)
         {
             var (loaded,settings)=load(input);
+            ArgumentNullException.ThrowIfNull(loaded);
+            ArgumentNullException.ThrowIfNull(settings);
+            if(!TryBuildLegacyNormalX3fRepair(loaded,settings,out var repairedState))
+            {
+                if(attempt>0)RememberExternalSave(loaded);
+                return new(loaded,settings);
+            }
             try
             {
-                var repaired=RepairLegacyNormalX3f(loaded,settings);
-                if(attempt>0 && ReferenceEquals(repaired,loaded))RememberExternalSave(repaired);
-                return (repaired,settings);
+                var saved=store.SaveState(loaded.Identity,repairedState.Edit!,expectedCurrent:loaded);
+                settings.SelectX3fMode(X3fMode.Normal);
+                RememberExternalSave(saved);
+                return new(saved,settings);
             }
             catch(AdjustmentOperationExpiredException) when(attempt<2)
             {
+            }
+            catch(Exception error) when(error is not UnusableEditRecordException and not PhotoChangedException)
+            {
+                settings.SelectX3fMode(X3fMode.Normal);
+                RememberExternalSave(repairedState);
+                return new(repairedState,settings,error);
             }
         }
     }

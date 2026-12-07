@@ -36,11 +36,11 @@ internal static partial class Program
                 Trace("looks-activation-sent");
                 Wait(()=>File.Exists(Path.Combine(profile,"recent-looks.json")) ? acros : null,TimeSpan.FromSeconds(20));
                 Check(File.ReadAllText(Path.Combine(profile,"recent-looks.json")).Contains("builtin:FLog2_to_ACROS"),"Keyboard activation saves the stable look identity");
-                var saved=File.ReadAllBytes(Path.Combine(profile,"edits","edits.json"));
+                var saved=CaptureEditsStamp();
                 SetValue(search,"no matching look");
                 Check(FindByNames(browser,"No matching looks") is {} empty && !empty.Current.IsOffscreen && FindById(browser,"looks.import")!.Current.IsEnabled,
                     "Empty search keeps the fixed import action");
-                Check(saved.SequenceEqual(File.ReadAllBytes(Path.Combine(profile,"edits","edits.json"))),"Search does not change the saved photo");
+                AssertEditsUnchanged(saved,"Search does not change the saved photo");
                 Invoke(FindById(browser,"looks.search.clear")!);
             }
             ((ExpandCollapsePattern)category.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();

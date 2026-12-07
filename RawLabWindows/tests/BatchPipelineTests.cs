@@ -557,4 +557,69 @@ public sealed class BatchJournalNativeTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public void BatchJournal_SaveSupersedesPriorNativeJobAndDiscardClearsLoad()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be available for BatchJournalNativeTests.");
+
+        var root = CreateTempDirectory();
+        try
+        {
+            var input = Path.Combine(root, "photo.arw");
+            var outputDir = Path.Combine(root, "out");
+            var journalDir = Path.Combine(root, "journal");
+            Directory.CreateDirectory(outputDir);
+            Directory.CreateDirectory(journalDir);
+            File.WriteAllText(input, "raw");
+
+            var journal = new BatchJournal(journalDir);
+
+            var first = BatchJob.Create(input, new Adjustments().Capture(), null, "First");
+            first.OutputDirectory = outputDir;
+            first.Items.Add(BatchItem.Create(input) with { Selected = true });
+            journal.Save(first);
+            Assert.True(File.Exists(Path.Combine(journalDir, $"{first.Id:D}.json")));
+
+            var second = BatchJob.Create(input, new Adjustments().Capture(), null, "Second");
+            second.OutputDirectory = outputDir;
+            second.Items.Add(BatchItem.Create(input) with { Selected = true });
+            journal.Save(second);
+
+            Assert.False(File.Exists(Path.Combine(journalDir, $"{first.Id:D}.json")));
+            Assert.False(File.Exists(Path.Combine(journalDir, $"{first.Id:D}.rows")));
+            Assert.True(File.Exists(Path.Combine(journalDir, $"{second.Id:D}.json")));
+            Assert.Empty(Directory.GetFiles(journalDir, "job.json.corrupt-*"));
+
+            // Failed job.json write must not create the new native snapshot or discard the existing one.
+            var jobJsonPath = Path.Combine(journalDir, "job.json");
+            var third = BatchJob.Create(input, new Adjustments().Capture(), null, "Third");
+            third.OutputDirectory = outputDir;
+            third.Items.Add(BatchItem.Create(input) with { Selected = true });
+            File.SetAttributes(jobJsonPath, FileAttributes.ReadOnly);
+            try
+            {
+                var ex = Record.Exception(() => journal.Save(third));
+                Assert.True(ex is UnauthorizedAccessException or IOException, $"Expected write failure, got: {ex}");
+            }
+            finally
+            {
+                if (File.Exists(jobJsonPath)) File.SetAttributes(jobJsonPath, FileAttributes.Normal);
+            }
+            Assert.True(File.Exists(Path.Combine(journalDir, $"{second.Id:D}.json")));
+            Assert.True(File.Exists(Path.Combine(journalDir, $"{second.Id:D}.rows")));
+            Assert.False(File.Exists(Path.Combine(journalDir, $"{third.Id:D}.json")));
+            Assert.False(File.Exists(Path.Combine(journalDir, $"{third.Id:D}.rows")));
+
+            journal.Discard(second);
+            Assert.Null(journal.Load());
+            Assert.False(File.Exists(Path.Combine(journalDir, $"{second.Id:D}.json")));
+            Assert.False(File.Exists(Path.Combine(journalDir, $"{second.Id:D}.rows")));
+            Assert.Empty(Directory.GetFiles(journalDir, "job.json.corrupt-*"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }

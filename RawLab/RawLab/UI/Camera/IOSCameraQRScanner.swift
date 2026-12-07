@@ -138,20 +138,69 @@ private struct IOSCameraQRScannerView: UIViewControllerRepresentable {
         uiViewController.onInvalidQR = onInvalidQR
         uiViewController.onUnavailable = onUnavailable
     }
+
+    static func dismantleUIViewController(_ uiViewController: QRScannerViewController, coordinator: ()) {
+        uiViewController.stopSession()
+    }
 }
 
-private final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+protocol QRScannerPreviewConnection: AnyObject {
+    func isVideoRotationAngleSupported(_ angle: CGFloat) -> Bool
+    var videoRotationAngle: CGFloat { get set }
+}
+
+extension AVCaptureConnection: QRScannerPreviewConnection {}
+
+struct QRScannerSessionHooks {
+    var dispatch: (@escaping () -> Void) -> Void
+    var dispatchMain: (@escaping () -> Void) -> Void
+    var configure: () -> Bool
+    var isRunning: () -> Bool
+    var startRunning: () -> Void
+    var stopRunning: () -> Void
+}
+
+final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onScanned: ((CameraWifiQrCredentials) -> Void)?
     var onInvalidQR: (() -> Void)?
     var onUnavailable: (() -> Void)?
+
+    var sessionHooks: QRScannerSessionHooks?
+    var previewConnectionProvider: (() -> (any QRScannerPreviewConnection)?)?
+    var interfaceOrientationProvider: (() -> UIInterfaceOrientation?)?
+    var windowAttachedProvider: (() -> Bool)?
+    var coordinatorPreviewAngleProvider: (() -> CGFloat?)?
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "rawlab.camera.qr-scanner")
     private var captureDevice: AVCaptureDevice?
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var previewRotationObservation: NSKeyValueObservation?
     private var configured = false
+    private var sessionDesiredRunning = false
+    private var sessionConfigurationFailed = false
+    private var configurationFailed = false
+    private var acceptingMetadata = false
     private var delivered = false
     private var lastInvalidAt = Date.distantPast
+
+    static func previewRotationAngle(for interfaceOrientation: UIInterfaceOrientation?) -> CGFloat? {
+        switch interfaceOrientation {
+        case .portrait:
+            return 90
+        case .portraitUpsideDown:
+            return 270
+        case .landscapeRight:
+            return 0
+        case .landscapeLeft:
+            return 180
+        case .unknown, .none:
+            return nil
+        @unknown default:
+            return nil
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -163,7 +212,19 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
         previewLayer = layer
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         view.addGestureRecognizer(tap)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        acceptingMetadata = true
+        guard !delivered, !configurationFailed else { return }
         configureAndStart()
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        previewLayer?.frame = view.bounds
+        updatePreviewOrientation()
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
@@ -199,91 +260,254 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         previewLayer?.frame = view.bounds
+        updatePreviewOrientation()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            guard let self else { return }
+            self.previewLayer?.frame = self.view.bounds
+            self.updatePreviewOrientation()
+        }, completion: { [weak self] _ in
+            guard let self else { return }
+            self.previewLayer?.frame = self.view.bounds
+            self.updatePreviewOrientation()
+        })
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        acceptingMetadata = false
+        transitionCoordinator?.notifyWhenInteractionChanges { [weak self] context in
+            guard let self, context.isCancelled else { return }
+            self.acceptingMetadata = true
+            guard !self.delivered, !self.configurationFailed else { return }
+            self.configureAndStart()
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        acceptingMetadata = false
         stopSession()
     }
 
     deinit {
-        stopSession()
+        previewRotationObservation?.invalidate()
+        if let hooks = sessionHooks {
+            hooks.dispatch {
+                if hooks.isRunning() {
+                    hooks.stopRunning()
+                }
+            }
+        } else {
+            sessionQueue.async { [session] in
+                if session.isRunning {
+                    session.stopRunning()
+                }
+            }
+        }
+    }
+
+    func updatePreviewOrientation() {
+        let attached = windowAttachedProvider?() ?? (viewIfLoaded?.window != nil)
+        guard attached,
+              let connection = previewConnectionProvider?() ?? previewLayer?.connection else { return }
+        let orientation = interfaceOrientationProvider?()
+            ?? viewIfLoaded?.window?.windowScene?.effectiveGeometry.interfaceOrientation
+        let angle = coordinatorPreviewAngleProvider?()
+            ?? rotationCoordinator?.videoRotationAngleForHorizonLevelPreview
+            ?? Self.previewRotationAngle(for: orientation)
+        guard let angle,
+              connection.isVideoRotationAngleSupported(angle),
+              connection.videoRotationAngle != angle else { return }
+        connection.videoRotationAngle = angle
+    }
+
+    private func installRotationCoordinator(for device: AVCaptureDevice) {
+        guard let layer = previewLayer else { return }
+        previewRotationObservation?.invalidate()
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        rotationCoordinator = coordinator
+        previewRotationObservation = coordinator.observe(
+            \.videoRotationAngleForHorizonLevelPreview,
+            options: [.initial, .new]
+        ) { [weak self] _, _ in
+            if Thread.isMainThread {
+                self?.updatePreviewOrientation()
+            } else {
+                DispatchQueue.main.async {
+                    self?.updatePreviewOrientation()
+                }
+            }
+        }
+        updatePreviewOrientation()
+    }
+
+    private func enqueueOnSessionQueue(_ work: @escaping () -> Void) {
+        if let hooks = sessionHooks {
+            hooks.dispatch(work)
+        } else {
+            sessionQueue.async(execute: work)
+        }
+    }
+
+    private func enqueueOnMainQueue(_ work: @escaping () -> Void) {
+        if let hooks = sessionHooks {
+            hooks.dispatchMain(work)
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func configureCaptureSession() -> AVCaptureDevice? {
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else {
+            return nil
+        }
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else {
+            return nil
+        }
+        session.beginConfiguration()
+        if session.canSetSessionPreset(.hd1920x1080) {
+            session.sessionPreset = .hd1920x1080
+        }
+        session.addInput(input)
+        session.addOutput(output)
+        guard output.availableMetadataObjectTypes.contains(.qr) else {
+            session.removeInput(input)
+            session.removeOutput(output)
+            session.commitConfiguration()
+            return nil
+        }
+        output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+        output.metadataObjectTypes = [.qr]
+        session.commitConfiguration()
+        captureDevice = device
+        focusAndExpose(at: CGPoint(x: 0.5, y: 0.5))
+        if device.activeFormat.videoMaxZoomFactor >= 2.0 {
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = min(1.5, device.activeFormat.videoMaxZoomFactor)
+                device.unlockForConfiguration()
+            } catch {
+                // Ignore zoom errors on constrained devices.
+            }
+        }
+        return device
     }
 
     private func configureAndStart() {
-        sessionQueue.async { [weak self] in
+        enqueueOnSessionQueue { [weak self] in
             guard let self else { return }
+            self.sessionDesiredRunning = true
+            guard !self.sessionConfigurationFailed else { return }
             if !self.configured {
-                guard let device = AVCaptureDevice.default(for: .video),
-                      let input = try? AVCaptureDeviceInput(device: device),
-                      self.session.canAddInput(input) else {
-                    DispatchQueue.main.async { self.onUnavailable?() }
-                    return
-                }
-                let output = AVCaptureMetadataOutput()
-                guard self.session.canAddOutput(output) else {
-                    DispatchQueue.main.async { self.onUnavailable?() }
-                    return
-                }
-                self.session.beginConfiguration()
-                if self.session.canSetSessionPreset(.hd1920x1080) {
-                    self.session.sessionPreset = .hd1920x1080
-                }
-                self.session.addInput(input)
-                self.session.addOutput(output)
-                guard output.availableMetadataObjectTypes.contains(.qr) else {
-                    self.session.commitConfiguration()
-                    DispatchQueue.main.async { self.onUnavailable?() }
-                    return
-                }
-                output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
-                output.metadataObjectTypes = [.qr]
-                self.session.commitConfiguration()
-                self.captureDevice = device
-                self.focusAndExpose(at: CGPoint(x: 0.5, y: 0.5))
-                if device.activeFormat.videoMaxZoomFactor >= 2.0 {
-                    do {
-                        try device.lockForConfiguration()
-                        device.videoZoomFactor = min(1.5, device.activeFormat.videoMaxZoomFactor)
-                        device.unlockForConfiguration()
-                    } catch {
-                        // Ignore zoom errors on constrained devices.
+                if let hooks = self.sessionHooks {
+                    guard hooks.configure() else {
+                        self.sessionConfigurationFailed = true
+                        self.enqueueOnMainQueue { [weak self] in
+                            guard let self, !self.configurationFailed else { return }
+                            self.configurationFailed = true
+                            self.onUnavailable?()
+                        }
+                        return
                     }
+                    self.configured = true
+                    self.enqueueOnMainQueue { [weak self] in
+                        guard let self else { return }
+                        self.updatePreviewOrientation()
+                        self.startIfDesired()
+                    }
+                    return
+                }
+                guard let device = self.configureCaptureSession() else {
+                    self.sessionConfigurationFailed = true
+                    self.enqueueOnMainQueue { [weak self] in
+                        guard let self, !self.configurationFailed else { return }
+                        self.configurationFailed = true
+                        self.onUnavailable?()
+                    }
+                    return
                 }
                 self.configured = true
+                self.enqueueOnMainQueue { [weak self] in
+                    guard let self else { return }
+                    self.installRotationCoordinator(for: device)
+                    self.startIfDesired()
+                }
+                return
             }
-            if !self.session.isRunning {
-                self.session.startRunning()
+            self.startSessionLocked()
+        }
+    }
+
+    private func startIfDesired() {
+        guard !delivered, !configurationFailed else { return }
+        enqueueOnSessionQueue { [weak self] in
+            self?.startSessionLocked()
+        }
+    }
+
+    private func startSessionLocked() {
+        guard sessionDesiredRunning, configured, !sessionConfigurationFailed else { return }
+        if let hooks = sessionHooks {
+            if !hooks.isRunning() {
+                hooks.startRunning()
+            }
+        } else if !session.isRunning {
+            session.startRunning()
+        }
+    }
+
+    func stopSession() {
+        if let hooks = sessionHooks {
+            hooks.dispatch { [weak self] in
+                self?.sessionDesiredRunning = false
+                if hooks.isRunning() {
+                    hooks.stopRunning()
+                }
+            }
+        } else {
+            sessionQueue.async { [weak self, session] in
+                self?.sessionDesiredRunning = false
+                if session.isRunning {
+                    session.stopRunning()
+                }
             }
         }
     }
 
-    private func stopSession() {
-        sessionQueue.async { [session] in
-            if session.isRunning {
-                session.stopRunning()
-            }
+    func handleScannedPayload(_ payload: String) -> Bool {
+        guard !delivered, acceptingMetadata else { return false }
+        if let parsed = CameraWifiQrCode.parse(payload) {
+            delivered = true
+            acceptingMetadata = false
+            stopSession()
+            onScanned?(parsed)
+            return true
         }
+        let now = Date()
+        if now.timeIntervalSince(lastInvalidAt) >= 1.5 {
+            lastInvalidAt = now
+            onInvalidQR?()
+        }
+        return false
     }
 
     func metadataOutput(_ output: AVCaptureMetadataOutput,
                         didOutput metadataObjects: [AVMetadataObject],
                         from connection: AVCaptureConnection) {
-        guard !delivered else { return }
+        guard !delivered, acceptingMetadata else { return }
         for object in metadataObjects {
             guard let readable = object as? AVMetadataMachineReadableCodeObject,
                   readable.type == .qr,
                   let payload = readable.stringValue else { continue }
-            if let parsed = CameraWifiQrCode.parse(payload) {
-                delivered = true
-                stopSession()
-                onScanned?(parsed)
+            if handleScannedPayload(payload) {
                 return
-            }
-            let now = Date()
-            if now.timeIntervalSince(lastInvalidAt) >= 1.5 {
-                lastInvalidAt = now
-                onInvalidQR?()
             }
         }
     }

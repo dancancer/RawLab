@@ -24,6 +24,7 @@ final class CameraTCPChannel: CameraByteChannel {
     private let lock = NSLock()
     private var closed = false
     private var buffered = Data()
+    private var bufferedOffset = 0
 
     init(host: String, port: UInt16 = 15740, timeout: TimeInterval = 15) throws {
         let loopbackFixture = Self.isLoopbackFixture(host)
@@ -105,10 +106,19 @@ final class CameraTCPChannel: CameraByteChannel {
     }
     func read(_ count: Int) throws -> Data {
         guard count >= 0, count <= CameraWire.dataLimit else { throw CameraProtocolError.invalid("Network read exceeds budget") }
-        while buffered.count < count {
+        if count == 0 { return Data() }
+        while buffered.count - bufferedOffset < count {
+            if bufferedOffset > 0 {
+                if bufferedOffset == buffered.count {
+                    buffered.removeAll(keepingCapacity: true)
+                } else {
+                    buffered.removeSubrange(0..<bufferedOffset)
+                }
+                bufferedOffset = 0
+            }
             try ensureOpen()
             let result = CameraNetworkResult<Data>()
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 64 << 10) { data, _, complete, error in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 256 << 10) { data, _, complete, error in
                 if let error { result.finish(.failure(error)) }
                 else if let data, !data.isEmpty { result.finish(.success(data)) }
                 else if complete { result.finish(.failure(CameraProtocolError.disconnected)) }
@@ -116,7 +126,14 @@ final class CameraTCPChannel: CameraByteChannel {
             }
             buffered.append(try wait(result, timeout: timeout))
         }
-        let data = Data(buffered.prefix(count)); buffered.removeFirst(count); return data
+        let end = bufferedOffset + count
+        let data = Data(buffered[bufferedOffset..<end])
+        bufferedOffset = end
+        if bufferedOffset == buffered.count {
+            buffered.removeAll(keepingCapacity: true)
+            bufferedOffset = 0
+        }
+        return data
     }
     func beginEventLoop() { timeout = 0 }
     func close() {

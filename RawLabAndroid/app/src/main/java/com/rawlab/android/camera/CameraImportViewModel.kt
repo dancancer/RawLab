@@ -68,6 +68,8 @@ internal data class CameraImportState(
     val preparing: Boolean = false,
     val currentKey: String? = null,
     val currentBytes: Long = 0,
+    // 按照片 key 追踪“已下载但尚未完成落盘保存”的在途字节，避免保存瞬间重复计数或异步流水线切换时进度条回跳。
+    val inFlightBytes: Map<String, Long> = emptyMap(),
     val destination: CameraImportDestination = CameraImportDestination(),
     val model: SonyCameraModel = SonyCameraModel.UNKNOWN,
     val mode: CameraMode = CameraMode.IMPORT,
@@ -90,6 +92,43 @@ internal data class CameraImportState(
     // 读不出的导入记录（隔离日志的 id）：界面可查看详情或确认放弃。
     val unreadableLogs: List<String> = emptyList(),
 ) {
+    fun transferredBytes(job: CameraImportJob): Long {
+        var total = 0L
+        for (item in job.items) {
+            total += when {
+                item.saved != null -> item.photo.size
+                item.skipped || item.error != null -> 0L
+                else -> (inFlightBytes[item.photo.key] ?: 0L).coerceIn(0L, item.photo.size)
+            }
+        }
+        return total.coerceAtMost(job.totalBytes)
+    }
+
+    fun withTransferProgress(key: String, bytes: Long): CameraImportState {
+        val currentItem = job?.items?.find { it.photo.key == key }
+        if (currentItem != null && (currentItem.saved != null || currentItem.skipped || currentItem.error != null)) {
+            return copy(currentKey = key, currentBytes = 0L, inFlightBytes = inFlightBytes - key)
+        }
+        val clamped = bytes.coerceAtLeast(0L)
+        return copy(currentKey = key, currentBytes = clamped, inFlightBytes = inFlightBytes + (key to clamped))
+    }
+
+    fun withUpdatedJob(updated: CameraImportJob): CameraImportState {
+        val settled = updated.items
+            .filter { it.saved != null || it.skipped || it.error != null }
+            .mapTo(HashSet()) { it.photo.key }
+        val remaining = if (settled.isEmpty() || inFlightBytes.isEmpty()) inFlightBytes
+        else inFlightBytes.filterKeys { it !in settled }
+        val clearedCurrent = currentKey != null && currentKey in settled
+        return copy(
+            job = updated,
+            jobs = (jobs.filterNot { previous -> previous.id == updated.id } + updated).sortedByDescending { item -> item.createdAt },
+            inFlightBytes = remaining,
+            currentKey = if (clearedCurrent) null else currentKey,
+            currentBytes = if (clearedCurrent) 0L else currentBytes,
+        )
+    }
+
     val resumableIncrementalJob: CameraImportJob?
         get() {
             if (!connected || listingInProgress || importMode != CameraImportMode.INCREMENTAL) return null
@@ -224,9 +263,48 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         val address: InetAddress,
         val cameraId: String,
     )
-    private val previews = object : android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private val smallPreviewBudgetBytes = previewMemoryBudgetBytes(
+        maxHeapBytes = Runtime.getRuntime().maxMemory(),
+        divisor = 8,
+        minBytes = 12 * 1024 * 1024,
+        maxBytes = 64 * 1024 * 1024,
+    )
+    private val largePreviewBudgetBytes = previewMemoryBudgetBytes(
+        maxHeapBytes = Runtime.getRuntime().maxMemory(),
+        divisor = 16,
+        minBytes = 6 * 1024 * 1024,
+        maxBytes = 24 * 1024 * 1024,
+    )
+    private val smallPreviews = object : android.util.LruCache<String, Bitmap>(smallPreviewBudgetBytes) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+    private val largePreviews = object : android.util.LruCache<String, Bitmap>(largePreviewBudgetBytes) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val memoryCallbacks = object : android.content.ComponentCallbacks2 {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() {
+            smallPreviews.evictAll()
+            largePreviews.evictAll()
+        }
+        @Suppress("DEPRECATION")
+        override fun onTrimMemory(level: Int) {
+            when {
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                    level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    smallPreviews.evictAll()
+                    largePreviews.evictAll()
+                }
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                    largePreviews.evictAll()
+                    smallPreviews.trimToSize(smallPreviewBudgetBytes / 2)
+                }
+            }
+        }
+    }
+    private val previewDiskCache = CameraPreviewDiskCache(File(application.cacheDir, "camera-previews"))
+    private val previewScheduler = CameraPreviewScheduler(viewModelScope, Dispatchers.IO)
     private val preferences = application.getSharedPreferences("camera-import", 0)
     private val clientId = preferences.getString("client-id", null)?.let(UUID::fromString)
         ?: UUID.randomUUID().also { preferences.edit().putString("client-id", it.toString()).apply() }
@@ -250,6 +328,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
 
     init {
+        application.registerComponentCallbacks(memoryCallbacks)
         val destination = runCatching { CameraImportDestination(
             preferences.getString("destination-directory", "RawLab/Camera")!!,
             CameraDirectoryGrouping.valueOf(preferences.getString("destination-grouping", CameraDirectoryGrouping.CAPTURE_DAY.name)!!))
@@ -385,7 +464,9 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                 handlesResult.onSuccess { handles ->
                     val reversed = handles.reversed()
                     assets = emptyMap()
-                    previews.evictAll()
+                    previewScheduler.cancelAll()
+                    smallPreviews.evictAll()
+                    largePreviews.evictAll()
                     mutable.update {
                         val cleared = it.copy(
                             photos = emptyList(),
@@ -1040,7 +1121,9 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         tether.stop()
         session?.close(); session = null
         device = null; assets = emptyMap()
-        previews.evictAll()
+        previewScheduler.cancelAll()
+        smallPreviews.evictAll()
+        largePreviews.evictAll()
         val oldTunnel = sshTunnel
         sshTunnel = null
         val prior = closingWork
@@ -1194,34 +1277,39 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             completedLegacyListingOwner = null
         }
         val allowed = CameraTransferPermit(); permit = allowed
-        mutable.update { it.copy(transferring = true, job = job, message = null, currentBytes = 0) }
+        mutable.update { it.copy(transferring = true, job = job, message = null, currentKey = null, currentBytes = 0, inFlightBytes = emptyMap()) }
         transfer = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                storeLock.withLock {
-                    sessionLock.withLock {
-                        executeCameraSessionQueue(
-                            store = store,
-                            opened = opened,
-                            info = info,
-                            initialJob = job,
-                            listedAssets = listed,
-                            incrementalOwner = snapshot.incrementalOwner,
-                            allowed = allowed,
-                            resuming = resuming,
-                            reuseListedAssetsOnResume = reuseListedOnResume,
-                            keepJpegOriginals = keepJpegOriginals,
-                            onListed = { current, limitExceeded ->
-                                withContext(Dispatchers.Main.immediate) {
-                                    allowed.check()
-                                    assets = current
-                                    previews.evictAll()
-                                    mutable.update { it.withQueueListing(current, limitExceeded) }
-                                }
-                            },
-                            onProgress = { key, bytes -> mutable.update { it.copy(currentKey = key, currentBytes = bytes) } },
-                            onJob = ::updateJob,
-                        )
+                val wifiLock = acquireTransferWifiLock()
+                try {
+                    storeLock.withLock {
+                        sessionLock.withLock {
+                            executeCameraSessionQueue(
+                                store = store,
+                                opened = opened,
+                                info = info,
+                                initialJob = job,
+                                listedAssets = listed,
+                                incrementalOwner = snapshot.incrementalOwner,
+                                allowed = allowed,
+                                resuming = resuming,
+                                reuseListedAssetsOnResume = reuseListedOnResume,
+                                keepJpegOriginals = keepJpegOriginals,
+                                onListed = { current, limitExceeded ->
+                                    withContext(Dispatchers.Main.immediate) {
+                                        allowed.check()
+                                        assets = current
+                                        largePreviews.evictAll()
+                                        mutable.update { it.withQueueListing(current, limitExceeded) }
+                                    }
+                                },
+                                onProgress = { key, bytes -> mutable.update { it.withTransferProgress(key, bytes) } },
+                                onJob = ::updateJob,
+                            )
+                        }
                     }
+                } finally {
+                    releaseTransferWifiLock(wifiLock)
                 }
             }
             mutable.update { it.withQueueResult(result, snapshot.incrementalOwner) }
@@ -1231,6 +1319,7 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
                     transferring = false,
                     currentKey = null,
                     currentBytes = 0,
+                    inFlightBytes = emptyMap(),
                     message = if (result.sourceChanged) R.string.camera_source_changed
                     else if (result.failure != null) it.message ?: R.string.camera_transfer_failed
                     else it.message,
@@ -1241,25 +1330,57 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
     }
 
     suspend fun preview(photo: CameraPhoto, large: Boolean): Bitmap? {
-        val cacheKey = "$cameraId:${photo.key}:$large"
-        previews.get(cacheKey)?.let { return it }
-        if (mutable.value.transferring) return null
         val asset = assets[photo.key] ?: return null
+        val cacheKey = if (large) {
+            "$cameraId:${asset.key()}:large"
+        } else {
+            "$cameraId:${asset.previewGroupKey()}:thumb"
+        }
+        val memoryCache = if (large) largePreviews else smallPreviews
+        memoryCache.get(cacheKey)?.let { return it }
         val current = generation
-        return withContext(Dispatchers.IO) { sessionLock.withLock {
-            if (current != generation || mutable.value.transferring) return@withLock null
-            val bytes = try { session?.preview(asset, large) ?: return@withLock null }
-            catch (_: SonyMobileSession.ResponseException) { return@withLock null }
-            catch (_: IOException) {
-                // 缩略图离屏会取消调用方，但致命错误后的连接状态仍必须同步到主线程。
-                withContext(NonCancellable + Dispatchers.Main.immediate) {
-                    if (current == generation) onFailure(SonyCameraConnection.Failure.DISCONNECTED)
+        val allowDiskCache = !large && asset.created > 0L
+        if (allowDiskCache) {
+            val cachedBytes = withContext(Dispatchers.IO) { previewDiskCache.get(cacheKey) }
+            if (cachedBytes != null) {
+                if (current != generation) return null
+                memoryCache.get(cacheKey)?.let { return it }
+                val decoded = withContext(Dispatchers.Default) { decodeCameraPreview(cachedBytes, false) }
+                if (current == generation && decoded != null) {
+                    memoryCache.put(cacheKey, decoded)
+                    return decoded
                 }
-                return@withLock null
             }
-            val bitmap = decodeCameraPreview(bytes, large)
-            if (current == generation && bitmap != null) { previews.put(cacheKey, bitmap); bitmap } else null
-        } }
+        }
+        if (mutable.value.transferring) return null
+        val bytes = previewScheduler.fetch(key = "g$current:$cacheKey", highPriority = large) {
+            val raw = sessionLock.withLock {
+                if (current != generation || mutable.value.transferring) return@withLock null
+                try {
+                    session?.preview(asset, large)
+                } catch (_: SonyMobileSession.ResponseException) {
+                    null
+                } catch (_: IOException) {
+                    // 缩略图离屏会取消调用方，但致命错误后的连接状态仍必须同步到主线程。
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        if (current == generation) onFailure(SonyCameraConnection.Failure.DISCONNECTED)
+                    }
+                    null
+                }
+            }
+            if (raw != null && allowDiskCache && current == generation) {
+                viewModelScope.launch(Dispatchers.IO) { previewDiskCache.put(cacheKey, raw) }
+            }
+            raw
+        } ?: return null
+        if (current != generation) return null
+        memoryCache.get(cacheKey)?.let { return it }
+        // 解码与缩放移出 sessionLock：让下一张 0x923e 立即发起，不让 Wi-Fi 等待 CPU 解码。
+        val bitmap = withContext(Dispatchers.Default) { decodeCameraPreview(bytes, large) }
+        return if (current == generation && bitmap != null) {
+            memoryCache.put(cacheKey, bitmap)
+            bitmap
+        } else null
     }
 
     fun cancelOpening() {
@@ -1296,8 +1417,26 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             )
         }
     }
-    private fun updateJob(job: CameraImportJob) { mutable.update { it.copy(job = job,
-        jobs = (it.jobs.filterNot { previous -> previous.id == job.id } + job).sortedByDescending { item -> item.createdAt }) } }
+    private fun updateJob(job: CameraImportJob) { mutable.update { it.withUpdatedJob(job) } }
+
+    private fun acquireTransferWifiLock(): android.net.wifi.WifiManager.WifiLock? = runCatching {
+        val manager = getApplication<Application>().applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+            ?: return@runCatching null
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            @Suppress("DEPRECATION")
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        manager.createWifiLock(mode, "RawLab:CameraTransfer").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }.getOrNull()
+
+    private fun releaseTransferWifiLock(lock: android.net.wifi.WifiManager.WifiLock?) {
+        if (lock != null) runCatching { if (lock.isHeld) lock.release() }
+    }
     fun openTetherSaved(photo: CameraTetherSaved, onReady: (List<Uri>) -> Unit) {
         if (mutable.value.preparing) return
         disconnect()
@@ -1350,8 +1489,12 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
         }
     }
     override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterComponentCallbacks(memoryCallbacks) }
         generation++; pendingConnected = null; pendingAuthTarget = null
         listingWork?.cancel(); listingWork = null
+        previewScheduler.cancelAll()
+        smallPreviews.evictAll()
+        largePreviews.evictAll()
         permit?.cancel(); tether.stop(); session?.close()
         val lingeringTunnel = sshTunnel
         sshTunnel = null

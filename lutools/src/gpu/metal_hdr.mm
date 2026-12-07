@@ -119,8 +119,9 @@ struct MetalHdrContext {
 };
 
 MetalHdrContext& sharedMetalContext() {
-    static MetalHdrContext ctx;
-    return ctx;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const ctx = new MetalHdrContext();
+    return *ctx;
 }
 
 id<MTLBuffer> allocShared(id<MTLDevice> dev, size_t bytes, const void* initial = nullptr) {

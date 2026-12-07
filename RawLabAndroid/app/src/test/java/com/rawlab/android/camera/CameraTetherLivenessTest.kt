@@ -586,9 +586,10 @@ class CameraTetherLivenessTest {
                         hardwareIdentity = CameraHardwareIdentity.read(device), listingOwner = "owner")
                     var injected = false
                     val code = if (operation == 0x923c) 0x2005 else 0x2019
+                    val secondPhotoKey = job.items[1].photo.key
                     val result = executeCameraSessionQueue(store, session, device, job, listed, "owner", CameraTransferPermit(),
-                        onJob = { current ->
-                            if (!injected && current.savedCount == 1) {
+                        onProgress = { key, bytes ->
+                            if (!injected && key == secondPhotoKey && bytes == 0L) {
                                 injected = true
                                 camera.rejectNext(operation, *IntArray(if (exhausted) 3 else 1) { code })
                             }

@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
-  <a href="releases/v0.15/v0.15.0.md">0.15.0 发布说明</a> ·
+  <a href="releases/v0.15/v0.15.1.md">0.15.1 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -47,7 +47,7 @@
 | 📱 **手机 HDR 与 MPF JPEG 兼容性** | 放宽小米 15 Ultra、微信实况图与去元数据 HDR JPEG 的 EXIF/TIFF 校验，支持 iOS 18/26 双元数据 `<rdf:Seq><rdf:li>` 三通道 XMP，单流孤儿增益图 JPEG 降级为普通 SDR 导入，并将 SDR MPF 主图边界锚定至真实 JPEG EOI。 |
 | 📷 **Sony SSH 防锁与 GPU 同色修复** | Android 端 Sony SSH 连接限制为单次凭据尝试，防止 α7 V 等机型触发 `pam_tally2` 锁定；修复 iOS 分带 Metal `BasicToneV3` 高度截断、跨后端 `applyHsl` 浮点精度与 Metal/GLES 着色器屏障同步问题。 |
 
-SDR Edit JSON Schema 维持 `20`（启用 `0.14.0+` 参数的记录仍由 `0.13.x` 及更早版本按版本号拒读，未启用时继续输出 Schema `<= 18`）；升级后首次启动会自动将旧版 JSON 存储无损迁移至 SQLite WAL 数据库（`edits.db` / `presets.db`，降级回 `0.14.x` 及更早版本时不会回读新写入的 SQLite 记录）。近期 `0.14` 版本亦已上线**相机校准**、**点颜色**、**可选颜色**、**经典 8 通道黑白**、**光晕 / 柔光 / 负片非对称颗粒**、**GPU 空间细节与去边**、**桌面端按需下载 AI 降噪模型**与 **Sony 扫码连 Wi-Fi**。完整条目、兼容边界与已知限制请参阅 [v0.15.0 发布说明](releases/v0.15/v0.15.0.md)（基线特性见 [v0.14.0](releases/v0.14/v0.14.0.md)）。
+SDR Edit JSON Schema 维持 `20`（启用 `0.14.0+` 参数的记录仍由 `0.13.x` 及更早版本按版本号拒读，未启用时继续输出 Schema `<= 18`）；升级后首次启动会自动将旧版 JSON 存储无损迁移至 SQLite WAL 数据库（`edits.db` / `presets.db`，降级回 `0.14.x` 及更早版本时不会回读新写入的 SQLite 记录）。近期 `0.14` 版本亦已上线**相机校准**、**点颜色**、**可选颜色**、**经典 8 通道黑白**、**光晕 / 柔光 / 负片非对称颗粒**、**GPU 空间细节与去边**、**桌面端按需下载 AI 降噪模型**与 **Sony 扫码连 Wi-Fi**。完整条目、兼容边界与已知限制请参阅 [v0.15.1 发布说明](releases/v0.15/v0.15.1.md)（基线特性见 [v0.15.0](releases/v0.15/v0.15.0.md)）。
 
 ## 界面预览
 
@@ -137,7 +137,7 @@ SDR Edit JSON Schema 维持 `20`（启用 `0.14.0+` 参数的记录仍由 `0.13.
 <summary><b>HDR 编辑与兼容导出</b></summary>
 
 - 全端支持手机增益图 HDR JPEG/HEIF、相机 RAW 与 Apple ProRAW 的 HDR 编辑，并独立保存 HDR 与 SDR 两组调整。
-- 支持 HDR 外观、HDR 亮度上限设置与独立 SDR 底图调节；见 [相机 RAW HDR 范围](design/hdr-photos/camera-raw.md) 与 [ProRAW 说明](design/hdr-photos/proraw.md)。
+- 支持 HDR 外观、HDR 亮度上限设置与独立 SDR 底图调节；见 相机 RAW HDR 范围 (`docs/design/hdr-photos/camera-raw.md` in git history `079a60a7b`) 与 ProRAW 说明 (`docs/design/hdr-photos/proraw.md` in git history `079a60a7b`)。
 - 可导出增益图 HDR JPEG 或明确的 SDR 成片；macOS/iOS 在系统支持时还可导出 HDR HEIF。
 
 </details>
@@ -167,7 +167,7 @@ SDR Edit JSON Schema 维持 `20`（启用 `0.14.0+` 参数的记录仍由 `0.13.
 <summary><b>面向开发者与自动化</b></summary>
 
 - 共享 C++17 核心集成 Metal、Direct3D 11 与 OpenGL ES 硬件加速，并在失败或降级环境自动保留 CPU 回退。
-- 提供命令行工具 `sony2fuji`（支持 `--analyze`、`--sample`、`--print-transfer` 与统一 `gui_store` 同步）、Schema `20` Edit JSON、桌面热重载传输格式（`rawlab-transfer-v1.json`）及 [`rawlab_mcp`](../tools/mcp/README.md) MCP 服务（只读 B→S→H 诊断、内置外观查询与受控 `--enable-gui-sync` 桌面联动）；详见 [Edit JSON 与 Agent 接口](../lutools/docs/edit-json.md) 及 [LUT 准备工具](../lutools/docs/lut-preparation.md)。
+- 提供命令行工具 `sony2fuji`（支持 `--analyze`、`--sample`、`--print-transfer` 与统一 `gui_store` 同步）、Schema `20` Edit JSON、桌面热重载传输格式（`rawlab-transfer-v1.json`）及 [`rawlab_mcp`](../tools/mcp/README.md) MCP 服务（只读 B→S→H 诊断、内置外观查询与受控 `--enable-gui-sync` 桌面联动）；详见 [Edit JSON 与 Agent 接口](../lutools/docs/edit-json.md) 及 LUT 准备工具 (`lutools/docs/lut-preparation.md` in git history `079a60a7b`)。
 - 全端共同遵循统一的 [色彩与渲染契约](../lutools/docs/color-contract.md)。
 
 </details>
@@ -205,16 +205,16 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [总文档索引](README.md) · [v0.15.0 发布说明（构建 28）](releases/v0.15/v0.15.0.md) · [更新日志](../CHANGELOG.md)
+- [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.15.1 发布说明（构建 29）](releases/v0.15/v0.15.1.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
-- [产品路线图](architecture/roadmap.md) · [活动架构评审](architecture/architecture-and-performance-review-2026-10-18.md) · [跨相机路线图](architecture/cross-camera-presets-roadmap.md)
-- [编辑迭代总需求](design/editing-iteration/requirements.md)与[技术方案](design/editing-iteration/technical-design.md) · [四端设计资产](design/README.md)
-- [已编辑预览设计](design/editor-workspace/edited-photo-previews.md) · [HDR 照片技术方案](design/hdr-photos/technical-design.md) · [Android/Windows HDR 范围](design/hdr-photos/android-windows.md)
-- [过往发布与集成历史归档](archive/README.md)
+- 产品路线图 (`docs/architecture/roadmap.md` in git history `079a60a7b`) · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
+- 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
+- 已编辑预览设计 (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`) · HDR 照片技术方案 (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) · Android/Windows HDR 范围 (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`)
+- 过往发布与集成历史归档 (`docs/archive/README.md` in git history `079a60a7b`)
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、[CI 与验证 SOP](process/ci.md)、[统一发版打包指南](process/release-packaging-guide.md)、[迭代协作规范](process/integration-workflow.md)和[多语言维护指南](process/localization.md)。
+欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、CI 与验证 SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)、[统一发版打包指南](process/release-packaging-guide.md)、[迭代协作规范](process/integration-workflow.md)和多语言维护指南 (`docs/process/localization.md` in git history `079a60a7b`)。
 
 ## 隐私声明
 

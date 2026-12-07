@@ -490,6 +490,11 @@ double sourceEffectiveScalar(double value, const std::string& id, const std::opt
 }
 
 std::pair<double, double> scalarBounds(const std::string& id) {
+    // Wire protocol accepts -20..20 EV, while all four SDR client models validate -5..5 EV
+    // (Shared/specs/adjustment-fields-v1.json: light.exposure.model.*.min/max).
+    if (id == "light.exposure") {
+        return {-5.0, 5.0};
+    }
     for (const auto& f : adjustment_field_spec::kTransferFields) {
         if (id == f.id) {
             return {f.hasMin ? f.minVal : -1e9, f.hasMax ? f.maxVal : 1e9};
@@ -506,10 +511,21 @@ double assignEffectiveScalar(double effectiveVal, const std::string& id, double 
             return 0.0;
         }
         const double raw = effectiveVal / hslScale;
+        const float wanted = static_cast<float>(effectiveVal);
+        const auto renderHsl = [&](double logical) -> float {
+            return static_cast<float>(clampRange(logical * hslScale, -100.0, 100.0));
+        };
         if (!std::isfinite(raw) || raw < -100.0 || raw > 100.0) {
             const double clamped = clampRange(raw, -100.0, 100.0);
-            if (static_cast<float>(clamped * hslScale) == static_cast<float>(effectiveVal)) return clamped;
+            if (renderHsl(clamped) == wanted) return clamped;
             throw TransferError(TransferErrorReason::Unrepresentable, id);
+        }
+        if (hslScale != 1.0 && renderHsl(raw) != wanted) {
+            const double rawFloat = static_cast<double>(wanted) / hslScale;
+            if (std::isfinite(rawFloat)) {
+                const double fallback = clampRange(rawFloat, -100.0, 100.0);
+                if (renderHsl(fallback) == wanted) return fallback;
+            }
         }
         return raw;
     }
@@ -521,11 +537,25 @@ double assignEffectiveScalar(double effectiveVal, const std::string& id, double 
         }
         const double raw = identity + (effectiveVal - identity) / targetScale;
         const auto [lo, hi] = scalarBounds(id);
+        const float wanted = static_cast<float>(effectiveVal);
+        const bool clampRefinement = targetRecipeSettingsVersion >= 4 && isRefinementScalar(id);
+        const double refLimit = (id == "light.s_curve") ? 1.0 : 100.0;
+        const auto renderScalar = [&](double logical) -> float {
+            double eff = identity + (logical - identity) * targetScale;
+            if (clampRefinement) eff = clampRange(eff, -refLimit, refLimit);
+            return static_cast<float>(eff);
+        };
         if (!std::isfinite(raw) || raw < lo || raw > hi) {
             const double clamped = clampRange(raw, lo, hi);
-            const double reEffective = identity + (clamped - identity) * targetScale;
-            if (static_cast<float>(reEffective) == static_cast<float>(effectiveVal)) return clamped;
+            if (renderScalar(clamped) == wanted) return clamped;
             throw TransferError(TransferErrorReason::Unrepresentable, id);
+        }
+        if (targetScale != 1.0 && renderScalar(raw) != wanted) {
+            const double rawFloat = identity + (static_cast<double>(wanted) - identity) / targetScale;
+            if (std::isfinite(rawFloat)) {
+                const double fallback = clampRange(rawFloat, lo, hi);
+                if (renderScalar(fallback) == wanted) return fallback;
+            }
         }
         return raw;
     }
@@ -1769,10 +1799,10 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                 if (!okMode || !okTemp || !okTint) {
                     throw TransferError(TransferErrorReason::Incompatible, "color.white_balance");
                 }
-                if (defaultRecipeTint) {
+                if (fullRecipe) {
                     state["color.white_balance.mode"] = "none";
                     state["color.white_balance.temperature_kelvin"] = nullptr;
-                    state["color.white_balance.tint"] = tintV;
+                    state["color.white_balance.tint"] = tintV.is_number() ? tintV : Json(0.0);
                 }
             } else if (!targetIsRaw && !parsed.source.isRaw) {
                 if (parsed.values.contains("color.white_balance.mode")) {
@@ -1915,7 +1945,14 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
             } else if (std::string(fid) == "light.curve.parametric") {
                 state[fid] = Refinement::invertParametric(expected, targetRefinementScale, preferred);
             } else {
-                state[fid] = Refinement::invertGradingWheel(expected, targetRefinementScale, preferred);
+                try {
+                    state[fid] = Refinement::invertGradingWheel(expected, targetRefinementScale, preferred);
+                } catch (const TransferError& err) {
+                    if (err.reason == TransferErrorReason::Unrepresentable) {
+                        throw TransferError(TransferErrorReason::Unrepresentable, fid);
+                    }
+                    throw;
+                }
             }
         }
     }
@@ -2011,13 +2048,14 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
                         state[lk] = parsed.values.at(lk);
                     }
                 }
-                if (state.value("geometry.lens.profile_id", Json(nullptr)) == "__rawlab_manual_selection_required__") {
-                    throw TransferError(TransferErrorReason::Unrepresentable, "geometry.lens.profile_id");
-                }
                 const bool anyEnabled =
                     state.value("geometry.lens.distortion", false) ||
                     state.value("geometry.lens.tca", false) ||
                     state.value("geometry.lens.vignetting", false);
+                if (anyEnabled &&
+                    state.value("geometry.lens.profile_id", Json(nullptr)) == "__rawlab_manual_selection_required__") {
+                    throw TransferError(TransferErrorReason::Unrepresentable, "geometry.lens.profile_id");
+                }
                 if (anyEnabled && !lensValid) {
                     throw TransferError(TransferErrorReason::Incompatible, "target lens calibration unavailable");
                 }

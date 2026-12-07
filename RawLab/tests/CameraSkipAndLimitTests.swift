@@ -590,7 +590,8 @@ struct CameraSkipAndLimitTests {
             ("testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary", testManualImportAppliesJPEGResizeAndSavesResizedBytesToPhotoLibrary),
             ("testSSHAccessAuthFlowAndLiveViewOverTunnel", testSSHAccessAuthFlowAndLiveViewOverTunnel),
             ("testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline", testLegacyLargeCardStreamsNewestFirstAndBoundsFreshTetherBaseline),
-            ("testLegacyReconnectResumeAndTetherBurstAndFallbackSafety", testLegacyReconnectResumeAndTetherBurstAndFallbackSafety)
+            ("testLegacyReconnectResumeAndTetherBurstAndFallbackSafety", testLegacyReconnectResumeAndTetherBurstAndFallbackSafety),
+            ("testLargePreviewSupersedesRapidPagingAndIsolatesPairNegativeCache", testLargePreviewSupersedesRapidPagingAndIsolatesPairNegativeCache)
         ]
         #if os(macOS)
         suite.append(("testP222HardExitSubprocessDurabilityAndOrphanCleanup", testP222HardExitSubprocessDurabilityAndOrphanCleanup))
@@ -912,9 +913,10 @@ struct CameraSkipAndLimitTests {
         try check(initialScan.assets.count == 2, "I14: Session 1 queues both 50 MB RAW files")
         controller.startIncremental(initialScan)
         try await waitUntil(timeout: 15) { controller.phase == .browsing && store.snapshot.originals.count == 2 }
+        let expectedChunks = (50_000_000 + Int(SonyCameraSession.mobileDownloadChunkSize) - 1) / Int(SonyCameraSession.mobileDownloadChunkSize)
         try check(activeChannel.bytesReadByName["DSC01002.ARW"] == 50_000_000 &&
-                  (activeChannel.downloadAttempts["DSC01002.ARW"] ?? 0) == 16,
-                  "I14: Session 1 performs full 50,000,000-byte download (16 x 3 MiB chunks)")
+                  (activeChannel.downloadAttempts["DSC01002.ARW"] ?? 0) == expectedChunks,
+                  "I14: Session 1 performs full 50,000,000-byte download (\(expectedChunks) x \(SonyCameraSession.mobileDownloadChunkSize >> 20) MiB chunks)")
         controller.stop()
 
         // Session 2: Disconnect & reconnect (new SonyCameraSession UUID + reassigned PTP content handles + new +250ms shot).
@@ -2120,7 +2122,7 @@ struct CameraSkipAndLimitTests {
         }
         let entries = [
             FakeSonyCameraEntry(content: 1, name: "DSC08301.ARW", createdMillis: baseMillis + 1_000, bytes: makeLargeRAW(size: 262_144, seed: 0x61)),
-            FakeSonyCameraEntry(content: 2, name: "DSC08302.ARW", createdMillis: baseMillis + 2_000, bytes: makeLargeRAW(size: (3 << 20) + 4096, seed: 0x62)),
+            FakeSonyCameraEntry(content: 2, name: "DSC08302.ARW", createdMillis: baseMillis + 2_000, bytes: makeLargeRAW(size: Int(SonyCameraSession.mobileDownloadChunkSize) + 4096, seed: 0x62)),
             FakeSonyCameraEntry(content: 3, name: "DSC08303.ARW", createdMillis: baseMillis + 3_000, bytes: makeLargeRAW(size: 8192, seed: 0x63))
         ]
         let photo1ObservedOnUI = DispatchSemaphore(value: 0)
@@ -2207,7 +2209,7 @@ struct CameraSkipAndLimitTests {
             try check(exitStatus == 42, "P2-22 _exit(42) Part A: Child process hard-exited with status 42 during photo 2 download")
 
             let photo1Bytes = makeLargeRAW(size: 262_144, seed: 0x61)
-            let photo2Bytes = makeLargeRAW(size: (3 << 20) + 4096, seed: 0x62)
+            let photo2Bytes = makeLargeRAW(size: Int(SonyCameraSession.mobileDownloadChunkSize) + 4096, seed: 0x62)
             let photo3Bytes = makeLargeRAW(size: 8192, seed: 0x63)
 
             let restartedStore = try CameraOriginalStore(directory: root)
@@ -4069,5 +4071,244 @@ struct CameraSkipAndLimitTests {
             }
             await drainBackend(backend)
         }
+    }
+
+    @MainActor static func testLargePreviewSupersedesRapidPagingAndIsolatesPairNegativeCache() async throws {
+        func makeSizedJPEG(width: Int, height: Int) throws -> Data {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ), let cg = ctx.makeImage() else {
+                throw CameraProtocolError.invalid("Failed to build test CGImage")
+            }
+            let out = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, "public.jpeg" as CFString, 1, nil) else {
+                throw CameraProtocolError.invalid("Failed to build test JPEG destination")
+            }
+            CGImageDestinationAddImage(dest, cg, nil)
+            guard CGImageDestinationFinalize(dest) else {
+                throw CameraProtocolError.invalid("Failed to finalize test JPEG")
+            }
+            return out as Data
+        }
+
+        final class PreviewTestChannel: CameraByteChannel {
+            private let lock = NSLock()
+            private var outgoing = Data()
+            private var closed = false
+            private let jpegByKey: [String: Data]
+            private let failFiles: Set<String>
+            private let blockFirstLargeGate: DispatchSemaphore
+            private var blockedOnce = false
+            private(set) var largePreviewOrder: [UInt32] = []
+            private(set) var smallPreviewCalls: [(content: UInt32, file: UInt32)] = []
+            var enteredFirstLarge: Bool { lock.lock(); defer { lock.unlock() }; return blockedOnce }
+            private let entries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)]
+
+            init(entries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)],
+                 jpegByKey: [String: Data],
+                 failFiles: Set<String>,
+                 blockFirstLargeGate: DispatchSemaphore) {
+                self.entries = entries
+                self.jpegByKey = jpegByKey
+                self.failFiles = failFiles
+                self.blockFirstLargeGate = blockFirstLargeGate
+            }
+
+            func read(_ count: Int) throws -> Data {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !closed, outgoing.count >= count else { throw CameraProtocolError.disconnected }
+                let slice = Data(outgoing.prefix(count))
+                outgoing.removeFirst(count)
+                return slice
+            }
+
+            private func appendResponse(_ tid: UInt32, code: UInt16 = 0x2001, data: Data? = nil) {
+                if let data {
+                    var start = Data(); start.appendLE(tid); start.appendLE(UInt64(data.count))
+                    var end = Data(); end.appendLE(tid); end.append(data)
+                    outgoing.append(CameraWire.packet(9, start))
+                    outgoing.append(CameraWire.packet(12, end))
+                }
+                var status = Data(); status.appendLE(code); status.appendLE(tid)
+                outgoing.append(CameraWire.packet(7, status))
+            }
+
+            private static func ptpString(_ value: String) -> Data {
+                var out = Data([UInt8(value.utf16.count + 1)])
+                out.append((value + "\0").data(using: .utf16LittleEndian)!)
+                return out
+            }
+
+            private func deviceDataset() -> Data {
+                var device = Data()
+                device.appendLE(UInt16(100)); device.appendLE(UInt32(17)); device.appendLE(UInt16(100))
+                device.append(Self.ptpString("Sony")); device.appendLE(UInt16(0))
+                let ops: [UInt16] = [0x1001, 0x1002, 0x923c, 0x923d, 0x923e]
+                device.appendLE(UInt32(ops.count))
+                ops.forEach { device.appendLE($0) }
+                for _ in 0..<4 { device.appendLE(UInt32(0)) }
+                for s in ["Sony Corporation", "ILCE-7CM2", "2.00", "PREVIEW-TEST"] { device.append(Self.ptpString(s)) }
+                return device
+            }
+
+            private func mobilePage(after cursor: UInt64) -> Data {
+                let slice = cursor == 0 ? entries : []
+                var data = Data(repeating: 0, count: 144)
+                data.appendLE(UInt32(slice.count))
+                // Group entries by (content, created) so RAW+JPEG share one mobile content entry.
+                var grouped: [(content: UInt32, created: UInt64, files: [(file: UInt32, name: String, size: UInt64)])] = []
+                for e in slice {
+                    if let idx = grouped.firstIndex(where: { $0.content == e.content }) {
+                        grouped[idx].files.append((e.file, e.name, e.size))
+                    } else {
+                        grouped.append((e.content, e.created, [(e.file, e.name, e.size)]))
+                    }
+                }
+                data.replaceSubrange(144..<148, with: withUnsafeBytes(of: UInt32(grouped.count).littleEndian) { Data($0) })
+                for g in grouped {
+                    data.appendLE(UInt32(0))
+                    data.appendLE(g.content)
+                    data.append(Data(repeating: 0, count: 20))
+                    data.appendLE(g.created)
+                    data.append(Data(repeating: 0, count: 36))
+                    data.appendLE(UInt32(0))
+                    data.appendLE(UInt32(g.files.count))
+                    for f in g.files {
+                        let path = Array(("/DCIM/100MSDCF/" + f.name).utf8) + [0]
+                        data.appendLE(f.file)
+                        data.appendLE(UInt32(path.count))
+                        data.append(contentsOf: path)
+                        data.appendLE(UInt32(0))
+                        data.appendLE(f.size)
+                        data.append(Data(repeating: 0, count: 32))
+                        data.appendLE(UInt32(0))
+                        data.appendLE(UInt32(0))
+                        data.appendLE(UInt32(0))
+                    }
+                }
+                return data
+            }
+
+            func write(_ data: Data) throws {
+                var reader = CameraDataReader(data)
+                _ = try reader.u32()
+                guard try reader.u32() == 6 else { return }
+                _ = try reader.u32()
+                let op = try reader.u16()
+                let tid = try reader.u32()
+                var params: [UInt32] = []
+                while reader.remaining >= 4 { params.append(try reader.u32()) }
+                var shouldBlock = false
+                lock.lock()
+                if op == 0x923e && params.count >= 3 && params[2] == 2 && !blockedOnce {
+                    blockedOnce = true
+                    shouldBlock = true
+                }
+                lock.unlock()
+                if shouldBlock {
+                    _ = blockFirstLargeGate.wait(timeout: .now() + 5)
+                }
+                lock.lock()
+                defer { lock.unlock() }
+                switch op {
+                case 0x1001: appendResponse(tid, data: deviceDataset())
+                case 0x1002: appendResponse(tid)
+                case 0x923c:
+                    let cursor = UInt64(params[0]) | (UInt64(params[1]) << 32)
+                    appendResponse(tid, data: mobilePage(after: cursor))
+                case 0x923e:
+                    let content = params[0]
+                    let file = params[1] & 0x00ff_ffff
+                    let isLarge = params.count >= 3 && params[2] == 2
+                    let key = "\(content):\(file)"
+                    if isLarge {
+                        largePreviewOrder.append(content)
+                    } else {
+                        smallPreviewCalls.append((content, file))
+                    }
+                    if failFiles.contains(key) {
+                        appendResponse(tid, code: 0x2005)
+                    } else if let jpeg = jpegByKey[key] {
+                        appendResponse(tid, data: jpeg)
+                    } else {
+                        appendResponse(tid, code: 0x2005)
+                    }
+                default:
+                    appendResponse(tid, code: 0x2005)
+                }
+            }
+
+            func close() { lock.lock(); closed = true; lock.unlock() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-preview-supersede-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CameraOriginalStore(directory: root)
+        let jpegA = try makeSizedJPEG(width: 16, height: 16)
+        let jpegB = try makeSizedJPEG(width: 24, height: 16)
+        let jpegC = try makeSizedJPEG(width: 48, height: 16)
+        let jpegPair = try makeSizedJPEG(width: 32, height: 16)
+        let gate = DispatchSemaphore(value: 0)
+        let channel = PreviewTestChannel(
+            entries: [
+                (content: 10, file: 1, name: "DSC00010.ARW", size: 1024, created: 1_700_000_001_000),
+                (content: 10, file: 2, name: "DSC00010.JPG", size: 1024, created: 1_700_000_001_000),
+                (content: 20, file: 1, name: "DSC00020.JPG", size: 1024, created: 1_700_000_002_000),
+                (content: 30, file: 1, name: "DSC00030.JPG", size: 1024, created: 1_700_000_003_000),
+                (content: 40, file: 1, name: "DSC00040.JPG", size: 1024, created: 1_700_000_004_000),
+            ],
+            jpegByKey: [
+                "10:2": jpegPair,
+                "20:1": jpegA,
+                "30:1": jpegB,
+                "40:1": jpegC,
+            ],
+            failFiles: ["10:1"],
+            blockFirstLargeGate: gate
+        )
+        let backend = CameraWorkspaceBackend(storage: store, clientID: UUID()) { _, purpose, _ in
+            try SonyCameraSession(client: CameraPTPClient(command: channel, event: nil), purpose: purpose)
+        }
+        let controller = IOSCameraController(backend: backend)
+        let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:PREVIEW-SUPERSEDE", label: "Fake")
+        controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
+        try await waitUntil { controller.phase == .browsing && controller.assets.count == 5 }
+
+        let pairRaw = controller.assets.first { $0.snapshot.name == "DSC00010.ARW" }!
+        let pairJpg = controller.assets.first { $0.snapshot.name == "DSC00010.JPG" }!
+        let assetA = controller.assets.first { $0.snapshot.name == "DSC00020.JPG" }!
+        let assetB = controller.assets.first { $0.snapshot.name == "DSC00030.JPG" }!
+        let assetC = controller.assets.first { $0.snapshot.name == "DSC00040.JPG" }!
+
+        // 1. Pair negative cache isolation: RAW 0x923e failure must NOT block sibling JPG sharing thumbnailCacheKey.
+        controller.thumbnail(pairRaw)
+        try await waitUntil { channel.smallPreviewCalls.count == 1 }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        controller.thumbnail(pairJpg)
+        try await waitUntil { controller.thumbnailImage(for: pairRaw) != nil && controller.thumbnailImage(for: pairJpg) != nil }
+        try check(channel.smallPreviewCalls.count == 2 && controller.thumbnailImage(for: pairRaw)?.cgImage?.width == 32,
+                  "High #2/Nit: Failed RAW thumbnail does not poison sibling JPG sharing thumbnailCacheKey")
+
+        // 2. Rapid paging A -> B -> C while A is in flight: B is dropped (superseded), stale A never overwrites C!
+        controller.showPreview(assetA)
+        try await waitUntil(timeout: 5) { channel.enteredFirstLarge }
+        controller.showPreview(assetB)
+        controller.showPreview(assetC)
+        gate.signal()
+        try await waitUntil(timeout: 5) {
+            !controller.previewLoading && controller.preview?.cgImage?.width == 48
+        }
+        // Let any stray async decode settle to prove stale A never overwrites C.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        try check(channel.largePreviewOrder == [20, 40] && controller.preview?.cgImage?.width == 48 && !controller.previewLoading,
+                  "High #2: Rapid paging A->B->C drops superseded B and displays C without stale A overwrite (order=\(channel.largePreviewOrder), width=\(controller.preview?.cgImage?.width ?? 0))")
+
+        await withCheckedContinuation { continuation in
+            controller.stop { continuation.resume() }
+        }
+        await drainBackend(backend)
     }
 }

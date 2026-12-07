@@ -142,7 +142,10 @@ internal static class HDRAdjustmentTransfer
             {
                 ["kind"] = "hdr",
                 ["platform"] = "windows",
-                ["hdr_processing_version"] = current.ProcessingVersion,
+                // `current.ProcessingVersion` is the minimum record version for already-active fields
+                // (1 for a neutral HDRSettings), whereas native prepare validates payload compatibility
+                // against the target app's supported HDR processing version (matching Android's max(current, 10)).
+                ["hdr_processing_version"] = Math.Max(current.ProcessingVersion, 10),
                 ["camera_raw"] = cameraRaw,
                 ["values"] = Values(current).ToDictionary(p => p.Key.ID(), p => p.Value)
             };

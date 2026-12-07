@@ -35,7 +35,9 @@ struct SharpenBuffer final : public sony2fuji::FilterBuffer {
 };
 
 Context& context() {
-    static Context value;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const valuePtr = new Context();
+    Context& value = *valuePtr;
     static std::once_flag once;
     std::call_once(once, [&] {
         @autoreleasepool {

@@ -129,6 +129,37 @@ public sealed class NativeCutoverTests
             var captured = AdjustmentTransfer.Capture(AdjustmentScope.All, sourceEdit, sdrCtx);
             var prepared = AdjustmentTransfer.Prepare(captured, targetEdit, sdrCtx);
             Assert.NotNull(prepared);
+            // Revert-to-red anchor for HDR paste onto a neutral HDRSettings (ProcessingVersion == 1).
+            var hdrChannels = new ToneCurveSettings(channels: new ToneCurveChannels(
+                new ToneCurveShape(ToneCurveMode.Custom, [new(0, 0), new(0.5, 0.6), new(1, 1)]),
+                new(), new()));
+            var hdrIdentity = new OriginalIdentity("hdr.jpg", 1, 2, 3);
+            var hdrSourceEdit = new SavedEdit(
+                hdrIdentity,
+                new Adjustments { HDR = new HDRSettings().WithTone(new HDRToneSettings { Curve = hdrChannels }) }.Capture(),
+                null);
+            var hdrTargetEdit = new SavedEdit(
+                hdrIdentity,
+                new Adjustments { HDR = new HDRSettings() }.Capture(),
+                null);
+            var hdrCtx = new AdjustmentTransferContext("hdr.jpg", IsRaw: false);
+            var hdrCaptured = AdjustmentTransfer.Capture(AdjustmentScope.Modified, hdrSourceEdit, hdrCtx);
+            var hdrPrepared = AdjustmentTransfer.Prepare(hdrCaptured, hdrTargetEdit, hdrCtx);
+            Assert.Equal(hdrChannels, hdrPrepared.Settings.HDR!.ToneSettings.Curve);
+            // Revert-to-red anchor for duplicate object keys inside native-validated payload JSON.
+            Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(
+                """{"payload_version":1,"scope_version":1,"source":{"identifier":"dup.arw","is_raw":true,"processing_version":3},"values":{"light.exposure":1.25,"light.exposure":1.25}}"""));
+            // Revert-to-red anchor for falling back to target snapshot AsShotTemperature/AsShotTint when context.CameraWhiteBalance is null.
+            var recipe = MasterRecipe.All[0];
+            var recipeSrc = new Adjustments();
+            recipeSrc.ApplyMasterRecipe(recipe);
+            var recipeDst = new Adjustments();
+            recipeDst.ResolveWhiteBalance((5100, 11));
+            var recipeCtx = new AdjustmentTransferContext("photo.arw", IsRaw: true, AvailableLookIDs: new HashSet<string> { "recipe:" + recipe.Id });
+            var recipePayload = AdjustmentTransfer.Capture(AdjustmentScope.All, new SavedEdit(OriginalIdentity.Read(photo), recipeSrc.Capture(), null), recipeCtx);
+            var recipePrepared = AdjustmentTransfer.Prepare(recipePayload, new SavedEdit(OriginalIdentity.Read(photo), recipeDst.Capture(), null), recipeCtx);
+            Assert.Equal(recipe.Id, recipePrepared.Settings.MasterRecipeID);
+            Assert.Equal(11, recipePrepared.Settings.AsShotTint);
             var summaryJson = AdjustmentTransferPresentation.SummarizePayloadJson(captured);
             Assert.Contains("groups", summaryJson, StringComparison.Ordinal);
 

@@ -410,9 +410,18 @@ internal sealed class EditorDocumentController : IDisposable
         LookLibrary? lookLibrary,
         Func<string, Exception, bool> confirmReset)
     {
-        var (nextRecord, nextSettings) = TransferSession.RepairLegacyNormalX3fOnOpen(
+        var openRepair = TransferSession.RepairLegacyNormalX3fOnOpen(
             input,
             path => LoadEditsForOpen(path, confirmReset));
+        if (openRepair.WriteError is { } writeError)
+        {
+            diagnosticSession.RecordError("editPersistence", "repairLegacyNormalX3fOnOpen", writeError);
+            System.Diagnostics.Trace.TraceWarning(
+                "RawLab edit store failed to persist auto-repaired legacy normal X3F record ({0}: {1})",
+                writeError.GetType().Name,
+                DiagnosticSessionStore.CleanText(writeError.Message));
+        }
+        var (nextRecord, nextSettings, _) = openRepair;
         var saved = nextRecord.Edit;
         var activeStore = persistence.EnsureStore();
         persistence.ApplyRestoredOpenState(input, nextRecord);

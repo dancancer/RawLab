@@ -10,16 +10,22 @@ import static org.junit.Assert.fail;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -263,7 +269,8 @@ public final class SonyMobileSessionTest {
 
     @Test
     public void downloadReportsStructuredProgressForEveryChunk() throws Exception {
-        byte[] photo = new byte[(3 << 20) + 4];
+        final int chunkSize = SonyMobileSession.DOWNLOAD_CHUNK_BYTES;
+        byte[] photo = new byte[chunkSize + 4];
         photo[0] = 0x49;
         photo[1] = 0x49;
         photo[2] = 0x2a;
@@ -272,13 +279,13 @@ public final class SonyMobileSessionTest {
         try (FakeServer server = new FakeServer(command -> {
             Request download = readRequest(command);
             assertEquals(0x923d, download.operation);
-            assertArrayEquals(new int[]{CONTENT, 0x01000000 | FILE, 0, 0, 3 << 20}, download.parameters);
-            sendData(command, download.transaction, Arrays.copyOf(photo, 3 << 20), 3 << 20);
+            assertArrayEquals(new int[]{CONTENT, 0x01000000 | FILE, 0, 0, chunkSize}, download.parameters);
+            sendData(command, download.transaction, Arrays.copyOf(photo, chunkSize), chunkSize);
 
             Request remainder = readRequest(command);
             assertEquals(0x923d, remainder.operation);
-            assertArrayEquals(new int[]{CONTENT, 0x01000000 | FILE, 3 << 20, 0, 4}, remainder.parameters);
-            sendData(command, remainder.transaction, Arrays.copyOfRange(photo, 3 << 20, photo.length), 4);
+            assertArrayEquals(new int[]{CONTENT, 0x01000000 | FILE, chunkSize, 0, 4}, remainder.parameters);
+            sendData(command, remainder.transaction, Arrays.copyOfRange(photo, chunkSize, photo.length), 4);
 
             Request list = readRequest(command);
             assertEquals(0x923c, list.operation);
@@ -302,7 +309,210 @@ public final class SonyMobileSessionTest {
             }
             server.finish();
         }
-        assertEquals(Arrays.asList((long) (3 << 20), (long) photo.length), transferred);
+        assertTrue("Expected sub-chunk and chunk progress callbacks", transferred.size() > 2);
+        for (int i = 1; i < transferred.size(); i++) {
+            assertTrue("Expected monotonic progress", transferred.get(i) >= transferred.get(i - 1));
+        }
+        assertTrue(transferred.contains((long) chunkSize));
+        assertEquals(Long.valueOf(photo.length), transferred.get(transferred.size() - 1));
+    }
+
+    @Test
+    public void downloadFallsBackToFourMiBChunksWhenCameraRejectsSixteenMiBRequest() throws Exception {
+        final int fallbackSize = SonyMobileSession.FALLBACK_DOWNLOAD_CHUNK_BYTES;
+        byte[] photo = new byte[fallbackSize + 4096];
+        photo[0] = 0x49;
+        photo[1] = 0x49;
+        photo[2] = 0x2a;
+        photo[3] = 0x00;
+        for (int i = 4; i < photo.length; i++) photo[i] = (byte) ((i * 31) & 0xFF);
+        List<Integer> requestedSizes = new CopyOnWriteArrayList<>();
+        try (FakeServer server = new FakeServer(command -> {
+            Request rejected = readRequest(command);
+            assertEquals(0x923d, rejected.operation);
+            requestedSizes.add(rejected.parameters[4]);
+            assertTrue(rejected.parameters[4] > fallbackSize);
+            SonyMobileSession.writePacket(command, 7, concat(SonyMobileSession.u16(0x201d),
+                    SonyMobileSession.u32(rejected.transaction)));
+
+            Request chunk1 = readRequest(command);
+            assertEquals(0x923d, chunk1.operation);
+            requestedSizes.add(chunk1.parameters[4]);
+            assertArrayEquals(new int[]{CONTENT, 0x01000000 | FILE, 0, 0, fallbackSize}, chunk1.parameters);
+            sendData(command, chunk1.transaction, Arrays.copyOf(photo, fallbackSize), fallbackSize);
+
+            Request chunk2 = readRequest(command);
+            assertEquals(0x923d, chunk2.operation);
+            requestedSizes.add(chunk2.parameters[4]);
+            assertArrayEquals(new int[]{CONTENT, 0x01000000 | FILE, fallbackSize, 0, 4096}, chunk2.parameters);
+            sendData(command, chunk2.transaction, Arrays.copyOfRange(photo, fallbackSize, photo.length), 4096);
+
+            Request list = readRequest(command);
+            assertEquals(0x923c, list.operation);
+            byte[] contents = contentsPage(CONTENT, FILE, "DSC00001.ARW", photo.length, 123);
+            sendData(command, list.transaction, contents, contents.length);
+        })) {
+            try (SonyMobileSession session = new SonyMobileSession(server.factory(),
+                    InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                SonyMobileSession.Asset asset = new SonyMobileSession.Asset(
+                        session, CONTENT, FILE, "DSC00001.ARW", photo.length, 123);
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
+                String digest = session.download(new SonyMobileSession.Device("Sony Corporation", "ILCE-7M3",
+                        "4.00", new java.util.HashSet<>(Arrays.asList(0x923c, 0x923d))), asset, output);
+                assertArrayEquals(photo, output.toByteArray());
+                assertEquals(64, digest.length());
+            }
+            server.finish();
+        }
+        assertEquals(Arrays.asList(photo.length, fallbackSize, 4096), requestedSizes);
+    }
+
+    @Test
+    public void downloadDoesNotFallbackOrDowngradeOnObjectHandleOrSessionErrors() throws Exception {
+        final int largeSize = SonyMobileSession.FALLBACK_DOWNLOAD_CHUNK_BYTES + 4096;
+        byte[] photo2 = new byte[largeSize];
+        photo2[0] = 0x49;
+        photo2[1] = 0x49;
+        photo2[2] = 0x2a;
+        photo2[3] = 0x00;
+        List<Integer> requestedSizes = new CopyOnWriteArrayList<>();
+        try (FakeServer server = new FakeServer(command -> {
+            // Photo 1: 0x2009 InvalidObjectHandle -> must NOT retry at 4 MiB or downgrade chunk size.
+            Request missing = readRequest(command);
+            assertEquals(0x923d, missing.operation);
+            requestedSizes.add(missing.parameters[4]);
+            SonyMobileSession.writePacket(command, 7, concat(SonyMobileSession.u16(0x2009),
+                    SonyMobileSession.u32(missing.transaction)));
+
+            // Photo 2: must still request full >4 MiB chunk!
+            Request second = readRequest(command);
+            assertEquals(0x923d, second.operation);
+            requestedSizes.add(second.parameters[4]);
+            sendData(command, second.transaction, photo2, photo2.length);
+
+            Request list = readRequest(command);
+            assertEquals(0x923c, list.operation);
+            byte[] contents = contentsPage(CONTENT + 1, FILE, "DSC00002.ARW", photo2.length, 124);
+            sendData(command, list.transaction, contents, contents.length);
+        })) {
+            try (SonyMobileSession session = new SonyMobileSession(server.factory(),
+                    InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                SonyMobileSession.Device dev = new SonyMobileSession.Device("Sony Corporation", "ILCE-7CM2",
+                        "2.00", new java.util.HashSet<>(Arrays.asList(0x923c, 0x923d)));
+                SonyMobileSession.Asset missingAsset = new SonyMobileSession.Asset(
+                        session, CONTENT, FILE, "DSC00001.ARW", largeSize, 123);
+                try {
+                    session.download(dev, missingAsset, new ByteArrayOutputStream());
+                    fail("expected 0x2009 response error");
+                } catch (SonyMobileSession.ResponseException expected) {
+                    assertEquals(0x2009, expected.code);
+                }
+
+                SonyMobileSession.Asset okAsset = new SonyMobileSession.Asset(
+                        session, CONTENT + 1, FILE, "DSC00002.ARW", photo2.length, 124);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                session.download(dev, okAsset, out);
+                assertArrayEquals(photo2, out.toByteArray());
+            }
+            server.finish();
+        }
+        assertEquals(Arrays.asList(largeSize, largeSize), requestedSizes);
+    }
+
+    @Test
+    public void exchangeStreamRejectsOversizedControlPacketBeforeAllocation() throws Exception {
+        final int largeSize = SonyMobileSession.FALLBACK_DOWNLOAD_CHUNK_BYTES + 4096;
+        try (FakeServer server = new FakeServer(command -> {
+            Request download = readRequest(command);
+            assertEquals(0x923d, download.operation);
+            // Send only the 8-byte header of a malformed StartData (type=9) claiming 8192-byte payload.
+            byte[] badHeader = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(8192 + 8).putInt(9).array();
+            command.getOutputStream().write(badHeader);
+            command.getOutputStream().flush();
+        })) {
+            try (SonyMobileSession session = new SonyMobileSession(server.factory(),
+                    InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                SonyMobileSession.Device dev = new SonyMobileSession.Device("Sony Corporation", "ILCE-7CM2",
+                        "2.00", new java.util.HashSet<>(Arrays.asList(0x923c, 0x923d)));
+                SonyMobileSession.Asset asset = new SonyMobileSession.Asset(
+                        session, CONTENT, FILE, "DSC00001.ARW", largeSize, 123);
+                try {
+                    session.download(dev, asset, new ByteArrayOutputStream());
+                    fail("expected oversized StartData control packet rejection");
+                } catch (IOException expected) {
+                    assertTrue(expected.getMessage().contains("Invalid PTP start data"));
+                }
+            }
+            server.finish();
+        }
+    }
+
+    @Test
+    public void downloadStreamsPacketSlicesBeforeEndDataArrives() throws Exception {
+        final int firstPartLen = 128 << 10;
+        final int secondPartLen = 64 << 10;
+        byte[] photo = new byte[firstPartLen + secondPartLen];
+        photo[0] = 0x49;
+        photo[1] = 0x49;
+        photo[2] = 0x2a;
+        photo[3] = 0x00;
+        for (int i = 4; i < photo.length; i++) photo[i] = (byte) (i & 0xFF);
+        CountDownLatch firstSliceWritten = new CountDownLatch(1);
+        AtomicInteger writtenBytes = new AtomicInteger(0);
+        try (FakeServer server = new FakeServer(command -> {
+            Request download = readRequest(command);
+            assertEquals(0x923d, download.operation);
+            ByteArrayOutputStream start = new ByteArrayOutputStream();
+            start.write(SonyMobileSession.u32(download.transaction));
+            start.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(photo.length).array());
+            SonyMobileSession.writePacket(command, 9, start.toByteArray());
+
+            ByteArrayOutputStream p1 = new ByteArrayOutputStream();
+            p1.write(SonyMobileSession.u32(download.transaction));
+            p1.write(photo, 0, firstPartLen);
+            SonyMobileSession.writePacket(command, 10, p1.toByteArray());
+
+            // 撤掉流式直写（退回整块 ByteArrayOutputStream 缓冲）时，此门闩必定超时失败。
+            assertTrue("Expected streaming write to destination before EndData arrives",
+                    firstSliceWritten.await(5, TimeUnit.SECONDS));
+
+            ByteArrayOutputStream p2 = new ByteArrayOutputStream();
+            p2.write(SonyMobileSession.u32(download.transaction));
+            p2.write(photo, firstPartLen, secondPartLen);
+            SonyMobileSession.writePacket(command, 12, p2.toByteArray());
+
+            ByteArrayOutputStream resp = new ByteArrayOutputStream();
+            resp.write(SonyMobileSession.u16(0x2001));
+            resp.write(SonyMobileSession.u32(download.transaction));
+            SonyMobileSession.writePacket(command, 7, resp.toByteArray());
+
+            Request list = readRequest(command);
+            assertEquals(0x923c, list.operation);
+            byte[] contents = contentsPage(CONTENT, FILE, "DSC00001.ARW", photo.length, 123);
+            sendData(command, list.transaction, contents, contents.length);
+        })) {
+            try (SonyMobileSession session = new SonyMobileSession(server.factory(),
+                    InetAddress.getLoopbackAddress(), UUID.randomUUID(), message -> {})) {
+                SonyMobileSession.Asset asset = new SonyMobileSession.Asset(
+                        session, CONTENT, FILE, "DSC00001.ARW", photo.length, 123);
+                ByteArrayOutputStream backing = new ByteArrayOutputStream();
+                OutputStream observing = new OutputStream() {
+                    @Override public void write(int b) { backing.write(b); }
+                    @Override public void write(byte[] b, int off, int len) {
+                        backing.write(b, off, len);
+                        if (writtenBytes.addAndGet(len) >= firstPartLen) {
+                            firstSliceWritten.countDown();
+                        }
+                    }
+                };
+                String digest = session.download(new SonyMobileSession.Device("Sony Corporation", "ILCE-7CM2",
+                        "2.00", new java.util.HashSet<>(Arrays.asList(0x923c, 0x923d))), asset, observing, null);
+                assertArrayEquals(photo, backing.toByteArray());
+                assertEquals(64, digest.length());
+            }
+            server.finish();
+        }
     }
 
     @Test
