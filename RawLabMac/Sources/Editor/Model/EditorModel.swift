@@ -39,6 +39,11 @@ final class EditorModel {
     @Observable
     final class ToolState {
         var adjustmentNavigation = EditorAdjustmentNavigation()
+        var inspectorExpansion = DesktopInspectorExpansionState.seeded(
+            mode: InspectorExpansionMode.parse(UserDefaults.standard.string(forKey: InspectorExpansionMode.preferenceKey)),
+            navigation: EditorAdjustmentNavigation()
+        )
+        var collapsedExclusiveTool: EditorAdjustmentTool?
         var geometryDraft: MacGeometryDraft?
         var geometryDraftPreviewReady = false
         var geometryDraftTab = MacGeometryTab.crop
@@ -223,8 +228,60 @@ final class EditorModel {
         set {
             let oldValue = toolState.adjustmentNavigation
             toolState.adjustmentNavigation = newValue
-            if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets() }
+            if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets(restoreExpansion: false) }
         }
+    }
+    var inspectorExpansion: DesktopInspectorExpansionState {
+        get { toolState.inspectorExpansion }
+        set { toolState.inspectorExpansion = newValue }
+    }
+    var inspectorExpansionMode: InspectorExpansionMode {
+        toolState.inspectorExpansion.mode
+    }
+    var collapsedExclusiveTool: EditorAdjustmentTool? {
+        get { toolState.collapsedExclusiveTool }
+        set { toolState.collapsedExclusiveTool = newValue }
+    }
+    var inModalInspectorMode: Bool {
+        localEditMode != .none || geometryDraft != nil || quickPresetsVisible
+    }
+    var hasActiveInteractiveCurveOrGrading: Bool {
+        isAdjustmentToolExpanded(.colorGrading) || isAdjustmentToolExpanded(.toneCurve)
+    }
+    func isAdjustmentGroupExpanded(_ group: EditorAdjustmentGroup) -> Bool {
+        if group == .geometry {
+            return localEditMode == .none && !quickPresetsVisible &&
+                (geometryDraft != nil || (inspectorExpansion.mode == .exclusive && adjustmentNavigation.expandedGroup == .geometry))
+        }
+        return inspectorExpansion.isGroupExpanded(group, navigation: adjustmentNavigation, inModalMode: inModalInspectorMode)
+    }
+    func isAdjustmentToolExpanded(_ tool: EditorAdjustmentTool) -> Bool {
+        inspectorExpansion.isToolExpanded(
+            tool,
+            navigation: adjustmentNavigation,
+            collapsedTool: collapsedExclusiveTool,
+            inModalMode: inModalInspectorMode
+        )
+    }
+    func setInspectorExpansionMode(_ next: InspectorExpansionMode, persist: Bool = true) {
+        let currentMode = toolState.inspectorExpansion.mode
+        if persist {
+            UserDefaults.standard.set(next.rawValue, forKey: InspectorExpansionMode.preferenceKey)
+        }
+        guard currentMode != next else { return }
+        var nav = toolState.adjustmentNavigation
+        toolState.inspectorExpansion.setMode(
+            next,
+            navigation: &nav,
+            inModalMode: inModalInspectorMode,
+            collapsedTool: collapsedExclusiveTool,
+            isHDREditing: settings.isHDREditing
+        )
+        toolState.adjustmentNavigation = nav
+        if next == .multiByType {
+            collapsedExclusiveTool = nil
+        }
+        cancelInactiveCanvasProbes()
     }
     var resetConfirmation: PreparedReset? {
         get { documentState.resetConfirmation }
@@ -253,12 +310,21 @@ final class EditorModel {
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
                 }
-                if oldValue.isHDREditing != newValue.isHDREditing, newValue.isHDREditing {
-                    localEditMode = .none
-                    cancelMaskRangeEyedropper()
-                    endMaskBrushStroke()
-                    endSpotHealGesture()
-                    clearMaskOverlayCache()
+                if oldValue.isHDREditing != newValue.isHDREditing {
+                    if newValue.isHDREditing {
+                        let wasLocal = localEditMode != .none
+                        localEditMode = .none
+                        cancelMaskRangeEyedropper()
+                        endMaskBrushStroke()
+                        endSpotHealGesture()
+                        clearMaskOverlayCache()
+                        if wasLocal {
+                            var nav = toolState.adjustmentNavigation
+                            _ = toolState.inspectorExpansion.restoreFromModal(navigation: &nav, isHDREditing: true)
+                            toolState.adjustmentNavigation = nav
+                        }
+                    }
+                    normalizeAdjustmentNavigation()
                 }
                 if oldValue.localMaskSettings != newValue.localMaskSettings ||
                     oldValue.spotHealSettings != newValue.spotHealSettings ||
@@ -420,11 +486,40 @@ final class EditorModel {
     }
     @ObservationIgnored var previewLongEdge = 2000
     @ObservationIgnored var renderPreviewLongEdge = 2000
+    enum CanvasProbeKind {
+        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
+    }
+
+    func deactivateOtherCanvasProbes(keeping active: CanvasProbeKind) {
+        if active != .inspectionPin && toolState.inspection.pinModeEnabled {
+            toolState.inspection.pinModeEnabled = false
+        }
+        if active != .hsl && toolState.hslTargetEnabled {
+            cancelHSLTarget()
+            toolState.hslTargetEnabled = false
+        }
+        if active != .curve && toolState.curveTargetEnabled {
+            cancelCurveTarget()
+            toolState.curveTargetEnabled = false
+        }
+        if active != .whiteBalance && toolState.wbEyedropperEnabled {
+            cancelWBProbe()
+            toolState.wbEyedropperEnabled = false
+        }
+        if active != .pointColor && toolState.pointColorEyedropperEnabled {
+            cancelPointColorEyedropper()
+        }
+        if active != .maskRange && toolState.maskRangeEyedropperEnabled {
+            cancelMaskRangeEyedropper()
+        }
+    }
+
     var hslTargetEnabled: Bool {
         get { toolState.hslTargetEnabled }
         set {
+            let wasEnabled = toolState.hslTargetEnabled
             toolState.hslTargetEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .hsl) }
         }
     }
     var hslTargetAxis: HSLAxis {
@@ -449,11 +544,7 @@ final class EditorModel {
             let oldValue = toolState.inspection
             toolState.inspection = newValue
             if !oldValue.pinModeEnabled && newValue.pinModeEnabled {
-                cancelHSLTarget(); hslTargetEnabled = false
-                cancelCurveTarget(); curveTargetEnabled = false
-                cancelWBProbe(); wbEyedropperEnabled = false
-                cancelPointColorEyedropper()
-                cancelMaskRangeEyedropper()
+                deactivateOtherCanvasProbes(keeping: .inspectionPin)
             }
         }
     }
@@ -462,8 +553,9 @@ final class EditorModel {
     var wbEyedropperEnabled: Bool {
         get { toolState.wbEyedropperEnabled }
         set {
+            let wasEnabled = toolState.wbEyedropperEnabled
             toolState.wbEyedropperEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .whiteBalance) }
         }
     }
     var wbProbeSampling: Bool {
@@ -477,8 +569,9 @@ final class EditorModel {
     var pointColorEyedropperEnabled: Bool {
         get { toolState.pointColorEyedropperEnabled }
         set {
+            let wasEnabled = toolState.pointColorEyedropperEnabled
             toolState.pointColorEyedropperEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .pointColor) }
         }
     }
     var selectedPointColorSwatchIndex: Int {
@@ -494,8 +587,9 @@ final class EditorModel {
     var curveTargetEnabled: Bool {
         get { toolState.curveTargetEnabled }
         set {
+            let wasEnabled = toolState.curveTargetEnabled
             toolState.curveTargetEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .curve) }
         }
     }
     var curveTargetChannel: ToneCurveChannel {

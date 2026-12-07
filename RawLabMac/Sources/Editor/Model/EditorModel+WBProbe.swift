@@ -10,8 +10,8 @@ extension EditorModel {
     }
 
     var wbProbeActive: Bool {
-        wbEyedropperEnabled && canUseWBProbe && adjustmentNavigation.tool == .whiteBalance &&
-        adjustmentNavigation.expandedGroup != nil && geometryDraft == nil &&
+        wbEyedropperEnabled && canUseWBProbe && isAdjustmentToolExpanded(.whiteBalance) &&
+        geometryDraft == nil &&
         pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil
     }
 

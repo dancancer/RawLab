@@ -138,6 +138,7 @@
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Para contar los dispositivos activos, la aplicación guarda en este dispositivo un identificador de instalación generado al azar. No contiene información personal y se elimina al desactivar el análisis.";
 "乡村秋日 · 古典油画" = "Otoño rural · óleo clásico";
 "云端上传暂不可用，请先将诊断包保存到设备后发送。" = "La subida a la nube no está disponible ahora. Guarda el paquete en tu dispositivo y envíalo manualmente.";
+"互斥（单项展开）" = "Exclusivo (un solo panel)";
 "交互预览… %@ × %@ · HDR" = "Vista previa interactiva… %@ × %@ · HDR";
 "交互预览… %@ × %@ · sRGB" = "Vista previa interactiva… %@ × %@ · sRGB";
 "交换横纵比例" = "Intercambiar la orientación del formato";
@@ -477,9 +478,11 @@
 "已重做 %@ 张 · 未完成 %@ 张" = "Rehechas %@ · Pendientes %@";
 "常用导出尺寸" = "Tamaños de exportación más utilizados";
 "常用尺寸" = "Tamaños comunes";
+"常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。" = "Los paneles de ajuste estándar pueden permanecer abiertos a la vez. Geometría y objetivo, Máscaras locales, Corrección puntual y Mis ajustes preestablecidos siguen siendo exclusivos, y solo puede haber un cuentagotas activo a la vez.";
 "平均差异 %@/255 · 最大差异 %@/255" = "Diferencia media %@/255 · Diferencia máxima %@/255";
 "平衡" = "Equilibrio";
 "并排" = "En paralelo";
+"并行（按类型展开）" = "Simultáneo (por tipo)";
 "应用" = "Aplicar";
 "应用几何和镜头编辑" = "Aplicar cambios de geometría y objetivo";
 "应用到多张照片" = "Aplicar a varias fotos";
@@ -1276,6 +1279,7 @@
 "青" = "Cian";
 "青色" = "Cianes";
 "青色 (C)" = "Cian (C)";
+"面板展开模式" = "Modo de expansión de paneles";
 "项目与作者" = "Proyecto y autor";
 "预览" = "Vista previa";
 "预览不能用于导出，请从原始照片重新生成。" = "Una vista previa no se puede exportar. Genera otra vez desde la foto original.";

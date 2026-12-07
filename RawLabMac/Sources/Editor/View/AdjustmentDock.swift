@@ -2,14 +2,21 @@ import RawLabKit
 import SwiftUI
 import AppKit
 
+extension InspectorExpansionMode {
+    var title: String {
+        switch self {
+        case .exclusive: return L10n.text("互斥（单项展开）")
+        case .multiByType: return L10n.text("并行（按类型展开）")
+        }
+    }
+}
+
 struct AdjustmentDock: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
     let resetVersion: Int
     @State private var showsExposure = true
     @State private var showsTones = true
-    @State private var collapsedTool: EditorAdjustmentTool?
-    @State private var expandedOptics: MacFilmOpticsControls.Kind?
     private var navigation: EditorAdjustmentNavigation {
         model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing)
     }
@@ -22,20 +29,23 @@ struct AdjustmentDock: View {
         let _ = localizationLocale
         let groups = visibleGroups
         VStack(spacing: 0) {
-            GroupFlowLayout(spacing: 2, lineSpacing: 2) {
-                ForEach(groups) { groupButton($0) }
-                localEditButton(mode: .localMasks,
-                                title: L10n.text("局部蒙版"),
-                                changed: !model.settings.localMaskSettings.isEmpty,
-                                identifier: "group.localMasks",
-                                hdrDisabledReason: L10n.text("HDR 模式暂不支持局部蒙版。"))
-                localEditButton(mode: .spotHeal,
-                                title: L10n.text("污点修复"),
-                                changed: !model.settings.spotHealSettings.isEmpty,
-                                identifier: "group.spotHeal",
-                                hdrDisabledReason: L10n.text("HDR 模式暂不支持污点修复。"))
+            HStack(alignment: .top, spacing: 2) {
+                GroupFlowLayout(spacing: 2, lineSpacing: 2) {
+                    ForEach(groups) { groupButton($0) }
+                    localEditButton(mode: .localMasks,
+                                    title: L10n.text("局部蒙版"),
+                                    changed: !model.settings.localMaskSettings.isEmpty,
+                                    identifier: "group.localMasks",
+                                    hdrDisabledReason: L10n.text("HDR 模式暂不支持局部蒙版。"))
+                    localEditButton(mode: .spotHeal,
+                                    title: L10n.text("污点修复"),
+                                    changed: !model.settings.spotHealSettings.isEmpty,
+                                    identifier: "group.spotHeal",
+                                    hdrDisabledReason: L10n.text("HDR 模式暂不支持污点修复。"))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                expansionModeButton
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             Divider()
@@ -43,35 +53,34 @@ struct AdjustmentDock: View {
                 LocalMaskInspector(model: model, resetVersion: resetVersion)
             } else if model.localEditMode == .spotHeal, model.geometryDraft == nil, !model.quickPresetsVisible {
                 SpotHealInspector(model: model, resetVersion: resetVersion)
-            } else if let group = navigation.expandedGroup, groups.contains(group) {
-                if group == .looks && !model.settings.isHDREditing {
-                    VStack(alignment: .leading, spacing: 3) {
-                        parameterRow(.strength, title: L10n.text("外观强度"))
-                            .disabled(model.selectedFilm == nil && model.settings.masterRecipe == nil)
-                        Text(L10n.text(model.selectedFilm == nil && model.settings.masterRecipe == nil
-                                      ? "请先选择外观或配方。" : "胶片、导入外观和大师配方共用"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }.padding(.horizontal, 10).padding(.vertical, 5)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("workspace.lookStrength")
+            } else if model.geometryDraft != nil && !model.quickPresetsVisible {
+                MacGeometryWorkspace(model: model)
+            } else if model.quickPresetsVisible {
+                if !model.settings.isHDREditing {
+                    lookStrengthHeader
                     Divider()
                 }
-                if model.geometryDraft != nil && !model.quickPresetsVisible {
-                    MacGeometryWorkspace(model: model)
-                } else if model.quickPresetsVisible {
-                    QuickPresetView(model: model)
-                } else if group == .looks && model.settings.isHDREditing {
-                    let revision = model.sourceRevision
-                    VStack(spacing: 0) {
-                        HDRLookControls(settings: Binding(
-                            get: { model.settings.hdr ?? HDRSettings() },
-                            set: { if model.sourceRevision == revision && model.settings.isHDREditing { model.settings.hdr = $0 } }
-                        ), onEditingChanged: model.setInteracting, onCancelled: model.cancelAdjustmentInteraction,
-                           onResourceRestored: { model.schedule(forceExact: true) })
-                            .padding(.horizontal, 10).padding(.vertical, 6).id(revision).disabled(model.busy)
-                        Divider()
-                        QuickPresetView(model: model)
+                QuickPresetView(model: model)
+            } else if model.inspectorExpansionMode == .multiByType {
+                let openGroups = model.inspectorExpansion.orderedExpandedGroups(visibleGroups: groups, navigation: navigation)
+                if openGroups.isEmpty {
+                    Spacer(minLength: 0)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(openGroups) { group in
+                                multiGroupSection(group)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                     }
+                }
+            } else if let group = navigation.expandedGroup, groups.contains(group) {
+                if group == .looks && !model.settings.isHDREditing {
+                    lookStrengthHeader
+                    Divider()
+                }
+                if group == .looks && model.settings.isHDREditing {
+                    hdrLookSection
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -86,10 +95,124 @@ struct AdjustmentDock: View {
                 }
             } else { Spacer(minLength: 0) }
         }
-        .onChange(of: navigation.tool) { _, _ in collapsedTool = nil; expandedOptics = nil }
+        .onChange(of: navigation.tool) { _, _ in
+            if model.inspectorExpansionMode == .exclusive {
+                model.collapsedExclusiveTool = nil
+                model.inspectorExpansion.expandedOptics.removeAll()
+            }
+        }
         .frame(maxWidth: .infinity)
         .environment(\.parameterInputScope, parameterInputScopeValue)
         .background(Color(nsColor: .windowBackgroundColor)).tint(.yellow)
+    }
+
+    private var expansionModeButton: some View {
+        let isMulti = model.inspectorExpansionMode == .multiByType
+        return Menu {
+            Text(L10n.text("面板展开模式"))
+            ForEach(InspectorExpansionMode.allCases) { mode in
+                Button {
+                    model.setInspectorExpansionMode(mode)
+                } label: {
+                    if model.inspectorExpansionMode == mode {
+                        Label(mode.title, systemImage: "checkmark")
+                    } else {
+                        Text(mode.title)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: isMulti ? "rectangle.expand.vertical" : "rectangle.stack")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isMulti ? Color.yellow : Color.secondary)
+                .frame(width: 24, height: 29)
+                .background(isMulti ? Color.yellow.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityIdentifier("inspector.expansionMode")
+        .accessibilityLabel(L10n.text("面板展开模式"))
+        .accessibilityValue(model.inspectorExpansionMode.title)
+        .help("\(L10n.text("面板展开模式"))：\(model.inspectorExpansionMode.title)\n\(L10n.text("常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。"))")
+    }
+
+    private var lookStrengthHeader: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            parameterRow(.strength, title: L10n.text("外观强度"))
+                .disabled(model.selectedFilm == nil && model.settings.masterRecipe == nil)
+            Text(L10n.text(model.selectedFilm == nil && model.settings.masterRecipe == nil
+                          ? "请先选择外观或配方。" : "胶片、导入外观和大师配方共用"))
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(.horizontal, 10).padding(.vertical, 5)
+            .environment(\.parameterInputScope, inputScope(for: "strength"))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("workspace.lookStrength")
+    }
+
+    private var hdrLookSection: some View {
+        let revision = model.sourceRevision
+        return VStack(spacing: 0) {
+            HDRLookControls(settings: Binding(
+                get: { model.settings.hdr ?? HDRSettings() },
+                set: { if model.sourceRevision == revision && model.settings.isHDREditing { model.settings.hdr = $0 } }
+            ), onEditingChanged: model.setInteracting, onCancelled: model.cancelAdjustmentInteraction,
+               onResourceRestored: { model.schedule(forceExact: true) })
+                .padding(.horizontal, 10).padding(.vertical, 6).id(revision).disabled(model.busy)
+            Divider()
+            QuickPresetView(model: model)
+        }
+    }
+
+    @ViewBuilder
+    private func multiGroupSection(_ group: EditorAdjustmentGroup) -> some View {
+        let changed = model.isAdjustmentModified(.group(group))
+        VStack(alignment: .leading, spacing: 0) {
+            Button { model.selectAdjustmentGroup(group) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text(group.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    if changed {
+                        Circle().fill(.yellow).frame(width: 4, height: 4).accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 24)
+                .background(Color.primary.opacity(0.04))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("group.section.\(group.rawValue)")
+            .accessibilityLabel(group.title)
+            .accessibilityValue(L10n.text("已展开"))
+            .help(L10n.format("收起%@组", group.title))
+            Divider()
+            if group == .looks {
+                if model.settings.isHDREditing {
+                    hdrLookSection
+                } else {
+                    lookStrengthHeader
+                    Divider()
+                    groupTools(.looks)
+                }
+            } else if group == .light {
+                lightSections
+            } else {
+                groupTools(group)
+            }
+        }
+    }
+
+    private func inputScope(for suffix: String) -> String {
+        let base = model.file?.absoluteString ?? ""
+        return "\(base).\(suffix)"
     }
 
     private var parameterInputScopeValue: String {
@@ -102,7 +225,7 @@ struct AdjustmentDock: View {
     }
 
     private func groupButton(_ group: EditorAdjustmentGroup) -> some View {
-        let active = model.localEditMode == .none && navigation.expandedGroup == group
+        let active = model.isAdjustmentGroupExpanded(group)
         let changed = model.isAdjustmentModified(.group(group))
         return Button { model.selectAdjustmentGroup(group) } label: {
             HStack(spacing: 3) {
@@ -153,6 +276,7 @@ struct AdjustmentDock: View {
             parameterRow(.exposure)
             parameterRow(.contrast)
         }
+        .environment(\.parameterInputScope, inputScope(for: "light.exposure"))
         .contextMenu {
             ForEach([EditorAdjustmentTool.exposure, .contrast], id: \.self) { t in
                 Button(L10n.format("重置%@", t.title)) { model.requestAdjustmentReset(.tool(t)) }
@@ -166,6 +290,7 @@ struct AdjustmentDock: View {
             parameterRow(.whitePoint)
             parameterRow(.blackPoint)
         }
+        .environment(\.parameterInputScope, inputScope(for: "light.tones"))
         .contextMenu {
             ForEach([EditorAdjustmentTool.highlights, .shadows, .whitePoint, .blackPoint], id: \.self) { t in
                 Button(L10n.format("重置%@", t.title)) { model.requestAdjustmentReset(.tool(t)) }
@@ -193,33 +318,17 @@ struct AdjustmentDock: View {
     }
 
     private func toolSection(_ tool: EditorAdjustmentTool) -> some View {
-        let open = !tool.usesGeometryDraft && navigation.tool == tool && collapsedTool != tool
+        let open = model.isAdjustmentToolExpanded(tool)
         let changed = model.isAdjustmentModified(.tool(tool))
         let reason = toolUnavailableReason(tool)
         return section(title: tool.title, id: "tool.\(tool.rawValue)", open: open,
                        available: reason == nil && (model.result != nil || (tool == .denoise && model.aiControlsVisible)),
                        changed: changed, reason: reason, toggle: {
-            if tool.usesGeometryDraft {
-                model.selectAdjustmentGeometryTab(tool == .lens ? .lens : .crop)
-            } else if navigation.tool != tool {
-                collapsedTool = nil
-                expandedOptics = nil
-                model.selectAdjustmentTool(tool)
-            } else if open {
-                if tool == .colorGrading || tool == .toneCurve { model.cancelAdjustmentInteraction() }
-                if tool == .hsl { model.cancelHSLTarget(); model.hslTargetEnabled = false }
-                if tool == .toneCurve { model.cancelCurveTarget(); model.curveTargetEnabled = false }
-                if tool == .whiteBalance { model.cancelWBProbe(); model.wbEyedropperEnabled = false }
-                if tool == .pointColor { model.cancelPointColorEyedropper() }
-                ParameterValueField.cancelPendingInputs()
-                collapsedTool = tool
-            } else {
-                collapsedTool = nil
-                expandedOptics = nil
-            }
+            model.toggleAdjustmentTool(tool)
         }) {
             if !tool.usesGeometryDraft { editorContent(tool) }
         }
+        .environment(\.parameterInputScope, inputScope(for: tool.rawValue))
         .contextMenu {
             Button(L10n.format("重置%@", tool.title)) { model.requestAdjustmentReset(.tool(tool)) }
                 .disabled(!changed)
@@ -227,17 +336,17 @@ struct AdjustmentDock: View {
     }
 
     private func filmOpticsSection(_ kind: MacFilmOpticsControls.Kind) -> some View {
-        let open = expandedOptics == kind
+        let open = !model.settings.isHDREditing && model.inspectorExpansion.expandedOptics.contains(kind.rawValue)
         let isDefault = kind.isHalation ? model.settings.filmOpticsSettings.isHalationDefault : model.settings.filmOpticsSettings.isBloomDefault
         let hdrReason = model.settings.isHDREditing ? L10n.text("HDR 模式暂不支持此工具。") : nil
         return section(title: kind.title, id: "tool.\(kind.rawValue)", open: open,
                        available: hdrReason == nil && model.result != nil,
                        changed: !isDefault, reason: hdrReason, toggle: {
-            ParameterValueField.cancelPendingInputs()
-            expandedOptics = open ? nil : kind
+            model.toggleFilmOptics(kind.rawValue)
         }) {
             MacFilmOpticsControls(model: model, kind: kind).id("\(kind.rawValue).\(resetVersion)")
         }
+        .environment(\.parameterInputScope, inputScope(for: kind.rawValue))
         .contextMenu {
             Button(L10n.format("重置%@", kind.title)) {
                 ParameterValueField.cancelPendingInputs()
@@ -287,12 +396,12 @@ struct AdjustmentDock: View {
             let source = model.sourceRevision
             let hdr = model.settings.isHDREditing
             let toneCurveSpec = AdjustmentParameter.toneCurve.spec(for: model.settings)
-            MacToneCurveControls(settings: Binding(get: { model.settings.editingCurveSettings }, set: { model.settings.editingCurveSettings = $0 }),
+            MacToneCurveControls(settings: Binding(get: { model.settings.editingCurveSettings }, set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.editingCurveSettings = $0 }),
                 legacy: Binding(get: { toneCurveSpec.displayValue(AdjustmentParameter.toneCurve.value(from: model.settings)) },
-                                set: { model.settings.set(.toneCurve, to: toneCurveSpec.modelValue($0)) }),
+                                set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.set(.toneCurve, to: toneCurveSpec.modelValue($0)) }),
                 usesExposureStops: hdr, source: "\(source).\(hdr)",
                 isCurrent: { model.sourceRevision == source && model.settings.isHDREditing == hdr &&
-                    model.adjustmentNavigation.tool == .toneCurve && model.adjustmentNavigation.expandedGroup != nil },
+                    model.isAdjustmentToolExpanded(.toneCurve) },
                 onEditingChanged: model.setInteracting, onCancelled: model.cancelAdjustmentInteraction,
                 activeChannel: $model.curveTargetChannel, targetEnabled: $model.curveTargetEnabled,
                 targetSample: model.curveTargetInteraction.selection, targetWaiting: model.curveTargetInteraction.isWaiting,
@@ -300,12 +409,12 @@ struct AdjustmentDock: View {
         } else if tool == .colorGrading {
             let source = model.sourceRevision
             let hdr = model.settings.isHDREditing
-            MacColorGradingControls(settings: Binding(get: { model.settings.editingGradingSettings }, set: { model.settings.editingGradingSettings = $0 }),
+            MacColorGradingControls(settings: Binding(get: { model.settings.editingGradingSettings }, set: { model.promoteActiveAdjustmentTool(.colorGrading); model.settings.editingGradingSettings = $0 }),
                 zone: $model.adjustmentNavigation.selectedGradingZone,
                 globalSelected: $model.adjustmentNavigation.gradingGlobalSelected,
                 source: "\(source).\(hdr)",
                 isCurrent: { model.sourceRevision == source && model.settings.isHDREditing == hdr &&
-                    model.adjustmentNavigation.tool == .colorGrading && model.adjustmentNavigation.expandedGroup != nil },
+                    model.isAdjustmentToolExpanded(.colorGrading) },
                 onEditingChanged: model.setInteracting, onCancelled: model.cancelAdjustmentInteraction, compact: true)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { gradingResets }
@@ -316,7 +425,7 @@ struct AdjustmentDock: View {
                 HSLTargetControls(enabled: $model.hslTargetEnabled, axis: $model.hslTargetAxis,
                     sample: model.hslTargetInteraction.selection, waiting: model.hslTargetInteraction.isWaiting,
                     notice: model.hslTargetNotice, onCancel: model.cancelHSLTarget)
-                MacHSLMixer(settings: Binding(get: { model.settings.editingHSLSettings }, set: { model.settings.editingHSLSettings = $0 }),
+                MacHSLMixer(settings: Binding(get: { model.settings.editingHSLSettings }, set: { model.promoteActiveAdjustmentTool(.hsl); model.settings.editingHSLSettings = $0 }),
                     channel: $model.adjustmentNavigation.selectedHSLChannel,
                     onEditingChanged: { editing in
                         if editing { model.cancelHSLTarget() }
@@ -325,7 +434,7 @@ struct AdjustmentDock: View {
             }
         } else if tool == .pointColor {
             MacPointColorControls(
-                settings: Binding(get: { model.settings.pointColorSettings }, set: { model.settings.pointColorSettings = $0 }),
+                settings: Binding(get: { model.settings.pointColorSettings }, set: { model.promoteActiveAdjustmentTool(.pointColor); model.settings.pointColorSettings = $0 }),
                 selectedIndex: $model.selectedPointColorSwatchIndex,
                 eyedropperEnabled: $model.pointColorEyedropperEnabled,
                 resetVersion: resetVersion,
@@ -337,7 +446,7 @@ struct AdjustmentDock: View {
             .disabled(model.result == nil)
         } else if tool == .selectiveColor {
             MacSelectiveColorControls(
-                settings: Binding(get: { model.settings.selectiveColorSettings }, set: { model.settings.selectiveColorSettings = $0 }),
+                settings: Binding(get: { model.settings.selectiveColorSettings }, set: { model.promoteActiveAdjustmentTool(.selectiveColor); model.settings.selectiveColorSettings = $0 }),
                 selectedBandIndex: $model.selectedSelectiveColorBandIndex,
                 resetVersion: resetVersion,
                 onEditingChanged: model.setInteracting,
@@ -346,7 +455,7 @@ struct AdjustmentDock: View {
             .disabled(model.result == nil)
         } else if tool == .bwMixer {
             MacBwMixerControls(
-                settings: Binding(get: { model.settings.bwMixerSettings }, set: { model.settings.bwMixerSettings = $0 }),
+                settings: Binding(get: { model.settings.bwMixerSettings }, set: { model.promoteActiveAdjustmentTool(.bwMixer); model.settings.bwMixerSettings = $0 }),
                 resetVersion: resetVersion,
                 onEditingChanged: model.setInteracting,
                 onReset: { model.requestAdjustmentReset(.tool(.bwMixer)) }
@@ -354,7 +463,7 @@ struct AdjustmentDock: View {
             .disabled(model.result == nil)
         } else if tool == .cameraCalibration {
             MacCameraCalibrationControls(
-                settings: Binding(get: { model.settings.calibrationSettings }, set: { model.settings.calibrationSettings = $0 }),
+                settings: Binding(get: { model.settings.calibrationSettings }, set: { model.promoteActiveAdjustmentTool(.cameraCalibration); model.settings.calibrationSettings = $0 }),
                 resetVersion: resetVersion,
                 onEditingChanged: model.setInteracting,
                 onReset: { model.requestAdjustmentReset(.tool(.cameraCalibration)) }
@@ -392,6 +501,7 @@ struct AdjustmentDock: View {
                 get: { model.settings.hdr?.renditionSettings[keyPath: keyPath] ?? 0 },
                 set: { newValue in
                     guard model.settings.isHDREditing, var state = model.settings.hdr, newValue.isFinite else { return }
+                    model.promoteActiveAdjustmentTool(tool)
                     state.renditionSettings[keyPath: keyPath] = newValue
                     guard state.isValid else { return }
                     model.settings.hdr = state
@@ -480,6 +590,9 @@ struct AdjustmentDock: View {
         AdjustmentRow(parameter: parameter, value: Binding(
             get: { parameter.value(from: model.settings) },
             set: { newValue in
+                if let tool = Self.tool(for: parameter) {
+                    model.promoteActiveAdjustmentTool(tool)
+                }
                 if parameter.isWhiteBalance, model.file.map(RenderEngine.isRasterInput) == true, !model.settings.isHDREditing {
                     guard newValue.isFinite else { return }
                     let range = parameter.spec(for: model.settings).range
@@ -593,9 +706,13 @@ struct AdjustmentDock: View {
         }
     }
 
+    private static func tool(for parameter: AdjustmentParameter) -> EditorAdjustmentTool? {
+        if parameter.isWhiteBalance { return .whiteBalance }
+        return EditorAdjustmentTool.allCases.first { $0.parameter == parameter }
+    }
+
     private func supportsHDR(_ tool: EditorAdjustmentTool) -> Bool {
-        tool == .geometry || tool == .whiteBalance || tool == .hsl || tool == .colorGrading ||
-            tool == .vignette || tool == .grain || tool.hdrRenditionKeyPath != nil || tool.parameter?.hdrKeyPath != nil
+        tool.isAvailableInHDREditing
     }
 }
 

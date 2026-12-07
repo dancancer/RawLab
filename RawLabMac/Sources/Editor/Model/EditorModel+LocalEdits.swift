@@ -74,8 +74,9 @@ extension EditorModel {
     var maskRangeEyedropperEnabled: Bool {
         get { toolState.maskRangeEyedropperEnabled }
         set {
+            let wasEnabled = toolState.maskRangeEyedropperEnabled
             toolState.maskRangeEyedropperEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .maskRange) }
         }
     }
 
@@ -171,7 +172,7 @@ extension EditorModel {
             pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil && result != nil
     }
 
-    func selectLocalEditMode(_ mode: MacLocalEditMode) {
+    func selectLocalEditMode(_ mode: MacLocalEditMode, restoreExpansion: Bool = true) {
         if settings.isHDREditing && mode != .none {
             localEditMode = .none
             cancelMaskRangeEyedropper()
@@ -185,12 +186,23 @@ extension EditorModel {
             self.cancelWBProbe(); self.wbEyedropperEnabled = false
             self.cancelPointColorEyedropper()
             self.cancelMaskRangeEyedropper()
-            if self.adjustmentNavigation.tool == .colorGrading || self.adjustmentNavigation.tool == .toneCurve {
+            if self.hasActiveInteractiveCurveOrGrading {
                 self.cancelAdjustmentInteraction()
             }
             ParameterValueField.cancelPendingInputs()
-            if self.quickPresetsVisible { self.closeQuickPresets() }
+            if mode != .none {
+                self.inspectorExpansion.suspendForModal(navigation: self.adjustmentNavigation)
+            }
+            if self.quickPresetsVisible { self.closeQuickPresets(restoreExpansion: false) }
             self.localEditMode = mode
+            if mode == .none && restoreExpansion {
+                var nav = self.adjustmentNavigation
+                var expansion = self.inspectorExpansion
+                if expansion.restoreFromModal(navigation: &nav, isHDREditing: self.settings.isHDREditing) {
+                    self.inspectorExpansion = expansion
+                    self.adjustmentNavigation = nav
+                }
+            }
             self.reconcileLocalEditSelections()
             if mode == .localMasks && self.maskOverlayEnabled {
                 self.refreshMaskOverlayIfNeeded()

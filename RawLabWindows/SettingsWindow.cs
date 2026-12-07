@@ -9,6 +9,7 @@ namespace RawLab.Windows;
 public sealed class SettingsWindow : Window
 {
     private readonly ComboBox language=new(){MinWidth=220,DisplayMemberPath="NativeName",SelectedValuePath="Code"};
+    private readonly ComboBox expansionMode=new(){MinWidth=220};
     private readonly ComboBox backend=new(){MinWidth=220};
     private readonly ComboBox aiGpu=new(){MinWidth=220,DisplayMemberPath="Label",SelectedValuePath="DeviceID"};
     private sealed record GPUChoice(string DeviceID,string DeviceName,string Label,bool Available=true)
@@ -17,14 +18,15 @@ public sealed class SettingsWindow : Window
     }
     private readonly string? languagePreferencePath;
     internal AIGpuPreference AIPreference=>aiGpu.SelectedItem is GPUChoice choice ? new(choice.DeviceID,choice.DeviceName) : new();
+    internal InspectorExpansionMode ExpansionMode=>expansionMode.SelectedIndex==1 ? InspectorExpansionMode.MultiByType : InspectorExpansionMode.Exclusive;
     public int Backend=>backend.SelectedIndex;
     public SettingsWindow(int currentBackend,Action? openSoftwareUpdates=null)
         : this(currentBackend,AppPaths.Default,openSoftwareUpdates) { }
     internal SettingsWindow(int currentBackend,AppPaths appPaths,Action? openSoftwareUpdates=null)
-        : this(currentBackend,new AIGpuPreferenceStore(appPaths.AiGpuPreferencesPath).Read(),RenderEngine.GetAIDevices(),false,null,false,openSoftwareUpdates,appPaths.LanguagePreferencePath) { }
+        : this(currentBackend,new AIGpuPreferenceStore(appPaths.AiGpuPreferencesPath).Read(),RenderEngine.GetAIDevices(),false,null,false,openSoftwareUpdates,appPaths.LanguagePreferencePath,null,new InspectorPreferenceStore(appPaths.InspectorPreferencesPath).ReadMode()) { }
     internal SettingsWindow(int currentBackend,AIGpuPreference preference,AIDeviceInventory inventory,bool aiBusy,
         Func<Window,Task<bool>>? exportDiagnostics,bool hasReport,Action? openSoftwareUpdates=null,string? languagePreferencePath=null,
-        DiagnosticSessionStore? diagnosticSession=null)
+        DiagnosticSessionStore? diagnosticSession=null,InspectorExpansionMode currentExpansionMode=InspectorExpansionMode.Exclusive)
     {
         this.languagePreferencePath=languagePreferencePath;
         Style=(Style)FindResource(typeof(Window));
@@ -36,7 +38,20 @@ public sealed class SettingsWindow : Window
         language.SelectedValue=Loc.Preference;
         backend.ItemsSource=new[]{Loc.Text("GPU 自动"),Loc.Text("仅 CPU"),Loc.Text("强制 GPU")};backend.SelectedIndex=currentBackend;
         void Row(string name,ComboBox control){panel.Children.Add(new TextBlock{Text=Loc.Text(name),Margin=new Thickness(0,8,0,6)});AutomationProperties.SetName(control,Loc.Text(name));panel.Children.Add(control);}
-        Row("语言",language);Row("渲染加速",backend);
+        Row("语言",language);
+        expansionMode.ItemsSource=new[]{Loc.Text("互斥（单项展开）"),Loc.Text("并行（按类型展开）")};
+        expansionMode.SelectedIndex=currentExpansionMode==InspectorExpansionMode.MultiByType ? 1 : 0;
+        AutomationProperties.SetAutomationId(expansionMode,"settings.inspectorExpansionMode");
+        panel.Children.Add(new TextBlock{Text=Loc.Text("面板展开模式"),Margin=new Thickness(0,8,0,6)});
+        AutomationProperties.SetName(expansionMode,Loc.Text("面板展开模式"));
+        panel.Children.Add(expansionMode);
+        var expansionHint=new TextBlock{
+            Text=Loc.Text("常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。"),
+            TextWrapping=TextWrapping.Wrap,
+            Margin=new Thickness(0,6,0,0)};
+        expansionHint.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        panel.Children.Add(expansionHint);
+        Row("渲染加速",backend);
         var choices=new List<GPUChoice>{new("","",Loc.Text("自动（优先独显）"))};
         foreach(var device in inventory.Devices.GroupBy(device=>device.ID).Select(group=>group.First())) {
             var available=inventory.IsAvailable(device.ID);

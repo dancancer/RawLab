@@ -799,7 +799,7 @@ struct EditorView: View {
     private func switchWorkspace(to mode: MacWorkspaceMode) {
         guard workspaceLayout.mode != mode else { return }
         let switchMode = {
-            if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) {
+            if model.hasActiveInteractiveCurveOrGrading {
                 model.cancelAdjustmentInteraction()
             }
             exitHSLTarget()
@@ -1118,7 +1118,7 @@ struct EditorView: View {
         model.cancelMaskRangeEyedropper()
         model.endMaskBrushStroke()
         model.endSpotHealGesture()
-        if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) {
+        if model.hasActiveInteractiveCurveOrGrading {
             model.cancelAdjustmentInteraction()
         }
         model.saveEdits()

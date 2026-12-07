@@ -8,6 +8,7 @@ import Combine
 struct RawLabMacApp: App {
     @NSApplicationDelegateAdaptor(RawLabMacDelegate.self) private var appDelegate
     @AppStorage(L10n.preferenceKey) private var languagePreference = AppLanguage.system.rawValue
+    @AppStorage(InspectorExpansionMode.preferenceKey) private var inspectorExpansionModeRaw = InspectorExpansionMode.exclusive.rawValue
     @StateObject private var runtime = MacUpdateRuntime()
     @StateObject private var viewCommands = MacViewCommandState()
     @Environment(\.openWindow) private var openWindow
@@ -117,6 +118,9 @@ struct RawLabMacApp: App {
                     UsageAnalytics.shared.endSession()
                 }
                 .onChange(of: languagePreference) { _, preference in SystemMenuLanguage.apply(preference) }
+                .onChange(of: inspectorExpansionModeRaw) { _, raw in
+                    runtime.model?.setInspectorExpansionMode(InspectorExpansionMode.parse(raw), persist: false)
+                }
                 .environment(\.locale, selectedLocale)
                 .preferredColorScheme(.dark)
         }.defaultSize(width: 1320, height: 850)
@@ -137,6 +141,12 @@ struct RawLabMacApp: App {
                     Picker(L10n.text("语言"), selection: $languagePreference) {
                         ForEach(AppLanguage.allCases) { Text($0.nativeName).tag($0.rawValue) }
                     }.id(languagePreference)
+                    Picker(L10n.text("面板展开模式"), selection: Binding(
+                        get: { InspectorExpansionMode.parse(inspectorExpansionModeRaw).rawValue },
+                        set: { inspectorExpansionModeRaw = InspectorExpansionMode.parse($0).rawValue }
+                    )) {
+                        ForEach(InspectorExpansionMode.allCases) { Text($0.title).tag($0.rawValue) }
+                    }.id("\(InspectorExpansionMode.parse(inspectorExpansionModeRaw).rawValue).\(languagePreference)")
                 }
                 CommandGroup(replacing: .appInfo) {
                     Button(L10n.text("关于 RawLab…")) { openWindow(id: "about") }

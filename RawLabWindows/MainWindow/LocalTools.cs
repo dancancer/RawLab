@@ -74,12 +74,38 @@ public partial class MainWindow
 
     private void SelectLocalToolMode(EditorToolMode mode)
     {
-        if (documentController.Exporting || !ResolveTransformDraft()) return;
-        CancelCanvasProbeInputs();
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
+            documentController.Settings.IsHDREditing || !ResolveTransformDraft())
+            return;
+        CancelAllCanvasProbes();
         CancelParameterInputs();
         CancelEditGesture();
+        if (inspectorController.QuickPresetsVisible)
+            CloseQuickPresets(restoreSuspended: false, refresh: false);
+        if (inspectorController.ToolMode == mode)
+        {
+            ExitLocalToolMode();
+            RefreshControls();
+            return;
+        }
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        {
+            inspectorController.SuspendForModal();
+            inspectorController.ExpandedGroup = null;
+        }
         inspectorController.ToolMode = mode;
         RefreshControls();
+    }
+
+    private void ExitLocalToolMode()
+    {
+        var hdrEditing = documentController.Settings.IsHDREditing;
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        {
+            inspectorController.RestoreFromModalAndApply(hdrEditing);
+            return;
+        }
+        inspectorController.ApplyToolSelection(EditorAdjustmentRules.NormalizeTool(inspectorController.CurrentTool, hdrEditing));
     }
 
     private void ApplyMaskStackEdit(LocalMaskStackSettings nextStack, bool commit)

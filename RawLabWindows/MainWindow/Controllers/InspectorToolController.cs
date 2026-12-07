@@ -51,6 +51,7 @@ internal sealed class InspectorToolController
 
     private readonly List<FilmEntry> films = [];
     private readonly InspectorModificationCache inspectorModificationCache = new();
+    private readonly InspectorExpansionState expansion = new();
 
     private EditorToolMode toolMode = EditorToolMode.Parameter;
     private Parameter selectedParameter = Parameter.Exposure;
@@ -93,6 +94,11 @@ internal sealed class InspectorToolController
 
     internal List<FilmEntry> Films => films;
     internal InspectorModificationCache ModificationCache => inspectorModificationCache;
+    internal InspectorExpansionState Expansion => expansion;
+    internal InspectorExpansionMode ExpansionMode => expansion.Mode;
+    internal bool IsModalMode => quickPresetsVisible ||
+        toolMode is EditorToolMode.Geometry or EditorToolMode.Lens or EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
+    internal bool IsMultiExpandActive => expansion.Mode == InspectorExpansionMode.MultiByType && !IsModalMode;
 
     internal EditorToolMode ToolMode { get => toolMode; set => toolMode = value; }
     internal Parameter SelectedParameter { get => selectedParameter; set => selectedParameter = value; }
@@ -274,7 +280,190 @@ internal sealed class InspectorToolController
             selectedEffect = next.SelectedEffectTool == EditorAdjustmentTool.Vignette ? PhotoEffectTool.Vignette : PhotoEffectTool.Grain;
     }
 
-    internal void EndTransformToolState()
+    internal bool IsGroupExpanded(EditorAdjustmentGroup group)
+    {
+        if (expansion.Mode == InspectorExpansionMode.MultiByType && IsModalMode)
+        {
+            if (quickPresetsVisible) return group == EditorAdjustmentGroup.Looks;
+            if (toolMode is EditorToolMode.Geometry or EditorToolMode.Lens) return group == EditorAdjustmentGroup.Geometry;
+            return false;
+        }
+        return expansion.IsGroupExpanded(group, expandedGroup);
+    }
+
+    internal bool IsToolExpanded(EditorAdjustmentTool tool)
+    {
+        if (quickPresetsVisible || toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+            return false;
+        if (expansion.Mode == InspectorExpansionMode.MultiByType &&
+            toolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
+        {
+            return expandedGroup == EditorAdjustmentGroup.Geometry && CurrentTool == tool;
+        }
+        return expansion.IsToolExpanded(tool, expandedGroup, CurrentTool);
+    }
+
+    internal void SetExpansionMode(InspectorExpansionMode nextMode, bool isHdrEditing = false)
+    {
+        var modal = IsModalMode;
+        var (nextGroup, nextTool) = expansion.SetMode(nextMode, expandedGroup, CurrentTool, modal);
+        if (nextMode == InspectorExpansionMode.MultiByType)
+        {
+            expansion.Normalize(isHdrEditing);
+            if (!modal)
+            {
+                expandedGroup = expansion.PrimaryGroup;
+                if (!isHdrEditing && EditorAdjustmentRules.GroupFor(CurrentTool) == EditorAdjustmentGroup.HdrRendition)
+                    ApplyToolSelection(EditorAdjustmentTool.Exposure);
+                else if (isHdrEditing && !InspectorExpansionRules.IsToolAvailableInHdr(CurrentTool) &&
+                         expansion.FindExpandedTool(expandedGroup) is { } hdrTool)
+                    ApplyToolSelection(hdrTool);
+            }
+            return;
+        }
+
+        if (!modal)
+        {
+            expandedGroup = nextGroup;
+            if (nextGroup != null && CurrentTool != nextTool)
+                ApplyToolSelection(nextTool);
+        }
+    }
+
+    internal void NormalizeExpansion(bool isHdrEditing)
+    {
+        if (isHdrEditing && toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+        {
+            if (expansion.Mode == InspectorExpansionMode.MultiByType)
+            {
+                if (expansion.SuspendedSnapshot != null)
+                {
+                    RestoreFromModalAndApply(isHdrEditing: true);
+                }
+                else
+                {
+                    expansion.Normalize(isHdrEditing: true);
+                    var fallbackTool = expansion.FindExpandedTool(expansion.PrimaryGroup) ?? EditorAdjustmentTool.Exposure;
+                    ApplyToolSelection(fallbackTool);
+                    expandedGroup = expansion.PrimaryGroup ?? EditorAdjustmentGroup.Light;
+                }
+            }
+            else
+            {
+                ApplyToolSelection(EditorAdjustmentTool.Exposure);
+                if (expandedGroup is null or EditorAdjustmentGroup.Geometry)
+                    expandedGroup = EditorAdjustmentGroup.Light;
+            }
+        }
+
+        expansion.Normalize(isHdrEditing);
+        if (!isHdrEditing && expandedGroup == EditorAdjustmentGroup.HdrRendition)
+            expandedGroup = expansion.Mode == InspectorExpansionMode.MultiByType
+                ? expansion.PrimaryGroup ?? EditorAdjustmentGroup.Light
+                : EditorAdjustmentGroup.Light;
+        if (expansion.Mode == InspectorExpansionMode.MultiByType && !IsModalMode)
+        {
+            if (expandedGroup is { } current && !expansion.ExpandedGroups.Contains(current))
+                expandedGroup = expansion.PrimaryGroup;
+            if (expandedGroup == null && expansion.PrimaryGroup is { } pg)
+                expandedGroup = pg;
+            if (expandedGroup is { } activePg)
+            {
+                var isInlineHdrLooks = activePg == EditorAdjustmentGroup.Looks && isHdrEditing;
+                var currentInActive = EditorAdjustmentRules.GroupFor(CurrentTool) == activePg &&
+                    (expansion.ExpandedTools.Contains(CurrentTool) || isInlineHdrLooks);
+                if (!currentInActive && expansion.FindExpandedTool(activePg) is { } openTool)
+                    ApplyToolSelection(openTool);
+                else if (!isHdrEditing && EditorAdjustmentRules.GroupFor(CurrentTool) == EditorAdjustmentGroup.HdrRendition)
+                    ApplyToolSelection(EditorAdjustmentTool.Exposure);
+            }
+        }
+    }
+
+    internal void ToggleGroupMulti(EditorAdjustmentGroup group, bool isHdrEditing)
+    {
+        var (expanded, nextGroup, nextTool) = expansion.ToggleGroup(group, isHdrEditing);
+        expandedGroup = nextGroup;
+        if (nextTool is { } pt && (expanded || EditorAdjustmentRules.GroupFor(CurrentTool) == group))
+            ApplyToolSelection(pt);
+    }
+
+    internal void EnsureGroupExpandedMulti(EditorAdjustmentGroup group, bool isHdrEditing)
+    {
+        var (nextGroup, nextTool) = expansion.EnsureGroupExpanded(group, isHdrEditing);
+        expandedGroup = nextGroup;
+        if (nextTool is { } pt && (EditorAdjustmentRules.GroupFor(CurrentTool) != group || !expansion.ExpandedTools.Contains(CurrentTool)))
+            ApplyToolSelection(pt);
+    }
+
+    internal void ToggleToolMulti(EditorAdjustmentTool tool, bool isHdrEditing)
+    {
+        if (expansion.ToggleTool(tool, isHdrEditing))
+        {
+            ApplyToolSelection(tool);
+            expandedGroup = EditorAdjustmentRules.GroupFor(tool);
+            return;
+        }
+
+        if (CurrentTool == tool && expansion.FindExpandedTool(EditorAdjustmentRules.GroupFor(tool)) is { } fallback)
+        {
+            ApplyToolSelection(fallback);
+            expandedGroup = EditorAdjustmentRules.GroupFor(fallback);
+        }
+    }
+
+    internal void EnsureToolExpandedMulti(EditorAdjustmentTool tool, bool isHdrEditing)
+    {
+        if (!expansion.EnsureToolExpanded(tool, isHdrEditing)) return;
+        ApplyToolSelection(tool);
+        expandedGroup = EditorAdjustmentRules.GroupFor(tool);
+    }
+
+    internal void SuspendForModal() => expansion.SuspendForModal(expandedGroup, CurrentTool);
+
+    internal void RestoreFromModalAndApply(bool isHdrEditing)
+    {
+        if (expansion.RestoreFromModal(isHdrEditing) is { } restored)
+        {
+            expandedGroup = restored.PrimaryGroup;
+            ApplyToolSelection(restored.PrimaryTool);
+            return;
+        }
+
+        expandedGroup = expansion.PrimaryGroup;
+        if (toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal or EditorToolMode.Geometry or EditorToolMode.Lens)
+            ApplyToolSelection(EditorAdjustmentTool.Exposure);
+    }
+
+    internal void RestoreFromModalAndEnsureGroup(EditorAdjustmentGroup group, bool isHdrEditing)
+    {
+        var restored = expansion.RestoreFromModalAndEnsureGroup(group, isHdrEditing);
+        expandedGroup = restored.PrimaryGroup;
+        ApplyToolSelection(restored.PrimaryTool);
+    }
+
+    internal void RestoreFromModalAndEnsureTool(EditorAdjustmentTool tool, bool isHdrEditing)
+    {
+        var restored = expansion.RestoreFromModal(isHdrEditing);
+        if (expansion.EnsureToolExpanded(tool, isHdrEditing))
+        {
+            expandedGroup = EditorAdjustmentRules.GroupFor(tool);
+            ApplyToolSelection(tool);
+            return;
+        }
+
+        if (restored != null)
+        {
+            expandedGroup = restored.PrimaryGroup;
+            ApplyToolSelection(restored.PrimaryTool);
+            return;
+        }
+
+        expandedGroup = expansion.PrimaryGroup;
+        ApplyToolSelection(EditorAdjustmentTool.Exposure);
+    }
+
+    internal void EndTransformToolState(bool isHdrEditing = false)
     {
         var ended = EditorToolModeRules.EndTransform(
             new(toolMode, selectedParameter, selectedToneParameter, selectedAtmosphereParameter, selectedHdrRenditionParameter,
@@ -284,6 +473,17 @@ internal sealed class InspectorToolController
         selectedToneParameter = ended.SelectedToneParameter;
         selectedAtmosphereParameter = ended.SelectedAtmosphereParameter;
         selectedHdrRenditionParameter = ended.SelectedHdrRenditionParameter;
+        if (expansion.Mode == InspectorExpansionMode.MultiByType && !quickPresetsVisible)
+        {
+            if (expansion.RestoreFromModal(isHdrEditing) is { } restored)
+            {
+                expandedGroup = restored.PrimaryGroup;
+                ApplyToolSelection(restored.PrimaryTool);
+                return;
+            }
+            expandedGroup = expansion.PrimaryGroup;
+            return;
+        }
         expandedGroup = quickPresetsVisible ? EditorAdjustmentGroup.Looks : EditorAdjustmentGroup.Light;
     }
 

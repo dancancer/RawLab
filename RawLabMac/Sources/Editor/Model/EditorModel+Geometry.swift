@@ -44,6 +44,7 @@ extension EditorModel {
         geometryDraftEpoch = UUID(); editRevision = UUID()
         geometryDraft = MacGeometryDraft(geometry: settings.geometrySettings, lens: settings.lensSettings)
         geometryDraftTab = tab; geometryDraftPreviewReady = false
+        inspectorExpansion.suspendForModal(navigation: adjustmentNavigation)
         adjustmentNavigation.selectTool(tab == .lens ? .lens : .geometry)
         cropAspectPreset = .free; cropAspectSwapped = false; cropLockedRatio = nil
         invalidGeometryDraftInputs.removeAll()
@@ -208,7 +209,16 @@ extension EditorModel {
     }
 
     private func endGeometryDraft() {
-        if resetReturnTool == nil && !geometryDraftDeparturePending && !quickPresetsVisible { adjustmentNavigation.selectTool(.exposure) }
+        if resetReturnTool == nil && !geometryDraftDeparturePending && !quickPresetsVisible {
+            var nav = adjustmentNavigation
+            var expansion = inspectorExpansion
+            if expansion.restoreFromModal(navigation: &nav, isHDREditing: settings.isHDREditing) {
+                inspectorExpansion = expansion
+                adjustmentNavigation = nav
+            } else {
+                adjustmentNavigation.selectTool(.exposure)
+            }
+        }
         geometryDraft = nil; geometryDraftPreviewReady = false
         geometryCropInteracting = false; invalidGeometryDraftInputs.removeAll()
         geometryDraftEntrySaveError = nil; geometryDraftSaveFailed = false
