@@ -116,6 +116,11 @@ struct EditorPresentationTests {
         check(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 4) == 60, "4-tool group fits in single-row compact grid height")
         check(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 5) == 116, "5-tool group expands to 2-row grid height")
         check(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 7) == 116, "7-tool group expands to 2-row grid height")
+        check(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 9) == 172, "9-tool color group expands to 3-row grid height without clipping camera calibration")
+        check(!EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 9) &&
+              EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: true, itemCount: 9) &&
+              EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 13),
+              "Home tool grid enables scroll indicators only when total rows exceed visible rows")
         check(EditorLayoutPolicy.toolGridHeight(side: true, accessibility: false, itemCount: 3) == nil, "Side dock omits fixed home grid height")
         check(settings.exposureMode == .preview, "New photos match embedded-preview exposure")
         check(settings.hslSettings.isIdentity, "HSL defaults to exact identity")
@@ -174,6 +179,13 @@ struct EditorPresentationTests {
         settings.effectSettings.grainSize = 60
         AdjustmentKind.grain.reset(in: &settings)
         check(settings.effectSettings == PhotoEffectsSettings(), "Grain group reset restores all defaults")
+        let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview)
+        var opticsSettings = Adjustments()
+        check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
+              "Default film optics leaves the grain/optics tool unmodified")
+        opticsSettings.filmOpticsSettings.halationAmount = 40
+        check(EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
+              "Modifying halationAmount marks the grain/optics tool modified in SDR")
         settings.displayChromaDenoise = 3
         check(settings.displayChromaDenoise == 2, "Display chroma mode clamps to the supported range")
         settings.displayChromaDenoise = -1

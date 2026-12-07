@@ -12,6 +12,7 @@ final class EditorModel {
     final class CanvasState {
         var neutral: RenderedImage?
         var result: RenderedImage?
+        var openingPreview: CGImage?
         var detailTiles: [PhotoDetailOverlay] = []
         var detailLoading = false
         var detailScale: CGFloat = 1
@@ -156,6 +157,7 @@ final class EditorModel {
     let statusStateSlice = StatusState()
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
+    @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
     enum AIDenoiseState: Equatable {
         case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
         var isRunning: Bool { if case .running = self { return true }; return false }
@@ -642,11 +644,15 @@ final class EditorModel {
             cancelCollectionExportPreparation()
             clearSharpenMaskPreviewCache()
             clearMaskOverlayCache()
+            clearOpeningPreview()
         }
     }
     var file: URL? {
         get { documentState.file }
-        set { documentState.file = newValue }
+        set {
+            documentState.file = newValue
+            if newValue == nil { clearOpeningPreview() }
+        }
     }
     var sourceIsHDR: Bool {
         get { documentState.sourceIsHDR }
@@ -671,7 +677,19 @@ final class EditorModel {
         get { canvasState.result }
         set {
             canvasState.result = newValue
+            if newValue != nil { clearOpeningPreview() }
             if sharpenMaskPreviewActive { refreshSharpenMaskPreviewIfNeeded() }
+        }
+    }
+    var openingPreview: CGImage? {
+        get { canvasState.openingPreview }
+        set { canvasState.openingPreview = newValue }
+    }
+    func clearOpeningPreview() {
+        openingPreviewTask?.cancel()
+        openingPreviewTask = nil
+        if canvasState.openingPreview != nil {
+            canvasState.openingPreview = nil
         }
     }
     var busy: Bool {
@@ -774,7 +792,10 @@ final class EditorModel {
     }
     var error: String? {
         get { statusStateSlice.error }
-        set { statusStateSlice.error = newValue }
+        set {
+            statusStateSlice.error = newValue
+            if newValue != nil { clearOpeningPreview() }
+        }
     }
     var lookImportReport: String? {
         get { statusStateSlice.lookImportReport }
@@ -859,6 +880,7 @@ final class EditorModel {
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
     @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
     @ObservationIgnored var debounceTimer: DispatchSourceTimer?
+    @ObservationIgnored var immediateRenderScheduled = false
     @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
     @ObservationIgnored var workerActive = false
     @ObservationIgnored var engine: RenderEngine?
@@ -1011,6 +1033,23 @@ final class EditorModel {
     }
     var filmChoices: [Film] { films + independentRecipeLookIDs.sorted().compactMap(Film.independentRecipe) }
     var selectedMasterRecipe: MasterRecipe? { settings.masterRecipe }
+    var activeLookName: String {
+        if settings.isHDREditing {
+            guard let hdrLook = settings.hdr?.lookSettings,
+                  let sha = hdrLook.sha256, !sha.isEmpty else {
+                return L10n.text("中性")
+            }
+            let base = hdrLook.name ?? "HDR LUT"
+            guard abs(hdrLook.strength - 1.0) >= 0.005 else { return base }
+            return "\(base) · \(String(format: "%.0f%%", locale: L10n.locale, hdrLook.strength * 100))"
+        }
+        guard let base = selectedMasterRecipe.map({ L10n.format("%@ · 大师配方", String(describing: $0.title)) })
+                ?? selectedFilm?.name else {
+            return L10n.text("中性")
+        }
+        guard abs(settings.strength - 1.0) >= 0.005 else { return base }
+        return "\(base) · \(String(format: "%.0f%%", locale: L10n.locale, settings.strength * 100))"
+    }
     var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
         guard !settings.isHDREditing,let recipe = selectedMasterRecipe else { return false }
@@ -1099,7 +1138,7 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel()
         viewportTileEngine.reset(forNewSource: true)
     }
 }
@@ -1121,6 +1160,7 @@ extension EditorModel {
     var detailTileCacheCount: Int { viewportTileEngine.cachedTileCount }
 
     func reclaimPreviewCaches() {
+        clearOpeningPreview()
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()

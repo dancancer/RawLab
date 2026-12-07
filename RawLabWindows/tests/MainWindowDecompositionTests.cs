@@ -353,8 +353,36 @@ public sealed class MainWindowDecompositionTests
 
             var settings = new Adjustments();
             Assert.Equal("Custom Film", inspector.LookTitle(settings, fakeLut));
+            Assert.Equal("Custom Film", inspector.InspectorLookTitle(settings, fakeLut));
             inspector.RecordRecentLook(null, fakeLut);
             Assert.Contains(fakeLut, inspector.RecentLooks.IDs);
+
+            // HDR active look title & non-100% strength suffix in InspectorLook footer
+            var hdrNeutral = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } };
+            Assert.Equal(Loc.Text("中性"), inspector.LookTitle(hdrNeutral, fakeLut));
+            Assert.Equal(Loc.Text("中性"), inspector.InspectorLookTitle(hdrNeutral, fakeLut));
+
+            var sha = new string('a', 64);
+            var hdrFull = new Adjustments
+            {
+                HDR = new HDRSettings { Mode = HDRMode.Hdr }.WithLook(new HDRLookSettings(sha, "HDR Silver", 1.0))
+            };
+            Assert.Equal("HDR Silver", inspector.LookTitle(hdrFull, null));
+            Assert.Equal("HDR Silver", inspector.InspectorLookTitle(hdrFull, null));
+
+            var hdrPartial = new Adjustments
+            {
+                HDR = new HDRSettings { Mode = HDRMode.Hdr }.WithLook(new HDRLookSettings(sha, "HDR Silver", 0.65))
+            };
+            Assert.Equal("HDR Silver", inspector.LookTitle(hdrPartial, null));
+            Assert.Equal("HDR Silver · 65%", inspector.InspectorLookTitle(hdrPartial, null));
+
+            var hdrUnnamed = new Adjustments
+            {
+                HDR = new HDRSettings { Mode = HDRMode.Hdr }.WithLook(new HDRLookSettings(sha, null, 0.8))
+            };
+            Assert.Equal("HDR LUT", inspector.LookTitle(hdrUnnamed, null));
+            Assert.Equal("HDR LUT · 80%", inspector.InspectorLookTitle(hdrUnnamed, null));
         }
         finally
         {
@@ -574,6 +602,50 @@ public sealed class MainWindowDecompositionTests
         {
             Assert.NotNull(assembly.GetType(controllerName));
         }
+
+        // Verify LocalMaskToolButton & SpotHealToolButton host 18x18 Grid with EditorIcon + AdjustmentRing
+        foreach (var (buttonName, ringName, iconKind, automationId) in new[]
+        {
+            ("LocalMaskToolButton", "LocalMaskToolRing", "LocalMask", "tool.localMasks"),
+            ("SpotHealToolButton", "SpotHealToolRing", "SpotHeal", "tool.spotHeal")
+        })
+        {
+            var btn = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == buttonName);
+            Assert.Equal(automationId, (string?)btn.Attributes().Single(a => a.Name.LocalName is "AutomationProperties.AutomationId" or "AutomationId"));
+            var grid = btn.Descendants(winNs + "Grid").Single();
+            Assert.Equal("18", (string?)grid.Attribute("Width"));
+            Assert.Equal("18", (string?)grid.Attribute("Height"));
+            Assert.Contains(grid.Elements(), e => e.Name.LocalName == "AdjustmentRing" && (string?)e.Attribute(xNs + "Name") == ringName);
+            Assert.Contains(grid.Elements(), e => e.Name.LocalName == "EditorIcon" && (string?)e.Attribute("Kind") == iconKind);
+        }
+
+        // Verify clickable InspectorLookButton footer preserves InspectorLook element
+        var lookBtn = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == "InspectorLookButton");
+        Assert.Equal("InspectorLookClicked", (string?)lookBtn.Attribute("Click"));
+        Assert.Equal("inspector.activeLook", (string?)lookBtn.Attributes().Single(a => a.Name.LocalName is "AutomationProperties.AutomationId" or "AutomationId"));
+        Assert.Contains(lookBtn.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorLook");
+
+        // Verify EditorIcon.Shapes contains distinct LocalMask & SpotHeal geometries
+        var shapesField = typeof(EditorIcon).GetField("Shapes", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(shapesField);
+        var shapes = (System.Collections.IDictionary)shapesField!.GetValue(null)!;
+        Assert.True(shapes.Contains("LocalMask"));
+        Assert.True(shapes.Contains("SpotHeal"));
+        static string CanonicalPath(object geom) =>
+            PathGeometry.CreateFromGeometry((Geometry)geom).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var localMaskGeom = CanonicalPath(shapes["LocalMask"]!);
+        var spotHealGeom = CanonicalPath(shapes["SpotHeal"]!);
+        Assert.False(string.IsNullOrWhiteSpace(localMaskGeom));
+        Assert.False(string.IsNullOrWhiteSpace(spotHealGeom));
+        Assert.NotEqual(localMaskGeom, spotHealGeom);
+        foreach (System.Collections.DictionaryEntry entry in shapes)
+        {
+            var key = (string)entry.Key;
+            if (key is "LocalMask" or "SpotHeal") continue;
+            var otherGeom = CanonicalPath(entry.Value!);
+            Assert.NotEqual(localMaskGeom, otherGeom);
+            Assert.NotEqual(spotHealGeom, otherGeom);
+        }
     }
 
     [Fact]
@@ -727,5 +799,27 @@ public sealed class MainWindowCanvasGeometryTests
         var size = canvas.EffectiveInspectionSourceSize(rendered, new Adjustments());
         Assert.NotNull(size);
         Assert.Equal((3200, 2400), size!.Value);
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void AdjustmentRing_StandaloneInStackPanelNeverCollapsesToZeroWidthAndStretchesInGrid()
+    {
+        var standaloneRing = new AdjustmentRing { Compact = true, Progress = 1.0 };
+        var stack = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        stack.Children.Add(standaloneRing);
+        stack.Measure(new Size(200, 24));
+        stack.Arrange(new Rect(0, 0, 200, 24));
+        Assert.Equal(6, standaloneRing.DesiredSize.Width);
+        Assert.True(standaloneRing.ActualWidth >= 6);
+
+        var gridRing = new AdjustmentRing { Compact = true, Progress = 1.0 };
+        var grid = new System.Windows.Controls.Grid { Width = 18, Height = 18 };
+        grid.Children.Add(gridRing);
+        grid.Measure(new Size(18, 18));
+        grid.Arrange(new Rect(0, 0, 18, 18));
+        Assert.Equal(18, gridRing.ActualWidth);
+        Assert.Equal(18, gridRing.ActualHeight);
     }
 }

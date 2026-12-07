@@ -124,9 +124,14 @@ extension ContentView {
                         .disabled(!viewModel.hasImage)
                     Menu(L10n.text("对比方式")) { comparisonModeMenu }
                         .disabled(!viewModel.hasImage)
-                    Button { coordinator.photoInfoMode = coordinator.photoInfoMode.next } label: {
+                    Menu {
+                        photoInfoModeMenu
+                    } label: {
                         Label(L10n.text("照片信息"), systemImage: "info.circle")
-                    }.disabled(!viewModel.hasImage)
+                    }
+                    .disabled(!viewModel.hasImage)
+                    .accessibilityIdentifier("editor.photoInfo")
+                    .accessibilityValue(coordinator.photoInfoMode.title)
                     Menu(L10n.text("缩放与显示")) {
                         Toggle(L10n.text("照片四周留白"), isOn: $coordinator.photoViewing.photoMargin)
                     }.disabled(!viewModel.hasImage)
@@ -443,6 +448,16 @@ extension ContentView {
         Button(L10n.text("重置分割线")) { photoViewing.setSplit(0.5) }
         Button(L10n.text("关闭对比")) { if photoViewing.enabled { photoViewing.toggleComparison() } }
             .accessibilityIdentifier("editor.compare.close")
+    }
+
+    var photoInfoModeMenu: some View {
+        Picker(L10n.text("照片信息"), selection: $coordinator.photoInfoMode) {
+            ForEach(PhotoInfoMode.allCases, id: \.self) { mode in
+                Text(mode.title)
+                    .tag(mode)
+                    .accessibilityIdentifier("editor.photoInfo.\(mode.rawValue)")
+            }
+        }
     }
 
     var hdrExportProgressBanner: some View {

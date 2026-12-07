@@ -214,7 +214,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 tween(160),
                 label = "home-grid-height",
             )
-            Column(Modifier.fillMaxWidth().height(gridHeight).verticalScroll(parameterScroll).padding(vertical = 4.dp),
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).height(gridHeight).verticalScroll(parameterScroll).padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 gridItems.chunked(columns).forEach { row ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

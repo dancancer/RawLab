@@ -122,6 +122,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             "AI batch raster targets explain that AI denoise was not used")
         try asyncCommitAndTerminationFlushChecks(root: root, photo: first)
         try localMaskAndSpotHealChecks(root: root, first: first, second: second)
+        try waveAP0Checks(root: root, first: first)
     }
 
     static func asyncCommitAndTerminationFlushChecks(root: URL, photo: URL) throws {
@@ -894,5 +895,220 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.adjustmentNavigation.expandedGroup == .light &&
                   !model.hslTargetEnabled,
                   "Returning to exclusive mode collapses groups and cancels probes of closed tools")
+    }
+
+    static func waveAP0Checks(root: URL, first: URL) throws {
+        let dir = root.appendingPathComponent("wave-a-p0")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = EditorModel(
+            lookDirectory: dir.appendingPathComponent("looks"),
+            editDirectory: dir.appendingPathComponent("edits"),
+            batchDirectory: dir.appendingPathComponent("batch"),
+            presetDirectory: dir.appendingPathComponent("presets")
+        )
+        model.file = first
+
+        // 1. activeLookName in SDR & HDR
+        let lookFile = dir.appendingPathComponent("film.cube")
+        try Data("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n".utf8).write(to: lookFile)
+        let customFilm = Film(name: "WaveA Film", url: lookFile, managedID: "wavea-film")
+        model.films = [customFilm]
+        model.updatingMetadata = true
+        model.settings.strength = 0.6
+        model.updatingMetadata = false
+        try check(model.activeLookName == L10n.text("中性"),
+                  "SDR neutral look ignores residual strength and displays Neutral")
+
+        model.updatingMetadata = true
+        model.settings.strength = 1.0
+        model.selectedFilmID = customFilm.id
+        model.updatingMetadata = false
+        try check(model.activeLookName == "WaveA Film",
+                  "SDR film at 100% displays film name without percentage suffix")
+
+        model.updatingMetadata = true
+        model.settings.strength = 0.8
+        model.updatingMetadata = false
+        try check(model.activeLookName == "WaveA Film · \(String(format: "%.0f%%", locale: L10n.locale, 80.0))",
+                  "SDR film at non-100% appends localized percentage")
+
+        model.updatingMetadata = true
+        model.selectedFilmID = ""
+        model.settings.applyMasterRecipe(.hamadaDaylightV2)
+        model.settings.strength = 1.25
+        model.updatingMetadata = false
+        let expectedRecipeTitle = L10n.format("%@ · 大师配方", String(describing: MasterRecipe.hamadaDaylightV2.title))
+        try check(model.activeLookName == "\(expectedRecipeTitle) · \(String(format: "%.0f%%", locale: L10n.locale, 125.0))",
+                  "SDR master recipe at 125% displays recipe title and strength")
+
+        model.updatingMetadata = true
+        model.settings = Adjustments()
+        model.selectedFilmID = customFilm.id
+        model.settings.hdr = HDRSettings()
+        model.updatingMetadata = false
+        try check(model.settings.isHDREditing && model.activeLookName == L10n.text("中性"),
+                  "HDR mode with default lookSettings displays Neutral even if SDR selectedFilmID was set")
+
+        let hdrHash = String(repeating: "a", count: 64)
+        model.updatingMetadata = true
+        model.settings.hdr?.lookSettings = HDRLookSettings(sha256: hdrHash, name: "HDR Silver", strength: 1.0)
+        model.updatingMetadata = false
+        try check(model.activeLookName == "HDR Silver",
+                  "HDR mode displays active HDR look name at 100% strength")
+
+        model.updatingMetadata = true
+        model.settings.hdr?.lookSettings = HDRLookSettings(sha256: hdrHash, name: "HDR Silver", strength: 0.65)
+        model.updatingMetadata = false
+        try check(model.activeLookName == "HDR Silver · \(String(format: "%.0f%%", locale: L10n.locale, 65.0))",
+                  "HDR mode appends strength percentage when HDR look strength != 100%")
+
+        model.updatingMetadata = true
+        model.settings.hdr?.lookSettings = HDRLookSettings(sha256: hdrHash, name: nil, strength: 1.0)
+        model.updatingMetadata = false
+        try check(model.activeLookName == "HDR LUT",
+                  "HDR mode falls back to HDR LUT when active look has no display name")
+
+        // 2. revealLooksGroup() click-to-navigate from collapsed, modal, and multi-expand states
+        model.updatingMetadata = true
+        model.settings = Adjustments()
+        model.selectedFilmID = ""
+        model.updatingMetadata = false
+        model.setInspectorExpansionMode(.exclusive, persist: false)
+        model.selectAdjustmentTool(.exposure)
+        try check(!model.isAdjustmentGroupExpanded(.looks), "Precondition: light group is active instead of looks")
+        model.revealLooksGroup()
+        try check(model.isAdjustmentGroupExpanded(.looks), "revealLooksGroup switches exclusive inspector to looks")
+        model.revealLooksGroup()
+        try check(model.isAdjustmentGroupExpanded(.looks), "revealLooksGroup is idempotent and does not collapse looks")
+
+        model.selectLocalEditMode(.localMasks)
+        try check(!model.isAdjustmentGroupExpanded(.looks), "Local Masks modal hides looks group")
+        model.revealLooksGroup()
+        try check(model.localEditMode == .none && model.isAdjustmentGroupExpanded(.looks),
+                  "revealLooksGroup exits Local Masks modal without toggle-collapsing previously selected looks group")
+
+        model.showQuickPresets()
+        try check(model.quickPresetsVisible && !model.isAdjustmentGroupExpanded(.looks), "Quick Presets modal hides looks group")
+        model.revealLooksGroup()
+        try check(!model.quickPresetsVisible && model.isAdjustmentGroupExpanded(.looks),
+                  "revealLooksGroup exits Quick Presets modal and reveals looks group")
+
+        model.setInspectorExpansionMode(.multiByType, persist: false)
+        model.selectAdjustmentGroup(.looks) // collapse looks in multi
+        model.selectAdjustmentGroup(.light)
+        try check(!model.isAdjustmentGroupExpanded(.looks) && model.isAdjustmentGroupExpanded(.light),
+                  "Precondition: multi-expand has light open and looks closed")
+        model.selectLocalEditMode(.spotHeal)
+        model.revealLooksGroup()
+        try check(model.localEditMode == .none && model.isAdjustmentGroupExpanded(.looks) && model.isAdjustmentGroupExpanded(.light),
+                  "revealLooksGroup in multi-expand restores modal snapshot and ensures looks is co-expanded")
+        model.setInspectorExpansionMode(.exclusive, persist: false)
+        model.file = nil
+
+        // 3. openingPreview 0ms synchronous seed, async embedded upgrade, result gating, and 0ms immediate open render
+        func writeJPEG(_ url: URL, width: Int, height: Int, luma: UInt8) throws -> CGImage {
+            let pixels = [UInt8](repeating: luma, count: width * height * 3)
+            let cg = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 24,
+                bytesPerRow: width * 3,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                provider: CGDataProvider(data: Data(pixels) as CFData)!,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+            )!
+            let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, cg, nil)
+            guard CGImageDestinationFinalize(dest) else { fatalError("jpeg fixture") }
+            return cg
+        }
+
+        let switchA = dir.appendingPathComponent("switch-a.jpg")
+        let switchB = dir.appendingPathComponent("switch-b.jpg")
+        _ = try writeJPEG(switchA, width: 320, height: 240, luma: 110)
+        _ = try writeJPEG(switchB, width: 320, height: 240, luma: 170)
+        defer {
+            PhotoThumbnails.shared.invalidate(for: switchA)
+            PhotoThumbnails.shared.invalidate(for: switchB)
+        }
+
+        let smallPixels = [UInt8](repeating: 90, count: 120 * 90 * 3)
+        let smallCG = CGImage(
+            width: 120,
+            height: 90,
+            bitsPerComponent: 8,
+            bitsPerPixel: 24,
+            bytesPerRow: 120 * 3,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: CGDataProvider(data: Data(smallPixels) as CFData)!,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )!
+        let thumbKeyA = PhotoThumbnailCacheKey(uneditedFileAt: switchA)!
+        PhotoThumbnails.shared.store(NSImage(cgImage: smallCG, size: NSSize(width: 120, height: 90)), for: thumbKeyA)
+        try check(PhotoThumbnails.shared.cachedCGImage(for: switchA)?.width == 120,
+                  "PhotoThumbnails.cachedCGImage resolves cached sidebar thumbnail synchronously")
+
+        let holdRender = DispatchSemaphore(value: 0)
+        let renderQueueEntered = DispatchSemaphore(value: 0)
+        model.queue.async {
+            renderQueueEntered.signal()
+            _ = holdRender.wait(timeout: .now() + 10)
+        }
+        _ = renderQueueEntered.wait(timeout: .now() + 5)
+
+        model.open(switchA)
+        try check(model.openingPreview?.width == 120,
+                  "open() synchronously seeds openingPreview in 0ms from PhotoThumbnails.shared")
+        try check(model.result == nil && model.neutral == nil && !model.canExport,
+                  "openingPreview never masquerades as result/neutral or enables export prematurely")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        try check(model.workerActive && model.scheduler.inFlight != nil,
+                  "open() bypasses 150ms debounce and launches render worker on next main turn (<10ms)")
+
+        let upgradeDeadline = Date().addingTimeInterval(5)
+        while model.openingPreview?.width != 320 && Date() < upgradeDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.openingPreview?.width == 320 && model.result == nil,
+                  "Async ImageIO thumbnail task upgrades openingPreview before full render completes")
+
+        holdRender.signal()
+        try rendered(model)
+        try check(model.result != nil && model.openingPreview == nil,
+                  "Finishing exact render clears openingPreview")
+
+        // Non-identity geometry skips uncropped openingPreview so canvas never flashes uncropped orientation
+        var rotated = Adjustments()
+        var rotatedGeometry = GeometrySettings()
+        rotatedGeometry.straightenDegrees = 5
+        rotated.setGeometrySettings(rotatedGeometry)
+        try model.editStore?.save(switchB, state: MacPhotoEditState(settings: rotated, filmID: ""))
+        let thumbKeyB = PhotoThumbnailCacheKey(uneditedFileAt: switchB)!
+        PhotoThumbnails.shared.store(NSImage(cgImage: smallCG, size: NSSize(width: 120, height: 90)), for: thumbKeyB)
+
+        let holdRotated = DispatchSemaphore(value: 0)
+        let rotatedEntered = DispatchSemaphore(value: 0)
+        model.queue.async {
+            rotatedEntered.signal()
+            _ = holdRotated.wait(timeout: .now() + 10)
+        }
+        _ = rotatedEntered.wait(timeout: .now() + 5)
+        model.open(switchB)
+        try check(model.openingPreview == nil,
+                  "Non-identity geometry skips uncropped openingPreview seed")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        try check(model.openingPreview == nil,
+                  "Non-identity geometry does not publish async uncropped openingPreview")
+        holdRotated.signal()
+        try rendered(model)
+        try check(model.result != nil && model.openingPreview == nil,
+                  "Non-identity geometry completes full render cleanly")
     }
 }

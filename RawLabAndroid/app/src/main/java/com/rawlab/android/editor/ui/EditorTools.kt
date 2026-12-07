@@ -67,7 +67,7 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
     AppIcons.Outlined.Deblur, AppIcons.Outlined.BlurOff, AppIcons.Outlined.Circle, AppIcons.Outlined.Grain,
     AppIcons.Outlined.ColorLens, AppIcons.Outlined.Layers, AppIcons.Outlined.CenterFocusStrong, AppIcons.Outlined.CropRotate, AppIcons.Filled.Circle, AppIcons.Outlined.RadioButtonUnchecked, AppIcons.Filled.WaterDrop, AppIcons.Outlined.Palette, AppIcons.Outlined.Tonality, AppIcons.Outlined.Cloud,
     AppIcons.Outlined.BrightnessHigh, AppIcons.Outlined.BrightnessMedium, AppIcons.Outlined.Brightness6, AppIcons.Outlined.Opacity, AppIcons.Outlined.GridView,
-    AppIcons.Outlined.AutoFixHigh, AppIcons.Outlined.FilterList, AppIcons.Outlined.Compare, AppIcons.Outlined.PhotoCamera,
+    AppIcons.Outlined.Colorize, AppIcons.Outlined.FilterList, AppIcons.Outlined.FilterBAndW, AppIcons.Outlined.PhotoCamera,
     AppIcons.Outlined.Brush, AppIcons.Outlined.Healing)
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {

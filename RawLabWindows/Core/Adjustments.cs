@@ -604,7 +604,8 @@ public sealed class Adjustments
         PhotoEffectSpec.All.Where(x => x.IsVignette == vignette)
             .All(spec => EditingEffects[spec.Id] == spec.DefaultValue)
         && (vignette || (EditingEffects.GrainToneCurve == GrainToneCurve.Legacy
-            && EditingEffects.GrainFormatPreset == GrainFormatPreset.Custom));
+            && EditingEffects.GrainFormatPreset == GrainFormatPreset.Custom
+            && (IsHDREditing || FilmOptics.IsDefault)));
     public void ResetGroup(string group)
     {
         foreach (var spec in ParameterSpec.All.Where(p => p.Group == group)) Reset(spec.Id);

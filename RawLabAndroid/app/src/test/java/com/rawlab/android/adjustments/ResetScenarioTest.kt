@@ -91,6 +91,37 @@ class ResetScenarioTest {
         println("PASS: ${evaluated.size} Android reset scenarios evaluated (${skipped.size} platform-scoped skipped, ${knownResetDivergences.size} scenario / $totalFieldDivergences field divergences; ratchet cap $maxKnownFieldDivergences)")
     }
 
+    @Test fun grainToolTracksAndResetsFilmOpticsInSdrWithoutClobberingDormantSdrInHdr() {
+        val context = EditorResetContext(
+            input = PhotoInputKind.RASTER,
+            defaults = EditSettings(),
+        )
+        val opticsOnly = EditSettings(
+            filmOptics = FilmOpticsSettings(halationAmount = 35f, bloomAmount = 20f),
+        )
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), opticsOnly, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), opticsOnly, context))
+
+        val reset = EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(13), opticsOnly, context)
+        assertTrue("Expected Ready result for Grain tool reset with FilmOptics", reset is EditorResetResult.Ready)
+        val candidate = (reset as EditorResetResult.Ready).candidate
+        assertTrue(candidate.filmOptics.isDefault)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), candidate, context))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), candidate, context))
+
+        // In HDR mode, dormant SDR filmOptics must not mark HDR Grain modified or be erased by HDR Grain reset
+        val hdrWithDormantOptics = opticsOnly.withHDRMode(true, true)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), hdrWithDormantOptics, context))
+        val hdrWithGrain = hdrWithDormantOptics.withEditingEffects(
+            hdrWithDormantOptics.editingEffects.copy(grainAmount = 25f),
+        )
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), hdrWithGrain, context))
+        val hdrReset = EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(13), hdrWithGrain, context) as EditorResetResult.Ready
+        assertEquals(0f, hdrReset.candidate.editingEffects.grainAmount, 0f)
+        assertEquals(35f, hdrReset.candidate.filmOptics.halationAmount, 0f)
+        assertEquals(20f, hdrReset.candidate.filmOptics.bloomAmount, 0f)
+    }
+
     private fun evaluate(id: String, scenario: JSONObject): List<ResetDiff> {
         val target = scenario.getJSONObject("target")
         val kind = target.getString("kind")

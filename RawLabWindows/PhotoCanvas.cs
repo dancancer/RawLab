@@ -504,8 +504,17 @@ public sealed class AdjustmentRing : FrameworkElement
     public bool Compact { get; set; }
     public double Progress { get; set; }
     public bool Selected { get; set; }
+    protected override Size MeasureOverride(Size availableSize) =>
+        Compact && double.IsNaN(Width) && (double.IsPositiveInfinity(availableSize.Width) || HorizontalAlignment != HorizontalAlignment.Stretch)
+            ? new Size(6, double.IsNaN(Height) && (double.IsPositiveInfinity(availableSize.Height) || VerticalAlignment != VerticalAlignment.Stretch) ? 6 : Math.Min(6, availableSize.Height))
+            : base.MeasureOverride(availableSize);
     protected override void OnRender(DrawingContext dc)
     {
-        if(Math.Abs(Progress)>=.001)dc.DrawEllipse((Brush)GetValue(ProgressBrushProperty),null,new Point(ActualWidth-1,ActualHeight-1),2,2);
+        if(Math.Abs(Progress)>=.001)
+        {
+            var cx = ActualWidth <= 6 ? ActualWidth / 2 : ActualWidth - 1;
+            var cy = ActualHeight <= 6 ? ActualHeight / 2 : ActualHeight - 1;
+            dc.DrawEllipse((Brush)GetValue(ProgressBrushProperty),null,new Point(cx,cy),2,2);
+        }
     }
 }

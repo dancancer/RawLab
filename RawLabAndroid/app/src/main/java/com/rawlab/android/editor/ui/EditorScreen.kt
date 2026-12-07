@@ -634,8 +634,20 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                 onClick = { toolMenu = false; onCancelAdjustment(); onCamera() })
                             DropdownMenuItem(text = { Text(stringResource(R.string.preset_library)) },
                                 modifier = Modifier.testTag("workspace-presets"), onClick = { toolMenu = false; openQuickPresets() })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.editor_photo_info)) },
-                                onClick = { view = view.copy(infoMode = (view.infoMode + 1) % 3); toolMenu = false })
+                            val workspaceInfoLabel = stringResource(editorPhotoInfoModeLabelRes(view.infoMode))
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.editor_photo_info)) },
+                                modifier = Modifier.semantics { stateDescription = workspaceInfoLabel },
+                                leadingIcon = { if (view.infoMode != 0) Icon(Icons.Outlined.Check, null) },
+                                trailingIcon = {
+                                    Text(
+                                        workspaceInfoLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (view.infoMode != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                onClick = { view = view.copy(infoMode = (view.infoMode + 1) % 3); toolMenu = false },
+                            )
                             DropdownMenuItem(text = { Text(stringResource(R.string.editor_rgb_histogram)) },
                                 modifier = Modifier.testTag("workspace-histogram"),
                                 leadingIcon = { if (workspaceHistogram) Icon(Icons.Outlined.Check, null) },
@@ -747,10 +759,24 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     DropdownMenuItem(text = { Text(stringResource(R.string.photo_processing_settings)) },
                         enabled = state.photo != null, modifier = Modifier.testTag("processing-settings"),
                         onClick = { menu = false; processingContext = true })
+                    val overviewInfoLabel = stringResource(editorPhotoInfoModeLabelRes(view.infoMode))
                     DropdownMenuItem(text = { Text(stringResource(R.string.editor_rgb_histogram)) },
+                        leadingIcon = { if (workspaceHistogram) Icon(Icons.Outlined.Check, null) },
                         onClick = { workspaceHistogram = !workspaceHistogram; menu = false })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.editor_photo_info)) }, enabled = state.preview != null,
-                        leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { menu = false; view = view.copy(infoMode = (view.infoMode + 1) % 3) })
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.editor_photo_info)) },
+                        enabled = state.preview != null,
+                        modifier = Modifier.semantics { stateDescription = overviewInfoLabel },
+                        leadingIcon = { Icon(if (view.infoMode != 0) Icons.Outlined.Check else Icons.Outlined.Info, null) },
+                        trailingIcon = {
+                            Text(
+                                overviewInfoLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (view.infoMode != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        onClick = { menu = false; view = view.copy(infoMode = (view.infoMode + 1) % 3) },
+                    )
                     DropdownMenuItem(text = { Text(stringResource(R.string.sampling_monitor)) },
                         modifier = Modifier.testTag("inspection-sampling-toggle"),
                         leadingIcon = { if (inspection.monitorEnabled) Icon(Icons.Outlined.Check, null) },
@@ -803,11 +829,16 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             val density = LocalDensity.current
             val wide = editorUsesSideDock(maxWidth.value, maxHeight.value, density.fontScale)
             // 顶部进度区与底部分隔线不属于照片/面板可分配高度。
-            val dockLayout = editorDockLayout(maxHeight.value - if (wide) 4f else 5f, density.fontScale, wide, expanded)
+            val availableDockHeight = maxHeight.value - if (wide) 4f else 5f
+            val dockLayout = editorDockLayout(availableDockHeight, density.fontScale, wide, expanded)
             val homeGroup = EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS
             val homeItemCount = mobileEditorTools(homeGroup).size + if (homeGroup == EditorAdjustmentGroup.LOOKS) 1 else 0
             val adaptiveHomeDockHeight by animateDpAsState(
-                com.rawlab.android.editor.controls.editorAdaptiveHomeDockHeight(homeItemCount, density.fontScale).dp,
+                com.rawlab.android.editor.controls.editorAdaptiveHomeDockHeight(
+                    homeItemCount,
+                    density.fontScale,
+                    if (wide) Float.POSITIVE_INFINITY else availableDockHeight,
+                ).dp,
                 tween(160),
                 label = "home-dock-height",
             )
@@ -1302,6 +1333,12 @@ private fun CameraOriginalsStorageSection(enabled: Boolean,
             },
         )
     }
+}
+
+internal fun editorPhotoInfoModeLabelRes(infoMode: Int): Int = when (infoMode) {
+    1 -> R.string.info_file
+    2 -> R.string.info_capture
+    else -> R.string.output_sharpening_off
 }
 
 private fun Modifier.hideForPurePreview(hidden: Boolean): Modifier = if (!hidden) this else

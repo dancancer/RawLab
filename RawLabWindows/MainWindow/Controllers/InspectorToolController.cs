@@ -208,9 +208,22 @@ internal sealed class InspectorToolController
     // │ 大师配方与“中性”按界面语言显示；胶片和导入外观用自己的名字                    │
     // └────────────────────────────────────────────────────────────────────────────┘
     internal string LookTitle(Adjustments settings, string? lut) =>
-        settings.HDR is { Mode: HDRMode.Hdr } hdr ? hdr.LookSettings.Name ?? Loc.Text("中性")
-        : settings.Recipe is { } recipe ? Loc.Text(recipe.Name)
-        : lut == null ? Loc.Text("中性") : films.FirstOrDefault(film => film.Path == lut)?.Name ?? Path.GetFileNameWithoutExtension(lut);
+        settings.HDR is { Mode: HDRMode.Hdr } hdr
+            ? (!string.IsNullOrWhiteSpace(hdr.LookSettings.Name) ? hdr.LookSettings.Name : hdr.LookSettings.IsDefault ? Loc.Text("中性") : "HDR LUT")
+            : settings.Recipe is { } recipe ? Loc.Text(recipe.Name)
+            : lut == null ? Loc.Text("中性") : films.FirstOrDefault(film => film.Path == lut)?.Name ?? Path.GetFileNameWithoutExtension(lut);
+
+    internal string InspectorLookTitle(Adjustments settings, string? lut)
+    {
+        var baseTitle = LookTitle(settings, lut);
+        if (settings.HDR is { Mode: HDRMode.Hdr } hdr && !hdr.LookSettings.IsDefault)
+        {
+            var percent = (int)Math.Round(hdr.LookSettings.Strength * 100, MidpointRounding.AwayFromZero);
+            if (percent != 100)
+                return $"{baseTitle} · {percent}%";
+        }
+        return baseTitle;
+    }
 
     internal string? AdjustmentSummaryLookName(string kind, string id)
     {

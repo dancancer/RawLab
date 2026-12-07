@@ -30,7 +30,10 @@ extension EditorModel {
         }
     }
     func schedule() {
-        schedule(forceExact: false)
+        schedule(forceExact: false, immediate: false)
+    }
+    func schedule(immediate: Bool) {
+        schedule(forceExact: false, immediate: immediate)
     }
     func updatePreviewLongEdge(_ edge: Int) {
         let edge = min(65535, max(1, edge))
@@ -61,10 +64,11 @@ extension EditorModel {
         viewportResizeWork = nil
         renderPreviewLongEdge = previewLongEdge
     }
-    func schedule(forceExact: Bool) {
+    func schedule(forceExact: Bool, immediate: Bool = false) {
         guard let file else { return }
         synchronizeAI()
         if settings.activeAIDenoise && (aiState.isRunning || aiRequiresExplicitRetry) {
+            clearOpeningPreview()
             scheduler.invalidatePending()
             previewOutdated = true
             refreshBusy()
@@ -72,6 +76,7 @@ extension EditorModel {
         }
         if !settings.isDenoiseEnabled { cancelViewportResize() }
         guard !missingFilm, !missingMasterRecipe else {
+            clearOpeningPreview()
             previewOutdated = true
             error = missingMasterRecipe ? L10n.text("大师配方外观文件不可用。") : L10n.text("上次使用的外观不可用，请重新选择或导入外观。")
             invalidateEditedThumbnail(for: file)
@@ -89,6 +94,17 @@ extension EditorModel {
             // 拖动时由串行队列限流。命中精确帧时也可以直接发布。
             if !workerActive { launchNextRender() }
             else { refreshBusy() }
+        } else if immediate {
+            // 首次打开跳过 150ms 防抖，在当前主线程事务末尾（0ms）立即启动渲染，同时合并同帧同步参数更新。
+            busy = true
+            if !immediateRenderScheduled {
+                immediateRenderScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.immediateRenderScheduled = false
+                    self.launchNextRender()
+                }
+            }
         } else {
             busy = true
             debounceTimer?.schedule(deadline: .now() + 0.15, repeating: .never, leeway: .milliseconds(5))
@@ -237,6 +253,7 @@ extension EditorModel {
             if completion == .publishInteractive && request.value.edge != renderPreviewLongEdge { break }
             if let failure {
                 if completion == .publishExact || scheduler.latest?.id == request.id {
+                    clearOpeningPreview()
                     var failContext: [String: String] = ["hdr": String(request.value.settings.isHDREditing)]
                     if let ext = ErrorDiagnostics.fileNameExtension(request.value.file) { failContext["extension"] = ext }
                     DiagnosticCenter.appErrorDiagnostics.record(
@@ -253,6 +270,7 @@ extension EditorModel {
                     }
                 }
             } else if let neutral, let result {
+                clearOpeningPreview()
                 let previousCanvas = geometryCanvasSize
                 if !request.value.editingGeometry { pendingGeometryPresentation = nil }
                 self.neutral = neutral

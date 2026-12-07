@@ -10,8 +10,12 @@ import com.rawlab.android.editor.controls.editorGridColumns
 import com.rawlab.android.editor.controls.editorGridHeight
 import com.rawlab.android.editor.controls.editorHomeDockHeight
 import com.rawlab.android.editor.controls.editorUsesSideDock
+import com.rawlab.android.editor.ui.editorPhotoInfoModeLabelRes
+import com.rawlab.android.editor.ui.editorToolIcons
+import com.rawlab.android.editor.ui.mobileEditorTools
 import com.rawlab.android.editor.ui.resolveEditorLoadingPresentation
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.ui.AppIcons
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -58,15 +62,47 @@ class EditorLayoutPolicyTest {
         assertEquals(196f, editorHomeDockHeight(1.35f), 0f)
     }
 
-    @Test fun adaptiveHomeGridAndDockHeightsShrinkForOneRowGroups() {
+    @Test fun adaptiveHomeGridAndDockHeightsShrinkForOneRowGroupsAndExpandToThreeRowsForColor() {
         listOf(2, 3, 4).forEach { count ->
             assertEquals(60f, editorAdaptiveGridHeight(count, 1f), 0f)
             assertEquals(108f, editorAdaptiveHomeDockHeight(count, 1f), 0f)
         }
-        listOf(5, 7).forEach { count ->
+        listOf(5, 7, 8).forEach { count ->
             assertEquals(116f, editorAdaptiveGridHeight(count, 1f), 0f)
             assertEquals(164f, editorAdaptiveHomeDockHeight(count, 1f), 0f)
         }
+        listOf(9, 12).forEach { count ->
+            assertEquals(172f, editorAdaptiveGridHeight(count, 1f), 0f)
+            assertEquals(220f, editorAdaptiveHomeDockHeight(count, 1f), 0f)
+            assertEquals(172f, editorAdaptiveGridHeight(count, 1.3f), 0f)
+            assertEquals(220f, editorAdaptiveHomeDockHeight(count, 1.3f), 0f)
+        }
+        // Accessibility (> 1.3f) keeps 3-column 1..2 visible row heights
+        assertEquals(76f, editorAdaptiveGridHeight(3, 1.35f), 0f)
+        assertEquals(124f, editorAdaptiveHomeDockHeight(3, 1.35f), 0f)
+        assertEquals(148f, editorAdaptiveGridHeight(9, 1.35f), 0f)
+        assertEquals(196f, editorAdaptiveHomeDockHeight(9, 1.35f), 0f)
+
+        // Portrait keeps full 3-row dock; short landscape caps safely to preserve comfortable canvas space
+        assertEquals(220f, editorAdaptiveHomeDockHeight(9, 1f, availableHeight = 715f), 0f)
+        val cappedLandscape = editorAdaptiveHomeDockHeight(9, 1f, availableHeight = 300f)
+        assertTrue(cappedLandscape < 220f)
+        assertTrue(300f - cappedLandscape >= 120f)
+    }
+
+    @Test fun colorToolsHaveNineDistinctIconsAndPhotoInfoMenuReflectsMode() {
+        val colorTools = mobileEditorTools(EditorAdjustmentGroup.COLOR)
+        assertEquals(9, colorTools.size)
+        assertEquals(32, colorTools.last())
+        assertEquals(AppIcons.Outlined.Colorize, editorToolIcons[29])
+        assertNotEquals(AppIcons.Outlined.AutoFixHigh, editorToolIcons[29])
+        assertEquals(AppIcons.Outlined.FilterBAndW, editorToolIcons[31])
+        assertNotEquals(AppIcons.Outlined.Compare, editorToolIcons[31])
+        assertEquals(9, colorTools.map { editorToolIcons[it].name }.toSet().size)
+
+        assertEquals(R.string.output_sharpening_off, editorPhotoInfoModeLabelRes(0))
+        assertEquals(R.string.info_file, editorPhotoInfoModeLabelRes(1))
+        assertEquals(R.string.info_capture, editorPhotoInfoModeLabelRes(2))
     }
 
     @Test fun editorLoadingPresentationCoversInitialOpenSwitchLookMatchAndExport() {

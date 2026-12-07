@@ -29,6 +29,12 @@ final class EditorLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false), 116)
         XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: true), 148)
         XCTAssertNil(EditorLayoutPolicy.toolGridHeight(side: true, accessibility: false))
+        XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 4), 60)
+        XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 8), 116)
+        XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 9), 172)
+        XCTAssertFalse(EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 9))
+        XCTAssertTrue(EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 13))
+        XCTAssertTrue(EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: true, itemCount: 9))
 
         XCTAssertEqual(EditorLayoutPolicy.editorToolHeight(accessibility: false, bodyLineHeight: 30, standardHeight: 34), 34)
         XCTAssertEqual(EditorLayoutPolicy.editorToolHeight(accessibility: true, bodyLineHeight: 36, standardHeight: 34), 52)

@@ -344,6 +344,28 @@ final class PhotoThumbnails: @unchecked Sendable {
         return cache.object(forKey: EntryKey(key))
     }
 
+    func cachedCGImage(for url: URL) -> CGImage? {
+        guard let probe = PhotoThumbnailCacheKey(uneditedFileAt: url) else { return nil }
+        let path = probe.path
+        let identity = probe.fileIdentity
+        let image: NSImage? = {
+            lock.lock(); defer { lock.unlock() }
+            guard let keys = keysByPath[path] else { return nil }
+            var bestImage: NSImage?
+            var bestScore = (edited: -1, pixels: -1)
+            for key in keys where key.fileIdentity == identity {
+                guard let candidate = cache.object(forKey: EntryKey(key)) else { continue }
+                let score = (edited: key.appliesAdjustments ? 1 : 0, pixels: key.maxPixelSize)
+                if score > bestScore {
+                    bestScore = score
+                    bestImage = candidate
+                }
+            }
+            return bestImage
+        }()
+        return image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
     func editGeneration(forPath path: String) -> UInt64 {
         lock.lock(); defer { lock.unlock() }
         return editGenerations[path, default: 0]

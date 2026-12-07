@@ -426,6 +426,33 @@ public partial class MainWindow
     private void PerspectiveCategoryClicked(object sender, RoutedEventArgs e) { SelectTool(EditorAdjustmentTool.Geometry); if (inspectorController.ToolMode == EditorToolMode.Geometry) { GeometryEditor.ShowPerspective = true; RefreshControls(); } }
     private void ProcessingSettingsClicked(object sender, RoutedEventArgs e) => ProcessingPopup.IsOpen = !ProcessingPopup.IsOpen;
 
+    private void InspectorLookClicked(object sender, RoutedEventArgs e)
+    {
+        var hdrEditing = documentController.Settings.IsHDREditing;
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null) return;
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        {
+            if (inspectorController.QuickPresetsVisible || !inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Looks) ||
+                inspectorController.IsModalMode || canvasController.Transform.Active)
+                SelectGroup(EditorAdjustmentGroup.Looks);
+            ToolsScroller.ScrollToHome();
+            return;
+        }
+        if (hdrEditing)
+        {
+            if (!inspectorController.QuickPresetsVisible)
+                SelectGroup(EditorAdjustmentGroup.Looks);
+            ToolsScroller.ScrollToHome();
+            return;
+        }
+        if (inspectorController.ExpandedGroup != EditorAdjustmentGroup.Looks || inspectorController.QuickPresetsVisible ||
+            inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+            SelectGroup(EditorAdjustmentGroup.Looks);
+        else if (inspectorController.ToolMode != EditorToolMode.Film)
+            SelectTool(EditorAdjustmentTool.Film);
+        ToolsScroller.ScrollToHome();
+    }
+
     private void SelectGroup(EditorAdjustmentGroup group)
     {
         var hdrEditing = documentController.Settings.IsHDREditing;
@@ -995,6 +1022,7 @@ public partial class MainWindow
                 ExposureMode.SelectedIndex = settings.ExposureMode;
                 ProcessingVersion.SelectedIndex = settings.Processing.Version - 1;
                 ProcessingVersion.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && inspectorController.PendingAllReset == null;
+                InspectorLookButton.IsEnabled = file != null && !exporting && inspectorController.PendingAllReset == null;
                 RefreshProcessingMigrationControls();
                 ExposureMode.IsEnabled = ResetAllButton.IsEnabled = file != null && !exporting;
                 ExposureMode.IsEnabled = ExposureMode.IsEnabled && !raster && !hdrEditing && !canvasController.Transform.Active && !PhotoInput.IsNormalX3f(file, settings);
@@ -1165,9 +1193,12 @@ public partial class MainWindow
                     AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
                 }
                 var lookTitle = LookTitle;
-                ActiveFilm.Text = InspectorLook.Text = lookTitle;
+                var inspectorLookTitle = inspectorController.InspectorLookTitle(settings, documentController.Lut);
+                ActiveFilm.Text = lookTitle;
+                InspectorLook.Text = inspectorLookTitle;
                 FilmLabelText.Text = Loc.Text("调整后");
-                ActiveFilm.ToolTip = InspectorLook.ToolTip = lookTitle;
+                ActiveFilm.ToolTip = lookTitle;
+                InspectorLook.ToolTip = InspectorLookButton.ToolTip = inspectorLookTitle;
                 NeutralLabel.Visibility = FilmLabel.Visibility = previewController.Compare && previewController.Result != null ? Visibility.Visible : Visibility.Collapsed;
                 ClippingButton.Tag = previewController.Clipping ? "selected" : null;
                 InfoButton.Tag = documentController.PhotoInfoMode == PhotoInfoMode.Hidden ? null : "selected";

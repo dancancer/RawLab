@@ -170,4 +170,50 @@ public sealed class EditorToolModeTests
         Assert.True(optics.IsHalationDefault);
         Assert.False(optics.IsBloomDefault);
     }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void GrainToolTracksAndResetsFilmOpticsWithoutOrphanEffectsGroupDot()
+    {
+        var identity = new OriginalIdentity("optics-target.jpg", 1, 2, 3);
+        var adj = new Adjustments
+        {
+            ExposureMode = 2,
+            FilmOptics = new FilmOpticsSettings(HalationAmount: 45, BloomAmount: 25)
+        };
+        Assert.False(adj.IsEffectDefault(vignette: false));
+        Assert.True(adj.IsEffectDefault(vignette: true));
+
+        var saved = new SavedEdit(identity, adj.Capture(), null);
+        var effectsGroupScope = new EditorResetScope(EditorResetKind.Group, Group: EditorAdjustmentGroup.Effects);
+        var grainToolScope = new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Grain);
+
+        Assert.True(EditorAdjustmentRules.IsModified(effectsGroupScope, saved));
+        Assert.True(EditorAdjustmentRules.IsModified(grainToolScope, saved));
+
+        var cache = new InspectorModificationCache();
+        cache.Update(
+            saved,
+            isHdrEditing: false,
+            interacting: false,
+            activeGroup: EditorAdjustmentGroup.Effects,
+            activeTool: EditorAdjustmentTool.Grain,
+            out var modifiedGroups,
+            out var modifiedTools);
+        Assert.True(modifiedGroups[EditorAdjustmentGroup.Effects]);
+        Assert.True(modifiedTools[EditorAdjustmentTool.Grain]);
+
+        var reset = EditorAdjustmentRules.PrepareReset(grainToolScope, saved);
+        Assert.Equal(EditorResetStatus.Ready, reset.Status);
+        Assert.NotNull(reset.Candidate);
+        Assert.True((reset.Candidate!.Settings.FilmOptics ?? new()).IsDefault);
+        Assert.False(EditorAdjustmentRules.IsModified(grainToolScope, reset.Candidate));
+        Assert.False(EditorAdjustmentRules.IsModified(effectsGroupScope, reset.Candidate));
+
+        // HDR editing ignores dormant SDR FilmOptics for Grain ring/modification checks
+        adj.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+        Assert.True(adj.IsEffectDefault(vignette: false));
+        var hdrSaved = new SavedEdit(identity, adj.Capture(), null);
+        Assert.False(EditorAdjustmentRules.IsModified(grainToolScope, hdrSaved));
+    }
 }

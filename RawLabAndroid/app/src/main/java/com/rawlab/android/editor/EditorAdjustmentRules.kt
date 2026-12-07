@@ -201,7 +201,9 @@ object EditorAdjustmentRules {
         11 -> if (s.isHDREditing) s.withHDRDenoise(0f)
             else s.copy(denoise = d.denoise, displayChromaDenoise = d.displayChromaDenoise)
         12 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = true))
-        13 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = false))
+        13 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = false)).let {
+            if (s.isHDREditing) it else it.copy(filmOptics = d.filmOptics)
+        }
         14 -> s.withEditingHsl(d.editingHsl)
         16 -> s.copy(lens = d.lens)
         17 -> s.copy(geometry = d.geometry)

@@ -123,7 +123,7 @@ extension ContentView {
                 VStack(spacing: 0) {
                     if !isTool {
                         let itemCount = mobileEditorTools.count + (selectedGroup == .looks ? 1 : (selectedGroup == .effects ? 2 : 0))
-                        ScrollView {
+                        ScrollView(showsIndicators: EditorLayoutPolicy.toolGridShowsScrollIndicators(side: side, accessibility: accessibility, itemCount: itemCount)) {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: EditorLayoutPolicy.toolGridColumns(accessibility: accessibility)), spacing: 4) {
                                 ForEach(mobileEditorTools, id: \.self) { tool in
                                     let disabledByMode = (settings.isHDREditing && !supportsHDR(tool)) ||
@@ -316,7 +316,7 @@ extension ContentView {
                         Menu(L10n.text("对比方式")) { comparisonModeMenu }.disabled(geometrySelected)
                             .accessibilityIdentifier("editor.compare.mode")
                         Toggle(L10n.text("直方图"), isOn: $coordinator.histogramExpanded)
-                        Button(L10n.text("照片信息")) { coordinator.photoInfoMode = coordinator.photoInfoMode.next }
+                        Menu(L10n.text("照片信息")) { photoInfoModeMenu }
                             .accessibilityIdentifier("editor.photoInfo").accessibilityValue(coordinator.photoInfoMode.title)
                         Button(L10n.text("纯预览")) { coordinator.photoViewing.togglePreview(isDraft: geometrySelected) }
                         Button(L10n.text("照片处理设置")) { coordinator.presentProcessingContext() }

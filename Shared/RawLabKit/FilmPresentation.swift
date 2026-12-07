@@ -27,11 +27,28 @@ public enum EditorLayoutPolicy {
         side ? nil : (accessibility ? 148 : 116)
     }
 
+    public static func toolGridVisibleRows(accessibility: Bool, itemCount: Int) -> Int {
+        let columns = toolGridColumns(accessibility: accessibility)
+        let totalRows = max(1, Int(ceil(Double(itemCount) / Double(columns))))
+        let maxRows = accessibility ? 2 : 3
+        return min(maxRows, totalRows)
+    }
+
+    public static func toolGridShowsScrollIndicators(side: Bool, accessibility: Bool, itemCount: Int) -> Bool {
+        guard !side else { return false }
+        let columns = toolGridColumns(accessibility: accessibility)
+        let totalRows = max(1, Int(ceil(Double(itemCount) / Double(columns))))
+        return totalRows > toolGridVisibleRows(accessibility: accessibility, itemCount: itemCount)
+    }
+
     public static func toolGridHeight(side: Bool, accessibility: Bool, itemCount: Int) -> Double? {
         guard !side else { return nil }
-        let columns = toolGridColumns(accessibility: accessibility)
-        let rows = min(2, max(1, Int(ceil(Double(itemCount) / Double(columns)))))
-        return rows == 1 ? (accessibility ? 76 : 60) : (accessibility ? 148 : 116)
+        let rows = toolGridVisibleRows(accessibility: accessibility, itemCount: itemCount)
+        switch rows {
+        case 1: return accessibility ? 76 : 60
+        case 2: return accessibility ? 148 : 116
+        default: return accessibility ? 148 : 172
+        }
     }
 
     public static func editorToolHeight(accessibility: Bool, bodyLineHeight: Double, standardHeight: Double) -> Double {

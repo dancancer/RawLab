@@ -300,6 +300,13 @@ public partial class MainWindow
         finally { documentController.Syncing = previousSyncing; }
         HdrLookNotice.Text = previewController.HdrLookError ?? "";
         HdrLookNotice.Visibility = string.IsNullOrEmpty(previewController.HdrLookError) ? Visibility.Collapsed : Visibility.Visible;
+        if (hdr != null)
+        {
+            var inspectorLookTitle = inspectorController.InspectorLookTitle(documentController.Settings, documentController.Lut);
+            InspectorLook.Text = inspectorLookTitle;
+            InspectorLook.ToolTip = inspectorLookTitle;
+            InspectorLookButton.ToolTip = inspectorLookTitle;
+        }
     }
 
     private Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load) =>

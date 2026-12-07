@@ -82,6 +82,8 @@ public sealed class EditorIcon : FrameworkElement
         ,["Inspection"]=Geometry.Parse("M12,2 V6 M12,18 V22 M2,12 H6 M18,12 H22 M12,6 A6,6 0 1 1 11.99,6 M12,10 A2,2 0 1 1 11.99,10")
         ,["Gray50"]=Geometry.Parse("M4,4 H20 V20 H4 Z M12,4 V20")
         ,["More"]=Geometry.Parse("M5,12 A1.2,1.2 0 1 1 4.99,12 M12,12 A1.2,1.2 0 1 1 11.99,12 M19,12 A1.2,1.2 0 1 1 18.99,12")
+        ,["LocalMask"]=Geometry.Parse("M4,5 A1,1 0 0 1 5,4 H19 A1,1 0 0 1 20,5 V19 A1,1 0 0 1 19,20 H5 A1,1 0 0 1 4,19 Z M4,9 L9,4 M4,14 L14,4 M13.5,10 A3.5,3.5 0 1 1 13.49,10")
+        ,["SpotHeal"]=Geometry.Parse("M4,15 L15,4 A3.54,3.54 0 0 1 20,9 L9,20 A3.54,3.54 0 0 1 4,15 Z M7,12 L12,17 M12,7 L17,12 M12,12 H12.01")
     };
     protected override void OnRender(DrawingContext dc)
     {

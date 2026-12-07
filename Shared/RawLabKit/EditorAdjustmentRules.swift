@@ -132,6 +132,9 @@ public enum EditorAdjustmentRules {
         if case .tool(.adjustment(.tint)) = scope, context.requireCameraWhiteBalanceForColorReset, !snapshot.settings.isHDREditing {
             return isWhiteBalanceModified(snapshot.settings, context: context, tintOnly: true)
         }
+        if case .tool(.adjustment(.grain)) = scope, !snapshot.settings.isHDREditing, !snapshot.settings.filmOpticsSettings.isDefault {
+            return true
+        }
         return isModified(scope: scope.resetScope, snapshot: snapshot, context: context)
     }
 

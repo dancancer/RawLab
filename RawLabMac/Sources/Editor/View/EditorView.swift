@@ -415,10 +415,7 @@ struct EditorView: View {
         }
     }
 
-    private var activeLookName: String {
-        model.selectedMasterRecipe.map { L10n.format("%@ · 大师配方", String(describing: $0.title)) }
-            ?? model.selectedFilm?.name ?? L10n.text("中性")
-    }
+    private var activeLookName: String { model.activeLookName }
 
     private var adjustmentInspector: some View {
         VStack(spacing: 0) {
@@ -443,11 +440,16 @@ struct EditorView: View {
             if model.geometryDraft == nil {
                 Divider()
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("当前外观")).foregroundStyle(.secondary)
-                        Text(activeLookName).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
-                    }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(action: model.revealLooksGroup) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("当前外观")).foregroundStyle(.secondary)
+                            Text(activeLookName).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .disabled(model.exporting || model.importing)
                         .help(activeLookName)
+                        .accessibilityIdentifier("inspector.activeLook")
                     Button { showsProcessingSettings.toggle() } label: {
                         Label(L10n.text("照片处理设置"), systemImage: "slider.horizontal.3")
                             .labelStyle(.iconOnly)
@@ -555,6 +557,15 @@ struct EditorView: View {
                     }
                 }.onChange(of: demand, initial: true) { _, value in model.updatePreviewLongEdge(value) }
             }
+        } else if let preview = model.openingPreview,
+                  model.error == nil,
+                  !aiNeedsRetry,
+                  !model.aiState.isRunning {
+            Image(decorative: preview, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .padding(viewing.margins ? 12 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 16) {
                 if model.busy {
@@ -626,6 +637,9 @@ struct EditorView: View {
                 ProgressView().controlSize(.mini)
                 Text(model.exporting ? L10n.text("正在导出…") : L10n.text("正在显影…"))
             } else {
+                if model.detailLoading {
+                    ProgressView().controlSize(.mini)
+                }
                 Text(model.status).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 30).background(.bar)

@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import AppKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -199,6 +200,33 @@ extension EditorModel {
         guard adjustmentNavigation.tool != tool || adjustmentNavigation.expandedGroup != tool.group else { return }
         adjustmentNavigation.expandedGroup = tool.group
         adjustmentNavigation.tool = tool
+    }
+
+    func revealLooksGroup() {
+        guard !exporting, !importing else { return }
+        if inspectorExpansionMode == .multiByType {
+            if !isAdjustmentGroupExpanded(.looks) {
+                selectAdjustmentGroup(.looks)
+            } else if !settings.isHDREditing && !isAdjustmentToolExpanded(.film) && !isAdjustmentToolExpanded(.recipe) {
+                selectAdjustmentTool(.film)
+            }
+            return
+        }
+        if geometryDraft != nil {
+            selectAdjustmentGroup(.looks)
+            return
+        }
+        if localEditMode != .none {
+            selectLocalEditMode(.none, restoreExpansion: false)
+        }
+        if quickPresetsVisible {
+            closeQuickPresets(restoreExpansion: false)
+        }
+        if !isAdjustmentGroupExpanded(.looks) {
+            selectAdjustmentGroup(.looks)
+        } else {
+            collapsedExclusiveTool = nil
+        }
     }
 
     func selectAdjustmentGroup(_ group: EditorAdjustmentGroup) {
@@ -918,6 +946,7 @@ extension EditorModel {
         processingMigrationReceipt = try? editStore?.processingMigration(for: url)
         clearSaveStatusLater()
         if let stagedResult {
+            clearOpeningPreview()
             scheduler.invalidatePending()
             acceptedOriginalSource=referenceSource(url)
             if let hdrEdge, let hdrSource, hdrSource == acceptedOriginalSource, let stagedNeutral,
@@ -943,9 +972,56 @@ extension EditorModel {
                     adjustmentNavigation.selectTool(.exposure)
                 }
             }
-        } else { schedule() }
+        } else {
+            seedOpeningPreviewIfEligible(for: url, candidate: settings)
+            schedule(immediate: true)
+        }
         if settings.isHDREditing { error = settings.hdr?.missingResourceMessage }
         startProcessingMigrationIfNeeded()
+    }
+
+    static func extractOpeningPreview(for url: URL, maxPixelSize: Int = 1600) -> CGImage? {
+        let raster = RenderEngine.isRasterInput(url)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: raster,
+            kCGImageSourceCreateThumbnailFromImageAlways: raster,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCache: false
+        ]
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            return nil
+        }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private func seedOpeningPreviewIfEligible(for url: URL, candidate: Adjustments) {
+        guard !candidate.isHDREditing && candidate.geometrySettings.isIdentity else {
+            clearOpeningPreview()
+            return
+        }
+        openingPreview = PhotoThumbnails.shared.cachedCGImage(for: url)
+        let expectedRevision = sourceRevision
+        openingPreviewTask?.cancel()
+        openingPreviewTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled,
+                  let image = EditorModel.extractOpeningPreview(for: url),
+                  !Task.isCancelled else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.sourceRevision == expectedRevision,
+                      self.result == nil,
+                      self.error == nil,
+                      !self.aiState.isRunning,
+                      !self.aiRequiresExplicitRetry else { return }
+                if let existing = self.openingPreview,
+                   max(image.width, image.height) <= max(existing.width, existing.height) {
+                    return
+                }
+                self.openingPreview = image
+            }
+        }
     }
     func autoExposure() {
         guard let file, result != nil, !importing, !autoExposing, !exporting, geometryDraft == nil else { return }

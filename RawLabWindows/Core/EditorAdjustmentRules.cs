@@ -254,7 +254,10 @@ public static class EditorAdjustmentRules
                 foreach (var spec in PhotoEffectSpec.All.Where(spec => spec.IsVignette == (tool == EditorAdjustmentTool.Vignette)))
                     effects = SetEffectDefault(effects, spec.Id);
                 if (tool == EditorAdjustmentTool.Grain)
+                {
                     effects = effects with { GrainToneCurve = GrainToneCurve.Legacy, GrainFormatPreset = GrainFormatPreset.Custom };
+                    return value with { Effects = effects, FilmOptics = null };
+                }
                 return value with { Effects = effects };
             case EditorAdjustmentTool.Denoise: return value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null };
             case EditorAdjustmentTool.Sharpening:

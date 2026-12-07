@@ -413,14 +413,14 @@
               <WrapPanel x:Name="LocalToolModes" Margin="0,2,0,4">
                 <Button x:Name="LocalMaskToolButton" Click="LocalMaskToolClicked" Style="{StaticResource ToolButton}" Margin="0,0,4,0" ToolTip="{DynamicResource '局部蒙版'}" AutomationProperties.Name="{DynamicResource '局部蒙版'}" AutomationProperties.AutomationId="tool.localMasks">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <local:AdjustmentRing Compact="True" x:Name="LocalMaskToolRing"/>
-                    <TextBlock Text="{DynamicResource '局部蒙版'}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                    <Grid Width="18" Height="18" VerticalAlignment="Center"><local:AdjustmentRing Compact="True" x:Name="LocalMaskToolRing"/><local:EditorIcon Kind="LocalMask" Width="16" Height="16"/></Grid>
+                    <TextBlock Text="{DynamicResource '局部蒙版'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/>
                   </StackPanel>
                 </Button>
                 <Button x:Name="SpotHealToolButton" Click="SpotHealToolClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '污点修复'}" AutomationProperties.Name="{DynamicResource '污点修复'}" AutomationProperties.AutomationId="tool.spotHeal">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <local:AdjustmentRing Compact="True" x:Name="SpotHealToolRing"/>
-                    <TextBlock Text="{DynamicResource '污点修复'}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                    <Grid Width="18" Height="18" VerticalAlignment="Center"><local:AdjustmentRing Compact="True" x:Name="SpotHealToolRing"/><local:EditorIcon Kind="SpotHeal" Width="16" Height="16"/></Grid>
+                    <TextBlock Text="{DynamicResource '污点修复'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/>
                   </StackPanel>
                 </Button>
               </WrapPanel>
@@ -586,10 +586,12 @@
             </DockPanel>
             <DockPanel Grid.Row="3" Margin="0,5,0,0">
               <Button x:Name="ProcessingSettingsButton" Click="ProcessingSettingsClicked" DockPanel.Dock="Right" Padding="6,3" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '照片处理设置'}" AutomationProperties.Name="{DynamicResource '照片处理设置'}" AutomationProperties.AutomationId="processing.settings"><local:EditorIcon Kind="Processing" Width="18" Height="18"/></Button>
-              <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="{DynamicResource '当前外观'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}"/>
-                <TextBlock x:Name="InspectorLook" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-              </StackPanel>
+              <Button x:Name="InspectorLookButton" Click="InspectorLookClicked" Style="{StaticResource QuietButton}" Padding="4,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="{DynamicResource '当前外观'}" AutomationProperties.AutomationId="inspector.activeLook">
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="{DynamicResource '当前外观'}" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource EditorCaptionSize}"/>
+                  <TextBlock x:Name="InspectorLook" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                </StackPanel>
+              </Button>
             </DockPanel>
           </Grid>
         </Border>
