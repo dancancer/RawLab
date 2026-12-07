@@ -15,9 +15,11 @@
 #include "core/photo_effects.h"
 #include "core/photo_film_optics.h"
 #include "core/photo_geometry.h"
+#include "core/photo_local_masks.h"
 #include "core/photo_point_color.h"
 #include "core/photo_selective_color.h"
 #include "core/photo_sharpen_v2.h"
+#include "core/photo_spot_heal.h"
 #include "core/photo_tone_controls.h"
 #include "core/photo_tone_curve.h"
 
@@ -161,6 +163,8 @@ struct RenderParams {
     BwMixerOptions bw{};
     SharpenV2Options sharpenV2{};
     DefringeOptions defringe{};
+    LocalMaskStackOptions localMasks{};
+    SpotHealOptions spotHeal{};
     int atmosphereSourceWidth = 0;
     int atmosphereSourceHeight = 0;
     ProcessingVersion processingVersion = ProcessingVersion::C5V2;
@@ -279,6 +283,7 @@ struct RenderParams {
                hsl.valid() && toneControls.valid() && colorGrading.valid() &&
                calibration.valid() && pointColor.valid() && selectiveColor.valid() &&
                bw.valid() && sharpenV2.valid() && defringe.valid() &&
+               localMasks.valid() && spotHeal.valid() &&
                customCurve.gpuSupported() && !(customCurve.custom() && toneCurve != 0.0f) &&
                channelCurves[0].gpuSupported() && channelCurves[1].gpuSupported() && channelCurves[2].gpuSupported() &&
                parametricCurve.valid() &&

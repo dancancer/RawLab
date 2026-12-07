@@ -889,6 +889,192 @@ class EditRecipeSchema(unittest.TestCase):
         norm_default = self.normalize(default20)
         self.assertLessEqual(norm_default["schema_version"], 18)
 
+    def test_v22_local_masks_and_spot_heal_schema_and_downgrade(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 22
+        doc["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
+        doc["edits"]["local_masks"] = {
+            "layers": [
+                {
+                    "id": "layer-sky",
+                    "name": "Sky",
+                    "enabled": True,
+                    "amount": 80,
+                    "components": [
+                        {
+                            "kind": "linear_gradient",
+                            "linear": {"start": {"x": 0.5, "y": -0.1}, "end": {"x": 0.5, "y": 0.6}, "feather": 90},
+                        },
+                        {
+                            "kind": "luminance_range",
+                            "op": "intersect",
+                            "luminance_range": {"low": 0.5, "high": 1.0, "low_feather": 0.15, "high_feather": 0.0},
+                        },
+                        {
+                            "kind": "brush",
+                            "op": "subtract",
+                            "brush": {
+                                "strokes": [
+                                    {"radius": 0.03, "auto_mask": True, "points": [{"x": 0.2, "y": 0.3}, {"x": 0.4, "y": 0.35}]}
+                                ]
+                            },
+                        },
+                        {
+                            "kind": "radial_gradient",
+                            "op": "add",
+                            "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.3, "radius_y": 0.2, "rotation_deg": 10},
+                        },
+                        {
+                            "kind": "color_range",
+                            "op": "intersect",
+                            "color_range": {"src_hue": 200, "src_saturation": 0.6, "src_luminance": 0.7},
+                        },
+                        {
+                            "kind": "low_sat_protect",
+                            "op": "intersect",
+                            "low_sat_protect": {"threshold": 0.35, "feather": 0.2, "strength": 100},
+                        },
+                    ],
+                    "adjustments": {
+                        "exposure_ev": -0.6,
+                        "highlights": -0.3,
+                        "tone_curve": {"mode": "custom", "points": [[0.0, 0.0], [0.5, 0.45], [1.0, 1.0]]},
+                        "dehaze": 0.2,
+                    },
+                }
+            ]
+        }
+        doc["edits"]["spot_heal"] = {
+            "items": [
+                {
+                    "id": "dust-1",
+                    "mode": "heal",
+                    "shape": "circle",
+                    "source_mode": "auto",
+                    "radius": 0.01,
+                    "target": {"x": 0.2, "y": 0.25},
+                },
+                {
+                    "id": "wire-1",
+                    "mode": "clone",
+                    "shape": "stroke",
+                    "source_mode": "manual",
+                    "radius": 0.015,
+                    "target": {"x": 0.6, "y": 0.4},
+                    "source": {"x": 0.62, "y": 0.45},
+                    "points": [{"x": 0.58, "y": 0.38}, {"x": 0.63, "y": 0.42}],
+                },
+            ]
+        }
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 22)
+        self.assertEqual(self.normalize(normalized), normalized)
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v22.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+            bad_auto_src = copy.deepcopy(doc)
+            bad_auto_src["edits"]["spot_heal"]["items"][0]["source"] = {"x": 0.3, "y": 0.3}
+            with self.assertRaises(jsonschema.ValidationError):
+                validator.validate(bad_auto_src)
+            bad_circle_pts = copy.deepcopy(doc)
+            bad_circle_pts["edits"]["spot_heal"]["items"][0]["points"] = [{"x": 0.1, "y": 0.1}, {"x": 0.2, "y": 0.2}]
+            with self.assertRaises(jsonschema.ValidationError):
+                validator.validate(bad_circle_pts)
+
+        # Exact schema minimum radius bounds (0.0001 radial, 0.0005 brush/spot_heal) must be accepted,
+        # while values just below (including 0.0001f float promotion 0.000099999998) must be rejected.
+        exact_min = copy.deepcopy(doc)
+        exact_min["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0]["radius"] = 0.0005
+        exact_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_x"] = 0.0001
+        exact_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_y"] = 0.0001
+        exact_min["edits"]["spot_heal"]["items"][0]["radius"] = 0.0005
+        norm_min = self.normalize(exact_min)
+        self.assertEqual(self.normalize(norm_min), norm_min)
+        self.assertAlmostEqual(
+            norm_min["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0]["radius"],
+            0.0005,
+            places=6,
+        )
+        self.assertAlmostEqual(
+            norm_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_x"],
+            0.0001,
+            places=6,
+        )
+        self.assertAlmostEqual(
+            norm_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_y"],
+            0.0001,
+            places=6,
+        )
+        self.assertAlmostEqual(norm_min["edits"]["spot_heal"]["items"][0]["radius"], 0.0005, places=6)
+        if jsonschema is not None:
+            validator.validate(exact_min)
+            validator.validate(norm_min)
+
+        for field_desc, mutator, expected_path in (
+            (
+                "radial radius_x below 0.0001",
+                lambda d: d["edits"]["local_masks"]["layers"][0]["components"][3]["radial"].__setitem__("radius_x", 0.000099999998),
+                "radius_x",
+            ),
+            (
+                "radial radius_y below 0.0001",
+                lambda d: d["edits"]["local_masks"]["layers"][0]["components"][3]["radial"].__setitem__("radius_y", 0.000099999998),
+                "radius_y",
+            ),
+            (
+                "brush radius below 0.0005",
+                lambda d: d["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0].__setitem__("radius", 0.000499999),
+                "radius",
+            ),
+            (
+                "spot_heal radius below 0.0005",
+                lambda d: d["edits"]["spot_heal"]["items"][0].__setitem__("radius", 0.000499999),
+                "radius",
+            ),
+        ):
+            with self.subTest(field_desc=field_desc):
+                bad_min = copy.deepcopy(doc)
+                mutator(bad_min)
+                self.reject(bad_min, expected_path)
+                if jsonschema is not None:
+                    self.assertFalse(validator.is_valid(bad_min))
+
+        # localToneCurve enforces legacy maxItems:0 and custom minItems:2.
+        for bad_curve in (
+            {"mode": "legacy", "points": [[0, 0], [1, 1]]},
+            {"mode": "custom", "points": [[0, 0]]},
+        ):
+            with self.subTest(bad_curve=bad_curve):
+                bad_tc = copy.deepcopy(doc)
+                bad_tc["edits"]["local_masks"]["layers"][0]["adjustments"]["tone_curve"] = bad_curve
+                self.reject(bad_tc, "edits.local_masks.layers[0].adjustments.tone_curve")
+                if jsonschema is not None:
+                    self.assertFalse(validator.is_valid(bad_tc))
+
+        # Reserved schema 21 is rejected.
+        bad21 = copy.deepcopy(self.base())
+        bad21["schema_version"] = 21
+        bad21["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
+        self.reject(bad21, "Unsupported schema_version: 21")
+
+        # Schema 20 rejects v22 local_masks / spot_heal.
+        bad20 = copy.deepcopy(doc)
+        bad20["schema_version"] = 20
+        self.reject(bad20, "local_masks")
+
+        # Default v22 downgrades to <= 18 (or 20 when v0.14 active).
+        default22 = copy.deepcopy(self.base())
+        default22["schema_version"] = 22
+        default22["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
+        self.assertLessEqual(self.normalize(default22)["schema_version"], 18)
+
+        v14_in_22 = copy.deepcopy(default22)
+        v14_in_22["edits"]["effects"] = {"texture": 0.2}
+        self.assertEqual(self.normalize(v14_in_22)["schema_version"], 20)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
