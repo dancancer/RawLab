@@ -6,6 +6,8 @@
 #include "gpu/metal_dcp_shader.h"
 #include "gpu/metal_effects_shader.h"
 #include "gpu/photo_film_optics_shader.h"
+#include "gpu/photo_spot_heal_shader.h"
+#include "core/photo_spot_heal.h"
 #include "gpu/photo_local_masks_shader.h"
 #include "core/photo_film_optics.h"
 #include "core/photo_atmosphere.h"
@@ -298,6 +300,8 @@ struct MetalContext {
     id<MTLComputePipelineState> chromaCoarseDownsampleAreaPipeline = nil;
     id<MTLComputePipelineState> chromaCoarseUpsampleAddPipeline = nil;
     id<MTLComputePipelineState> chromaCoarseFinalizePipeline = nil;
+    id<MTLComputePipelineState> spotHealCopyPipeline = nil;
+    id<MTLComputePipelineState> spotHealApplyPipeline = nil;
 
     bool usedPrecompiledLibrary = false;
     bool ready = false;
@@ -442,6 +446,8 @@ MetalContext& metalContext() {
                 context.chromaCoarseDownsampleAreaPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"chromaCoarseDownsampleArea");
                 context.chromaCoarseUpsampleAddPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"chromaCoarseUpsampleAdd");
                 context.chromaCoarseFinalizePipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"chromaCoarseFinalize");
+                context.spotHealCopyPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"spotHealCopy");
+                context.spotHealApplyPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"spotHealApply");
                 context.localMasksExecutePipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksExecute");
                 context.localMasksSampleAnchorsPipeline = sony2fuji::makeMetalComputePipeline(context.device, spatialLoaded, @"localMasksSampleAnchors");
                 sony2fuji::commitMetalBinaryArchive(spatialLoaded);
@@ -457,7 +463,8 @@ MetalContext& metalContext() {
                 context.sharpenApplyPipeline &&
                 context.geometryTransformPipeline && context.outputSharpen3x3Pipeline &&
                 context.quantizeTpdfUint8Pipeline && context.quantizeTpdfTexturePipeline &&
-                context.basicFieldGuidePipeline;
+                context.basicFieldGuidePipeline &&
+                context.spotHealCopyPipeline && context.spotHealApplyPipeline;
             context.usedPrecompiledLibrary = coreLoaded.usedPrecompiled || spatialLoaded.usedPrecompiled;
             {
                 MTLCompileOptions* options = sony2fuji::createSafeMetalCompileOptions(true);
@@ -1044,28 +1051,6 @@ inline uint64_t fnvHashVal(uint64_t h, const T& value) noexcept {
     return fnvHashAppend(h, &value, sizeof(T));
 }
 
-inline uint64_t fnvHashSpotHeal(uint64_t h, const sony2fuji::SpotHealOptions& sh) noexcept {
-    const uint32_t count = static_cast<uint32_t>(sh.items.size());
-    h = fnvHashVal(h, count);
-    for (const auto& item : sh.items) {
-        h = fnvHashVal(h, item.mode);
-        h = fnvHashVal(h, item.shape);
-        h = fnvHashVal(h, item.enabled);
-        h = fnvHashVal(h, item.radius);
-        h = fnvHashVal(h, item.feather);
-        h = fnvHashVal(h, item.opacity);
-        h = fnvHashVal(h, item.sourceMode);
-        h = fnvHashVal(h, item.target);
-        h = fnvHashVal(h, item.source);
-        const uint32_t pCount = static_cast<uint32_t>(item.points.size());
-        h = fnvHashVal(h, pCount);
-        if (pCount > 0u) {
-            h = fnvHashAppend(h, item.points.data(), pCount * sizeof(item.points[0]));
-        }
-    }
-    return h;
-}
-
 struct MetalPhotoSession {
     id<MTLBuffer> sourceBuffer = nil;
     uint64_t sourceRevision = 0;
@@ -1120,6 +1105,9 @@ struct MetalPhotoSession {
     id<MTLBuffer> foExcessBuf = nil;
     id<MTLBuffer> foTmpBuf = nil;
     id<MTLBuffer> foCoreBuf = nil;
+    id<MTLBuffer> spotHealDescBuf = nil;
+    id<MTLBuffer> spotHealAuxBuf = nil;
+    uint64_t spotHealGpuKey = 0;
     id<MTLBuffer> localMaskDescBuf = nil;
     id<MTLBuffer> localMaskWork0Buf = nil;
     id<MTLBuffer> localMaskWork1Buf = nil;
@@ -1187,6 +1175,9 @@ struct MetalPhotoSession {
         foExcessBuf = nil;
         foTmpBuf = nil;
         foCoreBuf = nil;
+        spotHealDescBuf = nil;
+        spotHealAuxBuf = nil;
+        spotHealGpuKey = 0;
         localMaskDescBuf = nil;
         localMaskWork0Buf = nil;
         localMaskWork1Buf = nil;
@@ -1213,6 +1204,7 @@ struct MetalPhotoSession {
             len(chromaGuidedABuf) + len(chromaGuidedBBuf) + len(chromaPatchWorkBuf) +
             len(chromaTileNoiseBuf) + len(chromaProfileBuf) +
             len(foGlowBuf) + len(foExcessBuf) + len(foTmpBuf) + len(foCoreBuf) +
+            len(spotHealDescBuf) + len(spotHealAuxBuf) +
             len(localMaskDescBuf) + len(localMaskWork0Buf) + len(localMaskWork1Buf) + len(localMaskAuxBuf);
     }
 };
@@ -1470,6 +1462,8 @@ bool renderPhotoMetalImpl(
                   "ColorScienceGpuParams must fit in Metal setBytes limit");
     const sony2fuji::ColorScienceGpuParams csValues = sony2fuji::colorScienceGpuParameters(renderParams);
 
+    const bool spotHealActive = renderParams.spotHeal.active();
+    const bool hasPreLookLinearStages = renderParams.hasPreLookLinearStages();
     const bool defringeActive = renderParams.defringe.active();
     const bool dehazeActive = renderParams.atmosphere.dehaze != 0.0f;
     const bool clarityActive = renderParams.atmosphere.clarity != 0.0f;
@@ -1836,8 +1830,16 @@ bool renderPhotoMetalImpl(
         };
 
         if (!ensureEncoder()) return false;
-        if (buildBasicFieldOnGpu) {
-            const size_t bfCount = static_cast<size_t>(gpuBasicFieldW) * static_cast<size_t>(gpuBasicFieldH);
+        auto runGpuBuildBasicField = [&](id<MTLBuffer> fieldSrcBuf,
+                                         uint32_t fieldSrcW,
+                                         uint32_t fieldSrcH,
+                                         const ColorConverter::Matrix3x3& mat,
+                                         const RGB& unitWbArg,
+                                         float scalarExpArg,
+                                         bool allowCache) -> bool {
+            const uint32_t fieldW = std::min(fieldSrcW, gpuBasicFieldW);
+            const uint32_t fieldH = std::min(fieldSrcH, gpuBasicFieldH);
+            const size_t bfCount = static_cast<size_t>(fieldW) * static_cast<size_t>(fieldH);
             const size_t bfBytes = bfCount * 2u * sizeof(float);
             id<MTLBuffer> baseFieldBuf = session
                 ? acquireMetalBuffer(context.device, session->basicBaseFieldBuf, bfBytes, budget)
@@ -1850,42 +1852,38 @@ bool renderPhotoMetalImpl(
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to allocate Metal GPU BasicToneV3 buffers");
             }
-            const RGB unitWb = renderParams.computeBasicToneFieldOnGpu
-                ? renderParams.basicToneGpuUnitWB : RGB(1.0f, 1.0f, 1.0f);
-            const float scalarExp = renderParams.computeBasicToneFieldOnGpu
-                ? renderParams.basicToneGpuScalarExposure : 1.0f;
             uint64_t bfKey = 0;
-            if (session && sourceRevision != 0) {
+            if (allowCache && session && sourceRevision != 0 && !spotHealActive && !renderParams.basicToneGpuAfterCalibration) {
                 bfKey = 14695981039346656037ull;
                 bfKey = fnvHashVal(bfKey, sourceRevision);
-                bfKey = fnvHashVal(bfKey, inputWidth);
-                bfKey = fnvHashVal(bfKey, inputHeight);
-                bfKey = fnvHashVal(bfKey, gpuBasicFieldW);
-                bfKey = fnvHashVal(bfKey, gpuBasicFieldH);
-                bfKey = fnvHashVal(bfKey, toSRGB);
-                bfKey = fnvHashVal(bfKey, unitWb);
-                bfKey = fnvHashSpotHeal(bfKey, renderParams.spotHeal);
+                bfKey = fnvHashVal(bfKey, fieldSrcW);
+                bfKey = fnvHashVal(bfKey, fieldSrcH);
+                bfKey = fnvHashVal(bfKey, fieldW);
+                bfKey = fnvHashVal(bfKey, fieldH);
+                bfKey = fnvHashVal(bfKey, mat);
+                bfKey = fnvHashVal(bfKey, unitWbArg);
+                bfKey = fnvHashVal(bfKey, sony2fuji::fnvHashSpotHeal(renderParams.spotHeal));
             }
-            const bool bfCacheHit = session && bfKey != 0 &&
+            const bool bfCacheHit = allowCache && session && bfKey != 0 &&
                 session->basicFieldGpuKey == bfKey && session->basicBaseFieldBuf != nil &&
                 session->basicBaseFieldBuf.length >= bfBytes;
             const uint32_t bfRadius = static_cast<uint32_t>(
-                std::max(1, static_cast<int>(std::lround(std::max(gpuBasicFieldW, gpuBasicFieldH) * 0.025))));
+                std::max(1, static_cast<int>(std::lround(std::max(fieldW, fieldH) * 0.025))));
             BasicFieldGenGpuParams bfp{};
-            bfp.srcWidth = inputWidth;
-            bfp.srcHeight = inputHeight;
-            bfp.fieldWidth = gpuBasicFieldW;
-            bfp.fieldHeight = gpuBasicFieldH;
+            bfp.srcWidth = fieldSrcW;
+            bfp.srcHeight = fieldSrcH;
+            bfp.fieldWidth = fieldW;
+            bfp.fieldHeight = fieldH;
             bfp.radius = bfRadius;
-            bfp.log2Exposure = std::log2(std::max(scalarExp, 1e-7f));
+            bfp.log2Exposure = std::log2(std::max(scalarExpArg, 1e-7f));
             for (int r = 0; r < 3; ++r) {
                 for (int c = 0; c < 3; ++c) {
-                    bfp.matrix[r * 3 + c] = toSRGB[r][c];
+                    bfp.matrix[r * 3 + c] = mat[r][c];
                 }
             }
-            bfp.wbR = unitWb.r;
-            bfp.wbG = unitWb.g;
-            bfp.wbB = unitWb.b;
+            bfp.wbR = unitWbArg.r;
+            bfp.wbG = unitWbArg.g;
+            bfp.wbB = unitWbArg.b;
             if (!bfCacheHit) {
                 id<MTLBuffer> tmpBuf = session
                     ? acquireMetalBuffer(context.device, session->basicTmpBuf, bfBytes, budget)
@@ -1898,7 +1896,7 @@ bool renderPhotoMetalImpl(
                         sony2fuji::GpuBackendFault::DeviceError,
                         "Failed to allocate Metal BasicToneV3 scratch buffers");
                 }
-                if (!dispatch1D(activeEnc, context.basicFieldGuidePipeline, bfp, {srcBuf, tmpBuf}, bfCount) ||
+                if (!dispatch1D(activeEnc, context.basicFieldGuidePipeline, bfp, {fieldSrcBuf, tmpBuf}, bfCount) ||
                     !dispatch1D(activeEnc, context.boxMean2HPipeline, bfp, {tmpBuf, scratchBuf}, bfCount) ||
                     !dispatch1D(activeEnc, context.boxMean2VToSlopeInterceptPipeline, bfp, {scratchBuf, tmpBuf}, bfCount) ||
                     !dispatch1D(activeEnc, context.boxMean2HPipeline, bfp, {tmpBuf, scratchBuf}, bfCount) ||
@@ -1908,7 +1906,7 @@ bool renderPhotoMetalImpl(
                         "Failed to encode Metal GPU BasicToneV3 field synthesis");
                 }
                 if (session) {
-                    session->basicFieldGpuKey = bfKey;
+                    session->basicFieldGpuKey = allowCache ? bfKey : 0u;
                     session->basicFieldOwner.reset();
                 }
                 if (renderParams.basicToneFieldBuildCounter) {
@@ -1924,6 +1922,16 @@ bool renderPhotoMetalImpl(
                 }
             } else {
                 basicFieldBuffer = baseFieldBuf;
+            }
+            return true;
+        };
+        if (buildBasicFieldOnGpu && !hasPreLookLinearStages) {
+            const RGB unitWb = renderParams.computeBasicToneFieldOnGpu
+                ? renderParams.basicToneGpuUnitWB : RGB(1.0f, 1.0f, 1.0f);
+            const float scalarExp = renderParams.computeBasicToneFieldOnGpu
+                ? renderParams.basicToneGpuScalarExposure : 1.0f;
+            if (!runGpuBuildBasicField(srcBuf, inputWidth, inputHeight, toSRGB, unitWb, scalarExp, true)) {
+                return false;
             }
         }
         id<MTLBuffer> current = srcBuf;
@@ -1945,8 +1953,9 @@ bool renderPhotoMetalImpl(
         auto workParams = makeParams(processingWidth, processingHeight, targetWidth, targetHeight,
             toSRGB, toFGamut, renderParams, useLUT ? &cachedLUT : nullptr, lutStrength, true);
         if (buildBasicFieldOnGpu) {
-            workParams.basicFieldWidth = gpuBasicFieldW;
-            workParams.basicFieldHeight = gpuBasicFieldH;
+            workParams.basicFieldWidth = std::min(processingWidth, gpuBasicFieldW);
+            workParams.basicFieldHeight = std::min(processingHeight, gpuBasicFieldH);
+            workParams.basicToneActive = 1u;
         }
         workParams.srcRowOffset = 0;
         workParams.fullWorkHeight = processingHeight;
@@ -1966,8 +1975,10 @@ bool renderPhotoMetalImpl(
 
         auto runPhotoStage = [&](id<MTLComputePipelineState> pipeline, id<MTLTexture> texture,
                                  const CachedDcp* stagesDcp = nullptr, id<MTLBuffer> extraBuffer = nil,
-                                 const void* extraBytes = nullptr, size_t extraBytesLen = 0) -> bool {
-            if (!dispatchPhotoKernel(activeEnc, pipeline, workParams, current, next, texture,
+                                 const void* extraBytes = nullptr, size_t extraBytesLen = 0,
+                                 const PhotoParams* overrideParams = nullptr) -> bool {
+            const PhotoParams& stageParams = overrideParams ? *overrideParams : workParams;
+            if (!dispatchPhotoKernel(activeEnc, pipeline, stageParams, current, next, texture,
                 processingCount, stagesDcp, stagesDcp ? invalid : nil, extraBuffer, extraBytes, extraBytesLen)) {
                 return false;
             }
@@ -1981,10 +1992,212 @@ bool renderPhotoMetalImpl(
             return true;
         };
 
-        if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, &csValues, sizeof(csValues))) {
-            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                sony2fuji::GpuBackendFault::DeviceError,
-                "Failed to encode Metal matrix/exposure pass");
+        if (!hasPreLookLinearStages) {
+            if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, &csValues, sizeof(csValues))) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal matrix/exposure pass");
+            }
+        } else {
+            // [2] Linear working sRGB + exposure/WB only (Calibration & BasicToneV3 wait until after SpotHeal [3]).
+            PhotoParams stage2Params = workParams;
+            stage2Params.basicToneActive = 0u;
+            const sony2fuji::ColorScienceGpuParams zeroCs{};
+            if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr,
+                    basicFieldBuffer ? basicFieldBuffer : dummyFieldBuffer, &zeroCs, sizeof(zeroCs), &stage2Params)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to encode Metal stage-2 matrix/exposure pass");
+            }
+
+            if (spotHealActive) {
+                std::vector<sony2fuji::ResolvedSpotHealItem> localResolved;
+                const std::vector<sony2fuji::ResolvedSpotHealItem>* resolvedPtr = renderParams.resolvedSpotHeal.get();
+                if (!resolvedPtr || resolvedPtr->size() != renderParams.spotHeal.items.size()) {
+                    bool needGuide = false;
+                    for (const auto& item : renderParams.spotHeal.items) {
+                        if (item.active() && item.sourceMode == sony2fuji::SpotHealSourceMode::Auto) {
+                            needGuide = true;
+                            break;
+                        }
+                    }
+                    ImageData linearGuide;
+                    if (needGuide && inputSpan.pixels != nullptr && inputWidth > 0 && inputHeight > 0) {
+                        const int longest = static_cast<int>(std::max(inputWidth, inputHeight));
+                        const float gs = (longest > 512) ? (512.0f / static_cast<float>(longest)) : 1.0f;
+                        const uint32_t gw = std::max(1u, static_cast<uint32_t>(std::lround(inputWidth * gs)));
+                        const uint32_t gh = std::max(1u, static_cast<uint32_t>(std::lround(inputHeight * gs)));
+                        linearGuide = sony2fuji::downsampleSpotHealGuide(inputSpan.pixels, static_cast<int>(inputWidth),
+                            static_cast<int>(inputHeight), gw, gh);
+                        const RGB expWB(workParams.exposureScale * workParams.wbR,
+                            workParams.exposureScale * workParams.wbG,
+                            workParams.exposureScale * workParams.wbB);
+                        for (auto& px : linearGuide.pixels) {
+                            RGB p = ColorConverter::applyMatrix(px, toSRGB);
+                            px = RGB(p.r * expWB.r, p.g * expWB.g, p.b * expWB.b);
+                        }
+                    }
+                    sony2fuji::resolveSpotHealSources(linearGuide, renderParams.spotHeal, renderParams.roiMap, localResolved);
+                    resolvedPtr = &localResolved;
+                }
+
+                const auto packedSpot = sony2fuji::packSpotHealGpuDescriptor(
+                    processingWidth, processingHeight, renderParams.roiMap, renderParams.spotHeal,
+                    *resolvedPtr, renderParams.spotHealAuxPatches.get());
+                if (packedSpot.valid && !packedSpot.items.empty()) {
+                    const size_t descBytes = packedSpot.descWords.size() * sizeof(uint32_t);
+                    id<MTLBuffer> descBuf = nil;
+                    if (session && session->spotHealGpuKey == packedSpot.hash &&
+                        session->spotHealDescBuf != nil && session->spotHealDescBuf.length >= descBytes) {
+                        descBuf = session->spotHealDescBuf;
+                    } else {
+                        descBuf = session
+                            ? acquireMetalBuffer(context.device, session->spotHealDescBuf, descBytes, budget)
+                            : makeBuffer(context.device, descBytes);
+                        if (!descBuf) {
+                            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                sony2fuji::GpuBackendFault::DeviceError,
+                                "Failed to allocate Metal Spot Heal descriptor buffer");
+                        }
+                        std::memcpy(descBuf.contents, packedSpot.descWords.data(), descBytes);
+                    }
+                    const bool hasAux = !packedSpot.auxPixels.empty();
+                    id<MTLBuffer> auxPatchBuf = dummyFieldBuffer;
+                    if (hasAux) {
+                        const size_t auxBytes = packedSpot.auxPixels.size() * sizeof(float);
+                        if (session && session->spotHealGpuKey == packedSpot.hash &&
+                            session->spotHealAuxBuf != nil && session->spotHealAuxBuf.length >= auxBytes) {
+                            auxPatchBuf = session->spotHealAuxBuf;
+                        } else {
+                            auxPatchBuf = session
+                                ? acquireMetalBuffer(context.device, session->spotHealAuxBuf, auxBytes, budget)
+                                : makeBuffer(context.device, auxBytes);
+                            if (!auxPatchBuf) {
+                                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                    sony2fuji::GpuBackendFault::DeviceError,
+                                    "Failed to allocate Metal Spot Heal aux patch buffer");
+                            }
+                            std::memcpy(auxPatchBuf.contents, packedSpot.auxPixels.data(), auxBytes);
+                        }
+                    }
+                    if (session) session->spotHealGpuKey = packedSpot.hash;
+
+                    auto dispatchShCopy = [&](uint32_t passKind, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, size_t count) -> bool {
+                        if (count == 0) return true;
+                        sony2fuji::SpatialGpuParams sp{};
+                        sp.width = processingWidth;
+                        sp.height = processingHeight;
+                        sp.flags[0] = passKind;
+                        sp.bandDims[0] = x0;
+                        sp.bandDims[1] = y0;
+                        sp.bandDims[2] = x1;
+                        sp.bandDims[3] = y1;
+                        return dispatch1D(activeEnc, context.spotHealCopyPipeline, sp, {current, next}, count);
+                    };
+                    auto dispatchShApply = [&](uint32_t passKind, uint32_t itemIdx, const sony2fuji::SpotHealGpuItem& gi, size_t count) -> bool {
+                        if (count == 0) return true;
+                        sony2fuji::SpatialGpuParams sp{};
+                        sp.width = processingWidth;
+                        sp.height = processingHeight;
+                        sp.stage = itemIdx;
+                        sp.flags[0] = passKind;
+                        sp.flags[1] = hasAux ? 1u : 0u;
+                        sp.bandDims[0] = gi.bboxX0;
+                        sp.bandDims[1] = gi.bboxY0;
+                        sp.bandDims[2] = gi.bboxX1;
+                        sp.bandDims[3] = gi.bboxY1;
+                        return dispatch1D(activeEnc, context.spotHealApplyPipeline, sp,
+                            {current, next, descBuf, auxPatchBuf}, count);
+                    };
+
+                    if (packedSpot.items.size() == 1u) {
+                        if (!dispatchShApply(3u, 0u, packedSpot.items[0], processingCount)) {
+                            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                sony2fuji::GpuBackendFault::DeviceError,
+                                "Failed to encode Metal Spot Heal pass");
+                        }
+                        std::swap(current, next);
+                    } else {
+                        if (!dispatchShCopy(0u, 0u, 0u, processingWidth, processingHeight, processingCount)) {
+                            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                sony2fuji::GpuBackendFault::DeviceError,
+                                "Failed to encode Metal Spot Heal initial copy pass");
+                        }
+                        for (size_t k = 0; k < packedSpot.items.size(); ++k) {
+                            const auto& gi = packedSpot.items[k];
+                            const size_t bboxCount = static_cast<size_t>(gi.bboxX1 - gi.bboxX0) * static_cast<size_t>(gi.bboxY1 - gi.bboxY0);
+                            if (!dispatchShApply(2u, static_cast<uint32_t>(k), gi, bboxCount)) {
+                                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                    sony2fuji::GpuBackendFault::DeviceError,
+                                    "Failed to encode Metal Spot Heal item pass");
+                            }
+                            std::swap(current, next);
+                            if (k + 1u < packedSpot.items.size()) {
+                                if (!dispatchShCopy(1u, gi.bboxX0, gi.bboxY0, gi.bboxX1, gi.bboxY1, bboxCount)) {
+                                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                        sony2fuji::GpuBackendFault::DeviceError,
+                                        "Failed to encode Metal Spot Heal bbox sync pass");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // [4a] Calibration & deferred BasicToneV3 after SpotHeal [3].
+            static const ColorConverter::Matrix3x3 identityMatrix{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+            PhotoParams idParams = workParams;
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    idParams.matrix[r * 3 + c] = (r == c) ? 1.0f : 0.0f;
+                }
+            }
+            idParams.exposureScale = 1.0f;
+            idParams.wbR = 1.0f;
+            idParams.wbG = 1.0f;
+            idParams.wbB = 1.0f;
+
+            if (renderParams.basicToneGpuAfterCalibration) {
+                if ((csValues.csFlags[0] & 1u) != 0u) {
+                    PhotoParams calOnly = idParams;
+                    calOnly.basicToneActive = 0u;
+                    if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr,
+                            basicFieldBuffer ? basicFieldBuffer : dummyFieldBuffer, &csValues, sizeof(csValues), &calOnly)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal post-SpotHeal calibration pass");
+                    }
+                }
+                if (buildBasicFieldOnGpu) {
+                    if (!runGpuBuildBasicField(current, processingWidth, processingHeight, identityMatrix, RGB(1.0f, 1.0f, 1.0f), 1.0f, false)) {
+                        return false;
+                    }
+                }
+                if (idParams.basicToneActive != 0u) {
+                    sony2fuji::ColorScienceGpuParams postCalCs = csValues;
+                    postCalCs.csFlags[0] = 0u;
+                    if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr,
+                            basicFieldBuffer ? basicFieldBuffer : dummyFieldBuffer, &postCalCs, sizeof(postCalCs), &idParams)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal post-SpotHeal BasicToneV3 pass");
+                    }
+                }
+            } else {
+                if (buildBasicFieldOnGpu) {
+                    if (!runGpuBuildBasicField(current, processingWidth, processingHeight, identityMatrix, RGB(1.0f, 1.0f, 1.0f), 1.0f, false)) {
+                        return false;
+                    }
+                }
+                if ((csValues.csFlags[0] & 1u) != 0u || idParams.basicToneActive != 0u) {
+                    if (!runPhotoStage(context.matrixExposurePipeline, nil, nullptr,
+                            basicFieldBuffer ? basicFieldBuffer : dummyFieldBuffer, &csValues, sizeof(csValues), &idParams)) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal post-SpotHeal calibration/BasicToneV3 pass");
+                    }
+                }
+            }
         }
         if (defringeActive) {
             auto sp = makeBaseSp();
@@ -2217,7 +2430,7 @@ bool renderPhotoMetalImpl(
             dehazeKey = fnvHashVal(dehazeKey, renderParams.basicTone);
             dehazeKey = fnvHashVal(dehazeKey, renderParams.defringe);
             dehazeKey = fnvHashVal(dehazeKey, sony2fuji::hashLocalMaskStack(renderParams.localMasks));
-            dehazeKey = fnvHashSpotHeal(dehazeKey, renderParams.spotHeal);
+            dehazeKey = fnvHashVal(dehazeKey, sony2fuji::fnvHashSpotHeal(renderParams.spotHeal));
             dehazeKey = fnvHashVal(dehazeKey, renderParams.roiMap);
             const void* lutPtr = renderParams.lut.get();
             const void* dcpPtr = renderParams.dcp.get();
@@ -4171,8 +4384,8 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
         }
         const size_t budget = metalBandBudget(context.device);
         const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
-        caps.dimensionsSupported = rowBytes > 0 && rowBytes <= budget;
         caps.residentBudgetBytes = budget;
+        caps.dimensionsSupported = rowBytes > 0 && rowBytes <= budget;
         const size_t fullRgbBytes = pixelCount * sizeof(RGB);
         caps.fitsResidentFullRes = caps.ready && caps.dimensionsSupported &&
             fullRgbBytes > 0 && fullRgbBytes <= budget &&

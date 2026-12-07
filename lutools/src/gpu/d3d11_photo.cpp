@@ -8,6 +8,7 @@
 #include "core/photo_geometry.h"
 #include "core/photo_lut.h"
 #include "core/photo_sharpen_v2.h"
+#include "core/photo_spot_heal.h"
 #include "core/chroma_denoise.h"
 #include "core/processing_cancellation.h"
 #include "gpu/compute_denoise.h"
@@ -17,6 +18,7 @@
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/photo_bands.h"
 #include "gpu/photo_film_optics_shader.h"
+#include "gpu/photo_spot_heal_shader.h"
 #include "gpu/photo_local_masks_shader.h"
 #include "gpu/photo_tone_curve_shader.h"
 #include <d3d11.h>
@@ -69,27 +71,6 @@ template <typename T>
 inline uint64_t fnvHashVal(uint64_t h, const T& value) noexcept {
     static_assert(std::is_trivially_copyable_v<T>);
     return fnvHashAppend(h, &value, sizeof(T));
-}
-inline uint64_t fnvHashSpotHeal(uint64_t h, const SpotHealOptions& sh) noexcept {
-    const uint32_t count = static_cast<uint32_t>(sh.items.size());
-    h = fnvHashVal(h, count);
-    for (const auto& item : sh.items) {
-        h = fnvHashVal(h, item.mode);
-        h = fnvHashVal(h, item.shape);
-        h = fnvHashVal(h, item.enabled);
-        h = fnvHashVal(h, item.radius);
-        h = fnvHashVal(h, item.feather);
-        h = fnvHashVal(h, item.opacity);
-        h = fnvHashVal(h, item.sourceMode);
-        h = fnvHashVal(h, item.target);
-        h = fnvHashVal(h, item.source);
-        const uint32_t pCount = static_cast<uint32_t>(item.points.size());
-        h = fnvHashVal(h, pCount);
-        if (pCount > 0u) {
-            h = fnvHashAppend(h, item.points.data(), pCount * sizeof(item.points[0]));
-        }
-    }
-    return h;
 }
 void fillChromaGaussianHalfWeights(float sigma, int radius, float weights[7][4]) noexcept {
     for (int i = 0; i < 7; ++i)
@@ -301,6 +282,7 @@ struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11ComputeShader> shader, spatialShader, filterRgbShader, filterProxyShader;
+    ComPtr<ID3D11ComputeShader> spotHealShader;
     ComPtr<ID3D11ComputeShader> basicFieldShader, geometryShader, outputSharpenShader, quantizeTpdfShader;
     ComPtr<ID3D11ComputeShader> atmoAnalysisShader, atmoMinHShader, atmoMinVShader, atmoDarkHistShader;
     ComPtr<ID3D11ComputeShader> atmoFindThreshShader, atmoSumPartialsShader, atmoFinalizeAirShader;
@@ -321,12 +303,13 @@ struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11RasterizerState> surfaceRasterizer;
     ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, filterConstants;
     ComPtr<ID3D11Buffer> basicFieldConstants, atmoConstants, chromaConstants, geometryConstants, outputPostConstants;
-    ComPtr<ID3D11Buffer> localMaskConstants;
-    ComPtr<ID3D11Buffer> surfaceConstants;
+    ComPtr<ID3D11Buffer> surfaceConstants, spotHealConstants, localMaskConstants;
     ComPtr<ID3D11Buffer> staging;
     Buffer source, tileSource, processing[2], resized, geomOut, uint8Out, film, basicField;
     Buffer basicBaseField, basicTmpField, basicScratchField;
     Buffer dcpData, dcpInvalid, spAux1, spAux2, spField;
+    Buffer spotHealDesc, spotHealAux;
+    uint64_t spotHealGpuKey = 0;
     Buffer localMaskDesc, localMaskWork0, localMaskWork1, localMaskAux;
     uint64_t localMaskDescHash = 0;
     bool localMaskDescNeedsSample = false;
@@ -1324,7 +1307,7 @@ struct D3D11PhotoRenderer::Impl {
         allocateTyped(basicBaseField, bfCount, sizeof(float) * 2, true);
         allocateTyped(basicField, bfCount, sizeof(float) * 2, true);
         uint64_t bfKey = 0;
-        if (sourceRev != 0) {
+        if (sourceRev != 0 && !params.spotHeal.active() && !params.basicToneGpuAfterCalibration) {
             bfKey = 14695981039346656037ull;
             bfKey = fnvHashVal(bfKey, sourceRev);
             bfKey = fnvHashVal(bfKey, srcW);
@@ -1333,7 +1316,7 @@ struct D3D11PhotoRenderer::Impl {
             bfKey = fnvHashVal(bfKey, fh);
             bfKey = fnvHashVal(bfKey, toSrgb);
             bfKey = fnvHashVal(bfKey, unitWb);
-            bfKey = fnvHashSpotHeal(bfKey, params.spotHeal);
+            bfKey = fnvHashVal(bfKey, sony2fuji::fnvHashSpotHeal(params.spotHeal));
         }
         const bool bfHit = bfKey != 0 && bfKey == basicFieldGpuKey &&
             basicBaseField.bytes >= bfCount * sizeof(float) * 2;
@@ -1538,6 +1521,32 @@ struct D3D11PhotoRenderer::Impl {
         outTemplate.flags[3] = 0u;
     }
 
+    void ensureSpotHealShader() {
+        compileShaderEntry(spotHealShader, "RawLab spot heal shader", kD3DSpotHealShader, "main");
+        createCbBuffer(sizeof(D3DSpotHealGpuParams), spotHealConstants);
+    }
+    void dispatchSpotHeal(D3DSpotHealGpuParams sp, Buffer& srcBuf, Buffer& dstBuf, uint32_t gw, uint32_t gh) {
+        checkProcessingCancellation();
+        allocate(dstBuf, static_cast<size_t>(sp.width) * sp.height, true);
+        context->UpdateSubresource(spotHealConstants.Get(), 0, nullptr, &sp, 0, 0);
+        context->CSSetShader(spotHealShader.Get(), nullptr, 0);
+        ID3D11Buffer* cb = spotHealConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* srvs[3] = {
+            srcBuf.srv.Get(),
+            spotHealDesc.srv.Get(),
+            spotHealAux.srv.Get()
+        };
+        context->CSSetShaderResources(0, 3, srvs);
+        ID3D11UnorderedAccessView* uav = dstBuf.uav.Get();
+        context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+        context->Dispatch((gw + 15u) / 16u, (gh + 15u) / 16u, 1u);
+        ID3D11ShaderResourceView* emptySrvs[3]{};
+        ID3D11UnorderedAccessView* emptyUav = nullptr;
+        context->CSSetShaderResources(0, 3, emptySrvs);
+        context->CSSetUnorderedAccessViews(0, 1, &emptyUav, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
     void ensureChromaShaders() {
         createCbBuffer(sizeof(D3DChromaGpuParams), chromaConstants);
         compileShaderEntry(chromaRgbToLabShader, "RawLab chroma shader", kD3DChromaShader, "chromaRgbToLab");
@@ -1998,6 +2007,7 @@ struct D3D11PhotoRenderer::Impl {
             chromaTmp2.bytes + chromaTmp3.bytes + chromaScA.bytes + chromaScB.bytes +
             chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
             chromaTileNoise.bytes + chromaProfile.bytes +
+            spotHealDesc.bytes + spotHealAux.bytes +
             localMaskDesc.bytes + localMaskWork0.bytes + localMaskWork1.bytes + localMaskAux.bytes +
             surfaceStatsTotals.bytes + surfaceStatsClipDummy.bytes + surfaceStatsClipOut.bytes;
     }
@@ -2031,6 +2041,9 @@ struct D3D11PhotoRenderer::Impl {
         spAux1 = {};
         spAux2 = {};
         spField = {};
+        spotHealDesc = {};
+        spotHealAux = {};
+        spotHealGpuKey = 0;
         filterProxyA = {};
         filterProxyTmp = {};
         filterProxyCore = {};
@@ -2122,23 +2135,6 @@ bool D3D11PhotoRenderer::isReadyForQuery() const noexcept {
     return impl_ != nullptr || (!initUnavailable_ && retry_.ready(d3d11RetryNow()));
 }
 
-bool D3D11PhotoRenderer::fitsDefaultResidentBudget(uint32_t w, uint32_t h) noexcept {
-    size_t count = 0;
-    if (w > 65535u || h > 65535u || !checkedPixelCount(w, h, &count)) {
-        return false;
-    }
-    return count * sizeof(RGB) <= kPhotoTileBytes;
-}
-
-bool D3D11PhotoRenderer::fitsResidentBudget(uint32_t w, uint32_t h) const noexcept {
-    size_t count = 0;
-    if (w > 65535u || h > 65535u || !checkedPixelCount(w, h, &count)) {
-        return false;
-    }
-    const size_t budget = impl_ ? impl_->residentBudget : kPhotoTileBytes;
-    return count * sizeof(RGB) <= budget;
-}
-
 void D3D11PhotoRenderer::releaseSourceCache() noexcept {
     if (impl_) {
         impl_->releaseSourceCache();
@@ -2192,6 +2188,29 @@ bool D3D11PhotoRenderer::adapterLuid(uint32_t& outLow, int32_t& outHigh) const n
 
 bool D3D11PhotoRenderer::isHardwareAdapter() const noexcept {
     return impl_ && impl_->device && !impl_->isSoftwareAdapter;
+}
+
+bool D3D11PhotoRenderer::fitsDefaultResidentBudget(uint32_t width, uint32_t height) noexcept {
+    if (width == 0u || height == 0u || width > 65535u || height > 65535u) {
+        return false;
+    }
+    size_t count = 0;
+    if (!checkedPixelCount(width, height, &count)) {
+        return false;
+    }
+    return count * sizeof(RGB) <= kPhotoTileBytes;
+}
+
+bool D3D11PhotoRenderer::fitsResidentBudget(uint32_t width, uint32_t height) const noexcept {
+    if (width == 0u || height == 0u || width > 65535u || height > 65535u) {
+        return false;
+    }
+    size_t count = 0;
+    if (!checkedPixelCount(width, height, &count)) {
+        return false;
+    }
+    const size_t budget = impl_ ? impl_->residentBudget : kPhotoTileBytes;
+    return count * sizeof(RGB) <= budget;
 }
 
 bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
@@ -2510,7 +2529,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.sourceWidth = input.width;
                 c.sourceHeight = input.height;
             }
-            if (buildBasicFieldOnGpu) {
+            if (buildBasicFieldOnGpu && !params.hasPreLookLinearStages()) {
                 const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
                 const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
                 c.buildBasicFieldGpu(c.source, inputW, inputH, gpuBasicFieldW, gpuBasicFieldH,
@@ -2555,7 +2574,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 dehazeKey = fnvHashVal(dehazeKey, params.basicTone);
                 dehazeKey = fnvHashVal(dehazeKey, params.defringe);
                 dehazeKey = fnvHashVal(dehazeKey, hashLocalMaskStack(params.localMasks));
-                dehazeKey = fnvHashSpotHeal(dehazeKey, params.spotHeal);
+                dehazeKey = fnvHashVal(dehazeKey, fnvHashSpotHeal(params.spotHeal));
                 dehazeKey = fnvHashVal(dehazeKey, params.roiMap);
                 const void* lutPtr = params.lut.get();
                 const void* dcpPtr = params.dcp.get();
@@ -2624,7 +2643,191 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 cur = &dst;
             };
 
-            if (defringeActive || params.hasPreLookLinearStages()) {
+            if (params.hasPreLookLinearStages()) {
+                // [2] Matrix * exposureWB only (Calibration & BasicToneV3 deferred past SpotHeal [3]).
+                Parameters pStage2 = p;
+                pStage2.basicV3[1] = 0u;
+                ColorScienceGpuParams csZero = csParams;
+                csZero.csFlags[0] = 0u;
+                c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csZero, 0, 0);
+                Buffer& stage2Dst = nextSlot();
+                c.dispatch(*cur, stage2Dst, pStage2, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 1u);
+                cur = &stage2Dst;
+
+                if (params.spotHeal.active()) {
+                    std::vector<ResolvedSpotHealItem> localResolved;
+                    const std::vector<ResolvedSpotHealItem>* resolvedPtr = params.resolvedSpotHeal.get();
+                    if (!resolvedPtr || resolvedPtr->size() != params.spotHeal.items.size()) {
+                        bool needGuide = false;
+                        for (const auto& item : params.spotHeal.items) {
+                            if (item.active() && item.sourceMode == SpotHealSourceMode::Auto) {
+                                needGuide = true;
+                                break;
+                            }
+                        }
+                        ImageData linearGuide;
+                        if (needGuide && input.pixels != nullptr && input.width > 0 && input.height > 0) {
+                            const int longest = std::max(input.width, input.height);
+                            const float gs = (longest > 512) ? (512.0f / static_cast<float>(longest)) : 1.0f;
+                            const uint32_t gw = std::max(1u, static_cast<uint32_t>(std::lround(input.width * gs)));
+                            const uint32_t gh = std::max(1u, static_cast<uint32_t>(std::lround(input.height * gs)));
+                            linearGuide = downsampleSpotHealGuide(input.pixels, input.width, input.height, gw, gh);
+                            for (auto& px : linearGuide.pixels) {
+                                RGB q = ColorConverter::applyMatrix(px, toSrgb);
+                                px = RGB(q.r * p.exposureStrength[0], q.g * p.exposureStrength[1], q.b * p.exposureStrength[2]);
+                            }
+                        }
+                        resolveSpotHealSources(linearGuide, params.spotHeal, params.roiMap, localResolved);
+                        resolvedPtr = &localResolved;
+                    }
+                    const auto packedSpot = packSpotHealGpuDescriptor(
+                        pw, ph, params.roiMap, params.spotHeal, *resolvedPtr, params.spotHealAuxPatches.get());
+                    if (packedSpot.valid && !packedSpot.items.empty()) {
+                        c.ensureSpotHealShader();
+                        if (c.spotHealGpuKey != packedSpot.hash ||
+                            c.spotHealDesc.bytes < packedSpot.descWords.size() * sizeof(uint32_t)) {
+                            c.allocateTyped(c.spotHealDesc, packedSpot.descWords.size(), sizeof(uint32_t), false);
+                            c.writeBytes(c.spotHealDesc, packedSpot.descWords.data(), packedSpot.descWords.size() * sizeof(uint32_t));
+                            if (!packedSpot.auxPixels.empty()) {
+                                c.allocateTyped(c.spotHealAux, packedSpot.auxPixels.size(), sizeof(float), false);
+                                c.writeBytes(c.spotHealAux, packedSpot.auxPixels.data(), packedSpot.auxPixels.size() * sizeof(float));
+                            } else {
+                                const float dummyZero = 0.0f;
+                                c.allocateTyped(c.spotHealAux, 1u, sizeof(float), false);
+                                c.writeBytes(c.spotHealAux, &dummyZero, sizeof(float));
+                            }
+                            c.spotHealGpuKey = packedSpot.hash;
+                        }
+                        if (packedSpot.items.size() == 1u) {
+                            const auto& gi = packedSpot.items[0];
+                            Buffer& dst = nextSlot();
+                            c.dispatchSpotHeal({3u, 0u, pw, ph, gi.bboxX0, gi.bboxY0, gi.bboxX1, gi.bboxY1},
+                                *cur, dst, pw, ph);
+                            cur = &dst;
+                        } else {
+                            Buffer& initDst = nextSlot();
+                            c.dispatchSpotHeal({0u, 0u, pw, ph, 0u, 0u, pw, ph}, *cur, initDst, pw, ph);
+                            for (size_t k = 0; k < packedSpot.items.size(); ++k) {
+                                const auto& gi = packedSpot.items[k];
+                                const uint32_t bw = gi.bboxX1 - gi.bboxX0;
+                                const uint32_t bh = gi.bboxY1 - gi.bboxY0;
+                                Buffer& dst = nextSlot();
+                                c.dispatchSpotHeal({2u, static_cast<uint32_t>(k), pw, ph, gi.bboxX0, gi.bboxY0, gi.bboxX1, gi.bboxY1},
+                                    *cur, dst, bw, bh);
+                                cur = &dst;
+                                if (k + 1u < packedSpot.items.size()) {
+                                    Buffer& syncDst = nextSlot();
+                                    c.dispatchSpotHeal({1u, 0u, pw, ph, gi.bboxX0, gi.bboxY0, gi.bboxX1, gi.bboxY1},
+                                        *cur, syncDst, bw, bh);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // [4a] Calibration & deferred BasicToneV3 after SpotHeal [3].
+                Parameters pId = p;
+                for (int r = 0; r < 3; ++r) {
+                    for (int col = 0; col < 3; ++col) {
+                        pId.toSrgb[r][col] = (r == col) ? 1.0f : 0.0f;
+                    }
+                }
+                pId.exposureStrength[0] = 1.0f;
+                pId.exposureStrength[1] = 1.0f;
+                pId.exposureStrength[2] = 1.0f;
+                static const ColorConverter::Matrix3x3 idMat{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+                const uint32_t postFieldW = std::min(pw, gpuBasicFieldW);
+                const uint32_t postFieldH = std::min(ph, gpuBasicFieldH);
+                pId.basicV3[2] = postFieldW;
+                pId.basicV3[3] = postFieldH;
+                if (buildBasicFieldOnGpu) {
+                    pId.basicV3[1] = 1u;
+                }
+
+                if (params.basicToneGpuAfterCalibration) {
+                    if ((csParams.csFlags[0] & 1u) != 0u) {
+                        c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
+                        Parameters pCal = pId;
+                        pCal.basicV3[1] = 0u;
+                        Buffer& calDst = nextSlot();
+                        c.dispatch(*cur, calDst, pCal, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
+                        cur = &calDst;
+                    }
+                    if (buildBasicFieldOnGpu) {
+                        c.buildBasicFieldGpu(*cur, pw, ph, postFieldW, postFieldH, idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
+                    }
+                    ColorScienceGpuParams csNoCalib = csParams;
+                    csNoCalib.csFlags[0] = 0u;
+                    c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csNoCalib, 0, 0);
+                } else {
+                    if (buildBasicFieldOnGpu) {
+                        c.buildBasicFieldGpu(*cur, pw, ph, postFieldW, postFieldH, idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
+                    }
+                    c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
+                }
+
+                if (defringeActive || params.localMasks.active()) {
+                    Buffer& preDst = nextSlot();
+                    c.dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
+                    cur = &preDst;
+                    if (defringeActive) {
+                        SpatialGpuParams spDefringe{};
+                        spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                        fillSpatialDefringeParams(params.defringe, spDefringe);
+                        Buffer& defDst = nextSlot();
+                        c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
+                        cur = &defDst;
+                    }
+                    if (params.localMasks.active()) {
+                        c.runLocalMasksResident(cur, nextSlot, pw, ph, params);
+                    }
+                    if (dehazeActive) {
+                        Buffer& lookDst = nextSlot();
+                        c.dispatch(*cur, lookDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 2u);
+                        cur = &lookDst;
+                        if (useDcp && c.hasDcpInvalid()) {
+                            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
+                        applyDehazeResident();
+                        Buffer& toneDst = nextSlot();
+                        c.dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
+                        cur = &toneDst;
+                    } else {
+                        Buffer& lookToneDst = nextSlot();
+                        c.dispatch(*cur, lookToneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 5u);
+                        cur = &lookToneDst;
+                        if (useDcp && c.hasDcpInvalid()) {
+                            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
+                    }
+                } else if (dehazeActive) {
+                    Buffer& preDst = nextSlot();
+                    c.dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 4u);
+                    cur = &preDst;
+                    if (useDcp && c.hasDcpInvalid()) {
+                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                        OutputDebugStringA(outcome.message.c_str());
+                        return false;
+                    }
+                    applyDehazeResident();
+                    Buffer& toneDst = nextSlot();
+                    c.dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
+                    cur = &toneDst;
+                } else {
+                    Buffer& dst = nextSlot();
+                    c.dispatch(*cur, dst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 0u);
+                    cur = &dst;
+                    if (useDcp && c.hasDcpInvalid()) {
+                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                        OutputDebugStringA(outcome.message.c_str());
+                        return false;
+                    }
+                }
+            } else if (defringeActive) {
                 Buffer& preDst = nextSlot();
                 c.dispatch(*cur, preDst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 1u);
                 cur = &preDst;

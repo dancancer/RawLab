@@ -27,10 +27,11 @@ struct ActiveFeatures {
     bool channelCurves = false;
     bool defringe = false;
     bool sharpenV2Luminance = false;
+    bool spotHeal = false;
     bool localMasks = false;
 
+    bool hasPreLookOps() const noexcept { return spotHeal || localMasks; }
     bool neighborhood() const noexcept { return atmosphere || basicTone; }
-    bool hasPreLookOps() const noexcept { return localMasks; }
     // 无 GPU 后端时这些算子把整条链留在 CPU；有后端时它们开启也会让查找表改在 CPU 上执行。
     bool stagedOperatorActive() const noexcept {
         return neighborhood() || basicControls || hsl || toneControls || colorGrading || calibration ||

@@ -422,6 +422,10 @@ public:
         ProcessingMigrationResult& outResult
     );
 
+    void clearViewportRawCache() noexcept;
+    void releaseWorkspaces() noexcept;
+    void releaseCaches() noexcept;
+
     struct MaskOverlayOptions {
         int32_t layerIndex = -1;
         const char* layerId = nullptr;
@@ -466,8 +470,6 @@ private:
     );
 
     // pipeline_helpers.cpp / pipeline_raw.cpp / pipeline_io.cpp cache lifecycle
-    void releaseWorkspaces();
-    void releaseCaches();
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
@@ -534,7 +536,6 @@ private:
         float exposure,
         const RGB& wb
     );
-    void clearViewportRawCache() noexcept;
 
     // pipeline_ai.cpp
     RenderStatus recordAiError(RenderStatus status, const char* message) noexcept;

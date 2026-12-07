@@ -186,10 +186,17 @@ RenderStatus Pipeline::loadRawImage(
         rawCache_->resetDecodedRawCache();
         clearViewportRawCache();
         if (fieldCaches_) {
+            fieldCaches_->spotHealCache.reset();
             fieldCaches_->localMaskCache.reset();
             fieldCaches_->lastSourceIdentityKey = 0;
         }
-        if (runtime_) runtime_->releaseGpuSourceCaches();
+        if (viewportCache_) {
+            viewportCache_->roiGuideCache = {};
+        }
+        if (runtime_) {
+            runtime_->releaseGpuSourceCaches();
+            runtime_->releaseGpuWorkspaces();
+        }
         if (!rawCache_->rawProcessor || rawCache_->processorKey != fileKey) {
             rawCache_->rawProcessor.reset();
             rawCache_->processorKey.clear();

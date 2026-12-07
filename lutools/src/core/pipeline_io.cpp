@@ -320,10 +320,9 @@ RenderStatus Pipeline::finishOutput(
                 rawCache_->resetProcessorAndWbValidity();
                 if (fieldCaches_) fieldCaches_->lastSourceIdentityKey = 0;
             }
-            if (runtime_) {
-                runtime_->releaseGpuSourceCaches();
-                runtime_->releaseGpuWorkspaces();
-            }
+            if (fieldCaches_) fieldCaches_->spotHealCache.reset();
+            if (runtime_) runtime_->releaseGpuSourceCaches();
+            releaseWorkspaces();
         }
     }
     if (!gpuAppliedGeometry && !gpuWroteDirectBuffer) {

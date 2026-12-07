@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory(prefix='rawlab-gles-shader-') as directory:
     for flag, name in (
         ([], 'photo.comp'),
         (['--spatial'], 'spatial.comp'),
+        (['--spot-heal'], 'spot_heal.comp'),
         (['--local-masks'], 'local_masks.comp'),
         (['--local-blur'], 'local_blur.comp'),
     ):
@@ -28,4 +29,4 @@ with tempfile.TemporaryDirectory(prefix='rawlab-gles-shader-') as directory:
         with shader.open('wb') as stream:
             subprocess.run([str(exporter), *flag], stdout=stream, check=True)
         subprocess.run([args.validator, '-S', 'comp', str(shader)], check=True)
-print('PASS GLES photo, DCP, spatial, tone, grading and curve shaders compile')
+print('PASS GLES photo, DCP, spatial, spot-heal, tone, grading and curve shaders compile')

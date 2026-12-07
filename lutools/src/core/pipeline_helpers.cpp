@@ -140,7 +140,7 @@ RenderStatus Pipeline::sampleToneCurveV2(
     }
 }
 
-void Pipeline::releaseWorkspaces() {
+void Pipeline::releaseWorkspaces() noexcept {
     if (fieldCaches_) {
         fieldCaches_->localMaskCache.reset();
     }
@@ -153,10 +153,11 @@ void Pipeline::releaseWorkspaces() {
     }
 }
 
-void Pipeline::releaseCaches() {
+void Pipeline::releaseCaches() noexcept {
     if (fieldCaches_) {
         fieldCaches_->basicToneFieldCache = {};
         fieldCaches_->localMaskCache.reset();
+        fieldCaches_->spotHealCache.reset();
         fieldCaches_->lastSourceIdentityKey = 0;
     }
     if (viewportCache_) {
@@ -190,11 +191,19 @@ uint64_t Pipeline::computeSourceIdentityKey(
     };
 
     mixU64(static_cast<uint64_t>(params.inputType));
+    mixU64(runtime_ ? runtime_->rawRevision : 0ULL);
     if (params.inputType == RenderInputType::Raw) {
         if (rawCache_) {
             mixStr(rawCache_->rawKey);
         }
         mixStr(params.inputPath);
+        if (!params.inputPath.empty()) {
+            std::error_code ec;
+            const auto sz = std::filesystem::file_size(params.inputPath, ec);
+            if (!ec) mixU64(static_cast<uint64_t>(sz));
+            const auto mt = std::filesystem::last_write_time(params.inputPath, ec);
+            if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
+        }
     } else if (params.inputPixels && params.inputWidth > 0 && params.inputHeight > 0) {
         size_t bpp = 3u;
         switch (params.inputPixelFormat) {
@@ -217,8 +226,8 @@ uint64_t Pipeline::computeSourceIdentityKey(
         h ^= bytes[total - 1u];
         h *= 1099511628211ULL;
     }
-    mixU64(static_cast<uint64_t>(cs));
-    mixU64(isLinear ? 1u : 0u);
+    mixU64(static_cast<uint64_t>(params.inputType == RenderInputType::Raw ? cs : params.inputColorSpace));
+    mixU64((params.inputType == RenderInputType::Raw ? isLinear : params.inputIsLinear) ? 1u : 0u);
     return h;
 }
 
@@ -276,6 +285,7 @@ uint64_t Pipeline::computeGuideAppearanceKey(
         mixF32(state_->displayLensMetadata.aperture);
         mixF32(state_->displayLensMetadata.cropFactor);
         mixU64(state_->displayLensMetadata.embeddedGeometry ? 1u : 0u);
+        mixU64(state_->displayLensOrientation);
     }
     return h;
 }
@@ -283,6 +293,10 @@ uint64_t Pipeline::computeGuideAppearanceKey(
 void Pipeline::syncSourceIdentityKey(uint64_t key) {
     if (fieldCaches_ && fieldCaches_->lastSourceIdentityKey != key) {
         fieldCaches_->localMaskCache.reset();
+        fieldCaches_->spotHealCache.reset();
+        if (viewportCache_) {
+            viewportCache_->roiGuideCache = {};
+        }
         fieldCaches_->lastSourceIdentityKey = key;
         if (runtime_) {
             runtime_->releaseGpuWorkspaces();

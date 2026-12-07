@@ -55,6 +55,9 @@ struct CpuStagePass {
     DehazeAnalysis* dehaze = nullptr;
     ClarityField* clarity = nullptr;
     FilmOpticsField* filmOptics = nullptr;
+    const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr;
+    std::vector<ResolvedSpotHealItem>* resolvedSpotHealOut = nullptr;
+    const SpotHealAuxPatchSet* spotHealAuxPatches = nullptr;
 };
 
 // 引导图只构建细节阶段的分析场：清晰度场取清晰度之前的像素，胶片光学场取纹理之后的像素。

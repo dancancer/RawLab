@@ -167,6 +167,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
         [](const auto& curve) { return curve.active(); });
     features_.defringe = state.defringe.active();
     features_.sharpenV2Luminance = state.sharpenV2.luminanceV2 && local_.sharpening > 0.0f;
+    features_.spotHeal = state.spotHeal.active();
     features_.localMasks = state.localMasks.active();
 
     // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
@@ -447,6 +448,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             rawCache.resetDecodedRawCache();
             rawCache.resetProcessorAndWbValidity();
             caches.basicToneFieldCache = {};
+            caches.spotHealCache.reset();
             caches.localMaskCache.reset();
             caches.lastSourceIdentityKey = 0;
             viewport.clearViewportRawCache();
@@ -693,23 +695,101 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.clarityCache = &caches.clarityField;
     local_.displayInput = displayInput_;
 
+    if (features_.spotHeal) {
+        bool hasAuto = false;
+        for (const auto& item : state.spotHeal.items) {
+            if (item.active() && item.sourceMode == SpotHealSourceMode::Auto) {
+                hasAuto = true;
+                break;
+            }
+        }
+        if (!hasAuto) {
+            auto resolved = std::make_shared<std::vector<ResolvedSpotHealItem>>();
+            resolveSpotHealSources(ImageData{}, state.spotHeal, SubRectMap{}, *resolved);
+            local_.resolvedSpotHeal = resolved;
+        } else {
+            const bool useViewportSrc = gpuSourceIsViewportRaw_ && !viewport.viewportRawCache.empty();
+            const bool useFullRawSrc = !useViewportSrc &&
+                (gpuSourceIsFullRaw_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview_)) &&
+                !rawCache.rawCache.empty();
+            const RGB* guideSrc = useViewportSrc ? viewport.viewportRawCache.data()
+                : (useFullRawSrc ? rawCache.rawCache.data() : image_.pixels.data());
+            const int srcW = useViewportSrc ? viewport.viewportRawCache.width
+                : (useFullRawSrc ? rawCache.rawCache.width : image_.width);
+            const int srcH = useViewportSrc ? viewport.viewportRawCache.height
+                : (useFullRawSrc ? rawCache.rawCache.height : image_.height);
+
+            uint64_t spotBaseKey = caches.lastSourceIdentityKey;
+            detail_source_identity::fnvMixPod(spotBaseKey,
+                pipeline_.computeGuideAppearanceKey(local_, wb_, exposure_));
+            const uint64_t appearanceKey = computeSpotHealGuideAppearanceKey(
+                spotBaseKey, wb_, exposure_, state.waveletDenoise, state.processingVersion,
+                local_.hasCustomToSrgb, local_.hasCustomToSrgb ? &local_.customToSrgb : nullptr);
+            const uint64_t spotHash = fnvHashSpotHeal(state.spotHeal);
+            if (caches.spotHealCache.valid &&
+                caches.spotHealCache.sourceIdentityKey == appearanceKey &&
+                caches.spotHealCache.targetKind == SpotHealTargetKind::FullFrame &&
+                caches.spotHealCache.workingWidth == srcW &&
+                caches.spotHealCache.workingHeight == srcH &&
+                caches.spotHealCache.spotHealHash == spotHash &&
+                caches.spotHealCache.resolved) {
+                local_.resolvedSpotHeal = caches.spotHealCache.resolved;
+            } else if (guideSrc && srcW > 0 && srcH > 0) {
+                const int longest = std::max(srcW, srcH);
+                const float gScale = (longest > 512) ? (512.0f / static_cast<float>(longest)) : 1.0f;
+                const int gw = std::max(1, static_cast<int>(std::lround(static_cast<float>(srcW) * gScale)));
+                const int gh = std::max(1, static_cast<int>(std::lround(static_cast<float>(srcH) * gScale)));
+                ImageData guide = resizeBilinear(guideSrc, srcW, srcH, static_cast<uint32_t>(gw), static_cast<uint32_t>(gh));
+                const auto guideToSrgb = local_.hasCustomToSrgb
+                    ? local_.customToSrgb
+                    : ColorConverter::getConversionMatrix(colorSpace_, ColorSpace::sRGB);
+                const bool applyGuideMatrix = local_.hasCustomToSrgb || colorSpace_ != ColorSpace::sRGB;
+                const RGB expWB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
+                for (auto& px : guide.pixels) {
+                    RGB p = applyGuideMatrix ? ColorConverter::applyMatrix(px, guideToSrgb) : px;
+                    p.r *= expWB.r;
+                    p.g *= expWB.g;
+                    p.b *= expWB.b;
+                    px = p;
+                }
+                auto resolved = std::make_shared<std::vector<ResolvedSpotHealItem>>();
+                resolveSpotHealSources(guide, state.spotHeal, SubRectMap{}, *resolved);
+                caches.spotHealCache.valid = true;
+                caches.spotHealCache.sourceIdentityKey = appearanceKey;
+                caches.spotHealCache.targetKind = SpotHealTargetKind::FullFrame;
+                caches.spotHealCache.workingWidth = srcW;
+                caches.spotHealCache.workingHeight = srcH;
+                caches.spotHealCache.spotHealHash = spotHash;
+                caches.spotHealCache.resolved = resolved;
+                local_.resolvedSpotHeal = resolved;
+            }
+        }
+    }
+
     if (basicToneActive && (gpuPipeline_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
         const float wbScale = (wb_.g > 0.0f && std::isfinite(wb_.g)) ? wb_.g : 1.0f;
         const RGB unitWB(wb_.r / wbScale, wb_.g / wbScale, wb_.b / wbScale);
         const float scalarExposure = exposure_ * wbScale;
         const bool fieldAfterCalibration = local_.inputType == RenderInputType::DisplayBuffer && state.cameraCalibration.active();
+        local_.basicToneGpuAfterCalibration = fieldAfterCalibration;
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
-        const bool gpuBasicOnGpu = gpuPipeline_ && !fieldAfterCalibration && std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+        const bool gpuBasicOnGpu = gpuPipeline_ && (!fieldAfterCalibration || local_.hasPreLookLinearStages()) &&
+            std::isfinite(scalarExposure) && scalarExposure > 0.0f;
 #else
         const bool gpuBasicOnGpu = false;
 #endif
         if (gpuBasicOnGpu) {
             local_.computeBasicToneFieldOnGpu = true;
-            local_.basicToneGpuUnitWB = unitWB;
-            local_.basicToneGpuScalarExposure = scalarExposure;
+            if (features_.spotHeal) {
+                local_.basicToneGpuUnitWB = RGB{1.0f, 1.0f, 1.0f};
+                local_.basicToneGpuScalarExposure = 1.0f;
+            } else {
+                local_.basicToneGpuUnitWB = unitWB;
+                local_.basicToneGpuScalarExposure = scalarExposure;
+            }
             local_.basicToneFieldBuildCounter = &caches.basicToneFieldBuildCount;
             local_.basicToneField.reset();
-        } else {
+        } else if (!features_.spotHeal) {
             ensureCpuBasicToneField();
         }
     }

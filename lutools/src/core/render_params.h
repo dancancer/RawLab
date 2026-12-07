@@ -165,6 +165,11 @@ struct RenderParams {
     DefringeOptions defringe{};
     LocalMaskStackOptions localMasks{};
     SpotHealOptions spotHeal{};
+    std::shared_ptr<const std::vector<ResolvedSpotHealItem>> resolvedSpotHeal;
+    std::shared_ptr<const SpotHealAuxPatchSet> spotHealAuxPatches;
+    bool hasPreLookLinearStages() const noexcept {
+        return spotHeal.active() || localMasks.active();
+    }
     int atmosphereSourceWidth = 0;
     int atmosphereSourceHeight = 0;
     ProcessingVersion processingVersion = ProcessingVersion::C5V2;
@@ -213,10 +218,6 @@ struct RenderParams {
 
     const LocalMaskPreparedAnchors* precomputedLocalMaskAnchors = nullptr;
 
-    bool hasPreLookLinearStages() const noexcept {
-        return spotHeal.active() || localMasks.active();
-    }
-
     bool needsToneAdjustments() const noexcept {
         return exposureEV != 0.0f || brightness != 1.0f ||
                contrast != 1.0f || saturation != 1.0f ||
@@ -231,6 +232,9 @@ struct RenderParams {
     }
 
     bool validForGpu() const noexcept {
+        if (!spotHeal.valid() || !localMasks.valid()) {
+            return false;
+        }
         if (basicTone.active() && !computeBasicToneFieldOnGpu) {
             if (!std::isfinite(basicTone.highlights) || !std::isfinite(basicTone.shadows) ||
                 !basicToneField || basicToneField->empty()) {
