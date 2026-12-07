@@ -24,12 +24,26 @@ struct AdjustmentDock: View {
         VStack(spacing: 0) {
             GroupFlowLayout(spacing: 2, lineSpacing: 2) {
                 ForEach(groups) { groupButton($0) }
+                localEditButton(mode: .localMasks,
+                                title: L10n.text("局部蒙版"),
+                                changed: !model.settings.localMaskSettings.isEmpty,
+                                identifier: "group.localMasks",
+                                hdrDisabledReason: L10n.text("HDR 模式暂不支持局部蒙版。"))
+                localEditButton(mode: .spotHeal,
+                                title: L10n.text("污点修复"),
+                                changed: !model.settings.spotHealSettings.isEmpty,
+                                identifier: "group.spotHeal",
+                                hdrDisabledReason: L10n.text("HDR 模式暂不支持污点修复。"))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             Divider()
-            if let group = navigation.expandedGroup, groups.contains(group) {
+            if model.localEditMode == .localMasks, model.geometryDraft == nil, !model.quickPresetsVisible {
+                LocalMaskInspector(model: model, resetVersion: resetVersion)
+            } else if model.localEditMode == .spotHeal, model.geometryDraft == nil, !model.quickPresetsVisible {
+                SpotHealInspector(model: model, resetVersion: resetVersion)
+            } else if let group = navigation.expandedGroup, groups.contains(group) {
                 if group == .looks && !model.settings.isHDREditing {
                     VStack(alignment: .leading, spacing: 3) {
                         parameterRow(.strength, title: L10n.text("外观强度"))
@@ -74,12 +88,21 @@ struct AdjustmentDock: View {
         }
         .onChange(of: navigation.tool) { _, _ in collapsedTool = nil; expandedOptics = nil }
         .frame(maxWidth: .infinity)
-        .environment(\.parameterInputScope, "\(model.file?.absoluteString ?? "").\(navigation.tool.rawValue)")
+        .environment(\.parameterInputScope, parameterInputScopeValue)
         .background(Color(nsColor: .windowBackgroundColor)).tint(.yellow)
     }
 
+    private var parameterInputScopeValue: String {
+        let base = model.file?.absoluteString ?? ""
+        switch model.localEditMode {
+        case .none: return "\(base).\(navigation.tool.rawValue)"
+        case .localMasks: return "\(base).localMasks.\(model.selectedMaskLayerID ?? "")"
+        case .spotHeal: return "\(base).spotHeal.\(model.selectedSpotHealID ?? "")"
+        }
+    }
+
     private func groupButton(_ group: EditorAdjustmentGroup) -> some View {
-        let active = navigation.expandedGroup == group
+        let active = model.localEditMode == .none && navigation.expandedGroup == group
         let changed = model.isAdjustmentModified(.group(group))
         return Button { model.selectAdjustmentGroup(group) } label: {
             HStack(spacing: 3) {
@@ -96,6 +119,29 @@ struct AdjustmentDock: View {
             .accessibilityValue([active ? L10n.text("已展开") : L10n.text("已收起"), changed ? L10n.text("已调整") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityAddTraits(active ? .isSelected : [])
             .help(L10n.format(active ? "收起%@组" : "展开%@组", group.title))
+    }
+
+    private func localEditButton(mode: MacLocalEditMode, title: String, changed: Bool,
+                                 identifier: String, hdrDisabledReason: String) -> some View {
+        let active = model.localEditMode == mode
+        let disabled = model.settings.isHDREditing
+        return Button {
+            model.selectLocalEditMode(active ? .none : mode)
+        } label: {
+            HStack(spacing: 3) {
+                Text(title).font(.system(size: 12, weight: .medium)).fixedSize()
+                Circle().fill(.yellow).frame(width: 3, height: 3).opacity(changed ? 1 : 0).accessibilityHidden(true)
+            }.padding(.horizontal, 5).frame(minHeight: 29)
+                .background(active ? Color.yellow.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(active ? Color.yellow : Color.primary)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .disabled(disabled)
+            .accessibilityIdentifier(identifier)
+            .accessibilityLabel(title)
+            .accessibilityValue([active ? L10n.text("已展开") : L10n.text("已收起"), changed ? L10n.text("已调整") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .help(disabled ? hdrDisabledReason : L10n.format(active ? "收起%@组" : "展开%@组", title))
     }
 
     @ViewBuilder private var lightSections: some View {

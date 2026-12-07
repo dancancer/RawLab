@@ -5149,6 +5149,310 @@
     "无法打开相机扫码，请改用手动连接 Wi-Fi。": {
       "formats": [],
       "source": "无法打开相机扫码，请改用手动连接 Wi-Fi。"
+    },
+    "上移图层": {
+      "formats": [],
+      "source": "上移图层"
+    },
+    "下移图层": {
+      "formats": [],
+      "source": "下移图层"
+    },
+    "不透明度": {
+      "formats": [],
+      "source": "不透明度"
+    },
+    "亮度上限": {
+      "formats": [],
+      "source": "亮度上限"
+    },
+    "亮度下限": {
+      "formats": [],
+      "source": "亮度下限"
+    },
+    "亮度范围": {
+      "formats": [],
+      "source": "亮度范围"
+    },
+    "亮部羽化": {
+      "formats": [],
+      "source": "亮部羽化"
+    },
+    "仅显示选中蒙版叠加": {
+      "formats": [],
+      "source": "仅显示选中蒙版叠加"
+    },
+    "仿制": {
+      "formats": [],
+      "source": "仿制"
+    },
+    "低饱和保护": {
+      "formats": [],
+      "source": "低饱和保护"
+    },
+    "低饱和阈值": {
+      "formats": [],
+      "source": "低饱和阈值"
+    },
+    "保护强度": {
+      "formats": [],
+      "source": "保护强度"
+    },
+    "修复": {
+      "formats": [],
+      "source": "修复"
+    },
+    "修复模式": {
+      "formats": [],
+      "source": "修复模式"
+    },
+    "全部清除": {
+      "formats": [],
+      "source": "全部清除"
+    },
+    "减去": {
+      "formats": [],
+      "source": "减去"
+    },
+    "删除标记": {
+      "formats": [],
+      "source": "删除标记"
+    },
+    "删除蒙版": {
+      "formats": [],
+      "source": "删除蒙版"
+    },
+    "删除选区": {
+      "formats": [],
+      "source": "删除选区"
+    },
+    "去雾": {
+      "formats": [],
+      "source": "去雾"
+    },
+    "反相": {
+      "formats": [],
+      "source": "反相"
+    },
+    "取样失败，请重试。": {
+      "formats": [],
+      "source": "取样失败，请重试。"
+    },
+    "取样源": {
+      "formats": [],
+      "source": "取样源"
+    },
+    "将清空当前照片的所有局部蒙版图层和调整。": {
+      "formats": [],
+      "source": "将清空当前照片的所有局部蒙版图层和调整。"
+    },
+    "将清空当前照片的所有污点修复与仿制标记。": {
+      "formats": [],
+      "source": "将清空当前照片的所有污点修复与仿制标记。"
+    },
+    "局部蒙版": {
+      "formats": [],
+      "source": "局部蒙版"
+    },
+    "布尔运算": {
+      "formats": [],
+      "source": "布尔运算"
+    },
+    "当前画笔笔触已达上限。": {
+      "formats": [],
+      "source": "当前画笔笔触已达上限。"
+    },
+    "当前蒙版画笔点数已达上限。": {
+      "formats": [],
+      "source": "当前蒙版画笔点数已达上限。"
+    },
+    "径向渐变": {
+      "formats": [],
+      "source": "径向渐变"
+    },
+    "手动源": {
+      "formats": [],
+      "source": "手动源"
+    },
+    "新建蒙版": {
+      "formats": [],
+      "source": "新建蒙版"
+    },
+    "旋转角度": {
+      "formats": [],
+      "source": "旋转角度"
+    },
+    "无效的局部蒙版参数": {
+      "formats": [],
+      "source": "无效的局部蒙版参数"
+    },
+    "无效的污点修复参数": {
+      "formats": [],
+      "source": "无效的污点修复参数"
+    },
+    "明度范围": {
+      "formats": [],
+      "source": "明度范围"
+    },
+    "暗部羽化": {
+      "formats": [],
+      "source": "暗部羽化"
+    },
+    "橡皮": {
+      "formats": [],
+      "source": "橡皮"
+    },
+    "正在取样…": {
+      "formats": [],
+      "source": "正在取样…"
+    },
+    "污点修复": {
+      "formats": [],
+      "source": "污点修复"
+    },
+    "污点修复数量已达上限。": {
+      "formats": [],
+      "source": "污点修复数量已达上限。"
+    },
+    "流量": {
+      "formats": [],
+      "source": "流量"
+    },
+    "浓度": {
+      "formats": [],
+      "source": "浓度"
+    },
+    "添加选区": {
+      "formats": [],
+      "source": "添加选区"
+    },
+    "清空笔触": {
+      "formats": [],
+      "source": "清空笔触"
+    },
+    "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。": {
+      "formats": [],
+      "source": "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。"
+    },
+    "点按照片取样亮度范围": {
+      "formats": [],
+      "source": "点按照片取样亮度范围"
+    },
+    "点按照片取样颜色范围": {
+      "formats": [],
+      "source": "点按照片取样颜色范围"
+    },
+    "画笔": {
+      "formats": [],
+      "source": "画笔"
+    },
+    "画笔大小": {
+      "formats": [],
+      "source": "画笔大小"
+    },
+    "画笔模式": {
+      "formats": [],
+      "source": "画笔模式"
+    },
+    "白色色阶": {
+      "formats": [],
+      "source": "白色色阶"
+    },
+    "相交": {
+      "formats": [],
+      "source": "相交"
+    },
+    "线性渐变": {
+      "formats": [],
+      "source": "线性渐变"
+    },
+    "绘制": {
+      "formats": [],
+      "source": "绘制"
+    },
+    "羽化 %.0f%% · 在照片上拖动起止控制点": {
+      "formats": [
+        "%.0f"
+      ],
+      "source": "羽化 {0}% · 在照片上拖动起止控制点"
+    },
+    "自动源": {
+      "formats": [],
+      "source": "自动源"
+    },
+    "自动蒙版": {
+      "formats": [],
+      "source": "自动蒙版"
+    },
+    "色彩容差": {
+      "formats": [],
+      "source": "色彩容差"
+    },
+    "蒙版 %d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "蒙版 {0}"
+    },
+    "蒙版叠加": {
+      "formats": [],
+      "source": "蒙版叠加"
+    },
+    "蒙版名称": {
+      "formats": [],
+      "source": "蒙版名称"
+    },
+    "蒙版强度": {
+      "formats": [],
+      "source": "蒙版强度"
+    },
+    "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。": {
+      "formats": [],
+      "source": "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。"
+    },
+    "过渡羽化": {
+      "formats": [],
+      "source": "过渡羽化"
+    },
+    "选区不透明度": {
+      "formats": [],
+      "source": "选区不透明度"
+    },
+    "重命名蒙版": {
+      "formats": [],
+      "source": "重命名蒙版"
+    },
+    "重置局部蒙版？": {
+      "formats": [],
+      "source": "重置局部蒙版？"
+    },
+    "重置污点修复？": {
+      "formats": [],
+      "source": "重置污点修复？"
+    },
+    "颜色范围": {
+      "formats": [],
+      "source": "颜色范围"
+    },
+    "黑色色阶": {
+      "formats": [],
+      "source": "黑色色阶"
+    },
+    "无": {
+      "formats": [],
+      "source": "无"
+    },
+    "%d 个图层": {
+      "formats": [
+        "%d"
+      ],
+      "source": "{0} 个图层"
+    },
+    "%d 处": {
+      "formats": [
+        "%d"
+      ],
+      "source": "{0} 处"
     }
   },
   "overrides": {
@@ -6157,14 +6461,6 @@
       "ja": "一度に選択できる原本は最大64枚、合計2 GiBまでです。",
       "zh-Hans": "每次最多选择 64 个原件，总大小不超过 2 GiB。"
     },
-    "添加": {
-      "de": "Hinzufügen",
-      "en": "Add",
-      "es": "Añadir",
-      "fr": "Ajouter",
-      "ja": "追加",
-      "zh-Hans": "添加"
-    },
     "清理原件": {
       "de": "Originale bereinigen",
       "en": "Clear originals",
@@ -6524,6 +6820,278 @@
       "fr": "Cet appareil photo requiert une authentification SSH interactive (keyboard-interactive), qui n’est pas encore prise en charge sur iOS.",
       "ja": "このカメラは対話型 SSH 認証（keyboard-interactive）が必要なため、現在の iOS 版では未対応です。",
       "es": "Esta cámara requiere autenticación SSH interactiva (keyboard-interactive), que aún no es compatible con iOS."
+    },
+    "仅显示选中蒙版叠加": {
+      "zh-Hans": "仅显示选中蒙版叠加",
+      "en": "Show Selected Mask Only",
+      "de": "Nur ausgewählte Maske anzeigen",
+      "fr": "Afficher uniquement le masque sélectionné",
+      "ja": "選択中のマスクのみ表示",
+      "es": "Mostrar solo máscara seleccionada"
+    },
+    "低饱和阈值": {
+      "zh-Hans": "低饱和阈值",
+      "en": "Low-Sat Threshold",
+      "de": "Schwellenwert geringe Sättigung",
+      "fr": "Seuil faible saturation",
+      "ja": "低彩度しきい値",
+      "es": "Umbral de baja saturación"
+    },
+    "全部清除": {
+      "zh-Hans": "全部清除",
+      "en": "Clear All",
+      "de": "Alle löschen",
+      "fr": "Tout effacer",
+      "ja": "すべて消去",
+      "es": "Borrar todo"
+    },
+    "删除标记": {
+      "zh-Hans": "删除标记",
+      "en": "Delete Spot",
+      "de": "Stelle löschen",
+      "fr": "Supprimer le point",
+      "ja": "スポットを削除",
+      "es": "Eliminar punto"
+    },
+    "删除蒙版": {
+      "zh-Hans": "删除蒙版",
+      "en": "Delete Mask",
+      "de": "Maske löschen",
+      "fr": "Supprimer le masque",
+      "ja": "マスクを削除",
+      "es": "Eliminar máscara"
+    },
+    "删除选区": {
+      "zh-Hans": "删除选区",
+      "en": "Delete Component",
+      "de": "Komponente löschen",
+      "fr": "Supprimer le composant",
+      "ja": "コンポーネントを削除",
+      "es": "Eliminar componente"
+    },
+    "去雾": {
+      "zh-Hans": "去雾",
+      "en": "Dehaze",
+      "de": "Dunst entfernen",
+      "fr": "Correction du voile",
+      "ja": "かすみの除去",
+      "es": "Borrar neblina"
+    },
+    "取样失败，请重试。": {
+      "zh-Hans": "取样失败，请重试。",
+      "en": "Sampling failed. Please try again.",
+      "de": "Aufnahme fehlgeschlagen. Bitte erneut versuchen.",
+      "fr": "Échec de l’échantillonnage. Veuillez réessayer.",
+      "ja": "サンプリングに失敗しました。もう一度お試しください。",
+      "es": "Error al tomar muestra. Inténtalo de nuevo."
+    },
+    "取样源": {
+      "zh-Hans": "取样源",
+      "en": "Source",
+      "de": "Quelle",
+      "fr": "Source",
+      "ja": "ソース",
+      "es": "Origen"
+    },
+    "将清空当前照片的所有局部蒙版图层和调整。": {
+      "zh-Hans": "将清空当前照片的所有局部蒙版图层和调整。",
+      "en": "This will remove all local mask layers and adjustments on the current photo.",
+      "de": "Alle lokalen Maskenebenen und Anpassungen dieses Fotos werden entfernt.",
+      "fr": "Tous les calques de masque local et réglages de cette photo seront effacés.",
+      "ja": "現在の写真のすべての部分マスクレイヤーと調整が消去されます。",
+      "es": "Se eliminarán todas las capas de máscara local y ajustes de esta foto."
+    },
+    "将清空当前照片的所有污点修复与仿制标记。": {
+      "zh-Hans": "将清空当前照片的所有污点修复与仿制标记。",
+      "en": "This will remove all spot heal and clone marks on the current photo.",
+      "de": "Alle Bereichsreparatur- und Klonmarkierungen dieses Fotos werden entfernt.",
+      "fr": "Toutes les marques de correction et de clonage de cette photo seront effacées.",
+      "ja": "現在の写真のすべてのスポット修復とコピースタンプが消去されます。",
+      "es": "Se eliminarán todas las marcas de corrección puntual y clonación de esta foto."
+    },
+    "布尔运算": {
+      "zh-Hans": "布尔运算",
+      "en": "Combine",
+      "de": "Verknüpfen",
+      "fr": "Combiner",
+      "ja": "演算",
+      "es": "Combinar"
+    },
+    "当前画笔笔触已达上限。": {
+      "zh-Hans": "当前画笔笔触已达上限。",
+      "en": "Maximum brush strokes reached for this mask.",
+      "de": "Maximale Anzahl an Pinselstrichen für diese Maske erreicht.",
+      "fr": "Nombre maximal de traits de pinceau atteint pour ce masque.",
+      "ja": "このマスクのブラシストローク数が上限に達しました。",
+      "es": "Se alcanzó el máximo de trazos de pincel para esta máscara."
+    },
+    "当前蒙版画笔点数已达上限。": {
+      "zh-Hans": "当前蒙版画笔点数已达上限。",
+      "en": "Maximum brush points reached for this mask.",
+      "de": "Maximale Anzahl an Pinselpunkten für diese Maske erreicht.",
+      "fr": "Nombre maximal de points de pinceau atteint pour ce masque.",
+      "ja": "このマスクのブラシポイント数が上限に達しました。",
+      "es": "Se alcanzó el máximo de puntos de pincel para esta máscara."
+    },
+    "橡皮": {
+      "zh-Hans": "橡皮",
+      "en": "Eraser",
+      "de": "Radierer",
+      "fr": "Gomme",
+      "ja": "消しゴム",
+      "es": "Borrador"
+    },
+    "正在取样…": {
+      "zh-Hans": "正在取样…",
+      "en": "Sampling…",
+      "de": "Probe wird entnommen…",
+      "fr": "Échantillonnage…",
+      "ja": "サンプリング中…",
+      "es": "Tomando muestra…"
+    },
+    "污点修复数量已达上限。": {
+      "zh-Hans": "污点修复数量已达上限。",
+      "en": "Maximum number of spot heal items reached.",
+      "de": "Maximale Anzahl an Bereichsreparaturen erreicht.",
+      "fr": "Nombre maximal de corrections localisées atteint.",
+      "ja": "スポット修復の件数が上限に達しました。",
+      "es": "Se alcanzó el número máximo de correcciones puntuales."
+    },
+    "添加选区": {
+      "zh-Hans": "添加选区",
+      "en": "Add Component",
+      "de": "Komponente hinzufügen",
+      "fr": "Ajouter un composant",
+      "ja": "コンポーネントを追加",
+      "es": "Añadir componente"
+    },
+    "清空笔触": {
+      "zh-Hans": "清空笔触",
+      "en": "Clear Strokes",
+      "de": "Pinselstriche löschen",
+      "fr": "Effacer les traits",
+      "ja": "ストロークを消去",
+      "es": "Borrar trazos"
+    },
+    "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。": {
+      "zh-Hans": "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。",
+      "en": "Tap “New Mask” to add a gradient, brush, or range selection for local adjustments.",
+      "de": "Tippe auf „Neue Maske“, um Verläufe, Pinsel oder Bereichsmasken hinzuzufügen.",
+      "fr": "Touchez « Nouveau masque » pour ajouter un dégradé, un pinceau ou une plage.",
+      "ja": "「新規マスク」をタップしてグラデーション、ブラシ、または範囲を追加し、部分的な補正を行います。",
+      "es": "Toca «Nueva máscara» para añadir un degradado, pincel o rango para ajustes locales."
+    },
+    "点按照片取样亮度范围": {
+      "zh-Hans": "点按照片取样亮度范围",
+      "en": "Tap photo to sample luminance range",
+      "de": "Auf Foto tippen für Luminanzbereich",
+      "fr": "Touchez la photo pour échantillonner la luminance",
+      "ja": "写真をタップして輝度範囲をサンプル",
+      "es": "Toca la foto para muestrear luminancia"
+    },
+    "点按照片取样颜色范围": {
+      "zh-Hans": "点按照片取样颜色范围",
+      "en": "Tap photo to sample color range",
+      "de": "Auf Foto tippen für Farbbereich",
+      "fr": "Touchez la photo pour échantillonner la couleur",
+      "ja": "写真をタップしてカラー範囲をサンプル",
+      "es": "Toca la foto para muestrear el color"
+    },
+    "白色色阶": {
+      "zh-Hans": "白色色阶",
+      "en": "Whites",
+      "de": "Weißtöne",
+      "fr": "Blancs",
+      "ja": "白レベル",
+      "es": "Blancos"
+    },
+    "相交": {
+      "zh-Hans": "相交",
+      "en": "Intersect",
+      "de": "Schnittmenge",
+      "fr": "Intersection",
+      "ja": "交差",
+      "es": "Intersecar"
+    },
+    "羽化 {0}% · 在照片上拖动起止控制点": {
+      "zh-Hans": "羽化 {0}% · 在照片上拖动起止控制点",
+      "en": "Feather {0}% · Drag start/end handles on photo",
+      "de": "Weiche Kante {0}% · Start-/Endpunkte auf Foto ziehen",
+      "fr": "Contour progressif {0}% · Glisser les poignées sur la photo",
+      "ja": "フェザリング {0}% · 写真上の開始/終了点をドラッグ",
+      "es": "Desvanecimiento {0}% · Arrastra los puntos en la foto"
+    },
+    "色彩容差": {
+      "zh-Hans": "色彩容差",
+      "en": "Color Tolerance",
+      "de": "Farbtoleranz",
+      "fr": "Tolérance couleur",
+      "ja": "色許容値",
+      "es": "Tolerancia de color"
+    },
+    "蒙版强度": {
+      "zh-Hans": "蒙版强度",
+      "en": "Mask Amount",
+      "de": "Maskenstärke",
+      "fr": "Quantité du masque",
+      "ja": "マスク適用量",
+      "es": "Cantidad de máscara"
+    },
+    "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。": {
+      "zh-Hans": "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。",
+      "en": "Tap or drag over blemishes to heal; drag the green source ring to set a manual source.",
+      "de": "Auf Makel tippen oder streichen; den grünen Ring ziehen für eine manuelle Quelle.",
+      "fr": "Touchez ou glissez sur les défauts à corriger ; déplacez l’anneau vert pour la source manuelle.",
+      "ja": "シミをタップまたはなぞって修復します。緑のリングをドラッグして手動ソースを設定できます。",
+      "es": "Toca o arrastra sobre imperfecciones para corregir; arrastra el anillo verde para el origen manual."
+    },
+    "过渡羽化": {
+      "zh-Hans": "过渡羽化",
+      "en": "Transition Feather",
+      "de": "Übergangsweichzeichnung",
+      "fr": "Transition progressive",
+      "ja": "境界ぼかし",
+      "es": "Desvanecimiento de transición"
+    },
+    "选区不透明度": {
+      "zh-Hans": "选区不透明度",
+      "en": "Component Opacity",
+      "de": "Komponentendeckkraft",
+      "fr": "Opacité du composant",
+      "ja": "コンポーネント不透明度",
+      "es": "Opacidad del componente"
+    },
+    "重命名蒙版": {
+      "zh-Hans": "重命名蒙版",
+      "en": "Rename Mask",
+      "de": "Maske umbenennen",
+      "fr": "Renommer le masque",
+      "ja": "マスク名を変更",
+      "es": "Renombrar máscara"
+    },
+    "重置局部蒙版？": {
+      "zh-Hans": "重置局部蒙版？",
+      "en": "Reset Local Masks?",
+      "de": "Lokale Masken zurücksetzen?",
+      "fr": "Réinitialiser les masques locaux ?",
+      "ja": "部分マスクをリセットしますか？",
+      "es": "¿Restablecer máscaras locales?"
+    },
+    "重置污点修复？": {
+      "zh-Hans": "重置污点修复？",
+      "en": "Reset Spot Heal?",
+      "de": "Bereichsreparatur zurücksetzen?",
+      "fr": "Réinitialiser le correcteur localisé ?",
+      "ja": "スポット修復をリセットしますか？",
+      "es": "¿Restablecer corrección puntual?"
+    },
+    "黑色色阶": {
+      "zh-Hans": "黑色色阶",
+      "en": "Blacks",
+      "de": "Schwarztöne",
+      "fr": "Noirs",
+      "ja": "黒レベル",
+      "es": "Negros"
     }
   }
 }

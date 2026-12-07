@@ -146,6 +146,22 @@ internal class EditorDraftStateHolder(
         updateDraft(current, next, interactive)
     }
 
+    fun updateDraftDirect(draft: AdjustmentDraft, interactive: Boolean = false) {
+        val current = mutable.value
+        val previous = current.draft ?: return
+        if (!current.controlsEnabled) {
+            Log.w(DRAFT_TAG, "edit-dropped method=updateDraftDirect reason=controlsDisabled op=${current.operation}")
+            return
+        }
+        if (draft == previous && (interactive || current.exact)) return
+        if (draft.value != previous.value || (interactive != previous.interacting && !interactive)) {
+            updateDraft(current, draft, interactive)
+        } else {
+            draftRevision += 1
+            mutable.value = current.copy(draft = draft)
+        }
+    }
+
     fun updateDraft(current: EditorState, draft: AdjustmentDraft, interactive: Boolean = false) {
         val next = current.copy(draft = if (interactive) draft else fitGeometryDraft(draft, current.preview))
         draftRevision += 1

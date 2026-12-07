@@ -15,7 +15,9 @@ public enum EditorToolMode
     Denoise,
     PhotoEffects,
     Geometry,
-    Lens
+    Lens,
+    LocalMasks,
+    SpotHeal
 }
 
 public readonly record struct EditorToolSelection(
@@ -114,6 +116,10 @@ public static class EditorToolModeRules
         EditorToolMode.Denoise => EditorAdjustmentTool.Denoise,
         EditorToolMode.Geometry => EditorAdjustmentTool.Geometry,
         EditorToolMode.Lens => EditorAdjustmentTool.Lens,
+        EditorToolMode.LocalMasks or EditorToolMode.SpotHeal => selectedParameter switch
+        {
+            _ => ToolFor(selectedParameter)
+        },
         EditorToolMode.PhotoEffects => selectedEffectTool is EditorAdjustmentTool.Vignette or EditorAdjustmentTool.Grain
             ? selectedEffectTool
             : throw new ArgumentOutOfRangeException(nameof(selectedEffectTool)),

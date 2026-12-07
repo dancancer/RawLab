@@ -9,6 +9,10 @@ internal sealed class AdjustmentScopeEditor : Grid
     private readonly ComboBox scope = new() { MinWidth = 180, Margin = new Thickness(0, 4, 0, 12) };
     private readonly Dictionary<AdjustmentField, CheckBox> fields = [];
     internal IReadOnlyDictionary<AdjustmentField, CheckBox> Fields => fields;
+    private readonly CheckBox? masksCheck;
+    private readonly CheckBox? healCheck;
+    internal CheckBox? MasksCheckBox => masksCheck;
+    internal CheckBox? HealCheckBox => healCheck;
     private readonly bool hdr;
     private readonly Func<AdjustmentScope, AdjustmentPayload>? capture;
     private readonly Func<string, string, string?>? lookName;
@@ -19,10 +23,16 @@ internal sealed class AdjustmentScopeEditor : Grid
     private AdjustmentPayload? preview;
     internal event Action? SelectionChanged;
     internal bool IsCustom => scope.SelectedIndex == 3;
-    internal bool HasSelection => capture != null ? preview != null : !IsCustom || fields.Values.Any(field => field.IsChecked == true);
+    internal bool HasSelection => capture != null ? preview != null :
+        !IsCustom || fields.Values.Any(field => field.IsChecked == true) || masksCheck?.IsChecked == true || healCheck?.IsChecked == true;
     internal AdjustmentScope SelectedScope => scope.SelectedIndex switch {
-        0 => hdr ? AdjustmentScope.Custom(AdjustmentFields.HDRCommon) : AdjustmentScope.Standard, 1 => AdjustmentScope.All, 2 => AdjustmentScope.Modified,
-        _ => AdjustmentScope.Custom(fields.Where(pair => pair.Value.IsChecked == true).Select(pair => pair.Key))
+        0 => hdr ? AdjustmentScope.Custom(AdjustmentFields.HDRCommon) : AdjustmentScope.Standard,
+        1 => AdjustmentScope.All,
+        2 => AdjustmentScope.Modified,
+        _ => AdjustmentScope.Custom(
+            fields.Where(pair => pair.Value.IsChecked == true).Select(pair => pair.Key),
+            includeMasks: masksCheck?.IsChecked == true,
+            includeHeal: healCheck?.IsChecked == true)
     };
 
     internal AdjustmentScopeEditor(string prefix,bool hdr=false, Func<AdjustmentScope, AdjustmentPayload>? capture=null,
@@ -35,7 +45,11 @@ internal sealed class AdjustmentScopeEditor : Grid
         AutomationProperties.SetAutomationId(scope, prefix + ".scope"); heading.Children.Add(scope);
         if (capture == null) heading.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("默认不包含几何与镜头。自定义可逐项选择。")));
         var content = new StackPanel();
-        var clear = AdjustmentDialogLayout.Button("清空选择", prefix + ".clear", () => { foreach (var check in fields.Values) check.IsChecked = false; });
+        var clear = AdjustmentDialogLayout.Button("清空选择", prefix + ".clear", () => {
+            foreach (var check in fields.Values) check.IsChecked = false;
+            if (masksCheck != null) masksCheck.IsChecked = false;
+            if (healCheck != null) healCheck.IsChecked = false;
+        });
         clear.HorizontalAlignment = HorizontalAlignment.Left; content.Children.Add(clear);
         var allowed=hdr ? AdjustmentFields.HDRTransferFields(cameraRaw) : AdjustmentFields.All.ToHashSet();
         var defaults=hdr ? AdjustmentFields.HDRCommon : AdjustmentFields.Common;
@@ -59,6 +73,28 @@ internal sealed class AdjustmentScopeEditor : Grid
                 check.Checked += (_, _) => Changed(); check.Unchecked += (_, _) => Changed();
                 fields[field] = check; grid.Children.Add(check);
             }
+        }
+        if (!hdr)
+        {
+            var localTitle = AdjustmentDialogLayout.Text(Loc.Text("局部编辑"));
+            localTitle.FontWeight = FontWeights.SemiBold;
+            localTitle.Margin = new Thickness(0, 14, 0, 6);
+            content.Children.Add(localTitle);
+            var localGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            content.Children.Add(localGrid);
+            masksCheck = new CheckBox { Content = AdjustmentDialogLayout.Text(Loc.Text("局部蒙版")), IsChecked = false, Margin = new Thickness(0, 4, 12, 4) };
+            AutomationProperties.SetName(masksCheck, Loc.Text("局部蒙版"));
+            AutomationProperties.SetAutomationId(masksCheck, "adjustment.field.local_masks");
+            masksCheck.Checked += (_, _) => Changed();
+            masksCheck.Unchecked += (_, _) => Changed();
+            localGrid.Children.Add(masksCheck);
+
+            healCheck = new CheckBox { Content = AdjustmentDialogLayout.Text(Loc.Text("污点修复")), IsChecked = false, Margin = new Thickness(0, 4, 12, 4) };
+            AutomationProperties.SetName(healCheck, Loc.Text("污点修复"));
+            AutomationProperties.SetAutomationId(healCheck, "adjustment.field.spot_heal");
+            healCheck.Checked += (_, _) => Changed();
+            healCheck.Unchecked += (_, _) => Changed();
+            localGrid.Children.Add(healCheck);
         }
         var body = new StackPanel(); body.Children.Add(summary); body.Children.Add(content);
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

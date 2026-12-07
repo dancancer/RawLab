@@ -17,6 +17,7 @@ final class EditorModel {
         var detailScale: CGFloat = 1
         var sharpenMaskOverlay: CGImage?
         var sharpenMaskPreviewActive = false
+        var maskOverlayImage: CGImage?
         var clippingOverlayEnabled = false
         var fullResolution = false
         var previewOutdated = false
@@ -65,6 +66,25 @@ final class EditorModel {
         var curveTargetInteraction = CurveTargetInteraction()
         var curveTargetPoint: CGPoint?
         var curveTargetNotice: HSLTargetAvailability?
+        var localEditMode: MacLocalEditMode = .none
+        var selectedMaskLayerID: String?
+        var selectedMaskComponentID: String?
+        var maskOverlayEnabled = false
+        var maskBrushRadius = 0.03
+        var maskBrushFeather = 50.0
+        var maskBrushFlow = 100.0
+        var maskBrushDensity = 100.0
+        var maskBrushAutoMask = false
+        var maskBrushErase = false
+        var maskRangeEyedropperEnabled = false
+        var maskRangeEyedropperSampling = false
+        var maskRangeEyedropperNotice: String?
+        var selectedSpotHealID: String?
+        var spotHealToolMode: SpotHealMode = .heal
+        var spotHealToolSourceMode: SpotHealSourceMode = .auto
+        var spotHealToolRadius = 0.015
+        var spotHealToolFeather = 50.0
+        var spotHealToolOpacity = 100.0
     }
 
     @Observable
@@ -232,6 +252,23 @@ final class EditorModel {
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
+                }
+                if oldValue.isHDREditing != newValue.isHDREditing, newValue.isHDREditing {
+                    localEditMode = .none
+                    cancelMaskRangeEyedropper()
+                    endMaskBrushStroke()
+                    endSpotHealGesture()
+                    clearMaskOverlayCache()
+                }
+                if oldValue.localMaskSettings != newValue.localMaskSettings ||
+                    oldValue.spotHealSettings != newValue.spotHealSettings ||
+                    oldValue.geometrySettings != newValue.geometrySettings {
+                    reconcileLocalEditSelections()
+                    if maskOverlayEnabled && !scheduler.interacting {
+                        refreshMaskOverlayIfNeeded()
+                    } else if newValue.localMaskSettings.isEmpty {
+                        clearMaskOverlayCache()
+                    }
                 }
             }
         }
@@ -416,6 +453,7 @@ final class EditorModel {
                 cancelCurveTarget(); curveTargetEnabled = false
                 cancelWBProbe(); wbEyedropperEnabled = false
                 cancelPointColorEyedropper()
+                cancelMaskRangeEyedropper()
             }
         }
     }
@@ -505,9 +543,11 @@ final class EditorModel {
             sourceNativeSize = nil
             wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
             pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
+            resetLocalEditsForNewSource()
             closeQuickPresets()
             cancelCollectionExportPreparation()
             clearSharpenMaskPreviewCache()
+            clearMaskOverlayCache()
         }
     }
     var file: URL? {
@@ -799,6 +839,16 @@ final class EditorModel {
         get { canvasState.sharpenMaskOverlay }
         set { canvasState.sharpenMaskOverlay = newValue }
     }
+    var maskOverlayImage: CGImage? {
+        get { canvasState.maskOverlayImage }
+        set { canvasState.maskOverlayImage = newValue }
+    }
+    @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
+    @ObservationIgnored var activeMaskBrushStrokeLayerID: String?
+    @ObservationIgnored var activeMaskBrushStrokeComponentID: String?
+    @ObservationIgnored var activeMaskBrushStrokeIndex: Int?
+    @ObservationIgnored var activeSpotHealStrokeID: String?
+    @ObservationIgnored var activeSpotHealStrokeRawPoints: [SpotHealPoint] = []
     private let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)
     @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
     @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
@@ -982,6 +1032,7 @@ extension EditorModel {
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
+        clearMaskOverlayCache()
         clearDetailTiles(evictCache: true)
         queue.async { [weak self] in
             if let self {
@@ -1101,6 +1152,7 @@ extension EditorModel {
             && !autoExposing
             && !matchingProcessing
             && !wbProbeSampling
+            && !maskRangeEyedropperSampling
             && !hslTargetInteraction.isWaiting
             && !curveTargetInteraction.isWaiting
             && !collectionExportPreparing

@@ -7,6 +7,8 @@ import com.rawlab.android.settings.hdrDefaults
 import com.rawlab.android.settings.synchronizeHDR
 import com.rawlab.android.settings.HslSettings
 import com.rawlab.android.settings.ColorGradingZone
+import com.rawlab.android.settings.LocalMaskStackSettings
+import com.rawlab.android.settings.SpotHealSettings
 import com.rawlab.android.settings.canonicalZeros
 import com.rawlab.android.settings.independentForReset
 import com.rawlab.android.settings.editingBlackPoint
@@ -77,7 +79,7 @@ object EditorAdjustmentRules {
         EditorAdjustmentGroup.LOOKS to listOf(0, 15, 1),
         EditorAdjustmentGroup.LIGHT to listOf(2, 3, 4, 18, 19, 5, 6),
         EditorAdjustmentGroup.COLOR to listOf(8, 7, 20, 14, 29, 30, 31, 21, 32),
-        EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 28, 12, 13),
+        EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 28, 12, 13, 33, 34),
         EditorAdjustmentGroup.DETAIL to listOf(11, 10),
         EditorAdjustmentGroup.GEOMETRY to listOf(17, 16),
         EditorAdjustmentGroup.HDR_RENDITION to listOf(24, 25, 26, 27),
@@ -174,7 +176,8 @@ object EditorAdjustmentRules {
             if (s.isHDREditing) base else when (scope.group) {
                 EditorAdjustmentGroup.COLOR -> base.copy(calibration = d.calibration, pointColor = d.pointColor,
                     selectiveColor = d.selectiveColor, bwMixer = d.bwMixer)
-                EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics)
+                EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics,
+                    localMasks = d.localMasks, spotHeal = d.spotHeal)
                 EditorAdjustmentGroup.DETAIL -> base.copy(sharpenV2 = d.sharpenV2)
                 else -> base
             }
@@ -217,6 +220,8 @@ object EditorAdjustmentRules {
         30 -> s.copy(selectiveColor = d.selectiveColor)
         31 -> s.copy(bwMixer = d.bwMixer)
         32 -> s.copy(calibration = d.calibration)
+        33 -> if (s.isHDREditing) s else s.copy(localMasks = d.localMasks)
+        34 -> if (s.isHDREditing) s else s.copy(spotHeal = d.spotHeal)
         else -> s
     }
 

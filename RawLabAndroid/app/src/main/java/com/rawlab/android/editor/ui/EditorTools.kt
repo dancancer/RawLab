@@ -58,7 +58,8 @@ internal val editorToolTitles = listOf(R.string.film, R.string.strength, R.strin
     R.string.tint, R.string.sharpening, R.string.denoise, R.string.vignette, R.string.grain, R.string.hsl,
     R.string.master_recipes, R.string.info_lens, R.string.geometry, R.string.black_point, R.string.white_point, R.string.vibrance, R.string.color_grading, R.string.clarity, R.string.dehaze,
     R.string.hdr_peak_limit, R.string.hdr_sdr_exposure, R.string.hdr_sdr_contrast, R.string.hdr_sdr_saturation, R.string.texture,
-    R.string.point_color, R.string.selective_color, R.string.bw_enabled, R.string.camera_calibration)
+    R.string.point_color, R.string.selective_color, R.string.bw_enabled, R.string.camera_calibration,
+    R.string.local_masks, R.string.spot_heal)
 
 internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined.PhotoFilter, AppIcons.Outlined.Tune,
     AppIcons.Outlined.Exposure, AppIcons.Outlined.WbSunny, AppIcons.Outlined.DarkMode, AppIcons.Outlined.Contrast,
@@ -66,7 +67,8 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
     AppIcons.Outlined.Deblur, AppIcons.Outlined.BlurOff, AppIcons.Outlined.Circle, AppIcons.Outlined.Grain,
     AppIcons.Outlined.ColorLens, AppIcons.Outlined.Layers, AppIcons.Outlined.CenterFocusStrong, AppIcons.Outlined.CropRotate, AppIcons.Filled.Circle, AppIcons.Outlined.RadioButtonUnchecked, AppIcons.Filled.WaterDrop, AppIcons.Outlined.Palette, AppIcons.Outlined.Tonality, AppIcons.Outlined.Cloud,
     AppIcons.Outlined.BrightnessHigh, AppIcons.Outlined.BrightnessMedium, AppIcons.Outlined.Brightness6, AppIcons.Outlined.Opacity, AppIcons.Outlined.GridView,
-    AppIcons.Outlined.AutoFixHigh, AppIcons.Outlined.FilterList, AppIcons.Outlined.Compare, AppIcons.Outlined.PhotoCamera)
+    AppIcons.Outlined.AutoFixHigh, AppIcons.Outlined.FilterList, AppIcons.Outlined.Compare, AppIcons.Outlined.PhotoCamera,
+    AppIcons.Outlined.Brush, AppIcons.Outlined.Healing)
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {
     val temperature = shotTemperature ?: edits.temperature

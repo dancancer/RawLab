@@ -144,7 +144,12 @@ internal fun NumericControl(label: Int, value: Float, range: ClosedFloatingPoint
                 }) {
             val readoutWidth = if (inline) Modifier.width(if (range.endInclusive >= 1000f) 68.dp else 56.dp) else if (compactNumber) Modifier.widthIn(max = 104.dp) else Modifier.width(104.dp)
             Box(readoutWidth.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterEnd) {
-                Text(readout, color = color, fontFamily = FontFamily.Monospace)
+                Text(
+                    readout,
+                    color = color,
+                    fontFamily = FontFamily.Monospace,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                )
             }
             if (modified || !compactNumber) {
                 Text(" ·", color = color, modifier = Modifier.alpha(if (modified) 1f else 0f).clearAndSetSemantics { })

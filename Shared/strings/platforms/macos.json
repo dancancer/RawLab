@@ -5255,6 +5255,325 @@
     "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。": {
       "formats": [],
       "source": "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"
+    },
+    "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。": {
+      "formats": [],
+      "source": "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。"
+    },
+    "HDR 模式暂不支持局部蒙版。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持局部蒙版。"
+    },
+    "HDR 模式暂不支持局部蒙版或污点修复。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持局部蒙版或污点修复。"
+    },
+    "HDR 模式暂不支持污点修复。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持污点修复。"
+    },
+    "上移图层": {
+      "formats": [],
+      "source": "上移图层"
+    },
+    "下移图层": {
+      "formats": [],
+      "source": "下移图层"
+    },
+    "不透明度": {
+      "formats": [],
+      "source": "不透明度"
+    },
+    "交集": {
+      "formats": [],
+      "source": "交集"
+    },
+    "亮度上限": {
+      "formats": [],
+      "source": "亮度上限"
+    },
+    "亮度下限": {
+      "formats": [],
+      "source": "亮度下限"
+    },
+    "亮度范围": {
+      "formats": [],
+      "source": "亮度范围"
+    },
+    "亮部羽化": {
+      "formats": [],
+      "source": "亮部羽化"
+    },
+    "保护强度": {
+      "formats": [],
+      "source": "保护强度"
+    },
+    "仿制": {
+      "formats": [],
+      "source": "仿制"
+    },
+    "低饱和度保护": {
+      "formats": [],
+      "source": "低饱和度保护"
+    },
+    "修复": {
+      "formats": [],
+      "source": "修复"
+    },
+    "修复模式": {
+      "formats": [],
+      "source": "修复模式"
+    },
+    "减去": {
+      "formats": [],
+      "source": "减去"
+    },
+    "删除图层": {
+      "formats": [],
+      "source": "删除图层"
+    },
+    "反相": {
+      "formats": [],
+      "source": "反相"
+    },
+    "反转组件": {
+      "formats": [],
+      "source": "反转组件"
+    },
+    "反转蒙版": {
+      "formats": [],
+      "source": "反转蒙版"
+    },
+    "在照片上拖动起点、终点或中点调整渐变。": {
+      "formats": [],
+      "source": "在照片上拖动起点、终点或中点调整渐变。"
+    },
+    "垂直半径": {
+      "formats": [],
+      "source": "垂直半径"
+    },
+    "尚无污点修复条目。直接在照片上点击或拖动即可修复。": {
+      "formats": [],
+      "source": "尚无污点修复条目。直接在照片上点击或拖动即可修复。"
+    },
+    "局部蒙版": {
+      "formats": [],
+      "source": "局部蒙版"
+    },
+    "局部调整": {
+      "formats": [],
+      "source": "局部调整"
+    },
+    "径向渐变": {
+      "formats": [],
+      "source": "径向渐变"
+    },
+    "手动源": {
+      "formats": [],
+      "source": "手动源"
+    },
+    "控制点：%d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "控制点：{0}"
+    },
+    "擦除": {
+      "formats": [],
+      "source": "擦除"
+    },
+    "新建蒙版": {
+      "formats": [],
+      "source": "新建蒙版"
+    },
+    "旋转角度": {
+      "formats": [],
+      "source": "旋转角度"
+    },
+    "无效的局部蒙版参数": {
+      "formats": [],
+      "source": "无效的局部蒙版参数"
+    },
+    "无效的污点修复参数": {
+      "formats": [],
+      "source": "无效的污点修复参数"
+    },
+    "暗部羽化": {
+      "formats": [],
+      "source": "暗部羽化"
+    },
+    "显示/隐藏洋红蒙版叠加 (O)": {
+      "formats": [],
+      "source": "显示/隐藏洋红蒙版叠加 (O)"
+    },
+    "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。": {
+      "formats": [],
+      "source": "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。"
+    },
+    "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。": {
+      "formats": [],
+      "source": "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。"
+    },
+    "水平半径": {
+      "formats": [],
+      "source": "水平半径"
+    },
+    "污点修复": {
+      "formats": [],
+      "source": "污点修复"
+    },
+    "污点列表": {
+      "formats": [],
+      "source": "污点列表"
+    },
+    "洋红蒙版叠加": {
+      "formats": [],
+      "source": "洋红蒙版叠加"
+    },
+    "流量": {
+      "formats": [],
+      "source": "流量"
+    },
+    "浓度": {
+      "formats": [],
+      "source": "浓度"
+    },
+    "添加": {
+      "formats": [],
+      "source": "添加"
+    },
+    "清除笔画": {
+      "formats": [],
+      "source": "清除笔画"
+    },
+    "源明亮度": {
+      "formats": [],
+      "source": "源明亮度"
+    },
+    "源色相": {
+      "formats": [],
+      "source": "源色相"
+    },
+    "源饱和度": {
+      "formats": [],
+      "source": "源饱和度"
+    },
+    "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。": {
+      "formats": [],
+      "source": "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。"
+    },
+    "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。": {
+      "formats": [],
+      "source": "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。"
+    },
+    "画笔": {
+      "formats": [],
+      "source": "画笔"
+    },
+    "画笔大小": {
+      "formats": [],
+      "source": "画笔大小"
+    },
+    "画笔模式": {
+      "formats": [],
+      "source": "画笔模式"
+    },
+    "笔画：%d / %d": {
+      "formats": [
+        "%d",
+        "%d"
+      ],
+      "source": "笔画：{0} / {1}"
+    },
+    "线性渐变": {
+      "formats": [],
+      "source": "线性渐变"
+    },
+    "组件不透明度": {
+      "formats": [],
+      "source": "组件不透明度"
+    },
+    "绘制": {
+      "formats": [],
+      "source": "绘制"
+    },
+    "自动源": {
+      "formats": [],
+      "source": "自动源"
+    },
+    "自动蒙版（边缘感知）": {
+      "formats": [],
+      "source": "自动蒙版（边缘感知）"
+    },
+    "蒙版 %d": {
+      "formats": [
+        "%d"
+      ],
+      "source": "蒙版 {0}"
+    },
+    "蒙版名称": {
+      "formats": [],
+      "source": "蒙版名称"
+    },
+    "蒙版数量": {
+      "formats": [],
+      "source": "蒙版数量"
+    },
+    "蒙版组件": {
+      "formats": [],
+      "source": "蒙版组件"
+    },
+    "请在照片区域内点击取样。": {
+      "formats": [],
+      "source": "请在照片区域内点击取样。"
+    },
+    "采样源": {
+      "formats": [],
+      "source": "采样源"
+    },
+    "重命名图层": {
+      "formats": [],
+      "source": "重命名图层"
+    },
+    "重置全部污点": {
+      "formats": [],
+      "source": "重置全部污点"
+    },
+    "重置全部蒙版": {
+      "formats": [],
+      "source": "重置全部蒙版"
+    },
+    "重置局部调整": {
+      "formats": [],
+      "source": "重置局部调整"
+    },
+    "重置曲线": {
+      "formats": [],
+      "source": "重置曲线"
+    },
+    "颜色范围": {
+      "formats": [],
+      "source": "颜色范围"
+    },
+    "饱和度阈值": {
+      "formats": [],
+      "source": "饱和度阈值"
+    },
+    "无": {
+      "formats": [],
+      "source": "无"
+    },
+    "%d 个图层": {
+      "formats": [
+        "%d"
+      ],
+      "source": "{0} 个图层"
+    },
+    "%d 处": {
+      "formats": [
+        "%d"
+      ],
+      "source": "{0} 处"
     }
   },
   "overrides": {},
@@ -6602,6 +6921,294 @@
       "fr": "Le débruitage IA nécessite un GPU Apple Silicon et macOS 14.4 ou ultérieur.",
       "ja": "AI ノイズ除去には Apple Silicon GPU と macOS 14.4 以降が必要です。",
       "zh-Hans": "AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。"
+    },
+    "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。": {
+      "zh-Hans": "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。",
+      "en": "Local masks and spot heal are not supported in HDR mode. Uncheck them and try again.",
+      "de": "Lokale Masken und Bereichsreparatur werden im HDR-Modus nicht unterstützt. Deaktiviere sie und versuche es erneut.",
+      "fr": "Les masques locaux et le correcteur localisé ne sont pas pris en charge en mode HDR. Décochez-les et réessayez.",
+      "ja": "HDR モードでは部分マスクとスポット修復はサポートされていません。選択を解除して再試行してください。",
+      "es": "Las máscaras locales y la corrección puntual no son compatibles con el modo HDR. Desmárcalas e inténtalo de nuevo."
+    },
+    "HDR 模式暂不支持局部蒙版。": {
+      "zh-Hans": "HDR 模式暂不支持局部蒙版。",
+      "en": "Local masks are unavailable in HDR mode.",
+      "de": "Lokale Masken sind im HDR-Modus nicht verfügbar.",
+      "fr": "Les masques locaux ne sont pas disponibles en mode HDR.",
+      "ja": "HDR モードでは部分マスクを使用できません。",
+      "es": "Las máscaras locales no están disponibles en modo HDR."
+    },
+    "HDR 模式暂不支持局部蒙版或污点修复。": {
+      "zh-Hans": "HDR 模式暂不支持局部蒙版或污点修复。",
+      "en": "Local masks and spot heal are unavailable in HDR mode.",
+      "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
+      "fr": "Les masques locaux et le correcteur localisé ne sont pas disponibles en mode HDR.",
+      "ja": "HDR モードでは部分マスクとスポット修復を使用できません。",
+      "es": "Las máscaras locales y la corrección puntual no están disponibles en modo HDR."
+    },
+    "HDR 模式暂不支持污点修复。": {
+      "zh-Hans": "HDR 模式暂不支持污点修复。",
+      "en": "Spot heal is unavailable in HDR mode.",
+      "de": "Bereichsreparatur ist im HDR-Modus nicht verfügbar.",
+      "fr": "Le correcteur localisé n’est pas disponible en mode HDR.",
+      "ja": "HDR モードではスポット修復を使用できません。",
+      "es": "La corrección puntual no está disponible en modo HDR."
+    },
+    "删除图层": {
+      "zh-Hans": "删除图层",
+      "en": "Delete Layer",
+      "de": "Ebene löschen",
+      "fr": "Supprimer le calque",
+      "ja": "レイヤーを削除",
+      "es": "Eliminar capa"
+    },
+    "反转组件": {
+      "zh-Hans": "反转组件",
+      "en": "Invert Component",
+      "de": "Komponente invertieren",
+      "fr": "Inverser le composant",
+      "ja": "コンポーネントを反転",
+      "es": "Invertir componente"
+    },
+    "反转蒙版": {
+      "zh-Hans": "反转蒙版",
+      "en": "Invert Mask",
+      "de": "Maske invertieren",
+      "fr": "Inverser le masque",
+      "ja": "マスクを反転",
+      "es": "Invertir máscara"
+    },
+    "在照片上拖动起点、终点或中点调整渐变。": {
+      "zh-Hans": "在照片上拖动起点、终点或中点调整渐变。",
+      "en": "Drag start, end, or midpoint handles on the photo to adjust the gradient.",
+      "de": "Ziehe Start-, End- oder Mittelpunkt auf dem Foto, um den Verlauf anzupassen.",
+      "fr": "Faites glisser les poignées de début, de fin ou le point médian sur la photo pour régler le dégradé.",
+      "ja": "写真上の開始点、終了点、または中間点をドラッグしてグラデーションを調整します。",
+      "es": "Arrastra los puntos inicial, final o medio sobre la foto para ajustar el degradado."
+    },
+    "垂直半径": {
+      "zh-Hans": "垂直半径",
+      "en": "Radius Y",
+      "de": "Vertikaler Radius",
+      "fr": "Rayon Y",
+      "ja": "縦半径",
+      "es": "Radio vertical"
+    },
+    "尚无污点修复条目。直接在照片上点击或拖动即可修复。": {
+      "zh-Hans": "尚无污点修复条目。直接在照片上点击或拖动即可修复。",
+      "en": "No spot heal items yet. Click or drag directly on the photo to heal.",
+      "de": "Noch keine Reparaturstellen. Klicke oder ziehe direkt auf dem Foto zum Reparieren.",
+      "fr": "Aucun point de correction. Cliquez ou faites glisser directement sur la photo pour corriger.",
+      "ja": "スポット修復項目はまだありません。写真を直接クリックまたはドラッグして修復します。",
+      "es": "Aún no hay puntos de corrección. Haz clic o arrastra directamente sobre la foto para corregir."
+    },
+    "控制点：{0}": {
+      "zh-Hans": "控制点：{0}",
+      "en": "Points: {0}",
+      "de": "Punkte: {0}",
+      "fr": "Points : {0}",
+      "ja": "制御点：{0}",
+      "es": "Puntos: {0}"
+    },
+    "显示/隐藏洋红蒙版叠加 (O)": {
+      "zh-Hans": "显示/隐藏洋红蒙版叠加 (O)",
+      "en": "Show/Hide Magenta Mask Overlay (O)",
+      "de": "Magenta-Maskenüberlagerung ein-/ausblenden (O)",
+      "fr": "Afficher/Masquer l’incrustation magenta du masque (O)",
+      "ja": "マゼンタマスクオーバーレイを表示/非表示 (O)",
+      "es": "Mostrar u ocultar superposición magenta de máscara (O)"
+    },
+    "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。": {
+      "zh-Hans": "暂无局部蒙版图层。点击「新建蒙版」添加线性渐变、径向渐变、画笔或范围蒙版。",
+      "en": "No mask layers yet. Click “New Mask” to add a linear gradient, radial gradient, brush, or range mask.",
+      "de": "Noch keine Maskenebenen. Klicke auf „Neue Maske“, um Verlauf, Pinsel oder Bereichsmaske hinzuzufügen.",
+      "fr": "Aucun calque de masque. Cliquez sur « Nouveau masque » pour ajouter un dégradé, un pinceau ou un masque de plage.",
+      "ja": "部分マスクレイヤーはまだありません。「新規マスク」をクリックしてグラデーション、ブラシ、または範囲マスクを追加します。",
+      "es": "No hay capas de máscara. Haz clic en «Nueva máscara» para añadir un degradado, pincel o máscara de rango."
+    },
+    "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。": {
+      "zh-Hans": "此图层暂无组件。使用 +、−、∩ 添加蒙版组件。",
+      "en": "No components in this layer. Use +, −, or ∩ to add a mask component.",
+      "de": "Keine Komponenten in dieser Ebene. Verwende +, − oder ∩ zum Hinzufügen.",
+      "fr": "Aucun composant dans ce calque. Utilisez +, − ou ∩ pour en ajouter un.",
+      "ja": "このレイヤーにコンポーネントはありません。+、−、∩ でマスクコンポーネントを追加します。",
+      "es": "Esta capa no tiene componentes. Usa +, − o ∩ para añadir uno."
+    },
+    "水平半径": {
+      "zh-Hans": "水平半径",
+      "en": "Radius X",
+      "de": "Horizontaler Radius",
+      "fr": "Rayon X",
+      "ja": "横半径",
+      "es": "Radio horizontal"
+    },
+    "污点列表": {
+      "zh-Hans": "污点列表",
+      "en": "Spot List",
+      "de": "Stellenliste",
+      "fr": "Liste des zones",
+      "ja": "スポット一覧",
+      "es": "Lista de puntos"
+    },
+    "洋红蒙版叠加": {
+      "zh-Hans": "洋红蒙版叠加",
+      "en": "Magenta Mask Overlay",
+      "de": "Magenta-Maskenüberlagerung",
+      "fr": "Incrustation magenta du masque",
+      "ja": "マゼンタマスクオーバーレイ",
+      "es": "Superposición magenta de máscara"
+    },
+    "清除笔画": {
+      "zh-Hans": "清除笔画",
+      "en": "Clear Strokes",
+      "de": "Pinselstriche löschen",
+      "fr": "Effacer les traits",
+      "ja": "ストロークを消去",
+      "es": "Borrar trazos"
+    },
+    "源明亮度": {
+      "zh-Hans": "源明亮度",
+      "en": "Source Luminance",
+      "de": "Quell-Luminanz",
+      "fr": "Luminance source",
+      "ja": "ソース輝度",
+      "es": "Luminancia de origen"
+    },
+    "源色相": {
+      "zh-Hans": "源色相",
+      "en": "Source Hue",
+      "de": "Quell-Farbton",
+      "fr": "Teinte source",
+      "ja": "ソース色相",
+      "es": "Tono de origen"
+    },
+    "源饱和度": {
+      "zh-Hans": "源饱和度",
+      "en": "Source Saturation",
+      "de": "Quell-Sättigung",
+      "fr": "Saturation source",
+      "ja": "ソース彩度",
+      "es": "Saturación de origen"
+    },
+    "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。": {
+      "zh-Hans": "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。",
+      "en": "Click or drag to add a spot heal; Option-click to set a manual source, or drag the source ring on the photo.",
+      "de": "Klicken oder ziehen, um eine Reparatur hinzuzufügen; Wahl-Klick für manuelle Quelle oder Quellring ziehen.",
+      "fr": "Cliquez ou faites glisser pour corriger ; Option-clic pour définir une source manuelle, ou déplacez l’anneau source.",
+      "ja": "クリックまたはドラッグでスポット修復を追加します。Option+クリックで手動ソースを設定するか、ソースリングをドラッグします。",
+      "es": "Haz clic o arrastra para corregir; Opción+clic para definir origen manual o arrastra el anillo de origen."
+    },
+    "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。": {
+      "zh-Hans": "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。",
+      "en": "Click on the photo to sample (Stage 4 linear color), or press Esc to cancel.",
+      "de": "Auf das Foto klicken zum Aufnehmen (Stage-4-Linearfarbe), Esc zum Abbrechen.",
+      "fr": "Cliquez sur la photo pour échantillonner (couleur linéaire Stage 4), Échap pour annuler.",
+      "ja": "写真をクリックしてサンプリング（Stage 4 リニアカラー）、Esc でキャンセル。",
+      "es": "Haz clic en la foto para muestrear (color lineal Stage 4), Esc para cancelar."
+    },
+    "笔画：{0} / {1}": {
+      "zh-Hans": "笔画：{0} / {1}",
+      "en": "Strokes: {0} / {1}",
+      "de": "Pinselstriche: {0} / {1}",
+      "fr": "Traits : {0} / {1}",
+      "ja": "ストローク：{0} / {1}",
+      "es": "Trazos: {0} / {1}"
+    },
+    "组件不透明度": {
+      "zh-Hans": "组件不透明度",
+      "en": "Component Opacity",
+      "de": "Komponentendeckkraft",
+      "fr": "Opacité du composant",
+      "ja": "コンポーネント不透明度",
+      "es": "Opacidad del componente"
+    },
+    "自动蒙版（边缘感知）": {
+      "zh-Hans": "自动蒙版（边缘感知）",
+      "en": "Auto Mask (Edge-Aware)",
+      "de": "Automaskierung (kantenerkennend)",
+      "fr": "Masque auto (détection des contours)",
+      "ja": "自動マスク（エッジ検出）",
+      "es": "Máscara automática (detección de bordes)"
+    },
+    "蒙版数量": {
+      "zh-Hans": "蒙版数量",
+      "en": "Amount",
+      "de": "Stärke",
+      "fr": "Quantité",
+      "ja": "適用量",
+      "es": "Cantidad"
+    },
+    "蒙版组件": {
+      "zh-Hans": "蒙版组件",
+      "en": "Mask Components",
+      "de": "Maskenkomponenten",
+      "fr": "Composants du masque",
+      "ja": "マスクコンポーネント",
+      "es": "Componentes de máscara"
+    },
+    "请在照片区域内点击取样。": {
+      "zh-Hans": "请在照片区域内点击取样。",
+      "en": "Please click inside the photo area to sample.",
+      "de": "Bitte innerhalb des Fotobereichs klicken, um eine Probe aufzunehmen.",
+      "fr": "Veuillez cliquer dans la zone de la photo pour échantillonner.",
+      "ja": "写真領域内をクリックしてサンプリングしてください。",
+      "es": "Haz clic dentro del área de la foto para tomar una muestra."
+    },
+    "采样源": {
+      "zh-Hans": "采样源",
+      "en": "Source",
+      "de": "Quelle",
+      "fr": "Source",
+      "ja": "サンプルソース",
+      "es": "Origen"
+    },
+    "重命名图层": {
+      "zh-Hans": "重命名图层",
+      "en": "Rename Layer",
+      "de": "Ebene umbenennen",
+      "fr": "Renommer le calque",
+      "ja": "レイヤー名を変更",
+      "es": "Renombrar capa"
+    },
+    "重置全部污点": {
+      "zh-Hans": "重置全部污点",
+      "en": "Reset All Spots",
+      "de": "Alle Stellen zurücksetzen",
+      "fr": "Tout réinitialiser",
+      "ja": "すべてのスポットをリセット",
+      "es": "Restablecer todos los puntos"
+    },
+    "重置全部蒙版": {
+      "zh-Hans": "重置全部蒙版",
+      "en": "Reset All Masks",
+      "de": "Alle Masken zurücksetzen",
+      "fr": "Réinitialiser tous les masques",
+      "ja": "すべてのマスクをリセット",
+      "es": "Restablecer todas las máscaras"
+    },
+    "重置局部调整": {
+      "zh-Hans": "重置局部调整",
+      "en": "Reset Local Adjustments",
+      "de": "Lokale Anpassungen zurücksetzen",
+      "fr": "Réinitialiser les réglages locaux",
+      "ja": "部分調整をリセット",
+      "es": "Restablecer ajustes locales"
+    },
+    "重置曲线": {
+      "zh-Hans": "重置曲线",
+      "en": "Reset Curve",
+      "de": "Kurve zurücksetzen",
+      "fr": "Réinitialiser la courbe",
+      "ja": "カーブをリセット",
+      "es": "Restablecer curva"
+    },
+    "饱和度阈值": {
+      "zh-Hans": "饱和度阈值",
+      "en": "Saturation Threshold",
+      "de": "Sättigungsschwellenwert",
+      "fr": "Seuil de saturation",
+      "ja": "彩度しきい値",
+      "es": "Umbral de saturación"
     }
   }
 }

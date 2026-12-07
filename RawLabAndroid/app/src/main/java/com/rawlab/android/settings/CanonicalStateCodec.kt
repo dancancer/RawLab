@@ -73,6 +73,7 @@ internal object CanonicalStateCodec {
         "photoEffects", "effects", "lensCorrection", "lens", "geometry", "processing",
         "toneCurveConfig", "curve", "colorGrading", "atmosphere", "cameraCalibration",
         "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+        "localMasks", "spotHeal",
         "hdr", "proRAWDecodeVersion", "sdrSnapshot",
     )
 
@@ -173,6 +174,8 @@ internal object CanonicalStateCodec {
         if (v3Settings.has("bwMixer")) canonicalSettings.put("bwMixer", v3Settings.getJSONObject("bwMixer"))
         if (v3Settings.has("sharpenV2")) canonicalSettings.put("sharpenV2", v3Settings.getJSONObject("sharpenV2"))
         if (v3Settings.has("filmOptics")) canonicalSettings.put("filmOptics", v3Settings.getJSONObject("filmOptics"))
+        if (v3Settings.has("localMasks")) canonicalSettings.put("localMasks", v3Settings.getJSONObject("localMasks"))
+        if (v3Settings.has("spotHeal")) canonicalSettings.put("spotHeal", v3Settings.getJSONObject("spotHeal"))
         if (v3Settings.has("hdr")) canonicalSettings.put("hdr", v3Settings.getJSONObject("hdr"))
         if (v3Settings.has("sdrSnapshot")) canonicalSettings.put("sdrSnapshot", v3Settings.get("sdrSnapshot"))
         if (v3Settings.has("proRAWDecodeVersion")) canonicalSettings.put("proRAWDecodeVersion", v3Settings.get("proRAWDecodeVersion"))

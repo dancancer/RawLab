@@ -174,6 +174,21 @@ struct EditorView: View {
                         WBProbeCanvasControls(onExit: exitWBProbe).padding(8)
                     } else if !showInspector && model.pointColorEyedropperActive {
                         PointColorEyedropperCanvasControls(onExit: exitPointColorEyedropper).padding(8)
+                    } else if model.maskRangeEyedropperActive {
+                        HStack(spacing: 10) {
+                            Image(systemName: "eyedropper")
+                            Text(model.maskRangeEyedropperNotice ?? L10n.text("点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。"))
+                                .font(.caption)
+                            Button(L10n.text("取消")) {
+                                model.cancelMaskRangeEyedropper()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(8)
                     }
                     if model.hasActiveExternalReloadBanner {
                         HStack(spacing: 10) {
@@ -252,6 +267,7 @@ struct EditorView: View {
         .onChange(of: model.curveTargetEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.wbEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.pointColorEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
+        .onChange(of: model.maskRangeEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.quickPresetsVisible) { _, visible in
             if visible { workspaceLayout.setMode(.editing); workspaceLayout.showInspector() }
         }
@@ -263,26 +279,15 @@ struct EditorView: View {
             await loadPhotoInformation()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
-            model.cancelHSLTarget()
-            model.cancelCurveTarget()
-            model.cancelWBProbe()
-            model.cancelPointColorEyedropper()
-            if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) { model.cancelAdjustmentInteraction() }
-            model.saveEdits()
+            cleanupAndSaveBeforeBackgroundOrTermination()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-            if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
-            model.cancelHSLTarget()
-            model.cancelCurveTarget()
-            model.cancelWBProbe()
-            model.cancelPointColorEyedropper()
-            if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) { model.cancelAdjustmentInteraction() }
-            model.saveEdits()
+            cleanupAndSaveBeforeBackgroundOrTermination()
         }
         .onDisappear {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
+            model.clearMaskOverlayCache()
         }
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
@@ -305,7 +310,9 @@ struct EditorView: View {
             else { AdjustmentTransferView(model: model, kind: kind, preset: model.adjustmentSheetPreset) }
         }
         .onExitCommand {
-            exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper(); model.cancelAdjustmentInteraction()
+            exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
+            model.cancelMaskRangeEyedropper(); model.endMaskBrushStroke(); model.endSpotHealGesture()
+            model.cancelAdjustmentInteraction()
         }
         .background(MacViewingKeyboard(canHold: canHoldBefore, onHold: { viewing.hold($0, allowed: canHoldBefore) },
             onInformation: { if showsPhotoWorkspace { infoMode = infoMode.next } },
@@ -322,6 +329,10 @@ struct EditorView: View {
             onEscape: {
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
+                if model.maskRangeEyedropperActive {
+                    model.cancelMaskRangeEyedropper()
+                    return true
+                }
                 if model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive {
                     exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
                     model.cancelAdjustmentInteraction()
@@ -335,6 +346,13 @@ struct EditorView: View {
                 if workspaceLayout.dismissTransient() { return true }
                 if viewing.enabled { viewing.close(); return true }
                 return false
+            },
+            onKeyDown: { event in
+                guard showsPhotoWorkspace else { return false }
+                return model.handleLocalEditKeyDown(
+                    charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                    modifiers: event.modifierFlags
+                )
             }).frame(width: 0, height: 0))
         .background(MacGeometryWindowGuard(model: model) { window in
             viewCommands?.attachEditorWindow(window)
@@ -788,6 +806,9 @@ struct EditorView: View {
             exitCurveTarget()
             exitWBProbe()
             exitPointColorEyedropper()
+            model.cancelMaskRangeEyedropper()
+            model.endMaskBrushStroke()
+            model.endSpotHealGesture()
             model.inspection.pinModeEnabled = false
             viewing.hold(false, allowed: false)
             workspaceLayout.setMode(mode)
@@ -973,7 +994,7 @@ struct EditorView: View {
         if model.fullResolution != viewport.pixelMode { model.fullResolution = viewport.pixelMode }
     }
     private var anyTargetActive: Bool {
-        model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive
+        model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive || model.maskRangeEyedropperActive
     }
     private var canHoldBefore: Bool { showsPhotoWorkspace && !anyTargetActive && model.result != nil && model.neutral != nil && model.canComparePreview && !viewing.enabled }
 
@@ -1031,6 +1052,19 @@ struct EditorView: View {
             return nil
         }()
         let activeTargetPoint = model.hslTargetActive ? model.hslTargetPoint : (model.curveTargetActive ? model.curveTargetPoint : nil)
+        let localEditSourceSize = model.effectiveInspectionSourceSize
+        let localEditOverlayActive = model.result?.storageIdentity === frame.storageIdentity &&
+            model.geometryDraft == nil &&
+            model.pendingGeometryPresentation == nil &&
+            !model.settings.isHDREditing &&
+            model.adjustmentSheet == nil &&
+            activeTargetInput == nil &&
+            !model.inspection.pinModeEnabled &&
+            (model.canUseLocalMaskCanvasTools || model.canUseSpotHealCanvasTools) &&
+            localEditSourceSize != nil
+        let localOverlayBuilder = localEditOverlayActive
+            ? makeLocalEditOverlayBuilder(sourceSize: localEditSourceSize ?? CGSize(width: frame.pixelWidth, height: frame.pixelHeight))
+            : nil
         return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.pixelWidth,
                     clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? model.neutral : nil,
                     split: wipe ? $viewing.split : nil,
@@ -1058,7 +1092,9 @@ struct EditorView: View {
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
                     detailTiles: model.geometryDraft == nil ? model.detailTiles : [],
-                    onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil)
+                    onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil,
+                    maskOverlayImage: model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,
+                    localEditOverlay: localOverlayBuilder)
             .accessibilityElement(children: .contain).accessibilityLabel(title)
             .accessibilityActions {
                 if canHoldBefore {
@@ -1071,6 +1107,38 @@ struct EditorView: View {
 
     private func exitHSLTarget() {
         model.cancelHSLTarget(); model.hslTargetEnabled = false
+    }
+
+    private func cleanupAndSaveBeforeBackgroundOrTermination() {
+        if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
+        model.cancelHSLTarget()
+        model.cancelCurveTarget()
+        model.cancelWBProbe()
+        model.cancelPointColorEyedropper()
+        model.cancelMaskRangeEyedropper()
+        model.endMaskBrushStroke()
+        model.endSpotHealGesture()
+        if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) {
+            model.cancelAdjustmentInteraction()
+        }
+        model.saveEdits()
+    }
+
+    private func makeLocalEditOverlayBuilder(sourceSize: CGSize) -> (CGRect, @escaping (CGSize) -> Void, @escaping () -> Void, @escaping (CGFloat, CGPoint) -> Void, @escaping (CGSize) -> Void) -> AnyView {
+        let model = model
+        return { rect, onPan, onPanEnd, onMagnify, onScrollPan in
+            AnyView(MaskCanvasOverlay(
+                model: model,
+                imageRect: rect,
+                sourceSize: sourceSize,
+                geometry: model.settings.geometrySettings,
+                onPan: onPan,
+                onPanEnd: onPanEnd,
+                onMagnify: onMagnify,
+                onScrollPan: onScrollPan,
+                onHover: { point in model.updateInspectionHover(point) }
+            ))
+        }
     }
 
     private func loadPhotoInformation() async {
@@ -1104,6 +1172,9 @@ struct EditorView: View {
                 exitCurveTarget()
                 exitWBProbe()
                 exitPointColorEyedropper()
+                model.cancelMaskRangeEyedropper()
+                model.endMaskBrushStroke()
+                model.endSpotHealGesture()
                 model.inspection.pinModeEnabled = false
                 model.closeQuickPresets()
                 workspaceLayout.toggleInspector()

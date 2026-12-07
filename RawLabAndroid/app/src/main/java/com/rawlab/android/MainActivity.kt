@@ -142,6 +142,8 @@ private fun RawLabApp(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
+    val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
+    val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
     val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
     var presetLibraryRevision by remember { mutableIntStateOf(0) }
     val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
@@ -304,6 +306,11 @@ private fun RawLabApp(
             sharpenMaskOverlay = sharpenMaskOverlay,
             onSharpenMaskPreviewChange = { active, radius, masking -> model.setSharpenMaskPreview(active, radius, masking) },
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
+            localMaskOverlay = localMaskOverlay,
+            maskColorEyedropperEnabled = maskColorEyedropper,
+            onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
+            onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
+            onPickMaskColorRange = model::sampleMaskColorRange,
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,

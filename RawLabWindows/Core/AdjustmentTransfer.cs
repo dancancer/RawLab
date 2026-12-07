@@ -214,6 +214,22 @@ public static class AdjustmentTransfer
         }
         if(edit.Settings.AIDenoiseEnabled && scope.Kind is "all" or "modified")
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible,"AI denoise has no transfer field");
+        LocalMaskStackSettings? capturedMasks = null;
+        if (scope.IncludeMasks)
+        {
+            var srcMasks = edit.Settings.LocalMasks?.Copy() ?? new LocalMaskStackSettings();
+            srcMasks.Validate();
+            if (scope.Kind != "modified" || !srcMasks.IsDefault)
+                capturedMasks = srcMasks;
+        }
+        SpotHealSettings? capturedHeal = null;
+        if (scope.IncludeHeal)
+        {
+            var srcHeal = edit.Settings.SpotHeal?.Copy() ?? new SpotHealSettings();
+            srcHeal.Validate();
+            if (scope.Kind != "modified" || !srcHeal.IsDefault)
+                capturedHeal = srcHeal;
+        }
         var values=AdjustmentTransferValues.Values(edit,context);
         if (Native.IsNativeLibraryAvailable())
         {
@@ -230,6 +246,10 @@ public static class AdjustmentTransfer
                 ["processing_version"] = edit.Settings.Processing.Version,
                 ["scope"] = scope.Kind,
                 ["fields"] = scope.Fields?.Select(f => f.ID()).ToArray(),
+                ["include_masks"] = scope.IncludeMasks,
+                ["include_heal"] = scope.IncludeHeal,
+                ["local_masks"] = scope.IncludeMasks ? (edit.Settings.LocalMasks?.NormalizedOrNull() ?? new LocalMaskStackSettings()) : null,
+                ["spot_heal"] = scope.IncludeHeal ? (edit.Settings.SpotHeal?.NormalizedOrNull() ?? new SpotHealSettings()) : null,
                 ["recipe"] = recipe == null ? null : new { id = recipe.ID, strength = recipe.Strength, settings_version = recipe.SettingsVersion },
                 ["values"] = values.ToDictionary(p => p.Key.ID(), p => p.Value)
             };
@@ -253,7 +273,9 @@ public static class AdjustmentTransfer
             _=>throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload,"scope")
         };
         return new(new(context.Identifier,context.IsRaw,edit.Settings.Processing.Version,Recipe(edit.Settings)),
-            values.Where(p=>fields.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value));
+            values.Where(p=>fields.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),
+            localMasks: capturedMasks,
+            spotHeal: capturedHeal);
     }
     public static SavedEdit Prepare(AdjustmentPayload payload,SavedEdit target,AdjustmentTransferContext context)
     {
@@ -269,6 +291,8 @@ public static class AdjustmentTransfer
         p.Validate();
         if (target.Settings.HDR is { Mode: HDRMode.Hdr })
         {
+            if (p.LocalMasks != null || p.SpotHeal != null)
+                throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, p.LocalMasks != null ? "local_masks" : "spot_heal");
             ValidateHDRContext(target,context,"hdr.target");
             var candidate = HDRAdjustmentTransfer.Prepare(p, target, context.SupportsHDRCameraDevelopment, context.HdrLooksDirectory);
             if (p.Fields.Contains(F.HdrCameraDevelopment)) {
@@ -320,7 +344,9 @@ public static class AdjustmentTransfer
                 },
                 values = originalValues.ToDictionary(pair => pair.Key.ID(), pair => pair.Value)
             },
-            ["values"] = originalValues.ToDictionary(pair => pair.Key.ID(), pair => pair.Value)
+            ["values"] = originalValues.ToDictionary(pair => pair.Key.ID(), pair => pair.Value),
+            ["local_masks"] = storedTarget.Settings.LocalMasks?.NormalizedOrNull(),
+            ["spot_heal"] = storedTarget.Settings.SpotHeal?.NormalizedOrNull()
         };
         Native.DcpBlob outBlob = default, errBlob = default;
         var st = Native.sony2fuji_transfer_prepare_json(p.ToJson(), JsonSerializer.Serialize(targetDoc), ref outBlob, ref errBlob);
@@ -425,10 +451,16 @@ public static class AdjustmentTransfer
         }
         s=AdjustmentTransferValues.ApplyObjects(p,s,context);
         s=AdjustmentTransferRefinement.Apply(p,target.Settings,s,fullRecipe);
+        if (p.LocalMasks != null) s = s with { LocalMasks = p.LocalMasks.NormalizedOrNull() };
+        if (p.SpotHeal != null) s = s with { SpotHeal = p.SpotHeal.NormalizedOrNull() };
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) throw new AdjustmentTransferException(AdjustmentFailure.Unrepresentable,field.ID());
         var result=new SavedEdit(target.Identity,s,look);
         var actual=AdjustmentTransferValues.Values(result,context);
-        return original.All(pair=>Same(pair.Value,actual[pair.Key])) && s.MasterRecipeSettingsVersion==target.Settings.MasterRecipeSettingsVersion ? storedTarget : result;
+        var masksUnchanged = Equals(s.LocalMasks, target.Settings.LocalMasks);
+        var healUnchanged = Equals(s.SpotHeal, target.Settings.SpotHeal);
+        return original.All(pair=>Same(pair.Value,actual[pair.Key])) &&
+            s.MasterRecipeSettingsVersion==target.Settings.MasterRecipeSettingsVersion &&
+            masksUnchanged && healUnchanged ? storedTarget : result;
     }
 
     private static void ValidateHDRContext(SavedEdit edit, AdjustmentTransferContext context, string field)

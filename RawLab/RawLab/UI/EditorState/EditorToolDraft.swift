@@ -27,8 +27,47 @@ public struct EditorToolDraftStep: Codable, Equatable {
     }
 }
 
+public enum IOSAdjustmentResetScope: Equatable {
+    case shared(EditorAdjustmentScope)
+    case localMasks
+    case spotHeal
+}
+
+public enum IOSEditorWorkspaceTool: Hashable, Codable, Sendable {
+    case standard(EditorToolSelection)
+    case localMasks
+    case spotHeal
+
+    public var standardTool: EditorToolSelection? {
+        if case .standard(let tool) = self { return tool }
+        return nil
+    }
+
+    public var isLocalWorkspace: Bool {
+        self == .localMasks || self == .spotHeal
+    }
+
+    public func project(_ value: RawSettings, original: RawSettings, onto current: RawSettings) -> RawSettings {
+        switch self {
+        case .standard(let selection):
+            return selection.project(value, original: original, onto: current)
+        case .localMasks:
+            guard !current.isHDREditing else { return current }
+            var result = current
+            result.localMaskSettings = value.localMaskSettings
+            return result
+        case .spotHeal:
+            guard !current.isHDREditing else { return current }
+            var result = current
+            result.spotHealSettings = value.spotHealSettings
+            return result
+        }
+    }
+}
+
 public struct EditorToolDraft: Codable, Equatable {
     public let tool: EditorToolSelection
+    public let workspaceTool: IOSEditorWorkspaceTool
     public let original: RawSettings
     public private(set) var step: EditorToolDraftStep
     public private(set) var undoSteps: [EditorToolDraftStep] = []
@@ -36,8 +75,61 @@ public struct EditorToolDraft: Codable, Equatable {
     public private(set) var interacting = false
 
     public init(tool: EditorToolSelection, original: RawSettings) {
-        self.tool = tool; self.original = original; step = EditorToolDraftStep(value: original)
+        self.tool = tool
+        self.workspaceTool = .standard(tool)
+        self.original = original
+        step = EditorToolDraftStep(value: original)
     }
+
+    public init(workspaceTool: IOSEditorWorkspaceTool, original: RawSettings) {
+        switch workspaceTool {
+        case .standard(let selection):
+            self.tool = selection
+        case .localMasks, .spotHeal:
+            self.tool = .adjustment(.clarity)
+        }
+        self.workspaceTool = workspaceTool
+        self.original = original
+        self.step = EditorToolDraftStep(value: original)
+    }
+
+    public static func localMasks(original: RawSettings) -> Self {
+        Self(workspaceTool: .localMasks, original: original)
+    }
+
+    public static func spotHeal(original: RawSettings) -> Self {
+        Self(workspaceTool: .spotHeal, original: original)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tool, workspaceTool, original, step, undoSteps, redoSteps, interacting
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedTool = try c.decode(EditorToolSelection.self, forKey: .tool)
+        self.tool = decodedTool
+        self.workspaceTool = try c.decodeIfPresent(IOSEditorWorkspaceTool.self, forKey: .workspaceTool) ?? .standard(decodedTool)
+        self.original = try c.decode(RawSettings.self, forKey: .original)
+        self.step = try c.decode(EditorToolDraftStep.self, forKey: .step)
+        self.undoSteps = try c.decodeIfPresent([EditorToolDraftStep].self, forKey: .undoSteps) ?? []
+        self.redoSteps = try c.decodeIfPresent([EditorToolDraftStep].self, forKey: .redoSteps) ?? []
+        self.interacting = try c.decodeIfPresent(Bool.self, forKey: .interacting) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(tool, forKey: .tool)
+        if workspaceTool != .standard(tool) {
+            try c.encode(workspaceTool, forKey: .workspaceTool)
+        }
+        try c.encode(original, forKey: .original)
+        try c.encode(step, forKey: .step)
+        try c.encode(undoSteps, forKey: .undoSteps)
+        try c.encode(redoSteps, forKey: .redoSteps)
+        try c.encode(interacting, forKey: .interacting)
+    }
+
     public var value: RawSettings { step.value }
     public var changed: Bool { projecting(on: original) != original }
     public var canUndo: Bool { !undoSteps.isEmpty }
@@ -45,7 +137,7 @@ public struct EditorToolDraft: Codable, Equatable {
 
     public func projecting(on settings: RawSettings) -> RawSettings {
         guard value != original else { return settings }
-        var result = tool.project(value, original: original, onto: settings)
+        var result = workspaceTool.project(value, original: original, onto: settings)
         if step.geometry.includesLens {
             result.setGeometrySettings(value.geometrySettings)
             result.lensCorrection = value.lensCorrection
@@ -54,7 +146,7 @@ public struct EditorToolDraft: Codable, Equatable {
     }
 
     public mutating func update(_ requested: RawSettings, geometry: EditorGeometryDraftState? = nil, interactive: Bool = false) {
-        var next = EditorToolDraftStep(value: tool.project(requested, original: original, onto: value),
+        var next = EditorToolDraftStep(value: workspaceTool.project(requested, original: original, onto: value),
                                        geometry: geometry ?? step.geometry)
         if next.geometry.includesLens {
             next.value.lensCorrection = requested.lensCorrection

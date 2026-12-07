@@ -417,14 +417,17 @@ extension ContentView {
                           onDetailRequest: geometrySelected ? nil : { viewModel.updateDetailRequest($0) },
                           hdr: maskOverlay != nil ? nil : viewModel.hdrPresentation, referenceHDR: viewModel.hdrReference, hdrDisplay: hdrDisplay,
                           inspectionOverlay: geometrySelected ? .none : coordinator.inspection.overlay,
-                          inspectionProbeEnabled: !geometrySelected && !hslTargetActive && !curveTargetActive && !wbProbeActive && !pointColorEyedropperActive && coordinator.inspection.monitorEnabled,
+                          inspectionProbeEnabled: !geometrySelected && !localMasksSelected && !spotHealSelected && !hslTargetActive && !curveTargetActive && !wbProbeActive && !pointColorEyedropperActive && coordinator.inspection.monitorEnabled,
                           inspectionPoint: coordinator.inspection.liveOutputPoint,
                           inspectionAnchors: inspectionMarkerPoints,
                           onInspectionPointChange: { pt in
                               if coordinator.inspection.liveOutputPoint != pt {
                                   coordinator.inspection.liveOutputPoint = pt
                               }
-                          })
+                          },
+                          localMaskOverlayImage: (localMasksSelected && coordinator.maskOverlayVisible && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
+                          maskToolInput: maskToolInput,
+                          maskRenderState: maskRenderState)
                 .allowsHitTesting(!geometrySelected)
         }
     }
@@ -642,22 +645,26 @@ extension ContentView {
 
     private var parameterInputContext: AdjustmentInputContext {
         let source = viewModel.sourceRevision
+        let workspaceTool = currentWorkspaceTool
         let tool = currentEditorTool
         let channel = hslChannel
         let grading = coordinator.gradingZone
         let gradingGlobal = coordinator.gradingGlobalSelected
         let perspective = coordinator.geometryPerspective, rotation = coordinator.geometryRotation
+        let maskLayerID = coordinator.selectedMaskLayerID
+        let maskCompID = coordinator.selectedMaskComponentID
+        let spotID = coordinator.selectedSpotHealID
         let hdr = settings.isHDREditing
-        return AdjustmentInputContext(id: "\(source).\(tool.stableID).\(channel).\(grading.rawValue).\(gradingGlobal).\(perspective).\(rotation).\(hdr)", isCurrent: {
-            viewModel.sourceRevision == source && currentEditorTool == tool && settings.isHDREditing == hdr &&
+        let isMatching = {
+            viewModel.sourceRevision == source && currentWorkspaceTool == workspaceTool && settings.isHDREditing == hdr &&
                 (tool != .adjustment(.hsl) || hslChannel == channel) &&
                 (tool != .adjustment(.colorGrading) || (coordinator.gradingZone == grading && coordinator.gradingGlobalSelected == gradingGlobal)) &&
-                (tool != .geometry || coordinator.geometryPerspective == perspective && coordinator.geometryRotation == rotation)
-        }, canChange: { !viewModel.adjustmentInteractionRejected }, onInteractionCancelled: {
-            if viewModel.sourceRevision == source && currentEditorTool == tool && settings.isHDREditing == hdr &&
-                (tool != .adjustment(.hsl) || hslChannel == channel) &&
-                (tool != .adjustment(.colorGrading) || (coordinator.gradingZone == grading && coordinator.gradingGlobalSelected == gradingGlobal)) &&
-                (tool != .geometry || coordinator.geometryPerspective == perspective && coordinator.geometryRotation == rotation) {
+                (tool != .geometry || coordinator.geometryPerspective == perspective && coordinator.geometryRotation == rotation) &&
+                (workspaceTool != .localMasks || (coordinator.selectedMaskLayerID == maskLayerID && coordinator.selectedMaskComponentID == maskCompID)) &&
+                (workspaceTool != .spotHeal || coordinator.selectedSpotHealID == spotID)
+        }
+        return AdjustmentInputContext(id: "\(source).\(workspaceTool.stableID).\(channel).\(grading.rawValue).\(gradingGlobal).\(perspective).\(rotation).\(maskLayerID ?? "").\(maskCompID ?? "").\(spotID ?? "").\(hdr)", isCurrent: isMatching, canChange: { !viewModel.adjustmentInteractionRejected }, onInteractionCancelled: {
+            if isMatching() {
                 cancelSliderInteraction()
             }
         })
@@ -775,6 +782,16 @@ struct EditorCompactActionStyle: ButtonStyle {
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
+    }
+}
+
+extension IOSEditorWorkspaceTool {
+    var stableID: String {
+        switch self {
+        case .standard(let tool): return tool.stableID
+        case .localMasks: return "localMasks"
+        case .spotHeal: return "spotHeal"
+        }
     }
 }
 

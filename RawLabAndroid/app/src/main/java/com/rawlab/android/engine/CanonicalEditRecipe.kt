@@ -5,6 +5,7 @@ import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRSettings
+import com.rawlab.android.settings.LocalMaskSpotHealJson
 import com.rawlab.android.settings.ToneCurveMode
 import com.rawlab.android.settings.ToneCurveShape
 import com.rawlab.android.settings.canonicalZero
@@ -317,7 +318,14 @@ private fun EditSettings.encodeSdrCore(
     if (masterRecipeObj != null) {
         edits.put("master_recipe", masterRecipeObj)
     }
+    if (!localMasks.isDefault) {
+        edits.put("local_masks", LocalMaskSpotHealJson.encodeLocalMasksJson(localMasks))
+    }
+    if (!spotHeal.isDefault) {
+        edits.put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(spotHeal))
+    }
 
+    val activeV22 = !localMasks.isDefault || !spotHeal.isDefault
     val activeV14 = !calibration.isDefault || !pointColor.isDefault || !selectiveColor.isDefault ||
         !bwMixer.isDefault || texture != 0f || !sharpenV2.isDefault || lens.hasDefringe ||
         !filmOptics.isDefault ||
@@ -326,7 +334,7 @@ private fun EditSettings.encodeSdrCore(
     val activeV012 = includeSessionState || renderCurve.hasV2Extensions || grading.hasV2Extensions ||
         rasterRelativeWb || outputSharpening != OutputSharpening.OFF
     val root = JSONObject()
-        .put("schema_version", if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
+        .put("schema_version", if (activeV22) 22 else if (activeV14) 20 else if (renderCurve.hasFreeEndpointX) 18 else if (activeV012) 17 else if (isRaster) 5 else 7)
         .put("processing", JSONObject()
             .put("family", processing.family)
             .put("version", processing.version)

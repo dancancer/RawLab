@@ -8,6 +8,10 @@ rawlabkit_flags link "$OUT/swiftpm" macos 0
 rawlab_ios_host_swiftc "${RAWLABKIT_SWIFTC_FLAGS[@]}" -whole-module-optimization -module-cache-path "$OUT/modules" \
     "$ROOT/RawLab/RawLab/Core/Models/PhotoImportTypes.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" \
-    "$ROOT/RawLab/tests/EditorToolDraftTests.swift" -o "$OUT/tests"
+    "$ROOT/RawLab/RawLab/UI/Editor/IOSAdjustmentTransferPresentation.swift" \
+    "$ROOT/RawLab/RawLab/UI/Editor/IOSAdjustmentSummaryView.swift" \
+    "$ROOT/RawLab/RawLab/UI/Editor/IOSAdjustmentScopeEditor.swift" \
+    "$ROOT/RawLab/tests/EditorToolDraftTests.swift" \
+    -framework SwiftUI -o "$OUT/tests"
 cd "$ROOT"
 "$OUT/tests"

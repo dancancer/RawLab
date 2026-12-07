@@ -30,12 +30,28 @@ internal fun AdjustmentSummaryContent(payload: AdjustmentPayload, lookName: (Str
         Text(stringResource(if (summary.includesGeometry) R.string.adjustment_summary_geometry_included
             else R.string.adjustment_summary_geometry_excluded), style = MaterialTheme.typography.bodySmall)
         summary.recipeNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (showGroups) for (group in summary.groups) {
-            TransferDisclosure(summaryGroupTitle(group.id) + " · " + group.fields.size, "$tag-group-${group.id}") {
-                for (field in group.fields) Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Text(field.title, style = MaterialTheme.typography.labelLarge)
-                    Text(summary.valueText(field, lookName), Modifier.testTag("$tag-value-${field.id}"),
-                        style = MaterialTheme.typography.bodyMedium)
+        if (showGroups) {
+            for (group in summary.groups) {
+                TransferDisclosure(summaryGroupTitle(group.id) + " · " + group.fields.size, "$tag-group-${group.id}") {
+                    for (field in group.fields) Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text(field.title, style = MaterialTheme.typography.labelLarge)
+                        Text(summary.valueText(field, lookName), Modifier.testTag("$tag-value-${field.id}"),
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            if (summary.hasLocalMasks) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("$tag-group-local_masks")) {
+                    Text(stringResource(R.string.local_masks), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.mask_layer_count, summary.localMaskLayerCount),
+                        Modifier.testTag("$tag-value-local_masks"), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (summary.hasSpotHeal) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("$tag-group-spot_heal")) {
+                    Text(stringResource(R.string.spot_heal), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.spot_heal_count, summary.spotHealItemCount),
+                        Modifier.testTag("$tag-value-spot_heal"), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

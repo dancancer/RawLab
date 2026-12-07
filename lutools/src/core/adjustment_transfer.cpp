@@ -1,7 +1,10 @@
 #include "core/adjustment_transfer.h"
 
 #include "core/adjustment_field_spec.generated.h"
+#include "core/edit_recipe_params.h"
 #include "core/edit_store_sqlite.h"
+#include "core/photo_local_masks.h"
+#include "core/photo_spot_heal.h"
 
 #include <algorithm>
 #include <array>
@@ -42,6 +45,209 @@ Json gradingWheelToTransferJson(float hue, float sat, float lum, bool includeLum
         w["luminance"] = lum;
     }
     return w;
+}
+
+bool hasNonFiniteNumberJson(const Json& j) {
+    if (j.is_number_float()) {
+        return !std::isfinite(j.get<double>());
+    }
+    if (j.is_object()) {
+        for (const auto& [_, v] : j.items()) {
+            if (hasNonFiniteNumberJson(v)) return true;
+        }
+    } else if (j.is_array()) {
+        for (const auto& item : j) {
+            if (hasNonFiniteNumberJson(item)) return true;
+        }
+    }
+    return false;
+}
+
+const char* maskOpName(EditMaskBooleanOp op) {
+    switch (op) {
+        case EditMaskBooleanOp::Add: return "add";
+        case EditMaskBooleanOp::Subtract: return "subtract";
+        case EditMaskBooleanOp::Intersect: return "intersect";
+    }
+    throw std::invalid_argument("Invalid local mask boolean op");
+}
+
+const char* maskKindName(EditMaskComponentKind kind) {
+    switch (kind) {
+        case EditMaskComponentKind::LinearGradient: return "linear_gradient";
+        case EditMaskComponentKind::RadialGradient: return "radial_gradient";
+        case EditMaskComponentKind::Brush: return "brush";
+        case EditMaskComponentKind::LuminanceRange: return "luminance_range";
+        case EditMaskComponentKind::ColorRange: return "color_range";
+        case EditMaskComponentKind::LowSatProtect: return "low_sat_protect";
+    }
+    throw std::invalid_argument("Invalid local mask component kind");
+}
+
+Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack) {
+    Json layers = Json::array();
+    for (const auto& l : stack.layers) {
+        Json lj = Json::object();
+        if (!l.id.empty()) lj["id"] = l.id;
+        if (!l.name.empty()) lj["name"] = l.name;
+        lj["enabled"] = l.enabled;
+        lj["inverted"] = l.inverted;
+        lj["amount"] = l.amount;
+        Json comps = Json::array();
+        for (const auto& c : l.components) {
+            Json cj = Json::object();
+            if (!c.id.empty()) cj["id"] = c.id;
+            cj["kind"] = maskKindName(c.kind);
+            cj["op"] = maskOpName(c.op);
+            cj["enabled"] = c.enabled;
+            cj["inverted"] = c.inverted;
+            cj["opacity"] = c.opacity;
+            switch (c.kind) {
+                case EditMaskComponentKind::LinearGradient:
+                    cj["linear"] = {
+                        {"start", {{"x", c.linear.start.x}, {"y", c.linear.start.y}}},
+                        {"end", {{"x", c.linear.end.x}, {"y", c.linear.end.y}}},
+                        {"feather", c.linear.feather},
+                    };
+                    break;
+                case EditMaskComponentKind::RadialGradient:
+                    cj["radial"] = {
+                        {"center", {{"x", c.radial.center.x}, {"y", c.radial.center.y}}},
+                        {"radius_x", c.radial.radiusX == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusX)},
+                        {"radius_y", c.radial.radiusY == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusY)},
+                        {"rotation_deg", c.radial.rotationDeg},
+                        {"feather", c.radial.feather},
+                        {"midpoint", c.radial.midpoint},
+                    };
+                    break;
+                case EditMaskComponentKind::Brush: {
+                    Json strokes = Json::array();
+                    for (const auto& s : c.brush.strokes) {
+                        Json pts = Json::array();
+                        for (const auto& p : s.points) pts.push_back({{"x", p.x}, {"y", p.y}});
+                        strokes.push_back({
+                            {"radius", s.radius},
+                            {"feather", s.feather},
+                            {"flow", s.flow},
+                            {"density", s.density},
+                            {"auto_mask", s.autoMask},
+                            {"erase", s.erase},
+                            {"points", std::move(pts)},
+                        });
+                    }
+                    cj["brush"] = {{"strokes", std::move(strokes)}};
+                    break;
+                }
+                case EditMaskComponentKind::LuminanceRange:
+                    cj["luminance_range"] = {
+                        {"low", c.luminanceRange.low},
+                        {"high", c.luminanceRange.high},
+                        {"low_feather", c.luminanceRange.lowFeather},
+                        {"high_feather", c.luminanceRange.highFeather},
+                    };
+                    break;
+                case EditMaskComponentKind::ColorRange:
+                    cj["color_range"] = {
+                        {"src_hue", c.colorRange.srcHue},
+                        {"src_saturation", c.colorRange.srcSaturation},
+                        {"src_luminance", c.colorRange.srcLuminance},
+                        {"range", c.colorRange.range},
+                        {"hue_range", c.colorRange.hueRange},
+                        {"sat_range", c.colorRange.satRange},
+                        {"lum_range", c.colorRange.lumRange},
+                    };
+                    break;
+                case EditMaskComponentKind::LowSatProtect:
+                    cj["low_sat_protect"] = {
+                        {"threshold", c.lowSatProtect.threshold},
+                        {"feather", c.lowSatProtect.feather},
+                        {"strength", c.lowSatProtect.strength},
+                    };
+                    break;
+            }
+            comps.push_back(std::move(cj));
+        }
+        lj["components"] = std::move(comps);
+        Json aj = Json::object();
+        const auto& a = l.adjustments;
+        if (a.exposureEv != 0.0f) aj["exposure_ev"] = a.exposureEv;
+        if (a.contrast != 0.0f) aj["contrast"] = a.contrast;
+        if (a.highlights != 0.0f) aj["highlights"] = a.highlights;
+        if (a.shadows != 0.0f) aj["shadows"] = a.shadows;
+        if (a.blackPoint != 0.0f) aj["black_point"] = a.blackPoint;
+        if (a.whitePoint != 0.0f) aj["white_point"] = a.whitePoint;
+        if (a.temperature != 0.0f) aj["temperature"] = a.temperature;
+        if (a.tint != 0.0f) aj["tint"] = a.tint;
+        if (a.toneCurve.mode == SONY2FUJI_CURVE_CUSTOM) aj["tone_curve"] = curveShapeToTransferJson(a.toneCurve);
+        if (a.saturation != 0.0f) aj["saturation"] = a.saturation;
+        if (a.hueShift != 0.0f) aj["hue_shift"] = a.hueShift;
+        if (a.texture != 0.0f) aj["texture"] = a.texture;
+        if (a.clarity != 0.0f) aj["clarity"] = a.clarity;
+        if (a.dehaze != 0.0f) aj["dehaze"] = a.dehaze;
+        if (a.sharpening != 0.0f) aj["sharpening"] = a.sharpening;
+        if (a.denoise != 0.0f) aj["denoise"] = a.denoise;
+        lj["adjustments"] = std::move(aj);
+        layers.push_back(std::move(lj));
+    }
+    return {{"layers", std::move(layers)}};
+}
+
+Json canonicalSpotHealToJson(const EditSpotHealConfig& heal) {
+    Json items = Json::array();
+    for (const auto& it : heal.items) {
+        Json ij = {
+            {"mode", it.mode == EditSpotHealMode::Clone ? "clone" : "heal"},
+            {"shape", it.shape == EditSpotHealShape::Stroke ? "stroke" : "circle"},
+            {"source_mode", it.sourceMode == EditSpotHealSourceMode::Manual ? "manual" : "auto"},
+            {"enabled", it.enabled},
+            {"radius", it.radius},
+            {"feather", it.feather},
+            {"opacity", it.opacity},
+            {"target", {{"x", it.target.x}, {"y", it.target.y}}},
+        };
+        if (!it.id.empty()) ij["id"] = it.id;
+        if (it.sourceMode == EditSpotHealSourceMode::Manual) {
+            ij["source"] = {{"x", it.source.x}, {"y", it.source.y}};
+        }
+        if (it.shape == EditSpotHealShape::Stroke) {
+            Json pts = Json::array();
+            for (const auto& p : it.points) pts.push_back({{"x", p.x}, {"y", p.y}});
+            ij["points"] = std::move(pts);
+        }
+        items.push_back(std::move(ij));
+    }
+    return {{"items", std::move(items)}};
+}
+
+Json validateAndCanonicalizeV22Section(const Json& section, bool isLocalMasks) {
+    const char* key = isLocalMasks ? "local_masks" : "spot_heal";
+    if (!section.is_object()) {
+        throw transfer::TransferError(transfer::TransferErrorReason::InvalidPayload,
+            std::string(key) + " must be an object");
+    }
+    if (hasNonFiniteNumberJson(section)) {
+        throw transfer::TransferError(transfer::TransferErrorReason::InvalidPayload,
+            std::string(key) + " contains non-finite number");
+    }
+    Json wrapper = {
+        {"schema_version", 22},
+        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+        {"input", {{"path", "transfer.dng"}, {"type", "raw"}}},
+        {"edits", {
+            {"exposure", {{"mode", "preview"}, {"ev", 0.0}}},
+            {"white_balance", {{"mode", "camera"}}},
+            {key, section},
+        }},
+        {"output", {{"path", "out.png"}, {"format", "png"}}},
+    };
+    EditRecipe parsed;
+    std::string err;
+    if (!parseEditRecipe(wrapper.dump(), parsed, err)) {
+        throw transfer::TransferError(transfer::TransferErrorReason::InvalidPayload,
+            err.empty() ? std::string(key) : err);
+    }
+    return isLocalMasks ? canonicalLocalMasksToJson(parsed.localMasks)
+                        : canonicalSpotHealToJson(parsed.spotHeal);
 }
 
 } // namespace
@@ -360,7 +566,7 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         values["geometry.lens.defringe_green_hue"] = recipe.defringe.greenHue;
     }
     const int procVer = static_cast<int>(recipe.processingVersion);
-    return {
+    Json payload = {
         {"payload_version", 1},
         {"scope_version", 1},
         {"source", {
@@ -370,6 +576,13 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         }},
         {"values", std::move(values)},
     };
+    if (!recipe.localMasks.layers.empty()) {
+        payload["local_masks"] = canonicalLocalMasksToJson(recipe.localMasks);
+    }
+    if (!recipe.spotHeal.items.empty()) {
+        payload["spot_heal"] = canonicalSpotHealToJson(recipe.spotHeal);
+    }
+    return payload;
 }
 
 std::string recipeToTransferPayloadJson(const EditRecipe& recipe) {
@@ -1006,7 +1219,8 @@ TransferPayload TransferPayload::parseAndValidate(const Json& doc) {
     }
     for (const auto& kv : doc.items()) {
         if (kv.key() != "payload_version" && kv.key() != "scope_version" &&
-            kv.key() != "source" && kv.key() != "values") {
+            kv.key() != "source" && kv.key() != "values" &&
+            kv.key() != "local_masks" && kv.key() != "spot_heal") {
             throw TransferError(TransferErrorReason::InvalidPayload, "Unknown field in payload: " + kv.key());
         }
     }
@@ -1073,6 +1287,12 @@ TransferPayload TransferPayload::parseAndValidate(const Json& doc) {
         throw TransferError(TransferErrorReason::InvalidPayload, "values must be an object");
     }
     out.values = doc.at("values");
+    if (doc.contains("local_masks")) {
+        out.localMasks = validateAndCanonicalizeV22Section(doc.at("local_masks"), true);
+    }
+    if (doc.contains("spot_heal")) {
+        out.spotHeal = validateAndCanonicalizeV22Section(doc.at("spot_heal"), false);
+    }
     out.validate();
     return out;
 }
@@ -1093,29 +1313,41 @@ void TransferPayload::validate() const {
         if (source.isRaw || source.recipe.has_value()) {
             throw TransferError(TransferErrorReason::InvalidPayload, "hdr context");
         }
+        if (localMasks.has_value() || spotHeal.has_value()) {
+            throw TransferError(TransferErrorReason::Incompatible,
+                localMasks.has_value() ? "local_masks" : "spot_heal");
+        }
     }
-    if (!values.is_object() || values.empty()) {
+    if (localMasks.has_value()) {
+        (void)validateAndCanonicalizeV22Section(*localMasks, true);
+    }
+    if (spotHeal.has_value()) {
+        (void)validateAndCanonicalizeV22Section(*spotHeal, false);
+    }
+    if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
     if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 3) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
 
-    Json recipeJson;
-    const Json* recipePtr = nullptr;
-    if (source.recipe.has_value()) {
-        recipeJson = {
-            {"id", source.recipe->id},
-            {"strength", source.recipe->strength},
-            {"settings_version", source.recipe->settingsVersion},
-        };
-        recipePtr = &recipeJson;
-    }
+    if (!values.empty()) {
+        Json recipeJson;
+        const Json* recipePtr = nullptr;
+        if (source.recipe.has_value()) {
+            recipeJson = {
+                {"id", source.recipe->id},
+                {"strength", source.recipe->strength},
+                {"settings_version", source.recipe->settingsVersion},
+            };
+            recipePtr = &recipeJson;
+        }
 
-    try {
-        store::validateTransferValues(values, hdrContext, source.hdrProcessingVersion, source.isRaw, recipePtr);
-    } catch (const platform::StoreError& err) {
-        throw TransferError(TransferErrorReason::InvalidPayload, err.what());
+        try {
+            store::validateTransferValues(values, hdrContext, source.hdrProcessingVersion, source.isRaw, recipePtr);
+        } catch (const platform::StoreError& err) {
+            throw TransferError(TransferErrorReason::InvalidPayload, err.what());
+        }
     }
 
     if (!hdrContext && values.contains("color.white_balance.mode") &&
@@ -1153,12 +1385,19 @@ Json TransferPayload::toJson() const {
     if (source.hdrProcessingVersion.has_value()) {
         src["hdr_processing_version"] = *source.hdrProcessingVersion;
     }
-    return {
+    Json out = {
         {"payload_version", payloadVersion},
         {"scope_version", scopeVersion},
         {"source", std::move(src)},
         {"values", values},
     };
+    if (localMasks.has_value()) {
+        out["local_masks"] = *localMasks;
+    }
+    if (spotHeal.has_value()) {
+        out["spot_heal"] = *spotHeal;
+    }
+    return out;
 }
 
 // ============================================================================
@@ -1403,6 +1642,10 @@ Json legacyPayloadFromHdr(const TransferPayload& payload) {
 
 Json prepareHdrTransferJson(const Json& payloadDoc, const Json& targetDoc, bool cameraRaw) {
     const TransferPayload payload = TransferPayload::parseAndValidate(payloadDoc);
+    if (payload.localMasks.has_value() || payload.spotHeal.has_value()) {
+        throw TransferError(TransferErrorReason::Incompatible,
+            payload.localMasks.has_value() ? "local_masks" : "spot_heal");
+    }
     const int targetHdrVer = targetDoc.value("hdr_processing_version", 10);
     if (targetHdrVer < 1 || targetHdrVer > 10) {
         throw TransferError(TransferErrorReason::UnsupportedVersion, "Invalid target hdr_processing_version");
@@ -2064,6 +2307,28 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     }
 
     const bool changed = !jsonNumbersEqual(state, initialState);
+    bool masksChanged = false;
+    bool healChanged = false;
+    Json initialLocalMasks = {{"layers", Json::array()}};
+    Json initialSpotHeal = {{"items", Json::array()}};
+    if (targetDoc.contains("seed_payload") && !targetDoc.at("seed_payload").is_null()) {
+        const TransferPayload seed = TransferPayload::parseAndValidate(targetDoc.at("seed_payload"));
+        if (seed.localMasks.has_value()) initialLocalMasks = *seed.localMasks;
+        if (seed.spotHeal.has_value()) initialSpotHeal = *seed.spotHeal;
+    }
+    if (targetDoc.contains("local_masks") && !targetDoc.at("local_masks").is_null()) {
+        initialLocalMasks = validateAndCanonicalizeV22Section(targetDoc.at("local_masks"), true);
+    }
+    if (targetDoc.contains("spot_heal") && !targetDoc.at("spot_heal").is_null()) {
+        initialSpotHeal = validateAndCanonicalizeV22Section(targetDoc.at("spot_heal"), false);
+    }
+    if (parsed.localMasks.has_value()) {
+        masksChanged = !jsonNumbersEqual(*parsed.localMasks, initialLocalMasks);
+    }
+    if (parsed.spotHeal.has_value()) {
+        healChanged = !jsonNumbersEqual(*parsed.spotHeal, initialSpotHeal);
+    }
+    const bool anyChanged = changed || masksChanged || healChanged;
     Json resultValues = Json::object();
     for (const auto& [k, _] : parsed.values.items()) {
         if (state.contains(k)) resultValues[k] = state.at(k);
@@ -2075,13 +2340,20 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
         if (it != afterEff.end()) effective[k] = it->second;
     }
 
-    return {
-        {"status", changed ? "applied" : "unchanged"},
+    Json out = {
+        {"status", anyChanged ? "applied" : "unchanged"},
         {"values", std::move(resultValues)},
         {"state", std::move(state)},
         {"effective", std::move(effective)},
         {"notices", std::move(notices)},
     };
+    if (parsed.localMasks.has_value()) {
+        out["local_masks"] = *parsed.localMasks;
+    }
+    if (parsed.spotHeal.has_value()) {
+        out["spot_heal"] = *parsed.spotHeal;
+    }
+    return out;
 }
 
 Json captureTransferJson(const Json& requestDoc) {
@@ -2149,6 +2421,36 @@ Json captureTransferJson(const Json& requestDoc) {
         };
     }
     out.values = std::move(selected);
+    auto readOptBool = [&](const char* k) -> bool {
+        if (!requestDoc.contains(k) || requestDoc.at(k).is_null()) return false;
+        if (!requestDoc.at(k).is_boolean()) {
+            throw TransferError(TransferErrorReason::InvalidPayload, std::string(k) + " must be a boolean");
+        }
+        return requestDoc.at(k).get<bool>();
+    };
+    const bool includeMasks = readOptBool("include_masks");
+    const bool includeHeal = readOptBool("include_heal");
+    if (isHdr && (includeMasks || includeHeal)) {
+        throw TransferError(TransferErrorReason::Incompatible, includeMasks ? "local_masks" : "spot_heal");
+    }
+    if (!isHdr && includeMasks) {
+        const Json rawMasks = (requestDoc.contains("local_masks") && !requestDoc.at("local_masks").is_null())
+            ? requestDoc.at("local_masks")
+            : Json{{"layers", Json::array()}};
+        Json canonMasks = validateAndCanonicalizeV22Section(rawMasks, true);
+        if (scope != "modified" || !canonMasks.at("layers").empty()) {
+            out.localMasks = std::move(canonMasks);
+        }
+    }
+    if (!isHdr && includeHeal) {
+        const Json rawHeal = (requestDoc.contains("spot_heal") && !requestDoc.at("spot_heal").is_null())
+            ? requestDoc.at("spot_heal")
+            : Json{{"items", Json::array()}};
+        Json canonHeal = validateAndCanonicalizeV22Section(rawHeal, false);
+        if (scope != "modified" || !canonHeal.at("items").empty()) {
+            out.spotHeal = std::move(canonHeal);
+        }
+    }
     out.validate();
     return out.toJson();
 }
@@ -2338,6 +2640,23 @@ Json summarizeTransferPayload(const TransferPayload& payload) {
             groups.push_back({{"id", g}, {"fields", std::move(items)}});
         }
     }
+    size_t extraCount = 0;
+    if (payload.localMasks.has_value()) {
+        ++extraCount;
+        const size_t n = payload.localMasks->at("layers").size();
+        const std::string text = (n == 0) ? "none" : (std::to_string(n) + (n == 1 ? " layer" : " layers"));
+        groups.push_back({{"id", "local_masks"}, {"fields", Json::array({
+            {{"field_id", "local_masks"}, {"text", text}, {"unit", ""}, {"signed", false}}
+        })}});
+    }
+    if (payload.spotHeal.has_value()) {
+        ++extraCount;
+        const size_t n = payload.spotHeal->at("items").size();
+        const std::string text = (n == 0) ? "none" : (std::to_string(n) + (n == 1 ? " spot" : " spots"));
+        groups.push_back({{"id", "spot_heal"}, {"fields", Json::array({
+            {{"field_id", "spot_heal"}, {"text", text}, {"unit", ""}, {"signed", false}}
+        })}});
+    }
 
     Json recipeNote = nullptr;
     if (payload.source.recipe.has_value()) {
@@ -2345,7 +2664,7 @@ Json summarizeTransferPayload(const TransferPayload& payload) {
     }
 
     return {
-        {"count", payload.values.size()},
+        {"count", payload.values.size() + extraCount},
         {"includes_geometry", includesGeometry},
         {"recipe_strength_note", std::move(recipeNote)},
         {"groups", std::move(groups)},

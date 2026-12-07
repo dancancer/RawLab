@@ -47,10 +47,12 @@ import com.rawlab.android.editor.controls.CameraCalibrationControls
 import com.rawlab.android.editor.controls.DenoiseControls
 import com.rawlab.android.editor.controls.HslControls
 import com.rawlab.android.editor.controls.LocalCompactAdjustmentRows
+import com.rawlab.android.editor.controls.LocalMasksControls
 import com.rawlab.android.editor.controls.NumericControl
 import com.rawlab.android.editor.controls.PointColorControls
 import com.rawlab.android.editor.controls.PointColorProbeActions
 import com.rawlab.android.editor.controls.SelectiveColorControls
+import com.rawlab.android.editor.controls.SpotHealControls
 import com.rawlab.android.editor.controls.LocalAdjustmentSession
 import com.rawlab.android.editor.controls.LocalAdjustmentFine
 import com.rawlab.android.editor.geometry.GeometryControls
@@ -138,7 +140,11 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     hdrProcessingContent: @Composable () -> Unit = {},
     workspaceIsCurrent: () -> Boolean = { true },
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
-    onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> }) {
+    onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    onWorkspaceDraftUpdate: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
+    maskColorEyedropperEnabled: Boolean = false,
+    onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
+) {
     val edits = state.visibleEdits
     val workspaceGroup = AdjustmentGroup.forTool(tool)
     val parameterEnabled = state.controlsEnabled && toolOpen && !quickPresetsVisible && state.draft?.group == workspaceGroup
@@ -537,6 +543,22 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             }
             32 -> CameraCalibrationControls(edits.calibration, parameterEnabled) { value, dragging ->
                 editParameter(edits.copy(calibration = value), dragging)
+            }
+            33 -> state.draft?.takeIf { it.group == AdjustmentGroup.LOCAL_MASKS }?.let { draft ->
+                LocalMasksControls(
+                    draft = draft,
+                    enabled = parameterEnabled && !edits.isHDREditing,
+                    colorEyedropperEnabled = maskColorEyedropperEnabled,
+                    onToggleColorEyedropper = onToggleMaskColorEyedropper,
+                    onUpdateDraft = { next, dragging -> if (ownsDraft()) onWorkspaceDraftUpdate(next, dragging) },
+                )
+            }
+            34 -> state.draft?.takeIf { it.group == AdjustmentGroup.SPOT_HEAL }?.let { draft ->
+                SpotHealControls(
+                    draft = draft,
+                    enabled = parameterEnabled && !edits.isHDREditing,
+                    onUpdateDraft = { next, dragging -> if (ownsDraft()) onWorkspaceDraftUpdate(next, dragging) },
+                )
             }
         }
         if (tool in listOf(0, 15) && !edits.isHDREditing) CompositionLocalProvider(

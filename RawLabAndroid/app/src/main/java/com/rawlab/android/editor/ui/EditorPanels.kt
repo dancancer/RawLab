@@ -35,10 +35,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
+import com.rawlab.android.editor.AdjustmentDraft
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditSaveState
 import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.Operation
+import com.rawlab.android.editor.canvas.MaskCanvasState
 import com.rawlab.android.editor.canvas.PhotoCanvas
 import com.rawlab.android.editor.canvas.PhotoCanvasState
 import com.rawlab.android.editor.canvas.photoViewMargin
@@ -117,7 +119,12 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     pointColorProbe: PointColorProbeActions? = null,
     isAdjustingSlider: Boolean = false,
     bottomControlsInset: Dp = 64.dp,
-    sharpenMaskOverlay: android.graphics.Bitmap? = null) {
+    sharpenMaskOverlay: android.graphics.Bitmap? = null,
+    localMaskOverlay: android.graphics.Bitmap? = null,
+    maskColorEyedropperEnabled: Boolean = false,
+    onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
+    onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+) {
     val controlsBaseInset = if (workspaceControls) maxOf(64.dp, bottomControlsInset) else 12.dp
     val comparisonInset = if (compare) with(LocalDensity.current) {
         MaterialTheme.typography.labelSmall.lineHeight.toDp() + controlsBaseInset + if (workspaceControls) 20.dp else 24.dp
@@ -166,7 +173,19 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                         EditorSaveNotice(state, onSaveRetry, Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp))
                     }
                 },
-                sharpenMaskBitmap = sharpenMaskOverlay.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY })
+                sharpenMaskBitmap = sharpenMaskOverlay.takeIf { state.draft?.group != AdjustmentGroup.GEOMETRY },
+                maskCanvas = state.draft?.takeIf {
+                    !compare && !state.visibleEdits.isHDREditing &&
+                        (it.group == AdjustmentGroup.LOCAL_MASKS || it.group == AdjustmentGroup.SPOT_HEAL)
+                }?.let { draft ->
+                    MaskCanvasState(
+                        draft = draft,
+                        overlayBitmap = localMaskOverlay,
+                        colorEyedropperActive = maskColorEyedropperEnabled,
+                        onUpdateDraft = onUpdateWorkspaceDraft,
+                        onPickColorRange = onPickMaskColorRange,
+                    )
+                })
         } ?: if (loading.showsEmptyCanvasLoading) {
             EmptyCanvasLoading(reduceMotion = reduceMotion)
         } else {

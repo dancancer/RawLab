@@ -277,6 +277,7 @@ struct EditorCoordinatorTests {
         testLoadingPresentationAndProgressMath()
         testWBProbeAvailability()
         testObservableSliceIsolationAndLifetime()
+        testLocalMasksAndSpotHealWorkspaces()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -929,5 +930,102 @@ struct EditorCoordinatorTests {
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         check(weakCoordinator == nil, "EditorCoordinator deallocates cleanly without retain cycles")
+    }
+
+    static func testLocalMasksAndSpotHealWorkspaces() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-local-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        // 1. Open .localMasks -> edits in draft, cancel discards without touching settings/save
+        coordinator.selectWorkspaceTool(.localMasks)
+        check(coordinator.localMasksSelected && !coordinator.spotHealSelected &&
+              coordinator.selectedGroup == .effects && coordinator.toolWorkspaceOpen &&
+              coordinator.currentWorkspaceTool == .localMasks && !coordinator.maskOverlayVisible,
+              "selectWorkspaceTool(.localMasks) activates Local Masks workspace in .effects")
+
+        var layer = LocalMaskLayer(
+            id: "m1",
+            name: "Mask 1",
+            components: [.init(id: "c1", payload: .linear(.init()))],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.75)
+        )
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        coordinator.selectedMaskLayerID = "m1"
+        coordinator.selectedMaskComponentID = "c1"
+        layer.adjustments.exposureEv = 1.5
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        check(coordinator.isEditorDraftChanged && coordinator.workspaceDraft?.canUndo == true,
+              "Editing localMaskSettings inside workspace draft marks changed and supports undo")
+
+        coordinator.undoEditorDraft()
+        check(abs((coordinator.workingSettings.localMaskSettings.layers.first?.adjustments.exposureEv ?? 0) - 0.75) < 1e-6,
+              "undoEditorDraft steps back local mask adjustment")
+        coordinator.redoEditorDraft()
+        check(abs((coordinator.workingSettings.localMaskSettings.layers.first?.adjustments.exposureEv ?? 0) - 1.5) < 1e-6,
+              "redoEditorDraft restores local mask adjustment")
+
+        coordinator.cancelEditorDraft()
+        check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen &&
+              coordinator.settings.localMaskSettings.isEmpty && backend.savedSettingsHistory.isEmpty,
+              "cancelEditorDraft discards local mask edits without modifying committed settings or history")
+
+        // 2. Re-enter and Apply -> single committed transaction
+        coordinator.selectWorkspaceTool(.localMasks)
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        coordinator.applyEditorDraft()
+        check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen &&
+              coordinator.settings.localMaskSettings.layers.count == 1 &&
+              abs(coordinator.settings.localMaskSettings.layers[0].adjustments.exposureEv - 1.5) < 1e-6,
+              "applyEditorDraft commits local mask stack atomically")
+
+        // 3. Spot Heal workspace + local reset
+        coordinator.selectWorkspaceTool(.spotHeal)
+        check(coordinator.spotHealSelected && coordinator.currentWorkspaceTool == .spotHeal,
+              "selectWorkspaceTool(.spotHeal) opens Spot Heal workspace")
+        coordinator.workingSettings.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "sp1", mode: .heal, shape: .circle, sourceMode: .auto, radius: 0.02, target: .init(x: 0.4, y: 0.4))
+        ])
+        coordinator.applyEditorDraft()
+        check(coordinator.settings.spotHealSettings.items.count == 1,
+              "applyEditorDraft commits Spot Heal items")
+
+        coordinator.requestLocalReset(.spotHeal)
+        check(coordinator.resetConfirmationPresented && coordinator.toolState.preparedLocalResetScope == .spotHeal,
+              "requestLocalReset(.spotHeal) presents confirmation before clearing spots")
+        coordinator.confirmEditorReset()
+        coordinator.resetConfirmationPresented = false
+        check(coordinator.settings.spotHealSettings.isEmpty,
+              "confirmEditorReset clears Spot Heal items after local reset confirmation")
+
+        // 4. HDR disables local mask & spot heal entry and clears active local workspace
+        coordinator.selectWorkspaceTool(.localMasks)
+        coordinator.maskOverlayVisible = true
+        coordinator.maskRangeEyedropperActive = true
+        coordinator.maskActiveBrushPoint = CGPoint(x: 0.5, y: 0.5)
+        coordinator.normalizeHDRNavigation(isHDREditing: true)
+        check(!coordinator.localMasksSelected && !coordinator.spotHealSelected &&
+              !coordinator.toolWorkspaceOpen && !coordinator.maskOverlayVisible &&
+              !coordinator.maskRangeEyedropperActive && coordinator.selectedGroup == .light,
+              "normalizeHDRNavigation(isHDREditing: true) exits and clears local mask workspace")
+
+        coordinator.settings.hdr = HDRSettings()
+        backend.statusMessage = nil
+        coordinator.selectWorkspaceTool(.localMasks)
+        check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen && backend.statusMessage != nil,
+              "selectWorkspaceTool(.localMasks) refuses HDR photo cleanly")
+
+        // 5. resetForNewSource clears local overlay/tool state
+        coordinator.settings.hdr = nil
+        coordinator.maskOverlayVisible = true
+        coordinator.maskRangeEyedropperActive = true
+        coordinator.maskActiveBrushPoint = CGPoint(x: 0.2, y: 0.3)
+        coordinator.maskActiveSpotPoint = CGPoint(x: 0.4, y: 0.5)
+        coordinator.resetForNewSource()
+        check(!coordinator.maskOverlayVisible && !coordinator.maskRangeEyedropperActive &&
+              coordinator.maskActiveBrushPoint == nil && coordinator.maskActiveSpotPoint == nil &&
+              coordinator.selectedMaskLayerID == nil && coordinator.selectedSpotHealID == nil,
+              "resetForNewSource clears all mask overlay, probe, and selection state")
     }
 }

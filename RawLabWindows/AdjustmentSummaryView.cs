@@ -31,6 +31,26 @@ internal static class AdjustmentSummaryView
             };
             AutomationProperties.SetAutomationId(section, identifier + ".group." + group.ID); root.Children.Add(section);
         }
+        if (model.IncludesMasks)
+        {
+            var rows = new StackPanel { Margin = new Thickness(16, 4, 0, 8) };
+            var value = AdjustmentDialogLayout.Text(model.MasksText);
+            AutomationProperties.SetAutomationId(value, identifier + ".value.local_masks");
+            rows.Children.Add(value);
+            var section = new Expander { Header = AdjustmentDialogLayout.Text(Loc.Text("局部蒙版")), Content = rows, Margin = new Thickness(0, 4, 0, 4) };
+            AutomationProperties.SetAutomationId(section, identifier + ".group.local_masks");
+            root.Children.Add(section);
+        }
+        if (model.IncludesHeal)
+        {
+            var rows = new StackPanel { Margin = new Thickness(16, 4, 0, 8) };
+            var value = AdjustmentDialogLayout.Text(model.HealText);
+            AutomationProperties.SetAutomationId(value, identifier + ".value.spot_heal");
+            rows.Children.Add(value);
+            var section = new Expander { Header = AdjustmentDialogLayout.Text(Loc.Text("污点修复")), Content = rows, Margin = new Thickness(0, 4, 0, 4) };
+            AutomationProperties.SetAutomationId(section, identifier + ".group.spot_heal");
+            root.Children.Add(section);
+        }
         return root;
     }
 }

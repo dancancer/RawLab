@@ -2736,12 +2736,12 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 pId.exposureStrength[1] = 1.0f;
                 pId.exposureStrength[2] = 1.0f;
                 static const ColorConverter::Matrix3x3 idMat{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
-                const uint32_t postFieldW = std::min(pw, gpuBasicFieldW);
-                const uint32_t postFieldH = std::min(ph, gpuBasicFieldH);
-                pId.basicV3[2] = postFieldW;
-                pId.basicV3[3] = postFieldH;
                 if (buildBasicFieldOnGpu) {
+                    const uint32_t postFieldW = std::min(pw, gpuBasicFieldW);
+                    const uint32_t postFieldH = std::min(ph, gpuBasicFieldH);
                     pId.basicV3[1] = 1u;
+                    pId.basicV3[2] = postFieldW;
+                    pId.basicV3[3] = postFieldH;
                 }
 
                 if (params.basicToneGpuAfterCalibration) {
@@ -2754,14 +2754,14 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                         cur = &calDst;
                     }
                     if (buildBasicFieldOnGpu) {
-                        c.buildBasicFieldGpu(*cur, pw, ph, postFieldW, postFieldH, idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
+                        c.buildBasicFieldGpu(*cur, pw, ph, pId.basicV3[2], pId.basicV3[3], idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
                     }
                     ColorScienceGpuParams csNoCalib = csParams;
                     csNoCalib.csFlags[0] = 0u;
                     c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csNoCalib, 0, 0);
                 } else {
                     if (buildBasicFieldOnGpu) {
-                        c.buildBasicFieldGpu(*cur, pw, ph, postFieldW, postFieldH, idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
+                        c.buildBasicFieldGpu(*cur, pw, ph, pId.basicV3[2], pId.basicV3[3], idMat, RGB{1.0f, 1.0f, 1.0f}, 1.0f, 0ULL, params);
                     }
                     c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
                 }
@@ -2831,17 +2831,12 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 Buffer& preDst = nextSlot();
                 c.dispatch(*cur, preDst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 1u);
                 cur = &preDst;
-                if (defringeActive) {
-                    SpatialGpuParams spDefringe{};
-                    spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
-                    fillSpatialDefringeParams(params.defringe, spDefringe);
-                    Buffer& defDst = nextSlot();
-                    c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
-                    cur = &defDst;
-                }
-                if (params.localMasks.active()) {
-                    c.runLocalMasksResident(cur, nextSlot, pw, ph, params);
-                }
+                SpatialGpuParams spDefringe{};
+                spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                fillSpatialDefringeParams(params.defringe, spDefringe);
+                Buffer& defDst = nextSlot();
+                c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
+                cur = &defDst;
                 if (dehazeActive) {
                     Buffer& lookDst = nextSlot();
                     c.dispatch(*cur, lookDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 2u);

@@ -556,6 +556,8 @@ final class RenderEngine {
         case .invalidSharpenV2: return L10n.text("无效的锐化参数")
         case .invalidFilmOptics: return L10n.text("无效的光学效果参数")
         case .invalidLensCorrection: return L10n.text("无效或不可用的镜头校正设置")
+        case .invalidLocalMasks: return L10n.text("无效的局部蒙版参数")
+        case .invalidSpotHeal: return L10n.text("无效的污点修复参数")
         }
     }
 
@@ -1098,6 +1100,120 @@ final class RenderEngine {
             tint: Double(result.tint),
             validPixelCount: Int(result.valid_pixel_count)
         )
+    }
+
+    func renderMaskOverlay(
+        _ url: URL,
+        settings: Adjustments,
+        lut: URL?,
+        edge: Int?,
+        layerIndex: Int32,
+        layerID: String?,
+        opacity: Float = 0.55
+    ) throws -> CGImage? {
+        guard !settings.isHDREditing, !settings.localMaskSettings.isEmpty else { return nil }
+        let plan = try photoRenderPlan(
+            url,
+            settings: settings,
+            lut: lut,
+            edge: edge,
+            output: nil,
+            interactive: false,
+            exportLongEdge: nil,
+            viewportPreview: edge != nil
+        )
+        var options = plan.options
+        let isRaster = Self.isRasterInput(url)
+        let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
+        let snapshot = try encodeSessionSnapshot(
+            plan.settings,
+            isRaster: isRaster,
+            lut: lut,
+            includeDenoise: true,
+            aiDenoiseBlend: aiBlend
+        )
+        let overlayOptions = MaskOverlayRenderOptions(
+            layerIndex: layerIndex,
+            layerID: layerID,
+            opacity: opacity,
+            tintR: 1.0,
+            tintG: 0.15,
+            tintB: 0.75,
+            applyGeometry: true
+        )
+        var renderedImage: CGImage?
+        var renderError: Error?
+        let status = try withInput(url, options: &options) { inputOptions in
+            guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            let applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                sony2fuji_apply_params_binary(session, ptr, count)
+            }
+            guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
+            do {
+                renderedImage = try CoreMaskOverlayBackend.renderOverlay(
+                    session: session,
+                    renderOptions: inputOptions,
+                    overlayOptions: overlayOptions
+                ).image
+                return SONY2FUJI_STATUS_OK
+            } catch {
+                renderError = error
+                return SONY2FUJI_STATUS_PROCESSING_ERROR
+            }
+        }
+        if let renderError { throw renderError }
+        guard status == SONY2FUJI_STATUS_OK else {
+            throw makeProcessingError(status, url: url, settings: plan.settings, lut: lut, output: nil)
+        }
+        return renderedImage
+    }
+
+    func sampleStage4Range(
+        _ url: URL,
+        settings: Adjustments,
+        edge: Int?,
+        outputPoint: CGPoint
+    ) throws -> Stage4RangeSample? {
+        guard !settings.isHDREditing else { return nil }
+        let plan = try photoRenderPlan(
+            url,
+            settings: settings,
+            lut: nil,
+            edge: edge,
+            output: nil,
+            interactive: false,
+            exportLongEdge: nil,
+            viewportPreview: edge != nil
+        )
+        var options = plan.options
+        let isRaster = Self.isRasterInput(url)
+        var sampled: Stage4RangeSample?
+        var sampleError: Error?
+        let status = try withInput(url, options: &options) { inputOptions in
+            guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            paramChannel.invalidate()
+            var opts = inputOptions
+            do {
+                sampled = try CoreLocalMaskRangeSampler.sample(
+                    session: session,
+                    options: &opts,
+                    settings: plan.settings,
+                    isRaster: isRaster,
+                    includeDenoise: true,
+                    outputX: Double(outputPoint.x),
+                    outputY: Double(outputPoint.y)
+                )
+                return SONY2FUJI_STATUS_OK
+            } catch {
+                sampleError = error
+                return SONY2FUJI_STATUS_PROCESSING_ERROR
+            }
+        }
+        if let sampleError { throw sampleError }
+        guard status == SONY2FUJI_STATUS_OK else {
+            throw makeProcessingError(status, url: url, settings: plan.settings, lut: nil, output: nil)
+        }
+        return sampled
     }
 
     func migrateProcessing(_ url: URL, settings: Adjustments, lut: URL?,

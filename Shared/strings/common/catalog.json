@@ -10566,5 +10566,429 @@
     "fr": "Impossible d’ouvrir le scanner de l’appareil photo. Connectez-vous plutôt au Wi-Fi manuellement.",
     "ja": "カメラのスキャナーを開けませんでした。手動で Wi-Fi に接続してください。",
     "es": "No se pudo abrir el escáner de cámara. Conéctate al Wi-Fi manualmente."
+  },
+  "添加": {
+    "de": "Hinzufügen",
+    "en": "Add",
+    "es": "Añadir",
+    "fr": "Ajouter",
+    "ja": "追加",
+    "zh-Hans": "添加"
+  },
+  "局部蒙版": {
+    "zh-Hans": "局部蒙版",
+    "en": "Local Masks",
+    "de": "Lokale Masken",
+    "fr": "Masques locaux",
+    "ja": "部分マスク",
+    "es": "Máscaras locales"
+  },
+  "污点修复": {
+    "zh-Hans": "污点修复",
+    "en": "Spot Heal",
+    "de": "Bereichsreparatur",
+    "fr": "Correcteur localisé",
+    "ja": "スポット修復",
+    "es": "Corrección puntual"
+  },
+  "新建蒙版": {
+    "zh-Hans": "新建蒙版",
+    "en": "New Mask",
+    "de": "Neue Maske",
+    "fr": "Nouveau masque",
+    "ja": "新規マスク",
+    "es": "Nueva máscara"
+  },
+  "蒙版 {0}": {
+    "zh-Hans": "蒙版 {0}",
+    "en": "Mask {0}",
+    "de": "Maske {0}",
+    "fr": "Masque {0}",
+    "ja": "マスク {0}",
+    "es": "Máscara {0}"
+  },
+  "反相": {
+    "zh-Hans": "反相",
+    "en": "Invert",
+    "de": "Invertieren",
+    "fr": "Inverser",
+    "ja": "反転",
+    "es": "Invertir"
+  },
+  "反转": {
+    "zh-Hans": "反转",
+    "en": "Invert",
+    "de": "Invertieren",
+    "fr": "Inverser",
+    "ja": "反転",
+    "es": "Invertir"
+  },
+  "上移": {
+    "zh-Hans": "上移",
+    "en": "Move Up",
+    "de": "Nach oben",
+    "fr": "Monter",
+    "ja": "上へ",
+    "es": "Subir"
+  },
+  "下移": {
+    "zh-Hans": "下移",
+    "en": "Move Down",
+    "de": "Nach unten",
+    "fr": "Descendre",
+    "ja": "下へ",
+    "es": "Bajar"
+  },
+  "上移图层": {
+    "zh-Hans": "上移图层",
+    "en": "Move Layer Up",
+    "de": "Ebene nach oben",
+    "fr": "Monter le calque",
+    "ja": "レイヤーを上へ",
+    "es": "Subir capa"
+  },
+  "下移图层": {
+    "zh-Hans": "下移图层",
+    "en": "Move Layer Down",
+    "de": "Ebene nach unten",
+    "fr": "Descendre le calque",
+    "ja": "レイヤーを下へ",
+    "es": "Bajar capa"
+  },
+  "显示/隐藏": {
+    "zh-Hans": "显示/隐藏",
+    "en": "Show / Hide",
+    "de": "Ein- / Ausblenden",
+    "fr": "Afficher / Masquer",
+    "ja": "表示/非表示",
+    "es": "Mostrar / Ocultar"
+  },
+  "蒙版叠加": {
+    "zh-Hans": "蒙版叠加",
+    "en": "Mask Overlay",
+    "de": "Maskenüberlagerung",
+    "fr": "Incrustation du masque",
+    "ja": "マスクオーバーレイ",
+    "es": "Superposición de máscara"
+  },
+  "组件": {
+    "zh-Hans": "组件",
+    "en": "Components",
+    "de": "Komponenten",
+    "fr": "Composants",
+    "ja": "コンポーネント",
+    "es": "Componentes"
+  },
+  "线性渐变": {
+    "zh-Hans": "线性渐变",
+    "en": "Linear Gradient",
+    "de": "Linearer Verlauf",
+    "fr": "Dégradé linéaire",
+    "ja": "線形グラデーション",
+    "es": "Degradado lineal"
+  },
+  "径向渐变": {
+    "zh-Hans": "径向渐变",
+    "en": "Radial Gradient",
+    "de": "Radialer Verlauf",
+    "fr": "Dégradé radial",
+    "ja": "円形グラデーション",
+    "es": "Degradado radial"
+  },
+  "画笔": {
+    "zh-Hans": "画笔",
+    "en": "Brush",
+    "de": "Pinsel",
+    "fr": "Pinceau",
+    "ja": "ブラシ",
+    "es": "Pincel"
+  },
+  "亮度范围": {
+    "zh-Hans": "亮度范围",
+    "en": "Luminance Range",
+    "de": "Luminanzbereich",
+    "fr": "Plage de luminance",
+    "ja": "輝度範囲",
+    "es": "Rango de luminancia"
+  },
+  "颜色范围": {
+    "zh-Hans": "颜色范围",
+    "en": "Color Range",
+    "de": "Farbbereich",
+    "fr": "Plage de couleurs",
+    "ja": "カラー範囲",
+    "es": "Rango de color"
+  },
+  "明度范围": {
+    "zh-Hans": "明度范围",
+    "en": "Luminance Range",
+    "de": "Helligkeitsbereich",
+    "fr": "Plage de luminosité",
+    "ja": "明度範囲",
+    "es": "Rango de luminosidad"
+  },
+  "低饱和保护": {
+    "zh-Hans": "低饱和保护",
+    "en": "Low-Sat Protect",
+    "de": "Schutz geringer Sättigung",
+    "fr": "Protection faible sat.",
+    "ja": "低彩度保護",
+    "es": "Protección baja sat."
+  },
+  "低饱和度保护": {
+    "zh-Hans": "低饱和度保护",
+    "en": "Low Saturation Protect",
+    "de": "Schutz bei geringer Sättigung",
+    "fr": "Protection faible saturation",
+    "ja": "低彩度保護",
+    "es": "Protección de baja saturación"
+  },
+  "减去": {
+    "zh-Hans": "减去",
+    "en": "Subtract",
+    "de": "Subtrahieren",
+    "fr": "Soustraire",
+    "ja": "減算",
+    "es": "Restar"
+  },
+  "交集": {
+    "zh-Hans": "交集",
+    "en": "Intersect",
+    "de": "Schnittmenge",
+    "fr": "Intersection",
+    "ja": "交差",
+    "es": "Intersecar"
+  },
+  "不透明度": {
+    "zh-Hans": "不透明度",
+    "en": "Opacity",
+    "de": "Deckkraft",
+    "fr": "Opacité",
+    "ja": "不透明度",
+    "es": "Opacidad"
+  },
+  "旋转角度": {
+    "zh-Hans": "旋转角度",
+    "en": "Rotation",
+    "de": "Drehung",
+    "fr": "Rotation",
+    "ja": "回転角度",
+    "es": "Rotación"
+  },
+  "画笔大小": {
+    "zh-Hans": "画笔大小",
+    "en": "Brush Size",
+    "de": "Pinselgröße",
+    "fr": "Taille du pinceau",
+    "ja": "ブラシサイズ",
+    "es": "Tamaño del pincel"
+  },
+  "画笔模式": {
+    "zh-Hans": "画笔模式",
+    "en": "Brush Mode",
+    "de": "Pinselmodus",
+    "fr": "Mode pinceau",
+    "ja": "ブラシモード",
+    "es": "Modo de pincel"
+  },
+  "绘制": {
+    "zh-Hans": "绘制",
+    "en": "Paint",
+    "de": "Malen",
+    "fr": "Peindre",
+    "ja": "描画",
+    "es": "Pintar"
+  },
+  "擦除": {
+    "zh-Hans": "擦除",
+    "en": "Erase",
+    "de": "Radieren",
+    "fr": "Effacer",
+    "ja": "消去",
+    "es": "Borrar"
+  },
+  "流量": {
+    "zh-Hans": "流量",
+    "en": "Flow",
+    "de": "Fluss",
+    "fr": "Débit",
+    "ja": "流量",
+    "es": "Flujo"
+  },
+  "浓度": {
+    "zh-Hans": "浓度",
+    "en": "Density",
+    "de": "Dichte",
+    "fr": "Densité",
+    "ja": "密度",
+    "es": "Densidad"
+  },
+  "密度": {
+    "zh-Hans": "密度",
+    "en": "Density",
+    "de": "Dichte",
+    "fr": "Densité",
+    "ja": "密度",
+    "es": "Densidad"
+  },
+  "自动蒙版": {
+    "zh-Hans": "自动蒙版",
+    "en": "Auto Mask",
+    "de": "Automatisch maskieren",
+    "fr": "Masque automatique",
+    "ja": "自動マスク",
+    "es": "Máscara automática"
+  },
+  "亮度下限": {
+    "zh-Hans": "亮度下限",
+    "en": "Low",
+    "de": "Untergrenze",
+    "fr": "Bas",
+    "ja": "下限",
+    "es": "Mínimo"
+  },
+  "亮度上限": {
+    "zh-Hans": "亮度上限",
+    "en": "High",
+    "de": "Obergrenze",
+    "fr": "Haut",
+    "ja": "上限",
+    "es": "Máximo"
+  },
+  "暗部羽化": {
+    "zh-Hans": "暗部羽化",
+    "en": "Low Feather",
+    "de": "Untere weiche Kante",
+    "fr": "Contour progressif bas",
+    "ja": "シャドウぼかし",
+    "es": "Desvanecimiento bajo"
+  },
+  "亮部羽化": {
+    "zh-Hans": "亮部羽化",
+    "en": "High Feather",
+    "de": "Obere weiche Kante",
+    "fr": "Contour progressif haut",
+    "ja": "ハイライトぼかし",
+    "es": "Desvanecimiento alto"
+  },
+  "低端羽化": {
+    "zh-Hans": "低端羽化",
+    "en": "Low Feather",
+    "de": "Untere weiche Kante",
+    "fr": "Contour progressif bas",
+    "ja": "下限ぼかし",
+    "es": "Calado inferior"
+  },
+  "高端羽化": {
+    "zh-Hans": "高端羽化",
+    "en": "High Feather",
+    "de": "Obere weiche Kante",
+    "fr": "Contour progressif haut",
+    "ja": "上限ぼかし",
+    "es": "Calado superior"
+  },
+  "保护强度": {
+    "zh-Hans": "保护强度",
+    "en": "Protection Strength",
+    "de": "Schutzstärke",
+    "fr": "Intensité de protection",
+    "ja": "保護強度",
+    "es": "Intensidad de protección"
+  },
+  "局部调整": {
+    "zh-Hans": "局部调整",
+    "en": "Local Adjustments",
+    "de": "Lokale Anpassungen",
+    "fr": "Réglages locaux",
+    "ja": "部分調整",
+    "es": "Ajustes locales"
+  },
+  "{0} 个图层": {
+    "zh-Hans": "{0} 个图层",
+    "en": "{0} layers",
+    "de": "{0} Ebenen",
+    "fr": "{0} calques",
+    "ja": "{0} レイヤー",
+    "es": "{0} capas"
+  },
+  "{0} 处": {
+    "zh-Hans": "{0} 处",
+    "en": "{0} spots",
+    "de": "{0} Stellen",
+    "fr": "{0} zones",
+    "ja": "{0} 箇所",
+    "es": "{0} puntos"
+  },
+  "无": {
+    "zh-Hans": "无",
+    "en": "None",
+    "de": "Keine",
+    "fr": "Aucun",
+    "ja": "なし",
+    "es": "Ninguno"
+  },
+  "修复": {
+    "zh-Hans": "修复",
+    "en": "Heal",
+    "de": "Reparieren",
+    "fr": "Corriger",
+    "ja": "修復",
+    "es": "Corregir"
+  },
+  "仿制": {
+    "zh-Hans": "仿制",
+    "en": "Clone",
+    "de": "Klonen",
+    "fr": "Cloner",
+    "ja": "コピースタンプ",
+    "es": "Clonar"
+  },
+  "修复模式": {
+    "zh-Hans": "修复模式",
+    "en": "Mode",
+    "de": "Modus",
+    "fr": "Mode",
+    "ja": "修復モード",
+    "es": "Modo"
+  },
+  "自动源": {
+    "zh-Hans": "自动源",
+    "en": "Auto Source",
+    "de": "Automatische Quelle",
+    "fr": "Source auto",
+    "ja": "自動ソース",
+    "es": "Origen automático"
+  },
+  "手动源": {
+    "zh-Hans": "手动源",
+    "en": "Manual Source",
+    "de": "Manuelle Quelle",
+    "fr": "Source manuelle",
+    "ja": "手動ソース",
+    "es": "Origen manual"
+  },
+  "无效的局部蒙版参数": {
+    "zh-Hans": "无效的局部蒙版参数",
+    "en": "Invalid local mask parameters",
+    "de": "Ungültige Parameter für lokale Masken",
+    "fr": "Paramètres de masque local invalides",
+    "ja": "無効な部分マスクパラメータ",
+    "es": "Parámetros de máscara local no válidos"
+  },
+  "无效的污点修复参数": {
+    "zh-Hans": "无效的污点修复参数",
+    "en": "Invalid spot heal parameters",
+    "de": "Ungültige Parameter für die Bereichsreparatur",
+    "fr": "Paramètres du correcteur localisé invalides",
+    "ja": "無効なスポット修復パラメータ",
+    "es": "Parámetros de corrección puntual no válidos"
+  },
+  "蒙版名称": {
+    "zh-Hans": "蒙版名称",
+    "en": "Mask Name",
+    "de": "Maskenname",
+    "fr": "Nom du masque",
+    "ja": "マスク名",
+    "es": "Nombre de máscara"
   }
 }

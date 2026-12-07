@@ -253,6 +253,7 @@ struct MacViewingKeyboard: NSViewRepresentable {
     var onToggleGray50: (() -> Void)? = nil
     var onZoomIn: (() -> Bool)? = nil
     var onEscape: () -> Bool
+    var onKeyDown: ((NSEvent) -> Bool)? = nil
 
     static func isCommandEqualsZoomShortcut(modifiers: NSEvent.ModifierFlags, charactersIgnoringModifiers: String?) -> Bool {
         modifiers.intersection([.command, .option, .control, .shift]) == .command &&
@@ -290,6 +291,7 @@ struct MacViewingKeyboard: NSViewRepresentable {
                 if event.characters == "\\", owner.canHold { self.heldKeyCode = event.keyCode; owner.onHold(true); return nil }
                 if event.modifierFlags.intersection(.option).isEmpty, event.charactersIgnoringModifiers?.lowercased() == "i", !event.isARepeat { owner.onInformation(); return nil }
                 if event.modifierFlags.intersection([.option, .shift]).isEmpty, event.charactersIgnoringModifiers?.lowercased() == "g", !event.isARepeat, let toggle = owner.onToggleGray50 { toggle(); return nil }
+                if let onKeyDown = owner.onKeyDown, onKeyDown(event) { return nil }
                 return event
             }
             for name in [NSApplication.willResignActiveNotification, NSWindow.didResignKeyNotification] {

@@ -3268,17 +3268,12 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     int dst = nextSlot();
                     context.runPhotoResident(cur, dst, upw, uph, upw, uph, 2, 1);
                     cur = dst;
-                    if (defringeActive) {
-                        SpatialGpuParams spDefringe{};
-                        spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
-                        fillSpatialDefringeParams(params.defringe, spDefringe);
-                        dst = nextSlot();
-                        context.runSpatialResident(cur, dst, upw, uph, spDefringe, nullptr);
-                        cur = dst;
-                    }
-                    if (params.localMasks.active()) {
-                        context.runLocalMasksResident(cur, nextSlot, upw, uph, params);
-                    }
+                    SpatialGpuParams spDefringe{};
+                    spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                    fillSpatialDefringeParams(params.defringe, spDefringe);
+                    dst = nextSlot();
+                    context.runSpatialResident(cur, dst, upw, uph, spDefringe, nullptr);
+                    cur = dst;
                     if (useGpuBasicField) context.setAuxFromGpuBasicField(params, useDcp, gpuFieldW, gpuFieldH);
                     else context.setAuxAndDcp(effectiveParams, useDcp);
                     if (dehazeActive) {

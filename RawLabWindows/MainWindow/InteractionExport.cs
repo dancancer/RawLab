@@ -138,9 +138,15 @@ public partial class MainWindow
         if (e.Key == Key.C && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
         if (e.Key == Key.V && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
         if (!ShowsPhotoWorkspace && !(e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)) return;
-        if ((viewingKey is Key.I or Key.Oem5 or Key.G) && (ViewInputBlocked || Keyboard.Modifiers != ModifierKeys.None)) return;
+        if ((viewingKey is Key.I or Key.Oem5 or Key.G or Key.O or Key.OemOpenBrackets or Key.OemCloseBrackets) && ViewInputBlocked) return;
+        if ((viewingKey is Key.I or Key.Oem5 or Key.G or Key.O) && Keyboard.Modifiers != ModifierKeys.None && !(e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)) return;
         if (viewingKey == Key.Oem5) { if (startsBeforeKey) BeginHoldingBefore(); e.Handled = true; return; }
         if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) OpenClicked(sender, e);
+        else if (viewingKey == Key.O && Keyboard.Modifiers == ModifierKeys.None) { ToggleMaskOverlayShortcut(); e.Handled = true; }
+        else if (viewingKey == Key.OemOpenBrackets && Keyboard.Modifiers == ModifierKeys.None) { StepLocalRadiusShortcut(false); e.Handled = true; }
+        else if (viewingKey == Key.OemCloseBrackets && Keyboard.Modifiers == ModifierKeys.None) { StepLocalRadiusShortcut(true); e.Handled = true; }
+        else if (viewingKey == Key.OemOpenBrackets && Keyboard.Modifiers == ModifierKeys.Shift) { StepLocalFeatherShortcut(false); e.Handled = true; }
+        else if (viewingKey == Key.OemCloseBrackets && Keyboard.Modifiers == ModifierKeys.Shift) { StepLocalFeatherShortcut(true); e.Handled = true; }
         else if (e.Key == Key.F) FitClicked(sender, e);
         else if (e.Key == Key.D1) ActualClicked(sender, e);
         else if (e.Key is Key.Add or Key.OemPlus) ZoomInClicked(sender, e);

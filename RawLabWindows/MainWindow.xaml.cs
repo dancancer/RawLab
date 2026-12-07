@@ -159,7 +159,11 @@ public partial class MainWindow : Window
         }
 
         Loc.Changed += RefreshLanguage;
-        Closed += (_, _) => Loc.Changed -= RefreshLanguage;
+        Closed += (_, _) =>
+        {
+            Loc.Changed -= RefreshLanguage;
+            InvalidateMaskOverlayCache();
+        };
 
         foreach (var navigation in new UIElement[] { Groups, Tools, OpenPhoto, AdjustToggleButton, MainMenu })
             navigation.AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler(ParameterNavigationPressed), true);
@@ -318,6 +322,7 @@ public partial class MainWindow : Window
         InitializeInspection();
         InitializeWbProbe();
         InitializePointColorProbe();
+        InitializeLocalTools();
         HslEditor.ResetRequested += RequestReset;
         PointColorEditor.Changed += (value, dragging) =>
         {

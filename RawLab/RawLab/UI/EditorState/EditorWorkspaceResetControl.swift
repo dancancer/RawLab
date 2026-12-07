@@ -26,6 +26,7 @@ struct EditorWorkspaceResetItem: Identifiable, Equatable {
 struct EditorWorkspaceResetPresentation: Equatable {
     enum Style: Equatable {
         case button(scope: EditorAdjustmentScope, isEnabled: Bool)
+        case localButton(localScope: IOSAdjustmentResetScope, isEnabled: Bool)
         case menu(items: [EditorWorkspaceResetItem], isEnabled: Bool)
     }
 
@@ -35,7 +36,7 @@ struct EditorWorkspaceResetPresentation: Equatable {
 
     var isEnabled: Bool {
         switch style {
-        case .button(_, let enabled), .menu(_, let enabled): return enabled
+        case .button(_, let enabled), .localButton(_, let enabled), .menu(_, let enabled): return enabled
         }
     }
 
@@ -45,6 +46,23 @@ struct EditorWorkspaceResetPresentation: Equatable {
                      gradingZone: ColorGradingZone, gradingGlobalSelected: Bool = false,
                      isAvailable: Bool,
                      isModified: (EditorAdjustmentScope) -> Bool) -> Self? {
+        make(toolWorkspaceOpen: toolWorkspaceOpen, quickPresetsVisible: quickPresetsVisible,
+             selectedGroup: selectedGroup, currentTool: currentTool,
+             workspaceTool: .standard(currentTool),
+             hslChannel: hslChannel, gradingZone: gradingZone,
+             gradingGlobalSelected: gradingGlobalSelected, isAvailable: isAvailable,
+             isModified: isModified, isLocalModified: { _ in false })
+    }
+
+    static func make(toolWorkspaceOpen: Bool, quickPresetsVisible: Bool = false,
+                     selectedGroup: EditorAdjustmentGroup,
+                     currentTool: EditorToolSelection,
+                     workspaceTool: IOSEditorWorkspaceTool,
+                     hslChannel: Int,
+                     gradingZone: ColorGradingZone, gradingGlobalSelected: Bool = false,
+                     isAvailable: Bool,
+                     isModified: (EditorAdjustmentScope) -> Bool,
+                     isLocalModified: (IOSAdjustmentResetScope) -> Bool) -> Self? {
         let label = L10n.text("重置调整")
         if !toolWorkspaceOpen {
             guard !quickPresetsVisible else { return nil }
@@ -61,6 +79,16 @@ struct EditorWorkspaceResetPresentation: Equatable {
             ]
             return Self(identifier: "editor.reset", label: label,
                         style: .menu(items: items, isEnabled: isAvailable && (groupEnabled || allEnabled)))
+        }
+        switch workspaceTool {
+        case .localMasks:
+            return Self(identifier: "editor.draft.reset", label: label,
+                        style: .localButton(localScope: .localMasks, isEnabled: isAvailable && isLocalModified(.localMasks)))
+        case .spotHeal:
+            return Self(identifier: "editor.draft.reset", label: label,
+                        style: .localButton(localScope: .spotHeal, isEnabled: isAvailable && isLocalModified(.spotHeal)))
+        case .standard:
+            break
         }
         switch currentTool {
         case .adjustment(.hsl):
@@ -104,6 +132,7 @@ struct EditorWorkspaceResetPresentation: Equatable {
 struct EditorWorkspaceResetControl: View {
     let presentation: EditorWorkspaceResetPresentation?
     let onReset: (EditorAdjustmentScope) -> Void
+    var onLocalReset: ((IOSAdjustmentResetScope) -> Void)? = nil
 
     var body: some View {
         if let presentation {
@@ -115,6 +144,18 @@ struct EditorWorkspaceResetControl: View {
                         .frame(width: 44, height: 44)
                         // k816：plain 按钮只把可见字形算作命中区，透明外框必须显式并入
                         // contentShape，AX 才按 44pt 布局框上报（与工具格 :113 同法）。
+                        .contentShape(Rectangle())
+                }
+                .disabled(!isEnabled)
+                .accessibilityLabel(presentation.label)
+                .accessibilityIdentifier(presentation.identifier)
+            case .localButton(let localScope, let isEnabled):
+                Button {
+                    if let onLocalReset { onLocalReset(localScope) }
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 20))
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .disabled(!isEnabled)

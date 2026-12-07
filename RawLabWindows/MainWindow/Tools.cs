@@ -178,7 +178,7 @@ public partial class MainWindow
             [
                 ParameterPanel, FilmPanel, MasterRecipePanel, DenoiseSurface, LensSurface, GeometrySurface,
                 HslSurface, GradingSurface, PointColorSurface, SelectiveColorSurface, BwMixerSurface,
-                CalibrationSurface, CurveSurface, WhiteBalanceSurface, PhotoEffectsSurface, DraftActions
+                CalibrationSurface, CurveSurface, WhiteBalanceSurface, PhotoEffectsSurface, MaskSurface, SpotHealSurface, DraftActions
             ]);
 
     private void BuildFilms() =>
@@ -395,6 +395,9 @@ public partial class MainWindow
                 DenoiseEditor.IsEnabled = file != null && !exporting;
                 PhotoEffectsSurface.Visibility = toolMode == EditorToolMode.PhotoEffects ? Visibility.Visible : Visibility.Collapsed;
                 PhotoEffectsEditor.IsEnabled = file != null && !exporting;
+                MaskSurface.Visibility = toolMode == EditorToolMode.LocalMasks ? Visibility.Visible : Visibility.Collapsed;
+                SpotHealSurface.Visibility = toolMode == EditorToolMode.SpotHeal ? Visibility.Visible : Visibility.Collapsed;
+                RefreshLocalTools();
                 DenoiseCategory.Tag = toolMode == EditorToolMode.Denoise ? "selected" : null;
                 FilmCategory.Tag = toolMode == EditorToolMode.Film ? "selected" : null;
                 FilmCategory.IsEnabled = !hdrEditing && !exporting;
@@ -522,6 +525,7 @@ public partial class MainWindow
             }
             if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.PhotoEffects))
                 PhotoEffectsEditor.Refresh(settings.EditingEffects, inspectorController.SelectedEffect, settings.FilmOptics, hdrEditing);
+            RefreshLocalSubEditors(toolMode);
             UpdateCategoryRings();
 
             if (!dragFastPath)

@@ -9,7 +9,8 @@ enum class AdjustmentGroup(val tool: Int) {
     HSL(14), RECIPE(15), LENS(16), GEOMETRY(17), BLACK_POINT(18), WHITE_POINT(19),
     VIBRANCE(20), GRADING(21), CLARITY(22), DEHAZE(23),
     HDR_PEAK_LIMIT(24), HDR_SDR_EXPOSURE(25), HDR_SDR_CONTRAST(26), HDR_SDR_SATURATION(27), TEXTURE(28),
-    POINT_COLOR(29), SELECTIVE_COLOR(30), BW_MIXER(31), CAMERA_CALIBRATION(32);
+    POINT_COLOR(29), SELECTIVE_COLOR(30), BW_MIXER(31), CAMERA_CALIBRATION(32),
+    LOCAL_MASKS(33), SPOT_HEAL(34);
 
     companion object {
         fun forTool(tool: Int): AdjustmentGroup = entries.first { it.tool == if (tool == 9) 8 else tool }
@@ -60,6 +61,8 @@ internal fun AdjustmentGroup.project(value: EditSettings, original: EditSettings
         AdjustmentGroup.SELECTIVE_COLOR -> current.copy(selectiveColor = value.selectiveColor)
         AdjustmentGroup.BW_MIXER -> current.copy(bwMixer = value.bwMixer)
         AdjustmentGroup.CAMERA_CALIBRATION -> current.copy(calibration = value.calibration)
+        AdjustmentGroup.LOCAL_MASKS -> if (current.isHDREditing) current else current.copy(localMasks = value.localMasks)
+        AdjustmentGroup.SPOT_HEAL -> if (current.isHDREditing) current else current.copy(spotHeal = value.spotHeal)
     }
     return result.canonicalZeros().synchronizeHDR()
 }

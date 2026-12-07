@@ -38,6 +38,9 @@ struct ZoomablePhoto: UIViewRepresentable {
     var inspectionPoint: CGPoint? = nil
     var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
     var onInspectionPointChange: ((CGPoint) -> Void)? = nil
+    var localMaskOverlayImage: UIImage? = nil
+    var maskToolInput: MaskCanvasToolInput? = nil
+    var maskRenderState: MaskCanvasRenderOverlayState = .init()
 
     init(image: UIImage?, surface: IOSurfaceFrame? = nil, referenceImage: UIImage?, referenceSurface: IOSurfaceFrame? = nil, label: String,
          viewing: Binding<PhotoViewingState>, viewport: Binding<PhotoViewport>,
@@ -53,7 +56,10 @@ struct ZoomablePhoto: UIViewRepresentable {
          inspectionProbeEnabled: Bool = false,
          inspectionPoint: CGPoint? = nil,
          inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
-         onInspectionPointChange: ((CGPoint) -> Void)? = nil) {
+         onInspectionPointChange: ((CGPoint) -> Void)? = nil,
+         localMaskOverlayImage: UIImage? = nil,
+         maskToolInput: MaskCanvasToolInput? = nil,
+         maskRenderState: MaskCanvasRenderOverlayState = .init()) {
         self.image = image
         self.surface = surface
         self.referenceImage = referenceImage
@@ -79,6 +85,9 @@ struct ZoomablePhoto: UIViewRepresentable {
         self.inspectionPoint = inspectionPoint
         self.inspectionAnchors = inspectionAnchors
         self.onInspectionPointChange = onInspectionPointChange
+        self.localMaskOverlayImage = localMaskOverlayImage
+        self.maskToolInput = maskToolInput
+        self.maskRenderState = maskRenderState
     }
 
     // 批量结果查看沿用只读缩放接口，不启用编辑器的查看会话动作。
@@ -109,7 +118,10 @@ struct ZoomablePhoto: UIViewRepresentable {
                        inspectionOverlay: inspectionOverlay,
                        inspectionProbeEnabled: inspectionProbeEnabled,
                        inspectionPoint: inspectionPoint,
-                       inspectionAnchors: inspectionAnchors)
+                       inspectionAnchors: inspectionAnchors,
+                       localMaskOverlayImage: localMaskOverlayImage,
+                       maskToolInput: maskToolInput,
+                       maskRenderState: maskRenderState)
     }
 }
 
@@ -136,6 +148,8 @@ final class PhotoCanvasView: UIView {
     private var needsViewportApply = true
     private let targetRecognizer = PhotoHSLTargetRecognizer()
     private let inspectionRecognizer = PhotoHSLTargetRecognizer()
+    let maskToolRecognizer = PhotoMaskToolRecognizer()
+    private let maskCanvasOverlayView = MaskOverlayCanvasView()
     private let sampleLoupe = PhotoSampleLoupe(frame: CGRect(x: 0, y: 0, width: 88, height: 88))
     private let sampleMarker = UIView()
     private let inspectionCrosshair = UIView()
@@ -144,6 +158,9 @@ final class PhotoCanvasView: UIView {
     private var inspectionProbeEnabled = false
     private var inspectionPoint: CGPoint?
     private var inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []
+    private var maskToolInput: MaskCanvasToolInput?
+    private var maskRenderState: MaskCanvasRenderOverlayState = .init()
+    private var localMaskOverlayImage: UIImage?
     private var unmaskedSampleImage: UIImage?
     private var inspectionDragging = false
     private var overlayTokens: [String: UInt64] = [:]
@@ -220,6 +237,14 @@ final class PhotoCanvasView: UIView {
             return self.inspectionCoordinate(point) != nil
         }
         addGestureRecognizer(inspectionRecognizer)
+        maskToolRecognizer.addTarget(self, action: #selector(maskToolGestured(_:)))
+        maskToolRecognizer.isEnabled = false
+        maskToolRecognizer.canBegin = { [weak self] point in
+            self?.canBeginMaskTool(at: point) == true
+        }
+        addGestureRecognizer(maskToolRecognizer)
+        maskCanvasOverlayView.isUserInteractionEnabled = false
+        maskCanvasOverlayView.backgroundColor = .clear
         sampleLoupe.isHidden = true
         sampleMarker.isHidden = true; sampleMarker.isUserInteractionEnabled = false
         sampleMarker.layer.cornerRadius = 9; sampleMarker.layer.borderWidth = 2
@@ -255,6 +280,7 @@ final class PhotoCanvasView: UIView {
         beforeLabel.accessibilityIdentifier = "editor.compare.before"
         afterLabel.accessibilityIdentifier = "editor.compare.after"
         addSubview(divider)
+        addSubview(maskCanvasOverlayView)
         addSubview(inspectionCrosshair)
         inspectionPinLabels.forEach { addSubview($0) }
         addSubview(sampleMarker); addSubview(sampleLoupe)
@@ -323,10 +349,16 @@ final class PhotoCanvasView: UIView {
                    inspectionOverlay: InspectionOverlayMode = .none,
                    inspectionProbeEnabled: Bool = false,
                    inspectionPoint: CGPoint? = nil,
-                   inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = []) {
+                   inspectionAnchors: [(index: Int, point: CGPoint, selected: Bool)] = [],
+                   localMaskOverlayImage: UIImage? = nil,
+                   maskToolInput: MaskCanvasToolInput? = nil,
+                   maskRenderState: MaskCanvasRenderOverlayState = .init()) {
         let externalViewportChange = viewport != self.viewport && viewport != self.lastPublishedViewport
         if self.hslTarget?.scope != hslTarget?.scope || !interactionEnabled || isDraft || externalViewportChange {
             cancelTargetInput()
+        }
+        if self.maskToolInput?.scope != maskToolInput?.scope || !interactionEnabled || isDraft || externalViewportChange {
+            cancelMaskToolInput()
         }
         var displayState = state
         if interactionEnabled && !isDraft && hslTarget != nil { displayState.endTemporaryViewing() }
@@ -411,6 +443,8 @@ final class PhotoCanvasView: UIView {
             || self.inspectionProbeEnabled != inspectionProbeEnabled
             || self.inspectionPoint != inspectionPoint
             || anchorsChanged
+            || self.maskRenderState != maskRenderState
+            || self.localMaskOverlayImage !== localMaskOverlayImage
             || result.imageView.image !== nextResultImage
             || reference.imageView.image !== nextBeforeImage
             || (wipeActive && result.comparisonImage !== nextBeforeImage)
@@ -422,8 +456,12 @@ final class PhotoCanvasView: UIView {
         self.hslTarget = interactionEnabled && !isDraft ? hslTarget : nil
         self.hslTargetPoint = hslTargetPoint
         targetRecognizer.isEnabled = self.hslTarget != nil
+        self.maskToolInput = interactionEnabled && !isDraft ? maskToolInput : nil
+        self.maskRenderState = maskRenderState
+        self.localMaskOverlayImage = displayState.holdingBefore ? nil : localMaskOverlayImage
+        maskToolRecognizer.isEnabled = self.maskToolInput != nil
         self.inspectionOverlay = activeOverlay
-        self.inspectionProbeEnabled = inspectionProbeEnabled && interactionEnabled && !isDraft && self.hslTarget == nil && activeOverlay != .neutralGray50
+        self.inspectionProbeEnabled = inspectionProbeEnabled && interactionEnabled && !isDraft && self.hslTarget == nil && self.maskToolInput == nil && activeOverlay != .neutralGray50
         self.inspectionPoint = inspectionPoint
         self.inspectionAnchors = inspectionAnchors
         inspectionRecognizer.isEnabled = self.inspectionProbeEnabled
@@ -457,12 +495,14 @@ final class PhotoCanvasView: UIView {
             scroll.pixels = pixels
             scroll.displayScale = displayScale
             scroll.photoMargin = displayState.photoMargin
-            scroll.targetMode = self.hslTarget != nil || self.inspectionProbeEnabled
-            scroll.canvasActionsEnabled = interactionEnabled && !isDraft && self.hslTarget == nil && !self.inspectionProbeEnabled
-            scroll.holdEnabled = interactionEnabled && !isDraft && !displayState.enabled && (imageBefore != nil || surfaceBefore != nil) && self.hslTarget == nil && !self.inspectionProbeEnabled
+            let toolTargetActive = self.hslTarget != nil || self.inspectionProbeEnabled || self.maskToolInput != nil
+            scroll.targetMode = toolTargetActive
+            scroll.canvasActionsEnabled = interactionEnabled && !isDraft && !toolTargetActive
+            scroll.holdEnabled = interactionEnabled && !isDraft && !displayState.enabled && (imageBefore != nil || surfaceBefore != nil) && !toolTargetActive
             scroll.previewOnly = displayState.previewOnly
             scroll.refreshAccessibilityActionsIfNeeded()
         }
+        result.setLocalMaskOverlay(displayState.holdingBefore ? nil : localMaskOverlayImage)
         let resultUsingMetalSurface = result.setSDRSurface(
             activeSurface,
             beforeSurface: wipeActive ? activeBeforeSurface : nil
@@ -639,6 +679,14 @@ final class PhotoCanvasView: UIView {
                 badge.isHidden = true
             }
         }
+        let showMaskCanvas = !isDraft && !state.holdingBefore && (maskRenderState.isLocalMasksActive || maskRenderState.isSpotHealActive) && !imageRect.isEmpty
+        maskCanvasOverlayView.isHidden = !showMaskCanvas
+        if showMaskCanvas {
+            maskCanvasOverlayView.frame = bounds
+            maskCanvasOverlayView.imageRect = imageRect
+            maskCanvasOverlayView.renderState = maskRenderState
+            maskCanvasOverlayView.setNeedsDisplay()
+        }
     }
 
     private func place(_ label: UILabel, in rect: CGRect, trailing: Bool, avoiding exclusion: CGRect = .zero) {
@@ -670,6 +718,7 @@ final class PhotoCanvasView: UIView {
 
     @objc private func cancelTemporaryViewing() {
         cancelTargetInput()
+        cancelMaskToolInput()
         result.cancelCanvasGestures()
         reference.cancelCanvasGestures()
         state.endTemporaryViewing()
@@ -706,6 +755,62 @@ final class PhotoCanvasView: UIView {
         hslTarget?.cancel()
         if reset && (targetRecognizer.state == .began || targetRecognizer.state == .changed) {
             targetRecognizer.isEnabled = false; targetRecognizer.isEnabled = hslTarget != nil
+        }
+    }
+    private func canBeginMaskTool(at point: CGPoint) -> Bool {
+        guard let maskToolInput, interactionEnabled, !isDraft, !state.holdingBefore,
+              bounds.contains(point),
+              !overlayAvoidanceRect.contains(point),
+              ![beforeLabel, afterLabel].contains(where: { !$0.isHidden && $0.frame.contains(point) }),
+              divider.isHidden || !divider.frame.contains(point) else { return false }
+        let imageRect = result.imageView.convert(result.imageView.bounds, to: self)
+        guard imageRect.width > 0, imageRect.height > 0 else { return false }
+        let hitZone = result.visiblePhotoRect(in: self).insetBy(dx: -28, dy: -28)
+        guard hitZone.contains(point) else { return false }
+        return maskToolInput.canAcceptPoint(point, imageRect)
+    }
+    private func cancelMaskToolInput() {
+        _ = maskToolRecognizer.consumePendingBeginPoint()
+        maskToolInput?.cancel()
+        if maskToolRecognizer.state == .began || maskToolRecognizer.state == .changed {
+            maskToolRecognizer.isEnabled = false
+            maskToolRecognizer.isEnabled = maskToolInput != nil
+        }
+    }
+    @objc func maskToolGestured(_ recognizer: PhotoMaskToolRecognizer) {
+        handleMaskToolState(recognizer.state)
+    }
+
+    func handleMaskToolState(_ resolvedState: UIGestureRecognizer.State) {
+        guard let maskToolInput, interactionEnabled, !isDraft, !state.holdingBefore else {
+            _ = maskToolRecognizer.consumePendingBeginPoint()
+            maskToolInput?.cancel()
+            return
+        }
+        let imageRect = result.imageView.convert(result.imageView.bounds, to: self)
+        guard imageRect.width > 0, imageRect.height > 0,
+              let outNorm = MaskCanvasGeometry.viewPointToOutputNorm(maskToolRecognizer.point, imageRect: imageRect) else {
+            _ = maskToolRecognizer.consumePendingBeginPoint()
+            if resolvedState == .cancelled { maskToolInput.cancel() }
+            return
+        }
+        switch resolvedState {
+        case .began:
+            _ = maskToolRecognizer.consumePendingBeginPoint()
+            maskToolInput.begin(maskToolRecognizer.point, outNorm, imageRect)
+        case .changed:
+            maskToolInput.change(maskToolRecognizer.point, outNorm, imageRect)
+        case .ended:
+            if let beginPoint = maskToolRecognizer.consumePendingBeginPoint() {
+                let beginNorm = MaskCanvasGeometry.viewPointToOutputNorm(beginPoint, imageRect: imageRect) ?? outNorm
+                maskToolInput.begin(beginPoint, beginNorm, imageRect)
+            }
+            maskToolInput.end(maskToolRecognizer.point, outNorm, imageRect)
+        case .cancelled, .failed:
+            _ = maskToolRecognizer.consumePendingBeginPoint()
+            maskToolInput.cancel()
+        default:
+            break
         }
     }
     private func inspectionCoordinate(_ point: CGPoint) -> CGPoint? {
@@ -859,6 +964,7 @@ final class PhotoSplitControl: UIControl {
 
 final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     let imageView = UIImageView()
+    let localMaskOverlayView = UIImageView()
     let detailBackingLayer = CALayer()
     let detailTileContainer = UIView()
     let detailImageView = UIImageView()
@@ -941,6 +1047,12 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
             container.insertSubview(next.view, at: 0)
             host = next
         }
+    }
+
+    func setLocalMaskOverlay(_ image: UIImage?) {
+        localMaskOverlayView.image = image
+        localMaskOverlayView.isHidden = (image == nil)
+        localMaskOverlayView.frame = imageView.bounds
     }
 
     func setHDR(_ presentation: HDRDisplayImage?, before: HDRDisplayImage?, state: HDRDisplayState?) {
@@ -1291,6 +1403,10 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         imageView.layer.addSublayer(detailBackingLayer)
         imageView.addSubview(detailTileContainer)
         imageView.addSubview(detailImageView)
+        localMaskOverlayView.contentMode = .scaleToFill
+        localMaskOverlayView.isUserInteractionEnabled = false
+        localMaskOverlayView.isHidden = true
+        imageView.addSubview(localMaskOverlayView)
         imageView.addSubview(beforeImageView)
         addSubview(imageView)
         doubleTap.addTarget(self, action: #selector(toggleZoom(_:)))
@@ -1457,6 +1573,9 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
 
         let bounds = imageView.bounds
         detailBackingLayer.frame = bounds
+        if localMaskOverlayView.frame != bounds {
+            localMaskOverlayView.frame = bounds
+        }
         beforeDetailBackingLayer.frame = beforeImageView.bounds
         if detailTileContainer.frame != bounds {
             detailTileContainer.frame = bounds

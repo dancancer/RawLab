@@ -2254,6 +2254,91 @@ internal object AppIcons {
                     close()
                 }
             }.also { _zoomIn = it }
+        private var _brush: ImageVector? = null
+        val Brush: ImageVector
+            get() = _brush ?: materialIcon("Outlined.Brush", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(7.0f, 14.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, 1.34f, -3.0f, 3.0f)
+                    curveToRelative(0.0f, 1.31f, -1.16f, 2.0f, -2.0f, 2.0f)
+                    curveToRelative(0.92f, 1.22f, 2.49f, 2.0f, 4.0f, 2.0f)
+                    curveToRelative(2.21f, 0.0f, 4.0f, -1.79f, 4.0f, -4.0f)
+                    curveToRelative(0.0f, -1.66f, -1.34f, -3.0f, -3.0f, -3.0f)
+                    close()
+                    moveTo(20.71f, 4.63f)
+                    lineToRelative(-1.34f, -1.34f)
+                    curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0.0f)
+                    lineTo(9.0f, 12.25f)
+                    lineTo(11.75f, 15.0f)
+                    lineToRelative(8.96f, -8.96f)
+                    curveToRelative(0.39f, -0.39f, 0.39f, -1.02f, 0.0f, -1.41f)
+                    close()
+                }
+            }.also { _brush = it }
+        private var _healing: ImageVector? = null
+        val Healing: ImageVector
+            get() = _healing ?: materialIcon("Outlined.Healing", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(17.73f, 12.02f)
+                    lineToRelative(3.98f, -3.98f)
+                    curveToRelative(0.39f, -0.39f, 0.39f, -1.02f, 0.0f, -1.41f)
+                    lineToRelative(-4.34f, -4.34f)
+                    curveToRelative(-0.39f, -0.39f, -1.02f, -0.39f, -1.41f, 0.0f)
+                    lineToRelative(-3.98f, 3.98f)
+                    lineTo(8.0f, 2.29f)
+                    curveTo(7.61f, 1.9f, 6.98f, 1.9f, 6.59f, 2.29f)
+                    lineTo(2.25f, 6.63f)
+                    curveToRelative(-0.39f, 0.39f, -0.39f, 1.02f, 0.0f, 1.41f)
+                    lineToRelative(3.98f, 3.98f)
+                    lineTo(2.25f, 16.0f)
+                    curveToRelative(-0.39f, 0.39f, -0.39f, 1.02f, 0.0f, 1.41f)
+                    lineToRelative(4.34f, 4.34f)
+                    curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+                    lineToRelative(3.98f, -3.98f)
+                    lineToRelative(3.98f, 3.98f)
+                    curveToRelative(0.39f, 0.39f, 1.02f, 0.39f, 1.41f, 0.0f)
+                    lineToRelative(4.34f, -4.34f)
+                    curveToRelative(0.39f, -0.39f, 0.39f, -1.02f, 0.0f, -1.41f)
+                    lineToRelative(-3.98f, -3.98f)
+                    close()
+                    moveTo(12.0f, 9.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+                    reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+                    reflectiveCurveToRelative(-1.0f, -0.45f, -1.0f, -1.0f)
+                    reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+                    close()
+                    moveTo(7.29f, 10.96f)
+                    lineTo(3.66f, 7.34f)
+                    lineToRelative(3.63f, -3.63f)
+                    lineToRelative(3.62f, 3.62f)
+                    lineToRelative(-3.62f, 3.63f)
+                    close()
+                    moveTo(10.0f, 13.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+                    reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(1.0f, 0.45f, 1.0f, 1.0f)
+                    reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+                    close()
+                    moveTo(12.0f, 15.0f)
+                    curveToRelative(-0.55f, 0.0f, -1.0f, -0.45f, -1.0f, -1.0f)
+                    reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+                    reflectiveCurveToRelative(1.0f, 0.45f, 1.0f, 1.0f)
+                    reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+                    close()
+                    moveTo(14.0f, 11.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+                    reflectiveCurveToRelative(-0.45f, 1.0f, -1.0f, 1.0f)
+                    reflectiveCurveToRelative(-1.0f, -0.45f, -1.0f, -1.0f)
+                    reflectiveCurveToRelative(0.45f, -1.0f, 1.0f, -1.0f)
+                    close()
+                    moveTo(16.66f, 20.34f)
+                    lineToRelative(-3.63f, -3.62f)
+                    lineToRelative(3.63f, -3.63f)
+                    lineToRelative(3.62f, 3.62f)
+                    lineToRelative(-3.62f, 3.63f)
+                    close()
+                }
+            }.also { _healing = it }
     }
 
     object Filled {

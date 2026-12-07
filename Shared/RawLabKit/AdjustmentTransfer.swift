@@ -169,10 +169,41 @@ public enum AdjustmentTransferField: String, CaseIterable, Codable, Hashable {
     }
 }
 
-public enum AdjustmentTransferScope {
-    case all, modified, custom(Set<AdjustmentTransferField>)
+public struct AdjustmentTransferScope: Equatable, Hashable {
+    public enum Kind: Equatable, Hashable {
+        case all
+        case modified
+        case custom(Set<AdjustmentTransferField>)
+    }
+
+    public var kind: Kind
+    public var includeMasks: Bool
+    public var includeHeal: Bool
+
+    public init(kind: Kind, includeMasks: Bool = false, includeHeal: Bool = false) {
+        self.kind = kind
+        self.includeMasks = includeMasks
+        self.includeHeal = includeHeal
+    }
+
+    public static var all: Self { .init(kind: .all) }
+    public static var modified: Self { .init(kind: .modified) }
+    public static func all(includeMasks: Bool = false, includeHeal: Bool = false) -> Self {
+        .init(kind: .all, includeMasks: includeMasks, includeHeal: includeHeal)
+    }
+    public static func modified(includeMasks: Bool = false, includeHeal: Bool = false) -> Self {
+        .init(kind: .modified, includeMasks: includeMasks, includeHeal: includeHeal)
+    }
+    public static func custom(
+        _ fields: Set<AdjustmentTransferField>,
+        includeMasks: Bool = false,
+        includeHeal: Bool = false
+    ) -> Self {
+        .init(kind: .custom(fields), includeMasks: includeMasks, includeHeal: includeHeal)
+    }
     public static var standard: Self { .custom(AdjustmentTransferField.common) }
     public static func standard(isHDR: Bool) -> Self { .custom(isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common) }
+    public var isCustom: Bool { if case .custom = kind { return true }; return false }
 }
 
 // 这是逻辑 payload 的 JSON 值，不是 native snapshot 或渲染 recipe。
@@ -510,24 +541,46 @@ public struct AdjustmentTransferSource: Codable, Equatable {
 
 public struct AdjustmentTransferPayload: Codable, Equatable {
     public let payloadVersion: Int; public let scopeVersion: Int; public let source: AdjustmentTransferSource; public let values: [String: AdjustmentTransferValue]
+    public let localMasks: LocalMaskStackSettings?; public let spotHeal: SpotHealSettings?
     public var fields: Set<AdjustmentTransferField> { Set(values.keys.compactMap(AdjustmentTransferField.init(rawValue:))) }
     public subscript(_ field: AdjustmentTransferField) -> AdjustmentTransferValue? { values[field.rawValue] }
-    enum CodingKeys: String, CodingKey { case payloadVersion = "payload_version", scopeVersion = "scope_version", source, values }
+    enum CodingKeys: String, CodingKey {
+        case payloadVersion = "payload_version", scopeVersion = "scope_version", source, values
+        case localMasks = "local_masks", spotHeal = "spot_heal"
+    }
 
-    public init(source: AdjustmentTransferSource, values: [String: AdjustmentTransferValue]) throws {
-        payloadVersion = source.isHDR ? 2 : 1; scopeVersion = payloadVersion; self.source = source; self.values = values; try validate()
+    public init(source: AdjustmentTransferSource, values: [String: AdjustmentTransferValue],
+                localMasks: LocalMaskStackSettings? = nil, spotHeal: SpotHealSettings? = nil) throws {
+        payloadVersion = source.isHDR ? 2 : 1; scopeVersion = payloadVersion; self.source = source; self.values = values
+        self.localMasks = localMasks; self.spotHeal = spotHeal; try validate()
     }
     public init(from decoder: Decoder) throws {
-        try TransferCodingKey.rejectUnknown(decoder, allowed: ["payload_version", "scope_version", "source", "values"])
+        try TransferCodingKey.rejectUnknown(decoder, allowed: ["payload_version", "scope_version", "source", "values", "local_masks", "spot_heal"])
         let c = try decoder.container(keyedBy: CodingKeys.self)
         payloadVersion = try c.decode(Int.self, forKey: .payloadVersion); scopeVersion = try c.decode(Int.self, forKey: .scopeVersion)
-        source = try c.decode(AdjustmentTransferSource.self, forKey: .source); values = try c.decode([String: AdjustmentTransferValue].self, forKey: .values); try validate()
+        source = try c.decode(AdjustmentTransferSource.self, forKey: .source); values = try c.decode([String: AdjustmentTransferValue].self, forKey: .values)
+        localMasks = try c.decodeIfPresent(LocalMaskStackSettings.self, forKey: .localMasks)
+        spotHeal = try c.decodeIfPresent(SpotHealSettings.self, forKey: .spotHeal)
+        try validate()
+    }
+
+    private struct CoreValidationEnvelope: Encodable {
+        let payloadVersion: Int
+        let scopeVersion: Int
+        let source: AdjustmentTransferSource
+        let values: [String: AdjustmentTransferValue]
+        enum CodingKeys: String, CodingKey {
+            case payloadVersion = "payload_version", scopeVersion = "scope_version", source, values
+        }
     }
 
     public func validate() throws {
         guard (payloadVersion == 1 && scopeVersion == 1 && !source.isHDR) ||
             (payloadVersion == 2 && scopeVersion == 2 && source.isHDR) else { throw AdjustmentTransferError.unsupportedVersion }
         if source.isHDR {
+            guard localMasks == nil, spotHeal == nil else {
+                throw AdjustmentTransferError.invalidPayload("hdr context")
+            }
             guard let version = source.hdrProcessingVersion, (1...10).contains(version) else {
                 throw AdjustmentTransferError.unsupportedVersion
             }
@@ -538,7 +591,13 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         } else if fields.contains(where: \.isHDROnly) {
             throw AdjustmentTransferError.invalidPayload("hdr context")
         }
-        guard !values.isEmpty else { throw AdjustmentTransferError.emptyScope }
+        guard !values.isEmpty || localMasks != nil || spotHeal != nil else { throw AdjustmentTransferError.emptyScope }
+        if let localMasks {
+            guard localMasks.isValid else { throw AdjustmentTransferError.invalidPayload("local_masks") }
+        }
+        if let spotHeal {
+            guard spotHeal.isValid else { throw AdjustmentTransferError.invalidPayload("spot_heal") }
+        }
         guard !source.identifier.isEmpty, [1, 2, 3].contains(source.processingVersion) else {
             throw AdjustmentTransferError.invalidPayload("source")
         }
@@ -565,10 +624,17 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
                 throw AdjustmentTransferError.invalidPayload("raster request")
             }
         }
-        if let backend = RawLabCoreBackends.transfer {
+        if let backend = RawLabCoreBackends.transfer, !values.isEmpty {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            let jsonData = try encoder.encode(self)
+            let jsonData: Data
+            if localMasks == nil && spotHeal == nil {
+                jsonData = try encoder.encode(self)
+            } else {
+                jsonData = try encoder.encode(CoreValidationEnvelope(
+                    payloadVersion: payloadVersion, scopeVersion: scopeVersion, source: source, values: values
+                ))
+            }
             do {
                 _ = try backend.validatePayloadJSON(String(decoding: jsonData, as: UTF8.self))
             } catch let error as CoreBackendError {
@@ -731,6 +797,8 @@ public enum AdjustmentTransfer {
               snapshot.settings.recipeSettingsVersion == saved.settings.recipeSettingsVersion,
               snapshot.settings.waveletNoiseReduction == saved.settings.waveletNoiseReduction,
               snapshot.settings.chromaNoiseReduction == saved.settings.chromaNoiseReduction,
+              snapshot.settings.localMaskSettings == saved.settings.localMaskSettings,
+              snapshot.settings.spotHealSettings == saved.settings.spotHealSettings,
               values(snapshot, context: context) == values(saved, context: context) else { throw AdjustmentTransferError.draftRequiresPreflight }
         return try capture(scope: scope, snapshot: saved, context: context)
     }
@@ -744,7 +812,7 @@ public enum AdjustmentTransfer {
                 processingVersion: snapshot.settings.processing.version, scope: scope, cameraRAW: context.sourceIsBayerHDR)
         }
         if context.supportsAIDenoise && snapshot.settings.aiDenoiseEnabled {
-            if case .custom = scope {} else { throw AdjustmentTransferError.incompatible("ai.copy_scope") }
+            if scope.isCustom {} else { throw AdjustmentTransferError.incompatible("ai.copy_scope") }
         }
         try validate(snapshot.settings)
         if !context.storesLookOnSettings {
@@ -753,16 +821,30 @@ public enum AdjustmentTransfer {
         var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
         let original = values(snapshot, context: context), neutral = values(PhotoEditState(settings: defaults, filmID: context.neutralFilmID), context: context)
         let selected: Set<Field>
-        switch scope {
+        switch scope.kind {
         case .all: selected = Field.legacyFields
         case .custom(let fields): selected = fields
         case .modified: selected = Set(Field.common.filter { original[$0.rawValue] != neutral[$0.rawValue] })
         }
         let s = snapshot.settings
+        let capturedMasks: LocalMaskStackSettings?
+        if scope.includeMasks {
+            capturedMasks = (scope.kind == .modified && s.localMaskSettings.isEmpty) ? nil : s.localMaskSettings
+        } else {
+            capturedMasks = nil
+        }
+        let capturedHeal: SpotHealSettings?
+        if scope.includeHeal {
+            capturedHeal = (scope.kind == .modified && s.spotHealSettings.isEmpty) ? nil : s.spotHealSettings
+        } else {
+            capturedHeal = nil
+        }
         let recipe = s.masterRecipeID.map { AdjustmentRecipeContext(id: $0, strength: s.recipeScale, settingsVersion: s.recipeSettingsVersion) }
         return try AdjustmentTransferPayload(source: .init(identifier: context.identifier, isRaw: context.isRaw,
                                                            processingVersion: s.processing.version, recipe: recipe),
-                                             values: original.filter { selected.contains(Field(rawValue: $0.key)!) })
+                                             values: original.filter { selected.contains(Field(rawValue: $0.key)!) },
+                                             localMasks: capturedMasks,
+                                             spotHeal: capturedHeal)
     }
 
     public static func prepare(payload: AdjustmentTransferPayload, target: PhotoEditState,
@@ -770,6 +852,9 @@ public enum AdjustmentTransfer {
         guard !context.hasUncommittedDraft else { throw AdjustmentTransferError.draftRequiresPreflight }
         try payload.validate()
         if target.settings.isHDREditing {
+            if payload.localMasks != nil || payload.spotHeal != nil {
+                throw AdjustmentTransferError.incompatible("HDR mode does not support SDR local masks or spot heal")
+            }
             guard supportsHDRTransfer(context) else { throw AdjustmentTransferError.incompatible("hdr.source") }
             var result = target
             let hdr = try HDRAdjustmentTransfer.prepare(payload: payload, target: target.settings.hdr!, cameraRAW: context.sourceIsBayerHDR)
@@ -868,6 +953,8 @@ public enum AdjustmentTransfer {
         if let g = refinements[.gradingGlobal]?.gradingWheel { resultSettings.gradingSettings.global = g }
         if let b = payload[.gradingBlending]?.number { resultSettings.gradingSettings.blending = b }
         if let bal = payload[.gradingBalance]?.number { resultSettings.gradingSettings.balance = bal }
+        if let masks = payload.localMasks { resultSettings.localMaskSettings = masks }
+        if let heal = payload.spotHeal { resultSettings.spotHealSettings = heal }
         try validate(resultSettings)
         let actual = effectiveNumbers(resultSettings, context: context)
         for field in before.keys where field != .strength {
@@ -879,7 +966,9 @@ public enum AdjustmentTransfer {
         if values(candidate, context: context) == values(target, context: context)
             && resultSettings.recipeSettingsVersion == target.settings.recipeSettingsVersion
             && resultSettings.waveletNoiseReduction == target.settings.waveletNoiseReduction
-            && resultSettings.chromaNoiseReduction == target.settings.chromaNoiseReduction { return target }
+            && resultSettings.chromaNoiseReduction == target.settings.chromaNoiseReduction
+            && resultSettings.localMaskSettings == target.settings.localMaskSettings
+            && resultSettings.spotHealSettings == target.settings.spotHealSettings { return target }
         return candidate
     }
 

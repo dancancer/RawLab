@@ -21,8 +21,12 @@ internal sealed class AdjustmentSummary
     internal IReadOnlyList<Group> Groups => new[] { "looks", "light", "color", "effects", "detail", "geometry" }
         .Select(id => new Group(id, fieldOrder.Where(field => field.Group() == id && payload.Fields.Contains(field)).ToArray()))
         .Where(group => group.Fields.Count > 0).ToArray();
-    internal int Count => payload.Fields.Count;
+    internal int Count => payload.Fields.Count + (payload.LocalMasks != null ? 1 : 0) + (payload.SpotHeal != null ? 1 : 0);
     internal bool IncludesGeometry => payload.Fields.Any(field => field.Group() == "geometry");
+    internal bool IncludesMasks => payload.LocalMasks != null;
+    internal bool IncludesHeal => payload.SpotHeal != null;
+    internal string MasksText => Format("{0} 个图层", payload.LocalMasks?.Layers.Count ?? 0);
+    internal string HealText => Format("{0} 处", payload.SpotHeal?.Items.Count ?? 0);
     internal string? RecipeNote => payload.Source.Recipe is { } recipe
         ? Format("以下为配方逻辑值；强度为 {0}。部分范围会按此强度换算。", NumberText(recipe.Strength * 100) + "%") : null;
 

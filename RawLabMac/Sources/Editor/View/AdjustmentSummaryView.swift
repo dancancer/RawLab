@@ -18,6 +18,22 @@ struct AdjustmentSummaryView: View {
             if let note = summary.recipeNote {
                 Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if summary.includesLocalMasks, let masksText = summary.localMasksText {
+                HStack(spacing: 6) {
+                    Text(L10n.text("局部蒙版")).fontWeight(.medium)
+                    Text(masksText).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(identifier + ".localMasks")
+            }
+            if summary.includesSpotHeal, let healText = summary.spotHealText {
+                HStack(spacing: 6) {
+                    Text(L10n.text("污点修复")).fontWeight(.medium)
+                    Text(healText).foregroundStyle(.secondary).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(identifier + ".spotHeal")
+            }
             if showsGroups {
             ForEach(summary.groups) { group in
                 DisclosureGroup {

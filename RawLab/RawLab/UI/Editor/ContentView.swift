@@ -144,7 +144,7 @@ struct ContentView: View {
                     }.background(Color(.secondarySystemBackground)).accessibilityIdentifier("batch.resume")
                 }
             }
-            .navigationTitle(toolWorkspaceOpen ? (settings.isHDREditing && currentEditorTool == .film ? L10n.text("外观") : currentEditorTool.title) : viewModel.sourceDisplayName ?? "RawLab")
+            .navigationTitle(toolWorkspaceOpen ? (localMasksSelected ? L10n.text("局部蒙版") : (spotHealSelected ? L10n.text("污点修复") : (settings.isHDREditing && currentEditorTool == .film ? L10n.text("外观") : currentEditorTool.title))) : viewModel.sourceDisplayName ?? "RawLab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { editorToolbar }
             .toolbar((photoViewing.previewOnly || toolWorkspaceOpen) ? .hidden : .visible, for: .navigationBar)
@@ -309,8 +309,26 @@ struct ContentView: View {
         .onChange(of: coordinator.geometryDraft) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.lensDraft) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: viewModel.sourceRevision) { _, _ in
+            viewModel.clearLocalMaskOverlayCache()
             coordinator.resetForNewSource()
             photoComparisonControlBounds = .zero
+        }
+        .onChange(of: coordinator.localMasksSelected) { _, active in
+            if active {
+                refreshMaskOverlayIfNeeded(interactive: false)
+            } else {
+                viewModel.clearLocalMaskOverlayCache()
+            }
+        }
+        .onChange(of: coordinator.selectedMaskLayerID) { _, _ in
+            if coordinator.maskOverlayVisible && coordinator.maskOverlaySelectedLayerOnly {
+                refreshMaskOverlayIfNeeded(interactive: false)
+            }
+        }
+        .onChange(of: workingSettings.localMaskSettings) { _, _ in
+            if coordinator.localMasksSelected && coordinator.maskOverlayVisible {
+                refreshMaskOverlayIfNeeded(interactive: isAdjustingSlider)
+            }
         }
         .onChange(of: viewModel.isBusy) { _, busy in
             if !busy, let current = viewModel.batchSelection.selection.current, current != viewModel.sourceIdentity?.key {
