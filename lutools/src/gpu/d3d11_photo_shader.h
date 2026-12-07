@@ -6,6 +6,7 @@
 #include "photo_color_grading_shader.h"
 #include "photo_tone_curve_shader.h"
 #include "photo_color_science_shader.h"
+#include "photo_spot_heal_shader.h"
 #include <cstdint>
 namespace sony2fuji {
 inline const std::string kD3DPhotoShader = toneControlsShader("float3") + colorGradingShader("float3") + toneCurveShader("float3") + photoLogShader(ShaderDialect::Hlsl) + colorScienceShader(ShaderDialect::Hlsl) + R"hlsl(
@@ -2105,6 +2106,68 @@ void chromaCoarseFinalize(uint3 id : SV_DispatchThreadID) {
     float norm = sqrt(dot(corr, corr));
     float limit = 0.5 * srvProfile[0].sigma * 0.35 * conf;
     uavAb[gid] = base + corr * min(1.0, limit / max(norm, 1e-8));
+}
+)hlsl";
+
+struct alignas(16) D3DSpotHealGpuParams {
+    uint32_t passKind = 0;      // 0 = full copy, 1 = bbox copy, 2 = bbox heal, 3 = full single-item heal
+    uint32_t activeItemIdx = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t bboxX0 = 0;
+    uint32_t bboxY0 = 0;
+    uint32_t bboxX1 = 0;
+    uint32_t bboxY1 = 0;
+};
+static_assert(sizeof(D3DSpotHealGpuParams) == 32);
+
+inline const std::string kD3DSpotHealShader = std::string(R"hlsl(
+cbuffer SpotHealCb : register(b0) {
+    uint shPassKind;
+    uint shActiveItemIdx;
+    uint shWidth;
+    uint shHeight;
+    uint shBboxX0;
+    uint shBboxY0;
+    uint shBboxX1;
+    uint shBboxY1;
+};
+StructuredBuffer<float3> shSrc : register(t0);
+StructuredBuffer<uint> shDesc : register(t1);
+StructuredBuffer<float> shAux : register(t2);
+RWStructuredBuffer<float3> shDst : register(u0);
+)hlsl") + spotHealShaderBody(SpotHealShaderDialect::Hlsl) + R"hlsl(
+[numthreads(16, 16, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    if (shPassKind == 0u) {
+        if (id.x >= shWidth || id.y >= shHeight) return;
+        uint idx = id.y * shWidth + id.x;
+        shDst[idx] = shSrc[idx];
+    } else if (shPassKind == 1u) {
+        uint bw = (shBboxX1 > shBboxX0) ? (shBboxX1 - shBboxX0) : 0u;
+        uint bh = (shBboxY1 > shBboxY0) ? (shBboxY1 - shBboxY0) : 0u;
+        if (id.x >= bw || id.y >= bh) return;
+        uint px = shBboxX0 + id.x;
+        uint py = shBboxY0 + id.y;
+        uint idx = py * shWidth + px;
+        shDst[idx] = shSrc[idx];
+    } else if (shPassKind == 3u) {
+        if (id.x >= shWidth || id.y >= shHeight) return;
+        uint idx = id.y * shWidth + id.x;
+        if (id.x >= shBboxX0 && id.x < shBboxX1 && id.y >= shBboxY0 && id.y < shBboxY1) {
+            shDst[idx] = shComputePixel(id.x, id.y, shActiveItemIdx);
+        } else {
+            shDst[idx] = shSrc[idx];
+        }
+    } else {
+        uint bw = (shBboxX1 > shBboxX0) ? (shBboxX1 - shBboxX0) : 0u;
+        uint bh = (shBboxY1 > shBboxY0) ? (shBboxY1 - shBboxY0) : 0u;
+        if (id.x >= bw || id.y >= bh) return;
+        uint px = shBboxX0 + id.x;
+        uint py = shBboxY0 + id.y;
+        uint idx = py * shWidth + px;
+        shDst[idx] = shComputePixel(px, py, shActiveItemIdx);
+    }
 }
 )hlsl";
 }

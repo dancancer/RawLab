@@ -422,6 +422,10 @@ public:
         ProcessingMigrationResult& outResult
     );
 
+    void clearViewportRawCache() noexcept;
+    void releaseWorkspaces() noexcept;
+    void releaseCaches() noexcept;
+
 private:
     friend class PipelineRenderEngine;
 
@@ -503,7 +507,6 @@ private:
         float exposure,
         const RGB& wb
     );
-    void clearViewportRawCache() noexcept;
 
     // pipeline_ai.cpp
     RenderStatus recordAiError(RenderStatus status, const char* message) noexcept;

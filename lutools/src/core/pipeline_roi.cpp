@@ -125,6 +125,28 @@ RenderStatus Pipeline::processPreviewRoi(
         isLinear = local.inputIsLinear;
     }
 
+    {
+        const uint64_t sourceId = computePhotoSourceIdentityKey(
+            local,
+            runtime_ ? runtime_->rawRevision : 0ULL,
+            local.inputType == RenderInputType::Raw ? rawCache_->rawKey : std::string{},
+            state_->lensCorrection.distortion,
+            state_->lensCorrection.tca,
+            state_->lensCorrection.vignetting,
+            state_->lensCorrection.autoCrop,
+            state_->lensCorrection.profileID,
+            state_->hasDisplayLensMetadata,
+            state_->displayLensOrientation);
+        if (fieldCaches_->lastSourceIdentityKey != sourceId) {
+            fieldCaches_->spotHealCache.reset();
+            viewportCache_->roiGuideCache = {};
+            if (runtime_) {
+                runtime_->releaseGpuWorkspaces();
+            }
+            fieldCaches_->lastSourceIdentityKey = sourceId;
+        }
+    }
+
     const auto native = geometryOutputSize(canvasW, canvasH, state_->geometry);
     if (native.first <= 0 || native.second <= 0) return RenderStatus::InvalidArgument;
     const uint32_t nativeWidth = static_cast<uint32_t>(native.first);
@@ -137,8 +159,18 @@ RenderStatus Pipeline::processPreviewRoi(
 
     const BasicToneV3 basicTone{-local.highlights, local.shadows};
     const bool basicToneActive = basicV3 && basicTone.active();
+    const bool spotHealActive = state_->spotHeal.active();
+    bool spotHealHasAuto = false;
+    if (spotHealActive) {
+        for (const auto& item : state_->spotHeal.items) {
+            if (item.active() && item.sourceMode == SpotHealSourceMode::Auto) {
+                spotHealHasAuto = true;
+                break;
+            }
+        }
+    }
     const bool needGuides = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
-        state_->atmosphere.clarity != 0.0f || state_->filmOptics.active();
+        state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() || spotHealHasAuto;
 
     int halo = state_->geometry.active() ? 4 : 2;
     if (state_->defringe.active()) halo += 4;
@@ -147,75 +179,61 @@ RenderStatus Pipeline::processPreviewRoi(
     if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) halo += 16;
     if (state_->atmosphere.texture != 0.0f) halo += 14;
     if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) halo += 12;
+    if (spotHealActive) {
+        const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
+        int spotHalo = 0;
+        for (const auto& item : state_->spotHeal.items) {
+            if (!item.active()) continue;
+            const float rPx = std::max(1.0f, item.radius * refDimCanvas);
+            const int rBg = static_cast<int>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
+            spotHalo = std::max(spotHalo, rBg + 4);
+        }
+        halo += spotHalo;
+    }
 
-    const auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
+    auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
         plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
     if (srcRect.empty()) return RenderStatus::InvalidArgument;
 
     const bool needsFullDisplayLens = local.inputType == RenderInputType::DisplayBuffer &&
         state_->hasDisplayLensMetadata && state_->lensCorrection.active();
 
-    if (local.inputType == RenderInputType::Raw) {
-        image = extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, srcRect);
-        if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
-    } else if (needsFullDisplayLens) {
-        RenderStatus status = loadBufferImage(local, image, &colorSpace, &isLinear);
+    RenderStatus status = RenderStatus::Ok;
+    ImageData fullDisplayImage;
+    if (needsFullDisplayLens) {
+        status = loadBufferImage(local, fullDisplayImage, &colorSpace, &isLinear);
         if (status != RenderStatus::Ok) return status;
         fieldCaches_->lastRenderRendered = true;
         fieldCaches_->lastRenderWasRaw = false;
         fieldCaches_->lastRenderWasNormalX3f = false;
-        status = ensureLinear(image, colorSpace, &isLinear);
+        status = ensureLinear(fullDisplayImage, colorSpace, &isLinear);
         if (status != RenderStatus::Ok) return status;
         ensureLensDatabase();
-        fieldCaches_->lensReport = applyDisplayLensCorrection(image, state_->lensDatabase,
+        fieldCaches_->lensReport = applyDisplayLensCorrection(fullDisplayImage, state_->lensDatabase,
             state_->displayLensMetadata, state_->lensCorrection, state_->displayLensOrientation);
         if (needGuides) {
-            const int longest = std::max(image.width, image.height);
+            const int longest = std::max(fullDisplayImage.width, fullDisplayImage.height);
             if (longest > 1024) {
                 const double gs = 1024.0 / double(longest);
-                guideSeed = resizeBilinear(image,
-                    std::max(1u, static_cast<uint32_t>(std::lround(image.width * gs))),
-                    std::max(1u, static_cast<uint32_t>(std::lround(image.height * gs))));
+                guideSeed = resizeBilinear(fullDisplayImage,
+                    std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.width * gs))),
+                    std::max(1u, static_cast<uint32_t>(std::lround(fullDisplayImage.height * gs))));
             } else {
-                guideSeed = image;
+                guideSeed = fullDisplayImage;
             }
             ColorConverter().convertImage(guideSeed, colorSpace, ColorSpace::sRGB);
         }
-        image = extractImageSubRect(image, srcRect);
-    } else {
-        RenderStatus status = loadBufferImageROI(local, srcRect, image, &colorSpace, &isLinear);
-        if (status != RenderStatus::Ok) return status;
-        fieldCaches_->lastRenderRendered = true;
-        fieldCaches_->lastRenderWasRaw = false;
-        fieldCaches_->lastRenderWasNormalX3f = false;
     }
 
-    RenderStatus status = RenderStatus::Ok;
     const ColorSpace rawColorSpace = colorSpace;
     const bool rawIsLinear = isLinear;
-    status = ensureLinear(image, colorSpace, &isLinear);
-    if (status != RenderStatus::Ok) return status;
-    checkProcessingCancellation();
-    if (colorSpace == ColorSpace::SonyNative) return RenderStatus::Unsupported;
-
-    // Bound large intermediate ROI work patches (e.g. slight zoom on ultra-high-MP sensors)
-    // while keeping strict 1:1 source pixels whenever close to or beyond 1:1 magnification.
-    const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
-    const double outScaleY = double(plan.outputHeight) / double(plan.nativeHeight());
-    const double uniformOutScale = std::min(1.0, std::max(outScaleX, outScaleY));
-    if (uint64_t(image.width) * uint64_t(image.height) > 6000000ULL && uniformOutScale < 0.999) {
-        const double workScale = std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0);
-        if (workScale < 0.999) {
-            const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * workScale)));
-            const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * workScale)));
-            image = resizeBilinear(image, wW, wH);
-        }
-    }
 
     auto basicField = std::make_shared<BasicToneV3Field>();
     auto dehazeState = std::make_shared<DehazeAnalysis>();
     auto clarityField = std::make_shared<ClarityField>();
     auto opticsField = std::make_shared<FilmOpticsField>();
+    auto resolvedSpotHeal = std::make_shared<std::vector<ResolvedSpotHealItem>>();
+    auto auxPatchSet = std::make_shared<SpotHealAuxPatchSet>();
     local.lut = lut;
     local.dcp = dcp;
     local.relativeWB = wb;
@@ -264,6 +282,11 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.dehaze = dehazeState.get();
     roiPass.clarity = clarityField.get();
     roiPass.filmOptics = opticsField.get();
+
+    if (spotHealActive && !spotHealHasAuto) {
+        resolveSpotHealSources(ImageData{}, state_->spotHeal, SubRectMap{}, *resolvedSpotHeal);
+    }
+
     if (needGuides) {
         ImageData guideImage;
         if (local.inputType == RenderInputType::Raw) {
@@ -308,8 +331,274 @@ RenderStatus Pipeline::processPreviewRoi(
         guidePass.kind = CpuStagePass::Kind::RoiGuide;
         guidePass.basicField = nullptr;
         guidePass.basicFieldOut = basicField.get();
+        guidePass.resolvedSpotHealOut = spotHealActive ? resolvedSpotHeal.get() : nullptr;
         status = runCpuStageChain(guideImage, guideParams, guidePass);
         if (status != RenderStatus::Ok) return status;
+
+        if (spotHealHasAuto) {
+            const uint64_t appearanceKey = computeSpotHealGuideAppearanceKey(
+                fieldCaches_->lastSourceIdentityKey, wb, exposure, state_->waveletDenoise, state_->processingVersion,
+                local.hasCustomToSrgb, local.hasCustomToSrgb ? &local.customToSrgb : nullptr);
+            fieldCaches_->spotHealCache.valid = true;
+            fieldCaches_->spotHealCache.sourceIdentityKey = appearanceKey;
+            fieldCaches_->spotHealCache.targetKind = SpotHealTargetKind::RoiGuide;
+            fieldCaches_->spotHealCache.workingWidth = guideImage.width;
+            fieldCaches_->spotHealCache.workingHeight = guideImage.height;
+            fieldCaches_->spotHealCache.spotHealHash = fnvHashSpotHeal(state_->spotHeal);
+            fieldCaches_->spotHealCache.resolved = resolvedSpotHeal;
+        }
+    }
+
+    const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
+    const double outScaleY = double(plan.outputHeight) / double(plan.nativeHeight());
+    const double uniformOutScale = std::min(1.0, std::max(outScaleX, outScaleY));
+    auto computeWorkScale = [&](const RoiSubRect& rect) -> double {
+        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && uniformOutScale < 0.999) {
+            return std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0);
+        }
+        return 1.0;
+    };
+
+    ImageData rawNoiseCopy;
+    if (waveletActive && local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
+        rawNoiseCopy = rawCache_->rawCache.toImageData();
+    }
+
+    if (spotHealActive && resolvedSpotHeal->size() == state_->spotHeal.items.size()) {
+        const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
+        auto rectsOverlap = [](const RoiSubRect& a, const RoiSubRect& b) noexcept {
+            return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+        };
+        auto rectContains = [](const RoiSubRect& outer, const RoiSubRect& inner) noexcept {
+            return inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
+        };
+        auto itemNormBounds = [](const SpotHealItem& item, float& minU, float& maxU, float& minV, float& maxV) {
+            minU = maxU = item.target.x;
+            minV = maxV = item.target.y;
+            if (item.shape == SpotHealShape::Stroke && !item.points.empty()) {
+                minU = maxU = item.points[0].x;
+                minV = maxV = item.points[0].y;
+                for (const auto& pt : item.points) {
+                    minU = std::min(minU, pt.x);
+                    maxU = std::max(maxU, pt.x);
+                    minV = std::min(minV, pt.y);
+                    maxV = std::max(maxV, pt.y);
+                }
+            }
+        };
+        auto itemTargetRect = [&](const SpotHealItem& item, int extraPad) -> RoiSubRect {
+            float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+            itemNormBounds(item, minU, maxU, minV, maxV);
+            const int pad = static_cast<int>(std::ceil(std::max(1.0f, item.radius * refDimCanvas))) + extraPad;
+            RoiSubRect r;
+            r.x0 = std::max(0, static_cast<int>(std::floor(minU * canvasW)) - pad);
+            r.y0 = std::max(0, static_cast<int>(std::floor(minV * canvasH)) - pad);
+            r.x1 = std::min(canvasW, static_cast<int>(std::ceil(maxU * canvasW)) + pad);
+            r.y1 = std::min(canvasH, static_cast<int>(std::ceil(maxV * canvasH)) + pad);
+            return r;
+        };
+        auto itemSourceRect = [&](const SpotHealItem& item, const ResolvedSpotHealItem& res, double curWorkScale) -> RoiSubRect {
+            float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+            itemNormBounds(item, minU, maxU, minV, maxV);
+            const float workW = std::max(1.0f, static_cast<float>(std::lround(canvasW * curWorkScale)));
+            const float workH = std::max(1.0f, static_cast<float>(std::lround(canvasH * curWorkScale)));
+            const float refDimWork = std::max(workW, workH);
+            const float rPxWork = std::max(1.0f, item.radius * refDimWork);
+            const float rBgWork = std::clamp(1.5f * rPxWork, 6.0f, 64.0f);
+            const int padWork = static_cast<int>(std::ceil(rPxWork + rBgWork)) + 4;
+            const int padNative = static_cast<int>(std::ceil(static_cast<double>(padWork) / std::max(curWorkScale, 1e-6)));
+            const float sMinU = std::clamp(minU + res.du, 0.0f, 1.0f);
+            const float sMaxU = std::clamp(maxU + res.du, 0.0f, 1.0f);
+            const float sMinV = std::clamp(minV + res.dv, 0.0f, 1.0f);
+            const float sMaxV = std::clamp(maxV + res.dv, 0.0f, 1.0f);
+            RoiSubRect r;
+            r.x0 = std::max(0, static_cast<int>(std::floor(sMinU * canvasW)) - padNative);
+            r.y0 = std::max(0, static_cast<int>(std::floor(sMinV * canvasH)) - padNative);
+            r.x1 = std::min(canvasW, static_cast<int>(std::ceil(sMaxU * canvasW)) + padNative);
+            r.y1 = std::min(canvasH, static_cast<int>(std::ceil(sMaxV * canvasH)) + padNative);
+            return r;
+        };
+
+        const double initialWorkScale = computeWorkScale(srcRect);
+        for (size_t i = 0; i < state_->spotHeal.items.size(); ++i) {
+            const auto& item = state_->spotHeal.items[i];
+            const auto& res = (*resolvedSpotHeal)[i];
+            if (!item.active() || !res.active) continue;
+            const RoiSubRect tRect = itemTargetRect(item, 4);
+            if (tRect.empty() || !rectsOverlap(tRect, srcRect)) continue;
+            const RoiSubRect sRect = itemSourceRect(item, res, initialWorkScale);
+            if (sRect.empty() || rectContains(srcRect, sRect)) continue;
+            RoiSubRect merged{
+                std::min(srcRect.x0, sRect.x0),
+                std::min(srcRect.y0, sRect.y0),
+                std::max(srcRect.x1, sRect.x1),
+                std::max(srcRect.y1, sRect.y1)
+            };
+            const int expandW = merged.width() - srcRect.width();
+            const int expandH = merged.height() - srcRect.height();
+            const uint64_t mergedPixels = static_cast<uint64_t>(merged.width()) * static_cast<uint64_t>(merged.height());
+            if (expandW <= 512 && expandH <= 512 && mergedPixels <= 6000000ULL) {
+                srcRect = merged;
+            }
+        }
+
+        const double finalWorkScale = computeWorkScale(srcRect);
+        const ImageData* noiseSource = !rawNoiseCopy.pixels.empty() ? &rawNoiseCopy : nullptr;
+
+        auto extractPreparedPatch = [&](const RoiSubRect& patchRect, ImageData& outPatch) -> RenderStatus {
+            const int wavePad = waveletActive ? 96 : 0;
+            const RoiSubRect paddedRect{
+                std::max(0, patchRect.x0 - wavePad),
+                std::max(0, patchRect.y0 - wavePad),
+                std::min(canvasW, patchRect.x1 + wavePad),
+                std::min(canvasH, patchRect.y1 + wavePad)
+            };
+            ColorSpace patchSpace = rawColorSpace;
+            bool patchLinear = rawIsLinear;
+            if (local.inputType == RenderInputType::Raw) {
+                outPatch = extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, paddedRect);
+                if (outPatch.width <= 0 || outPatch.height <= 0) return RenderStatus::ProcessingError;
+                RenderStatus pStatus = ensureLinear(outPatch, patchSpace, &patchLinear);
+                if (pStatus != RenderStatus::Ok) return pStatus;
+            } else if (needsFullDisplayLens) {
+                outPatch = extractImageSubRect(fullDisplayImage, paddedRect);
+                if (outPatch.width <= 0 || outPatch.height <= 0) return RenderStatus::ProcessingError;
+            } else {
+                RenderStatus pStatus = loadBufferImageROI(local, paddedRect, outPatch, &patchSpace, &patchLinear);
+                if (pStatus != RenderStatus::Ok) return pStatus;
+                pStatus = ensureLinear(outPatch, patchSpace, &patchLinear);
+                if (pStatus != RenderStatus::Ok) return pStatus;
+            }
+
+            ColorConverter converter;
+            converter.convertImage(outPatch, patchSpace, ColorSpace::sRGB);
+
+            if (waveletActive) {
+                WaveletDenoiseDiagnostics diagnostics;
+                const auto wMode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
+                auto wRes = applyWaveletDenoise(outPatch, state_->waveletDenoise, &diagnostics,
+                    wMode, nullptr, "", nullptr, patchSpace, noiseSource);
+                if (wRes != ErrorCode::Success && wRes != ErrorCode::OutOfMemory && gpuConfig_.mode == GpuMode::Auto) {
+                    wRes = applyWaveletDenoise(outPatch, state_->waveletDenoise, &diagnostics,
+                        GpuMode::Off, nullptr, "", nullptr, patchSpace, noiseSource);
+                }
+                if (wRes != ErrorCode::Success) return mapErrorCode(wRes);
+                if (paddedRect.x0 != patchRect.x0 || paddedRect.y0 != patchRect.y0 ||
+                    paddedRect.x1 != patchRect.x1 || paddedRect.y1 != patchRect.y1) {
+                    const RoiSubRect localCrop{
+                        patchRect.x0 - paddedRect.x0,
+                        patchRect.y0 - paddedRect.y0,
+                        patchRect.x1 - paddedRect.x0,
+                        patchRect.y1 - paddedRect.y0
+                    };
+                    outPatch = extractImageSubRect(outPatch, localCrop);
+                }
+            }
+
+            const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+            for (auto& px : outPatch.pixels) {
+                px.r *= expWB.r;
+                px.g *= expWB.g;
+                px.b *= expWB.b;
+            }
+            if (finalWorkScale < 0.999) {
+                const uint32_t pw = std::max(1u, static_cast<uint32_t>(std::lround(outPatch.width * finalWorkScale)));
+                const uint32_t ph = std::max(1u, static_cast<uint32_t>(std::lround(outPatch.height * finalWorkScale)));
+                outPatch = resizeBilinear(outPatch, pw, ph);
+            }
+            return RenderStatus::Ok;
+        };
+
+        auto buildPatchForItem = [&](auto& self, size_t itemIdx, const RoiSubRect& patchRect, int depth, SpotHealAuxPatch& outAux) -> RenderStatus {
+            ImageData patchImg;
+            RenderStatus pStatus = extractPreparedPatch(patchRect, patchImg);
+            if (pStatus != RenderStatus::Ok) return pStatus;
+
+            if (depth < 8 && itemIdx > 0) {
+                SpotHealOptions priorOpts;
+                std::vector<ResolvedSpotHealItem> priorResolved;
+                SpotHealAuxPatchSet nestedAux;
+                for (size_t j = 0; j < itemIdx; ++j) {
+                    const auto& prevItem = state_->spotHeal.items[j];
+                    const auto& prevRes = (*resolvedSpotHeal)[j];
+                    if (!prevItem.active() || !prevRes.active) continue;
+                    const RoiSubRect prevT = itemTargetRect(prevItem, 4);
+                    if (prevT.empty() || !rectsOverlap(prevT, patchRect)) continue;
+                    if (rectContains(srcRect, prevT)) continue;
+                    const RoiSubRect prevS = itemSourceRect(prevItem, prevRes, finalWorkScale);
+                    if (!prevS.empty() && !rectContains(patchRect, prevS)) {
+                        SpotHealAuxPatch childAux;
+                        pStatus = self(self, j, prevS, depth + 1, childAux);
+                        if (pStatus != RenderStatus::Ok) return pStatus;
+                        nestedAux.patches.push_back(std::move(childAux));
+                    }
+                    priorOpts.items.push_back(prevItem);
+                    priorResolved.push_back(prevRes);
+                }
+                if (!priorOpts.items.empty()) {
+                    const SubRectMap patchRoiMap{
+                        canvasW, canvasH,
+                        double(patchRect.x0), double(patchRect.y0),
+                        double(patchRect.width()), double(patchRect.height())
+                    };
+                    applySpotHeal(patchImg, priorOpts, patchRoiMap, &priorResolved,
+                        nestedAux.empty() ? nullptr : &nestedAux);
+                }
+            }
+
+            outAux.normX0 = static_cast<float>(double(patchRect.x0) / double(canvasW));
+            outAux.normY0 = static_cast<float>(double(patchRect.y0) / double(canvasH));
+            outAux.normX1 = static_cast<float>(double(patchRect.x1) / double(canvasW));
+            outAux.normY1 = static_cast<float>(double(patchRect.y1) / double(canvasH));
+            outAux.width = patchImg.width;
+            outAux.height = patchImg.height;
+            outAux.pixels = std::move(patchImg.pixels);
+            return RenderStatus::Ok;
+        };
+
+        for (size_t i = 0; i < state_->spotHeal.items.size(); ++i) {
+            const auto& item = state_->spotHeal.items[i];
+            const auto& res = (*resolvedSpotHeal)[i];
+            if (!item.active() || !res.active) continue;
+            const RoiSubRect tRect = itemTargetRect(item, 4);
+            if (tRect.empty() || !rectsOverlap(tRect, srcRect)) continue;
+            const RoiSubRect sRect = itemSourceRect(item, res, finalWorkScale);
+            if (sRect.empty() || rectContains(srcRect, sRect)) continue;
+            SpotHealAuxPatch aux;
+            status = buildPatchForItem(buildPatchForItem, i, sRect, 0, aux);
+            if (status != RenderStatus::Ok) return status;
+            auxPatchSet->patches.push_back(std::move(aux));
+        }
+    }
+
+    if (local.inputType == RenderInputType::Raw) {
+        image = extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, srcRect);
+        if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
+    } else if (needsFullDisplayLens) {
+        image = extractImageSubRect(fullDisplayImage, srcRect);
+        fullDisplayImage = ImageData{};
+    } else {
+        status = loadBufferImageROI(local, srcRect, image, &colorSpace, &isLinear);
+        if (status != RenderStatus::Ok) return status;
+        fieldCaches_->lastRenderRendered = true;
+        fieldCaches_->lastRenderWasRaw = false;
+        fieldCaches_->lastRenderWasNormalX3f = false;
+    }
+
+    status = ensureLinear(image, colorSpace, &isLinear);
+    if (status != RenderStatus::Ok) return status;
+    checkProcessingCancellation();
+    if (colorSpace == ColorSpace::SonyNative) return RenderStatus::Unsupported;
+
+    // Bound large intermediate ROI work patches (e.g. slight zoom on ultra-high-MP sensors)
+    // while keeping strict 1:1 source pixels whenever close to or beyond 1:1 magnification.
+    if (uint64_t(image.width) * uint64_t(image.height) > 6000000ULL && uniformOutScale < 0.999) {
+        const double workScale = std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0);
+        if (workScale < 0.999) {
+            const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * workScale)));
+            const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * workScale)));
+            image = resizeBilinear(image, wW, wH);
+        }
     }
 
     const SubRectMap roiMap{
@@ -355,10 +644,6 @@ RenderStatus Pipeline::processPreviewRoi(
         ColorConverter converter;
         converter.convertImage(image, colorSpace, ColorSpace::sRGB);
         WaveletDenoiseDiagnostics diagnostics;
-        ImageData rawNoiseCopy;
-        if (local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
-            rawNoiseCopy = rawCache_->rawCache.toImageData();
-        }
         const ImageData* noiseSource = !rawNoiseCopy.pixels.empty() ? &rawNoiseCopy : nullptr;
         const auto mode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
         lastGpuFilterOutcome() = {};
@@ -403,6 +688,10 @@ RenderStatus Pipeline::processPreviewRoi(
         if (state_->atmosphere.dehaze != 0.0f) gpuLocal.precomputedDehaze = dehazeState;
         if (state_->atmosphere.clarity != 0.0f) gpuLocal.precomputedClarity = clarityField;
         if (state_->filmOptics.active()) gpuLocal.precomputedFilmOptics = opticsField;
+        if (spotHealActive) {
+            gpuLocal.resolvedSpotHeal = resolvedSpotHeal;
+            gpuLocal.spotHealAuxPatches = auxPatchSet;
+        }
         const uint32_t tileW = static_cast<uint32_t>(image.width);
         const uint32_t tileH = static_cast<uint32_t>(image.height);
         ImageData rendered;
@@ -462,6 +751,10 @@ RenderStatus Pipeline::processPreviewRoi(
         roiPass.roiMap = roiMap;
         roiPass.applyMatrix = colorSpace != ColorSpace::sRGB;
         roiPass.toSrgb = ColorConverter::getConversionMatrix(colorSpace, ColorSpace::sRGB);
+        if (spotHealActive) {
+            roiPass.resolvedSpotHeal = resolvedSpotHeal.get();
+            roiPass.spotHealAuxPatches = auxPatchSet.get();
+        }
         colorSpace = ColorSpace::sRGB;
         status = runCpuStageChain(image, local, roiPass);
         if (status != RenderStatus::Ok) return status;

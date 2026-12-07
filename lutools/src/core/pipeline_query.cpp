@@ -371,6 +371,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     FilmOpticsOptions filmOptics{};
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
+    bool hasPreLookLinearStages = false;
     std::string lookPath;
     float lookStrength = 1.0f;
     std::string stateInputPath;
@@ -382,6 +383,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         wavelet = state_->waveletDenoise;
         effects = state_->photoEffects;
         filmOptics = state_->filmOptics;
+        hasPreLookLinearStages = state_->spotHeal.active() || state_->localMasks.active();
         masterCurveGpuSupported = state_->toneCurve.gpuSupported();
         channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
             [](const auto& curve) { return curve.gpuSupported(); });
@@ -417,6 +419,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             wavelet = validated.wavelet;
             effects = parsed.effects;
             filmOptics = parsed.filmOptics;
+            hasPreLookLinearStages = parsed.spotHeal.active() || parsed.localMasks.active();
             masterCurveGpuSupported = validated.masterCurve.gpuSupported();
             channelCurvesGpuSupported =
                 validated.channelCurves[0].gpuSupported() &&
@@ -502,6 +505,9 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (useDcp && !caps.supportsDcp) {
         return RenderStatus::Ok;
     }
+    if (hasPreLookLinearStages && !caps.fitsResidentFullRes) {
+        return RenderStatus::Ok;
+    }
 #elif defined(SONY2FUJI_ENABLE_GLES)
     if (gpuCheckW > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
         gpuCheckH > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
@@ -511,12 +517,28 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (runtime_ && runtime_->glesRenderer && !runtime_->glesRenderer->isReadyForQuery()) {
         return RenderStatus::Ok;
     }
+    if (hasPreLookLinearStages) {
+        const bool fitsResident = (runtime_ && runtime_->glesRenderer)
+            ? runtime_->glesRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH)
+            : GlesPhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH);
+        if (!fitsResident) {
+            return RenderStatus::Ok;
+        }
+    }
 #elif defined(SONY2FUJI_ENABLE_D3D11)
     if (gpuCheckW > 65535u || gpuCheckH > 65535u || D3D11PhotoRenderer::disabledByEnvironment()) {
         return RenderStatus::Ok;
     }
     if (runtime_ && runtime_->d3dRenderer && !runtime_->d3dRenderer->isReadyForQuery()) {
         return RenderStatus::Ok;
+    }
+    if (hasPreLookLinearStages) {
+        const bool fitsResident = (runtime_ && runtime_->d3dRenderer)
+            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH)
+            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH);
+        if (!fitsResident) {
+            return RenderStatus::Ok;
+        }
     }
 #endif
 

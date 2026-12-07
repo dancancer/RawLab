@@ -1,6 +1,8 @@
 #include "core/pipeline.h"
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_raw_cache.h"
+#include "core/pipeline_viewport_cache.h"
+#include "core/pipeline_field_caches.h"
 #include "core/pipeline_runtime.h"
 #include "core/pipeline_state.h"
 #include "core/pipeline_viewport_cache.h"
@@ -131,6 +133,26 @@ size_t Pipeline::metalWorkspaceBytes() const noexcept {
 #else
     return 0;
 #endif
+}
+
+void Pipeline::releaseWorkspaces() noexcept {
+    if (runtime_) {
+        runtime_->releaseGpuSourceCaches();
+        runtime_->releaseGpuWorkspaces();
+    }
+}
+
+void Pipeline::releaseCaches() noexcept {
+    if (fieldCaches_) {
+        fieldCaches_->spotHealCache.reset();
+        fieldCaches_->basicToneFieldCache = {};
+        fieldCaches_->lastSourceIdentityKey = 0;
+    }
+    if (viewportCache_) {
+        viewportCache_->roiGuideCache = {};
+    }
+    clearViewportRawCache();
+    releaseWorkspaces();
 }
 
 } // namespace sony2fuji

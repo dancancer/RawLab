@@ -6,6 +6,7 @@
 #include "photo_color_grading_shader.h"
 #include "photo_tone_curve_shader.h"
 #include "photo_color_science_shader.h"
+#include "photo_spot_heal_shader.h"
 
 namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
@@ -2407,6 +2408,72 @@ void main() {
         word |= (bVal << (k * 8u));
     }
     postDst[gid] = word;
+}
+)glsl";
+
+inline const std::string kPhotoSpotHealShader = std::string(R"glsl(#version 310 es
+precision highp float;
+precision highp int;
+layout(local_size_x = 128) in;
+layout(std430, binding = 0) readonly buffer Source { float shSrc[]; };
+layout(std430, binding = 1) writeonly buffer Destination { float shDst[]; };
+layout(std430, binding = 2) readonly buffer SpotHealDesc { uint shDesc[]; };
+layout(std430, binding = 3) readonly buffer SpotHealAux { float shAux[]; };
+uniform uint shPassKind;
+uniform uint shActiveItemIdx;
+uniform uvec2 shSize;
+uniform uvec2 shBboxMin;
+uniform uvec2 shBboxMax;
+)glsl") + spotHealShaderBody(SpotHealShaderDialect::Glsl) + R"glsl(
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint passKind = shPassKind;
+    uint activeItemIdx = shActiveItemIdx;
+    uint w = shSize.x;
+    uint h = shSize.y;
+    if (passKind == 0u) {
+        if (gid >= w * h) return;
+        uint idx = gid * 3u;
+        shDst[idx + 0u] = shSrc[idx + 0u];
+        shDst[idx + 1u] = shSrc[idx + 1u];
+        shDst[idx + 2u] = shSrc[idx + 2u];
+    } else if (passKind == 1u) {
+        uint bw = (shBboxMax.x > shBboxMin.x) ? (shBboxMax.x - shBboxMin.x) : 0u;
+        uint bh = (shBboxMax.y > shBboxMin.y) ? (shBboxMax.y - shBboxMin.y) : 0u;
+        if (gid >= bw * bh) return;
+        uint px = shBboxMin.x + (gid % bw);
+        uint py = shBboxMin.y + (gid / bw);
+        uint idx = (py * w + px) * 3u;
+        shDst[idx + 0u] = shSrc[idx + 0u];
+        shDst[idx + 1u] = shSrc[idx + 1u];
+        shDst[idx + 2u] = shSrc[idx + 2u];
+    } else if (passKind == 3u) {
+        if (gid >= w * h) return;
+        uint px = gid % w;
+        uint py = gid / w;
+        uint idx = gid * 3u;
+        if (px >= shBboxMin.x && px < shBboxMax.x && py >= shBboxMin.y && py < shBboxMax.y) {
+            vec3 res = shComputePixel(px, py, activeItemIdx);
+            shDst[idx + 0u] = res.x;
+            shDst[idx + 1u] = res.y;
+            shDst[idx + 2u] = res.z;
+        } else {
+            shDst[idx + 0u] = shSrc[idx + 0u];
+            shDst[idx + 1u] = shSrc[idx + 1u];
+            shDst[idx + 2u] = shSrc[idx + 2u];
+        }
+    } else {
+        uint bw = (shBboxMax.x > shBboxMin.x) ? (shBboxMax.x - shBboxMin.x) : 0u;
+        uint bh = (shBboxMax.y > shBboxMin.y) ? (shBboxMax.y - shBboxMin.y) : 0u;
+        if (gid >= bw * bh) return;
+        uint px = shBboxMin.x + (gid % bw);
+        uint py = shBboxMin.y + (gid / bw);
+        uint idx = (py * w + px) * 3u;
+        vec3 res = shComputePixel(px, py, activeItemIdx);
+        shDst[idx + 0u] = res.x;
+        shDst[idx + 1u] = res.y;
+        shDst[idx + 2u] = res.z;
+    }
 }
 )glsl";
 }

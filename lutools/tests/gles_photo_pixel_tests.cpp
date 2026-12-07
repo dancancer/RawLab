@@ -20,6 +20,7 @@
 #include "core/photo_atmosphere.h"
 #include "core/photo_defringe.h"
 #include "core/photo_sharpen_v2.h"
+#include "core/photo_spot_heal.h"
 #include "sony2fuji/dcp_look.h"
 #include "gpu/gles_photo.h"
 #include "gpu/photo_tone_curve_shader.h"
@@ -1681,6 +1682,207 @@ void testT1bGlesUnifiedContextAndResidency() {
               "T1-B GLES releaseSourceCache forces clean re-upload with identical pixels");
 }
 
+void testSpotHealGlesParity() {
+    rawlabtest::resetGlesVmState();
+    sony2fuji::GlesPhotoRenderer renderer;
+    const uint32_t w = 64u, h = 48u;
+    auto input = makeColorfulTestImage(static_cast<int>(w), static_cast<int>(h));
+    // Add clean green patch and bright dust spot
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float u = (x + 0.5f) / w;
+            const float v = (y + 0.5f) / h;
+            if (u < 0.25f && v < 0.25f) {
+                input.at(static_cast<int>(x), static_cast<int>(y)) = sony2fuji::RGB(0.15f, 0.72f, 0.20f);
+            }
+            const float dx = u - 0.5f, dy = v - 0.5f;
+            if (dx * dx + dy * dy < 0.004f) {
+                input.at(static_cast<int>(x), static_cast<int>(y)) = sony2fuji::RGB(0.95f, 0.12f, 0.12f);
+            }
+        }
+    }
+
+    sony2fuji::SpotHealOptions sh;
+    sony2fuji::SpotHealItem i0;
+    i0.id = "gles-heal";
+    i0.mode = sony2fuji::SpotHealMode::Heal;
+    i0.shape = sony2fuji::SpotHealShape::Circle;
+    i0.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+    i0.radius = 0.08f;
+    i0.feather = 40.0f;
+    i0.opacity = 100.0f;
+    i0.target = {0.5f, 0.5f};
+    i0.source = {0.15f, 0.15f};
+    sh.items.push_back(i0);
+
+    sony2fuji::SpotHealItem i1;
+    i1.id = "gles-stroke";
+    i1.mode = sony2fuji::SpotHealMode::Clone;
+    i1.shape = sony2fuji::SpotHealShape::Stroke;
+    i1.sourceMode = sony2fuji::SpotHealSourceMode::Auto;
+    i1.radius = 0.05f;
+    i1.feather = 25.0f;
+    i1.opacity = 90.0f;
+    i1.target = {0.75f, 0.75f};
+    i1.points = {{0.70f, 0.75f}, {0.75f, 0.75f}, {0.80f, 0.78f}};
+    sh.items.push_back(i1);
+
+    sony2fuji::RenderParams params;
+    params.inputType = sony2fuji::RenderInputType::Buffer;
+    params.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+    params.inputIsLinear = true;
+    params.displayInput = true;
+    params.exposureEV = 0.25f;
+    params.basicV3 = true;
+    params.basicTone = {-0.25f, 0.35f};
+    params.computeBasicToneFieldOnGpu = true;
+    params.spotHeal = sh;
+    params.calibration.redHue = 10.0f;
+
+    sony2fuji::ImageData glesOut;
+    const auto glesRes = renderer.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, params, w, h, 77u, glesOut);
+    checkPass(glesRes.succeeded(), "GLES SpotHeal SPIR-V VM render succeeded");
+
+    // Compute matching CPU reference
+    sony2fuji::ImageData cpuRef = input;
+    const float expScale = std::exp2(params.exposureEV);
+    for (auto& px : cpuRef.pixels) {
+        px.r *= expScale; px.g *= expScale; px.b *= expScale;
+    }
+    sony2fuji::applySpotHeal(cpuRef, sh);
+    auto btField = sony2fuji::buildBasicToneV3Field(cpuRef, static_cast<int>(w), static_cast<int>(h));
+    const auto prepCal = sony2fuji::prepareCameraCalibration(params.calibration);
+    for (auto& px : cpuRef.pixels) {
+        px = sony2fuji::applyCameraCalibrationPixel(px, prepCal);
+    }
+    sony2fuji::applyBasicToneV3WithField(cpuRef, params.basicTone, btField, {});
+    for (auto& px : cpuRef.pixels) {
+        auto enc = [](float c) {
+            c = std::clamp(c, 0.0f, 1.0f);
+            return c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+        };
+        px = sony2fuji::RGB(enc(px.r), enc(px.g), enc(px.b));
+    }
+
+    int maxDnDiff = 0;
+    auto qDn = [](float v) -> int {
+        return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+    };
+    for (size_t i = 0; i < cpuRef.pixels.size(); ++i) {
+        maxDnDiff = std::max(maxDnDiff, std::abs(qDn(cpuRef.pixels[i].r) - qDn(glesOut.pixels[i].r)));
+        maxDnDiff = std::max(maxDnDiff, std::abs(qDn(cpuRef.pixels[i].g) - qDn(glesOut.pixels[i].g)));
+        maxDnDiff = std::max(maxDnDiff, std::abs(qDn(cpuRef.pixels[i].b) - qDn(glesOut.pixels[i].b)));
+    }
+    checkPass(maxDnDiff <= 2,
+              "GLES SpotHeal+BasicToneV3+Calibration matches CPU within <= 2 DN (maxDnDiff=" + std::to_string(maxDnDiff) + ")");
+
+    // Workspace release & re-render
+    renderer.releaseWorkspace();
+    sony2fuji::ImageData glesOut2;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 77u, glesOut2),
+              "GLES SpotHeal re-render after releaseWorkspace succeeds");
+
+    // Multi-item chained overlap (count > 1 ping-pong bbox sync) + distant ROI auxPatches parity
+    {
+        sony2fuji::SpotHealOptions chainSh;
+        sony2fuji::SpotHealItem c0;
+        c0.id = "gles-chain-0";
+        c0.mode = sony2fuji::SpotHealMode::Clone;
+        c0.shape = sony2fuji::SpotHealShape::Circle;
+        c0.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+        c0.radius = 0.08f;
+        c0.feather = 0.0f;
+        c0.opacity = 100.0f;
+        c0.target = {0.75f, 0.75f};
+        c0.source = {0.15f, 0.15f};
+        chainSh.items.push_back(c0);
+
+        sony2fuji::SpotHealItem c1;
+        c1.id = "gles-chain-1";
+        c1.mode = sony2fuji::SpotHealMode::Heal;
+        c1.shape = sony2fuji::SpotHealShape::Circle;
+        c1.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+        c1.radius = 0.06f;
+        c1.feather = 30.0f;
+        c1.opacity = 100.0f;
+        c1.target = {0.82f, 0.78f};
+        c1.source = {0.75f, 0.75f};
+        chainSh.items.push_back(c1);
+
+        const sony2fuji::SubRectMap roiMap{static_cast<int>(w), static_cast<int>(h), 32.0, 24.0, 32.0, 24.0};
+        sony2fuji::ImageData tile(32, 24);
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                tile.at(x, y) = input.at(32 + x, 24 + y);
+            }
+        }
+        auto auxSet = std::make_shared<sony2fuji::SpotHealAuxPatchSet>();
+        sony2fuji::SpotHealAuxPatch aux;
+        aux.normX0 = 0.0f;
+        aux.normY0 = 0.0f;
+        aux.normX1 = 0.4f;
+        aux.normY1 = 0.4f;
+        aux.width = static_cast<int>(std::lround(0.4f * w));
+        aux.height = static_cast<int>(std::lround(0.4f * h));
+        aux.pixels.resize(static_cast<size_t>(aux.width) * static_cast<size_t>(aux.height));
+        for (int y = 0; y < aux.height; ++y) {
+            for (int x = 0; x < aux.width; ++x) {
+                aux.pixels[static_cast<size_t>(y) * aux.width + x] = input.at(x, y);
+            }
+        }
+        auxSet->patches.push_back(std::move(aux));
+
+        std::vector<sony2fuji::ResolvedSpotHealItem> chainRes;
+        sony2fuji::resolveSpotHealSources(input, chainSh, sony2fuji::SubRectMap{}, chainRes);
+
+        sony2fuji::RenderParams roiParams;
+        roiParams.inputType = sony2fuji::RenderInputType::Buffer;
+        roiParams.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        roiParams.inputIsLinear = true;
+        roiParams.displayInput = true;
+        roiParams.preserveSourceResolution = true;
+        roiParams.roiMap = roiMap;
+        roiParams.spotHeal = chainSh;
+        roiParams.resolvedSpotHeal = std::make_shared<std::vector<sony2fuji::ResolvedSpotHealItem>>(chainRes);
+        roiParams.spotHealAuxPatches = auxSet;
+
+        sony2fuji::ImageData glesRoiOut;
+        const auto roiRes = renderer.renderWithOutcome(tile, sony2fuji::ColorSpace::sRGB, roiParams, 32u, 24u, 78u, glesRoiOut);
+        checkPass(roiRes.succeeded(), "GLES SpotHeal multi-item + distant auxPatches ROI render succeeded");
+
+        sony2fuji::ImageData cpuRoiRef = tile;
+        sony2fuji::applySpotHeal(cpuRoiRef, chainSh, roiMap, &chainRes, auxSet.get());
+        for (auto& px : cpuRoiRef.pixels) {
+            auto enc = [](float c) {
+                c = std::clamp(c, 0.0f, 1.0f);
+                return c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+            };
+            px = sony2fuji::RGB(enc(px.r), enc(px.g), enc(px.b));
+        }
+        int roiMaxDn = 0;
+        for (size_t i = 0; i < cpuRoiRef.pixels.size(); ++i) {
+            roiMaxDn = std::max(roiMaxDn, std::abs(qDn(cpuRoiRef.pixels[i].r) - qDn(glesRoiOut.pixels[i].r)));
+            roiMaxDn = std::max(roiMaxDn, std::abs(qDn(cpuRoiRef.pixels[i].g) - qDn(glesRoiOut.pixels[i].g)));
+            roiMaxDn = std::max(roiMaxDn, std::abs(qDn(cpuRoiRef.pixels[i].b) - qDn(glesRoiOut.pixels[i].b)));
+        }
+        checkPass(roiMaxDn <= 2,
+                  "GLES SpotHeal multi-item ping-pong + distant auxPatches ROI matches CPU within <= 2 DN (maxDnDiff=" +
+                  std::to_string(roiMaxDn) + ")");
+    }
+
+    // Non-resident (!fullResident) rejection for SpotHeal before cpuFallbackBasicField
+    rawlabtest::glesVmConfig().maxSsboBytes = 4096;
+    sony2fuji::GlesPhotoRenderer ovRenderer;
+    sony2fuji::ImageData ovOut;
+    uint64_t bfCounter = 0;
+    params.basicToneFieldBuildCounter = &bfCounter;
+    const auto ovRes = ovRenderer.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, params, w, h, 78u, ovOut);
+    rawlabtest::glesVmConfig().maxSsboBytes = 64 * 1024 * 1024;
+    checkPass(!ovRes.succeeded() && ovRes.failure == sony2fuji::GpuFailureKind::Unsupported &&
+              ovRes.fault == sony2fuji::GpuBackendFault::UnsupportedCapability && bfCounter == 0u,
+              "GLES !fullResident with SpotHeal returns UnsupportedCapability before cpuFallbackBasicField");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1704,6 +1906,7 @@ int main(int argc, char** argv) {
     testBasicV3AndToneFieldParity();
     testColorScienceGlesParity();
     testSpatialAndDcpLookParity();
+    testSpotHealGlesParity();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
