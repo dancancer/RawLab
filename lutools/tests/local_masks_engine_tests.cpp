@@ -1,10 +1,15 @@
+#include "core/adjustment_transfer.h"
 #include "core/photo_local_masks.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/photo_point_color.h"
 #include "core/pipeline.h"
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_state.h"
+#include "nlohmann/json.hpp"
+#include "platform/file_lock.h"
+#include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/gui_store.h"
 #include "core/params_binary_tlv.h"
 
 #include <algorithm>
@@ -1594,6 +1599,293 @@ void testOverflowCapsTlvRollbackAndZeroOverhead() {
     sony2fuji_session_destroy(sess);
 }
 
+void testV22TransferPayloadAndGuiStoreSync() {
+    using namespace sony2fuji::transfer;
+    using Json = nlohmann::json;
+
+    const Json sampleMasks = {
+        {"layers", Json::array({
+            {
+                {"id", "mask-1"},
+                {"name", "Sky"},
+                {"enabled", true},
+                {"inverted", false},
+                {"amount", 85.0},
+                {"components", Json::array({
+                    {
+                        {"id", "lin-1"},
+                        {"kind", "linear_gradient"},
+                        {"op", "add"},
+                        {"enabled", true},
+                        {"inverted", false},
+                        {"opacity", 100.0},
+                        {"linear", {{"start", {{"x", 0.5}, {"y", 0.0}}}, {"end", {{"x", 0.5}, {"y", 0.7}}}, {"feather", 90.0}}}
+                    },
+                    {
+                        {"id", "lsp-1"},
+                        {"kind", "low_sat_protect"},
+                        {"op", "subtract"},
+                        {"enabled", true},
+                        {"inverted", false},
+                        {"opacity", 100.0},
+                        {"low_sat_protect", {{"threshold", 0.3}, {"feather", 0.2}, {"strength", 80.0}}}
+                    }
+                })},
+                {"adjustments", {
+                    {"exposure_ev", -0.35},
+                    {"dehaze", 0.2},
+                    {"tone_curve", {{"mode", "custom"}, {"points", Json::array({{0.0, 0.05}, {0.5, 0.55}, {1.0, 0.95}})}}}
+                }}
+            }
+        })}
+    };
+    const Json sampleHeal = {
+        {"items", Json::array({
+            {
+                {"id", "spot-1"},
+                {"mode", "heal"},
+                {"shape", "circle"},
+                {"source_mode", "manual"},
+                {"enabled", true},
+                {"radius", 0.025},
+                {"feather", 45.0},
+                {"opacity", 100.0},
+                {"target", {{"x", 0.65}, {"y", 0.35}}},
+                {"source", {{"x", 0.25}, {"y", 0.35}}}
+            },
+            {
+                {"id", "spot-2"},
+                {"mode", "clone"},
+                {"shape", "stroke"},
+                {"source_mode", "auto"},
+                {"enabled", true},
+                {"radius", 0.015},
+                {"feather", 50.0},
+                {"opacity", 90.0},
+                {"target", {{"x", 0.4}, {"y", 0.4}}},
+                {"points", Json::array({{{"x", 0.4}, {"y", 0.4}}, {{"x", 0.45}, {"y", 0.42}}})}
+            }
+        })}
+    };
+
+    // 1. Capture omits local_masks & spot_heal by default in all/modified/custom
+    for (const char* scope : {"all", "modified"}) {
+        const Json capDefault = captureTransferJson({
+            {"identifier", "src.arw"},
+            {"is_raw", true},
+            {"processing_version", 3},
+            {"scope", scope},
+            {"values", {{"light.exposure", 0.5}}},
+            {"local_masks", sampleMasks},
+            {"spot_heal", sampleHeal},
+        });
+        check(!capDefault.contains("local_masks") && !capDefault.contains("spot_heal"),
+            "captureTransferJson omits local_masks and spot_heal by default");
+    }
+
+    // 2. Opt-in capture with empty values succeeds & summarizes cleanly
+    const Json capOptIn = captureTransferJson({
+        {"identifier", "src.arw"},
+        {"is_raw", true},
+        {"processing_version", 3},
+        {"scope", "custom"},
+        {"fields", Json::array()},
+        {"values", Json::object()},
+        {"include_masks", true},
+        {"include_heal", true},
+        {"local_masks", sampleMasks},
+        {"spot_heal", sampleHeal},
+    });
+    check(capOptIn.at("values").empty(), "opt-in masks/heal allows empty values");
+    check(capOptIn.contains("local_masks") && capOptIn.contains("spot_heal"),
+        "opt-in capture includes local_masks and spot_heal");
+
+    const TransferPayload parsedOptIn = TransferPayload::parseAndValidate(capOptIn);
+    const Json summary = summarizeTransferPayload(parsedOptIn);
+    check(summary.at("count").get<int>() == 2, "summarize counts local_masks and spot_heal");
+
+    // 3. prepareTransferJson: SDR applies & detects unchanged, HDR rejects with Incompatible
+    const Json sdrTarget = {{"kind", "sdr_raw"}, {"processing_version", 3}};
+    const Json prepApplied = prepareTransferJson(capOptIn, sdrTarget);
+    check(prepApplied.at("status") == "applied", "SDR target applies masks+heal");
+    check(prepApplied.contains("local_masks") && prepApplied.contains("spot_heal"),
+        "prepareTransferJson forwards local_masks and spot_heal");
+
+    Json sdrTargetSame = sdrTarget;
+    sdrTargetSame["local_masks"] = prepApplied.at("local_masks");
+    sdrTargetSame["spot_heal"] = prepApplied.at("spot_heal");
+    const Json prepUnchanged = prepareTransferJson(capOptIn, sdrTargetSame);
+    check(prepUnchanged.at("status") == "unchanged", "matching target masks+heal yields unchanged");
+
+    const Json hdrTarget = {{"kind", "hdr"}, {"processing_version", 3}, {"hdr_processing_version", 10}};
+    bool hdrThrew = false;
+    try {
+        (void)prepareTransferJson(capOptIn, hdrTarget);
+    } catch (const TransferError& err) {
+        hdrThrew = (err.reason == TransferErrorReason::Incompatible);
+    }
+    check(hdrThrew, "HDR target rejects local_masks/spot_heal transfer with Incompatible");
+
+    bool hdrDirectThrew = false;
+    try {
+        (void)prepareHdrTransferJson(capOptIn, hdrTarget, true);
+    } catch (const TransferError& err) {
+        hdrDirectThrew = (err.reason == TransferErrorReason::Incompatible);
+    }
+    check(hdrDirectThrew, "prepareHdrTransferJson rejects local_masks/spot_heal with Incompatible");
+
+    // Modified scope with empty masks + include_masks=true omits empty masks and throws EmptyScope
+    bool emptyModThrew = false;
+    try {
+        (void)captureTransferJson({
+            {"identifier", "src.arw"},
+            {"is_raw", true},
+            {"processing_version", 3},
+            {"scope", "modified"},
+            {"values", Json::object()},
+            {"include_masks", true},
+            {"local_masks", {{"layers", Json::array()}}},
+        });
+    } catch (const TransferError& err) {
+        emptyModThrew = (err.reason == TransferErrorReason::EmptyScope);
+    }
+    check(emptyModThrew, "modified scope with empty masks throws EmptyScope");
+
+    // Invalid bounds rejected in TransferPayload::parseAndValidate
+    Json badMasksPayload = capOptIn;
+    badMasksPayload["spot_heal"]["items"][0]["radius"] = 0.0001;
+    bool badRadiusThrew = false;
+    try {
+        (void)TransferPayload::parseAndValidate(badMasksPayload);
+    } catch (const TransferError& err) {
+        badRadiusThrew = (err.reason == TransferErrorReason::InvalidPayload);
+    }
+    check(badRadiusThrew, "TransferPayload rejects out-of-range spot_heal radius");
+
+    // 4. recipeToTransferPayload emits v22 local_masks/spot_heal at top level
+    sony2fuji::EditRecipe v22Recipe;
+    v22Recipe.schemaVersion = 22;
+    v22Recipe.inputPath = "v22.dng";
+    v22Recipe.outputPath = "v22.png";
+    sony2fuji::EditLocalMaskLayerConfig lcfg;
+    lcfg.id = "l0";
+    lcfg.adjustments.exposureEv = 0.5f;
+    v22Recipe.localMasks.layers.push_back(lcfg);
+    sony2fuji::EditSpotHealItemConfig scfg;
+    scfg.id = "s0";
+    v22Recipe.spotHeal.items.push_back(scfg);
+    const Json rPayload = sony2fuji::recipeToTransferPayload(v22Recipe);
+    check(rPayload.contains("local_masks") && rPayload.contains("spot_heal"),
+        "recipeToTransferPayload emits top-level local_masks and spot_heal");
+    (void)TransferPayload::parseAndValidate(rPayload);
+
+    // 5. gui_store::syncPhotoEditFromRequestJson v22 round-trip on Mac & Windows + explicit null reset
+    const std::filesystem::path tmpRoot = std::filesystem::temp_directory_path() /
+        ("rawlab-gui-v22-" + sony2fuji::platform::generateUuidV4Lowercase());
+    std::filesystem::create_directories(tmpRoot);
+    auto cleanup = [&]() {
+        std::error_code ec;
+        std::filesystem::remove_all(tmpRoot, ec);
+    };
+    const std::filesystem::path photoPath = tmpRoot / "photo.dng";
+    {
+        std::FILE* fp = std::fopen(photoPath.string().c_str(), "wb");
+        check(fp != nullptr, "create temp photo for gui_store v22 test");
+        if (fp) {
+            std::fwrite("DNG", 1, 3, fp);
+            std::fclose(fp);
+        }
+    }
+
+    auto makeOpts = [&](sony2fuji::gui_store::GuiStorePlatform plat) {
+        sony2fuji::gui_store::GuiStoreOptions opts;
+        opts.targetPlatform = plat;
+        opts.readIdentity = [&](const std::string& p, sony2fuji::gui_store::GuiStorePlatform) {
+            sony2fuji::gui_store::GuiStoreFileIdentity id;
+            id.path = p;
+            id.size = 3;
+            id.macFileNumber = 123;
+            id.winFileId = "win-123";
+            return id;
+        };
+        return opts;
+    };
+
+    auto readFile = [](const std::filesystem::path& p) -> std::string {
+        std::FILE* fp = std::fopen(p.string().c_str(), "rb");
+        if (!fp) return {};
+        std::string out;
+        char buf[4096];
+        size_t n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), fp)) > 0) out.append(buf, n);
+        std::fclose(fp);
+        return out;
+    };
+
+    // Mac round-trip + orthogonal preservation + explicit null reset
+    const auto macDir = tmpRoot / "mac-data";
+    const auto macOpts = makeOpts(sony2fuji::gui_store::GuiStorePlatform::MacOS);
+    const Json syncV22 = {
+        {"data_dir", macDir.string()},
+        {"photo_path", photoPath.string()},
+        {"is_raster", false},
+        {"adjustments", {{"local_masks", sampleMasks}, {"spot_heal", sampleHeal}}},
+    };
+    check(sony2fuji::gui_store::syncPhotoEditFromRequestJson(syncV22.dump(), macOpts).ok,
+        "Mac sync_photo_edit v22 succeeds");
+    Json macDoc = Json::parse(readFile(macDir / "Edits" / "edits.json"));
+    const Json& macSettings = macDoc.at("records").at(photoPath.string()).at("state").at("settings");
+    check(macSettings.value("schemaVersion", 0) == 22, "Mac sets schemaVersion=22");
+    check(macSettings.at("localMasks").at("layers").size() == 1u, "Mac persists localMasks");
+    check(macSettings.at("spotHeal").at("items").size() == 2u, "Mac persists spotHeal");
+
+    const Json macReset = {
+        {"data_dir", macDir.string()},
+        {"photo_path", photoPath.string()},
+        {"is_raster", false},
+        {"adjustments", {{"local_masks", nullptr}, {"spot_heal", {{"items", Json::array()}}}}},
+    };
+    check(sony2fuji::gui_store::syncPhotoEditFromRequestJson(macReset.dump(), macOpts).ok,
+        "Mac reset v22 succeeds");
+    Json macAfter = Json::parse(readFile(macDir / "Edits" / "edits.json"));
+    const Json& macSettingsAfter = macAfter.at("records").at(photoPath.string()).at("state").at("settings");
+    check(!macSettingsAfter.contains("localMasks") && !macSettingsAfter.contains("spotHeal") &&
+          !macSettingsAfter.contains("schemaVersion"),
+        "Mac reset erases localMasks, spotHeal, and schemaVersion");
+
+    // Windows round-trip + explicit null reset
+    const auto winDir = tmpRoot / "win-data";
+    const auto winOpts = makeOpts(sony2fuji::gui_store::GuiStorePlatform::Windows);
+    Json winSyncV22 = syncV22;
+    winSyncV22["data_dir"] = winDir.string();
+    check(sony2fuji::gui_store::syncPhotoEditFromRequestJson(winSyncV22.dump(), winOpts).ok,
+        "Windows sync_photo_edit v22 succeeds");
+    Json winDoc = Json::parse(readFile(winDir / "Edits" / "edits.json"));
+    const Json& winSettings = winDoc.at("Records").at(photoPath.string()).at("Settings");
+    check(winSettings.value("SchemaVersion", 0) == 22, "Windows sets SchemaVersion=22");
+    check(winSettings.at("LocalMasks").at("layers").size() == 1u, "Windows persists LocalMasks");
+    check(winSettings.at("SpotHeal").at("items").size() == 2u, "Windows persists SpotHeal");
+
+    Json winReset = macReset;
+    winReset["data_dir"] = winDir.string();
+    check(sony2fuji::gui_store::syncPhotoEditFromRequestJson(winReset.dump(), winOpts).ok,
+        "Windows reset v22 succeeds");
+    Json winAfter = Json::parse(readFile(winDir / "Edits" / "edits.json"));
+    const Json& winSettingsAfter = winAfter.at("Records").at(photoPath.string()).at("Settings");
+    check(!winSettingsAfter.contains("LocalMasks") && !winSettingsAfter.contains("SpotHeal") &&
+          !winSettingsAfter.contains("SchemaVersion"),
+        "Windows reset erases LocalMasks, SpotHeal, and SchemaVersion");
+
+    // Invalid local_masks in gui_store rejected
+    Json badGuiSync = syncV22;
+    badGuiSync["adjustments"]["local_masks"]["layers"][0]["amount"] = 150.0;
+    const auto badGuiRes = sony2fuji::gui_store::syncPhotoEditFromRequestJson(badGuiSync.dump(), macOpts);
+    check(!badGuiRes.ok && badGuiRes.status == sony2fuji::gui_store::GuiStoreStatus::InvalidArgument,
+        "gui_store rejects out-of-range local_masks amount");
+
+    cleanup();
+}
+
 } // namespace
 
 int main() {
@@ -1604,6 +1896,7 @@ int main() {
     testGeometryStressPreviewRoiAndExport();
     testOverlayEdgeCasesAndExportBitIdentity();
     testOverflowCapsTlvRollbackAndZeroOverhead();
+    testV22TransferPayloadAndGuiStoreSync();
     if (gFailures != 0) {
         std::cerr << gFailures << " check(s) failed\n";
         return 1;

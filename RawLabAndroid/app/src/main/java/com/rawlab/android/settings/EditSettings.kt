@@ -72,6 +72,8 @@ data class EditSettings(
     val hdr: HDRSettings? = null,
     val sdrSnapshot: String? = null,
     val proRAWDecodeVersion: Int? = null,
+    val localMasks: LocalMaskStackSettings = LocalMaskStackSettings(),
+    val spotHeal: SpotHealSettings = SpotHealSettings(),
 ) {
     init {
         val f = AdjustmentFieldSpec.Fields

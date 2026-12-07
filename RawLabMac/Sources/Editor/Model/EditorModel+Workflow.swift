@@ -142,10 +142,18 @@ extension EditorModel {
     func normalizeAdjustmentNavigation() {
         let normalized = adjustmentNavigation.normalized(isHDREditing: settings.isHDREditing)
         if adjustmentNavigation != normalized { adjustmentNavigation = normalized }
+        if settings.isHDREditing {
+            if localEditMode != .none { localEditMode = .none }
+            cancelMaskRangeEyedropper()
+            clearMaskOverlayCache()
+        }
     }
 
     func selectAdjustmentGroup(_ group: EditorAdjustmentGroup) {
         guard group.isVisible(isHDREditing: settings.isHDREditing) else { return }
+        if localEditMode != .none {
+            selectLocalEditMode(.none)
+        }
         if group == .looks && !quickPresetsVisible && geometryDraft != nil {
             showQuickPresets(); return
         }
@@ -158,7 +166,10 @@ extension EditorModel {
 
     func selectAdjustmentTool(_ tool: EditorAdjustmentTool) {
         guard tool.group.isVisible(isHDREditing: settings.isHDREditing),
-              quickPresetsVisible || tool != adjustmentNavigation.tool || adjustmentNavigation.expandedGroup == nil else { return }
+              localEditMode != .none || quickPresetsVisible || tool != adjustmentNavigation.tool || adjustmentNavigation.expandedGroup == nil else { return }
+        if localEditMode != .none {
+            selectLocalEditMode(.none)
+        }
         if quickPresetsVisible { closeQuickPresets() }
         else if settings.isHDREditing && tool.group != .looks { cancelQuickPreset() }
         var target = adjustmentNavigation; target.selectTool(tool)
@@ -180,6 +191,7 @@ extension EditorModel {
         cancelCurveTarget(); curveTargetEnabled = false
         cancelWBProbe(); wbEyedropperEnabled = false
         cancelPointColorEyedropper()
+        cancelMaskRangeEyedropper()
         if adjustmentNavigation.tool == .colorGrading || adjustmentNavigation.tool == .toneCurve { cancelAdjustmentInteraction() }
         ParameterValueField.cancelPendingInputs()
         guard resetReturnTool == nil, resetConfirmation == nil else { return }
@@ -199,6 +211,7 @@ extension EditorModel {
         cancelCurveTarget()
         cancelWBProbe()
         cancelPointColorEyedropper()
+        cancelMaskRangeEyedropper()
         ParameterValueField.cancelPendingInputs()
         guard !busy, !exporting, !lookLibraryBusy, resetConfirmation == nil, resetReturnTool == nil else { return }
         if scope == .all, geometryDraft != nil {

@@ -130,7 +130,7 @@ public partial class MainWindow
                     ShowAdjustmentTransferNotices(operation, adoptedOutcomes, AdjustmentTransferNoticeOrigin.Dialog, CurrentAdoptedSuccessfully(adoptedOutcomes));
                     return adoptedOutcomes;
                 },
-                Loc.Format("来源：{0} · {1} 项调整", sourceName ?? Path.GetFileName(payload.Source.Identifier), payload.Fields.Count),
+                Loc.Format("来源：{0} · {1} 项调整", sourceName ?? Path.GetFileName(payload.Source.Identifier), new AdjustmentSummary(payload).Count),
                 () => session.Transactions.FirstOrDefault(t => t.ID == operation.ID)?.Parts ?? [],
                 undo => RunAdjustmentHistory(operation.ID, null, undo, dialog!),
                 payload,

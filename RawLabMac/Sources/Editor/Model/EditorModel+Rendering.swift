@@ -26,6 +26,7 @@ extension EditorModel {
                 message: "Adjustment interaction committed"
             )
             schedule(forceExact: true)
+            if maskOverlayEnabled { refreshMaskOverlayIfNeeded() }
         }
     }
     func schedule() {
@@ -321,6 +322,9 @@ extension EditorModel {
                     )
                     statusState = .preview(result.pixelWidth, result.pixelHeight, original: result.isFullResolution)
                     scheduleDetailTilesIfNeeded()
+                    if maskOverlayEnabled && maskOverlayImage == nil {
+                        refreshMaskOverlayIfNeeded()
+                    }
                 }
             }
         case .discard, .ignored:

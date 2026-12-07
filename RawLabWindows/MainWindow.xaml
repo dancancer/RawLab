@@ -410,6 +410,20 @@
                 </DockPanel>
               </Border>
               <WrapPanel x:Name="Groups" Margin="0,4"/>
+              <WrapPanel x:Name="LocalToolModes" Margin="0,2,0,4">
+                <Button x:Name="LocalMaskToolButton" Click="LocalMaskToolClicked" Style="{StaticResource ToolButton}" Margin="0,0,4,0" ToolTip="{DynamicResource '局部蒙版'}" AutomationProperties.Name="{DynamicResource '局部蒙版'}" AutomationProperties.AutomationId="tool.localMasks">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <local:AdjustmentRing Compact="True" x:Name="LocalMaskToolRing"/>
+                    <TextBlock Text="{DynamicResource '局部蒙版'}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+                <Button x:Name="SpotHealToolButton" Click="SpotHealToolClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '污点修复'}" AutomationProperties.Name="{DynamicResource '污点修复'}" AutomationProperties.AutomationId="tool.spotHeal">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <local:AdjustmentRing Compact="True" x:Name="SpotHealToolRing"/>
+                    <TextBlock Text="{DynamicResource '污点修复'}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </WrapPanel>
               <local:ParameterRow x:Name="LookStrengthRow" Visibility="Collapsed" AutomationProperties.AutomationId="workspace.lookStrength"/>
             </StackPanel>
             <Popup x:Name="ProcessingPopup" PlacementTarget="{Binding ElementName=ProcessingSettingsButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True">
@@ -557,6 +571,12 @@
             <Border x:Name="WhiteBalanceSurface" Visibility="Collapsed"><local:WhiteBalancePanel x:Name="WhiteBalanceEditor"/></Border>
             <Border x:Name="PhotoEffectsSurface" Visibility="Collapsed">
               <local:PhotoEffectsPanel x:Name="PhotoEffectsEditor"/>
+            </Border>
+            <Border x:Name="MaskSurface" Visibility="Collapsed">
+              <local:MaskPanel x:Name="MaskEditor"/>
+            </Border>
+            <Border x:Name="SpotHealSurface" Visibility="Collapsed">
+              <local:SpotHealPanel x:Name="SpotHealEditor"/>
             </Border>
             </Grid>
             </StackPanel></ScrollViewer>

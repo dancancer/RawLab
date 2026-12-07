@@ -563,6 +563,42 @@ private struct ResetControlHostView: View {
                   "Color Grading global-tab reset clears only global wheel while preserving shadows, blending, and balance")
         hostModel.gradingGlobalSelected = false
 
+        let emptyLocalMasksReset = try requirePresentation(
+            EditorWorkspaceResetPresentation.make(
+                toolWorkspaceOpen: true,
+                selectedGroup: .effects,
+                currentTool: .adjustment(.vignette),
+                workspaceTool: .localMasks,
+                hslChannel: 0,
+                gradingZone: .shadows,
+                isAvailable: true,
+                isModified: { _ in false },
+                isLocalModified: { _ in false }
+            ),
+            "Missing Level 2 localMasks reset presentation"
+        )
+        try check(emptyLocalMasksReset.identifier == "editor.draft.reset" &&
+                  emptyLocalMasksReset.style == .localButton(localScope: .localMasks, isEnabled: false),
+                  "Unmodified localMasks workspace disables editor.draft.reset")
+
+        let modifiedSpotReset = try requirePresentation(
+            EditorWorkspaceResetPresentation.make(
+                toolWorkspaceOpen: true,
+                selectedGroup: .effects,
+                currentTool: .adjustment(.vignette),
+                workspaceTool: .spotHeal,
+                hslChannel: 0,
+                gradingZone: .shadows,
+                isAvailable: true,
+                isModified: { _ in false },
+                isLocalModified: { $0 == .spotHeal }
+            ),
+            "Missing Level 2 spotHeal reset presentation"
+        )
+        try check(modifiedSpotReset.identifier == "editor.draft.reset" &&
+                  modifiedSpotReset.style == .localButton(localScope: .spotHeal, isEnabled: true),
+                  "Modified spotHeal workspace enables editor.draft.reset with .spotHeal scope")
+
         if !axTrusted {
             // 闸的 FAIL 与 SKIP 在末尾同位二选一，且必须发生在 30 条模型断言全部真跑
             // 之后（#318 二审核 Blocking：前置 FAIL 会遮蔽真实模型失败）：设了

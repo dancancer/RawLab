@@ -170,7 +170,10 @@ public enum EditorAdjustmentRules {
             case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation: return false
             default: return settings[keyPath: tool.parameter!.spec.keyPath] != tool.parameter!.spec.defaultValue
             }
-        case .all: return EditorAdjustmentGroup.allCases.contains { isModified(scope: .group($0), snapshot: snapshot, context: context) }
+        case .all:
+            return EditorAdjustmentGroup.allCases.contains { isModified(scope: .group($0), snapshot: snapshot, context: context) }
+                || !settings.localMaskSettings.isEmpty
+                || !settings.spotHealSettings.isEmpty
         case .allGrading: return !settings.gradingSettings.isDefault
         case .gradingZone(let zone): return !settings.gradingSettings[zone].isDefault
         case .gradingGlobal: return !settings.gradingSettings.global.isDefault
@@ -416,6 +419,24 @@ public enum EditorAdjustmentRules {
 
     public static func valid(_ settings: Adjustments) -> Bool {
         (try? settings.validateResetValues()) != nil
+    }
+
+    public static func resetLocalMasks(in snapshot: PhotoEditState) -> EditorAdjustmentResetResult {
+        guard !snapshot.settings.isHDREditing else { return .unchanged }
+        guard valid(snapshot.settings), snapshot.updatedAt.timeIntervalSince1970.isFinite else { return .blocked(.invalidInput) }
+        guard !snapshot.settings.localMaskSettings.isEmpty else { return .unchanged }
+        var next = snapshot.settings
+        next.localMasks = nil
+        return .candidate(snapshot.replacing(settings: next, preservingFilmID: snapshot.filmID), requiresConfirmation: true)
+    }
+
+    public static func resetSpotHeal(in snapshot: PhotoEditState) -> EditorAdjustmentResetResult {
+        guard !snapshot.settings.isHDREditing else { return .unchanged }
+        guard valid(snapshot.settings), snapshot.updatedAt.timeIntervalSince1970.isFinite else { return .blocked(.invalidInput) }
+        guard !snapshot.settings.spotHealSettings.isEmpty else { return .unchanged }
+        var next = snapshot.settings
+        next.spotHeal = nil
+        return .candidate(snapshot.replacing(settings: next, preservingFilmID: snapshot.filmID), requiresConfirmation: true)
     }
 }
 

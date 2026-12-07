@@ -66,6 +66,8 @@ internal fun EditSettings.canonicalZeros(): EditSettings = copy(
         perspectiveHorizontal = perspectiveHorizontal.canonicalZero(), perspectiveVertical = perspectiveVertical.canonicalZero()) },
     colorGrading = colorGrading.canonicalZeros(),
     curve = curve.canonicalZeros(),
+    localMasks = localMasks.canonicalZeros(),
+    spotHeal = spotHeal.canonicalZeros(),
     hdr = hdr?.copy(exposure = hdr.exposure.canonicalZero(), temperature = hdr.temperature.canonicalZero(),
         tint = hdr.tint.canonicalZero(), contrast = hdr.contrast.canonicalZero(),
         highlights = hdr.highlights.canonicalZero(), shadows = hdr.shadows.canonicalZero(),

@@ -84,6 +84,8 @@ struct TransferPayload {
     int scopeVersion = 1;
     TransferSource source;
     Json values = Json::object();
+    std::optional<Json> localMasks;
+    std::optional<Json> spotHeal;
 
     static TransferPayload parseAndValidate(const Json& doc);
     static TransferPayload parseAndValidateJson(const std::string& jsonText);

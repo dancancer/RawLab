@@ -2,7 +2,7 @@ namespace RawLab.Windows;
 
 public enum EditorAdjustmentGroup { Looks, Light, Color, Effects, Detail, Geometry, HdrRendition }
 public enum EditorAdjustmentTool { Film, MasterRecipe, Strength, Exposure, Highlights, Shadows, Contrast, ToneCurve, WhiteBalance, Saturation, Hsl, Vignette, Grain, Denoise, Sharpening, Geometry, Lens, BlackPoint, WhitePoint, Vibrance, ColorGrading, Clarity, Dehaze, Texture, HdrPeakLimit, HdrSdrExposure, HdrSdrContrast, HdrSdrSaturation, PointColor, SelectiveColor, BwMixer, CameraCalibration }
-public enum EditorResetKind { Group, HslChannel, AllHsl, All, Tool, GradingZone, GradingGlobal, AllGrading }
+public enum EditorResetKind { Group, HslChannel, AllHsl, All, Tool, GradingZone, GradingGlobal, AllGrading, LocalMasks, SpotHeal }
 public sealed record EditorResetScope(EditorResetKind Kind, EditorAdjustmentGroup Group = EditorAdjustmentGroup.Looks, int Channel = 0, EditorAdjustmentTool Tool = EditorAdjustmentTool.Film, ColorGradingZone Zone = ColorGradingZone.Shadows);
 public enum EditorResetStatus { Ready, NoChange, Invalid, Blocked }
 public sealed record EditorResetCandidate(EditorResetStatus Status, SavedEdit? Candidate = null,
@@ -137,6 +137,8 @@ public static class EditorAdjustmentRules
         var detached = false;
         if (scope.Kind == EditorResetKind.All) { candidate = defaults.Settings.Copy(); look = null; }
         else if (scope.Kind == EditorResetKind.AllGrading) candidate = candidate with { ColorGrading = null };
+        else if (scope.Kind == EditorResetKind.LocalMasks) candidate = candidate with { LocalMasks = null };
+        else if (scope.Kind == EditorResetKind.SpotHeal) candidate = candidate with { SpotHeal = null };
         else if (scope.Kind == EditorResetKind.GradingGlobal) candidate = candidate with { ColorGrading = (candidate.ColorGrading ?? new()) with { Global = new() } };
         else if (scope.Kind == EditorResetKind.GradingZone) candidate = candidate with { ColorGrading = (candidate.ColorGrading ?? new()).With(scope.Zone, new()) };
         else if (scope.Kind == EditorResetKind.AllHsl) candidate = candidate with { Hsl = new() };
@@ -296,6 +298,8 @@ public static class EditorAdjustmentRules
             value = value with { Settings = comparable };
         }
         if (scope.Kind == EditorResetKind.All) return value.Look == null && value.Settings.SameAs(defaults.Settings);
+        if (scope.Kind == EditorResetKind.LocalMasks) return value.Settings.LocalMasks?.NormalizedOrNull() == null;
+        if (scope.Kind == EditorResetKind.SpotHeal) return value.Settings.SpotHeal?.NormalizedOrNull() == null;
         if (scope.Kind == EditorResetKind.AllGrading) return (value.Settings.ColorGrading ?? new()).IsDefault;
         if (scope.Kind == EditorResetKind.GradingGlobal) return (value.Settings.ColorGrading ?? new()).Global.IsDefault;
         if (scope.Kind == EditorResetKind.GradingZone) return (value.Settings.ColorGrading ?? new())[scope.Zone].IsDefault;

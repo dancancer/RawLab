@@ -188,7 +188,7 @@ public partial class MainWindow
                     ShowAdjustmentTransferNotices(operation, results, AdjustmentTransferNoticeOrigin.Dialog, CurrentAdoptedSuccessfully(results));
                     return results;
                 },
-                sourceSummary: Loc.Format("来源：{0} · {1} 项调整", Path.GetFileName(source.Path), payload.Fields.Count),
+                sourceSummary: Loc.Format("来源：{0} · {1} 项调整", Path.GetFileName(source.Path), new AdjustmentSummary(payload).Count),
                 historyParts: () => session.Transactions.FirstOrDefault(transaction => transaction.ID == operation.ID)?.Parts ?? [],
                 changeHistory: undo => RunAdjustmentHistory(operation.ID, null, undo, dialog!),
                 payload: payload,

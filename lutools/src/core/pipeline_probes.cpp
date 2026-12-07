@@ -2,6 +2,7 @@
 
 #include "core/display_lens_correction.h"
 #include "core/photo_pipeline_stages.h"
+#include "core/photo_spot_heal.h"
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_raw_cache.h"
 #include "core/pipeline_state.h"
@@ -784,29 +785,67 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             }
         }
 
+        const SpotHealOptions& spotHeal = stateSnap.spotHeal;
+        const bool spotHealActive = spotHeal.active();
+        bool spotHealHasAuto = false;
+        if (spotHealActive) {
+            for (const auto& item : spotHeal.items) {
+                if (item.active() && item.sourceMode == SpotHealSourceMode::Auto) {
+                    spotHealHasAuto = true;
+                    break;
+                }
+            }
+        }
+        const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
+
         auto runStages1to4 = [&](ImageData& work, int aW, int aH, const SubRectMap& roiMap,
                                  const BasicToneV3Field* preBasicField,
-                                 BasicToneV3Field* outBasicField = nullptr) {
+                                 BasicToneV3Field* outBasicField = nullptr,
+                                 const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr,
+                                 const SpotHealAuxPatchSet* spotHealAuxPatches = nullptr,
+                                 std::vector<ResolvedSpotHealItem>* resolvedSpotHealOut = nullptr) {
             const PreparedCameraCalibration prepCal = prepareCameraCalibration(stateSnap.cameraCalibration);
             BasicToneV3Field ownBasicField;
             const BasicToneV3Field* activeBasic =
                 (preBasicField != nullptr && !preBasicField->empty()) ? preBasicField : nullptr;
             const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer;
-            if (basicToneActive && !activeBasic && !fieldAfterCal) {
-                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b), aW, aH);
+            const bool deferBasicForSpotHeal = spotHealActive;
+            if (basicToneActive && !activeBasic && !fieldAfterCal && !deferBasicForSpotHeal) {
+                ownBasicField = buildBasicToneV3Field(work, rawToSrgb, expWB, aW, aH);
                 activeBasic = &ownBasicField;
                 if (outBasicField != nullptr) {
                     *outBasicField = ownBasicField;
                 }
             }
-            const RGB expWB(exposure * wb.r, exposure * wb.g, exposure * wb.b);
             for (size_t i = 0; i < work.pixels.size(); ++i) {
                 RGB p = ColorConverter::applyMatrix(work.pixels[i], rawToSrgb);
                 p.r *= expWB.r;
                 p.g *= expWB.g;
                 p.b *= expWB.b;
-                if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+                if (!spotHealActive && prepCal.active) {
+                    p = applyCameraCalibrationPixel(p, prepCal);
+                }
                 work.pixels[i] = p;
+            }
+            if (spotHealActive) {
+                if (resolvedSpotHealOut != nullptr) {
+                    resolveSpotHealSources(work, spotHeal, roiMap, *resolvedSpotHealOut);
+                    applySpotHeal(work, spotHeal, roiMap, resolvedSpotHealOut, spotHealAuxPatches);
+                } else {
+                    applySpotHeal(work, spotHeal, roiMap, resolvedSpotHeal, spotHealAuxPatches);
+                }
+            }
+            if (basicToneActive && !activeBasic && deferBasicForSpotHeal && !fieldAfterCal) {
+                ownBasicField = buildBasicToneV3Field(work, aW, aH);
+                activeBasic = &ownBasicField;
+                if (outBasicField != nullptr) {
+                    *outBasicField = ownBasicField;
+                }
+            }
+            if (spotHealActive && prepCal.active) {
+                for (size_t i = 0; i < work.pixels.size(); ++i) {
+                    work.pixels[i] = applyCameraCalibrationPixel(work.pixels[i], prepCal);
+                }
             }
             if (basicToneActive && fieldAfterCal && !activeBasic) {
                 ownBasicField = buildBasicToneV3Field(work, aW, aH);
@@ -825,13 +864,30 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
 
         std::vector<float> outWeights(static_cast<size_t>(outW) * static_cast<size_t>(outH), 0.0f);
         if (options.viewportRoi.enabled) {
-            const int halo = stateSnap.defringe.active() ? 4 : 2;
-            const RoiSubRect srcRect = computeGeometrySourceBounds(
+            int halo = stateSnap.defringe.active() ? 4 : 2;
+            if (spotHealActive) {
+                const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
+                int spotHalo = 0;
+                for (const auto& item : spotHeal.items) {
+                    if (!item.active()) continue;
+                    const float rPx = std::max(1.0f, item.radius * refDimCanvas);
+                    const int rBg = static_cast<int>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
+                    spotHalo = std::max(spotHalo, rBg + 4);
+                }
+                halo += spotHalo;
+            }
+            halo += computeLocalMaskRoiHalo(stateSnap.localMasks, canvasW, canvasH);
+            RoiSubRect srcRect = computeGeometrySourceBounds(
                 canvasW, canvasH, geom, roiPlan.ox0, roiPlan.oy0, roiPlan.ox1, roiPlan.oy1, halo);
             if (srcRect.empty()) return RenderStatus::InvalidArgument;
 
+            std::vector<ResolvedSpotHealItem> resolvedSpotHeal;
+            if (spotHealActive && !spotHealHasAuto) {
+                resolveSpotHealSources(ImageData{}, spotHeal, SubRectMap{}, resolvedSpotHeal);
+            }
+
             const bool localMasksNeedGuide = stateSnap.localMasks.needsGuide(/*forOverlay=*/true);
-            const bool needGuide = basicToneActive || localMasksNeedGuide;
+            const bool needGuide = basicToneActive || localMasksNeedGuide || (spotHealActive && spotHealHasAuto);
             BasicToneV3Field guideBasicField;
             LocalMaskPreparedAnchors guideAnchors;
             if (needGuide) {
@@ -843,10 +899,164 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                     ? resizeBilinear(srcFullImage, gW, gH)
                     : resizeBilinear(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, gW, gH);
                 runStages1to4(guideImg, canvasW, canvasH, SubRectMap{}, nullptr,
-                    basicToneActive ? &guideBasicField : nullptr);
+                    basicToneActive ? &guideBasicField : nullptr,
+                    (spotHealActive && !spotHealHasAuto) ? &resolvedSpotHeal : nullptr,
+                    nullptr,
+                    (spotHealActive && spotHealHasAuto) ? &resolvedSpotHeal : nullptr);
                 if (localMasksNeedGuide) {
                     guideAnchors = prepareLocalMaskAnchors(
                         guideImg, stateSnap.localMasks, nullptr, /*includeInactiveAdjustments=*/true);
+                }
+            }
+
+            SpotHealAuxPatchSet auxPatchSet;
+            if (spotHealActive && resolvedSpotHeal.size() == spotHeal.items.size()) {
+                const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
+                auto rectsOverlap = [](const RoiSubRect& a, const RoiSubRect& b) noexcept {
+                    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+                };
+                auto rectContains = [](const RoiSubRect& outer, const RoiSubRect& inner) noexcept {
+                    return inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
+                };
+                auto itemNormBounds = [](const SpotHealItem& item, float& minU, float& maxU, float& minV, float& maxV) {
+                    minU = maxU = item.target.x;
+                    minV = maxV = item.target.y;
+                    if (item.shape == SpotHealShape::Stroke && !item.points.empty()) {
+                        minU = maxU = item.points[0].x;
+                        minV = maxV = item.points[0].y;
+                        for (const auto& pt : item.points) {
+                            minU = std::min(minU, pt.x);
+                            maxU = std::max(maxU, pt.x);
+                            minV = std::min(minV, pt.y);
+                            maxV = std::max(maxV, pt.y);
+                        }
+                    }
+                };
+                auto itemTargetRect = [&](const SpotHealItem& item, int extraPad) -> RoiSubRect {
+                    float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+                    itemNormBounds(item, minU, maxU, minV, maxV);
+                    const int pad = static_cast<int>(std::ceil(std::max(1.0f, item.radius * refDimCanvas))) + extraPad;
+                    RoiSubRect r;
+                    r.x0 = std::max(0, static_cast<int>(std::floor(minU * canvasW)) - pad);
+                    r.y0 = std::max(0, static_cast<int>(std::floor(minV * canvasH)) - pad);
+                    r.x1 = std::min(canvasW, static_cast<int>(std::ceil(maxU * canvasW)) + pad);
+                    r.y1 = std::min(canvasH, static_cast<int>(std::ceil(maxV * canvasH)) + pad);
+                    return r;
+                };
+                auto itemSourceRect = [&](const SpotHealItem& item, const ResolvedSpotHealItem& res) -> RoiSubRect {
+                    float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+                    itemNormBounds(item, minU, maxU, minV, maxV);
+                    const float rPx = std::max(1.0f, item.radius * refDimCanvas);
+                    const float rBg = std::clamp(1.5f * rPx, 6.0f, 64.0f);
+                    const int padNative = static_cast<int>(std::ceil(rPx + rBg)) + 4;
+                    const float sMinU = std::clamp(minU + res.du, 0.0f, 1.0f);
+                    const float sMaxU = std::clamp(maxU + res.du, 0.0f, 1.0f);
+                    const float sMinV = std::clamp(minV + res.dv, 0.0f, 1.0f);
+                    const float sMaxV = std::clamp(maxV + res.dv, 0.0f, 1.0f);
+                    RoiSubRect r;
+                    r.x0 = std::max(0, static_cast<int>(std::floor(sMinU * canvasW)) - padNative);
+                    r.y0 = std::max(0, static_cast<int>(std::floor(sMinV * canvasH)) - padNative);
+                    r.x1 = std::min(canvasW, static_cast<int>(std::ceil(sMaxU * canvasW)) + padNative);
+                    r.y1 = std::min(canvasH, static_cast<int>(std::ceil(sMaxV * canvasH)) + padNative);
+                    return r;
+                };
+
+                for (size_t i = 0; i < spotHeal.items.size(); ++i) {
+                    const auto& item = spotHeal.items[i];
+                    const auto& res = resolvedSpotHeal[i];
+                    if (!item.active() || !res.active) continue;
+                    const RoiSubRect tRect = itemTargetRect(item, 4);
+                    if (tRect.empty() || !rectsOverlap(tRect, srcRect)) continue;
+                    const RoiSubRect sRect = itemSourceRect(item, res);
+                    if (sRect.empty() || rectContains(srcRect, sRect)) continue;
+                    const RoiSubRect merged{
+                        std::min(srcRect.x0, sRect.x0),
+                        std::min(srcRect.y0, sRect.y0),
+                        std::max(srcRect.x1, sRect.x1),
+                        std::max(srcRect.y1, sRect.y1)
+                    };
+                    const int expandW = merged.width() - srcRect.width();
+                    const int expandH = merged.height() - srcRect.height();
+                    const uint64_t mergedPixels = static_cast<uint64_t>(merged.width()) * static_cast<uint64_t>(merged.height());
+                    if (expandW <= 512 && expandH <= 512 && mergedPixels <= 6000000ULL) {
+                        srcRect = merged;
+                    }
+                }
+
+                auto extractPreparedPatch = [&](const RoiSubRect& patchRect, ImageData& outPatch) -> RenderStatus {
+                    outPatch = hasFullSource
+                        ? extractImageSubRect(srcFullImage, patchRect)
+                        : extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, patchRect);
+                    if (outPatch.width <= 0 || outPatch.height <= 0) return RenderStatus::ProcessingError;
+                    for (auto& px : outPatch.pixels) {
+                        RGB p = ColorConverter::applyMatrix(px, rawToSrgb);
+                        p.r *= expWB.r;
+                        p.g *= expWB.g;
+                        p.b *= expWB.b;
+                        px = p;
+                    }
+                    return RenderStatus::Ok;
+                };
+
+                auto buildPatchForItem = [&](auto& self, size_t itemIdx, const RoiSubRect& patchRect, int depth, SpotHealAuxPatch& outAux) -> RenderStatus {
+                    ImageData patchImg;
+                    RenderStatus pStatus = extractPreparedPatch(patchRect, patchImg);
+                    if (pStatus != RenderStatus::Ok) return pStatus;
+
+                    if (depth < 8 && itemIdx > 0) {
+                        SpotHealOptions priorOpts;
+                        std::vector<ResolvedSpotHealItem> priorResolved;
+                        SpotHealAuxPatchSet nestedAux;
+                        for (size_t j = 0; j < itemIdx; ++j) {
+                            const auto& prevItem = spotHeal.items[j];
+                            const auto& prevRes = resolvedSpotHeal[j];
+                            if (!prevItem.active() || !prevRes.active) continue;
+                            const RoiSubRect prevT = itemTargetRect(prevItem, 4);
+                            if (prevT.empty() || !rectsOverlap(prevT, patchRect)) continue;
+                            if (rectContains(srcRect, prevT)) continue;
+                            const RoiSubRect prevS = itemSourceRect(prevItem, prevRes);
+                            if (!prevS.empty() && !rectContains(patchRect, prevS)) {
+                                SpotHealAuxPatch childAux;
+                                pStatus = self(self, j, prevS, depth + 1, childAux);
+                                if (pStatus != RenderStatus::Ok) return pStatus;
+                                nestedAux.patches.push_back(std::move(childAux));
+                            }
+                            priorOpts.items.push_back(prevItem);
+                            priorResolved.push_back(prevRes);
+                        }
+                        if (!priorOpts.items.empty()) {
+                            const SubRectMap patchRoiMap{
+                                canvasW, canvasH,
+                                double(patchRect.x0), double(patchRect.y0),
+                                double(patchRect.width()), double(patchRect.height())
+                            };
+                            applySpotHeal(patchImg, priorOpts, patchRoiMap, &priorResolved,
+                                nestedAux.empty() ? nullptr : &nestedAux);
+                        }
+                    }
+
+                    outAux.normX0 = static_cast<float>(double(patchRect.x0) / double(canvasW));
+                    outAux.normY0 = static_cast<float>(double(patchRect.y0) / double(canvasH));
+                    outAux.normX1 = static_cast<float>(double(patchRect.x1) / double(canvasW));
+                    outAux.normY1 = static_cast<float>(double(patchRect.y1) / double(canvasH));
+                    outAux.width = patchImg.width;
+                    outAux.height = patchImg.height;
+                    outAux.pixels = std::move(patchImg.pixels);
+                    return RenderStatus::Ok;
+                };
+
+                for (size_t i = 0; i < spotHeal.items.size(); ++i) {
+                    const auto& item = spotHeal.items[i];
+                    const auto& res = resolvedSpotHeal[i];
+                    if (!item.active() || !res.active) continue;
+                    const RoiSubRect tRect = itemTargetRect(item, 4);
+                    if (tRect.empty() || !rectsOverlap(tRect, srcRect)) continue;
+                    const RoiSubRect sRect = itemSourceRect(item, res);
+                    if (sRect.empty() || rectContains(srcRect, sRect)) continue;
+                    SpotHealAuxPatch aux;
+                    const RenderStatus auxSt = buildPatchForItem(buildPatchForItem, i, sRect, 0, aux);
+                    if (auxSt != RenderStatus::Ok) return auxSt;
+                    auxPatchSet.patches.push_back(std::move(aux));
                 }
             }
 
@@ -859,7 +1069,11 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 double(srcRect.width()), double(srcRect.height())
             };
             runStages1to4(roiImg, canvasW, canvasH, roiMap,
-                (basicToneActive && !guideBasicField.empty()) ? &guideBasicField : nullptr);
+                (basicToneActive && !guideBasicField.empty()) ? &guideBasicField : nullptr,
+                nullptr,
+                spotHealActive ? &resolvedSpotHeal : nullptr,
+                auxPatchSet.empty() ? nullptr : &auxPatchSet,
+                nullptr);
 
             std::vector<float> srcWeights;
             if (!evaluateLocalMaskOverlayWeights(
@@ -901,7 +1115,30 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 workImg = resizeBilinear(
                     rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, workW, workH);
             }
-            runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr);
+            std::vector<ResolvedSpotHealItem> resolvedSpotHeal;
+            if (spotHealActive && !spotHealHasAuto) {
+                resolveSpotHealSources(ImageData{}, spotHeal, SubRectMap{}, resolvedSpotHeal);
+                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
+            } else if (spotHealActive && spotHealHasAuto && std::max(workW, workH) > 512u) {
+                const uint32_t longest = std::max(workW, workH);
+                const float gScale = 512.0f / static_cast<float>(longest);
+                const uint32_t gW = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workW) * gScale)));
+                const uint32_t gH = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(workH) * gScale)));
+                ImageData spotGuide = resizeBilinear(workImg, gW, gH);
+                for (auto& px : spotGuide.pixels) {
+                    RGB p = ColorConverter::applyMatrix(px, rawToSrgb);
+                    p.r *= expWB.r;
+                    p.g *= expWB.g;
+                    p.b *= expWB.b;
+                    px = p;
+                }
+                resolveSpotHealSources(spotGuide, spotHeal, SubRectMap{}, resolvedSpotHeal);
+                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, &resolvedSpotHeal);
+            } else if (spotHealActive && spotHealHasAuto) {
+                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr, nullptr, nullptr, nullptr, &resolvedSpotHeal);
+            } else {
+                runStages1to4(workImg, canvasW, canvasH, SubRectMap{}, nullptr);
+            }
             std::vector<float> workWeights;
             if (!evaluateLocalMaskOverlayWeights(
                     workImg, stateSnap.localMasks, overlayOptions.layerIndex, overlayOptions.layerId,

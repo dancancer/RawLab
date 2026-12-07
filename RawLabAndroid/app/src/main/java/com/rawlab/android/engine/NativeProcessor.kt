@@ -487,6 +487,72 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     }
 
     @Synchronized
+    fun sampleStage4Hsl(
+        input: File,
+        settings: EditSettings,
+        edge: Int,
+        inputKind: PhotoInputKind,
+        revision: HslTargetRevision,
+        x: Float,
+        y: Float,
+        cancellationGeneration: Long = -1L,
+    ): HslTargetSample {
+        check(handle != 0L) { "Processor is closed" }
+        if (!x.isFinite() || !y.isFinite()) return HslTargetSample.unavailable(revision, HslTargetAvailability.NONFINITE)
+        if (x !in 0f..1f || y !in 0f..1f) return HslTargetSample.unavailable(revision, HslTargetAvailability.OUTSIDE)
+        val stage4 = stage4ProbeSettings(settings, inputKind)
+        val pixels = rasterInput(input, inputKind, edge)
+        configureDisplayLens(stage4.lens)
+        val json = stage4.toSdrSessionStateJson(
+            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            lutPath = null,
+            includeDenoise = true,
+        )
+        return checkNotNull(nativeSampleHsl(
+            handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+            pixels?.pixelFormat ?: 0, edge, false, revision.source, revision.request, x, y, cancellationGeneration,
+        )).toSample(revision)
+    }
+
+    @Synchronized
+    fun renderMaskOverlay(
+        input: File,
+        lut: File?,
+        settings: EditSettings,
+        edge: Int,
+        interactive: Boolean = false,
+        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        layerIndex: Int = -1,
+        layerId: String? = null,
+        opacity: Float = 0.55f,
+        tintR: Float = 1.0f,
+        tintG: Float = 0.15f,
+        tintB: Float = 0.75f,
+        applyGeometry: Boolean = true,
+        reusableBitmap: Bitmap? = null,
+        cancellationGeneration: Long = -1L,
+    ): Bitmap? {
+        check(handle != 0L) { "Processor is closed" }
+        require(!settings.isHDREditing) { "Mask overlay is SDR-only" }
+        val effective = settings.effectiveFor(inputKind)
+        val pixels = rasterInput(input, inputKind, edge)
+        configureDisplayLens(effective.lens)
+        applySdrParams(
+            settings = effective,
+            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            lutPath = lut?.path,
+            includeDenoise = true,
+            interactive = interactive,
+        )
+        return nativeRenderMaskOverlayCommitted(
+            handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+            pixels?.pixelFormat ?: 0, edge, layerIndex, layerId,
+            opacity.coerceIn(0f, 1f), tintR.coerceIn(0f, 1f), tintG.coerceIn(0f, 1f), tintB.coerceIn(0f, 1f),
+            applyGeometry, reusableBitmap, cancellationGeneration,
+        )
+    }
+
+    @Synchronized
     internal fun sampleHDRHsl(source: NativeHDRImage, settings: HDRSettings, edge: Int,
         revision: HslTargetRevision, x: Float, y: Float, cancellationGeneration: Long, lookDirectory: File? = null): HslTargetSample {
         check(handle != 0L)
@@ -826,6 +892,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
         sourceRevision: Long, requestRevision: Long, x: Float, y: Float,
         cancellationGeneration: Long): NativeHslProbeResult?
+    private external fun nativeRenderMaskOverlayCommitted(handle: Long, inputPath: String,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int,
+        layerIndex: Int, layerId: String?, opacity: Float, tintR: Float, tintG: Float, tintB: Float,
+        applyGeometry: Boolean, reusableBitmap: Bitmap?, cancellationGeneration: Long): Bitmap?
     private external fun nativeMigrateProcessing(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int,
         cancellationGeneration: Long): NativeMigrationResult?
@@ -997,3 +1067,33 @@ internal fun executeExport(
         if (!completed) staging.delete()
     }
 }
+
+internal fun stage4ProbeSettings(
+    settings: EditSettings,
+    inputKind: PhotoInputKind,
+): EditSettings = settings.effectiveFor(inputKind).copy(
+    film = "neutral",
+    recipeID = null,
+    strength = 1f,
+    contrast = 1f,
+    toneCurve = 0f,
+    saturation = 1f,
+    effects = com.rawlab.android.settings.PhotoEffectsSettings(),
+    sharpening = 0f,
+    hsl = com.rawlab.android.settings.HslSettings(),
+    blackPoint = 0f,
+    whitePoint = 0f,
+    vibrance = 0f,
+    clarity = 0f,
+    dehaze = 0f,
+    texture = 0f,
+    pointColor = com.rawlab.android.settings.PointColorSettings(),
+    selectiveColor = com.rawlab.android.settings.SelectiveColorSettings(),
+    bwMixer = com.rawlab.android.settings.BwMixerSettings(),
+    sharpenV2 = com.rawlab.android.settings.SharpenV2Settings(),
+    filmOptics = com.rawlab.android.settings.FilmOpticsSettings(),
+    colorGrading = com.rawlab.android.settings.ColorGradingSettings(),
+    curve = com.rawlab.android.settings.ToneCurveSettings(),
+    localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
+    spotHeal = settings.spotHeal,
+)

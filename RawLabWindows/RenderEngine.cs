@@ -1198,6 +1198,133 @@ internal sealed partial class RenderEngine : IDisposable
         return new(revision, (HslTargetAvailability)sample.Availability,
             sample.Rgb.Select(v => (double)v), sample.Weights.Select(v => (double)v), sample.Quality == 1);
     }
+
+    internal sealed record Stage4RangeSample(
+        HslTargetAvailability Availability,
+        double HueDeg,
+        double Saturation,
+        double Brightness,
+        double Rec709Luminance);
+
+    internal static Stage4RangeSample ConvertLinearStage4Rgb(float rLin, float gLin, float bLin)
+    {
+        // sony2fuji_session_create_hsl_probe_json already returns display/sRGB-encoded RGB
+        // from PreparedPhotoLook::applyCpuChunk, so clamp directly without re-applying gamma.
+        var r = double.IsFinite(rLin) ? Math.Clamp((double)rLin, 0.0, 1.0) : 0.0;
+        var g = double.IsFinite(gLin) ? Math.Clamp((double)gLin, 0.0, 1.0) : 0.0;
+        var b = double.IsFinite(bLin) ? Math.Clamp((double)bLin, 0.0, 1.0) : 0.0;
+        var luma = Math.Clamp(0.2126 * r + 0.7152 * g + 0.0722 * b, 0.0, 1.0);
+        var max = Math.Max(r, Math.Max(g, b));
+        var min = Math.Min(r, Math.Min(g, b));
+        var delta = max - min;
+        var hue = 0.0;
+        if (delta > 1e-6)
+        {
+            if (max == r) hue = 60.0 * (((g - b) / delta) % 6.0);
+            else if (max == g) hue = 60.0 * ((b - r) / delta + 2.0);
+            else hue = 60.0 * ((r - g) / delta + 4.0);
+            if (hue < 0.0) hue += 360.0;
+            if (hue >= 360.0) hue = 0.0;
+        }
+        var sat = max > 1e-6 ? Math.Clamp(delta / max, 0.0, 1.0) : 0.0;
+        var brightness = Math.Clamp(max, 0.0, 1.0);
+        return new Stage4RangeSample(HslTargetAvailability.Available, hue, sat, brightness, luma);
+    }
+
+    internal Stage4RangeSample SampleStage4RangeProbe(
+        string path,
+        Adjustments settings,
+        string? lut,
+        int edge,
+        HslTargetRevision revision,
+        double x,
+        double y)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+            return new Stage4RangeSample(HslTargetAvailability.Nonfinite, 0, 0, 0, 0);
+        if (x < 0 || x > 1 || y < 0 || y > 1)
+            return new Stage4RangeSample(HslTargetAvailability.Outside, 0, 0, 0, 0);
+        if (settings.HDR is { Mode: HDRMode.Hdr })
+            return new Stage4RangeSample(HslTargetAvailability.Failed, 0, 0, 0, 0);
+        BeginAIOperation("stage4_range_probe", path);
+        var hdrEdge = (uint)HDRPreviewEdge(edge);
+        using var source = PhotoInput.IsHDRContainer(path) && PhotoInput.ProbeHDR(path, out var info) == HDRProbeState.Supported
+            ? HDRSourceCache.Acquire(path, info!, false, hdrEdge, session,
+                temporaryRoot: appPaths.HdrCacheDirectory, cameraProfileDirectory: appPaths.HdrCameraProfilesDirectory,
+                commitTracker: commitTracker) : null;
+        using var input = source == null ? null : new HDRSdrInput(HDRDisplay.CopySDROnly(source.Owner.Pair).SDR);
+        var prepared = PrepareRecipe(path, settings);
+        if (input == null) EnsureInput(path);
+        ConfigureAI(prepared.Settings.AIDenoiseEnabled);
+        var options = BuildRenderOptions(path, edge, null, null, false, true);
+        if (input != null) SetInput(ref options, input.Buffer); else SetInput(ref options, path);
+        var isRaster = input != null || PhotoInput.IsRaster(path);
+        var stage4Json = CanonicalEditRecipe.EncodeStage4ProbeState(prepared.Settings, isRaster);
+        IntPtr probe = IntPtr.Zero;
+        try
+        {
+            aiNativeOperationStarted = true;
+            var status = Native.sony2fuji_session_create_hsl_probe_json(session, ref options, stage4Json, revision.Source, revision.Request, out probe);
+            if (prepared.Settings.AIDenoiseEnabled) CheckAI(status); else Native.Check(status, session);
+            var sample = ReadHslProbe(probe, revision, x, y);
+            if ((sample.Availability is not (HslTargetAvailability.Available or HslTargetAvailability.NearGray)) || sample.Rgb.Count < 3)
+                return new Stage4RangeSample(sample.Availability, 0, 0, 0, 0);
+            return ConvertLinearStage4Rgb((float)sample.Rgb[0], (float)sample.Rgb[1], (float)sample.Rgb[2]);
+        }
+        finally
+        {
+            if (probe != IntPtr.Zero) Native.sony2fuji_hsl_probe_destroy(probe);
+        }
+    }
+
+    internal BitmapSource? RenderMaskOverlay(
+        string path,
+        Adjustments settings,
+        string? lut,
+        int edge,
+        bool interactive,
+        int layerIndex,
+        string? layerId,
+        float opacity = 0.55f,
+        bool applyGeometry = true)
+    {
+        if (settings.HDR is { Mode: HDRMode.Hdr } || settings.LocalMasks.IsDefault)
+            return null;
+        var prepared = PrepareRecipe(path, settings);
+        var hdrEdge = (uint)HDRPreviewEdge(edge);
+        using var source = PhotoInput.IsHDRContainer(path) && PhotoInput.ProbeHDR(path, out var info) == HDRProbeState.Supported
+            ? HDRSourceCache.Acquire(path, info!, false, hdrEdge, session,
+                temporaryRoot: appPaths.HdrCacheDirectory, cameraProfileDirectory: appPaths.HdrCameraProfilesDirectory,
+                commitTracker: commitTracker) : null;
+        using var input = source == null ? null : new HDRSdrInput(HDRDisplay.CopySDROnly(source.Owner.Pair).SDR);
+        var (options, _) = PrepareAndCommitSdr(path, prepared.Settings, lut, edge, interactive, null, null, true, input?.Buffer);
+        var overlayOptions = new Native.MaskOverlayOptionsV1
+        {
+            Version = Native.MaskOverlayOptionsVersion,
+            StructSize = (uint)Marshal.SizeOf<Native.MaskOverlayOptionsV1>(),
+            LayerIndex = layerIndex,
+            LayerId = string.IsNullOrEmpty(layerId) ? null : layerId,
+            Opacity = Math.Clamp(opacity, 0f, 1f),
+            TintR = 1.0f,
+            TintG = 0.15f,
+            TintB = 0.75f,
+            ApplyGeometry = applyGeometry ? 1u : 0u,
+            Reserved0 = 0u
+        };
+        Native.Buffer outOverlay = default;
+        try
+        {
+            var status = Native.sony2fuji_session_render_mask_overlay(session, ref options, ref overlayOptions, IntPtr.Zero, out outOverlay);
+            Native.Check(status, session);
+            if (outOverlay.Data == IntPtr.Zero || outOverlay.Width == 0 || outOverlay.Height == 0)
+                return null;
+            return Bitmap(outOverlay, opaque: false);
+        }
+        finally
+        {
+            Native.sony2fuji_release_buffer(ref outOverlay);
+        }
+    }
     internal static int AnalyzeStatistics(ref Native.Buffer buffer,bool clipping,uint[] bins,out uint shadows,out uint highlights,out Native.Buffer mask)
     {
         if(clipping)return Native.sony2fuji_analyze_image(ref buffer,0,bins,out shadows,out highlights,out mask);

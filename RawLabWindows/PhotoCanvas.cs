@@ -169,6 +169,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
     }
     internal void ReleaseDisplayResources()
     {
+        ClearMaskOverlayBitmap();
         ReplaceDisplayLease(ref imageResource, null, OnImageDisplayFallbackRequested);
         ReplaceDisplayLease(ref comparisonResource, null, OnComparisonDisplayFallbackRequested);
     }
@@ -221,11 +222,11 @@ public sealed partial class PhotoCanvas : FrameworkElement
     public PhotoCanvas()
     {
         SetResourceReference(CanvasBrushProperty,"CanvasSurface");
-        layers=new VisualCollection(this){referenceLayer,editedLayer,overlay,cropOverlay,hslTargetDrawing,inspectionDrawing};
+        layers=new VisualCollection(this){referenceLayer,editedLayer,overlay,cropOverlay,hslTargetDrawing,localOverlayVisual,inspectionDrawing};
         SetResourceReference(OverlayInkProperty,"OverlayInk");SetResourceReference(OverlayPaperProperty,"OverlayPaper");SetResourceReference(OverlayAccentProperty,"OverlayAccent");
         SetResourceReference(OverlayGridWidthProperty,"OverlayGridWidth");
-        referenceLayer.Children.Add(referenceDrawing);editedLayer.Children.Add(editedDrawing);
-        referenceDrawing.Transform=editedDrawing.Transform=imageTransform;
+        referenceLayer.Children.Add(referenceDrawing);editedLayer.Children.Add(editedDrawing);editedLayer.Children.Add(maskOverlayDrawing);
+        referenceDrawing.Transform=editedDrawing.Transform=maskOverlayDrawing.Transform=imageTransform;
         RenderOptions.SetBitmapScalingMode(this,BitmapScalingMode.LowQuality);
         ClipToBounds=true; Focusable=true; Cursor=Cursors.Hand;
         // 照片只接收查看快捷键，避免输入法组合在焦点往返后吞掉原始按键；文本控件仍保留输入法。
@@ -252,6 +253,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
                 else PointColorProbeRejected?.Invoke();
                 e.Handled=true;return;
             }
+            if(HandleLocalDown(point)){e.Handled=true;return;}
             BeginPendingInspectionPin(point);
             if(e.ClickCount==2 && !draggingDivider && !pendingInspectionPin && image!=null)
             {drag=null;Viewport?.ToggleActualPixelsAt(point,ImageBounds);e.Handled=true;return;}
@@ -263,26 +265,27 @@ public sealed partial class PhotoCanvas : FrameworkElement
             var next=e.GetPosition(this);
             if(MoveHslPointer(next)){e.Handled=true;return;}
             if(HandleCropMove(next)){CancelHold();e.Handled=true;return;}
+            if(HandleLocalMove(next)){CancelHold();e.Handled=true;return;}
             HandleInspectionMove(next);
-            Cursor=ComparisonEnabled && VisibleImageBounds.Contains(next) && (draggingDivider || Math.Abs(next.X-DividerX)<=18) ? Cursors.SizeWE : (WbProbeEnabled || PointColorProbeEnabled || HslTargetEnabled || inspectionPinMode ? Cursors.Cross : Cursors.Hand);
+            Cursor=ComparisonEnabled && VisibleImageBounds.Contains(next) && (draggingDivider || Math.Abs(next.X-DividerX)<=18) ? Cursors.SizeWE : (WbProbeEnabled || PointColorProbeEnabled || MaskRangeEyedropperEnabled || HslTargetEnabled || inspectionPinMode || localEditMode != LocalCanvasEditMode.None ? Cursors.Cross : Cursors.Hand);
             if(draggingDivider){if(ImageBounds.Width>0)Divider=(next.X-ImageBounds.X)/ImageBounds.Width;return;}
             if(drag is not {} point)return;
             if(!panning && (Math.Abs(next.X-pressOrigin.X)>SystemParameters.MinimumHorizontalDragDistance || Math.Abs(next.Y-pressOrigin.Y)>SystemParameters.MinimumVerticalDragDistance))
             {panning=true;pendingInspectionPin=false;CancelHold();}
             if(panning){Viewport?.Move(next-point,ImageBounds.Size);drag=next;}
         };
-        MouseLeftButtonUp+=(_,e)=>{if(FinishHslPointer(e.GetPosition(this)) || HslTargetEnabled && !draggingDivider)return;var shouldPin=pendingInspectionPin && !panning && !draggingDivider;var upPoint=e.GetPosition(this);EndPointer();if(shouldPin)CommitInspectionPin(upPoint);};
-        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=draggingDivider=panning=false;};
-        MouseLeave+=(_,_)=>InspectionHoverChanged?.Invoke(null);
+        MouseLeftButtonUp+=(_,e)=>{if(HandleLocalUp(e.GetPosition(this))){e.Handled=true;return;}if(FinishHslPointer(e.GetPosition(this)) || HslTargetEnabled && !draggingDivider)return;var shouldPin=pendingInspectionPin && !panning && !draggingDivider;var upPoint=e.GetPosition(this);EndPointer();if(shouldPin)CommitInspectionPin(upPoint);};
+        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=draggingDivider=panning=false;DrawLocalOverlay();};
+        MouseLeave+=(_,_)=>{localHoverCanvasPoint=null;if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();InspectionHoverChanged?.Invoke(null);};
         LostKeyboardFocus+=(_,_)=>{CancelHslPointer();CancelHold();};
         TouchDown+=(_,_)=>{CancelHslPointer();CancelHold();};
         IsVisibleChanged+=(_,_)=>{if(!IsVisible)CancelPointer();else UpdateTransform();};
-        KeyDown+=(_,e)=> { if(HandleHslKey(e)){e.Handled=true;return;}if(WbProbeEnabled && e.Key==Key.Escape){WbProbeCancelled?.Invoke();e.Handled=true;return;}if(PointColorProbeEnabled && e.Key==Key.Escape){PointColorProbeCancelled?.Invoke();e.Handled=true;return;}if(HandleCropKey(e)){CancelHold();e.Handled=true;return;}if(!ComparisonEnabled)return;if(e.Key is Key.Left or Key.Right){Divider+=e.Key==Key.Left ? -.025 : .025;e.Handled=true;}if(e.Key==Key.Home){Divider=.5;e.Handled=true;} };
+        KeyDown+=(_,e)=> { if(HandleHslKey(e)){e.Handled=true;return;}if(WbProbeEnabled && e.Key==Key.Escape){WbProbeCancelled?.Invoke();e.Handled=true;return;}if(PointColorProbeEnabled && e.Key==Key.Escape){PointColorProbeCancelled?.Invoke();e.Handled=true;return;}if(MaskRangeEyedropperEnabled && e.Key==Key.Escape){MaskRangeEyedropperCancelled?.Invoke();e.Handled=true;return;}if(HandleCropKey(e)){CancelHold();e.Handled=true;return;}if(!ComparisonEnabled)return;if(e.Key is Key.Left or Key.Right){Divider+=e.Key==Key.Left ? -.025 : .025;e.Handled=true;}if(e.Key==Key.Home){Divider=.5;e.Handled=true;} };
         SizeChanged+=(_,_)=>{CancelPointer();UpdateTransform();};
         IsKeyboardFocusedChanged+=(_,_)=>UpdateComparison();
     }
     internal void CancelHold(){holdTimer.Stop();HoldEnded?.Invoke();}
-    internal void CancelPointer(){CancelHslPointer();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=draggingDivider=panning=false;if(IsMouseCaptured)ReleaseMouseCapture();}
+    internal void CancelPointer(){CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=draggingDivider=panning=false;if(IsMouseCaptured)ReleaseMouseCapture();DrawLocalOverlay();}
     private void EndPointer(){CancelPointer();}
     protected override int VisualChildrenCount=>layers.Count;
     protected override Visual GetVisualChild(int index)=>layers[index];
@@ -301,8 +304,8 @@ public sealed partial class PhotoCanvas : FrameworkElement
             var unit=new Rect(0,0,1,1);dc.DrawImage(bitmap,unit);
             if(show && clipping!=null)dc.DrawImage(clipping,unit);
         }
-        Draw(referenceDrawing,comparison,comparisonMask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled);
-        Draw(editedDrawing,image,mask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled);
+        Draw(referenceDrawing,comparison,comparisonMask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled && !MaskRangeEyedropperEnabled);
+        Draw(editedDrawing,image,mask,ShowClipping && !HslTargetEnabled && !WbProbeEnabled && !PointColorProbeEnabled && !MaskRangeEyedropperEnabled);
     }
     private static Size ImagePixelSize(ImageSource source) => source switch
     {
@@ -329,7 +332,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
         var demand=PhotoMargin ? new Size(Math.Max(1,ActualWidth-margin*2),Math.Max(1,ActualHeight-margin*2)) : RenderSize;
         var edge=Viewport.PreviewLongEdge(demand,dpi,size);
         if(edge!=PreviewLongEdge){PreviewLongEdge=edge;PreviewSizeChanged?.Invoke(edge);}
-        DrawCrop();DrawHslTarget();DrawInspectionAnchors();UpdateComparison();ImageBoundsChanged?.Invoke();
+        DrawCrop();DrawHslTarget();DrawLocalOverlay();DrawInspectionAnchors();UpdateComparison();ImageBoundsChanged?.Invoke();
     }
     private void UpdateComparison()
     {

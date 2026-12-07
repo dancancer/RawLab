@@ -1,0 +1,940 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import RawLabKit
+import RawLabNative
+
+enum MacLocalEditMode: Equatable, Sendable {
+    case none
+    case localMasks
+    case spotHeal
+}
+
+extension EditorModel {
+    var localEditMode: MacLocalEditMode {
+        get { toolState.localEditMode }
+        set { toolState.localEditMode = newValue }
+    }
+
+    var selectedMaskLayerID: String? {
+        get { toolState.selectedMaskLayerID }
+        set { toolState.selectedMaskLayerID = newValue }
+    }
+
+    var selectedMaskComponentID: String? {
+        get { toolState.selectedMaskComponentID }
+        set { toolState.selectedMaskComponentID = newValue }
+    }
+
+    var maskOverlayEnabled: Bool {
+        get { toolState.maskOverlayEnabled }
+        set {
+            let changed = toolState.maskOverlayEnabled != newValue
+            toolState.maskOverlayEnabled = newValue
+            if changed {
+                if newValue {
+                    refreshMaskOverlayIfNeeded()
+                } else {
+                    clearMaskOverlayCache()
+                }
+            }
+        }
+    }
+
+    var maskBrushRadius: Double {
+        get { toolState.maskBrushRadius }
+        set { toolState.maskBrushRadius = min(LocalMaskLimits.brushRadiusRange.upperBound, max(LocalMaskLimits.brushRadiusRange.lowerBound, newValue)) }
+    }
+
+    var maskBrushFeather: Double {
+        get { toolState.maskBrushFeather }
+        set { toolState.maskBrushFeather = min(100.0, max(0.0, newValue)) }
+    }
+
+    var maskBrushFlow: Double {
+        get { toolState.maskBrushFlow }
+        set { toolState.maskBrushFlow = min(100.0, max(0.0, newValue)) }
+    }
+
+    var maskBrushDensity: Double {
+        get { toolState.maskBrushDensity }
+        set { toolState.maskBrushDensity = min(100.0, max(0.0, newValue)) }
+    }
+
+    var maskBrushAutoMask: Bool {
+        get { toolState.maskBrushAutoMask }
+        set { toolState.maskBrushAutoMask = newValue }
+    }
+
+    var maskBrushErase: Bool {
+        get { toolState.maskBrushErase }
+        set { toolState.maskBrushErase = newValue }
+    }
+
+    var maskRangeEyedropperEnabled: Bool {
+        get { toolState.maskRangeEyedropperEnabled }
+        set {
+            toolState.maskRangeEyedropperEnabled = newValue
+            if newValue { inspection.pinModeEnabled = false }
+        }
+    }
+
+    var maskRangeEyedropperSampling: Bool {
+        get { toolState.maskRangeEyedropperSampling }
+        set { toolState.maskRangeEyedropperSampling = newValue }
+    }
+
+    var maskRangeEyedropperNotice: String? {
+        get { toolState.maskRangeEyedropperNotice }
+        set { toolState.maskRangeEyedropperNotice = newValue }
+    }
+
+    var selectedSpotHealID: String? {
+        get { toolState.selectedSpotHealID }
+        set { toolState.selectedSpotHealID = newValue }
+    }
+
+    var spotHealToolMode: SpotHealMode {
+        get { toolState.spotHealToolMode }
+        set { toolState.spotHealToolMode = newValue }
+    }
+
+    var spotHealToolSourceMode: SpotHealSourceMode {
+        get { toolState.spotHealToolSourceMode }
+        set { toolState.spotHealToolSourceMode = newValue }
+    }
+
+    var spotHealToolRadius: Double {
+        get { toolState.spotHealToolRadius }
+        set { toolState.spotHealToolRadius = min(SpotHealLimits.radiusRange.upperBound, max(SpotHealLimits.radiusRange.lowerBound, newValue)) }
+    }
+
+    var spotHealToolFeather: Double {
+        get { toolState.spotHealToolFeather }
+        set { toolState.spotHealToolFeather = min(100.0, max(0.0, newValue)) }
+    }
+
+    var spotHealToolOpacity: Double {
+        get { toolState.spotHealToolOpacity }
+        set { toolState.spotHealToolOpacity = min(100.0, max(0.0, newValue)) }
+    }
+
+    var selectedMaskLayerIndex: Int? {
+        guard let id = selectedMaskLayerID else { return nil }
+        return settings.localMaskSettings.layers.firstIndex { $0.id == id }
+    }
+
+    var selectedMaskLayer: LocalMaskLayer? {
+        guard let idx = selectedMaskLayerIndex else { return nil }
+        return settings.localMaskSettings.layers[idx]
+    }
+
+    var selectedMaskComponentIndex: Int? {
+        guard let layer = selectedMaskLayer, let cid = selectedMaskComponentID else { return nil }
+        return layer.components.firstIndex { $0.id == cid }
+    }
+
+    var selectedMaskComponent: LocalMaskComponent? {
+        guard let layer = selectedMaskLayer, let cIdx = selectedMaskComponentIndex else { return nil }
+        return layer.components[cIdx]
+    }
+
+    var selectedSpotHealIndex: Int? {
+        guard let id = selectedSpotHealID else { return nil }
+        return settings.spotHealSettings.items.firstIndex { $0.id == id }
+    }
+
+    var selectedSpotHealItem: SpotHealItem? {
+        guard let idx = selectedSpotHealIndex else { return nil }
+        return settings.spotHealSettings.items[idx]
+    }
+
+    var maskRangeEyedropperActive: Bool {
+        guard localEditMode == .localMasks,
+              maskRangeEyedropperEnabled,
+              !settings.isHDREditing,
+              geometryDraft == nil,
+              pendingGeometryPresentation == nil,
+              !exporting,
+              adjustmentSheet == nil,
+              let comp = selectedMaskComponent else { return false }
+        return comp.kind == .luminanceRange || comp.kind == .colorRange
+    }
+
+    var canUseLocalMaskCanvasTools: Bool {
+        localEditMode == .localMasks && !settings.isHDREditing && geometryDraft == nil &&
+            pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil && result != nil
+    }
+
+    var canUseSpotHealCanvasTools: Bool {
+        localEditMode == .spotHeal && !settings.isHDREditing && geometryDraft == nil &&
+            pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil && result != nil
+    }
+
+    func selectLocalEditMode(_ mode: MacLocalEditMode) {
+        if settings.isHDREditing && mode != .none {
+            localEditMode = .none
+            cancelMaskRangeEyedropper()
+            clearMaskOverlayCache()
+            return
+        }
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.cancelHSLTarget(); self.hslTargetEnabled = false
+            self.cancelCurveTarget(); self.curveTargetEnabled = false
+            self.cancelWBProbe(); self.wbEyedropperEnabled = false
+            self.cancelPointColorEyedropper()
+            self.cancelMaskRangeEyedropper()
+            if self.adjustmentNavigation.tool == .colorGrading || self.adjustmentNavigation.tool == .toneCurve {
+                self.cancelAdjustmentInteraction()
+            }
+            ParameterValueField.cancelPendingInputs()
+            if self.quickPresetsVisible { self.closeQuickPresets() }
+            self.localEditMode = mode
+            self.reconcileLocalEditSelections()
+            if mode == .localMasks && self.maskOverlayEnabled {
+                self.refreshMaskOverlayIfNeeded()
+            } else if mode != .localMasks && !self.maskOverlayEnabled {
+                self.clearMaskOverlayCache()
+            }
+        }
+        if geometryDraft != nil && mode != .none {
+            requestLeavingGeometryDraft(apply)
+        } else {
+            apply()
+        }
+    }
+
+    func resetLocalEditsForNewSource() {
+        selectedMaskLayerID = nil
+        selectedMaskComponentID = nil
+        selectedSpotHealID = nil
+        maskRangeEyedropperEnabled = false
+        maskRangeEyedropperSampling = false
+        maskRangeEyedropperNotice = nil
+        activeMaskBrushStrokeLayerID = nil
+        activeMaskBrushStrokeComponentID = nil
+        activeMaskBrushStrokeIndex = nil
+        activeSpotHealStrokeID = nil
+        activeSpotHealStrokeRawPoints = []
+        if settings.isHDREditing {
+            localEditMode = .none
+        }
+    }
+
+    func reconcileLocalEditSelections() {
+        let layers = settings.localMaskSettings.layers
+        if layers.isEmpty {
+            selectedMaskLayerID = nil
+            selectedMaskComponentID = nil
+            maskRangeEyedropperEnabled = false
+        } else {
+            let layer: LocalMaskLayer
+            if let lid = selectedMaskLayerID, let existing = layers.first(where: { $0.id == lid }) {
+                layer = existing
+            } else {
+                layer = layers[0]
+                selectedMaskLayerID = layer.id
+            }
+            if layer.components.isEmpty {
+                selectedMaskComponentID = nil
+            } else if let cid = selectedMaskComponentID, layer.components.contains(where: { $0.id == cid }) {
+                // Keep existing component selection.
+            } else {
+                selectedMaskComponentID = layer.components[0].id
+            }
+            if let comp = selectedMaskComponent, comp.kind != .luminanceRange && comp.kind != .colorRange {
+                maskRangeEyedropperEnabled = false
+            }
+        }
+
+        let items = settings.spotHealSettings.items
+        if items.isEmpty {
+            selectedSpotHealID = nil
+        } else if let sid = selectedSpotHealID, items.contains(where: { $0.id == sid }) {
+            // Keep existing spot selection.
+        } else {
+            selectedSpotHealID = items.last?.id
+        }
+    }
+
+    // MARK: - Mask Layer & Component Operations
+
+    static func makeLocalID() -> String {
+        UUID().uuidString.lowercased()
+    }
+
+    static func clampedMaskName(_ raw: String) -> String {
+        let stripped = String(raw.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stripped.utf8.count > LocalMaskLimits.maxNameBytes else { return stripped }
+        var out = ""
+        var bytes = 0
+        for ch in stripped {
+            let len = ch.utf8.count
+            if bytes + len > LocalMaskLimits.maxNameBytes { break }
+            out.append(ch)
+            bytes += len
+        }
+        return out
+    }
+
+    static func defaultComponentPayload(for kind: LocalMaskComponentKind) -> LocalMaskComponentPayload {
+        switch kind {
+        case .linearGradient:
+            return .linear(LocalMaskLinear(start: .init(x: 0.5, y: 0.15), end: .init(x: 0.5, y: 0.85), feather: 100.0))
+        case .radialGradient:
+            return .radial(LocalMaskRadial(center: .init(x: 0.5, y: 0.5), radiusX: 0.25, radiusY: 0.25, rotationDeg: 0.0, feather: 50.0, midpoint: 50.0))
+        case .brush:
+            return .brush(LocalMaskBrush(strokes: []))
+        case .luminanceRange:
+            return .luminanceRange(LocalMaskLuminanceRange(low: 0.25, high: 0.75, lowFeather: 0.1, highFeather: 0.1))
+        case .colorRange:
+            return .colorRange(LocalMaskColorRange(srcHue: 210.0, srcSaturation: 0.5, srcLuminance: 0.5, range: 50.0, hueRange: 50.0, satRange: 50.0, lumRange: 50.0))
+        case .lowSatProtect:
+            return .lowSatProtect(LocalMaskLowSatProtect(threshold: 0.35, feather: 0.25, strength: 100.0))
+        }
+    }
+
+    static func componentKindTitle(_ kind: LocalMaskComponentKind) -> String {
+        switch kind {
+        case .linearGradient: return L10n.text("线性渐变")
+        case .radialGradient: return L10n.text("径向渐变")
+        case .brush: return L10n.text("画笔")
+        case .luminanceRange: return L10n.text("亮度范围")
+        case .colorRange: return L10n.text("颜色范围")
+        case .lowSatProtect: return L10n.text("低饱和度保护")
+        }
+    }
+
+    @discardableResult
+    func createMaskLayer(kind: LocalMaskComponentKind) -> LocalMaskLayer? {
+        guard !settings.isHDREditing else { return nil }
+        var stack = settings.localMaskSettings
+        guard stack.layers.count < LocalMaskLimits.maxLayers else { return nil }
+        let component = LocalMaskComponent(
+            id: Self.makeLocalID(),
+            op: .add,
+            enabled: true,
+            inverted: false,
+            opacity: 100.0,
+            payload: Self.defaultComponentPayload(for: kind)
+        )
+        let layerNumber = stack.layers.count + 1
+        let layerName = Self.clampedMaskName(L10n.format("蒙版 %d", layerNumber))
+        let layer = LocalMaskLayer(
+            id: Self.makeLocalID(),
+            name: layerName,
+            enabled: true,
+            inverted: false,
+            amount: 100.0,
+            components: [component],
+            adjustments: LocalMaskAdjustments()
+        )
+        stack.layers.append(layer)
+        settings.localMaskSettings = stack
+        selectedMaskLayerID = layer.id
+        selectedMaskComponentID = component.id
+        if kind != .luminanceRange && kind != .colorRange {
+            maskRangeEyedropperEnabled = false
+        }
+        return layer
+    }
+
+    func selectMaskLayer(id: String) {
+        guard let layer = settings.localMaskSettings.layers.first(where: { $0.id == id }) else { return }
+        selectedMaskLayerID = layer.id
+        if let cid = selectedMaskComponentID, layer.components.contains(where: { $0.id == cid }) {
+            // Keep selected component if it belongs to this layer.
+        } else {
+            selectedMaskComponentID = layer.components.first?.id
+        }
+        cancelMaskRangeEyedropper()
+        if maskOverlayEnabled {
+            refreshMaskOverlayIfNeeded()
+        }
+    }
+
+    func renameMaskLayer(id: String, name: String) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
+        let clamped = Self.clampedMaskName(name)
+        let finalName = clamped.isEmpty ? L10n.format("蒙版 %d", idx + 1) : clamped
+        guard stack.layers[idx].name != finalName else { return }
+        stack.layers[idx].name = finalName
+        settings.localMaskSettings = stack
+    }
+
+    func toggleMaskLayerEnabled(id: String) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
+        stack.layers[idx].enabled.toggle()
+        settings.localMaskSettings = stack
+    }
+
+    func toggleMaskLayerInverted(id: String) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
+        stack.layers[idx].inverted.toggle()
+        settings.localMaskSettings = stack
+    }
+
+    func setMaskLayerAmount(id: String, amount: Double) {
+        guard !settings.isHDREditing, amount.isFinite else { return }
+        var stack = settings.localMaskSettings
+        guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
+        let clamped = min(100.0, max(0.0, amount))
+        guard stack.layers[idx].amount != clamped else { return }
+        stack.layers[idx].amount = clamped
+        settings.localMaskSettings = stack
+    }
+
+    func moveMaskLayer(id: String, delta: Int) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
+        let dest = idx + delta
+        guard stack.layers.indices.contains(dest), dest != idx else { return }
+        let item = stack.layers.remove(at: idx)
+        stack.layers.insert(item, at: dest)
+        settings.localMaskSettings = stack
+    }
+
+    func moveMaskLayers(fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        let moved = source.sorted().map { stack.layers[$0] }
+        for idx in source.sorted(by: >) {
+            stack.layers.remove(at: idx)
+        }
+        let adjustedDest = destination - source.filter { $0 < destination }.count
+        let boundedDest = min(stack.layers.count, max(0, adjustedDest))
+        stack.layers.insert(contentsOf: moved, at: boundedDest)
+        settings.localMaskSettings = stack
+    }
+
+    func deleteMaskLayer(id: String) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
+        stack.layers.remove(at: idx)
+        settings.localMaskSettings = stack
+        reconcileLocalEditSelections()
+    }
+
+    func resetAllLocalMasks() {
+        guard !settings.isHDREditing, !settings.localMaskSettings.isEmpty else { return }
+        ParameterValueField.cancelPendingInputs()
+        cancelMaskRangeEyedropper()
+        settings.localMaskSettings = LocalMaskStackSettings()
+        reconcileLocalEditSelections()
+        clearMaskOverlayCache()
+    }
+
+    @discardableResult
+    func addMaskComponent(kind: LocalMaskComponentKind, op: LocalMaskBooleanOp = .add, toLayerID layerID: String? = nil) -> LocalMaskComponent? {
+        guard !settings.isHDREditing else { return nil }
+        let targetLayerID = layerID ?? selectedMaskLayerID
+        guard let targetLayerID else {
+            guard let created = createMaskLayer(kind: kind) else { return nil }
+            return created.components.first
+        }
+        var stack = settings.localMaskSettings
+        guard let lIdx = stack.layers.firstIndex(where: { $0.id == targetLayerID }),
+              stack.layers[lIdx].components.count < LocalMaskLimits.maxComponentsPerLayer else { return nil }
+        let component = LocalMaskComponent(
+            id: Self.makeLocalID(),
+            op: op,
+            enabled: true,
+            inverted: false,
+            opacity: 100.0,
+            payload: Self.defaultComponentPayload(for: kind)
+        )
+        stack.layers[lIdx].components.append(component)
+        settings.localMaskSettings = stack
+        selectedMaskLayerID = targetLayerID
+        selectedMaskComponentID = component.id
+        cancelMaskRangeEyedropper()
+        return component
+    }
+
+    func updateMaskComponent(layerID: String, componentID: String, mutate: (inout LocalMaskComponent) -> Void) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let lIdx = stack.layers.firstIndex(where: { $0.id == layerID }),
+              let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == componentID }) else { return }
+        var comp = stack.layers[lIdx].components[cIdx]
+        mutate(&comp)
+        comp = comp.canonicalClamped()
+        guard comp != stack.layers[lIdx].components[cIdx] else { return }
+        stack.layers[lIdx].components[cIdx] = comp
+        guard stack.isValid else { return }
+        settings.localMaskSettings = stack
+    }
+
+    func deleteMaskComponent(layerID: String, componentID: String) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let lIdx = stack.layers.firstIndex(where: { $0.id == layerID }),
+              let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == componentID }) else { return }
+        stack.layers[lIdx].components.remove(at: cIdx)
+        settings.localMaskSettings = stack
+        reconcileLocalEditSelections()
+    }
+
+    func updateMaskLayerAdjustments(layerID: String, mutate: (inout LocalMaskAdjustments) -> Void) {
+        guard !settings.isHDREditing else { return }
+        var stack = settings.localMaskSettings
+        guard let lIdx = stack.layers.firstIndex(where: { $0.id == layerID }) else { return }
+        var adj = stack.layers[lIdx].adjustments
+        mutate(&adj)
+        adj = adj.canonicalClamped()
+        guard adj != stack.layers[lIdx].adjustments else { return }
+        stack.layers[lIdx].adjustments = adj
+        settings.localMaskSettings = stack
+    }
+
+    func resetMaskLayerAdjustments(layerID: String) {
+        updateMaskLayerAdjustments(layerID: layerID) { $0 = LocalMaskAdjustments() }
+    }
+
+    // MARK: - Point Decimation & Interactive Brush Strokes
+
+    static func decimateMaskPoints(_ points: [LocalMaskPoint], maxCount: Int = LocalMaskLimits.maxPointsPerStroke) -> [LocalMaskPoint] {
+        guard maxCount >= 2, points.count > maxCount else { return points }
+        var result: [LocalMaskPoint] = []
+        result.reserveCapacity(maxCount)
+        let last = points.count - 1
+        for i in 0..<maxCount {
+            let idx = (i == maxCount - 1) ? last : Int((Double(i) * Double(last) / Double(maxCount - 1)).rounded())
+            result.append(points[min(last, max(0, idx))])
+        }
+        return result
+    }
+
+    static func decimateSpotHealPoints(_ points: [SpotHealPoint], maxCount: Int = SpotHealLimits.maxPointsPerStroke) -> [SpotHealPoint] {
+        guard maxCount >= 2, points.count > maxCount else { return points }
+        var result: [SpotHealPoint] = []
+        result.reserveCapacity(maxCount)
+        let last = points.count - 1
+        for i in 0..<maxCount {
+            let idx = (i == maxCount - 1) ? last : Int((Double(i) * Double(last) / Double(maxCount - 1)).rounded())
+            result.append(points[min(last, max(0, idx))])
+        }
+        return result
+    }
+
+    private func ensureActiveBrushTarget() -> (layerIndex: Int, componentIndex: Int)? {
+        if let lIdx = selectedMaskLayerIndex {
+            let layer = settings.localMaskSettings.layers[lIdx]
+            if let cIdx = selectedMaskComponentIndex, case .brush = layer.components[cIdx].payload {
+                return (lIdx, cIdx)
+            }
+            if let brushIdx = layer.components.firstIndex(where: { $0.kind == .brush }) {
+                selectedMaskComponentID = layer.components[brushIdx].id
+                return (lIdx, brushIdx)
+            }
+            if addMaskComponent(kind: .brush, op: .add, toLayerID: layer.id) != nil,
+               let nlIdx = selectedMaskLayerIndex, let ncIdx = selectedMaskComponentIndex {
+                return (nlIdx, ncIdx)
+            }
+            return nil
+        }
+        if createMaskLayer(kind: .brush) != nil,
+           let lIdx = selectedMaskLayerIndex, let cIdx = selectedMaskComponentIndex {
+            return (lIdx, cIdx)
+        }
+        return nil
+    }
+
+    @discardableResult
+    func beginMaskBrushStroke(at sourcePoint: LocalMaskPoint) -> Bool {
+        guard canUseLocalMaskCanvasTools, ParameterValueField.commitPendingInputs() else { return false }
+        let clampedPoint = sourcePoint.clamped(to: LocalMaskLimits.brushCoordRange)
+        guard let target = ensureActiveBrushTarget() else { return false }
+        var stack = settings.localMaskSettings
+        let currentBrush = stack.layers[target.layerIndex].components[target.componentIndex].brush
+        let stackPoints = stack.totalBrushPoints
+        guard currentBrush.strokes.count < LocalMaskLimits.maxStrokesPerBrush,
+              stackPoints < LocalMaskLimits.maxTotalBrushPoints else { return false }
+
+        let stroke = LocalMaskBrushStroke(
+            radius: maskBrushRadius,
+            feather: maskBrushFeather,
+            flow: maskBrushFlow,
+            density: maskBrushDensity,
+            autoMask: maskBrushAutoMask,
+            erase: maskBrushErase,
+            points: [clampedPoint]
+        )
+        setInteracting(true)
+        var brush = stack.layers[target.layerIndex].components[target.componentIndex].brush
+        brush.strokes.append(stroke)
+        stack.layers[target.layerIndex].components[target.componentIndex].brush = brush
+        activeMaskBrushStrokeLayerID = stack.layers[target.layerIndex].id
+        activeMaskBrushStrokeComponentID = stack.layers[target.layerIndex].components[target.componentIndex].id
+        activeMaskBrushStrokeIndex = brush.strokes.count - 1
+        settings.localMaskSettings = stack
+        return true
+    }
+
+    func appendMaskBrushPoint(_ sourcePoint: LocalMaskPoint) {
+        guard let lid = activeMaskBrushStrokeLayerID,
+              let cid = activeMaskBrushStrokeComponentID,
+              let sIdx = activeMaskBrushStrokeIndex else { return }
+        let clampedPoint = sourcePoint.clamped(to: LocalMaskLimits.brushCoordRange)
+        var stack = settings.localMaskSettings
+        guard let lIdx = stack.layers.firstIndex(where: { $0.id == lid }),
+              let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == cid }) else { return }
+        var brush = stack.layers[lIdx].components[cIdx].brush
+        guard brush.strokes.indices.contains(sIdx) else { return }
+        if let last = brush.strokes[sIdx].points.last {
+            let dist = hypot(last.x - clampedPoint.x, last.y - clampedPoint.y)
+            if dist < 0.0015 { return }
+        }
+        let otherPoints = stack.totalBrushPoints - brush.strokes[sIdx].points.count
+        let budget = min(LocalMaskLimits.maxPointsPerStroke, max(1, LocalMaskLimits.maxTotalBrushPoints - otherPoints))
+        brush.strokes[sIdx].points.append(clampedPoint)
+        if brush.strokes[sIdx].points.count > budget {
+            brush.strokes[sIdx].points = Self.decimateMaskPoints(brush.strokes[sIdx].points, maxCount: budget)
+        }
+        stack.layers[lIdx].components[cIdx].brush = brush
+        settings.localMaskSettings = stack
+    }
+
+    func endMaskBrushStroke() {
+        guard activeMaskBrushStrokeIndex != nil else { return }
+        if let lid = activeMaskBrushStrokeLayerID,
+           let cid = activeMaskBrushStrokeComponentID,
+           let sIdx = activeMaskBrushStrokeIndex {
+            var stack = settings.localMaskSettings
+            if let lIdx = stack.layers.firstIndex(where: { $0.id == lid }),
+               let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == cid }) {
+                var brush = stack.layers[lIdx].components[cIdx].brush
+                if brush.strokes.indices.contains(sIdx) {
+                    let otherPoints = stack.totalBrushPoints - brush.strokes[sIdx].points.count
+                    let budget = min(LocalMaskLimits.maxPointsPerStroke, max(1, LocalMaskLimits.maxTotalBrushPoints - otherPoints))
+                    if brush.strokes[sIdx].points.count > budget {
+                        brush.strokes[sIdx].points = Self.decimateMaskPoints(brush.strokes[sIdx].points, maxCount: budget)
+                        stack.layers[lIdx].components[cIdx].brush = brush
+                        settings.localMaskSettings = stack
+                    }
+                }
+            }
+        }
+        activeMaskBrushStrokeLayerID = nil
+        activeMaskBrushStrokeComponentID = nil
+        activeMaskBrushStrokeIndex = nil
+        if scheduler.interacting {
+            setInteracting(false)
+        }
+    }
+
+    // MARK: - Spot Heal / Clone Operations
+
+    static func defaultManualSource(near target: SpotHealPoint, radius: Double) -> SpotHealPoint {
+        let offset = max(0.04, radius * 2.5)
+        let sx = target.x + offset <= 0.98 ? target.x + offset : max(0.02, target.x - offset)
+        let sy = target.y - offset >= 0.02 ? target.y - offset : min(0.98, target.y + offset)
+        return SpotHealPoint(x: sx, y: sy).clamped()
+    }
+
+    @discardableResult
+    func beginSpotHealGesture(at sourcePoint: SpotHealPoint, optionPressed: Bool = false) -> Bool {
+        guard canUseSpotHealCanvasTools, ParameterValueField.commitPendingInputs() else { return false }
+        let clamped = sourcePoint.clamped()
+        if optionPressed {
+            spotHealToolSourceMode = .manual
+            if let sid = selectedSpotHealID {
+                updateSpotHealItem(id: sid) { item in
+                    item.sourceMode = .manual
+                    item.source = clamped
+                }
+            }
+            return false
+        }
+
+        var heal = settings.spotHealSettings
+        guard heal.items.count < SpotHealLimits.maxItems else { return false }
+        let id = Self.makeLocalID()
+        let item = SpotHealItem(
+            id: id,
+            mode: spotHealToolMode,
+            shape: .circle,
+            sourceMode: spotHealToolSourceMode,
+            enabled: true,
+            radius: spotHealToolRadius,
+            feather: spotHealToolFeather,
+            opacity: spotHealToolOpacity,
+            target: clamped,
+            source: spotHealToolSourceMode == .manual ? Self.defaultManualSource(near: clamped, radius: spotHealToolRadius) : .init(x: 0.5, y: 0.5),
+            points: []
+        ).canonicalClamped()
+        setInteracting(true)
+        heal.items.append(item)
+        activeSpotHealStrokeID = id
+        activeSpotHealStrokeRawPoints = [clamped]
+        selectedSpotHealID = id
+        settings.spotHealSettings = heal
+        return true
+    }
+
+    func appendSpotHealPoint(_ sourcePoint: SpotHealPoint) {
+        guard let sid = activeSpotHealStrokeID else { return }
+        let clamped = sourcePoint.clamped()
+        if let last = activeSpotHealStrokeRawPoints.last {
+            if hypot(last.x - clamped.x, last.y - clamped.y) < 0.002 { return }
+        }
+        activeSpotHealStrokeRawPoints.append(clamped)
+        guard activeSpotHealStrokeRawPoints.count >= 2 else { return }
+        var heal = settings.spotHealSettings
+        guard let idx = heal.items.firstIndex(where: { $0.id == sid }) else { return }
+        let existingPoints = heal.totalStrokePoints - (heal.items[idx].shape == .stroke ? heal.items[idx].points.count : 0)
+        let budget = min(SpotHealLimits.maxPointsPerStroke, SpotHealLimits.maxTotalPoints - existingPoints)
+        guard budget >= 2 else { return }
+        let decimated = Self.decimateSpotHealPoints(activeSpotHealStrokeRawPoints, maxCount: budget)
+        heal.items[idx].shape = .stroke
+        heal.items[idx].points = decimated
+        heal.items[idx] = heal.items[idx].canonicalClamped()
+        settings.spotHealSettings = heal
+    }
+
+    func endSpotHealGesture() {
+        guard activeSpotHealStrokeID != nil else { return }
+        activeSpotHealStrokeID = nil
+        activeSpotHealStrokeRawPoints = []
+        if scheduler.interacting {
+            setInteracting(false)
+        }
+    }
+
+    func updateSpotHealItem(id: String, mutate: (inout SpotHealItem) -> Void) {
+        guard !settings.isHDREditing else { return }
+        var heal = settings.spotHealSettings
+        guard let idx = heal.items.firstIndex(where: { $0.id == id }) else { return }
+        var item = heal.items[idx]
+        mutate(&item)
+        item = item.canonicalClamped()
+        guard item != heal.items[idx] else { return }
+        heal.items[idx] = item
+        guard heal.isValid else { return }
+        settings.spotHealSettings = heal
+    }
+
+    func deleteSpotHealItem(id: String) {
+        guard !settings.isHDREditing else { return }
+        var heal = settings.spotHealSettings
+        guard let idx = heal.items.firstIndex(where: { $0.id == id }) else { return }
+        heal.items.remove(at: idx)
+        settings.spotHealSettings = heal
+        reconcileLocalEditSelections()
+    }
+
+    func resetAllSpotHeal() {
+        guard !settings.isHDREditing, !settings.spotHealSettings.isEmpty else { return }
+        ParameterValueField.cancelPendingInputs()
+        settings.spotHealSettings = SpotHealSettings()
+        reconcileLocalEditSelections()
+    }
+
+    // MARK: - Stage-4 Aligned Range Eyedropper
+
+    func cancelMaskRangeEyedropper() {
+        maskRangeEyedropperEnabled = false
+        maskRangeEyedropperSampling = false
+        maskRangeEyedropperNotice = nil
+    }
+
+    func sampleLocalMaskRange(atOutputPoint point: CGPoint) {
+        guard maskRangeEyedropperActive,
+              ParameterValueField.commitPendingInputs(),
+              let file,
+              let layerID = selectedMaskLayerID,
+              let componentID = selectedMaskComponentID,
+              let component = selectedMaskComponent,
+              component.kind == .luminanceRange || component.kind == .colorRange else {
+            cancelMaskRangeEyedropper()
+            return
+        }
+        guard point.x.isFinite, point.y.isFinite, (0...1).contains(point.x), (0...1).contains(point.y) else {
+            maskRangeEyedropperNotice = L10n.text("请在照片区域内点击取样。")
+            return
+        }
+        let snapshot = settings
+        let source = sourceRevision
+        let edge = renderPreviewLongEdge
+        maskRangeEyedropperSampling = true
+        maskRangeEyedropperNotice = nil
+        let readerLease = aiModelAccessTracker.beginReader()
+        queue.async { [weak self] in
+            defer { readerLease.end() }
+            guard let self else { return }
+            let outcome: Result<Stage4RangeSample?, Error>
+            do {
+                let activeEngine = try self.ensureEngine()
+                let sample = try activeEngine.sampleStage4Range(file, settings: snapshot, edge: edge, outputPoint: point)
+                outcome = .success(sample)
+            } catch {
+                outcome = .failure(error)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.maskRangeEyedropperSampling = false
+                guard self.sourceRevision == source,
+                      self.selectedMaskLayerID == layerID,
+                      self.selectedMaskComponentID == componentID else {
+                    self.maskRangeEyedropperNotice = L10n.text("预览已变化，请重新取色。")
+                    return
+                }
+                switch outcome {
+                case .success(let sample):
+                    guard let sample else {
+                        self.maskRangeEyedropperNotice = L10n.text("此像素不可取样。")
+                        return
+                    }
+                    self.updateMaskComponent(layerID: layerID, componentID: componentID) { comp in
+                        switch comp.payload {
+                        case .luminanceRange(let existing):
+                            let halfWidth = max(0.05, (existing.high - existing.low) * 0.5)
+                            comp.payload = .luminanceRange(sample.luminanceRangeMask(
+                                halfWidth: halfWidth,
+                                lowFeather: existing.lowFeather,
+                                highFeather: existing.highFeather
+                            ))
+                        case .colorRange(let existing):
+                            comp.payload = .colorRange(sample.colorRangeMask(
+                                range: existing.range,
+                                hueRange: existing.hueRange,
+                                satRange: existing.satRange,
+                                lumRange: existing.lumRange
+                            ))
+                        default:
+                            break
+                        }
+                    }
+                    self.maskRangeEyedropperNotice = nil
+                    self.maskRangeEyedropperEnabled = false
+                case .failure:
+                    self.maskRangeEyedropperNotice = L10n.text("取色失败，请重试。")
+                }
+            }
+        }
+    }
+
+    // MARK: - Magenta Mask Overlay Lifecycle
+
+    func clearMaskOverlayCache() {
+        maskOverlayRequestEpoch &+= 1
+        maskOverlayImage = nil
+    }
+
+    func refreshMaskOverlayIfNeeded() {
+        guard maskOverlayEnabled,
+              let file,
+              !settings.isHDREditing,
+              geometryDraft == nil,
+              !settings.localMaskSettings.isEmpty else {
+            clearMaskOverlayCache()
+            return
+        }
+        let layers = settings.localMaskSettings.layers
+        let targetLayerID = selectedMaskLayerID
+        let targetLayerIndex: Int32
+        if let targetLayerID, let idx = layers.firstIndex(where: { $0.id == targetLayerID }) {
+            targetLayerIndex = Int32(idx)
+        } else {
+            targetLayerIndex = -1
+        }
+        let snapshot = settings
+        let lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url
+        let edge = min(renderPreviewLongEdge, 1400)
+        let source = sourceRevision
+        maskOverlayRequestEpoch &+= 1
+        let epoch = maskOverlayRequestEpoch
+        let readerLease = aiModelAccessTracker.beginReader()
+        queue.async { [weak self] in
+            defer { readerLease.end() }
+            guard let self else { return }
+            let image: CGImage?
+            do {
+                let activeEngine = try self.ensureEngine()
+                image = try activeEngine.renderMaskOverlay(
+                    file,
+                    settings: snapshot,
+                    lut: lut,
+                    edge: edge,
+                    layerIndex: targetLayerIndex,
+                    layerID: targetLayerID,
+                    opacity: 0.55
+                )
+            } catch {
+                image = nil
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.sourceRevision == source,
+                      self.maskOverlayRequestEpoch == epoch,
+                      self.maskOverlayEnabled,
+                      !self.settings.isHDREditing,
+                      self.geometryDraft == nil else { return }
+                self.maskOverlayImage = image
+            }
+        }
+    }
+
+    // MARK: - Keyboard Shortcuts ([ / ], Shift+[ / Shift+], O)
+
+    func handleLocalEditKeyDown(charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard !settings.isHDREditing,
+              geometryDraft == nil,
+              adjustmentSheet == nil,
+              result != nil,
+              let chars = charactersIgnoringModifiers else { return false }
+        let mods = modifiers.intersection([.command, .control, .option, .shift])
+
+        if chars.lowercased() == "o", mods.isEmpty {
+            guard localEditMode == .localMasks || !settings.localMaskSettings.isEmpty else { return false }
+            maskOverlayEnabled.toggle()
+            return true
+        }
+
+        let isDecrease = chars == "[" || chars == "{"
+        let isIncrease = chars == "]" || chars == "}"
+        guard isDecrease || isIncrease, mods.isSubset(of: [.shift]) else { return false }
+        let shiftHeld = mods.contains(.shift) || chars == "{" || chars == "}"
+        let sign = isIncrease ? 1.0 : -1.0
+
+        if localEditMode == .localMasks {
+            if shiftHeld {
+                maskBrushFeather = min(100.0, max(0.0, maskBrushFeather + sign * 5.0))
+            } else {
+                let factor = isIncrease ? 1.18 : (1.0 / 1.18)
+                maskBrushRadius = min(LocalMaskLimits.brushRadiusRange.upperBound,
+                                      max(LocalMaskLimits.brushRadiusRange.lowerBound, maskBrushRadius * factor))
+            }
+            return true
+        }
+        if localEditMode == .spotHeal {
+            if shiftHeld {
+                let nextFeather = min(100.0, max(0.0, spotHealToolFeather + sign * 5.0))
+                spotHealToolFeather = nextFeather
+                if let sid = selectedSpotHealID {
+                    updateSpotHealItem(id: sid) { $0.feather = nextFeather }
+                }
+            } else {
+                let factor = isIncrease ? 1.18 : (1.0 / 1.18)
+                let nextRadius = min(SpotHealLimits.radiusRange.upperBound,
+                                     max(SpotHealLimits.radiusRange.lowerBound, spotHealToolRadius * factor))
+                spotHealToolRadius = nextRadius
+                if let sid = selectedSpotHealID {
+                    updateSpotHealItem(id: sid) { $0.radius = nextRadius }
+                }
+            }
+            return true
+        }
+        return false
+    }
+}

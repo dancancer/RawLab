@@ -10,6 +10,9 @@ struct AdjustmentScopeEditor: View {
     var identifier = "adjustment.copy"
     var titleKey = "复制范围"
     var allowed = AdjustmentTransferField.legacyFields
+    var includeMasks: Binding<Bool>? = nil
+    var includeHeal: Binding<Bool>? = nil
+    var allowsLocalEdits = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -20,12 +23,39 @@ struct AdjustmentScopeEditor: View {
             }.pickerStyle(.segmented).accessibilityIdentifier(identifier + ".scope")
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let includeMasks, let includeHeal {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle(L10n.text("局部蒙版"), isOn: Binding(
+                                get: { allowsLocalEdits && includeMasks.wrappedValue },
+                                set: { includeMasks.wrappedValue = allowsLocalEdits ? $0 : false }
+                            ))
+                            .disabled(!allowsLocalEdits)
+                            .accessibilityIdentifier(identifier + ".masks")
+                            Toggle(L10n.text("污点修复"), isOn: Binding(
+                                get: { allowsLocalEdits && includeHeal.wrappedValue },
+                                set: { includeHeal.wrappedValue = allowsLocalEdits ? $0 : false }
+                            ))
+                            .disabled(!allowsLocalEdits)
+                            .accessibilityIdentifier(identifier + ".heal")
+                            if !allowsLocalEdits {
+                                Text(L10n.text("HDR 模式暂不支持局部蒙版或污点修复。"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Divider()
+                    }
                     AdjustmentScopeSummaryView(preview: preview, modified: scope == "modified", lookName: lookName,
                         errorMessage: errorMessage, identifier: identifier + ".summary", showsGroups: scope != "custom")
                     if scope == "custom" {
                         Divider()
-                        Button(L10n.text("清空选择")) { fields.removeAll() }.disabled(fields.isEmpty)
-                            .accessibilityIdentifier(identifier + ".clear")
+                        Button(L10n.text("清空选择")) {
+                            fields.removeAll()
+                            includeMasks?.wrappedValue = false
+                            includeHeal?.wrappedValue = false
+                        }
+                        .disabled(fields.isEmpty && !(includeMasks?.wrappedValue ?? false) && !(includeHeal?.wrappedValue ?? false))
+                        .accessibilityIdentifier(identifier + ".clear")
                         ForEach(["looks", "light", "color", "effects", "detail", "geometry"].filter { group in allowed.contains { $0.group==group } }, id: \.self) { group in
                             DisclosureGroup {
                                 let members = AdjustmentTransferField.allCases.filter { $0.group == group && allowed.contains($0) }

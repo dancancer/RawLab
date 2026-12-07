@@ -121,6 +121,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(aiBatch.notice(for: rasterItem) == L10n.text("普通图片未使用 AI 降噪"),
             "AI batch raster targets explain that AI denoise was not used")
         try asyncCommitAndTerminationFlushChecks(root: root, photo: first)
+        try localMaskAndSpotHealChecks(root: root, first: first, second: second)
     }
 
     static func asyncCommitAndTerminationFlushChecks(root: URL, photo: URL) throws {
@@ -577,5 +578,183 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         let deadline = Date().addingTimeInterval(30)
         while model.busy && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         try check(!model.busy && model.result != nil && model.error == nil, "native preview completes")
+    }
+
+    static func localMaskAndSpotHealChecks(root: URL, first: URL, second: URL) throws {
+        let dir = root.appendingPathComponent("local-edits")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let photoA = dir.appendingPathComponent("photoA.png")
+        let photoB = dir.appendingPathComponent("photoB.png")
+        try FileManager.default.copyItem(at: first, to: photoA)
+        try FileManager.default.copyItem(at: second, to: photoB)
+
+        let model = EditorModel(
+            lookDirectory: dir.appendingPathComponent("looks"),
+            editDirectory: dir.appendingPathComponent("edits"),
+            batchDirectory: dir.appendingPathComponent("batch")
+        )
+        model.open(photoA)
+        try rendered(model)
+
+        model.selectLocalEditMode(.localMasks)
+        try check(model.localEditMode == .localMasks, "SDR photo enters localMasks mode")
+
+        let l1 = model.createMaskLayer(kind: .linearGradient)
+        let l2 = model.createMaskLayer(kind: .radialGradient)
+        try check(l1 != nil && l2 != nil && model.settings.localMaskSettings.layers.count == 2,
+                  "Create linear and radial mask layers")
+
+        if let lid = l1?.id {
+            let longName = String(repeating: "蒙", count: 60) // 180 UTF-8 bytes > 128
+            model.renameMaskLayer(id: lid, name: longName)
+            let renamed = model.settings.localMaskSettings.layers.first { $0.id == lid }?.name ?? ""
+            try check(!renamed.isEmpty && renamed.utf8.count <= LocalMaskLimits.maxNameBytes,
+                      "Mask layer inline rename clamps to <= 128 UTF-8 bytes")
+            model.toggleMaskLayerEnabled(id: lid)
+            try check(model.settings.localMaskSettings.layers.first { $0.id == lid }?.enabled == false,
+                      "Eye toggle disables mask layer")
+            model.toggleMaskLayerInverted(id: lid)
+            try check(model.settings.localMaskSettings.layers.first { $0.id == lid }?.inverted == true,
+                      "Invert toggle flips mask layer inverted flag")
+            model.moveMaskLayer(id: lid, delta: 1)
+            try check(model.settings.localMaskSettings.layers.last?.id == lid,
+                      "Reorder moves layer down")
+            model.moveMaskLayer(id: lid, delta: -1)
+            try check(model.settings.localMaskSettings.layers.first?.id == lid,
+                      "Reorder moves layer back up")
+        }
+
+        // Test all 6 component kinds and boolean ops (+, -, intersect)
+        if let lid = l1?.id {
+            _ = model.addMaskComponent(kind: .brush, op: .add, toLayerID: lid)
+            _ = model.addMaskComponent(kind: .luminanceRange, op: .subtract, toLayerID: lid)
+            _ = model.addMaskComponent(kind: .colorRange, op: .intersect, toLayerID: lid)
+            _ = model.addMaskComponent(kind: .lowSatProtect, op: .subtract, toLayerID: lid)
+            let comps = model.settings.localMaskSettings.layers.first { $0.id == lid }?.components ?? []
+            try check(comps.count == 5 && comps[2].op == .subtract && comps[3].op == .intersect,
+                      "Mask components support add/subtract/intersect boolean ops across all kinds")
+        }
+        try rendered(model)
+
+        // Brush stroke decimation (>512 -> <=512) and single Undo entry
+        if let lid = l1?.id,
+           let brushComp = model.settings.localMaskSettings.layers.first(where: { $0.id == lid })?.components.first(where: { $0.kind == .brush }) {
+            model.selectedMaskLayerID = lid
+            model.selectedMaskComponentID = brushComp.id
+            let txBeforeStroke = model.adjustmentSession?.transactions.count ?? 0
+            try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.1, y: 0.1)),
+                      "Begin brush stroke succeeds")
+            for i in 1..<600 {
+                let t = Double(i) / 600.0
+                model.appendMaskBrushPoint(LocalMaskPoint(x: 0.1 + 0.8 * t, y: 0.1 + 0.6 * sin(t * 6.0) * 0.2))
+            }
+            model.endMaskBrushStroke()
+            try rendered(model)
+            let savedLayer = model.settings.localMaskSettings.layers.first { $0.id == lid }
+            let savedComp = savedLayer?.components.first { $0.id == brushComp.id }
+            let savedPoints = savedComp?.brush.strokes.last?.points.count ?? 0
+            let txAfterStroke = model.adjustmentSession?.transactions.count ?? 0
+            try check(savedPoints > 1 && savedPoints <= LocalMaskLimits.maxPointsPerStroke,
+                      "Brush stroke decimates >512 points to <= \(LocalMaskLimits.maxPointsPerStroke) (got \(savedPoints))")
+            try check(txAfterStroke == txBeforeStroke + 1,
+                      "Completed brush stroke records a single Undo history transaction")
+
+            model.undoAdjustment()
+            try rendered(model)
+            let undoLayer = model.settings.localMaskSettings.layers.first { $0.id == lid }
+            let afterUndoStrokes = undoLayer?.components.first { $0.id == brushComp.id }?.brush.strokes.count ?? -1
+            try check(afterUndoStrokes == 0, "Cmd+Z undo reverts the brush stroke")
+            model.redoAdjustment()
+            try rendered(model)
+            let redoLayer = model.settings.localMaskSettings.layers.first { $0.id == lid }
+            let afterRedoStrokes = redoLayer?.components.first { $0.id == brushComp.id }?.brush.strokes.count ?? -1
+            try check(afterRedoStrokes == 1, "Cmd+Shift+Z redo restores the brush stroke")
+        }
+
+        // Stage-4 range eyedropper sampling
+        if let lid = l1?.id,
+           let lumComp = model.settings.localMaskSettings.layers.first(where: { $0.id == lid })?.components.first(where: { $0.kind == .luminanceRange }) {
+            model.selectedMaskLayerID = lid
+            model.selectedMaskComponentID = lumComp.id
+            model.maskRangeEyedropperEnabled = true
+            try check(model.maskRangeEyedropperActive, "Luminance range eyedropper activates")
+            model.sampleLocalMaskRange(atOutputPoint: CGPoint(x: 0.5, y: 0.5))
+            let deadline = Date().addingTimeInterval(15)
+            while model.maskRangeEyedropperSampling && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(!model.maskRangeEyedropperSampling && !model.maskRangeEyedropperEnabled,
+                      "Stage-4 luminance range eyedropper completes and disarms")
+        }
+
+        // Magenta mask overlay async render & lifecycle cleanup
+        model.maskOverlayEnabled = true
+        let overlayDeadline = Date().addingTimeInterval(15)
+        while model.maskOverlayImage == nil && Date() < overlayDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        try check(model.maskOverlayImage != nil, "Magenta mask overlay renders asynchronously")
+
+        // Keyboard shortcuts: [, ], Shift+[, Shift+], O vs Cmd+O
+        let radiusBefore = model.maskBrushRadius
+        let featherBefore = model.maskBrushFeather
+        try check(model.handleLocalEditKeyDown(charactersIgnoringModifiers: "]", modifiers: []),
+                  "] key adjusts brush radius")
+        try check(model.maskBrushRadius > radiusBefore, "Brush radius increased on ]")
+        try check(model.handleLocalEditKeyDown(charactersIgnoringModifiers: "[", modifiers: []),
+                  "[ key adjusts brush radius down")
+        try check(model.handleLocalEditKeyDown(charactersIgnoringModifiers: "}", modifiers: [.shift]),
+                  "Shift+] increases brush feather")
+        try check(model.maskBrushFeather > featherBefore, "Brush feather increased on Shift+]")
+        try check(!model.handleLocalEditKeyDown(charactersIgnoringModifiers: "o", modifiers: [.command]),
+                  "Cmd+O is NOT consumed by overlay shortcut (reserved for Open Photo)")
+        try check(model.handleLocalEditKeyDown(charactersIgnoringModifiers: "o", modifiers: []),
+                  "Bare O toggles mask overlay")
+        try check(!model.maskOverlayEnabled && model.maskOverlayImage == nil,
+                  "Toggling overlay off clears cached maskOverlayImage")
+
+        // Spot Heal / Clone stroke + manual source + Undo
+        model.selectLocalEditMode(.spotHeal)
+        model.spotHealToolMode = .clone
+        model.spotHealToolSourceMode = .manual
+        try check(model.beginSpotHealGesture(at: SpotHealPoint(x: 0.25, y: 0.25)),
+                  "Spot Heal gesture begins")
+        for i in 1..<300 {
+            let t = Double(i) / 300.0
+            model.appendSpotHealPoint(SpotHealPoint(x: 0.25 + 0.4 * t, y: 0.25 + 0.3 * t))
+        }
+        model.endSpotHealGesture()
+        try rendered(model)
+        let spotCount = model.settings.spotHealSettings.items.first?.points.count ?? 0
+        try check(model.settings.spotHealSettings.items.count == 1 &&
+                  model.settings.spotHealSettings.items[0].shape == .stroke &&
+                  spotCount <= SpotHealLimits.maxPointsPerStroke,
+                  "Spot Heal stroke decimates to <= \(SpotHealLimits.maxPointsPerStroke) points (got \(spotCount))")
+        if let sid = model.settings.spotHealSettings.items.first?.id {
+            model.updateSpotHealItem(id: sid) { item in
+                item.sourceMode = .manual
+                item.source = SpotHealPoint(x: 0.75, y: 0.75)
+            }
+            try check(model.settings.spotHealSettings.items.first?.sourceMode == .manual &&
+                      model.settings.spotHealSettings.items.first?.source == SpotHealPoint(x: 0.75, y: 0.75),
+                      "Manual source position updates spot heal item")
+        }
+
+        // Photo switch clears mask overlay & HDR blocks local edits
+        model.selectLocalEditMode(.localMasks)
+        model.maskOverlayEnabled = true
+        let overlayDeadline2 = Date().addingTimeInterval(15)
+        while model.maskOverlayImage == nil && Date() < overlayDeadline2 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        model.reclaimPreviewCaches()
+        try check(model.maskOverlayImage == nil, "reclaimPreviewCaches clears cached maskOverlayImage")
+        model.open(photoB)
+        try rendered(model)
+        try check(model.maskOverlayImage == nil && model.settings.localMaskSettings.isEmpty,
+                  "Photo switch resets overlay cache and switches cleanly")
+        model.settings.hdr = HDRSettings()
+        try check(model.localEditMode == .none && model.createMaskLayer(kind: .brush) == nil,
+                  "HDR mode rejects/disables local mask edits")
     }
 }

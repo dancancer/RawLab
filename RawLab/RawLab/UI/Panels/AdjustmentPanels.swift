@@ -26,6 +26,40 @@ extension ContentView {
             IOSLensControls(settings: lensDraftBinding, info: viewModel.lensInfo)
             .padding(.horizontal, 16)
             .disabled(!viewModel.hasImage || editingLocked || usesNormalX3f)
+        } else if localMasksSelected && !workingSettings.isHDREditing {
+            IOSLocalMasksWorkspaceView(
+                settings: workingSettingsBinding,
+                selectedLayerID: $coordinator.selectedMaskLayerID,
+                selectedComponentID: $coordinator.selectedMaskComponentID,
+                maskOverlayVisible: $coordinator.maskOverlayVisible,
+                maskOverlaySelectedLayerOnly: $coordinator.maskOverlaySelectedLayerOnly,
+                brushRadius: $coordinator.maskBrushRadius,
+                brushFeather: $coordinator.maskBrushFeather,
+                brushFlow: $coordinator.maskBrushFlow,
+                brushDensity: $coordinator.maskBrushDensity,
+                brushAutoMask: $coordinator.maskBrushAutoMask,
+                brushErase: $coordinator.maskBrushErase,
+                rangeEyedropperActive: $coordinator.maskRangeEyedropperActive,
+                rangeSampleNotice: coordinator.maskRangeSampleNotice,
+                onEditingChanged: setSliderEditing,
+                onAddLayer: { addLocalMaskLayer(kind: $0) },
+                onAddComponent: { addComponentToSelectedLayer(kind: $0, op: $1) },
+                onOverlayStateChanged: { refreshMaskOverlayIfNeeded(interactive: false) }
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
+        } else if spotHealSelected && !workingSettings.isHDREditing {
+            IOSSpotHealWorkspaceView(
+                settings: workingSettingsBinding,
+                selectedSpotID: $coordinator.selectedSpotHealID,
+                activeMode: $coordinator.spotHealMode,
+                activeSourceMode: $coordinator.spotHealSourceMode,
+                activeRadius: $coordinator.spotHealRadius,
+                activeFeather: $coordinator.spotHealFeather,
+                activeOpacity: $coordinator.spotHealOpacity,
+                onEditingChanged: setSliderEditing,
+                onResetAll: { requestLocalReset(.spotHeal) }
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if choosingMasterRecipe {
             masterRecipePanel
         } else if selectedAdjustment == .toneCurve {
@@ -150,7 +184,12 @@ extension ContentView {
 
     var editorDraftActions: some View {
         let changed = isEditorDraftChanged
-        let title = settings.isHDREditing && currentEditorTool == .film ? L10n.text("外观") : currentEditorTool.title
+        let title: String = {
+            if localMasksSelected { return L10n.text("局部蒙版") }
+            if spotHealSelected { return L10n.text("污点修复") }
+            if settings.isHDREditing && currentEditorTool == .film { return L10n.text("外观") }
+            return currentEditorTool.title
+        }()
         return HStack(spacing: 8) {
             Button(action: cancelEditorDraft) {
                 Image(systemName: "xmark")

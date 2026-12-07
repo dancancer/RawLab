@@ -147,6 +147,7 @@ public partial class MainWindow
             CancelViewingInput();
             previewController.ResetForNewSource(placeholder);
             canvasController.ResetForNewSource();
+            InvalidateMaskOverlayCache();
             previewResize.Stop();
             documentController.File = path;
             sourceChanged = true;

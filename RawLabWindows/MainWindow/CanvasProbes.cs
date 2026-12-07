@@ -35,6 +35,10 @@ public partial class MainWindow
                 canvasController.PointColorProbeNotice = null;
                 RefreshPointColorPanel();
                 break;
+            case CanvasProbeMode.MaskLuminanceRange:
+            case CanvasProbeMode.MaskColorRange:
+                RefreshMaskEyedropperState();
+                break;
         }
     }
 }

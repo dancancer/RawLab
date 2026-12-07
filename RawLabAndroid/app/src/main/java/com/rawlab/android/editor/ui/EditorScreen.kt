@@ -149,7 +149,13 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onSystemPhotoReady: (SystemPhotoOpenRequest, (Boolean) -> Unit) -> Unit = { _, finish -> finish(false) },
     sharpenMaskOverlay: android.graphics.Bitmap? = null,
     onSharpenMaskPreviewChange: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
-    onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> }) {
+    onSharpenMaskSettingsChange: (Float, Float) -> Unit = { _, _ -> },
+    localMaskOverlay: android.graphics.Bitmap? = null,
+    maskColorEyedropperEnabled: Boolean = false,
+    onToggleMaskColorEyedropper: (Boolean) -> Unit = {},
+    onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
+    onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+) {
     var view by rememberSaveable(stateSaver = listSaver<PhotoViewOptions, Any>(save = {
         listOf(it.comparisonEnabled, it.preferredMode.ordinal, it.margins, it.infoMode, it.purePreview)
     }, restore = { PhotoViewOptions(it[0] as Boolean, ComparisonMode.entries[it[1] as Int], it[2] as Boolean, it[3] as Int, it[4] as Boolean) })) { mutableStateOf(PhotoViewOptions()) }
@@ -546,7 +552,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             },
             workspaceIsCurrent = { toolOpen && tool == dockTool && !pendingAll },
             onSharpenMaskPreviewChange = onSharpenMaskPreviewChange,
-            onSharpenMaskSettingsChange = onSharpenMaskSettingsChange)
+            onSharpenMaskSettingsChange = onSharpenMaskSettingsChange,
+            onWorkspaceDraftUpdate = onUpdateWorkspaceDraft,
+            maskColorEyedropperEnabled = maskColorEyedropperEnabled,
+            onToggleMaskColorEyedropper = onToggleMaskColorEyedropper)
     })
     val resetPresentation = if (state.photo != null && !view.purePreview) EditorWorkspaceResetPresentation.make(
         state = state, toolOpen = toolOpen, quickPresetsVisible = quickPresetsVisible,
@@ -853,6 +862,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     isAdjustingSlider = adjusting,
                                     bottomControlsInset = bottomControlsInset,
                                     sharpenMaskOverlay = sharpenMaskOverlay,
+                                    localMaskOverlay = localMaskOverlay,
+                                    maskColorEyedropperEnabled = maskColorEyedropperEnabled,
+                                    onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
+                                    onPickMaskColorRange = onPickMaskColorRange,
                                 )
                                 EditorCanvasBottomStack(
                                     visible = !view.purePreview,
@@ -902,6 +915,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             isAdjustingSlider = adjusting,
                             bottomControlsInset = bottomControlsInset,
                             sharpenMaskOverlay = sharpenMaskOverlay,
+                            localMaskOverlay = localMaskOverlay,
+                            maskColorEyedropperEnabled = maskColorEyedropperEnabled,
+                            onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
+                            onPickMaskColorRange = onPickMaskColorRange,
                         )
                         EditorCanvasBottomStack(
                             visible = !view.purePreview && state.photo != null,

@@ -112,7 +112,8 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
                         if (model.copyAdjustments(scope) != null) onClose()
                     }
                     AdjustmentSheet.PASTE -> if (payload == null) Text(stringResource(R.string.transfer_no_clipboard)) else {
-                        Text(stringResource(R.string.transfer_source, sourceName, payload.fields.size.toString()),
+                        val totalItems = payload.fields.size + (if (payload.localMasks != null) 1 else 0) + (if (payload.spotHeal != null) 1 else 0)
+                        Text(stringResource(R.string.transfer_source, sourceName, totalItems.toString()),
                             style = MaterialTheme.typography.titleMedium)
                         TransferDisclosure(stringResource(R.string.transfer_range), "adjustment-paste-range") {
                             AdjustmentSummaryContent(payload, model::adjustmentSummaryLookName)
@@ -214,10 +215,19 @@ internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, ena
     allowed: Set<AdjustmentField> = AdjustmentField.entries.filterNot { it.isHDROnly }.toSet(),
     previewCapture: (AdjustmentScope) -> Result<AdjustmentPayload>, lookName: (String, String) -> String?,
     onConfirm: (AdjustmentScope) -> Unit) {
+    val isHdr = allowed.any { it.isHDRRelative }
     var scope by rememberSaveable(allowed) { mutableIntStateOf(2) }
     var fields by rememberSaveable(allowed) { mutableStateOf(
-        (if (allowed.any { it.isHDRRelative }) AdjustmentField.HDR_COMMON else AdjustmentField.COMMON).intersect(allowed)) }
-    val selectedScope = when (scope) { 0 -> AdjustmentScope.All; 1 -> AdjustmentScope.Modified; else -> AdjustmentScope.Custom(fields) }
+        (if (isHdr) AdjustmentField.HDR_COMMON else AdjustmentField.COMMON).intersect(allowed)) }
+    var includeMasks by rememberSaveable(allowed) { mutableStateOf(false) }
+    var includeHeal by rememberSaveable(allowed) { mutableStateOf(false) }
+    val effectiveMasks = includeMasks && !isHdr
+    val effectiveHeal = includeHeal && !isHdr
+    val selectedScope = when (scope) {
+        0 -> if (effectiveMasks || effectiveHeal) AdjustmentScope.Full(false, effectiveMasks, effectiveHeal) else AdjustmentScope.All
+        1 -> if (effectiveMasks || effectiveHeal) AdjustmentScope.Full(true, effectiveMasks, effectiveHeal) else AdjustmentScope.Modified
+        else -> AdjustmentScope.Custom(fields, effectiveMasks, effectiveHeal)
+    }
     val preview = previewCapture(selectedScope)
     val summary = preview.getOrNull()?.let { adjustmentSummary(it) }
     Text(stringResource(R.string.transfer_scope))
@@ -227,9 +237,13 @@ internal fun AdjustmentScopeEditor(confirmTitle: String, confirmTag: String, ena
             RadioButton(scope == index, { scope = index }); Text(stringResource(title))
         }
     }
+    if (!isHdr) {
+        TransferCheck(stringResource(R.string.local_masks), includeMasks, enabled, "adjustment-copy-masks") { includeMasks = it }
+        TransferCheck(stringResource(R.string.spot_heal), includeHeal, enabled, "adjustment-copy-heal") { includeHeal = it }
+    }
     AdjustmentScopeSummaryContent(preview, scope == 1, lookName, "$confirmTag-summary", scope != 2)
     if (scope == 2) {
-        TextButton(onClick = { fields = emptySet() }, modifier = Modifier.testTag("adjustment-copy-clear")) { Text(stringResource(R.string.transfer_clear)) }
+        TextButton(onClick = { fields = emptySet(); includeMasks = false; includeHeal = false }, modifier = Modifier.testTag("adjustment-copy-clear")) { Text(stringResource(R.string.transfer_clear)) }
         val groups = listOf("looks" to R.string.transfer_group_looks, "light" to R.string.transfer_group_light,
             "color" to R.string.transfer_group_color, "effects" to R.string.transfer_group_effects,
             "detail" to R.string.transfer_group_detail, "geometry" to R.string.transfer_group_geometry)

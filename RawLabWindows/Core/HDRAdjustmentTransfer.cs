@@ -13,6 +13,8 @@ internal static class HDRAdjustmentTransfer
         var settings = edit.Settings.HDR;
         if (settings is not { Mode: HDRMode.Hdr } || !settings.IsValid)
             throw new AdjustmentTransferException(AdjustmentFailure.InvalidPayload, "hdr.settings");
+        if (scope.IncludeMasks || scope.IncludeHeal)
+            throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, scope.IncludeMasks ? "local_masks" : "spot_heal");
         var values = Values(settings);
         var neutral = Values(new HDRSettings());
         var allowed = AdjustmentFields.HDRTransferFields(context.SupportsHDRCameraDevelopment);
@@ -134,6 +136,8 @@ internal static class HDRAdjustmentTransfer
     internal static HDRSettings PrepareSettings(AdjustmentPayload payload, HDRSettings current, bool cameraRaw = false, string? hdrLooksDirectory = null)
     {
         payload.Validate();
+        if (payload.LocalMasks != null || payload.SpotHeal != null)
+            throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, payload.LocalMasks != null ? "local_masks" : "spot_heal");
         if (current.Mode != HDRMode.Hdr || !current.IsValid)
             throw new AdjustmentTransferException(AdjustmentFailure.Incompatible, "hdr.target");
         if (Native.IsNativeLibraryAvailable())

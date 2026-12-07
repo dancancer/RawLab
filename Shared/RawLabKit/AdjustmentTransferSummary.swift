@@ -30,9 +30,47 @@ public struct AdjustmentTransferSummary {
         }
     }
 
-    public var count: Int { payload.fields.count }
+    public var count: Int {
+        payload.fields.count + (payload.localMasks != nil ? 1 : 0) + (payload.spotHeal != nil ? 1 : 0)
+    }
 
     public var includesGeometry: Bool { payload.fields.contains { $0.group == "geometry" } }
+    public var includesLocalMasks: Bool { payload.localMasks != nil }
+    public var includesSpotHeal: Bool { payload.spotHeal != nil }
+    public var localMaskLayerCount: Int? { payload.localMasks?.layers.count }
+    public var spotHealItemCount: Int? { payload.spotHeal?.items.count }
+
+    public var localMasksText: String? {
+        guard let masks = payload.localMasks else { return nil }
+        let isZh = locale.identifier.hasPrefix("zh")
+        if masks.layers.isEmpty {
+            let noneKey = "无"
+            let localized = text(noneKey)
+            return localized != noneKey ? localized : (isZh ? noneKey : "None")
+        }
+        let key = "%d 个图层"
+        let localized = text(key)
+        if localized != key || isZh {
+            return String(format: localized, locale: locale, masks.layers.count)
+        }
+        return masks.layers.count == 1 ? "1 layer" : "\(masks.layers.count) layers"
+    }
+
+    public var spotHealText: String? {
+        guard let heal = payload.spotHeal else { return nil }
+        let isZh = locale.identifier.hasPrefix("zh")
+        if heal.items.isEmpty {
+            let noneKey = "无"
+            let localized = text(noneKey)
+            return localized != noneKey ? localized : (isZh ? noneKey : "None")
+        }
+        let key = "%d 处"
+        let localized = text(key)
+        if localized != key || isZh {
+            return String(format: localized, locale: locale, heal.items.count)
+        }
+        return heal.items.count == 1 ? "1 spot" : "\(heal.items.count) spots"
+    }
 
     public var recipeNote: String? {
         guard let recipe = payload.source.recipe else { return nil }

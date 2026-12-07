@@ -7795,6 +7795,300 @@
       "formats": [],
       "source": "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。",
       "types": []
+    },
+    "local_masks": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部蒙版",
+      "types": []
+    },
+    "spot_heal": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "污点修复",
+      "types": []
+    },
+    "mask_add_layer": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加蒙版",
+      "types": []
+    },
+    "mask_layer_default_name": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "蒙版 {0}",
+      "types": [
+        "d"
+      ]
+    },
+    "mask_rename": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重命名",
+      "types": []
+    },
+    "mask_invert": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "反转",
+      "types": []
+    },
+    "mask_show_hide": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示/隐藏",
+      "types": []
+    },
+    "mask_delete": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "删除",
+      "types": []
+    },
+    "mask_move_up": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "上移",
+      "types": []
+    },
+    "mask_move_down": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下移",
+      "types": []
+    },
+    "mask_overlay_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蒙版叠加",
+      "types": []
+    },
+    "mask_components": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "组件",
+      "types": []
+    },
+    "mask_add_component": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加组件",
+      "types": []
+    },
+    "mask_kind_linear": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "线性渐变",
+      "types": []
+    },
+    "mask_kind_radial": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "径向渐变",
+      "types": []
+    },
+    "mask_kind_brush": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "画笔",
+      "types": []
+    },
+    "mask_kind_luminance_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "亮度范围",
+      "types": []
+    },
+    "mask_kind_color_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颜色范围",
+      "types": []
+    },
+    "mask_kind_low_sat_protect": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低饱和度保护",
+      "types": []
+    },
+    "mask_op_add": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加",
+      "types": []
+    },
+    "mask_op_subtract": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "减去",
+      "types": []
+    },
+    "mask_op_intersect": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "交集",
+      "types": []
+    },
+    "mask_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "羽化",
+      "types": []
+    },
+    "mask_opacity": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "不透明度",
+      "types": []
+    },
+    "mask_midpoint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "中点",
+      "types": []
+    },
+    "mask_rotation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "旋转",
+      "types": []
+    },
+    "mask_brush_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "大小",
+      "types": []
+    },
+    "mask_brush_flow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "流量",
+      "types": []
+    },
+    "mask_brush_density": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "密度",
+      "types": []
+    },
+    "mask_brush_erase": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "擦除",
+      "types": []
+    },
+    "mask_brush_auto_mask": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动蒙版",
+      "types": []
+    },
+    "mask_range_low": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低",
+      "types": []
+    },
+    "mask_range_high": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高",
+      "types": []
+    },
+    "mask_range_low_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低端羽化",
+      "types": []
+    },
+    "mask_range_high_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高端羽化",
+      "types": []
+    },
+    "mask_low_sat_strength": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "保护强度",
+      "types": []
+    },
+    "mask_adjustments": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部调整",
+      "types": []
+    },
+    "mask_empty_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。",
+      "types": []
+    },
+    "mask_layer_count": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "{0} 个图层",
+      "types": [
+        "d"
+      ]
+    },
+    "spot_heal_mode_heal": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "修复",
+      "types": []
+    },
+    "spot_heal_mode_clone": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "仿制",
+      "types": []
+    },
+    "spot_heal_shape_circle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点按污点",
+      "types": []
+    },
+    "spot_heal_shape_stroke": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "画笔涂抹",
+      "types": []
+    },
+    "spot_heal_source_auto": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动源",
+      "types": []
+    },
+    "spot_heal_source_manual": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动源",
+      "types": []
+    },
+    "spot_heal_empty_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "轻触或拖动照片即可修复或仿制瑕疵。",
+      "types": []
+    },
+    "spot_heal_count": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "{0} 处",
+      "types": [
+        "d"
+      ]
     }
   },
   "overrides": {
@@ -7829,6 +8123,17 @@
         "fr": "Galerie photo",
         "ja": "フォトギャラリー",
         "zh-Hans": "照片图库"
+      }
+    },
+    "局部蒙版": {
+      "reason": "Android 底部工具栏与传输开关采用简短的 Masks 标签，保留 M6 设定的英文与简短译名。",
+      "values": {
+        "zh-Hans": "局部蒙版",
+        "en": "Masks",
+        "de": "Masken",
+        "fr": "Masques",
+        "ja": "マスク",
+        "es": "Máscaras"
       }
     }
   },
@@ -9344,6 +9649,54 @@
       "fr": "Le jumelage Bluetooth n’a pas abouti. Vérifiez que l’appareil est sur son écran de jumelage Bluetooth ou utilisez « Se connecter au Wi-Fi de l’appareil » ci-dessous.",
       "ja": "Bluetooth ペアリングが完了しませんでした。カメラが Bluetooth ペアリング画面であることを確認するか、下の「カメラ Wi-Fi に接続」を使用してください。",
       "es": "El emparejamiento Bluetooth no se completó. Comprueba que la cámara esté en la pantalla de emparejamiento Bluetooth o usa «Conectar al Wi-Fi de la cámara» abajo."
+    },
+    "添加蒙版": {
+      "zh-Hans": "添加蒙版",
+      "en": "Add Mask",
+      "de": "Maske hinzufügen",
+      "fr": "Ajouter un masque",
+      "ja": "マスクを追加",
+      "es": "Añadir máscara"
+    },
+    "添加组件": {
+      "zh-Hans": "添加组件",
+      "en": "Add Component",
+      "de": "Komponente hinzufügen",
+      "fr": "Ajouter un composant",
+      "ja": "コンポーネントを追加",
+      "es": "Añadir componente"
+    },
+    "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。": {
+      "zh-Hans": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。",
+      "en": "Tap + to add a mask layer, then choose Linear, Radial, Brush, or Range.",
+      "de": "Tippe auf +, um eine Maskenebene hinzuzufügen, und wähle Linear, Radial, Pinsel oder Bereich.",
+      "fr": "Appuyez sur + pour ajouter un masque, puis choisissez Linéaire, Radial, Pinceau ou Plage.",
+      "ja": "＋ をタップしてマスクレイヤーを追加し、線形、円形、ブラシ、または範囲を選択します。",
+      "es": "Toca + para añadir una capa de máscara y elige Lineal, Radial, Pincel o Rango."
+    },
+    "点按污点": {
+      "zh-Hans": "点按污点",
+      "en": "Spot",
+      "de": "Bereich",
+      "fr": "Point",
+      "ja": "スポット",
+      "es": "Punto"
+    },
+    "画笔涂抹": {
+      "zh-Hans": "画笔涂抹",
+      "en": "Brush Stroke",
+      "de": "Pinselstrich",
+      "fr": "Trait de pinceau",
+      "ja": "ブラシストローク",
+      "es": "Trazo de pincel"
+    },
+    "轻触或拖动照片即可修复或仿制瑕疵。": {
+      "zh-Hans": "轻触或拖动照片即可修复或仿制瑕疵。",
+      "en": "Tap or drag on the photo to heal or clone blemishes.",
+      "de": "Tippe oder ziehe über das Foto, um Makel zu reparieren oder zu klonen.",
+      "fr": "Touchez ou faites glisser sur la photo pour corriger ou cloner les imperfections.",
+      "ja": "写真をタップまたはドラッグして、シミやキズを修復・複製します。",
+      "es": "Toca o arrastra sobre la foto para corregir o clonar imperfecciones."
     }
   }
 }

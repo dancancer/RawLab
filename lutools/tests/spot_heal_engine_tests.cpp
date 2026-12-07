@@ -1325,6 +1325,169 @@ void testSerializationCapsAndWbCacheInvalidation() {
     }
 }
 
+void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
+    // Revert-to-red regression (#801/#779):
+    // renderMaskOverlayWithOptions::runStages1to4 must apply Stage [3] applySpotHeal
+    // BEFORE Stage 4 BasicToneV3 / calibration / ColorRange mask evaluation on BOTH
+    // full-frame (viewport_roi disabled) and zoomed ROI (viewport_roi enabled, including
+    // cross-boundary manual source patches outside ROI and Auto source resolution).
+    const int W = 96;
+    const int H = 64;
+    auto rgb8 = makeRgb8Buffer(W, H, [&](int x, int y) -> sony2fuji::RGB {
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
+        const float ref = static_cast<float>(std::max(W, H));
+        const float dx = (u - 0.75f) * static_cast<float>(W) / ref;
+        const float dy = (v - 0.50f) * static_cast<float>(H) / ref;
+        if (std::sqrt(dx * dx + dy * dy) <= 0.055f) {
+            // Distinct saturated red blemish cluster inside right half (x ~ 72, y ~ 32)
+            return sony2fuji::RGB(0.80f, 0.08f, 0.08f);
+        }
+        // Uniform neutral bright background
+        return sony2fuji::RGB(0.85f, 0.85f, 0.85f);
+    });
+
+    auto sampleOverlayAlphaAtCenter = [&](const std::string& recipeJson, bool useRoi) -> uint8_t {
+        sony2fuji_session* sess = nullptr;
+        require(sony2fuji_session_create(&sess) == SONY2FUJI_STATUS_OK && sess != nullptr,
+            "create overlay session", __FILE__, __LINE__);
+        require(sony2fuji_apply_params(sess, recipeJson.c_str()) == SONY2FUJI_STATUS_OK,
+            "apply_params overlay recipe", __FILE__, __LINE__);
+
+        sony2fuji_viewport_roi roi{};
+        roi.struct_size = sizeof(roi);
+        roi.enabled = useRoi ? 1u : 0u;
+        roi.norm_x0 = 0.55;
+        roi.norm_y0 = 0.0;
+        roi.norm_x1 = 1.0;
+        roi.norm_y1 = 1.0;
+
+        sony2fuji_render_options_v1 ro{};
+        ro.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        ro.struct_size = sizeof(ro);
+        ro.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        ro.input_pixels = rgb8.data();
+        ro.input_width = static_cast<uint32_t>(W);
+        ro.input_height = static_cast<uint32_t>(H);
+        ro.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        ro.input_color_space = SONY2FUJI_COLOR_SRGB;
+        ro.output_target = SONY2FUJI_TARGET_BUFFER;
+        ro.output_format = SONY2FUJI_OUTPUT_RGB8;
+        ro.size_mode = SONY2FUJI_SIZE_NATIVE;
+        ro.intent = SONY2FUJI_INTENT_PREVIEW;
+        ro.viewport_roi = useRoi ? &roi : nullptr;
+
+        sony2fuji_mask_overlay_options_v1 mo{};
+        mo.version = SONY2FUJI_MASK_OVERLAY_OPTIONS_VERSION;
+        mo.struct_size = sizeof(mo);
+        mo.layer_index = 0;
+        mo.opacity = 1.0f;
+        mo.apply_geometry = 1u;
+
+        sony2fuji_buffer ov{};
+        require(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &ov) == SONY2FUJI_STATUS_OK,
+            "render_mask_overlay", __FILE__, __LINE__);
+        require(ov.data != nullptr && ov.width > 0u && ov.height > 0u,
+            "overlay output non-empty", __FILE__, __LINE__);
+
+        const uint32_t cx = useRoi
+            ? static_cast<uint32_t>(std::lround(((0.75 - 0.55) / (1.0 - 0.55)) * static_cast<double>(ov.width - 1u)))
+            : static_cast<uint32_t>(std::lround(0.75 * static_cast<double>(ov.width) - 0.5));
+        const uint32_t cy = static_cast<uint32_t>(std::lround(0.50 * static_cast<double>(ov.height) - 0.5));
+        const size_t idx = (static_cast<size_t>(cy) * static_cast<size_t>(ov.width) + static_cast<size_t>(cx)) * 4u;
+        const uint8_t alpha = static_cast<const uint8_t*>(ov.data)[idx + 3u];
+        sony2fuji_release_buffer(&ov);
+        sony2fuji_session_destroy(sess);
+        return alpha;
+    };
+
+    auto makeRecipe = [&](const char* spotSourceMode, bool withSpotHeal, bool withBasicAndCal) {
+        nlohmann::json doc = {
+            {"schema_version", 22},
+            {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+            {"edits", {
+                {"exposure", {{"mode", "sensor"}, {"ev", 0.0}}},
+                {"local_masks", {
+                    {"layers", nlohmann::json::array({
+                        {
+                            {"id", "blemish_color"},
+                            {"enabled", true},
+                            {"amount", 100.0},
+                            {"components", nlohmann::json::array({
+                                {
+                                    {"id", "cr"},
+                                    {"kind", "color_range"},
+                                    {"color_range", {
+                                        {"src_hue", 0.0},
+                                        {"src_saturation", 0.90},
+                                        {"src_luminance", 0.80},
+                                        {"range", 45.0},
+                                        {"hue_range", 45.0},
+                                        {"sat_range", 55.0},
+                                        {"lum_range", 70.0}
+                                    }}
+                                }
+                            })},
+                            {"adjustments", {{"saturation", -0.5}}}
+                        }
+                    })}
+                }}
+            }}
+        };
+        if (withBasicAndCal) {
+            doc["edits"]["tone"] = {{"shadows", 0.25}, {"highlights", -0.15}};
+            doc["edits"]["color"] = {{"calibration", {{"shadow_tint", 4.0}, {"red_hue", 5.0}}}};
+        }
+        if (withSpotHeal) {
+            nlohmann::json item = {
+                {"id", "heal_blemish"},
+                {"mode", "heal"},
+                {"shape", "circle"},
+                {"source_mode", spotSourceMode},
+                {"enabled", true},
+                {"radius", 0.08},
+                {"feather", 0.0},
+                {"opacity", 100.0},
+                {"target", {{"x", 0.75}, {"y", 0.50}}}
+            };
+            if (std::string(spotSourceMode) == "manual") {
+                // Cross-boundary source far outside right-half ROI [0.55, 1.0]
+                item["source"] = {{"x", 0.15}, {"y", 0.50}};
+            }
+            doc["edits"]["spot_heal"] = {{"items", nlohmann::json::array({item})}};
+        }
+        return doc.dump();
+    };
+
+    // Baseline check without SpotHeal: ColorRange selects the red blemish strongly
+    const uint8_t unhealedFull = sampleOverlayAlphaAtCenter(makeRecipe("manual", false, false), false);
+    const uint8_t unhealedRoi = sampleOverlayAlphaAtCenter(makeRecipe("manual", false, false), true);
+    require(unhealedFull >= 200u && unhealedRoi >= 200u,
+        "Baseline without SpotHeal must strongly select red blemish in overlay (full=" +
+        std::to_string(unhealedFull) + ", roi=" + std::to_string(unhealedRoi) + ")",
+        __FILE__, __LINE__);
+
+    // 1. Manual cross-boundary SpotHeal (source outside ROI) heals blemish before Stage 4 ColorRange
+    const uint8_t manualFull = sampleOverlayAlphaAtCenter(makeRecipe("manual", true, false), false);
+    const uint8_t manualRoi = sampleOverlayAlphaAtCenter(makeRecipe("manual", true, false), true);
+    require(manualFull <= 10u,
+        "Full-frame overlay after manual SpotHeal must have near-zero weight on healed blemish (alpha=" +
+        std::to_string(manualFull) + ")", __FILE__, __LINE__);
+    require(manualRoi <= 10u,
+        "Zoomed ROI overlay after cross-boundary manual SpotHeal must have near-zero weight on healed blemish (alpha=" +
+        std::to_string(manualRoi) + ")", __FILE__, __LINE__);
+
+    // 2. Auto SpotHeal + BasicToneV3 + CameraCalibration must resolve Auto anchor & heal before Stage 4
+    const uint8_t autoFull = sampleOverlayAlphaAtCenter(makeRecipe("auto", true, true), false);
+    const uint8_t autoRoi = sampleOverlayAlphaAtCenter(makeRecipe("auto", true, true), true);
+    require(autoFull <= 10u,
+        "Full-frame overlay after Auto SpotHeal + BasicToneV3 + Calibration must have near-zero weight (alpha=" +
+        std::to_string(autoFull) + ")", __FILE__, __LINE__);
+    require(autoRoi <= 10u,
+        "Zoomed ROI overlay after Auto SpotHeal + BasicToneV3 + Calibration must have near-zero weight (alpha=" +
+        std::to_string(autoRoi) + ")", __FILE__, __LINE__);
+}
+
 } // namespace
 
 int main() {
@@ -1337,5 +1500,6 @@ int main() {
     testDistantRoiWaveletDisplayChainedAndRaw();
     testStageOrderingCalibrationToneCurveAndLegacyBypass();
     testSerializationCapsAndWbCacheInvalidation();
+    testStage3SpotHealBeforeMaskOverlayFullAndRoi();
     return 0;
 }

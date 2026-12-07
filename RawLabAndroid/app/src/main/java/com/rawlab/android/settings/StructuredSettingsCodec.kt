@@ -81,6 +81,8 @@ internal object StructuredSettingsCodec {
                 .put("halationRadius", halationRadius).put("halationHue", halationHue)
                 .put("bloomAmount", bloomAmount).put("bloomThreshold", bloomThreshold).put("bloomRadius", bloomRadius)
         })
+        if (!s.localMasks.isDefault) value.put("localMasks", LocalMaskSpotHealJson.encodeLocalMasksJson(s.localMasks))
+        if (!s.spotHeal.isDefault) value.put("spotHeal", LocalMaskSpotHealJson.encodeSpotHealJson(s.spotHeal))
         return "v3:" + JSONObject().put("format", format).put("version", 3).put("settings", value).toString()
     }
 
@@ -96,7 +98,8 @@ internal object StructuredSettingsCodec {
         require(root.string("format") == format && root.integer("version") == version) { "Unsupported settings format" }
         val s = root.getJSONObject("settings").keysWithOptional(
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
-                "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"),
+                "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+                "localMasks", "spotHeal"),
             "film", "strength", "exposure", "exposureMode", "highlights",
             "shadows", "contrast", "toneCurve", "saturation", "sharpening", "customWb", "temperature", "tint",
             "recipeID", "displayChromaDenoise", "hsl", "tone", "denoise", "effects", "lens", "geometry", "processing")
@@ -161,7 +164,9 @@ internal object StructuredSettingsCodec {
                 geometry.number("perspectiveVertical", -1.0..1.0)),
             processing = ProcessingIdentity(processing.string("family"), processing.integer("version"), processing.string("quality")),
             hdr = hdr, sdrSnapshot = sdrSnapshot,
-            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null)
+            proRAWDecodeVersion = if (s.has("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
+            localMasks = if (s.has("localMasks")) LocalMaskSpotHealJson.decodeLocalMasksJson(s.getJSONObject("localMasks")) else LocalMaskStackSettings(),
+            spotHeal = if (s.has("spotHeal")) LocalMaskSpotHealJson.decodeSpotHealJson(s.getJSONObject("spotHeal")) else SpotHealSettings())
     }
 
     private fun hdrJSON(value: HDRSettings): JSONObject = JSONObject()

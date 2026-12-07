@@ -25,6 +25,23 @@ internal class EditorDraftStore(private val directory: File) {
             draft.geometryLockedRatio?.let { setProperty("lockedRatio", it.toString()) }
             setProperty("grid", draft.geometryGrid.toString()); setProperty("pair", draft.includesPair.toString())
             setProperty("interacting", draft.interacting.toString())
+            draft.activeMaskLayerId?.let { setProperty("maskLayerId", it) }
+            draft.activeMaskComponentId?.let { setProperty("maskComponentId", it) }
+            setProperty("maskToolMode", draft.maskToolMode)
+            setProperty("maskOverlayVisible", draft.maskOverlayVisible.toString())
+            setProperty("brushRadius", draft.brushRadius.toString())
+            setProperty("brushFeather", draft.brushFeather.toString())
+            setProperty("brushFlow", draft.brushFlow.toString())
+            setProperty("brushDensity", draft.brushDensity.toString())
+            setProperty("brushAutoMask", draft.brushAutoMask.toString())
+            setProperty("brushErase", draft.brushErase.toString())
+            draft.activeSpotHealId?.let { setProperty("spotHealId", it) }
+            setProperty("spotHealMode", draft.spotHealMode)
+            setProperty("spotHealShape", draft.spotHealShape)
+            setProperty("spotHealSourceMode", draft.spotHealSourceMode)
+            setProperty("spotHealRadius", draft.spotHealRadius.toString())
+            setProperty("spotHealFeather", draft.spotHealFeather.toString())
+            setProperty("spotHealOpacity", draft.spotHealOpacity.toString())
             listOf("undo" to draft.undoSteps, "redo" to draft.redoSteps).forEach { (prefix, steps) ->
                 setProperty("$prefix.count", steps.size.toString())
                 steps.forEachIndexed { index, step ->
@@ -33,6 +50,10 @@ internal class EditorDraftStore(private val directory: File) {
                     setProperty("$key.portrait", step.portrait.toString()); setProperty("$key.grid", step.grid.toString())
                     setProperty("$key.pair", step.includesPair.toString())
                     step.lockedRatio?.let { setProperty("$key.lockedRatio", it.toString()) }
+                    step.activeMaskLayerId?.let { setProperty("$key.maskLayerId", it) }
+                    step.activeMaskComponentId?.let { setProperty("$key.maskComponentId", it) }
+                    setProperty("$key.maskToolMode", step.maskToolMode)
+                    step.activeSpotHealId?.let { setProperty("$key.spotHealId", it) }
                 }
             }
         }
@@ -58,13 +79,52 @@ internal class EditorDraftStore(private val directory: File) {
             val count = required("$prefix.count").toInt().also { require(it in 0..100) }
             return List(count) { index ->
                 val key = "$prefix.$index"
-                AdjustmentDraftStep(decode(required("$key.value")), GeometryRatio.valueOf(required("$key.ratio")),
-                    flag("$key.portrait"), lock("$key.lockedRatio"), flag("$key.grid"), flag("$key.pair"))
+                AdjustmentDraftStep(
+                    value = decode(required("$key.value")),
+                    ratio = GeometryRatio.valueOf(required("$key.ratio")),
+                    portrait = flag("$key.portrait"),
+                    lockedRatio = lock("$key.lockedRatio"),
+                    grid = flag("$key.grid"),
+                    includesPair = flag("$key.pair"),
+                    activeMaskLayerId = values.getProperty("$key.maskLayerId"),
+                    activeMaskComponentId = values.getProperty("$key.maskComponentId"),
+                    maskToolMode = values.getProperty("$key.maskToolMode") ?: "linear_gradient",
+                    activeSpotHealId = values.getProperty("$key.spotHealId"),
+                )
             }
         }
-        return AdjustmentDraft(AdjustmentGroup.valueOf(required("group")), original, decode(required("value")),
-            GeometryRatio.valueOf(required("ratio")), flag("portrait"), aspect("originalAspect"), aspect("canvasAspect"),
-            lock("lockedRatio"), flag("grid"), flag("pair"), history("undo"), history("redo"), flag("interacting"))
+        return AdjustmentDraft(
+            group = AdjustmentGroup.valueOf(required("group")),
+            original = original,
+            value = decode(required("value")),
+            geometryRatio = GeometryRatio.valueOf(required("ratio")),
+            geometryPortrait = flag("portrait"),
+            geometryOriginalAspect = aspect("originalAspect"),
+            geometryCanvasAspect = aspect("canvasAspect"),
+            geometryLockedRatio = lock("lockedRatio"),
+            geometryGrid = flag("grid"),
+            includesPair = flag("pair"),
+            undoSteps = history("undo"),
+            redoSteps = history("redo"),
+            interacting = flag("interacting"),
+            activeMaskLayerId = values.getProperty("maskLayerId"),
+            activeMaskComponentId = values.getProperty("maskComponentId"),
+            maskToolMode = values.getProperty("maskToolMode") ?: "linear_gradient",
+            maskOverlayVisible = values.getProperty("maskOverlayVisible")?.toBooleanStrictOrNull() ?: true,
+            brushRadius = values.getProperty("brushRadius")?.toFloatOrNull()?.coerceIn(0.0005f, 0.5f) ?: 0.05f,
+            brushFeather = values.getProperty("brushFeather")?.toFloatOrNull()?.coerceIn(0f, 100f) ?: 50f,
+            brushFlow = values.getProperty("brushFlow")?.toFloatOrNull()?.coerceIn(0f, 100f) ?: 100f,
+            brushDensity = values.getProperty("brushDensity")?.toFloatOrNull()?.coerceIn(0f, 100f) ?: 100f,
+            brushAutoMask = values.getProperty("brushAutoMask")?.toBooleanStrictOrNull() ?: false,
+            brushErase = values.getProperty("brushErase")?.toBooleanStrictOrNull() ?: false,
+            activeSpotHealId = values.getProperty("spotHealId"),
+            spotHealMode = values.getProperty("spotHealMode") ?: "heal",
+            spotHealShape = values.getProperty("spotHealShape") ?: "circle",
+            spotHealSourceMode = values.getProperty("spotHealSourceMode") ?: "auto",
+            spotHealRadius = values.getProperty("spotHealRadius")?.toFloatOrNull()?.coerceIn(0.0005f, 0.25f) ?: 0.03f,
+            spotHealFeather = values.getProperty("spotHealFeather")?.toFloatOrNull()?.coerceIn(0f, 100f) ?: 50f,
+            spotHealOpacity = values.getProperty("spotHealOpacity")?.toFloatOrNull()?.coerceIn(0f, 100f) ?: 100f,
+        )
     }
 
     fun clear(identity: PhotoIdentity) {

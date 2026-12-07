@@ -5111,6 +5111,200 @@
     "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。": {
       "formats": [],
       "source": "以下模型仅限非商业用途，各自沿用原作者的许可，不适用 RawLab 的 GPL 许可。"
+    },
+    "HDR 模式暂不支持局部蒙版与污点修复": {
+      "formats": [],
+      "source": "HDR 模式暂不支持局部蒙版与污点修复"
+    },
+    "{0} 个图层": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "{0} 个图层"
+    },
+    "{0} 处": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "{0} 处"
+    },
+    "上移": {
+      "formats": [],
+      "source": "上移"
+    },
+    "下移": {
+      "formats": [],
+      "source": "下移"
+    },
+    "不透明度": {
+      "formats": [],
+      "source": "不透明度"
+    },
+    "交集": {
+      "formats": [],
+      "source": "交集"
+    },
+    "亮度范围": {
+      "formats": [],
+      "source": "亮度范围"
+    },
+    "仿制": {
+      "formats": [],
+      "source": "仿制"
+    },
+    "低端羽化": {
+      "formats": [],
+      "source": "低端羽化"
+    },
+    "低端阈值": {
+      "formats": [],
+      "source": "低端阈值"
+    },
+    "低饱和保护": {
+      "formats": [],
+      "source": "低饱和保护"
+    },
+    "修复": {
+      "formats": [],
+      "source": "修复"
+    },
+    "减去": {
+      "formats": [],
+      "source": "减去"
+    },
+    "切换叠加显示 (O)": {
+      "formats": [],
+      "source": "切换叠加显示 (O)"
+    },
+    "反转": {
+      "formats": [],
+      "source": "反转"
+    },
+    "图层 {0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "图层 {0}"
+    },
+    "图层名称": {
+      "formats": [],
+      "source": "图层名称"
+    },
+    "密度": {
+      "formats": [],
+      "source": "密度"
+    },
+    "局部": {
+      "formats": [],
+      "source": "局部"
+    },
+    "局部编辑": {
+      "formats": [],
+      "source": "局部编辑"
+    },
+    "局部蒙版": {
+      "formats": [],
+      "source": "局部蒙版"
+    },
+    "局部调整": {
+      "formats": [],
+      "source": "局部调整"
+    },
+    "径向 X 半径": {
+      "formats": [],
+      "source": "径向 X 半径"
+    },
+    "径向 Y 半径": {
+      "formats": [],
+      "source": "径向 Y 半径"
+    },
+    "径向渐变": {
+      "formats": [],
+      "source": "径向渐变"
+    },
+    "擦除": {
+      "formats": [],
+      "source": "擦除"
+    },
+    "新建蒙版": {
+      "formats": [],
+      "source": "新建蒙版"
+    },
+    "明度范围": {
+      "formats": [],
+      "source": "明度范围"
+    },
+    "显示/隐藏": {
+      "formats": [],
+      "source": "显示/隐藏"
+    },
+    "显示蒙版叠加": {
+      "formats": [],
+      "source": "显示蒙版叠加"
+    },
+    "暂无修复点": {
+      "formats": [],
+      "source": "暂无修复点"
+    },
+    "暂无蒙版图层": {
+      "formats": [],
+      "source": "暂无蒙版图层"
+    },
+    "污点 {0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "污点 {0}"
+    },
+    "污点修复": {
+      "formats": [],
+      "source": "污点修复"
+    },
+    "流量": {
+      "formats": [],
+      "source": "流量"
+    },
+    "添加": {
+      "formats": [],
+      "source": "添加"
+    },
+    "画笔": {
+      "formats": [],
+      "source": "画笔"
+    },
+    "笔画 {0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "笔画 {0}"
+    },
+    "线性渐变": {
+      "formats": [],
+      "source": "线性渐变"
+    },
+    "组件": {
+      "formats": [],
+      "source": "组件"
+    },
+    "自动蒙版": {
+      "formats": [],
+      "source": "自动蒙版"
+    },
+    "重置全部": {
+      "formats": [],
+      "source": "重置全部"
+    },
+    "颜色范围": {
+      "formats": [],
+      "source": "颜色范围"
+    },
+    "高端羽化": {
+      "formats": [],
+      "source": "高端羽化"
+    },
+    "高端阈值": {
+      "formats": [],
+      "source": "高端阈值"
     }
   },
   "overrides": {
@@ -6951,6 +7145,134 @@
       "fr": "Plus d’outils",
       "ja": "その他のツール",
       "es": "Más herramientas"
+    },
+    "HDR 模式暂不支持局部蒙版与污点修复": {
+      "zh-Hans": "HDR 模式暂不支持局部蒙版与污点修复",
+      "en": "Local masks and spot heal are unavailable in HDR mode.",
+      "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
+      "fr": "Les masques locaux et le correcteur localisé ne sont pas disponibles en mode HDR.",
+      "ja": "HDR モードでは部分マスクとスポット修復を使用できません。",
+      "es": "Las máscaras locales y la corrección puntual no están disponibles en modo HDR."
+    },
+    "低端阈值": {
+      "zh-Hans": "低端阈值",
+      "en": "Low Threshold",
+      "de": "Unterer Schwellenwert",
+      "fr": "Seuil bas",
+      "ja": "下限しきい値",
+      "es": "Umbral inferior"
+    },
+    "切换叠加显示 (O)": {
+      "zh-Hans": "切换叠加显示 (O)",
+      "en": "Toggle Overlay (O)",
+      "de": "Überlagerung umschalten (O)",
+      "fr": "Basculer l'incrustation (O)",
+      "ja": "オーバーレイ切替 (O)",
+      "es": "Alternar superposición (O)"
+    },
+    "图层 {0}": {
+      "zh-Hans": "图层 {0}",
+      "en": "Layer {0}",
+      "de": "Ebene {0}",
+      "fr": "Calque {0}",
+      "ja": "レイヤー {0}",
+      "es": "Capa {0}"
+    },
+    "图层名称": {
+      "zh-Hans": "图层名称",
+      "en": "Layer Name",
+      "de": "Ebenenname",
+      "fr": "Nom du calque",
+      "ja": "レイヤー名",
+      "es": "Nombre de capa"
+    },
+    "局部": {
+      "zh-Hans": "局部",
+      "en": "Local",
+      "de": "Lokal",
+      "fr": "Local",
+      "ja": "部分",
+      "es": "Local"
+    },
+    "局部编辑": {
+      "zh-Hans": "局部编辑",
+      "en": "Local Adjustments",
+      "de": "Lokale Anpassungen",
+      "fr": "Réglages locaux",
+      "ja": "部分補正",
+      "es": "Ajustes locales"
+    },
+    "径向 X 半径": {
+      "zh-Hans": "径向 X 半径",
+      "en": "Radius X",
+      "de": "Radius X",
+      "fr": "Rayon X",
+      "ja": "半径 X",
+      "es": "Radio X"
+    },
+    "径向 Y 半径": {
+      "zh-Hans": "径向 Y 半径",
+      "en": "Radius Y",
+      "de": "Radius Y",
+      "fr": "Rayon Y",
+      "ja": "半径 Y",
+      "es": "Radio Y"
+    },
+    "显示蒙版叠加": {
+      "zh-Hans": "显示蒙版叠加",
+      "en": "Show Mask Overlay",
+      "de": "Maskenüberlagerung anzeigen",
+      "fr": "Afficher l'incrustation du masque",
+      "ja": "マスクオーバーレイを表示",
+      "es": "Mostrar superposición de máscara"
+    },
+    "暂无修复点": {
+      "zh-Hans": "暂无修复点",
+      "en": "No spots yet",
+      "de": "Noch keine Bereiche",
+      "fr": "Aucune zone pour l'instant",
+      "ja": "修復ポイントはありません",
+      "es": "Sin puntos todavía"
+    },
+    "暂无蒙版图层": {
+      "zh-Hans": "暂无蒙版图层",
+      "en": "No mask layers",
+      "de": "Keine Maskenebenen",
+      "fr": "Aucun calque de masque",
+      "ja": "マスクレイヤーはありません",
+      "es": "Sin capas de máscara"
+    },
+    "污点 {0}": {
+      "zh-Hans": "污点 {0}",
+      "en": "Spot {0}",
+      "de": "Bereich {0}",
+      "fr": "Zone {0}",
+      "ja": "スポット {0}",
+      "es": "Punto {0}"
+    },
+    "笔画 {0}": {
+      "zh-Hans": "笔画 {0}",
+      "en": "Stroke {0}",
+      "de": "Pinselstrich {0}",
+      "fr": "Trait {0}",
+      "ja": "ストローク {0}",
+      "es": "Trazo {0}"
+    },
+    "重置全部": {
+      "zh-Hans": "重置全部",
+      "en": "Reset All",
+      "de": "Alle zurücksetzen",
+      "fr": "Tout réinitialiser",
+      "ja": "すべてリセット",
+      "es": "Restablecer todo"
+    },
+    "高端阈值": {
+      "zh-Hans": "高端阈值",
+      "en": "High Threshold",
+      "de": "Oberer Schwellenwert",
+      "fr": "Seuil haut",
+      "ja": "上限しきい値",
+      "es": "Umbral superior"
     }
   }
 }

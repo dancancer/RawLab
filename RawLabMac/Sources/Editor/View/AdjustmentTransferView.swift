@@ -11,6 +11,8 @@ struct AdjustmentTransferView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scope = "custom"
     @State private var fields = AdjustmentTransferField.common
+    @State private var includeMasks = false
+    @State private var includeHeal = false
     @State private var targets: [URL] = []
     @State private var payload: AdjustmentTransferPayload?
     @State private var prepared: PreparedAdjustmentTransfer?
@@ -30,7 +32,13 @@ struct AdjustmentTransferView: View {
 
     private var title: String { L10n.text(preset != nil ? "应用预设" : kind == .copy ? "复制调整" : kind == .paste ? "粘贴调整" : kind == .synchronize ? "应用调整并保存到所选照片" : "本次会话历史") }
     private var selectedScope: AdjustmentTransferScope {
-        scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields)
+        let masks = !model.settings.isHDREditing && includeMasks
+        let heal = !model.settings.isHDREditing && includeHeal
+        switch scope {
+        case "all": return .all(includeMasks: masks, includeHeal: heal)
+        case "modified": return .modified(includeMasks: masks, includeHeal: heal)
+        default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+        }
     }
     private var scopePreview: Result<AdjustmentTransferPayload, Error> {
         Result { try model.previewAdjustmentPayload(scope: selectedScope) }
@@ -62,7 +70,11 @@ struct AdjustmentTransferView: View {
         .onAppear {
             guard !initialized else { return }
             initialized = true
-            if kind == .copy { fields=model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common }
+            if kind == .copy {
+                fields = model.settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+                includeMasks = false
+                includeHeal = false
+            }
             if kind == .paste || kind == .synchronize {
                 payload = preset?.payload ?? model.adjustmentSheetPayload ?? model.adjustmentClipboard
                 targets = preset != nil ? model.file.map { [$0] } ?? [] : model.adjustmentSheetTargets ?? model.file.map { [$0] } ?? []
@@ -78,6 +90,12 @@ struct AdjustmentTransferView: View {
         .onChange(of: model.sourceRevision) { _, _ in
             if kind == .paste || kind == .synchronize { close() }
         }
+        .onChange(of: model.settings.isHDREditing) { _, isHDR in
+            if isHDR {
+                includeMasks = false
+                includeHeal = false
+            }
+        }
         .onDisappear {
             invalidatePreparation(); model.adjustmentSheetPayload = nil; model.adjustmentSheetTargets = nil
             model.adjustmentSheetExcludedSource = nil; model.adjustmentSheetExcludedIdentity = nil; model.pendingAdjustmentHistory = nil
@@ -88,7 +106,17 @@ struct AdjustmentTransferView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(model.file?.lastPathComponent ?? "").font(.headline)
             Text(model.file?.deletingLastPathComponent().path ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            AdjustmentScopeEditor(scope:$scope,fields:$fields,preview:scopePreview,lookName:model.adjustmentSummaryLookName,errorMessage: { model.adjustmentErrorMessage($0) },allowed:model.adjustmentTransferFields)
+            AdjustmentScopeEditor(
+                scope: $scope,
+                fields: $fields,
+                preview: scopePreview,
+                lookName: model.adjustmentSummaryLookName,
+                errorMessage: { model.adjustmentErrorMessage($0) },
+                allowed: model.adjustmentTransferFields,
+                includeMasks: $includeMasks,
+                includeHeal: $includeHeal,
+                allowsLocalEdits: !model.settings.isHDREditing
+            )
             HStack {
                 Spacer()
                 Button(L10n.text("复制调整")) {
@@ -104,7 +132,7 @@ struct AdjustmentTransferView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let payload {
                 HStack {
-                    Text(L10n.format("来源：%@ · %@ 项调整", sourceName(payload), String(payload.fields.count)))
+                    Text(L10n.format("来源：%@ · %@ 项调整", sourceName(payload), String(AdjustmentTransferSummary(payload: payload).count)))
                     if payload.source.identifier.hasPrefix("/") {
                         PhotoLocationButton(url: URL(fileURLWithPath: payload.source.identifier))
                     }

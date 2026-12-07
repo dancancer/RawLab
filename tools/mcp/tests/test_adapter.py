@@ -1361,6 +1361,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         adj_keys = sync_schema["properties"]["adjustments"]["x_v014_adjustment_keys"]
         for key in ("texture", "calibration", "point_color", "selective_color", "bw", "sharpen_v2", "film_optics", "photo_effects", "lens_correction"):
             self.assertIn(key, adj_keys)
+        v016_keys = sync_schema["properties"]["adjustments"]["x_v016_adjustment_keys"]
+        self.assertEqual(v016_keys, ["local_masks", "spot_heal"])
         parsed_sync = SyncPhotoEditArguments(
             photo_path="/photos/portrait.ARW",
             adjustments={
@@ -1368,14 +1370,60 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
                 "calibration": {"red_hue": 4.0},
                 "point_color": None,
                 "sharpen_v2": {"luminance_v2": True, "masking": 65.0},
+                "local_masks": {"layers": [{"id": "l1", "enabled": True, "components": [], "adjustments": {"exposure_ev": 0.25}}]},
+                "spot_heal": {"items": [{"id": "s1", "mode": "heal", "shape": "circle", "source_mode": "auto", "radius": 0.02, "target": {"x": 0.5, "y": 0.5}}]},
             },
         )
         self.assertIsNone(parsed_sync.adjustments["point_color"])
+        self.assertIn("local_masks", parsed_sync.adjustments)
+        self.assertIn("spot_heal", parsed_sync.adjustments)
 
-        # Tool descriptions reflect v0.14.0 darkroom capabilities
+        # Tool descriptions reflect v0.14.0 & v0.16.0 capabilities
         self.assertIn("point_color", READ_ONLY_TOOL_SPECS["diagnose_image"][2])
         self.assertIn("v0.14.0", GUI_SYNC_TOOL_SPECS["save_preset"][2])
         self.assertIn("v0.14.0", GUI_SYNC_TOOL_SPECS["sync_photo_edit"][2])
+        self.assertIn("local_masks", GUI_SYNC_TOOL_SPECS["sync_photo_edit"][2])
+
+    async def test_v22_recipe_staging_and_capability_gate(self):
+        document = json.loads(self.recipe_path.read_text(encoding="utf-8"))
+        document.update({
+            "schema_version": 22,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": self.input_path.name, "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.0},
+                "white_balance": {"mode": "camera"},
+                "local_masks": {
+                    "layers": [{
+                        "id": "m1",
+                        "enabled": True,
+                        "components": [{"id": "c1", "kind": "linear_gradient", "linear": {"start": {"x": 0.5, "y": 0.0}, "end": {"x": 0.5, "y": 1.0}}}],
+                        "adjustments": {"exposure_ev": 0.5},
+                    }]
+                },
+                "spot_heal": {
+                    "items": [{"id": "s1", "mode": "heal", "shape": "circle", "source_mode": "auto", "radius": 0.02, "target": {"x": 0.5, "y": 0.5}}]
+                },
+            },
+            "output": {"path": str(self.write_root / "v22-out.png"), "format": "png"},
+        })
+        self.recipe_path.write_text(json.dumps(document), encoding="utf-8")
+
+        legacy = self.adapter(FAKE_VERSIONS="1,2,3,4,5,7,17,18,20")
+        await legacy.start()
+        refused = await legacy.export_photo(self.recipe_path)
+        self.assertFalse(refused.ok)
+        self.assertEqual(refused.error.code, "invalid_argument")
+
+        current = self.adapter(FAKE_VERSIONS="1,2,3,4,5,7,17,18,20,22")
+        await current.start()
+        self.assertTrue((await current.validate_recipe(self.recipe_path)).ok)
+        exported = await current.export_photo(self.recipe_path)
+        self.assertTrue(exported.ok, exported.error)
+        staged = json.loads(self.recipe_log.read_text(encoding="utf-8"))
+        self.assertEqual(staged["schema_version"], 22)
+        self.assertEqual(staged["edits"]["local_masks"], document["edits"]["local_masks"])
+        self.assertEqual(staged["edits"]["spot_heal"], document["edits"]["spot_heal"])
 
     async def test_persistent_worker_reuses_process_and_recovers_on_cancel(self):
         worker_cli = self.root / "worker_cli.py"

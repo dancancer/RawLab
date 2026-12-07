@@ -180,6 +180,9 @@ private enum RFB1Tag: UInt16 {
     case hdrCamDevCameraProfileSha256 = 0x080C
     case hdrCamDevUseAi = 0x080D
     case hdrCamDevProcessingVersion = 0x080E
+
+    case localMasks = 0x0A00
+    case spotHeal = 0x0A01
 }
 
 public struct RFB1CurveShape: Equatable {
@@ -411,6 +414,8 @@ public struct RFB1Snapshot: Equatable {
     public var defringePurpleHue: Float
     public var defringeGreenAmount: Float
     public var defringeGreenHue: Float
+    public var localMasks: LocalMaskStackSettings
+    public var spotHeal: SpotHealSettings
 
     public var hdrProcessingVersion: UInt32
     public var hdrInputType: UInt32
@@ -467,6 +472,8 @@ public struct RFB1Snapshot: Equatable {
         guard state.bwMixer.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidBwMixer) }
         guard state.sharpenV2.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidSharpenV2) }
         guard state.filmOptics.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidFilmOptics) }
+        guard state.localMasks.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidLocalMasks) }
+        guard state.spotHeal.isValid else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidSpotHeal) }
         if let wavelet = state.waveletDenoise {
             guard [wavelet.luma, wavelet.chroma, wavelet.coarse].allSatisfy({ $0.isFinite && (0...100).contains($0) }) else {
                 throw RFB1ParamEncoderError.invalidSnapshot(.invalidWaveletDenoise)
@@ -527,7 +534,7 @@ public struct RFB1Snapshot: Equatable {
             effectiveBlend = nil
         }
 
-        let schemaVer: UInt32 = state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)
+        let schemaVer: UInt32 = state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))
         let sharpeningCode: UInt32 = {
             switch state.outputSharpening {
             case .off: return 0
@@ -656,6 +663,8 @@ public struct RFB1Snapshot: Equatable {
             defringePurpleHue: normalize0(Float(state.lensCorrection.defringePurpleHue)),
             defringeGreenAmount: normalize0(Float(state.lensCorrection.defringeGreenAmount)),
             defringeGreenHue: normalize0(Float(state.lensCorrection.defringeGreenHue)),
+            localMasks: state.localMasks,
+            spotHeal: state.spotHeal,
             hdrProcessingVersion: 9,
             hdrInputType: 0,
             hdrRelativeTemp: 6500,
@@ -807,6 +816,8 @@ public struct RFB1Snapshot: Equatable {
             perspectiveVertical: normalize0(Float(g.perspectiveVertical)),
             lensDistortion: false, lensTca: false, lensVignetting: false, lensAutoCrop: true, lensProfileId: nil,
             defringePurpleAmount: 0, defringePurpleHue: 50, defringeGreenAmount: 0, defringeGreenHue: 50,
+            localMasks: .init(),
+            spotHeal: .init(),
             hdrProcessingVersion: UInt32(version),
             hdrInputType: inputTypeCode,
             hdrRelativeTemp: normalize0(Float(settings.temperature)),
@@ -971,6 +982,12 @@ public enum RFB1ParamEncoder {
             b.addF32(.defringePurpleHue, s.defringePurpleHue)
             b.addF32(.defringeGreenAmount, s.defringeGreenAmount)
             b.addF32(.defringeGreenHue, s.defringeGreenHue)
+            if !s.localMasks.isEmpty {
+                b.addLocalMasks(s.localMasks)
+            }
+            if !s.spotHeal.isEmpty {
+                b.addSpotHeal(s.spotHeal)
+            }
         } else {
             b.addU32(.hdrProcessingVersion, s.hdrProcessingVersion)
             b.addU32(.hdrInputType, s.hdrInputType)
@@ -1137,6 +1154,20 @@ public enum RFB1ParamEncoder {
             if prev.defringePurpleHue != next.defringePurpleHue { b.addF32(.defringePurpleHue, next.defringePurpleHue) }
             if prev.defringeGreenAmount != next.defringeGreenAmount { b.addF32(.defringeGreenAmount, next.defringeGreenAmount) }
             if prev.defringeGreenHue != next.defringeGreenHue { b.addF32(.defringeGreenHue, next.defringeGreenHue) }
+            if prev.localMasks != next.localMasks {
+                if next.localMasks.isEmpty {
+                    b.addNull(.localMasks, .blob)
+                } else {
+                    b.addLocalMasks(next.localMasks)
+                }
+            }
+            if prev.spotHeal != next.spotHeal {
+                if next.spotHeal.isEmpty {
+                    b.addNull(.spotHeal, .blob)
+                } else {
+                    b.addSpotHeal(next.spotHeal)
+                }
+            }
         } else {
             if prev.hdrProcessingVersion != next.hdrProcessingVersion { b.addU32(.hdrProcessingVersion, next.hdrProcessingVersion) }
             if prev.hdrInputType != next.hdrInputType { b.addU32(.hdrInputType, next.hdrInputType) }
@@ -1405,6 +1436,152 @@ private struct FrameWriter {
         appendF32(&buf, chroma)
         appendF32(&buf, coarse)
         addBlob(.waveletDenoise, buf)
+    }
+
+    mutating func addLocalMasks(_ localMasks: LocalMaskStackSettings) {
+        var buf = Data()
+        appendU32(&buf, 1) // kLocalMasksBlobVersion
+        appendU32(&buf, UInt32(localMasks.layers.count))
+        for layer in localMasks.layers {
+            appendLabel(&buf, layer.id)
+            appendLabel(&buf, layer.name)
+            let flags: UInt8 = (layer.enabled ? 0x01 : 0) | (layer.inverted ? 0x02 : 0)
+            buf.append(flags)
+            appendF32(&buf, Float(layer.amount))
+            appendU32(&buf, UInt32(layer.components.count))
+            for comp in layer.components {
+                appendLabel(&buf, comp.id)
+                let kindCode: UInt32
+                switch comp.kind {
+                case .linearGradient: kindCode = 0
+                case .radialGradient: kindCode = 1
+                case .brush: kindCode = 2
+                case .luminanceRange: kindCode = 3
+                case .colorRange: kindCode = 4
+                case .lowSatProtect: kindCode = 5
+                }
+                appendU32(&buf, kindCode)
+                let opCode: UInt32
+                switch comp.op {
+                case .add: opCode = 0
+                case .subtract: opCode = 1
+                case .intersect: opCode = 2
+                }
+                appendU32(&buf, opCode)
+                let cflags: UInt8 = (comp.enabled ? 0x01 : 0) | (comp.inverted ? 0x02 : 0)
+                buf.append(cflags)
+                appendF32(&buf, Float(comp.opacity))
+                switch comp.payload {
+                case .linear(let l):
+                    appendF32(&buf, Float(l.start.x))
+                    appendF32(&buf, Float(l.start.y))
+                    appendF32(&buf, Float(l.end.x))
+                    appendF32(&buf, Float(l.end.y))
+                    appendF32(&buf, Float(l.feather))
+                case .radial(let r):
+                    appendF32(&buf, Float(r.center.x))
+                    appendF32(&buf, Float(r.center.y))
+                    appendF32(&buf, Float(r.radiusX))
+                    appendF32(&buf, Float(r.radiusY))
+                    appendF32(&buf, Float(r.rotationDeg))
+                    appendF32(&buf, Float(r.feather))
+                    appendF32(&buf, Float(r.midpoint))
+                case .brush(let brush):
+                    appendU32(&buf, UInt32(brush.strokes.count))
+                    for bs in brush.strokes {
+                        appendF32(&buf, Float(bs.radius))
+                        appendF32(&buf, Float(bs.feather))
+                        appendF32(&buf, Float(bs.flow))
+                        appendF32(&buf, Float(bs.density))
+                        let sflags: UInt8 = (bs.autoMask ? 0x01 : 0) | (bs.erase ? 0x02 : 0)
+                        buf.append(sflags)
+                        appendU32(&buf, UInt32(bs.points.count))
+                        for pt in bs.points {
+                            appendF32(&buf, Float(pt.x))
+                            appendF32(&buf, Float(pt.y))
+                        }
+                    }
+                case .luminanceRange(let lr):
+                    appendF32(&buf, Float(lr.low))
+                    appendF32(&buf, Float(lr.high))
+                    appendF32(&buf, Float(lr.lowFeather))
+                    appendF32(&buf, Float(lr.highFeather))
+                case .colorRange(let cr):
+                    let hue = Float(cr.srcHue)
+                    appendF32(&buf, hue >= 360 ? 0 : hue)
+                    appendF32(&buf, Float(cr.srcSaturation))
+                    appendF32(&buf, Float(cr.srcLuminance))
+                    appendF32(&buf, Float(cr.range))
+                    appendF32(&buf, Float(cr.hueRange))
+                    appendF32(&buf, Float(cr.satRange))
+                    appendF32(&buf, Float(cr.lumRange))
+                case .lowSatProtect(let lsp):
+                    appendF32(&buf, Float(lsp.threshold))
+                    appendF32(&buf, Float(lsp.feather))
+                    appendF32(&buf, Float(lsp.strength))
+                }
+            }
+            let adj = layer.adjustments
+            appendF32(&buf, Float(adj.exposureEv))
+            appendF32(&buf, Float(adj.contrast))
+            appendF32(&buf, Float(adj.highlights))
+            appendF32(&buf, Float(adj.shadows))
+            appendF32(&buf, Float(adj.blackPoint))
+            appendF32(&buf, Float(adj.whitePoint))
+            appendF32(&buf, Float(adj.temperature))
+            appendF32(&buf, Float(adj.tint))
+            appendF32(&buf, Float(adj.saturation))
+            appendF32(&buf, Float(adj.hueShift))
+            appendF32(&buf, Float(adj.texture))
+            appendF32(&buf, Float(adj.clarity))
+            appendF32(&buf, Float(adj.dehaze))
+            appendF32(&buf, Float(adj.sharpening))
+            appendF32(&buf, Float(adj.denoise))
+            let tcMode: UInt32 = adj.toneCurve.mode == .custom ? 1 : 0
+            appendU32(&buf, tcMode)
+            let tcCount: UInt32 = tcMode == 1 ? UInt32(min(adj.toneCurve.points.count, 33)) : 0
+            appendU32(&buf, tcCount)
+            for pt in adj.toneCurve.points.prefix(Int(tcCount)) {
+                appendF64(&buf, pt.x)
+                appendF64(&buf, pt.y)
+            }
+        }
+        addBlob(.localMasks, buf)
+    }
+
+    mutating func addSpotHeal(_ spotHeal: SpotHealSettings) {
+        var buf = Data()
+        appendU32(&buf, 1) // kSpotHealBlobVersion
+        appendU32(&buf, UInt32(spotHeal.items.count))
+        for item in spotHeal.items {
+            appendLabel(&buf, item.id)
+            buf.append(item.mode == .clone ? 1 : 0)
+            buf.append(item.shape == .stroke ? 1 : 0)
+            buf.append(item.sourceMode == .manual ? 1 : 0)
+            buf.append(item.enabled ? 1 : 0)
+            appendF32(&buf, Float(item.radius))
+            appendF32(&buf, Float(item.feather))
+            appendF32(&buf, Float(item.opacity))
+            appendF32(&buf, Float(item.target.x))
+            appendF32(&buf, Float(item.target.y))
+            appendF32(&buf, Float(item.source.x))
+            appendF32(&buf, Float(item.source.y))
+            let pts = item.shape == .stroke ? item.points : []
+            appendU32(&buf, UInt32(pts.count))
+            for pt in pts {
+                appendF32(&buf, Float(pt.x))
+                appendF32(&buf, Float(pt.y))
+            }
+        }
+        addBlob(.spotHeal, buf)
+    }
+
+    private func appendLabel(_ d: inout Data, _ s: String) {
+        let utf8 = Array(s.utf8)
+        appendU32(&d, UInt32(utf8.count))
+        if !utf8.isEmpty {
+            d.append(contentsOf: utf8)
+        }
     }
 
     func build() -> Data {

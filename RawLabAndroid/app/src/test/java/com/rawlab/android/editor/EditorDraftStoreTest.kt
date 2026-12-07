@@ -42,4 +42,82 @@ class EditorDraftStoreTest {
             assertEquals(1f, base.saturation)
         } finally { directory.deleteRecursively() }
     }
+
+    @Test fun preservesLocalMasksAndSpotHealWorkspaceStateAcrossReload() {
+        val directory = Files.createTempDirectory("v22-draft").toFile()
+        try {
+            val store = EditorDraftStore(directory)
+            val identity = PhotoIdentity("content://photos/v22")
+            val base = EditSettings(exposure = 0.25f)
+            val layer = com.rawlab.android.settings.LocalMaskLayer(
+                id = "layer-1",
+                name = "Sky",
+                components = listOf(
+                    com.rawlab.android.settings.LocalMaskComponent(
+                        id = "comp-1",
+                        kind = com.rawlab.android.settings.MaskComponentKind.RADIAL_GRADIENT,
+                    ),
+                ),
+                adjustments = com.rawlab.android.settings.LocalMaskAdjustments(exposureEv = -0.8f),
+            )
+            val maskDraft = AdjustmentDraft.begin(AdjustmentGroup.LOCAL_MASKS, base)
+                .update(base.copy(localMasks = com.rawlab.android.settings.LocalMaskStackSettings(listOf(layer))))
+                .withMaskSelection(
+                    layerId = "layer-1",
+                    componentId = "comp-1",
+                    toolMode = "brush",
+                    overlayVisible = false,
+                )
+                .withMaskBrushWorkspace(
+                    radius = 0.12f,
+                    feather = 72f,
+                    flow = 65f,
+                    density = 88f,
+                    autoMask = true,
+                    erase = true,
+                )
+            store.save(identity, "fp-1", maskDraft)
+            val restoredMask = store.load(identity, "fp-1", base)
+            assertEquals(maskDraft, restoredMask)
+            assertEquals("layer-1", restoredMask?.activeMaskLayerId)
+            assertEquals("comp-1", restoredMask?.activeMaskComponentId)
+            assertEquals("brush", restoredMask?.maskToolMode)
+            assertEquals(false, restoredMask?.maskOverlayVisible)
+            assertEquals(0.12f, restoredMask?.brushRadius ?: -1f, 1e-6f)
+            assertEquals(72f, restoredMask?.brushFeather ?: -1f, 1e-6f)
+            assertEquals(65f, restoredMask?.brushFlow ?: -1f, 1e-6f)
+            assertEquals(88f, restoredMask?.brushDensity ?: -1f, 1e-6f)
+            assertEquals(true, restoredMask?.brushAutoMask)
+            assertEquals(true, restoredMask?.brushErase)
+            assertTrue(restoredMask?.value?.localMasks?.layers?.single()?.components?.single()?.brush?.strokes?.isEmpty() == true)
+
+            val spot = com.rawlab.android.settings.SpotHealItem(
+                id = "spot-1",
+                mode = com.rawlab.android.settings.SpotHealMode.CLONE,
+                shape = com.rawlab.android.settings.SpotHealShape.CIRCLE,
+                sourceMode = com.rawlab.android.settings.SpotHealSourceMode.MANUAL,
+                target = com.rawlab.android.settings.MaskPoint(0.4f, 0.5f),
+                source = com.rawlab.android.settings.MaskPoint(0.6f, 0.5f),
+            )
+            val spotDraft = AdjustmentDraft.begin(AdjustmentGroup.SPOT_HEAL, base)
+                .update(base.copy(spotHeal = com.rawlab.android.settings.SpotHealSettings(listOf(spot))))
+                .withSpotHealWorkspace(
+                    activeId = "spot-1",
+                    mode = "clone",
+                    shape = "stroke",
+                    sourceMode = "manual",
+                    radius = 0.08f,
+                    feather = 35f,
+                    opacity = 90f,
+                )
+            store.save(identity, "fp-1", spotDraft)
+            val restoredSpot = store.load(identity, "fp-1", base)
+            assertEquals(spotDraft, restoredSpot)
+            assertEquals("spot-1", restoredSpot?.activeSpotHealId)
+            assertEquals("clone", restoredSpot?.spotHealMode)
+            assertEquals("stroke", restoredSpot?.spotHealShape)
+            assertEquals("manual", restoredSpot?.spotHealSourceMode)
+            assertEquals(0.08f, restoredSpot?.spotHealRadius)
+        } finally { directory.deleteRecursively() }
+    }
 }

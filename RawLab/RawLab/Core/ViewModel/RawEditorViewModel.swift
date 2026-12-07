@@ -16,6 +16,7 @@ final class RawEditorViewModel {
         var basePreviewSurface: IOSurfaceFrame?
         var sharpenMaskPreviewActive = false
         var sharpenMaskOverlay: UIImage?
+        var localMaskOverlayImage: UIImage?
         var detailOverlay: PhotoDetailOverlay?
         var detailTiles: [PhotoDetailOverlay] = []
         var detailBacking: PhotoDetailBacking?
@@ -157,6 +158,13 @@ final class RawEditorViewModel {
         get { canvasState.sharpenMaskOverlay }
         set { canvasState.sharpenMaskOverlay = newValue }
     }
+    var localMaskOverlayImage: UIImage? {
+        get { canvasState.localMaskOverlayImage }
+        set { canvasState.localMaskOverlayImage = newValue }
+    }
+    @ObservationIgnored var localMaskOverlayEpoch: UInt64 = 0
+    @ObservationIgnored var localMaskOverlayCache: [LocalMaskOverlayCacheKey: UIImage] = [:]
+    @ObservationIgnored var localMaskOverlayWorkItem: DispatchWorkItem?
     private let sharpenMaskQueue = DispatchQueue(label: "com.rawlab.sharpen-mask", qos: .userInitiated)
     @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
     @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
@@ -503,6 +511,7 @@ final class RawEditorViewModel {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             clearSharpenMaskPreviewCache()
+            clearLocalMaskOverlayCache()
             closeQuickPresets()
         }
     }
@@ -697,6 +706,7 @@ final class RawEditorViewModel {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             self.clearSharpenMaskPreviewCache()
+            self.clearLocalMaskOverlayCache()
             self.renderQueue.async { [weak self] in
                 self?.processor.clearHDRSessionCache()
                 self?.processor.clearSurfaceCaches()
@@ -709,6 +719,7 @@ final class RawEditorViewModel {
             NotificationCenter.default.removeObserver(memoryWarningObserver)
         }
         clearSharpenMaskPreviewCache()
+        clearLocalMaskOverlayCache()
     }
 
     func clearSharpenMaskPreviewCache() {

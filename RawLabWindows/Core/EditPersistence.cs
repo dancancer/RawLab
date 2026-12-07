@@ -94,6 +94,10 @@ public sealed record AdjustmentSnapshot(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public FilmOpticsSettings? FilmOptics { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalMaskStackSettings? LocalMasks { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public SpotHealSettings? SpotHeal { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public int? ProRAWDecodeVersion { get; init; }
     public Adjustments Restore() => Adjustments.FromSnapshot(this);
     public bool SameAs(AdjustmentSnapshot other) => SettingsVersion == other.SettingsVersion && Processing == other.Processing && X3fMode == other.X3fMode &&
@@ -111,6 +115,8 @@ public sealed record AdjustmentSnapshot(
         (BwMixer ?? new()) == (other.BwMixer ?? new()) &&
         (SharpenV2 ?? new()) == (other.SharpenV2 ?? new()) &&
         (FilmOptics ?? new()) == (other.FilmOptics ?? new()) &&
+        Equals(LocalMasks ?? new(), other.LocalMasks ?? new()) &&
+        Equals(SpotHeal ?? new(), other.SpotHeal ?? new()) &&
         HDR == other.HDR && HDRCameraAIEnabled == other.HDRCameraAIEnabled && ProRAWDecodeVersion == other.ProRAWDecodeVersion &&
         AIDenoiseStrength == other.AIDenoiseStrength;
     internal AdjustmentSnapshot Normalized() => SettingsVersion < CurrentSettingsVersion ? Restore().Capture() : this;
@@ -122,7 +128,12 @@ public sealed record AdjustmentSnapshot(
         restored.ResolveWhiteBalance(wb);
         return restored.Capture();
     }
-    public AdjustmentSnapshot Copy() => this with { Values = (double[])Values.Clone() };
+    public AdjustmentSnapshot Copy() => this with
+    {
+        Values = (double[])Values.Clone(),
+        LocalMasks = LocalMasks?.Copy(),
+        SpotHeal = SpotHeal?.Copy()
+    };
 }
 
 public sealed record OriginalIdentity(string Path, long Length, long Modified, long Created)
@@ -231,7 +242,11 @@ public sealed class EditStore : IDisposable
     private sealed class UnsupportedFutureRegistryException(string message) : Exception(message);
     private sealed record Registry(int Version, Dictionary<string, JsonElement> Records,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        Dictionary<string, JsonElement>? MigrationReceipts = null);
+        Dictionary<string, JsonElement>? MigrationReceipts = null)
+    {
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? UnknownProperties { get; init; }
+    }
     private sealed record CachedRegistry(PathStatStamp Stamp, long Epoch, OriginalIdentity Identity, Registry Registry);
     private static readonly ConcurrentDictionary<string, long> PathEpochs = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, object> NativeProcessGates = new(StringComparer.OrdinalIgnoreCase);
@@ -710,7 +725,14 @@ public sealed class EditStore : IDisposable
                     throw new InvalidDataException(Loc.Text("本地记录损坏。"));
             }
         }
-        return new(1,records,receipts);
+        Dictionary<string, JsonElement>? unknownProperties = null;
+        foreach (var entry in root.EnumerateObject())
+        {
+            if (entry.Name is "Version" or "Records" or "MigrationReceipts" or "Revisions") continue;
+            unknownProperties ??= new(StringComparer.Ordinal);
+            unknownProperties[entry.Name] = entry.Value.Clone();
+        }
+        return new(1, records, receipts) { UnknownProperties = unknownProperties };
     }
 
     private static bool IsCorruptEntryException(Exception error) => error is
@@ -1021,6 +1043,8 @@ public sealed class EditStore : IDisposable
                     if (sEl.TryGetProperty("bwMixer", out var bw)) winSettings["BwMixer"] = bw.Clone();
                     if (sEl.TryGetProperty("sharpenV2", out var sv2)) winSettings["SharpenV2"] = sv2.Clone();
                     if (sEl.TryGetProperty("filmOptics", out var fo)) winSettings["FilmOptics"] = fo.Clone();
+                    if (sEl.TryGetProperty("localMasks", out var lm) || sEl.TryGetProperty("local_masks", out lm)) winSettings["LocalMasks"] = lm.Clone();
+                    if (sEl.TryGetProperty("spotHeal", out var sh) || sEl.TryGetProperty("spot_heal", out sh)) winSettings["SpotHeal"] = sh.Clone();
                     if (sEl.TryGetProperty("hdr", out var hd)) winSettings["HDR"] = hd.Clone();
                 }
             }
@@ -1033,6 +1057,41 @@ public sealed class EditStore : IDisposable
         }
         return JsonSerializer.SerializeToElement(new { Identity = winId, Settings = winSettings, Look = look });
     }
+    private static readonly HashSet<string> KnownSavedEditKeys = new(StringComparer.Ordinal)
+    {
+        "Identity", "Settings", "Look"
+    };
+
+    private static readonly HashSet<string> KnownSnapshotKeys = new(
+        typeof(AdjustmentSnapshot).GetProperties().Select(p => p.Name)
+            .Concat(["SchemaVersion", "schemaVersion", "schema_version"]),
+        StringComparer.Ordinal);
+
+    private static JsonElement MergePreservedUnknownProperties(JsonElement serialized, JsonElement previousRaw)
+    {
+        if (serialized.ValueKind != JsonValueKind.Object || previousRaw.ValueKind != JsonValueKind.Object)
+            return serialized;
+        var rootNode = System.Text.Json.Nodes.JsonNode.Parse(serialized.GetRawText())!.AsObject();
+        var changed = false;
+        foreach (var prop in previousRaw.EnumerateObject())
+        {
+            if (KnownSavedEditKeys.Contains(prop.Name) || rootNode.ContainsKey(prop.Name)) continue;
+            rootNode[prop.Name] = System.Text.Json.Nodes.JsonNode.Parse(prop.Value.GetRawText());
+            changed = true;
+        }
+        if (previousRaw.TryGetProperty("Settings", out var prevSettings) && prevSettings.ValueKind == JsonValueKind.Object &&
+            rootNode["Settings"] is System.Text.Json.Nodes.JsonObject nextSettings)
+        {
+            foreach (var prop in prevSettings.EnumerateObject())
+            {
+                if (KnownSnapshotKeys.Contains(prop.Name) || nextSettings.ContainsKey(prop.Name)) continue;
+                nextSettings[prop.Name] = System.Text.Json.Nodes.JsonNode.Parse(prop.Value.GetRawText());
+                changed = true;
+            }
+        }
+        return changed ? JsonSerializer.SerializeToElement(rootNode) : serialized;
+    }
+
     private static PhotoEditState ReadRecord(Registry registry,OriginalIdentity identity) => new(identity,
         registry.Records.TryGetValue(identity.Path,out var raw) && ParseSavedEdit(raw) is var edit && edit.Identity.SameFile(identity) ? edit.Copy() : null);
 
@@ -1058,9 +1117,15 @@ public sealed class EditStore : IDisposable
             if(!recordUnchanged)
             {
                 if(edit==null)records.Remove(identity.Path);
-                else records[identity.Path]=JsonSerializer.SerializeToElement(edit.Copy());
+                else
+                {
+                    var serialized = JsonSerializer.SerializeToElement(edit.Copy());
+                    if (records.TryGetValue(identity.Path, out var previousRaw))
+                        serialized = MergePreservedUnknownProperties(serialized, previousRaw);
+                    records[identity.Path] = serialized;
+                }
             }
-            WriteAndCacheRegistry(new Registry(1,records,receipts));
+            WriteAndCacheRegistry(new Registry(1, records, receipts) { UnknownProperties = registry.UnknownProperties });
             saved=new(identity,edit?.Copy());
         }
         NotifyChanged(saved);
@@ -1149,7 +1214,7 @@ public sealed class EditStore : IDisposable
                 changed |= receipts.Remove(identity.Path);
                 if(receipts.Count == 0)receipts = null;
             }
-            if(changed)WriteAndCacheRegistry(new Registry(1,records,receipts));
+            if(changed)WriteAndCacheRegistry(new Registry(1,records,receipts) { UnknownProperties = registry.UnknownProperties });
             cleared=new(identity,null);
         }
         if(changed)NotifyChanged(cleared);
@@ -1237,9 +1302,12 @@ public sealed class EditStore : IDisposable
             ? new Dictionary<string,JsonElement>(StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string,JsonElement>(registry.MigrationReceipts,StringComparer.OrdinalIgnoreCase);
         var receipt=new ProcessingMigrationReceipt(expectedIdentity,expectedBefore.Copy(),candidate.Copy(),status);
-        records[expectedIdentity.Path]=JsonSerializer.SerializeToElement(candidate.Copy());
+        var serializedMig = JsonSerializer.SerializeToElement(candidate.Copy());
+        if (records.TryGetValue(expectedIdentity.Path, out var prevMigRaw))
+            serializedMig = MergePreservedUnknownProperties(serializedMig, prevMigRaw);
+        records[expectedIdentity.Path] = serializedMig;
         receipts[expectedIdentity.Path]=JsonSerializer.SerializeToElement(receipt);
-        WriteAndCacheRegistry(new Registry(1,records,receipts));
+        WriteAndCacheRegistry(new Registry(1,records,receipts) { UnknownProperties = registry.UnknownProperties });
         saved=new(expectedIdentity,candidate.Copy());
         }
         NotifyChanged(saved);
@@ -1286,9 +1354,12 @@ public sealed class EditStore : IDisposable
         if (!current.SameAs(expectedCurrent)) throw new AdjustmentOperationExpiredException();
         var records=new Dictionary<string,JsonElement>(registry.Records,StringComparer.OrdinalIgnoreCase);
         var receipts=new Dictionary<string,JsonElement>(storedReceipts,StringComparer.OrdinalIgnoreCase);
-        records[identity.Path]=JsonSerializer.SerializeToElement(receipt.Before.Copy());
+        var serializedRoll = JsonSerializer.SerializeToElement(receipt.Before.Copy());
+        if (records.TryGetValue(identity.Path, out var prevRollRaw))
+            serializedRoll = MergePreservedUnknownProperties(serializedRoll, prevRollRaw);
+        records[identity.Path] = serializedRoll;
         receipts[identity.Path]=JsonSerializer.SerializeToElement(receipt with { Status=ProcessingMigrationReceipt.RolledBack });
-        WriteAndCacheRegistry(new Registry(1,records,receipts));
+        WriteAndCacheRegistry(new Registry(1,records,receipts) { UnknownProperties = registry.UnknownProperties });
         saved=new(identity,receipt.Before.Copy());
         }
         NotifyChanged(saved);
@@ -1353,9 +1424,13 @@ public sealed class EditStore : IDisposable
                 var identity = OriginalIdentity.Read(input);
                 var edit=new SavedEdit(identity, settings.Copy(), look);
                 if(records.TryGetValue(identity.Path,out var rawPrevious) && ParseSavedEdit(rawPrevious).SameAs(edit))continue;
-                records[identity.Path]=JsonSerializer.SerializeToElement(edit);changed.Add(new(identity,edit));
+                var serialized = JsonSerializer.SerializeToElement(edit);
+                if (records.TryGetValue(identity.Path, out var prevRaw))
+                    serialized = MergePreservedUnknownProperties(serialized, prevRaw);
+                records[identity.Path] = serialized;
+                changed.Add(new(identity,edit));
             }
-            if(changed.Count>0)WriteAndCacheRegistry(new Registry(1,records,updated.MigrationReceipts));
+            if(changed.Count>0)WriteAndCacheRegistry(new Registry(1,records,updated.MigrationReceipts) { UnknownProperties = updated.UnknownProperties });
         }
         foreach(var state in changed)NotifyChanged(state);
     }

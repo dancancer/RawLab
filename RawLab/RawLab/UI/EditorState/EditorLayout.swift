@@ -122,7 +122,7 @@ extension ContentView {
                 Divider().opacity(photoViewing.previewOnly ? 0 : 1)
                 VStack(spacing: 0) {
                     if !isTool {
-                        let itemCount = mobileEditorTools.count + (selectedGroup == .looks ? 1 : 0)
+                        let itemCount = mobileEditorTools.count + (selectedGroup == .looks ? 1 : (selectedGroup == .effects ? 2 : 0))
                         ScrollView {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: EditorLayoutPolicy.toolGridColumns(accessibility: accessibility)), spacing: 4) {
                                 ForEach(mobileEditorTools, id: \.self) { tool in
@@ -166,6 +166,24 @@ extension ContentView {
                                     .accessibilityLabel(L10n.text("我的预设"))
                                     .accessibilityIdentifier("tool.presets")
                                 }
+                                if selectedGroup == .effects {
+                                    localWorkspaceTile(
+                                        title: L10n.text("局部蒙版"),
+                                        symbol: "theatermask.and.paintbrush",
+                                        modified: !settings.isHDREditing && !workingSettings.localMaskSettings.isEmpty,
+                                        accessibility: accessibility,
+                                        identifier: "tool.localMasks",
+                                        tool: .localMasks
+                                    )
+                                    localWorkspaceTile(
+                                        title: L10n.text("污点修复"),
+                                        symbol: "bandage",
+                                        modified: !settings.isHDREditing && !workingSettings.spotHealSettings.isEmpty,
+                                        accessibility: accessibility,
+                                        identifier: "tool.spotHeal",
+                                        tool: .spotHeal
+                                    )
+                                }
                             }.padding(.horizontal, 8).padding(.vertical, 4)
                         }.frame(height: EditorLayoutPolicy.toolGridHeight(side: side, accessibility: accessibility, itemCount: itemCount).map { CGFloat($0) })
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedGroup)
@@ -186,7 +204,7 @@ extension ContentView {
                             adjustmentPanel
                                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { parameterContentHeight = $0 }
                         }
-                        .id("\(currentEditorTool.stableID).\(coordinator.geometryPerspective).\(coordinator.geometryRotation).\(viewModel.quickPresetsVisible)")
+                        .id("\(currentWorkspaceTool.stableID).\(coordinator.geometryPerspective).\(coordinator.geometryRotation).\(viewModel.quickPresetsVisible)")
                         .frame(height: side ? nil : parameterHeight)
                         .modifier(OptionalGeometryObserver(action: testHooks.onPanelLayout.map { hook in
                             { frame in hook(frame, metrics) }
@@ -226,6 +244,35 @@ extension ContentView {
 
             Spacer(minLength: 0)
 
+            if toolWorkspaceOpen && localMasksSelected && !workingSettings.isHDREditing {
+                Button {
+                    coordinator.maskOverlayVisible.toggle()
+                    refreshMaskOverlayIfNeeded(interactive: false)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: coordinator.maskOverlayVisible ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                            .font(.caption.weight(.semibold))
+                        Text(L10n.text("蒙版叠加"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(coordinator.maskOverlayVisible ? Color(red: 1.0, green: 0.25, blue: 0.72) : Color.white)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(Color.black.opacity(0.72), in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(
+                            coordinator.maskOverlayVisible ? Color(red: 1.0, green: 0.25, blue: 0.72) : Color.white.opacity(0.2),
+                            lineWidth: 1
+                        )
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("蒙版叠加"))
+                .accessibilityValue(L10n.text(coordinator.maskOverlayVisible ? "已开启" : "已关闭"))
+                .accessibilityIdentifier("mask.overlay.toggle")
+            }
             if toolWorkspaceOpen && coordinator.adjustmentFine {
                 Button { coordinator.adjustmentFine = false } label: {
                     Text(L10n.text("精细"))
@@ -252,6 +299,16 @@ extension ContentView {
                     Menu {
                         Toggle(L10n.text("精细"), isOn: $coordinator.adjustmentFine).accessibilityIdentifier("editor.fine")
                             .modifier(OptionalGeometryObserver(action: testHooks.onFineToggleFrame))
+                        if localMasksSelected && !workingSettings.isHDREditing {
+                            Toggle(L10n.text("仅显示选中蒙版叠加"), isOn: Binding(
+                                get: { coordinator.maskOverlaySelectedLayerOnly },
+                                set: {
+                                    coordinator.maskOverlaySelectedLayerOnly = $0
+                                    refreshMaskOverlayIfNeeded(interactive: false)
+                                }
+                            ))
+                            .accessibilityIdentifier("mask.overlay.layerOnly")
+                        }
                         if currentEditorTool == .adjustment(.hsl) { Toggle(L10n.text("目标调整"), isOn: $coordinator.hslTargetEnabled) }
                         if currentEditorTool == .adjustment(.toneCurve) { Toggle(L10n.text("目标调整"), isOn: $coordinator.curveTargetEnabled) }
                         Button(L10n.text("我的预设"), action: showQuickPresets)
@@ -284,12 +341,63 @@ extension ContentView {
             quickPresetsVisible: viewModel.quickPresetsVisible,
             selectedGroup: selectedGroup,
             currentTool: currentEditorTool,
+            workspaceTool: currentWorkspaceTool,
             hslChannel: hslChannel,
             gradingZone: coordinator.gradingZone,
             gradingGlobalSelected: coordinator.gradingGlobalSelected,
             isAvailable: available,
-            isModified: resetModified
+            isModified: resetModified,
+            isLocalModified: { scope in
+                switch scope {
+                case .localMasks: return !workingSettings.localMaskSettings.isEmpty
+                case .spotHeal: return !workingSettings.spotHealSettings.isEmpty
+                case .shared(let shared): return resetModified(shared)
+                }
+            }
         )
-        return EditorWorkspaceResetControl(presentation: presentation, onReset: requestEditorReset)
+        return EditorWorkspaceResetControl(
+            presentation: presentation,
+            onReset: requestEditorReset,
+            onLocalReset: requestLocalReset
+        )
+    }
+
+    @ViewBuilder
+    private func localWorkspaceTile(
+        title: String,
+        symbol: String,
+        modified: Bool,
+        accessibility: Bool,
+        identifier: String,
+        tool: IOSEditorWorkspaceTool
+    ) -> some View {
+        let disabledByMode = settings.isHDREditing
+        ZStack {
+            Button {
+                coordinator.geometryPerspective = false
+                coordinator.geometryRotation = false
+                selectWorkspaceTool(tool)
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: symbol).font(.system(size: 21)).frame(height: 24)
+                    Text(title).font(.caption).multilineTextAlignment(.center)
+                    Circle().fill(modified ? Color.yellow : Color.clear).frame(width: 3, height: 3)
+                }
+                .frame(maxWidth: .infinity, minHeight: EditorLayoutPolicy.toolGridMinRowHeight(accessibility: accessibility))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(editorBusy || disabledByMode)
+            .opacity(!editorBusy && disabledByMode ? 0.38 : 1)
+            .accessibilityLabel(title)
+            .accessibilityValue(L10n.text(modified ? "已调整" : "未调整"))
+            .accessibilityIdentifier(identifier)
+            if disabledByMode && !editorBusy {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { coordinator.showToolNotice(L10n.text("HDR 模式暂不支持此工具。")) }
+                    .accessibilityHidden(true)
+            }
+        }
     }
 }

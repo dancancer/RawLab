@@ -36,6 +36,12 @@ struct PhotoCanvas: View {
     var sharpenMaskOverlay: CGImage? = nil
     var detailTiles: [PhotoDetailOverlay] = []
     var onDetailRequest: ((PhotoDetailRequest?) -> Void)? = nil
+    var maskOverlayImage: CGImage? = nil
+    var localEditOverlay: ((_ imageRect: CGRect,
+                             _ onPan: @escaping (CGSize) -> Void,
+                             _ onPanEnd: @escaping () -> Void,
+                             _ onMagnify: @escaping (CGFloat, CGPoint) -> Void,
+                             _ onScrollPan: @escaping (CGSize) -> Void) -> AnyView)? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var dragOrigin: CGPoint?
     @State private var labelRects: [CGRect] = []
@@ -112,6 +118,11 @@ struct PhotoCanvas: View {
                         }
                     }
                     .overlay {
+                        if let maskOverlayImage {
+                            Image(decorative: maskOverlayImage, scale: 1)
+                                .resizable()
+                                .allowsHitTesting(false)
+                        }
                         if let sharpenMaskOverlay { Image(decorative: sharpenMaskOverlay, scale: 1).resizable() }
                         else if clipping, let mask = frame.clipping { Image(decorative: mask, scale: 1).resizable().interpolation(.none) }
                     }.rotationEffect(.degrees(straighten.angle)).offset(x: displayPan.width, y: displayPan.height)
@@ -133,34 +144,42 @@ struct PhotoCanvas: View {
                 .clipped().contentShape(Rectangle())
                 .overlay {
                     if onCropChange == nil {
-                        MacCanvasInput(imageRect: sourceBounds,
-                            excludedRects: labelRects + (beforeFrame != nil && split != nil ?
-                                [CGRect(x: sourceBounds.minX, y: sourceBounds.minY,
-                                    width: sourceBounds.width * (split?.wrappedValue ?? 0) + 12, height: sourceBounds.height)] : []),
-                            target: hslTarget, pinMode: inspectionPinMode, canHold: canHold, onHold: onHold,
-                            onPan: { translation in
-                                if dragOrigin == nil { dragOrigin = viewport.focus }
-                                viewport.moveFocus(from: dragOrigin ?? viewport.focus, translation: translation, displayed: displayedSize)
-                            }, onPanEnd: { dragOrigin = nil }, onDoubleClick: onDoubleClick,
-                            onDoubleClickPoint: onDoubleClickPoint,
-                            onMagnify: { multiplier, location in
-                                let anchor: CGPoint
-                                if sourceBounds.width > 0 && sourceBounds.height > 0 {
-                                    anchor = CGPoint(
-                                        x: min(1, max(0, (location.x - sourceBounds.minX) / sourceBounds.width)),
-                                        y: min(1, max(0, (location.y - sourceBounds.minY) / sourceBounds.height))
-                                    )
-                                } else {
-                                    anchor = CGPoint(x: 0.5, y: 0.5)
-                                }
-                                viewport.zoom(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
-                            },
-                            onScrollPan: { delta in
-                                if viewport.pixelMode || viewport.magnification > 1.001 {
-                                    viewport.panBy(delta: delta, displayed: displayedSize)
-                                }
-                            },
-                            onHover: onInspectionHover, onPin: onInspectionPin)
+                        let panHandler: (CGSize) -> Void = { translation in
+                            if dragOrigin == nil { dragOrigin = viewport.focus }
+                            viewport.moveFocus(from: dragOrigin ?? viewport.focus, translation: translation, displayed: displayedSize)
+                        }
+                        let panEndHandler: () -> Void = { dragOrigin = nil }
+                        let magnifyHandler: (CGFloat, CGPoint) -> Void = { multiplier, location in
+                            let anchor: CGPoint
+                            if sourceBounds.width > 0 && sourceBounds.height > 0 {
+                                anchor = CGPoint(
+                                    x: min(1, max(0, (location.x - sourceBounds.minX) / sourceBounds.width)),
+                                    y: min(1, max(0, (location.y - sourceBounds.minY) / sourceBounds.height))
+                                )
+                            } else {
+                                anchor = CGPoint(x: 0.5, y: 0.5)
+                            }
+                            viewport.zoom(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
+                        }
+                        let scrollPanHandler: (CGSize) -> Void = { delta in
+                            if viewport.pixelMode || viewport.magnification > 1.001 {
+                                viewport.panBy(delta: delta, displayed: displayedSize)
+                            }
+                        }
+                        if let localEditOverlay, hslTarget == nil, !inspectionPinMode {
+                            localEditOverlay(sourceBounds, panHandler, panEndHandler, magnifyHandler, scrollPanHandler)
+                        } else {
+                            MacCanvasInput(imageRect: sourceBounds,
+                                excludedRects: labelRects + (beforeFrame != nil && split != nil ?
+                                    [CGRect(x: sourceBounds.minX, y: sourceBounds.minY,
+                                        width: sourceBounds.width * (split?.wrappedValue ?? 0) + 12, height: sourceBounds.height)] : []),
+                                target: hslTarget, pinMode: inspectionPinMode, canHold: canHold, onHold: onHold,
+                                onPan: panHandler, onPanEnd: panEndHandler, onDoubleClick: onDoubleClick,
+                                onDoubleClickPoint: onDoubleClickPoint,
+                                onMagnify: magnifyHandler,
+                                onScrollPan: scrollPanHandler,
+                                onHover: onInspectionHover, onPin: onInspectionPin)
+                        }
                     }
                 }
                 .overlay {
