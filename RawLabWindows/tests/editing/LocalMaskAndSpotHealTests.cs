@@ -13,7 +13,6 @@ using F = RawLab.Windows.AdjustmentField;
 
 namespace RawLab.Windows.Tests;
 
-[Trait("Category", "Model")]
 [Trait("Suite", "editing")]
 public sealed class LocalMaskAndSpotHealTests
 {
@@ -343,6 +342,7 @@ public sealed class LocalMaskAndSpotHealTests
             var editsPath = Path.Combine(dir, "edits.json");
             var registryNode = JsonNode.Parse(File.ReadAllText(editsPath))!.AsObject();
             registryNode["FutureRegistryMeta"] = "keep-root";
+            registryNode["Revisions"] = new JsonObject { ["legacy"] = 1 };
             var key = OriginalIdentity.Read(photo).Path;
             var recObj = registryNode["Records"]![key]!.AsObject();
             recObj["FutureRecordProp"] = 42;
@@ -364,6 +364,7 @@ public sealed class LocalMaskAndSpotHealTests
 
             var diskAfter = JsonNode.Parse(File.ReadAllText(editsPath))!.AsObject();
             Assert.Equal("keep-root", diskAfter["FutureRegistryMeta"]!.GetValue<string>());
+            Assert.False(diskAfter.ContainsKey("Revisions"));
             Assert.Equal(42, diskAfter["Records"]![key]!["FutureRecordProp"]!.GetValue<int>());
             Assert.Equal("keep-snapshot", diskAfter["Records"]![key]!["Settings"]!["FutureSnapshotProp"]!.GetValue<string>());
 
@@ -525,6 +526,7 @@ public sealed class LocalMaskAndSpotHealTests
     }
 
     [Fact]
+    [Trait("Category", "Native")]
     public void MaskPanelSpotHealPanelAndAbiLayoutWorkWithNativeDll()
     {
         AbiLayoutChecks.Run();

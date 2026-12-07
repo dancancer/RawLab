@@ -728,7 +728,7 @@ public sealed class EditStore : IDisposable
         Dictionary<string, JsonElement>? unknownProperties = null;
         foreach (var entry in root.EnumerateObject())
         {
-            if (entry.Name is "Version" or "Records" or "MigrationReceipts") continue;
+            if (entry.Name is "Version" or "Records" or "MigrationReceipts" or "Revisions") continue;
             unknownProperties ??= new(StringComparer.Ordinal);
             unknownProperties[entry.Name] = entry.Value.Clone();
         }
