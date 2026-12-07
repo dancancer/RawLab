@@ -283,6 +283,7 @@ struct RenderParams {
                hsl.valid() && toneControls.valid() && colorGrading.valid() &&
                calibration.valid() && pointColor.valid() && selectiveColor.valid() &&
                bw.valid() && sharpenV2.valid() && defringe.valid() &&
+               localMasks.valid() && spotHeal.valid() &&
                customCurve.gpuSupported() && !(customCurve.custom() && toneCurve != 0.0f) &&
                channelCurves[0].gpuSupported() && channelCurves[1].gpuSupported() && channelCurves[2].gpuSupported() &&
                parametricCurve.valid() &&

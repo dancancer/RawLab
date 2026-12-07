@@ -822,6 +822,36 @@ void v22LocalMasksAndSpotHealContracts() {
     expectReject(replaceOnce(fullV22, "\"shape\": \"circle\",", "\"shape\": \"circle\", \"points\": [{\"x\": 0.1, \"y\": 0.1}, {\"x\": 0.2, \"y\": 0.2}],"),
                  "spot_heal shape=circle rejects points");
 
+    // 5b. Exact double minimum radius bounds and local tone_curve error path.
+    {
+        std::string minV22 = replaceOnce(fullV22, "\"radius_x\": 0.35, \"radius_y\": 0.22", "\"radius_x\": 0.0001, \"radius_y\": 0.0001");
+        minV22 = replaceOnce(minV22, "\"radius\": 0.04,", "\"radius\": 0.0005,");
+        minV22 = replaceOnce(minV22, "\"radius\": 0.008,", "\"radius\": 0.0005,");
+        sony2fuji::EditRecipe minParsed;
+        std::string minErr;
+        check(sony2fuji::parseEditRecipe(minV22, minParsed, minErr),
+              "exact schema minimum radius bounds (0.0001 radial, 0.0005 brush/spot_heal) accepted: " + minErr);
+
+        expectReject(replaceOnce(fullV22, "\"radius_x\": 0.35", "\"radius_x\": 0.000099999998"),
+                     "radial radius_x=0.000099999998 (< 0.0001) rejected");
+        expectReject(replaceOnce(fullV22, "\"radius_y\": 0.22", "\"radius_y\": 0.000099999998"),
+                     "radial radius_y=0.000099999998 (< 0.0001) rejected");
+        expectReject(replaceOnce(fullV22, "\"radius\": 0.04,", "\"radius\": 0.000499999,"),
+                     "brush radius=0.000499999 (< 0.0005) rejected");
+        expectReject(replaceOnce(fullV22, "\"radius\": 0.008,", "\"radius\": 0.000499999,"),
+                     "spot_heal radius=0.000499999 (< 0.0005) rejected");
+
+        sony2fuji::EditRecipe tcGuard;
+        std::string tcErr;
+        const std::string badLocalTc = replaceOnce(
+            fullV22,
+            "\"tone_curve\": {\"mode\": \"custom\", \"points\": [[0.05, 0.02], [0.5, 0.48], [0.95, 0.92]]}",
+            "\"tone_curve\": {\"mode\": \"legacy\", \"points\": [[0.0, 0.0], [1.0, 1.0]]}");
+        check(!sony2fuji::parseEditRecipe(badLocalTc, tcGuard, tcErr) &&
+                  tcErr.find("edits.local_masks.layers[0].adjustments.tone_curve") != std::string::npos,
+              "local mask tone_curve error reports actual JSON path: " + tcErr);
+    }
+
     // 6. Layer count > 16 rejected on serialize.
     {
         sony2fuji::EditRecipe over = parsed;

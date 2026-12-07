@@ -5,6 +5,7 @@
 #include "core/photo_local_masks.h"
 #include "core/photo_spot_heal.h"
 #include "core/pipeline.h"
+#include "core/render_params.h"
 #include "ffi/session_internal.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
@@ -401,6 +402,29 @@ void testLocalMasksAndSpotHealContracts() {
                 projectSpotHealPointSourceToOutput(3000, 2000, g, hs, hb) &&
                 std::abs(hb.x - 0.5f) < 1e-3f && std::abs(hb.y - 0.5f) < 1e-3f,
             "projectSpotHealPoint output <-> source wrapper round-trip must succeed", __FILE__, __LINE__);
+    }
+
+    // RenderParams::validForGpu() and validateRenderParams() enforce localMasks.valid() and spotHeal.valid().
+    {
+        RenderParams rp{};
+        rp.inputPath = "photo.DNG";
+        rp.localMasks = masks;
+        rp.spotHeal = heal;
+        require(rp.validForGpu(), "RenderParams::validForGpu accepts valid localMasks/spotHeal", __FILE__, __LINE__);
+        require(validateRenderParams(rp, true) == RenderStatus::Ok,
+            "validateRenderParams accepts valid localMasks/spotHeal", __FILE__, __LINE__);
+
+        RenderParams badMaskRp = rp;
+        badMaskRp.localMasks.layers[0].amount = 101.0f;
+        require(!badMaskRp.validForGpu(), "RenderParams::validForGpu rejects invalid localMasks", __FILE__, __LINE__);
+        require(validateRenderParams(badMaskRp, true) == RenderStatus::InvalidArgument,
+            "validateRenderParams rejects invalid localMasks", __FILE__, __LINE__);
+
+        RenderParams badHealRp = rp;
+        badHealRp.spotHeal.items[0].radius = 0.0f;
+        require(!badHealRp.validForGpu(), "RenderParams::validForGpu rejects invalid spotHeal", __FILE__, __LINE__);
+        require(validateRenderParams(badHealRp, true) == RenderStatus::InvalidArgument,
+            "validateRenderParams rejects invalid spotHeal", __FILE__, __LINE__);
     }
 }
 

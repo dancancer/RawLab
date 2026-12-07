@@ -984,6 +984,76 @@ class EditRecipeSchema(unittest.TestCase):
             with self.assertRaises(jsonschema.ValidationError):
                 validator.validate(bad_circle_pts)
 
+        # Exact schema minimum radius bounds (0.0001 radial, 0.0005 brush/spot_heal) must be accepted,
+        # while values just below (including 0.0001f float promotion 0.000099999998) must be rejected.
+        exact_min = copy.deepcopy(doc)
+        exact_min["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0]["radius"] = 0.0005
+        exact_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_x"] = 0.0001
+        exact_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_y"] = 0.0001
+        exact_min["edits"]["spot_heal"]["items"][0]["radius"] = 0.0005
+        norm_min = self.normalize(exact_min)
+        self.assertEqual(self.normalize(norm_min), norm_min)
+        self.assertAlmostEqual(
+            norm_min["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0]["radius"],
+            0.0005,
+            places=6,
+        )
+        self.assertAlmostEqual(
+            norm_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_x"],
+            0.0001,
+            places=6,
+        )
+        self.assertAlmostEqual(
+            norm_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_y"],
+            0.0001,
+            places=6,
+        )
+        self.assertAlmostEqual(norm_min["edits"]["spot_heal"]["items"][0]["radius"], 0.0005, places=6)
+        if jsonschema is not None:
+            validator.validate(exact_min)
+            validator.validate(norm_min)
+
+        for field_desc, mutator, expected_path in (
+            (
+                "radial radius_x below 0.0001",
+                lambda d: d["edits"]["local_masks"]["layers"][0]["components"][3]["radial"].__setitem__("radius_x", 0.000099999998),
+                "radius_x",
+            ),
+            (
+                "radial radius_y below 0.0001",
+                lambda d: d["edits"]["local_masks"]["layers"][0]["components"][3]["radial"].__setitem__("radius_y", 0.000099999998),
+                "radius_y",
+            ),
+            (
+                "brush radius below 0.0005",
+                lambda d: d["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0].__setitem__("radius", 0.000499999),
+                "radius",
+            ),
+            (
+                "spot_heal radius below 0.0005",
+                lambda d: d["edits"]["spot_heal"]["items"][0].__setitem__("radius", 0.000499999),
+                "radius",
+            ),
+        ):
+            with self.subTest(field_desc=field_desc):
+                bad_min = copy.deepcopy(doc)
+                mutator(bad_min)
+                self.reject(bad_min, expected_path)
+                if jsonschema is not None:
+                    self.assertFalse(validator.is_valid(bad_min))
+
+        # localToneCurve enforces legacy maxItems:0 and custom minItems:2.
+        for bad_curve in (
+            {"mode": "legacy", "points": [[0, 0], [1, 1]]},
+            {"mode": "custom", "points": [[0, 0]]},
+        ):
+            with self.subTest(bad_curve=bad_curve):
+                bad_tc = copy.deepcopy(doc)
+                bad_tc["edits"]["local_masks"]["layers"][0]["adjustments"]["tone_curve"] = bad_curve
+                self.reject(bad_tc, "edits.local_masks.layers[0].adjustments.tone_curve")
+                if jsonschema is not None:
+                    self.assertFalse(validator.is_valid(bad_tc))
+
         # Reserved schema 21 is rejected.
         bad21 = copy.deepcopy(self.base())
         bad21["schema_version"] = 21

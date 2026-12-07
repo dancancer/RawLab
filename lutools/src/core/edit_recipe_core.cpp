@@ -213,8 +213,8 @@ ToneCurveEndpoints hdrStateCurveEndpoints(uint32_t processingVersion) {
     return processingVersion >= kHdrProcessingV2GradingCurveVersion ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
 }
 
-void readToneCurve(const Json& curve, ToneCurveConfig& config, ToneCurveEndpoints endpoints) {
-    const std::string path = "edits.tone.curve";
+void readToneCurve(const Json& curve, ToneCurveConfig& config, ToneCurveEndpoints endpoints,
+                   const std::string& path = "edits.tone.curve") {
     fields(curve, path, {"mode", "points"});
     const auto mode = text(required(curve, "mode", path), path + ".mode");
     if (mode == "legacy") config.mode = ToneCurveMode::Legacy;
@@ -638,8 +638,8 @@ void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
                             required(vj, "center", vpath), kLocalMaskMinCoord, kLocalMaskMaxCoord, vpath + ".center");
                         required(vj, "radius_x", vpath);
                         required(vj, "radius_y", vpath);
-                        comp.radial.radiusX = number(vj, "radius_x", 0.25f, kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius, vpath);
-                        comp.radial.radiusY = number(vj, "radius_y", 0.25f, kLocalMaskMinRadialRadius, kLocalMaskMaxRadialRadius, vpath);
+                        comp.radial.radiusX = number(vj, "radius_x", 0.25f, 0.0001, 4.0, vpath);
+                        comp.radial.radiusY = number(vj, "radius_y", 0.25f, 0.0001, 4.0, vpath);
                         comp.radial.rotationDeg = number(vj, "rotation_deg", 0.0f, -180.0, 180.0, vpath);
                         comp.radial.feather = number(vj, "feather", 50.0f, 0.0, 100.0, vpath);
                         comp.radial.midpoint = number(vj, "midpoint", 50.0f, 0.0, 100.0, vpath);
@@ -661,7 +661,7 @@ void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
                             fields(sj, spath, {"radius", "feather", "flow", "density", "auto_mask", "erase", "points"});
                             required(sj, "radius", spath);
                             BrushStroke stroke{};
-                            stroke.radius = number(sj, "radius", 0.03f, kLocalMaskMinBrushRadius, kLocalMaskMaxBrushRadius, spath);
+                            stroke.radius = number(sj, "radius", 0.03f, 0.0005, 0.5, spath);
                             stroke.feather = number(sj, "feather", 50.0f, 0.0, 100.0, spath);
                             stroke.flow = number(sj, "flow", 100.0f, 0.0, 100.0, spath);
                             stroke.density = number(sj, "density", 100.0f, 0.0, 100.0, spath);
@@ -753,7 +753,7 @@ void readLocalMasks(const Json& root, LocalMaskStackOptions& out) {
             adj.temperature = number(aj, "temperature", 0.0f, -100.0, 100.0, apath);
             adj.tint = number(aj, "tint", 0.0f, -100.0, 100.0, apath);
             if (aj.contains("tone_curve")) {
-                readToneCurve(aj.at("tone_curve"), adj.toneCurve, ToneCurveEndpoints::Free);
+                readToneCurve(aj.at("tone_curve"), adj.toneCurve, ToneCurveEndpoints::Free, apath + ".tone_curve");
             }
             adj.saturation = number(aj, "saturation", 0.0f, -1.0, 1.0, apath);
             adj.hueShift = number(aj, "hue_shift", 0.0f, -180.0, 180.0, apath);
@@ -811,7 +811,7 @@ void readSpotHeal(const Json& root, SpotHealOptions& out) {
 
         item.enabled = !ij.contains("enabled") || boolean(ij, "enabled", ipath) != 0;
         required(ij, "radius", ipath);
-        item.radius = number(ij, "radius", 0.01f, kSpotHealMinRadius, kSpotHealMaxRadius, ipath);
+        item.radius = number(ij, "radius", 0.01f, 0.0005, 0.25, ipath);
         item.feather = number(ij, "feather", 50.0f, 0.0, 100.0, ipath);
         item.opacity = number(ij, "opacity", 100.0f, 0.0, 100.0, ipath);
 

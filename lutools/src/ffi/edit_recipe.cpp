@@ -519,8 +519,8 @@ Json writeLocalMasks(const EditLocalMaskStackConfig& stack) {
                 case EditMaskComponentKind::RadialGradient:
                     cj["radial"] = {
                         {"center", {{"x", c.radial.center.x}, {"y", c.radial.center.y}}},
-                        {"radius_x", c.radial.radiusX},
-                        {"radius_y", c.radial.radiusY},
+                        {"radius_x", c.radial.radiusX == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusX)},
+                        {"radius_y", c.radial.radiusY == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusY)},
                         {"rotation_deg", c.radial.rotationDeg},
                         {"feather", c.radial.feather},
                         {"midpoint", c.radial.midpoint}

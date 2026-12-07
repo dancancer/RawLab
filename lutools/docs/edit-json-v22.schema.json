@@ -1930,7 +1930,32 @@
             "items": false
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "legacy"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "points": {
+                "minItems": 2
+              }
+            }
+          }
+        }
+      ]
     },
     "linearGradientMask": {
       "type": "object",
