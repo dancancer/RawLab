@@ -7,14 +7,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +36,14 @@ import com.rawlab.android.settings.GrainToneCurve
 import com.rawlab.android.settings.PhotoEffectParameter
 import com.rawlab.android.settings.PhotoEffectsSettings
 import com.rawlab.android.settings.canonicalZero
+import com.rawlab.android.ui.AppIcons
+
+internal fun hasNonDefaultGrainFineAdjustments(
+    value: PhotoEffectsSettings,
+    isHDREditing: Boolean,
+): Boolean = value.grainSize != PhotoEffectParameter.GRAIN_SIZE.defaultValue ||
+    value.grainRoughness != PhotoEffectParameter.GRAIN_ROUGHNESS.defaultValue ||
+    (!isHDREditing && value.grainToneCurve != GrainToneCurve.LEGACY)
 
 @Composable
 internal fun PhotoEffectsControls(
@@ -41,156 +51,108 @@ internal fun PhotoEffectsControls(
     vignette: Boolean,
     enabled: Boolean,
     isHDREditing: Boolean = false,
-    filmOptics: FilmOpticsSettings = FilmOpticsSettings(),
-    onFilmOpticsChange: (FilmOpticsSettings, Boolean) -> Unit = { _, _ -> },
     onChange: (PhotoEffectsSettings, Boolean) -> Unit,
 ) {
-    val amount = if (vignette) PhotoEffectParameter.VIGNETTE_AMOUNT else PhotoEffectParameter.GRAIN_AMOUNT
-    var advanced by rememberSaveable(vignette) { mutableStateOf(!vignette) }
-    var halationExpanded by rememberSaveable { mutableStateOf(false) }
-    var bloomExpanded by rememberSaveable { mutableStateOf(false) }
-    val parameters = PhotoEffectParameter.entries.filter {
-        it.isVignette == vignette && (!vignette || advanced || it == amount)
+    if (vignette) {
+        var advanced by rememberSaveable { mutableStateOf(false) }
+        val parameters = PhotoEffectParameter.entries.filter {
+            it.isVignette && (advanced || it == PhotoEffectParameter.VIGNETTE_AMOUNT)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            parameters.forEachIndexed { idx, parameter ->
+                val active = enabled && (parameter != PhotoEffectParameter.VIGNETTE_HIGHLIGHTS || value.vignetteAmount < 0f)
+                NumericControl(
+                    label = parameter.label,
+                    value = value.value(parameter),
+                    range = parameter.range,
+                    unit = "",
+                    enabled = active,
+                    defaultValue = parameter.defaultValue,
+                    onValue = { next, dragging -> onChange(value.withEffect(parameter, next), dragging) },
+                    onReset = { onChange(value.withEffect(parameter, parameter.defaultValue), false) },
+                    showReset = advanced,
+                )
+                if (idx == 0) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = { advanced = !advanced },
+                            modifier = Modifier.testTag("effects.vignette.advanced"),
+                        ) {
+                            Text(stringResource(if (advanced) R.string.collapse_vignette else R.string.expand_vignette))
+                        }
+                    }
+                }
+                if (parameter == PhotoEffectParameter.VIGNETTE_HIGHLIGHTS && value.vignetteAmount >= 0f)
+                    Text(stringResource(R.string.vignette_highlights_unavailable), Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        return
+    }
+
+    val fineModified = hasNonDefaultGrainFineAdjustments(value, isHDREditing)
+    var fineExpanded by rememberSaveable { mutableStateOf(fineModified) }
+    LaunchedEffect(fineModified) {
+        if (fineModified) fineExpanded = true
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (!vignette && !isHDREditing) {
-            FilmGrainOptionsRow(
+        if (!isHDREditing) {
+            GrainFormatPresetRow(
                 value = value,
                 enabled = enabled,
                 onChange = { next -> onChange(next, false) },
             )
         }
-        parameters.forEachIndexed { idx, parameter ->
-            val active = enabled && (parameter != PhotoEffectParameter.VIGNETTE_HIGHLIGHTS || value.vignetteAmount < 0f)
-            NumericControl(
-                label = parameter.label,
-                value = value.value(parameter),
-                range = parameter.range,
-                unit = "",
-                enabled = active,
-                defaultValue = parameter.defaultValue,
-                onValue = { next, dragging ->
-                    val updated = if (vignette) value.withEffect(parameter, next) else value.withGrainEffect(parameter, next)
-                    onChange(updated, dragging)
-                },
-                onReset = {
-                    val updated = if (vignette) value.withEffect(parameter, parameter.defaultValue)
-                    else value.withGrainEffect(parameter, parameter.defaultValue)
-                    onChange(updated, false)
-                },
-                showReset = !vignette || advanced,
-            )
-            if (vignette && idx == 0) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = { advanced = !advanced },
-                        modifier = Modifier.testTag("effects.vignette.advanced"),
-                    ) {
-                        Text(stringResource(if (advanced) R.string.collapse_vignette else R.string.expand_vignette))
-                    }
-                }
+        val amountParam = PhotoEffectParameter.GRAIN_AMOUNT
+        NumericControl(
+            label = amountParam.label,
+            value = value.value(amountParam),
+            range = amountParam.range,
+            unit = "",
+            enabled = enabled,
+            defaultValue = amountParam.defaultValue,
+            onValue = { next, dragging -> onChange(value.withGrainEffect(amountParam, next), dragging) },
+            onReset = { onChange(value.withGrainEffect(amountParam, amountParam.defaultValue), false) },
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = { fineExpanded = !fineExpanded },
+                modifier = Modifier.testTag("effects.grain.fineAdjustments"),
+            ) {
+                Icon(
+                    if (fineExpanded) AppIcons.Outlined.ExpandLess else AppIcons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                val suffix = if (fineModified) " ·" else ""
+                Text("${stringResource(R.string.fine_adjustments)}$suffix")
             }
-            if (parameter == PhotoEffectParameter.VIGNETTE_HIGHLIGHTS && value.vignetteAmount >= 0f)
-                Text(stringResource(R.string.vignette_highlights_unavailable), Modifier.padding(horizontal = 16.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!vignette && !isHDREditing) {
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            FilmOpticsSectionHeader(
-                title = stringResource(R.string.halation_amount),
-                expanded = halationExpanded,
-                modified = !filmOptics.isHalationDefault,
-                enabled = enabled,
-                tag = "effects.halation.toggle",
-                onToggle = { halationExpanded = !halationExpanded },
-                onReset = { onFilmOpticsChange(filmOptics.resetHalation(), false) },
-            )
-            if (halationExpanded) {
-                val halActive = enabled && filmOptics.halationAmount > 0f
+        if (fineExpanded) {
+            listOf(PhotoEffectParameter.GRAIN_SIZE, PhotoEffectParameter.GRAIN_ROUGHNESS).forEach { parameter ->
                 NumericControl(
-                    label = R.string.halation_amount,
-                    value = filmOptics.halationAmount,
-                    range = 0f..100f,
+                    label = parameter.label,
+                    value = value.value(parameter),
+                    range = parameter.range,
                     unit = "",
                     enabled = enabled,
-                    defaultValue = 0f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(halationAmount = round1(v, 0f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(halationAmount = 0f), false) },
-                )
-                NumericControl(
-                    label = R.string.halation_threshold,
-                    value = filmOptics.halationThreshold,
-                    range = 0f..100f,
-                    unit = "",
-                    enabled = halActive,
-                    defaultValue = 75f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(halationThreshold = round1(v, 0f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(halationThreshold = 75f), false) },
-                )
-                NumericControl(
-                    label = R.string.halation_radius,
-                    value = filmOptics.halationRadius,
-                    range = 0f..100f,
-                    unit = "",
-                    enabled = halActive,
-                    defaultValue = 35f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(halationRadius = round1(v, 0f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(halationRadius = 35f), false) },
-                )
-                NumericControl(
-                    label = R.string.halation_hue,
-                    value = filmOptics.halationHue,
-                    range = -100f..100f,
-                    unit = "",
-                    enabled = halActive,
-                    defaultValue = 0f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(halationHue = round1(v, -100f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(halationHue = 0f), false) },
+                    defaultValue = parameter.defaultValue,
+                    onValue = { next, dragging -> onChange(value.withGrainEffect(parameter, next), dragging) },
+                    onReset = { onChange(value.withGrainEffect(parameter, parameter.defaultValue), false) },
                 )
             }
-            FilmOpticsSectionHeader(
-                title = stringResource(R.string.bloom_amount),
-                expanded = bloomExpanded,
-                modified = !filmOptics.isBloomDefault,
-                enabled = enabled,
-                tag = "effects.bloom.toggle",
-                onToggle = { bloomExpanded = !bloomExpanded },
-                onReset = { onFilmOpticsChange(filmOptics.resetBloom(), false) },
-            )
-            if (bloomExpanded) {
-                val bloomActive = enabled && filmOptics.bloomAmount > 0f
-                NumericControl(
-                    label = R.string.bloom_amount,
-                    value = filmOptics.bloomAmount,
-                    range = 0f..100f,
-                    unit = "",
+            if (!isHDREditing) {
+                GrainToneCurveRow(
+                    value = value,
                     enabled = enabled,
-                    defaultValue = 0f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(bloomAmount = round1(v, 0f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(bloomAmount = 0f), false) },
-                )
-                NumericControl(
-                    label = R.string.bloom_threshold,
-                    value = filmOptics.bloomThreshold,
-                    range = 0f..100f,
-                    unit = "",
-                    enabled = bloomActive,
-                    defaultValue = 70f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(bloomThreshold = round1(v, 0f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(bloomThreshold = 70f), false) },
-                )
-                NumericControl(
-                    label = R.string.bloom_radius,
-                    value = filmOptics.bloomRadius,
-                    range = 0f..100f,
-                    unit = "",
-                    enabled = bloomActive,
-                    defaultValue = 40f,
-                    onValue = { v, d -> onFilmOpticsChange(filmOptics.copy(bloomRadius = round1(v, 0f..100f)), d) },
-                    onReset = { onFilmOpticsChange(filmOptics.copy(bloomRadius = 40f), false) },
+                    onChange = { next -> onChange(next, false) },
                 )
             }
         }
@@ -198,87 +160,164 @@ internal fun PhotoEffectsControls(
 }
 
 @Composable
-private fun FilmGrainOptionsRow(
+internal fun HalationControls(
+    filmOptics: FilmOpticsSettings,
+    enabled: Boolean,
+    onChange: (FilmOpticsSettings, Boolean) -> Unit,
+) {
+    val halActive = enabled && filmOptics.halationAmount > 0f
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        NumericControl(
+            label = R.string.halation_amount,
+            value = filmOptics.halationAmount,
+            range = 0f..100f,
+            unit = "",
+            enabled = enabled,
+            defaultValue = 0f,
+            onValue = { v, d -> onChange(filmOptics.copy(halationAmount = round1(v, 0f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(halationAmount = 0f), false) },
+        )
+        NumericControl(
+            label = R.string.halation_threshold,
+            value = filmOptics.halationThreshold,
+            range = 0f..100f,
+            unit = "",
+            enabled = halActive,
+            defaultValue = 75f,
+            onValue = { v, d -> onChange(filmOptics.copy(halationThreshold = round1(v, 0f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(halationThreshold = 75f), false) },
+        )
+        NumericControl(
+            label = R.string.halation_radius,
+            value = filmOptics.halationRadius,
+            range = 0f..100f,
+            unit = "",
+            enabled = halActive,
+            defaultValue = 35f,
+            onValue = { v, d -> onChange(filmOptics.copy(halationRadius = round1(v, 0f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(halationRadius = 35f), false) },
+        )
+        NumericControl(
+            label = R.string.halation_hue,
+            value = filmOptics.halationHue,
+            range = -100f..100f,
+            unit = "",
+            enabled = halActive,
+            defaultValue = 0f,
+            onValue = { v, d -> onChange(filmOptics.copy(halationHue = round1(v, -100f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(halationHue = 0f), false) },
+        )
+    }
+}
+
+@Composable
+internal fun BloomControls(
+    filmOptics: FilmOpticsSettings,
+    enabled: Boolean,
+    onChange: (FilmOpticsSettings, Boolean) -> Unit,
+) {
+    val bloomActive = enabled && filmOptics.bloomAmount > 0f
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        NumericControl(
+            label = R.string.bloom_amount,
+            value = filmOptics.bloomAmount,
+            range = 0f..100f,
+            unit = "",
+            enabled = enabled,
+            defaultValue = 0f,
+            onValue = { v, d -> onChange(filmOptics.copy(bloomAmount = round1(v, 0f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(bloomAmount = 0f), false) },
+        )
+        NumericControl(
+            label = R.string.bloom_threshold,
+            value = filmOptics.bloomThreshold,
+            range = 0f..100f,
+            unit = "",
+            enabled = bloomActive,
+            defaultValue = 70f,
+            onValue = { v, d -> onChange(filmOptics.copy(bloomThreshold = round1(v, 0f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(bloomThreshold = 70f), false) },
+        )
+        NumericControl(
+            label = R.string.bloom_radius,
+            value = filmOptics.bloomRadius,
+            range = 0f..100f,
+            unit = "",
+            enabled = bloomActive,
+            defaultValue = 40f,
+            onValue = { v, d -> onChange(filmOptics.copy(bloomRadius = round1(v, 0f..100f)), d) },
+            onReset = { onChange(filmOptics.copy(bloomRadius = 40f), false) },
+        )
+    }
+}
+
+@Composable
+private fun GrainFormatPresetRow(
+    value: PhotoEffectsSettings,
+    enabled: Boolean,
+    onChange: (PhotoEffectsSettings) -> Unit,
+) {
+    var presetMenu by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.grain_format_preset), style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.weight(1f))
+        Box {
+            TextButton(
+                onClick = { presetMenu = true },
+                enabled = enabled,
+                modifier = Modifier.testTag("effects.grain.formatPreset"),
+            ) {
+                Text(stringResource(value.grainFormatPreset.labelRes))
+            }
+            DropdownMenu(expanded = presetMenu, onDismissRequest = { presetMenu = false }) {
+                GrainFormatPreset.entries.forEach { preset ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(preset.labelRes)) },
+                        onClick = {
+                            presetMenu = false
+                            onChange(value.applyGrainFormatPreset(preset))
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GrainToneCurveRow(
     value: PhotoEffectsSettings,
     enabled: Boolean,
     onChange: (PhotoEffectsSettings) -> Unit,
 ) {
     var curveMenu by rememberSaveable { mutableStateOf(false) }
-    var presetMenu by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.grain_tone_curve), style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.weight(1f))
-            Box {
-                TextButton(
-                    onClick = { curveMenu = true },
-                    enabled = enabled,
-                    modifier = Modifier.testTag("effects.grain.toneCurve"),
-                ) {
-                    Text(stringResource(value.grainToneCurve.labelRes))
-                }
-                DropdownMenu(expanded = curveMenu, onDismissRequest = { curveMenu = false }) {
-                    GrainToneCurve.entries.forEach { curve ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(curve.labelRes)) },
-                            onClick = {
-                                curveMenu = false
-                                onChange(value.copy(grainToneCurve = curve))
-                            },
-                        )
-                    }
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.grain_format_preset), style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.weight(1f))
-            Box {
-                TextButton(
-                    onClick = { presetMenu = true },
-                    enabled = enabled,
-                    modifier = Modifier.testTag("effects.grain.formatPreset"),
-                ) {
-                    Text(stringResource(value.grainFormatPreset.labelRes))
-                }
-                DropdownMenu(expanded = presetMenu, onDismissRequest = { presetMenu = false }) {
-                    GrainFormatPreset.entries.forEach { preset ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(preset.labelRes)) },
-                            onClick = {
-                                presetMenu = false
-                                onChange(value.applyGrainFormatPreset(preset))
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FilmOpticsSectionHeader(
-    title: String,
-    expanded: Boolean,
-    modified: Boolean,
-    enabled: Boolean,
-    tag: String,
-    onToggle: () -> Unit,
-    onReset: () -> Unit,
-) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(onClick = onToggle, modifier = Modifier.testTag(tag)) {
-            val suffix = if (modified) " ·" else ""
-            Text("$title$suffix")
-        }
+        Text(stringResource(R.string.grain_tone_curve), style = MaterialTheme.typography.labelLarge)
         Spacer(Modifier.weight(1f))
-        if (expanded) {
-            TextButton(onClick = onReset, enabled = enabled && modified) {
-                Text(stringResource(R.string.editor_reset_confirm))
+        Box {
+            TextButton(
+                onClick = { curveMenu = true },
+                enabled = enabled,
+                modifier = Modifier.testTag("effects.grain.toneCurve"),
+            ) {
+                Text(stringResource(value.grainToneCurve.labelRes))
+            }
+            DropdownMenu(expanded = curveMenu, onDismissRequest = { curveMenu = false }) {
+                GrainToneCurve.entries.forEach { curve ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(curve.labelRes)) },
+                        onClick = {
+                            curveMenu = false
+                            onChange(value.copy(grainToneCurve = curve))
+                        },
+                    )
+                }
             }
         }
     }

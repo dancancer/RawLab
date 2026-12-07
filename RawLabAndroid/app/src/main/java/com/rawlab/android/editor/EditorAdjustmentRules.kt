@@ -37,7 +37,7 @@ import com.rawlab.android.settings.withHDRDenoise
 
 /** 工作区导航 ID 不进入持久化，也不替代几何/镜头草稿的 AdjustmentGroup。 */
 enum class EditorAdjustmentGroup(val id: String) {
-    LOOKS("looks"), LIGHT("light"), COLOR("color"), EFFECTS("effects"), DETAIL("detail"), GEOMETRY("geometry"), HDR_RENDITION("hdrRendition")
+    LOOKS("looks"), LIGHT("light"), COLOR("color"), EFFECTS("effects"), DETAIL("detail"), GEOMETRY("geometry"), LOCAL("local"), HDR_RENDITION("hdrRendition")
 }
 
 sealed interface EditorResetScope {
@@ -79,9 +79,10 @@ object EditorAdjustmentRules {
         EditorAdjustmentGroup.LOOKS to listOf(0, 15, 1),
         EditorAdjustmentGroup.LIGHT to listOf(2, 3, 4, 18, 19, 5, 6),
         EditorAdjustmentGroup.COLOR to listOf(8, 7, 20, 14, 29, 30, 31, 21, 32),
-        EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 28, 12, 13, 33, 34),
+        EditorAdjustmentGroup.EFFECTS to listOf(22, 23, 28, 12, 13, 35, 36),
         EditorAdjustmentGroup.DETAIL to listOf(11, 10),
         EditorAdjustmentGroup.GEOMETRY to listOf(17, 16),
+        EditorAdjustmentGroup.LOCAL to listOf(33, 34),
         EditorAdjustmentGroup.HDR_RENDITION to listOf(24, 25, 26, 27),
     )
     fun isGroupVisible(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
@@ -176,9 +177,9 @@ object EditorAdjustmentRules {
             if (s.isHDREditing) base else when (scope.group) {
                 EditorAdjustmentGroup.COLOR -> base.copy(calibration = d.calibration, pointColor = d.pointColor,
                     selectiveColor = d.selectiveColor, bwMixer = d.bwMixer)
-                EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics,
-                    localMasks = d.localMasks, spotHeal = d.spotHeal)
+                EditorAdjustmentGroup.EFFECTS -> base.copy(texture = d.texture, filmOptics = d.filmOptics)
                 EditorAdjustmentGroup.DETAIL -> base.copy(sharpenV2 = d.sharpenV2)
+                EditorAdjustmentGroup.LOCAL -> base.copy(localMasks = d.localMasks, spotHeal = d.spotHeal)
                 else -> base
             }
         }
@@ -201,9 +202,7 @@ object EditorAdjustmentRules {
         11 -> if (s.isHDREditing) s.withHDRDenoise(0f)
             else s.copy(denoise = d.denoise, displayChromaDenoise = d.displayChromaDenoise)
         12 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = true))
-        13 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = false)).let {
-            if (s.isHDREditing) it else it.copy(filmOptics = d.filmOptics)
-        }
+        13 -> s.withEditingEffects(s.editingEffects.resetEffects(vignette = false))
         14 -> s.withEditingHsl(d.editingHsl)
         16 -> s.copy(lens = d.lens)
         17 -> s.copy(geometry = d.geometry)
@@ -224,6 +223,8 @@ object EditorAdjustmentRules {
         32 -> s.copy(calibration = d.calibration)
         33 -> if (s.isHDREditing) s else s.copy(localMasks = d.localMasks)
         34 -> if (s.isHDREditing) s else s.copy(spotHeal = d.spotHeal)
+        35 -> if (s.isHDREditing) s else s.copy(filmOptics = s.filmOptics.resetHalation())
+        36 -> if (s.isHDREditing) s else s.copy(filmOptics = s.filmOptics.resetBloom())
         else -> s
     }
 

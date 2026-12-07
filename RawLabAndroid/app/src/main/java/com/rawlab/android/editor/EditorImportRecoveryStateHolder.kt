@@ -120,6 +120,7 @@ internal class EditorImportRecoveryStateHolder(
             operation = Operation.IMPORT,
             exportStep = SingleExportStep.NONE,
             rendering = true,
+            lookDegraded = false,
             error = null,
             retryLegacyX3f = false,
             recoverUnusableRecord = false,
@@ -167,10 +168,11 @@ internal class EditorImportRecoveryStateHolder(
         mutable.value = EditorStateReducer.renderFinished(mutable.value).copy(
             photo = value.photo,
             edits = value.edits,
-            preview = null,
-            exact = false,
+            preview = value.pair,
+            exact = value.pair != null,
+            lookDegraded = true,
             saveState = EditSaveState.RESTORED,
-            error = strings.text(R.string.look_unavailable),
+            error = strings.text(R.string.look_degraded_neutral_preview),
             processingMigration = runCatching { editStore.processingMigration(value.photo.identity) }.getOrNull(),
         )
         session.actions.includeIndependentRecipeLook(value.edits)

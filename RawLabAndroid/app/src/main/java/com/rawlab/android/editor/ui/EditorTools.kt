@@ -59,7 +59,7 @@ internal val editorToolTitles = listOf(R.string.film, R.string.strength, R.strin
     R.string.master_recipes, R.string.info_lens, R.string.geometry, R.string.black_point, R.string.white_point, R.string.vibrance, R.string.color_grading, R.string.clarity, R.string.dehaze,
     R.string.hdr_peak_limit, R.string.hdr_sdr_exposure, R.string.hdr_sdr_contrast, R.string.hdr_sdr_saturation, R.string.texture,
     R.string.point_color, R.string.selective_color, R.string.bw_enabled, R.string.camera_calibration,
-    R.string.local_masks, R.string.spot_heal)
+    R.string.local_masks, R.string.spot_heal, R.string.halation_amount, R.string.bloom_amount)
 
 internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined.PhotoFilter, AppIcons.Outlined.Tune,
     AppIcons.Outlined.Exposure, AppIcons.Outlined.WbSunny, AppIcons.Outlined.DarkMode, AppIcons.Outlined.Contrast,
@@ -68,7 +68,7 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
     AppIcons.Outlined.ColorLens, AppIcons.Outlined.Layers, AppIcons.Outlined.CenterFocusStrong, AppIcons.Outlined.CropRotate, AppIcons.Filled.Circle, AppIcons.Outlined.RadioButtonUnchecked, AppIcons.Filled.WaterDrop, AppIcons.Outlined.Palette, AppIcons.Outlined.Tonality, AppIcons.Outlined.Cloud,
     AppIcons.Outlined.BrightnessHigh, AppIcons.Outlined.BrightnessMedium, AppIcons.Outlined.Brightness6, AppIcons.Outlined.Opacity, AppIcons.Outlined.GridView,
     AppIcons.Outlined.Colorize, AppIcons.Outlined.FilterList, AppIcons.Outlined.FilterBAndW, AppIcons.Outlined.PhotoCamera,
-    AppIcons.Outlined.Brush, AppIcons.Outlined.Healing)
+    AppIcons.Outlined.Brush, AppIcons.Outlined.Healing, AppIcons.Outlined.Halation, AppIcons.Outlined.Bloom)
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {
     val temperature = shotTemperature ?: edits.temperature
@@ -77,7 +77,7 @@ internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, s
 }
 
 internal fun mobileEditorGroups(isHDREditing: Boolean) = listOf(EditorAdjustmentGroup.LOOKS, EditorAdjustmentGroup.LIGHT, EditorAdjustmentGroup.COLOR,
-    EditorAdjustmentGroup.DETAIL, EditorAdjustmentGroup.GEOMETRY, EditorAdjustmentGroup.EFFECTS) +
+    EditorAdjustmentGroup.DETAIL, EditorAdjustmentGroup.GEOMETRY, EditorAdjustmentGroup.EFFECTS, EditorAdjustmentGroup.LOCAL) +
     if (isHDREditing) listOf(EditorAdjustmentGroup.HDR_RENDITION) else emptyList()
 internal fun mobileEditorTools(group: EditorAdjustmentGroup): List<Int> = when (group) {
     EditorAdjustmentGroup.LOOKS -> listOf(0, 15)
@@ -120,6 +120,8 @@ internal fun EditorTool(
         25 -> Triple(edits.hdr?.renditionSettings?.sdrExposureEV ?: 0f, 0f, -4f..4f)
         26 -> Triple(edits.hdr?.renditionSettings?.sdrContrast ?: 0f, 0f, -100f..100f)
         27 -> Triple(edits.hdr?.renditionSettings?.sdrSaturation ?: 0f, 0f, -100f..100f)
+        35 -> if (!edits.isHDREditing) Triple(edits.filmOptics.halationAmount, 0f, 0f..100f) else null
+        36 -> if (!edits.isHDREditing) Triple(edits.filmOptics.bloomAmount, 0f, 0f..100f) else null
         else -> null
     }
     val changed = EditorAdjustmentRules.isModified(EditorResetScope.Tool(index), edits, state.resetContext())
@@ -181,6 +183,7 @@ internal fun groupTitle(group: EditorAdjustmentGroup): Int = when (group) {
     EditorAdjustmentGroup.EFFECTS -> R.string.editor_group_effects
     EditorAdjustmentGroup.DETAIL -> R.string.editor_group_detail
     EditorAdjustmentGroup.GEOMETRY -> R.string.editor_group_geometry
+    EditorAdjustmentGroup.LOCAL -> R.string.editor_group_local
     EditorAdjustmentGroup.HDR_RENDITION -> R.string.hdr_rendition
 }
 

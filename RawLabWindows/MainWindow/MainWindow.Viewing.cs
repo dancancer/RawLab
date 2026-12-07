@@ -79,7 +79,14 @@ public partial class MainWindow
             lookPath,
             () => documentController.Closing,
             action => Dispatcher.BeginInvoke(action),
-            RefreshControls);
+            () =>
+            {
+                var wasDegraded = previewController.LookDegraded;
+                var nowAvailable = LookAvailable;
+                RefreshControls();
+                if (documentController.File != null && !documentController.Exporting && wasDegraded == nowAvailable)
+                    Schedule();
+            });
 
     private void DisposeSourceWatches() => previewController.DisposeSourceWatches();
 

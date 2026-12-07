@@ -89,6 +89,20 @@ extension EditorModel {
         return MacEditorAdjustmentRules.isModified(scope: scope, snapshot: snapshot, context: adjustmentContext)
     }
 
+    func collapsedToolSummary(_ tool: EditorAdjustmentTool) -> String? {
+        var snapshot = editState(settings: settings)
+        if let draft = geometryDraft {
+            snapshot.settings.geometry = draft.geometry.isIdentity ? nil : draft.geometry
+            snapshot.settings.lensCorrection = draft.lens == LensCorrectionSettings() ? nil : draft.lens
+        }
+        return EditorAdjustmentRules.collapsedSummary(
+            for: tool,
+            snapshot: snapshot,
+            context: adjustmentContext,
+            activeFilmName: selectedFilm?.name
+        )
+    }
+
     func isRecordModified(_ record: MacPhotoEditRecord) -> Bool {
         guard let state = record.state else { return false }
         let raw = !RenderEngine.isRasterInput(URL(fileURLWithPath: record.identity.path))
@@ -383,7 +397,6 @@ extension EditorModel {
         let open = adjustmentNavigation.tool == tool && collapsedExclusiveTool != tool
         if adjustmentNavigation.tool != tool {
             collapsedExclusiveTool = nil
-            inspectorExpansion.expandedOptics.removeAll()
             selectAdjustmentTool(tool)
         } else if open {
             cancelProbe(for: tool)
@@ -391,15 +404,7 @@ extension EditorModel {
             collapsedExclusiveTool = tool
         } else {
             collapsedExclusiveTool = nil
-            inspectorExpansion.expandedOptics.removeAll()
         }
-    }
-
-    func toggleFilmOptics(_ rawValue: String) {
-        ParameterValueField.cancelPendingInputs()
-        var expansion = inspectorExpansion
-        expansion.toggleOptic(rawValue, isHDREditing: settings.isHDREditing)
-        inspectorExpansion = expansion
     }
 
     func selectAdjustmentGeometryTab(_ tab: MacGeometryTab) {
@@ -458,7 +463,6 @@ extension EditorModel {
                 }
             }
             self.collapsedExclusiveTool = nil
-            self.inspectorExpansion.expandedOptics.removeAll()
             self.adjustmentNavigation = target
         }
         if geometryDraft != nil { requestLeavingGeometryDraft(action) }
@@ -1041,6 +1045,33 @@ extension EditorModel {
                 }
             }
         }
+    }
+
+    func chooseLookImport() {
+        importLUT()
+    }
+
+    func switchToNeutralLook() {
+        guard !settings.isHDREditing, (missingFilm || missingMasterRecipe), !exporting, !importing, !lookLibraryBusy else { return }
+        ParameterValueField.cancelPendingInputs()
+        if geometryDraft == nil, case .prepared(let prepared) = prepareReset(scope: .tool(.film)), commitReset(prepared) {
+            schedule(forceExact: true)
+            return
+        }
+        var next = settings
+        if next.masterRecipeID != nil {
+            if !next.clearMasterRecipe(isRaw: adjustmentContext.isRaw) {
+                next.masterRecipeID = nil
+                next.masterRecipeSettingsVersion = 3
+            }
+        }
+        next.lutID = nil
+        updatingMetadata = true
+        settings = next
+        selectedFilmID = ""
+        updatingMetadata = false
+        edited()
+        schedule(forceExact: true)
     }
 
     func importLUT() {

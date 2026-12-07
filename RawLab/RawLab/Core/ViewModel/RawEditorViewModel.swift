@@ -247,6 +247,7 @@ final class RawEditorViewModel {
         set { statusState.transferResultNotices = newValue }
     }
     @ObservationIgnored var hdrResourceNotice = HDRResourceNotice()
+    @ObservationIgnored var sdrDegradedLookNoticeKey: String?
     var statusHasDiagnostics: Bool {
         get { statusState.statusHasDiagnostics }
         set { statusState.statusHasDiagnostics = newValue }

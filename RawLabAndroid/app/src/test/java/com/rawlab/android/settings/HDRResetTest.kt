@@ -103,7 +103,7 @@ class HDRResetTest {
         assertEquals(listOf(24, 25, 26, 27), EditorAdjustmentRules.tools(EditorAdjustmentGroup.HDR_RENDITION))
         assertEquals(24, EditorAdjustmentRules.defaultTool(EditorAdjustmentGroup.HDR_RENDITION))
         assertFalse(EditorAdjustmentRules.visibleGroups(false).contains(EditorAdjustmentGroup.HDR_RENDITION))
-        assertEquals(listOf(0, 2, 8, 22, 11, 17), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
         assertTrue(EditorAdjustmentRules.visibleGroups(true).contains(EditorAdjustmentGroup.HDR_RENDITION))
         for (tool in listOf(24, 25, 26, 27)) {
             assertEquals(tool, EditorAdjustmentRules.normalizeTool(tool, isHDREditing = true))

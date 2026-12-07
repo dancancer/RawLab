@@ -75,12 +75,9 @@ extension EditorModel {
             return
         }
         if !settings.isDenoiseEnabled { cancelViewportResize() }
-        guard !missingFilm, !missingMasterRecipe else {
-            clearOpeningPreview()
+        if missingFilm || missingMasterRecipe {
             previewOutdated = true
-            error = missingMasterRecipe ? L10n.text("大师配方外观文件不可用。") : L10n.text("上次使用的外观不可用，请重新选择或导入外观。")
             invalidateEditedThumbnail(for: file)
-            return
         }
         let preview = geometryPreviewSettings
         let interactive = geometryDraft == nil && scheduler.interacting && !forceExact && preview.geometrySettings.isIdentity
@@ -113,11 +110,12 @@ extension EditorModel {
 
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
-        let effectiveLUT = settings.masterRecipe?.lutURL() ?? selectedFilm?.url
+        let degradedLook = missingFilm || missingMasterRecipe
+        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
         let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
-        // AI 降噪仍需由原生层校验模型和磁盘缓存。
-        let scope: MacExactPreviewCache.Scope? = geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
+        // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览不写入精确帧缓存。
+        let scope: MacExactPreviewCache.Scope? = !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
             (!preview.isHDREditing || preview.hdr?.missingResourceMessage == nil) &&
             source.modified != nil && source.size != nil && (effectiveLUT == nil || lookIdentity != nil)
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
@@ -247,8 +245,9 @@ extension EditorModel {
                 }
                 break
             }
+            let degradedLook = missingFilm || missingMasterRecipe
             guard sameFile, request.value.draftEpoch == geometryDraftEpoch,
-                  !missingFilm, !missingMasterRecipe else { break }
+                  (!degradedLook || request.value.lut == nil) else { break }
             // 拖动仍可显示较早参数，但窗口尺寸变化后不能发布旧尺寸。
             if completion == .publishInteractive && request.value.edge != renderPreviewLongEdge { break }
             if let failure {
@@ -284,7 +283,7 @@ extension EditorModel {
                     )
                 }
                 if request.value.settings.isHDREditing { self.error = request.value.settings.hdr?.missingResourceMessage }
-                if completion == .publishExact { previewOutdated = false }
+                if completion == .publishExact { previewOutdated = degradedLook }
                 if request.value.settings.activeAIDenoise && !self.aiState.isRunning {
                     self.aiState = .ready
                     self.aiIdentity = try? AIWorkIdentity(request.value.file, settings: request.value.settings)
@@ -317,6 +316,7 @@ extension EditorModel {
                     updatingMetadata = false
                 }
                 if completion == .publishExact, !request.value.editingGeometry,
+                   !degradedLook,
                    let committedEdit, isRecordModified(committedEdit),
                    committedEdit.state == editState(settings: request.value.settings),
                    request.value.lut == nil || request.value.previewScope?.look == request.value.lut.flatMap({ try? OriginalFileIdentity($0) }) {
@@ -596,7 +596,7 @@ extension EditorModel {
             clearDetailTiles()
             return
         }
-        let lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url
+        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
         let expectedFile = file.standardizedFileURL
         let expectedEditRev = editRevision
         let expectedDraftRev = geometryDraftRevision

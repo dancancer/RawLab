@@ -625,26 +625,39 @@ public sealed class MainWindowDecompositionTests
         Assert.Equal("inspector.activeLook", (string?)lookBtn.Attributes().Single(a => a.Name.LocalName is "AutomationProperties.AutomationId" or "AutomationId"));
         Assert.Contains(lookBtn.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorLook");
 
-        // Verify EditorIcon.Shapes contains distinct LocalMask & SpotHeal geometries
+        // Verify LocalModeTopBar sits above Groups with a 1px bottom hairline divider and hosts LocalToolModes + InspectorExpansionModeButton
+        var dockHeader = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == "DockHeader");
+        var localModeTopBar = dockHeader.Elements().Single(e => (string?)e.Attribute(xNs + "Name") == "LocalModeTopBar");
+        var groupsPanel = dockHeader.Elements().Single(e => (string?)e.Attribute(xNs + "Name") == "Groups");
+        var dockHeaderChildren = dockHeader.Elements().ToList();
+        Assert.True(dockHeaderChildren.IndexOf(localModeTopBar) < dockHeaderChildren.IndexOf(groupsPanel));
+        Assert.Equal("0,0,0,1", (string?)localModeTopBar.Attribute("BorderThickness"));
+        Assert.Contains(localModeTopBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "LocalToolModes");
+        Assert.Contains(localModeTopBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorExpansionModeButton");
+
+        // Verify EditorIcon.Shapes contains distinct LocalMask, SpotHeal, Halation & Bloom geometries
         var shapesField = typeof(EditorIcon).GetField("Shapes", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(shapesField);
         var shapes = (System.Collections.IDictionary)shapesField!.GetValue(null)!;
-        Assert.True(shapes.Contains("LocalMask"));
-        Assert.True(shapes.Contains("SpotHeal"));
+        var distinctRequired = new[] { "LocalMask", "SpotHeal", "Halation", "Bloom" };
         static string CanonicalPath(object geom) =>
             PathGeometry.CreateFromGeometry((Geometry)geom).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var localMaskGeom = CanonicalPath(shapes["LocalMask"]!);
-        var spotHealGeom = CanonicalPath(shapes["SpotHeal"]!);
-        Assert.False(string.IsNullOrWhiteSpace(localMaskGeom));
-        Assert.False(string.IsNullOrWhiteSpace(spotHealGeom));
-        Assert.NotEqual(localMaskGeom, spotHealGeom);
+        var requiredGeoms = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var iconName in distinctRequired)
+        {
+            Assert.True(shapes.Contains(iconName), $"Expected EditorIcon.Shapes to contain '{iconName}'");
+            var path = CanonicalPath(shapes[iconName]!);
+            Assert.False(string.IsNullOrWhiteSpace(path));
+            requiredGeoms[iconName] = path;
+        }
+        Assert.Equal(distinctRequired.Length, requiredGeoms.Values.Distinct(StringComparer.Ordinal).Count());
         foreach (System.Collections.DictionaryEntry entry in shapes)
         {
             var key = (string)entry.Key;
-            if (key is "LocalMask" or "SpotHeal") continue;
+            if (requiredGeoms.ContainsKey(key)) continue;
             var otherGeom = CanonicalPath(entry.Value!);
-            Assert.NotEqual(localMaskGeom, otherGeom);
-            Assert.NotEqual(spotHealGeom, otherGeom);
+            foreach (var (iconName, requiredGeom) in requiredGeoms)
+                Assert.NotEqual(requiredGeom, otherGeom);
         }
     }
 

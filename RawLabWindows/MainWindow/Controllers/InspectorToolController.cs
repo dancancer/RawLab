@@ -142,7 +142,7 @@ internal sealed class InspectorToolController
         selectedToneParameter,
         selectedAtmosphereParameter,
         selectedHdrRenditionParameter,
-        selectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain);
+        selectedEffect.ToAdjustmentTool());
 
     internal static EditorAdjustmentTool ToolFor(Parameter parameter) => EditorToolModeRules.ToolFor(parameter);
 
@@ -282,7 +282,7 @@ internal sealed class InspectorToolController
     {
         var next = EditorToolModeRules.SelectTool(
             new(toolMode, selectedParameter, selectedToneParameter, selectedAtmosphereParameter, selectedHdrRenditionParameter,
-                selectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain),
+                selectedEffect.ToAdjustmentTool()),
             tool);
         toolMode = next.Mode;
         selectedParameter = next.SelectedParameter;
@@ -290,7 +290,7 @@ internal sealed class InspectorToolController
         selectedAtmosphereParameter = next.SelectedAtmosphereParameter;
         selectedHdrRenditionParameter = next.SelectedHdrRenditionParameter;
         if (toolMode == EditorToolMode.PhotoEffects)
-            selectedEffect = next.SelectedEffectTool == EditorAdjustmentTool.Vignette ? PhotoEffectTool.Vignette : PhotoEffectTool.Grain;
+            selectedEffect = PhotoEffectToolExtensions.ToPhotoEffectTool(next.SelectedEffectTool);
     }
 
     internal bool IsGroupExpanded(EditorAdjustmentGroup group)
@@ -480,7 +480,7 @@ internal sealed class InspectorToolController
     {
         var ended = EditorToolModeRules.EndTransform(
             new(toolMode, selectedParameter, selectedToneParameter, selectedAtmosphereParameter, selectedHdrRenditionParameter,
-                selectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain));
+                selectedEffect.ToAdjustmentTool()));
         toolMode = ended.Mode;
         selectedParameter = ended.SelectedParameter;
         selectedToneParameter = ended.SelectedToneParameter;

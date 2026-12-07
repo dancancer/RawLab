@@ -1052,8 +1052,13 @@ final class EditorModel {
     }
     var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
-        guard !settings.isHDREditing,let recipe = selectedMasterRecipe else { return false }
-        return recipe.lutURL() == nil
+        guard !settings.isHDREditing, settings.masterRecipeID != nil else { return false }
+        return selectedMasterRecipe?.lutURL() == nil
+    }
+    var lookDegradationNotice: String? {
+        (missingFilm || missingMasterRecipe)
+            ? L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+            : nil
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&

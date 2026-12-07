@@ -81,7 +81,7 @@ internal class EditorProcessingMigrationStateHolder(
         val original = expected.settings ?: return
         val source = session.sourceRevision
         if (session.disposed || !session.editorActive || current.rendering || !current.exact || !current.controlsEnabled ||
-            current.draft != null || current.saveState == EditSaveState.FAILED || current.edits.isHDREditing ||
+            current.lookDegraded || current.draft != null || current.saveState == EditSaveState.FAILED || current.edits.isHDREditing ||
             current.edits.recipeID != null || current.edits.processing.version >= 3 || history.interacting ||
             attemptSource == source
         ) return

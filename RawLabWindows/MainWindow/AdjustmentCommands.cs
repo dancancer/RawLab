@@ -47,6 +47,11 @@ public partial class MainWindow
 
     private void CopyAdjustmentsClicked(object sender, RoutedEventArgs e)
     {
+        if (!LookAvailable)
+        {
+            SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+            return;
+        }
         if (!PrepareAdjustmentCommand()) return;
         try
         {
@@ -233,13 +238,20 @@ public partial class MainWindow
             !workspaceController.AiJob.State.IsRunning;
         UndoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
         RedoAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
-        CopyAdjustmentMenu.IsEnabled = HistoryAdjustmentMenu.IsEnabled = enabled;
-        ImportTransferJsonMenu.IsEnabled = ExportTransferJsonMenu.IsEnabled = enabled && !canvasController.Transform.Active;
+        CopyAdjustmentMenu.IsEnabled = enabled && LookAvailable;
+        HistoryAdjustmentMenu.IsEnabled = enabled;
+        ExportTransferJsonMenu.IsEnabled = enabled && !canvasController.Transform.Active && LookAvailable;
+        ImportTransferJsonMenu.IsEnabled = enabled && !canvasController.Transform.Active;
         PasteAdjustmentMenu.IsEnabled = PastePhotosAdjustmentMenu.IsEnabled = enabled && documentController.AdjustmentSession?.Clipboard != null;
     }
 
     private async void ExportTransferJsonClicked(object sender, RoutedEventArgs e)
     {
+        if (!LookAvailable)
+        {
+            SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+            return;
+        }
         if (!await PrepareAdjustmentCommandAsync()) return;
         try
         {

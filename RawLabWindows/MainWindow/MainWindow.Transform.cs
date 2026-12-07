@@ -81,7 +81,7 @@ public partial class MainWindow
         previewResize.IsEnabled,
         previewController.Result,
         documentController.RenderFailed,
-        LookAvailable,
+        LookAvailable || (!documentController.Settings.IsHDREditing && previewController.LookDegraded),
         documentController.Exporting,
         GeometryEditor.HasInvalidInput);
 

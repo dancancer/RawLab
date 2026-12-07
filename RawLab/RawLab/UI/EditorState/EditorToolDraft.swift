@@ -31,6 +31,7 @@ public enum IOSAdjustmentResetScope: Equatable {
     case shared(EditorAdjustmentScope)
     case localMasks
     case spotHeal
+    case allLocal
 }
 
 public enum IOSEditorWorkspaceTool: Hashable, Codable, Sendable {
@@ -226,7 +227,6 @@ public extension EditorToolSelection {
                     effects.grainToneCurve = value.effectSettings.grainToneCurve
                     effects.grainFormatPreset = value.effectSettings.grainFormatPreset
                     result.photoEffects = effects.isDefault ? nil : effects
-                    result.filmOptics = value.filmOptics
                 }
             default:
                 kind.setValue(kind.value(from: value), in: &result)
@@ -240,6 +240,25 @@ public extension EditorToolSelection {
             result.bwMixer = value.bwMixer
         case .cameraCalibration:
             result.cameraCalibration = value.cameraCalibration
+        case .halation:
+            if !result.isHDREditing {
+                var optics = result.filmOpticsSettings
+                let src = value.filmOpticsSettings
+                optics.halationAmount = src.halationAmount
+                optics.halationThreshold = src.halationThreshold
+                optics.halationRadius = src.halationRadius
+                optics.halationHue = src.halationHue
+                result.filmOptics = optics.isDefault ? nil : optics
+            }
+        case .bloom:
+            if !result.isHDREditing {
+                var optics = result.filmOpticsSettings
+                let src = value.filmOpticsSettings
+                optics.bloomAmount = src.bloomAmount
+                optics.bloomThreshold = src.bloomThreshold
+                optics.bloomRadius = src.bloomRadius
+                result.filmOptics = optics.isDefault ? nil : optics
+            }
         case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation:
             if result.isHDREditing, let keyPath = hdrRenditionKeyPath {
                 result.hdr?.renditionSettings[keyPath: keyPath] = value.hdr?.renditionSettings[keyPath: keyPath] ?? 0

@@ -16,7 +16,7 @@ public extension Adjustments {
 public enum EditorToolSelection: Hashable, Codable, Sendable {
     case adjustment(AdjustmentKind)
     case film, recipe, lens, geometry
-    case pointColor, selectiveColor, bwMixer, cameraCalibration
+    case pointColor, selectiveColor, bwMixer, cameraCalibration, halation, bloom
     case hdrPeakLimit, hdrSDRExposure, hdrSDRContrast, hdrSDRSaturation
 
     public var hdrRenditionKeyPath: WritableKeyPath<HDRRenditionSettings, Double>? {
@@ -34,6 +34,7 @@ public enum EditorToolSelection: Hashable, Codable, Sendable {
         case .film: return .film; case .recipe: return .recipe; case .lens: return .lens; case .geometry: return .geometry
         case .pointColor: return .pointColor; case .selectiveColor: return .selectiveColor
         case .bwMixer: return .bwMixer; case .cameraCalibration: return .cameraCalibration
+        case .halation: return .halation; case .bloom: return .bloom
         case .hdrPeakLimit: return .hdrPeakLimit; case .hdrSDRExposure: return .hdrSDRExposure
         case .hdrSDRContrast: return .hdrSDRContrast; case .hdrSDRSaturation: return .hdrSDRSaturation
         case .adjustment(.temperature), .adjustment(.tint): return .whiteBalance
@@ -107,7 +108,7 @@ public enum EditorAdjustmentRules {
                   .adjustment(.blackPoint), .adjustment(.whitePoint), .adjustment(.contrast), .adjustment(.toneCurve)]),
         (.color, [.adjustment(.temperature), .adjustment(.saturation), .adjustment(.vibrance), .adjustment(.hsl),
                   .pointColor, .selectiveColor, .bwMixer, .adjustment(.colorGrading), .cameraCalibration]),
-        (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain)]),
+        (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom]),
         (.detail, [.adjustment(.noiseReduction), .adjustment(.sharpening)]),
         (.geometry, [.geometry, .lens]),
         (.hdrRendition, [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
@@ -131,9 +132,6 @@ public enum EditorAdjustmentRules {
     public static func isModified(_ scope: EditorAdjustmentScope, snapshot: PhotoEditState, context: EditorAdjustmentContext) -> Bool {
         if case .tool(.adjustment(.tint)) = scope, context.requireCameraWhiteBalanceForColorReset, !snapshot.settings.isHDREditing {
             return isWhiteBalanceModified(snapshot.settings, context: context, tintOnly: true)
-        }
-        if case .tool(.adjustment(.grain)) = scope, !snapshot.settings.isHDREditing, !snapshot.settings.filmOpticsSettings.isDefault {
-            return true
         }
         return isModified(scope: scope.resetScope, snapshot: snapshot, context: context)
     }
@@ -163,6 +161,10 @@ public enum EditorAdjustmentRules {
                     settings.effectSettings[keyPath: $0.keyPath] != $0.defaultValue
                 } || settings.effectSettings.grainToneCurve != .legacy
                     || settings.effectSettings.grainFormatPreset != .custom
+            case .halation:
+                return !settings.filmOpticsSettings.isHalationDefault
+            case .bloom:
+                return !settings.filmOpticsSettings.isBloomDefault
             case .sharpening:
                 return settings.sharpening != 0 || !settings.sharpenV2Settings.isDefault
             case .denoise:
@@ -362,6 +364,14 @@ public enum EditorAdjustmentRules {
             case .cameraCalibration: result.cameraCalibration = nil
             case .vignette: result.resetEffect(.vignetteAmount)
             case .grain: result.resetEffect(.grainAmount)
+            case .halation:
+                var optics = result.filmOpticsSettings
+                optics.resetHalation()
+                result.filmOptics = optics.isDefault ? nil : optics
+            case .bloom:
+                var optics = result.filmOpticsSettings
+                optics.resetBloom()
+                result.filmOptics = optics.isDefault ? nil : optics
             case .sharpening:
                 result.sharpening = defaults.sharpening
                 result.sharpenV2 = nil
@@ -412,6 +422,7 @@ public enum EditorAdjustmentRules {
         case .hslColor(let channel): result.editingHSLSettings.reset(channel: channel)
         case .tool(.vignette): result.hdr?.effectsSettings.reset(vignette: true)
         case .tool(.grain): result.hdr?.effectsSettings.reset(vignette: false)
+        case .tool(.halation), .tool(.bloom): break
         case .tool(.denoise): result.hdr?.detailSettings.denoise = 0; result.hdrCameraAIEnabled = false
         case .tool(let tool):
             if let key = tool.hdrRenditionKeyPath { result.hdr?.renditionSettings[keyPath: key] = HDRRenditionSettings()[keyPath: key] }
@@ -440,6 +451,114 @@ public enum EditorAdjustmentRules {
         var next = snapshot.settings
         next.spotHeal = nil
         return .candidate(snapshot.replacing(settings: next, preservingFilmID: snapshot.filmID), requiresConfirmation: true)
+    }
+
+    public static func resetAllLocalAdjustments(in snapshot: PhotoEditState) -> EditorAdjustmentResetResult {
+        guard !snapshot.settings.isHDREditing else { return .unchanged }
+        guard valid(snapshot.settings), snapshot.updatedAt.timeIntervalSince1970.isFinite else { return .blocked(.invalidInput) }
+        guard !snapshot.settings.localMaskSettings.isEmpty || !snapshot.settings.spotHealSettings.isEmpty else { return .unchanged }
+        var next = snapshot.settings
+        next.localMasks = nil
+        next.spotHeal = nil
+        return .candidate(snapshot.replacing(settings: next, preservingFilmID: snapshot.filmID), requiresConfirmation: true)
+    }
+
+    public static func collapsedSummary(
+        for tool: EditorAdjustmentTool,
+        snapshot: PhotoEditState,
+        context: EditorAdjustmentContext,
+        activeFilmName: String? = nil
+    ) -> String? {
+        guard isModified(scope: .tool(tool), snapshot: snapshot, context: context) else { return nil }
+        let settings = snapshot.settings
+        let posix = Locale(identifier: "en_US_POSIX")
+        switch tool {
+        case .film:
+            if settings.isHDREditing {
+                let look = settings.hdr?.lookSettings ?? HDRLookSettings()
+                guard look.sha256 != nil, look.strength > 0 else { return nil }
+                let name = (look.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "HDR LUT"
+                let pct = Int((look.strength * 100).rounded())
+                return pct == 100 ? name : "\(name) · \(pct)%"
+            }
+            if let activeFilmName, !activeFilmName.isEmpty { return activeFilmName }
+            if let recipe = settings.masterRecipe?.title { return recipe }
+            return (snapshot.filmID?.isEmpty == false) ? snapshot.filmID : nil
+        case .recipe:
+            return settings.masterRecipe?.title
+        case .strength:
+            let spec = AdjustmentParameter.strength.spec(for: settings)
+            return spec.display(AdjustmentParameter.strength.value(from: settings))
+        case .whiteBalance:
+            let tSpec = AdjustmentParameter.temperature.spec(for: settings)
+            let nSpec = AdjustmentParameter.tint.spec(for: settings)
+            let temp = tSpec.display(AdjustmentParameter.temperature.value(from: settings))
+            let tintVal = AdjustmentParameter.tint.value(from: settings)
+            return abs(tintVal) >= 0.5 ? "\(temp) · \(nSpec.display(tintVal))" : temp
+        case .toneCurve:
+            if !settings.editingCurveSettings.isDefault { return L10n.text("自定义") }
+            let spec = AdjustmentParameter.toneCurve.spec(for: settings)
+            return spec.display(AdjustmentParameter.toneCurve.value(from: settings))
+        case .hsl:
+            let count = (0..<8).filter { ch in HSLAxis.allCases.contains { settings.editingHSLSettings.value($0, channel: ch) != 0 } }.count
+            return L10n.format("%d 通道", max(1, count))
+        case .pointColor:
+            return L10n.format("%d 色板", settings.pointColorSettings.swatches.count)
+        case .selectiveColor:
+            let count = settings.selectiveColorSettings.bands.allBands.filter { !$0.1.isDefault }.count
+            return count > 0 ? L10n.format("%d 通道", count) : L10n.text("自定义")
+        case .bwMixer:
+            return settings.bwMixerSettings.enabled ? L10n.text("已开启") : L10n.text("自定义")
+        case .colorGrading:
+            let count = [ColorGradingZone.shadows, .midtones, .highlights].filter { !settings.editingGradingSettings[$0].isDefault }.count
+                + (settings.editingGradingSettings.global.isDefault ? 0 : 1)
+            return count > 0 ? L10n.format("%d 通道", count) : L10n.text("自定义")
+        case .cameraCalibration:
+            return L10n.text("自定义")
+        case .vignette:
+            let amt = settings.editingEffectValue(.vignetteAmount)
+            return amt != 0 ? String(format: "%+.0f", locale: posix, amt) : L10n.text("自定义")
+        case .grain:
+            let amt = settings.editingEffectValue(.grainAmount)
+            return amt > 0 ? String(format: "+%.0f", locale: posix, amt) : L10n.text("自定义")
+        case .halation:
+            let amt = settings.filmOpticsSettings.halationAmount
+            return amt > 0 ? String(format: "+%.0f", locale: posix, amt) : L10n.text("自定义")
+        case .bloom:
+            let amt = settings.filmOpticsSettings.bloomAmount
+            return amt > 0 ? String(format: "+%.0f", locale: posix, amt) : L10n.text("自定义")
+        case .denoise:
+            if !settings.isHDREditing && settings.aiDenoiseEnabled {
+                return "AI \(Int(settings.aiDenoiseStrength.rounded()))%"
+            }
+            if settings.isHDREditing {
+                let spec = AdjustmentParameter.denoiseMode.spec(for: settings)
+                return spec.display(AdjustmentParameter.denoiseMode.value(from: settings))
+            }
+            if settings.waveletNoiseReduction.enabled {
+                return settings.waveletNoiseReduction.preset.title
+            }
+            return L10n.text("自定义")
+        case .sharpening:
+            let spec = AdjustmentParameter.sharpening.spec(for: settings)
+            let val = AdjustmentParameter.sharpening.value(from: settings)
+            return val != 0 ? spec.display(val) : L10n.text("自定义")
+        case .geometry:
+            let deg = settings.geometrySettings.straightenDegrees
+            return abs(deg) >= 0.05 ? String(format: "%+.1f°", locale: posix, deg) : L10n.text("已开启")
+        case .lens:
+            let active = settings.lensSettings.distortion || settings.lensSettings.tca || settings.lensSettings.vignetting
+            return active ? L10n.text("已开启") : L10n.text("自定义")
+        case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation:
+            guard let keyPath = tool.hdrRenditionKeyPath else { return nil }
+            let v = settings.hdr?.renditionSettings[keyPath: keyPath] ?? 0
+            if tool == .hdrPeakLimit { return String(format: "%.1f EV", locale: posix, v) }
+            if tool == .hdrSDRExposure { return String(format: "%+.1f EV", locale: posix, v) }
+            return String(format: "%+.0f%%", locale: posix, v)
+        default:
+            guard let p = tool.parameter else { return nil }
+            return p.spec(for: settings).display(p.value(from: settings))
+        }
     }
 }
 

@@ -177,6 +177,13 @@ public partial class MainWindow
         SpotHealToolRing.Progress = settings.SpotHeal.IsDefault ? 0 : 1;
         SpotHealToolRing.InvalidateVisual();
 
+        var multiMode = inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType;
+        InspectorExpansionModeButton.IsEnabled = !exporting && inspectorController.PendingAllReset == null;
+        InspectorExpansionModeButton.Tag = multiMode ? "selected" : null;
+        var modeStatus = Loc.Text(multiMode ? "并行（按类型展开）" : "互斥（单项展开）");
+        InspectorExpansionModeButton.ToolTip = $"{Loc.Text("面板展开模式")} · {modeStatus}";
+        System.Windows.Automation.AutomationProperties.SetItemStatus(InspectorExpansionModeButton, modeStatus);
+
         var canvasMode = file == null || hdrEditing || canvasController.Transform.Active
             ? LocalCanvasEditMode.None
             : toolMode == EditorToolMode.LocalMasks

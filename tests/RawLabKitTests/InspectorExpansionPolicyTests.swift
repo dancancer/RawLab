@@ -65,8 +65,8 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         _ = state.toggleGroup(.effects, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.vignette, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.grain, navigation: &nav, isHDREditing: false))
-        state.toggleOptic("halation", isHDREditing: false)
-        state.toggleOptic("bloom", isHDREditing: false)
+        XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
+        XCTAssertTrue(state.toggleTool(.bloom, navigation: &nav, isHDREditing: false))
         _ = state.toggleGroup(.detail, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.sharpening, navigation: &nav, isHDREditing: false))
 
@@ -81,7 +81,8 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.isToolExpanded(.pointColor, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.vignette, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.grain, navigation: nav))
-        XCTAssertEqual(state.expandedOptics, ["halation", "bloom"])
+        XCTAssertTrue(state.isToolExpanded(.halation, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.bloom, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.denoise, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.sharpening, navigation: nav))
 
@@ -111,7 +112,7 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.toggleTool(.toneCurve, navigation: &nav, isHDREditing: false))
         _ = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
-        state.toggleOptic("halation", isHDREditing: false)
+        XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
 
         // Enter first modal (e.g. Local Masks)
         state.suspendForModal(navigation: nav)
@@ -123,15 +124,13 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         nav.selectTool(.geometry)
         state.suspendForModal(navigation: nav)
         XCTAssertEqual(state.suspendedSnapshot?.groups, [.light, .color, .effects])
-        XCTAssertEqual(state.suspendedSnapshot?.tools, [.exposure, .toneCurve, .whiteBalance, .hsl])
-        XCTAssertEqual(state.suspendedSnapshot?.optics, ["halation"])
+        XCTAssertEqual(state.suspendedSnapshot?.tools, [.exposure, .toneCurve, .whiteBalance, .hsl, .halation])
 
         // Exiting modal restores original multi-expand state.
         XCTAssertTrue(state.restoreFromModal(navigation: &nav, isHDREditing: false))
         XCTAssertNil(state.suspendedSnapshot)
         XCTAssertEqual(state.expandedGroups, [.light, .color, .effects])
-        XCTAssertEqual(state.expandedTools, [.exposure, .toneCurve, .whiteBalance, .hsl])
-        XCTAssertEqual(state.expandedOptics, ["halation"])
+        XCTAssertEqual(state.expandedTools, [.exposure, .toneCurve, .whiteBalance, .hsl, .halation])
 
         // Entering modal again and exiting via clicking a new co-expandable group restores snapshot + ensures new group.
         state.suspendForModal(navigation: nav)
@@ -157,16 +156,16 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         _ = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.pointColor, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
-        state.toggleOptic("bloom", isHDREditing: false)
+        XCTAssertTrue(state.toggleTool(.bloom, navigation: &nav, isHDREditing: false))
         state.suspendForModal(navigation: nav)
         state.normalize(navigation: &nav, isHDREditing: true)
 
         XCTAssertFalse(state.expandedTools.contains(.pointColor))
+        XCTAssertFalse(state.expandedTools.contains(.bloom))
         XCTAssertTrue(state.expandedTools.contains(.hsl))
-        XCTAssertTrue(state.expandedOptics.isEmpty)
         XCTAssertEqual(state.suspendedSnapshot?.tools.contains(.pointColor), false)
+        XCTAssertEqual(state.suspendedSnapshot?.tools.contains(.bloom), false)
         XCTAssertEqual(state.suspendedSnapshot?.tools.contains(.hsl), true)
-        XCTAssertEqual(state.suspendedSnapshot?.optics, [])
 
         // Suspended hdrRendition-only snapshot also normalizes when leaving HDR before modal exit.
         var hdrNav = EditorAdjustmentNavigation(expandedGroup: .hdrRendition, tool: .hdrSDRExposure)
@@ -185,27 +184,39 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         var state = DesktopInspectorExpansionState.seeded(mode: .multiByType, navigation: nav)
         _ = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.colorGrading, navigation: &nav, isHDREditing: false))
-        state.toggleOptic("halation", isHDREditing: false)
-        state.toggleOptic("bloom", isHDREditing: false)
+        XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
+        XCTAssertTrue(state.toggleTool(.bloom, navigation: &nav, isHDREditing: false))
 
         state.setMode(.exclusive, navigation: &nav, inModalMode: false, isHDREditing: false)
         XCTAssertEqual(state.mode, .exclusive)
         XCTAssertTrue(state.expandedGroups.isEmpty)
         XCTAssertTrue(state.expandedTools.isEmpty)
-        XCTAssertTrue(state.expandedOptics.isEmpty)
         XCTAssertNil(state.suspendedSnapshot)
-        XCTAssertEqual(nav.expandedGroup, .color)
-        XCTAssertEqual(nav.tool, .colorGrading)
+        XCTAssertEqual(nav.expandedGroup, .effects)
+        XCTAssertEqual(nav.tool, .bloom)
     }
 
-    func testExclusiveModeOpticsStayMutuallyExclusive() {
-        var state = DesktopInspectorExpansionState(mode: .exclusive)
-        state.toggleOptic("halation", isHDREditing: false)
-        XCTAssertEqual(state.expandedOptics, ["halation"])
-        state.toggleOptic("bloom", isHDREditing: false)
-        XCTAssertEqual(state.expandedOptics, ["bloom"])
-        state.toggleOptic("bloom", isHDREditing: false)
-        XCTAssertTrue(state.expandedOptics.isEmpty)
+    func testHalationAndBloomResetAndSummaryAreFirstClassTools() {
+        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5500, cameraTint: 0, neutralFilmID: "")
+        var settings = Adjustments.default
+        settings.exposureMode = .preview
+        settings.temperature = 5500
+        settings.filmOptics = FilmOpticsSettings(halationAmount: 32, bloomAmount: 18)
+        let snap = PhotoEditState(settings: settings, filmID: "")
+
+        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .tool(.halation), snapshot: snap, context: ctx))
+        XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .tool(.bloom), snapshot: snap, context: ctx))
+        XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.grain), snapshot: snap, context: ctx))
+        XCTAssertEqual(EditorAdjustmentRules.collapsedSummary(for: .halation, snapshot: snap, context: ctx), "+32")
+        XCTAssertEqual(EditorAdjustmentRules.collapsedSummary(for: .bloom, snapshot: snap, context: ctx), "+18")
+        XCTAssertNil(EditorAdjustmentRules.collapsedSummary(for: .grain, snapshot: snap, context: ctx))
+
+        if case .candidate(let afterHalation) = EditorAdjustmentRules.prepareReset(scope: .tool(.halation), snapshot: snap, context: ctx) {
+            XCTAssertTrue(afterHalation.settings.filmOpticsSettings.isHalationDefault)
+            XCTAssertEqual(afterHalation.settings.filmOpticsSettings.bloomAmount, 18)
+        } else {
+            XCTFail("Expected halation reset candidate")
+        }
     }
 
     func testUserDefaultsPreferenceKeyRoundTrip() {

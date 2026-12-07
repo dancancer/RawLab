@@ -12,6 +12,8 @@
 "%@：%@" = "%@: %@";
 "%d 个图层" = "%d layers";
 "%d 处" = "%d spots";
+"%d 色板" = "%d swatches";
+"%d 通道" = "%d ch";
 "0 至 100" = "0 to 100";
 "120 中画幅" = "120 Medium Format";
 "135 胶片" = "135 Film";
@@ -350,6 +352,7 @@
 "复制调整…" = "Copy Adjustments…";
 "外观" = "Looks";
 "外观不可用。" = "The look is unavailable.";
+"外观不可用，当前以中性外观预览其余调整（导出已锁定）。" = "Look unavailable. Previewing other adjustments with Neutral look (export locked).";
 "外观分类" = "Look category";
 "外观名称" = "Look name";
 "外观名称不能为空或包含控制字符。" = "The look name cannot be empty or contain control characters.";
@@ -415,6 +418,7 @@
 "尚未检查更新" = "Not checked for updates yet";
 "尚未选择 RAW" = "No RAW Photos Selected";
 "尚未选择照片" = "No Photos Selected";
+"局部" = "Local";
 "局部蒙版" = "Local Masks";
 "局部调整" = "Local Adjustments";
 "屏幕容量 %@ EV" = "Display Headroom %@ EV";
@@ -581,6 +585,7 @@
 "收起精细调整" = "Hide Fine Adjustments";
 "收起调整栏" = "Collapse Adjustments";
 "收起预览" = "Hide Preview";
+"改用中性外观" = "Switch to Neutral Look";
 "放大" = "Zoom in";
 "放弃修改" = "Discard Changes";
 "放弃草稿" = "Discard Draft";

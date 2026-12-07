@@ -124,6 +124,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
     maskColorEyedropperEnabled: Boolean = false,
     onUpdateWorkspaceDraft: (AdjustmentDraft, Boolean) -> Unit = { _, _ -> },
     onPickMaskColorRange: (Float, Float) -> Unit = { _, _ -> },
+    onSwitchToNeutralLook: () -> Unit = {},
 ) {
     val controlsBaseInset = if (workspaceControls) maxOf(64.dp, bottomControlsInset) else 12.dp
     val comparisonInset = if (compare) with(LocalDensity.current) {
@@ -198,7 +199,7 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
             state.operation == Operation.PREPARE_EXPORT || state.operation == Operation.EXPORT -> R.string.exporting
             state.matchingProcessing -> R.string.processing_migration_matching
             loading.showsTopProgressLine -> R.string.rendering
-            state.error != null -> R.string.editor_preview_outdated
+            state.hasBlockingError -> R.string.editor_preview_outdated
             else -> R.string.editor_preview_updated
         })
         if (state.preview != null || loading.showsTopProgressLine) {
@@ -281,7 +282,12 @@ internal fun EditorCanvas(state: EditorState, compare: Boolean, photoCanvas: Pho
                     }
                 }
             }
-            if (state.error != null) RenderError(state, onRetry, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
+            if (state.error != null) RenderError(
+                state = state,
+                onRetry = onRetry,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp),
+                onSwitchToNeutralLook = onSwitchToNeutralLook,
+            )
         }
         if (state.preview == null || (state.draft?.group == AdjustmentGroup.GEOMETRY && state.saveState == EditSaveState.FAILED)) EditorSaveNotice(state, onSaveRetry, Modifier.align(Alignment.BottomCenter)
             .padding(start = 12.dp, end = 12.dp, bottom = comparisonInset))
@@ -311,13 +317,27 @@ internal fun EditorSaveNotice(state: EditorState, onRetry: () -> Unit, modifier:
 }
 
 @Composable
-internal fun RenderError(state: EditorState, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+internal fun RenderError(
+    state: EditorState,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    onSwitchToNeutralLook: () -> Unit = {},
+) {
     state.error?.let { error ->
         Row(modifier.fillMaxWidth().heightIn(max = 96.dp).background(MaterialTheme.colorScheme.errorContainer)
             .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${stringResource(R.string.editor_preview_outdated)}\n$error", Modifier.weight(1f).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall,
+            val message = if (state.lookDegraded) error else "${stringResource(R.string.editor_preview_outdated)}\n$error"
+            Text(message, Modifier.weight(1f).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer)
-            if (state.photo != null || state.retryLegacyX3f) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
+            if (state.lookDegraded && state.photo != null) {
+                TextButton(
+                    onClick = onSwitchToNeutralLook,
+                    enabled = state.operation == Operation.NONE && !state.committingAdjustments,
+                    modifier = Modifier.testTag("look.switchNeutral"),
+                ) {
+                    Text(stringResource(R.string.switch_to_neutral_look))
+                }
+            } else if (state.photo != null || state.retryLegacyX3f) TextButton(onClick = onRetry, enabled = state.operation == Operation.NONE,
                 modifier = Modifier.testTag(if (state.retryLegacyX3f) "x3f.retryLegacy" else "preview.retry")) {
                 Text(stringResource(if (state.retryLegacyX3f) R.string.x3f_retry_legacy else R.string.retry))
             }

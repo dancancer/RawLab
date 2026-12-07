@@ -622,6 +622,7 @@ class EditorViewModel internal constructor(
     fun deleteLook(id: String) = lookHolder.deleteLook(id)
     fun deleteUnreadableLook(entry: UnreadableLook) = lookHolder.deleteUnreadableLook(entry)
     fun selectFilm(id: String): Boolean = lookHolder.selectFilm(id)
+    fun switchToNeutralLook(): Boolean = lookHolder.switchToNeutralLook()
 
     fun beginHDRLookImport(): Boolean = hdrHolder.beginHDRLookImport()
     fun finishHDRLookImport(uri: Uri?) = hdrHolder.finishHDRLookImport(uri)

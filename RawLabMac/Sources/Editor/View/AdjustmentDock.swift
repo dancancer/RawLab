@@ -17,6 +17,7 @@ struct AdjustmentDock: View {
     let resetVersion: Int
     @State private var showsExposure = true
     @State private var showsTones = true
+    @State private var showSharpenFine = false
     private var navigation: EditorAdjustmentNavigation {
         model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing)
     }
@@ -29,23 +30,29 @@ struct AdjustmentDock: View {
         let _ = localizationLocale
         let groups = visibleGroups
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 2) {
-                GroupFlowLayout(spacing: 2, lineSpacing: 2) {
-                    ForEach(groups) { groupButton($0) }
-                    localEditButton(mode: .localMasks,
-                                    title: L10n.text("局部蒙版"),
-                                    changed: !model.settings.localMaskSettings.isEmpty,
-                                    identifier: "group.localMasks",
-                                    hdrDisabledReason: L10n.text("HDR 模式暂不支持局部蒙版。"))
-                    localEditButton(mode: .spotHeal,
-                                    title: L10n.text("污点修复"),
-                                    changed: !model.settings.spotHealSettings.isEmpty,
-                                    identifier: "group.spotHeal",
-                                    hdrDisabledReason: L10n.text("HDR 模式暂不支持污点修复。"))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 4) {
+                localEditButton(mode: .localMasks,
+                                title: L10n.text("局部蒙版"),
+                                symbol: "theatermask.and.paintbrush",
+                                changed: !model.settings.localMaskSettings.isEmpty,
+                                identifier: "group.localMasks",
+                                hdrDisabledReason: L10n.text("HDR 模式暂不支持局部蒙版。"))
+                localEditButton(mode: .spotHeal,
+                                title: L10n.text("污点修复"),
+                                symbol: "bandage",
+                                changed: !model.settings.spotHealSettings.isEmpty,
+                                identifier: "group.spotHeal",
+                                hdrDisabledReason: L10n.text("HDR 模式暂不支持污点修复。"))
+                Spacer(minLength: 4)
                 expansionModeButton
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            Divider()
+            GroupFlowLayout(spacing: 2, lineSpacing: 2) {
+                ForEach(groups) { groupButton($0) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             Divider()
@@ -98,7 +105,6 @@ struct AdjustmentDock: View {
         .onChange(of: navigation.tool) { _, _ in
             if model.inspectorExpansionMode == .exclusive {
                 model.collapsedExclusiveTool = nil
-                model.inspectorExpansion.expandedOptics.removeAll()
             }
         }
         .frame(maxWidth: .infinity)
@@ -244,17 +250,20 @@ struct AdjustmentDock: View {
             .help(L10n.format(active ? "收起%@组" : "展开%@组", group.title))
     }
 
-    private func localEditButton(mode: MacLocalEditMode, title: String, changed: Bool,
+    private func localEditButton(mode: MacLocalEditMode, title: String, symbol: String, changed: Bool,
                                  identifier: String, hdrDisabledReason: String) -> some View {
         let active = model.localEditMode == mode
         let disabled = model.settings.isHDREditing
         return Button {
             model.selectLocalEditMode(active ? .none : mode)
         } label: {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .accessibilityHidden(true)
                 Text(title).font(.system(size: 12, weight: .medium)).fixedSize()
                 Circle().fill(.yellow).frame(width: 3, height: 3).opacity(changed ? 1 : 0).accessibilityHidden(true)
-            }.padding(.horizontal, 5).frame(minHeight: 29)
+            }.padding(.horizontal, 6).frame(minHeight: 27)
                 .background(active ? Color.yellow.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
                 .foregroundStyle(active ? Color.yellow : Color.primary)
                 .contentShape(Rectangle())
@@ -267,12 +276,21 @@ struct AdjustmentDock: View {
             .help(disabled ? hdrDisabledReason : L10n.format(active ? "收起%@组" : "展开%@组", title))
     }
 
+    private func compositeSectionSummary(_ tools: [EditorAdjustmentTool]) -> String? {
+        let parts = tools.compactMap(model.collapsedToolSummary)
+        guard !parts.isEmpty else { return nil }
+        if parts.count <= 2 { return parts.joined(separator: " · ") }
+        return "\(parts[0]) · \(parts[1])…"
+    }
+
     @ViewBuilder private var lightSections: some View {
         let exposureChanged = model.isAdjustmentModified(.tool(.exposure)) || model.isAdjustmentModified(.tool(.contrast))
         let tonesChanged = model.isAdjustmentModified(.tool(.highlights)) || model.isAdjustmentModified(.tool(.shadows)) ||
             model.isAdjustmentModified(.tool(.whitePoint)) || model.isAdjustmentModified(.tool(.blackPoint))
+        let exposureSummary = showsExposure ? nil : compositeSectionSummary([.exposure, .contrast])
+        let tonesSummary = showsTones ? nil : compositeSectionSummary([.highlights, .shadows, .whitePoint, .blackPoint])
         section(title: L10n.text("曝光"), id: "light.exposure", open: showsExposure, available: true,
-                changed: exposureChanged, toggle: { showsExposure.toggle() }) {
+                changed: exposureChanged, summary: exposureSummary, toggle: { showsExposure.toggle() }) {
             parameterRow(.exposure)
             parameterRow(.contrast)
         }
@@ -284,7 +302,7 @@ struct AdjustmentDock: View {
             }
         }
         section(title: L10n.text("明暗"), id: "light.tones", open: showsTones, available: true,
-                changed: tonesChanged, toggle: { showsTones.toggle() }) {
+                changed: tonesChanged, summary: tonesSummary, toggle: { showsTones.toggle() }) {
             parameterRow(.highlights, showsTicks: true)
             parameterRow(.shadows)
             parameterRow(.whitePoint)
@@ -304,10 +322,6 @@ struct AdjustmentDock: View {
         ForEach(group.tools) { tool in
             if tool != .strength { toolSection(tool) }
         }
-        if group == .effects {
-            filmOpticsSection(.halation)
-            filmOpticsSection(.bloom)
-        }
         if group == .looks {
             Button(action: model.showQuickPresets) {
                 Label(L10n.text("我的预设"), systemImage: "bookmark")
@@ -320,10 +334,11 @@ struct AdjustmentDock: View {
     private func toolSection(_ tool: EditorAdjustmentTool) -> some View {
         let open = model.isAdjustmentToolExpanded(tool)
         let changed = model.isAdjustmentModified(.tool(tool))
+        let summary = open ? nil : model.collapsedToolSummary(tool)
         let reason = toolUnavailableReason(tool)
         return section(title: tool.title, id: "tool.\(tool.rawValue)", open: open,
                        available: reason == nil && (model.result != nil || (tool == .denoise && model.aiControlsVisible)),
-                       changed: changed, reason: reason, toggle: {
+                       changed: changed, summary: summary, reason: reason, toggle: {
             model.toggleAdjustmentTool(tool)
         }) {
             if !tool.usesGeometryDraft { editorContent(tool) }
@@ -335,29 +350,9 @@ struct AdjustmentDock: View {
         }
     }
 
-    private func filmOpticsSection(_ kind: MacFilmOpticsControls.Kind) -> some View {
-        let open = !model.settings.isHDREditing && model.inspectorExpansion.expandedOptics.contains(kind.rawValue)
-        let isDefault = kind.isHalation ? model.settings.filmOpticsSettings.isHalationDefault : model.settings.filmOpticsSettings.isBloomDefault
-        let hdrReason = model.settings.isHDREditing ? L10n.text("HDR 模式暂不支持此工具。") : nil
-        return section(title: kind.title, id: "tool.\(kind.rawValue)", open: open,
-                       available: hdrReason == nil && model.result != nil,
-                       changed: !isDefault, reason: hdrReason, toggle: {
-            model.toggleFilmOptics(kind.rawValue)
-        }) {
-            MacFilmOpticsControls(model: model, kind: kind).id("\(kind.rawValue).\(resetVersion)")
-        }
-        .environment(\.parameterInputScope, inputScope(for: kind.rawValue))
-        .contextMenu {
-            Button(L10n.format("重置%@", kind.title)) {
-                ParameterValueField.cancelPendingInputs()
-                if kind.isHalation { model.settings.filmOpticsSettings.resetHalation() }
-                else { model.settings.filmOpticsSettings.resetBloom() }
-            }.disabled(isDefault || model.settings.isHDREditing)
-        }
-    }
-
     private func section<Content: View>(title: String, id: String, open: Bool, available: Bool,
-                                        changed: Bool = false, reason: String? = nil, toggle: @escaping () -> Void,
+                                        changed: Bool = false, summary: String? = nil, reason: String? = nil,
+                                        toggle: @escaping () -> Void,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: toggle) {
@@ -366,6 +361,13 @@ struct AdjustmentDock: View {
                         .foregroundStyle(.secondary).frame(width: 11)
                     Text(title).font(.system(size: 12, weight: .semibold))
                     Spacer(minLength: 4)
+                    if !open, let summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.system(size: 11, weight: .regular, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     if changed { Circle().fill(.yellow).frame(width: 4, height: 4).accessibilityHidden(true) }
                 }.frame(minHeight: 31).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.horizontal, 10).disabled(!available)
@@ -476,6 +478,14 @@ struct AdjustmentDock: View {
                     if model.aiControlsVisible { MacAIDenoiseControls(model: model) }
                 }
             } else { DenoiseControls(model: model, onReset: { model.requestAdjustmentReset(.tool(.denoise)) }).id(resetVersion) }
+        } else if tool == .halation {
+            MacFilmOpticsControls(model: model, kind: .halation, onReset: { model.requestAdjustmentReset(.tool(.halation)) })
+                .id("halation.\(resetVersion)")
+                .disabled(model.result == nil)
+        } else if tool == .bloom {
+            MacFilmOpticsControls(model: model, kind: .bloom, onReset: { model.requestAdjustmentReset(.tool(.bloom)) })
+                .id("bloom.\(resetVersion)")
+                .disabled(model.result == nil)
         } else if let parameter = tool.parameter, parameter.isPhotoEffect {
             PhotoEffectsControls(model: model, tool: parameter, horizontalPadding: 0, onReset: { model.requestAdjustmentReset(.tool(tool)) })
                 .id("\(parameter.rawValue).\(resetVersion)")
@@ -615,6 +625,8 @@ struct AdjustmentDock: View {
 
     private var sharpeningV2Controls: some View {
         let v2 = model.settings.sharpenV2Settings
+        let fineOpen = showSharpenFine || !v2.isDefault
+        let fineModified = v2.radius != 1.0 || v2.detail != 25 || v2.masking != 0
         let maskingSpec = ParameterRow(
             title: L10n.text("锐化蒙版"),
             value: Binding(
@@ -644,64 +656,92 @@ struct AdjustmentDock: View {
             .controlSize(.small)
             .accessibilityIdentifier("sharpening.luminanceV2")
             .disabled(model.result == nil)
-            ParameterRow(
-                title: L10n.text("锐化半径"),
-                value: Binding(
-                    get: { model.settings.sharpenV2Settings.radius },
-                    set: { model.settings.applySharpenV2Edit(radius: $0) }
-                ),
-                range: SharpenV2Settings.radiusRange,
-                defaultValue: 1.0,
-                precision: .exposure,
-                identifier: "value.sharpeningRadius",
-                onEditingChanged: model.setInteracting,
-                externalResetRevision: resetVersion,
-                compact: true
-            )
+            Button {
+                ParameterValueField.cancelPendingInputs()
+                showSharpenFine = !fineOpen
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: fineOpen ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text(L10n.text("精细调整"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if fineModified {
+                        Circle().fill(.yellow).frame(width: 4, height: 4).accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             .disabled(model.result == nil)
-            ParameterRow(
-                title: L10n.text("锐化细节"),
-                value: Binding(
-                    get: { model.settings.sharpenV2Settings.detail },
-                    set: { model.settings.applySharpenV2Edit(detail: $0) }
-                ),
-                range: SharpenV2Settings.detailRange,
-                defaultValue: 25,
-                precision: .standard,
-                identifier: "value.sharpeningDetail",
-                onEditingChanged: model.setInteracting,
-                externalResetRevision: resetVersion,
-                compact: true
-            )
-            .disabled(model.result == nil)
-            maskingSpec
+            .accessibilityIdentifier("sharpening.fineAdjustments")
+            .accessibilityValue(L10n.text(fineOpen ? "已展开" : "已收起"))
+            if fineOpen {
+                ParameterRow(
+                    title: L10n.text("锐化半径"),
+                    value: Binding(
+                        get: { model.settings.sharpenV2Settings.radius },
+                        set: { model.settings.applySharpenV2Edit(radius: $0) }
+                    ),
+                    range: SharpenV2Settings.radiusRange,
+                    defaultValue: 1.0,
+                    precision: .exposure,
+                    identifier: "value.sharpeningRadius",
+                    onEditingChanged: model.setInteracting,
+                    externalResetRevision: resetVersion,
+                    compact: true
+                )
                 .disabled(model.result == nil)
-            HStack(spacing: 8) {
-                Text(L10n.text("边缘蒙版预览"))
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(model.sharpenMaskPreviewActive ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(model.sharpenMaskPreviewActive ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: 1)
-                    )
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                if !model.sharpenMaskPreviewActive { model.setSharpenMaskPreview(true) }
-                            }
-                            .onEnded { _ in
-                                model.setSharpenMaskPreview(false)
-                            }
-                    )
+                ParameterRow(
+                    title: L10n.text("锐化细节"),
+                    value: Binding(
+                        get: { model.settings.sharpenV2Settings.detail },
+                        set: { model.settings.applySharpenV2Edit(detail: $0) }
+                    ),
+                    range: SharpenV2Settings.detailRange,
+                    defaultValue: 25,
+                    precision: .standard,
+                    identifier: "value.sharpeningDetail",
+                    onEditingChanged: model.setInteracting,
+                    externalResetRevision: resetVersion,
+                    compact: true
+                )
+                .disabled(model.result == nil)
+                maskingSpec
                     .disabled(model.result == nil)
-                    .accessibilityIdentifier("sharpening.maskPreview")
-                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Text(L10n.text("边缘蒙版预览"))
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(model.sharpenMaskPreviewActive ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.14))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(model.sharpenMaskPreviewActive ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    if !model.sharpenMaskPreviewActive { model.setSharpenMaskPreview(true) }
+                                }
+                                .onEnded { _ in
+                                    model.setSharpenMaskPreview(false)
+                                }
+                        )
+                        .disabled(model.result == nil)
+                        .accessibilityIdentifier("sharpening.maskPreview")
+                    Spacer(minLength: 0)
+                }
             }
         }
     }

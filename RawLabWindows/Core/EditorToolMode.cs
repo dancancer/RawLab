@@ -1,5 +1,28 @@
 namespace RawLab.Windows;
 
+public enum PhotoEffectTool { Vignette, Grain, Halation, Bloom }
+
+public static class PhotoEffectToolExtensions
+{
+    public static EditorAdjustmentTool ToAdjustmentTool(this PhotoEffectTool tool) => tool switch
+    {
+        PhotoEffectTool.Vignette => EditorAdjustmentTool.Vignette,
+        PhotoEffectTool.Grain => EditorAdjustmentTool.Grain,
+        PhotoEffectTool.Halation => EditorAdjustmentTool.Halation,
+        PhotoEffectTool.Bloom => EditorAdjustmentTool.Bloom,
+        _ => throw new ArgumentOutOfRangeException(nameof(tool))
+    };
+
+    public static PhotoEffectTool ToPhotoEffectTool(EditorAdjustmentTool tool) => tool switch
+    {
+        EditorAdjustmentTool.Vignette => PhotoEffectTool.Vignette,
+        EditorAdjustmentTool.Grain => PhotoEffectTool.Grain,
+        EditorAdjustmentTool.Halation => PhotoEffectTool.Halation,
+        EditorAdjustmentTool.Bloom => PhotoEffectTool.Bloom,
+        _ => throw new ArgumentOutOfRangeException(nameof(tool))
+    };
+}
+
 public enum EditorToolMode
 {
     Parameter,
@@ -45,7 +68,10 @@ public static class EditorToolModeRules
             EditorAdjustmentTool.CameraCalibration => EditorToolMode.CameraCalibration,
             EditorAdjustmentTool.WhiteBalance => EditorToolMode.WhiteBalance,
             EditorAdjustmentTool.Denoise => EditorToolMode.Denoise,
-            EditorAdjustmentTool.Vignette or EditorAdjustmentTool.Grain => EditorToolMode.PhotoEffects,
+            EditorAdjustmentTool.Vignette or
+            EditorAdjustmentTool.Grain or
+            EditorAdjustmentTool.Halation or
+            EditorAdjustmentTool.Bloom => EditorToolMode.PhotoEffects,
             EditorAdjustmentTool.Geometry => EditorToolMode.Geometry,
             EditorAdjustmentTool.Lens => EditorToolMode.Lens,
             _ => EditorToolMode.Parameter
@@ -120,7 +146,11 @@ public static class EditorToolModeRules
         {
             _ => ToolFor(selectedParameter)
         },
-        EditorToolMode.PhotoEffects => selectedEffectTool is EditorAdjustmentTool.Vignette or EditorAdjustmentTool.Grain
+        EditorToolMode.PhotoEffects => selectedEffectTool is
+            EditorAdjustmentTool.Vignette or
+            EditorAdjustmentTool.Grain or
+            EditorAdjustmentTool.Halation or
+            EditorAdjustmentTool.Bloom
             ? selectedEffectTool
             : throw new ArgumentOutOfRangeException(nameof(selectedEffectTool)),
         EditorToolMode.Parameter => selectedHdrRenditionParameter is { } hdrRendition

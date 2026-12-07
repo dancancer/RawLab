@@ -83,7 +83,7 @@ public partial class MainWindow
         var overlays = hdrOverlayElements ??=
         [
             NeutralLabel, FilmLabel, InfoOverlay, LibraryOverlay, BusyIndicator, HslTargetBanner,
-            ExternalReloadBanner, CanvasErrorBanner, CanvasEmptyStatus, UpdateLockBanner, InspectionOverlayChip, InspectionHud
+            ExternalReloadBanner, LookDegradedBanner, CanvasErrorBanner, CanvasEmptyStatus, UpdateLockBanner, InspectionOverlayChip, InspectionHud
         ];
         var resultPresented = false;
         void Present(HDRSurface surface, PhotoCanvas canvas, HDRFloatImage? image, HDRFloatImage? reference)

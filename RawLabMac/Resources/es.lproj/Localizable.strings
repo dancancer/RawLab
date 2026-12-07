@@ -12,6 +12,8 @@
 "%@：%@" = "%@: %@";
 "%d 个图层" = "%d capas";
 "%d 处" = "%d puntos";
+"%d 色板" = "%d muestras";
+"%d 通道" = "%d can.";
 "0 至 100" = "0 a 100";
 "120 中画幅" = "Formato medio 120";
 "135 胶片" = "Película 135";
@@ -350,6 +352,7 @@
 "复制调整…" = "Copiar ajustes…";
 "外观" = "Aspectos";
 "外观不可用。" = "El aspecto no está disponible.";
+"外观不可用，当前以中性外观预览其余调整（导出已锁定）。" = "Look no disponible. Previsualizando los demás ajustes con look neutro (exportación bloqueada).";
 "外观分类" = "Categoría de aspectos";
 "外观名称" = "Nombre del look";
 "外观名称不能为空或包含控制字符。" = "El nombre del look no puede estar vacío ni contener caracteres de control.";
@@ -415,6 +418,7 @@
 "尚未检查更新" = "Aún no se han buscado actualizaciones";
 "尚未选择 RAW" = "No se han seleccionado fotos RAW";
 "尚未选择照片" = "No hay fotos seleccionadas";
+"局部" = "Local";
 "局部蒙版" = "Máscaras locales";
 "局部调整" = "Ajustes locales";
 "屏幕容量 %@ EV" = "Margen de pantalla %@ EV";
@@ -581,6 +585,7 @@
 "收起精细调整" = "Ocultar ajustes finos";
 "收起调整栏" = "Contraer ajustes";
 "收起预览" = "Ocultar vista previa";
+"改用中性外观" = "Cambiar a look neutro";
 "放大" = "Acercar";
 "放弃修改" = "Descartar cambios";
 "放弃草稿" = "Descartar borrador";

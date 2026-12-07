@@ -10,7 +10,7 @@ enum class AdjustmentGroup(val tool: Int) {
     VIBRANCE(20), GRADING(21), CLARITY(22), DEHAZE(23),
     HDR_PEAK_LIMIT(24), HDR_SDR_EXPOSURE(25), HDR_SDR_CONTRAST(26), HDR_SDR_SATURATION(27), TEXTURE(28),
     POINT_COLOR(29), SELECTIVE_COLOR(30), BW_MIXER(31), CAMERA_CALIBRATION(32),
-    LOCAL_MASKS(33), SPOT_HEAL(34);
+    LOCAL_MASKS(33), SPOT_HEAL(34), HALATION(35), BLOOM(36);
 
     companion object {
         fun forTool(tool: Int): AdjustmentGroup = entries.first { it.tool == if (tool == 9) 8 else tool }
@@ -42,7 +42,6 @@ internal fun AdjustmentGroup.project(value: EditSettings, original: EditSettings
             grainRoughness = value.editingEffects.grainRoughness,
             grainToneCurve = if (current.isHDREditing) current.editingEffects.grainToneCurve else value.editingEffects.grainToneCurve,
             grainFormatPreset = if (current.isHDREditing) current.editingEffects.grainFormatPreset else value.editingEffects.grainFormatPreset))
-            .let { if (current.isHDREditing) it else it.copy(filmOptics = value.filmOptics) }
         AdjustmentGroup.HSL -> current.withEditingHsl(value.editingHsl)
         AdjustmentGroup.LENS -> current.copy(lens = value.lens)
         AdjustmentGroup.GEOMETRY -> current.copy(geometry = value.geometry)
@@ -63,6 +62,21 @@ internal fun AdjustmentGroup.project(value: EditSettings, original: EditSettings
         AdjustmentGroup.CAMERA_CALIBRATION -> current.copy(calibration = value.calibration)
         AdjustmentGroup.LOCAL_MASKS -> if (current.isHDREditing) current else current.copy(localMasks = value.localMasks)
         AdjustmentGroup.SPOT_HEAL -> if (current.isHDREditing) current else current.copy(spotHeal = value.spotHeal)
+        AdjustmentGroup.HALATION -> if (current.isHDREditing) current else current.copy(
+            filmOptics = current.filmOptics.copy(
+                halationAmount = value.filmOptics.halationAmount,
+                halationThreshold = value.filmOptics.halationThreshold,
+                halationRadius = value.filmOptics.halationRadius,
+                halationHue = value.filmOptics.halationHue,
+            ),
+        )
+        AdjustmentGroup.BLOOM -> if (current.isHDREditing) current else current.copy(
+            filmOptics = current.filmOptics.copy(
+                bloomAmount = value.filmOptics.bloomAmount,
+                bloomThreshold = value.filmOptics.bloomThreshold,
+                bloomRadius = value.filmOptics.bloomRadius,
+            ),
+        )
     }
     return result.canonicalZeros().synchronizeHDR()
 }

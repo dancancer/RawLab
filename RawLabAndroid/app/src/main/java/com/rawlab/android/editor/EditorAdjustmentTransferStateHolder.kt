@@ -173,7 +173,7 @@ internal class EditorAdjustmentTransferStateHolder(
     fun copy(scope: AdjustmentScope): AdjustmentPayload? {
         val current = mutable.value
         val photo = current.photo ?: return null
-        if (!current.controlsEnabled || current.draft != null || adjustmentHistory.snapshot().interacting) return null
+        if (!current.controlsEnabled || current.lookDegraded || current.draft != null || adjustmentHistory.snapshot().interacting) return null
         if (current.saveState == EditSaveState.FAILED) return null
         return try {
             val captured = adjustmentHistory.session!!.copy(
@@ -204,10 +204,10 @@ internal class EditorAdjustmentTransferStateHolder(
     ) {
         val current = mutable.value
         val photo = current.photo
-        if (session.disposed || current.committingAdjustments || photo == null ||
+        if (session.disposed || current.committingAdjustments || current.lookDegraded || photo == null ||
             !targetIsCurrent(photo.identity.value) || adjustmentHistory.session == null
         ) {
-            completed(Result.failure(AdjustmentTransferException(AdjustmentFailure.DRAFT)))
+            completed(Result.failure(AdjustmentTransferException(if (current.lookDegraded) AdjustmentFailure.MISSING_LOOK else AdjustmentFailure.DRAFT)))
             return
         }
         val context = AdjustmentTransferContext(
@@ -230,10 +230,10 @@ internal class EditorAdjustmentTransferStateHolder(
         val photo = current.photo ?: throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
         val history = adjustmentHistory.snapshot()
         val record = history.loaded ?: throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
-        if (session.disposed || current.committingAdjustments || record.identity != photo.identity ||
+        if (session.disposed || current.committingAdjustments || current.lookDegraded || record.identity != photo.identity ||
             !targetIsCurrent(photo.identity.value, history)
         ) {
-            throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
+            throw AdjustmentTransferException(if (current.lookDegraded) AdjustmentFailure.MISSING_LOOK else AdjustmentFailure.DRAFT)
         }
         AdjustmentTransfer.previewCapture(
             scope,

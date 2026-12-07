@@ -162,6 +162,7 @@
     <string name="editor_group_expand">"Gruppe „%1$s“ aufklappen"</string>
     <string name="editor_group_geometry">"Geometrie und Objektiv"</string>
     <string name="editor_group_light">"Licht"</string>
+    <string name="editor_group_local">"Lokal"</string>
     <string name="editor_group_looks">"Looks"</string>
     <string name="editor_hsl_hue_direction">"Farbton: Verschiebung zu benachbarten Farben."</string>
     <string name="editor_hsl_lightness_direction">"Helligkeit: von dunkel zu hell."</string>
@@ -202,6 +203,7 @@
     <string name="editor_statistics_unavailable">"Statistik nicht verfügbar"</string>
     <string name="editor_zoom_display">"Zoom und Anzeige"</string>
     <string name="empty_hint">"RAW aus einem Album auswählen oder aus Systemdateien importieren."</string>
+    <string name="fine_adjustments">"Feinabstimmung"</string>
     <string name="geometry_crop_tool">"Zuschneiden"</string>
     <string name="geometry_drag_hint">"Zuschnittauswahl"</string>
     <string name="geometry_full">"Zuschnitt zurücksetzen"</string>
@@ -306,6 +308,7 @@
     <string name="look_category_kodak">"Kodak"</string>
     <string name="look_category_other">"Andere"</string>
     <string name="look_category_recent">"Zuletzt verwendet"</string>
+    <string name="look_degraded_neutral_preview">"Look nicht verfügbar. Übrige Anpassungen werden mit neutralem Look angezeigt (Export gesperrt)."</string>
     <string name="look_invalid_file">"Die Look-Datei ist beschädigt oder inkompatibel; eine kompatible CUBE- oder RLOOK-Datei ist erforderlich."</string>
     <string name="look_remove_body">"Die von RawLab gespeicherte Kopie des Looks wird entfernt; die Originaldatei wird nicht gelöscht."</string>
     <string name="look_search">"Looks suchen"</string>
@@ -530,6 +533,7 @@
     <string name="spot_heal_shape_stroke">"Pinselstrich"</string>
     <string name="spot_heal_source_auto">"Automatische Quelle"</string>
     <string name="spot_heal_source_manual">"Manuelle Quelle"</string>
+    <string name="status_on">"Ein"</string>
     <string name="storage_camera_originals_summary">"%1$d Dateien · %2$s"</string>
     <string name="storage_clear_camera_originals">"Exportierte Kamera-Originale bereinigen"</string>
     <string name="storage_clear_camera_originals_confirm">"Entfernt die Importdatensätze exportierter Originale (%1$d Dateien, %2$s). Fotos in der Galerie bleiben erhalten."</string>
@@ -542,6 +546,7 @@
     <string name="storage_clear_system_photo_copies_failed">"Kopien aus der Systemgalerie konnten nicht bereinigt werden. Versuchen Sie es erneut."</string>
     <string name="storage_section_title">"Speicher"</string>
     <string name="storage_system_photo_copies_summary">"%1$d Dateien · %2$s"</string>
+    <string name="switch_to_neutral_look">"Auf neutralen Look wechseln"</string>
     <string name="system_open_photo_too_large">"Die Fotodatei ist größer als 1 GiB und kann nicht importiert werden."</string>
     <string name="system_open_storage_full">"Es ist nicht genügend Speicherplatz vorhanden, um das Foto zu importieren."</string>
     <string name="system_open_unsupported_photo">"Nicht unterstützte Bilddatei"</string>

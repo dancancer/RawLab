@@ -45,6 +45,8 @@ public sealed class InspectorExpansionPolicyTests
             EditorAdjustmentTool.BwMixer,
             EditorAdjustmentTool.CameraCalibration,
             EditorAdjustmentTool.Texture,
+            EditorAdjustmentTool.Halation,
+            EditorAdjustmentTool.Bloom,
             EditorAdjustmentTool.Lens
         };
 

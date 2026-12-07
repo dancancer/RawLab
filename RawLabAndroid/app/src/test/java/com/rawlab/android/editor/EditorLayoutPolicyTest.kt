@@ -10,11 +10,17 @@ import com.rawlab.android.editor.controls.editorGridColumns
 import com.rawlab.android.editor.controls.editorGridHeight
 import com.rawlab.android.editor.controls.editorHomeDockHeight
 import com.rawlab.android.editor.controls.editorUsesSideDock
+import com.rawlab.android.editor.panels.hasNonDefaultGrainFineAdjustments
 import com.rawlab.android.editor.ui.editorPhotoInfoModeLabelRes
 import com.rawlab.android.editor.ui.editorToolIcons
+import com.rawlab.android.editor.ui.editorToolTitles
+import com.rawlab.android.editor.ui.groupTitle
+import com.rawlab.android.editor.ui.mobileEditorGroups
 import com.rawlab.android.editor.ui.mobileEditorTools
 import com.rawlab.android.editor.ui.resolveEditorLoadingPresentation
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.settings.GrainToneCurve
+import com.rawlab.android.settings.PhotoEffectsSettings
 import com.rawlab.android.ui.AppIcons
 import org.junit.Assert.*
 import org.junit.Test
@@ -197,5 +203,47 @@ class EditorLayoutPolicyTest {
         )
         assertTrue(scrubbingResizePending.showsTopProgressLine)
         assertNull(scrubbingResizePending.delayedBannerRes)
+    }
+
+    @Test fun waveBLocalGroupAndPromotedOpticsKeepEffectsAtTwoRowsAndLocalAtOneRow() {
+        assertEquals(
+            listOf(
+                EditorAdjustmentGroup.LOOKS,
+                EditorAdjustmentGroup.LIGHT,
+                EditorAdjustmentGroup.COLOR,
+                EditorAdjustmentGroup.DETAIL,
+                EditorAdjustmentGroup.GEOMETRY,
+                EditorAdjustmentGroup.EFFECTS,
+                EditorAdjustmentGroup.LOCAL,
+            ),
+            mobileEditorGroups(false),
+        )
+        assertEquals(
+            mobileEditorGroups(false) + EditorAdjustmentGroup.HDR_RENDITION,
+            mobileEditorGroups(true),
+        )
+        assertEquals(R.string.editor_group_local, groupTitle(EditorAdjustmentGroup.LOCAL))
+
+        val effectsTools = mobileEditorTools(EditorAdjustmentGroup.EFFECTS)
+        assertEquals(listOf(22, 23, 28, 12, 13, 35, 36), effectsTools)
+        assertEquals(116f, editorAdaptiveGridHeight(effectsTools.size, 1f), 0f)
+        assertEquals(164f, editorAdaptiveHomeDockHeight(effectsTools.size, 1f), 0f)
+        assertEquals(R.string.halation_amount, editorToolTitles[35])
+        assertEquals(R.string.bloom_amount, editorToolTitles[36])
+        assertEquals(AppIcons.Outlined.Halation, editorToolIcons[35])
+        assertEquals(AppIcons.Outlined.Bloom, editorToolIcons[36])
+        assertNotEquals(editorToolIcons[35].name, editorToolIcons[36].name)
+
+        val localTools = mobileEditorTools(EditorAdjustmentGroup.LOCAL)
+        assertEquals(listOf(33, 34), localTools)
+        assertEquals(60f, editorAdaptiveGridHeight(localTools.size, 1f), 0f)
+        assertEquals(108f, editorAdaptiveHomeDockHeight(localTools.size, 1f), 0f)
+
+        assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(), isHDREditing = false))
+        assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainAmount = 40f), isHDREditing = false))
+        assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainSize = 18f), isHDREditing = false))
+        assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainRoughness = 65f), isHDREditing = false))
+        assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC), isHDREditing = false))
+        assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC), isHDREditing = true))
     }
 }

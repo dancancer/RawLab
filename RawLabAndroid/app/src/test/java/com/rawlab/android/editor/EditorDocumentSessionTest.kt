@@ -1,7 +1,13 @@
 package com.rawlab.android.editor
 
 import com.rawlab.android.adjustments.AdjustmentFailure
+import com.rawlab.android.adjustments.AdjustmentScope
 import com.rawlab.android.adjustments.AdjustmentTransferException
+import com.rawlab.android.editor.render.Work
+import com.rawlab.android.editor.render.WorkResult
+import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.EditStore
+import com.rawlab.android.settings.PhotoIdentity
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -9,9 +15,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -143,6 +151,100 @@ class EditorDocumentSessionTest {
                 assertSame(model.viewport.queue, readField("queue"))
                 assertEquals(0L, readField("currentRevision"))
                 assertEquals(0L, readField("sourceRevision"))
+            } finally {
+                harness.onMain {
+                    EditorViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(model)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun missingSdrLookDeliversNeutralFallbackPreviewLocksExportAndCopyAndRecoversOnOneClickSwitch() {
+        EditorViewModelTestHarness().use { harness ->
+            val storage = harness.createStorage()
+            val editsDir = File(harness.app.filesDirectory, "edits")
+            val (_, uri) = harness.createTempPhoto("degraded-look.arw")
+            val identity = PhotoIdentity(uri.toString())
+            val missingFilmId = "missing-external-look-uuid"
+            val initialSettings = EditSettings(
+                film = missingFilmId,
+                customWb = true,
+                temperature = 5600f,
+                exposure = 0.75f,
+            )
+            EditStore(editsDir).save(identity, initialSettings)
+
+            val model = harness.createViewModel(
+                storage = storage,
+                renderHandler = { work, _ ->
+                    when (val base = harness.defaultRender(work, editsDir)) {
+                        is WorkResult.Preview -> {
+                            val degraded = !base.request.edits.isHDREditing &&
+                                base.request.edits.film != "neutral" &&
+                                runCatching { storage.lookPath(base.request.edits) }.isFailure
+                            base.copy(lookDegraded = degraded)
+                        }
+                        else -> base
+                    }
+                },
+            )
+            try {
+                harness.onMain { model.importPhoto(uri) }
+                harness.awaitState(model) {
+                    it.operation == Operation.NONE && !it.rendering && it.photo?.identity == identity
+                }
+
+                val degradedState = harness.onMain { model.state.value }
+                assertNotNull("Neutral fallback preview must be delivered", degradedState.preview)
+                assertTrue(degradedState.exact)
+                assertTrue(degradedState.lookDegraded)
+                assertEquals(
+                    "Look unavailable; previewing remaining adjustments with Neutral look (export locked).",
+                    degradedState.error,
+                )
+                assertEquals(missingFilmId, degradedState.edits.film)
+                assertEquals(0.75f, degradedState.edits.exposure, 0f)
+                assertFalse("Export must remain locked while look is degraded", degradedState.canExport)
+                assertTrue("Draft editing must remain interactive while look is degraded", degradedState.canBeginDraft)
+                assertNull("Copy adjustments must be blocked while look is degraded", harness.onMain { model.copyAdjustments(AdjustmentScope.All) })
+                val cacheDir = File(harness.app.cacheDirectory, "edited-photo-previews")
+                assertTrue(
+                    "Degraded Neutral preview must never pollute durable edited-thumbnail cache",
+                    !cacheDir.exists() || cacheDir.walkTopDown().none { it.isFile },
+                )
+
+                // Live exposure draft edit succeeds while preserving missing look identity & export lock
+                harness.onMain {
+                    model.beginDraft(AdjustmentGroup.EXPOSURE)
+                    model.changeDraft(model.state.value.visibleEdits.copy(exposure = 1.25f), interactive = false)
+                }
+                harness.awaitState(model) { it.draft != null && it.exact && !it.rendering }
+                assertTrue(harness.onMain { model.state.value.canApplyDraft })
+
+                val appliedLatch = CountDownLatch(1)
+                harness.onMain { model.applyDraft { appliedLatch.countDown() } }
+                assertTrue(appliedLatch.await(5, TimeUnit.SECONDS))
+                harness.awaitState(model) { it.draft == null && it.exact && !it.rendering }
+
+                val editedDegraded = harness.onMain { model.state.value }
+                assertEquals(1.25f, editedDegraded.edits.exposure, 0f)
+                assertEquals(missingFilmId, editedDegraded.edits.film)
+                assertTrue(editedDegraded.lookDegraded)
+                assertFalse(editedDegraded.canExport)
+
+                // 1-click recovery to Neutral look unlocks export & copy while keeping exposure edit
+                assertTrue(harness.onMain { model.switchToNeutralLook() })
+                harness.awaitState(model) {
+                    !it.rendering && !it.committingAdjustments && it.exact && it.edits.film == "neutral" && !it.lookDegraded
+                }
+                val recovered = harness.onMain { model.state.value }
+                assertEquals("neutral", recovered.edits.film)
+                assertEquals(1.25f, recovered.edits.exposure, 0f)
+                assertFalse(recovered.lookDegraded)
+                assertNull(recovered.error)
+                assertTrue(recovered.canExport)
+                assertNotNull(harness.onMain { model.copyAdjustments(AdjustmentScope.All) })
             } finally {
                 harness.onMain {
                     EditorViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(model)

@@ -941,9 +941,9 @@ struct EditorCoordinatorTests {
         // 1. Open .localMasks -> edits in draft, cancel discards without touching settings/save
         coordinator.selectWorkspaceTool(.localMasks)
         check(coordinator.localMasksSelected && !coordinator.spotHealSelected &&
-              coordinator.selectedGroup == .effects && coordinator.toolWorkspaceOpen &&
+              coordinator.localGroupSelected && coordinator.toolWorkspaceOpen &&
               coordinator.currentWorkspaceTool == .localMasks && !coordinator.maskOverlayVisible,
-              "selectWorkspaceTool(.localMasks) activates Local Masks workspace in .effects")
+              "selectWorkspaceTool(.localMasks) activates Local Masks workspace in dedicated Local group")
 
         var layer = LocalMaskLayer(
             id: "m1",
@@ -1025,7 +1025,50 @@ struct EditorCoordinatorTests {
         coordinator.resetForNewSource()
         check(!coordinator.maskOverlayVisible && !coordinator.maskRangeEyedropperActive &&
               coordinator.maskActiveBrushPoint == nil && coordinator.maskActiveSpotPoint == nil &&
-              coordinator.selectedMaskLayerID == nil && coordinator.selectedSpotHealID == nil,
-              "resetForNewSource clears all mask overlay, probe, and selection state")
+              coordinator.selectedMaskLayerID == nil && coordinator.selectedSpotHealID == nil &&
+              !coordinator.localGroupSelected,
+              "resetForNewSource clears all mask overlay, probe, local group, and selection state")
+
+        // 6. Wave B: dedicated Local group tab, .allLocal group reset, and promoted .halation / .bloom drafts
+        coordinator.selectLocalEditorGroup()
+        check(coordinator.localGroupSelected, "selectLocalEditorGroup activates dedicated Local group")
+        coordinator.selectEditorGroup(.effects)
+        check(!coordinator.localGroupSelected && coordinator.selectedGroup == .effects,
+              "selectEditorGroup clears localGroupSelected")
+        coordinator.selectWorkspaceTool(.localMasks)
+        check(coordinator.localGroupSelected && coordinator.localMasksSelected,
+              "Entering localMasks marks localGroupSelected so exit returns to Local group")
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        coordinator.applyEditorDraft()
+        check(coordinator.localGroupSelected && !coordinator.toolWorkspaceOpen,
+              "Exiting localMasks keeps dedicated Local group active")
+        coordinator.selectWorkspaceTool(.spotHeal)
+        coordinator.workingSettings.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "sp2", mode: .heal, shape: .circle, sourceMode: .auto, radius: 0.02, target: .init(x: 0.3, y: 0.3))
+        ])
+        coordinator.applyEditorDraft()
+        coordinator.settings.exposure = 0.5
+        coordinator.requestLocalReset(.allLocal)
+        check(coordinator.resetConfirmationPresented && coordinator.toolState.preparedLocalResetScope == .allLocal,
+              "requestLocalReset(.allLocal) prepares group reset for both localMasks and spotHeal")
+        coordinator.confirmEditorReset()
+        coordinator.resetConfirmationPresented = false
+        check(coordinator.settings.localMaskSettings.isEmpty && coordinator.settings.spotHealSettings.isEmpty &&
+              abs(coordinator.settings.exposure - 0.5) < 1e-6,
+              "confirmEditorReset(.allLocal) clears masks and spots while preserving global exposure")
+
+        coordinator.selectEditorTool(.halation)
+        check(!coordinator.localGroupSelected && coordinator.selectedGroup == .effects &&
+              coordinator.currentEditorTool == .halation,
+              "selectEditorTool(.halation) opens Halation tool in Effects group")
+        coordinator.workingSettings.filmOpticsSettings.halationAmount = 35
+        coordinator.applyEditorDraft()
+        coordinator.selectEditorTool(.bloom)
+        check(coordinator.currentEditorTool == .bloom, "selectEditorTool(.bloom) opens Bloom tool")
+        coordinator.workingSettings.filmOpticsSettings.bloomAmount = 20
+        coordinator.cancelEditorDraft()
+        check(coordinator.settings.filmOpticsSettings.halationAmount == 35 &&
+              coordinator.settings.filmOpticsSettings.bloomAmount == 0,
+              "Cancelling .bloom draft preserves committed .halation without cross-clobbering")
     }
 }

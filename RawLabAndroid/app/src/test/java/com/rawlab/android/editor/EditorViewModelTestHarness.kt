@@ -419,6 +419,14 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                         R.string.export_done -> "Export complete"
                         R.string.message_cancelled -> "Cancelled"
                         R.string.look_unavailable -> "Look unavailable"
+                        R.string.look_degraded_neutral_preview -> "Look unavailable; previewing remaining adjustments with Neutral look (export locked)."
+                        R.string.switch_to_neutral_look -> "Switch to Neutral Look"
+                        R.string.editor_group_local -> "Local"
+                        R.string.fine_adjustments -> "Fine Adjustments"
+                        R.string.status_on -> "On"
+                        R.string.halation_amount -> "Halation"
+                        R.string.bloom_amount -> "Bloom"
+                        R.string.hsl_target -> "Target Adjustment"
                         else -> "str:$id"
                     }
                 },

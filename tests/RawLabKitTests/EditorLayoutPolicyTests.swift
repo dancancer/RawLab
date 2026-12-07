@@ -52,7 +52,13 @@ final class EditorLayoutPolicyTests: XCTestCase {
     func testMobileEditorGroupsAndToolsReflectHdrMode() {
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroups(isHDREditing: false).count, 6)
         XCTAssertTrue(EditorLayoutPolicy.mobileEditorGroups(isHDREditing: true).contains(.hdrRendition))
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: false).map(\.id),
+                       ["looks", "light", "color", "detail", "geometry", "effects", "local"])
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: true).map(\.id),
+                       ["looks", "light", "color", "detail", "geometry", "effects", "local", "hdrRendition"])
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .looks), [.film, .recipe])
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .detail), [.adjustment(.sharpening), .adjustment(.noiseReduction)])
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .effects),
+                       [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom])
     }
 }

@@ -59,6 +59,10 @@ extension ContentView {
         get { coordinator.selectedGroup }
         nonmutating set { coordinator.selectedGroup = newValue }
     }
+    var localGroupSelected: Bool {
+        get { coordinator.localGroupSelected }
+        nonmutating set { coordinator.localGroupSelected = newValue }
+    }
     var hslChannel: Int {
         get { coordinator.hslChannel }
         nonmutating set { coordinator.hslChannel = newValue }
@@ -207,6 +211,7 @@ extension ContentView {
     func previewEditorDraft() { coordinator.previewEditorDraft() }
 
     func selectEditorGroup(_ group: EditorAdjustmentGroup) { coordinator.selectEditorGroup(group) }
+    func selectLocalEditorGroup() { coordinator.selectLocalEditorGroup() }
     func normalizeHDRNavigation(isHDREditing: Bool) { coordinator.normalizeHDRNavigation(isHDREditing: isHDREditing) }
     func requestToolWorkspaceExit() { coordinator.requestToolWorkspaceExit() }
 
@@ -228,6 +233,7 @@ extension ContentView {
             switch localScope {
             case .localMasks: return L10n.text("重置局部蒙版？")
             case .spotHeal: return L10n.text("重置污点修复？")
+            case .allLocal: return L10n.format("重置%@组？", L10n.text("局部"))
             case .shared: break
             }
         }
@@ -246,6 +252,7 @@ extension ContentView {
             switch localScope {
             case .localMasks: return L10n.text("将清空当前照片的所有局部蒙版图层和调整。")
             case .spotHeal: return L10n.text("将清空当前照片的所有污点修复与仿制标记。")
+            case .allLocal: return L10n.format("此操作只恢复%@组内的调整，其他分组保持不变。", L10n.text("局部"))
             case .shared: break
             }
         }

@@ -19,8 +19,27 @@ struct EditorWorkspaceResetItem: Identifiable, Equatable {
     let id: String
     let title: String
     let scope: EditorAdjustmentScope
+    let localScope: IOSAdjustmentResetScope?
     let isEnabled: Bool
     var isDestructive = false
+
+    init(id: String, title: String, scope: EditorAdjustmentScope, isEnabled: Bool, isDestructive: Bool = false) {
+        self.id = id
+        self.title = title
+        self.scope = scope
+        self.localScope = nil
+        self.isEnabled = isEnabled
+        self.isDestructive = isDestructive
+    }
+
+    init(id: String, title: String, localScope: IOSAdjustmentResetScope, isEnabled: Bool, isDestructive: Bool = false) {
+        self.id = id
+        self.title = title
+        self.scope = .all
+        self.localScope = localScope
+        self.isEnabled = isEnabled
+        self.isDestructive = isDestructive
+    }
 }
 
 struct EditorWorkspaceResetPresentation: Equatable {
@@ -56,6 +75,7 @@ struct EditorWorkspaceResetPresentation: Equatable {
 
     static func make(toolWorkspaceOpen: Bool, quickPresetsVisible: Bool = false,
                      selectedGroup: EditorAdjustmentGroup,
+                     localGroupSelected: Bool = false,
                      currentTool: EditorToolSelection,
                      workspaceTool: IOSEditorWorkspaceTool,
                      hslChannel: Int,
@@ -66,9 +86,22 @@ struct EditorWorkspaceResetPresentation: Equatable {
         let label = L10n.text("重置调整")
         if !toolWorkspaceOpen {
             guard !quickPresetsVisible else { return nil }
+            let allEnabled = isModified(.all)
+            if localGroupSelected {
+                let localEnabled = isLocalModified(.allLocal)
+                let items = [
+                    EditorWorkspaceResetItem(id: "editor.reset.group",
+                        title: L10n.format("重置%@组…", L10n.text("局部")),
+                        localScope: .allLocal, isEnabled: localEnabled),
+                    EditorWorkspaceResetItem(id: "editor.reset.all",
+                        title: L10n.text("重置全部调整…"),
+                        scope: .all, isEnabled: allEnabled, isDestructive: true),
+                ]
+                return Self(identifier: "editor.reset", label: label,
+                            style: .menu(items: items, isEnabled: isAvailable && (localEnabled || allEnabled)))
+            }
             let groupScope = EditorAdjustmentScope.group(selectedGroup)
             let groupEnabled = isModified(groupScope)
-            let allEnabled = isModified(.all)
             let items = [
                 EditorWorkspaceResetItem(id: "editor.reset.group",
                     title: L10n.format("重置%@组…", selectedGroup.title),
@@ -165,7 +198,11 @@ struct EditorWorkspaceResetControl: View {
                 Menu {
                     ForEach(items) { item in
                         Button(item.title, role: item.isDestructive ? .destructive : nil) {
-                            onReset(item.scope)
+                            if let localScope = item.localScope {
+                                onLocalReset?(localScope)
+                            } else {
+                                onReset(item.scope)
+                            }
                         }
                         .disabled(!item.isEnabled)
                         .accessibilityIdentifier(item.id)

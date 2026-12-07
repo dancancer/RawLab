@@ -324,6 +324,7 @@ private fun RawLabApp(
             selectedSelectiveColorBand = selectedSelectiveColorBand,
             onSelectedSelectiveColorBandChange = model::setSelectedSelectiveColorBand,
             onEdit = model::edit, onRetry = model::retry, onSelectFilm = model::selectFilm,
+            onSwitchToNeutralLook = { model.switchToNeutralLook() },
             onPrepareReset = model::prepareReset, onCommitReset = model::commitReset,
             onResetUnusableRecord = model::resetUnusableImportRecord,
             onDismissUnusableRecord = model::dismissUnusableImportRecovery,

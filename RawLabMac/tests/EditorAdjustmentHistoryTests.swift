@@ -123,6 +123,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try asyncCommitAndTerminationFlushChecks(root: root, photo: first)
         try localMaskAndSpotHealChecks(root: root, first: first, second: second)
         try waveAP0Checks(root: root, first: first)
+        try waveBChecks(root: root, first: first)
     }
 
     static func asyncCommitAndTerminationFlushChecks(root: URL, photo: URL) throws {
@@ -782,8 +783,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.toggleAdjustmentTool(.toneCurve)
         model.toggleAdjustmentTool(.hsl)
         model.toggleAdjustmentTool(.pointColor)
-        model.toggleFilmOptics("halation")
-        model.toggleFilmOptics("bloom")
+        model.toggleAdjustmentTool(.halation)
+        model.toggleAdjustmentTool(.bloom)
         try check(model.isAdjustmentGroupExpanded(.looks) &&
                   model.isAdjustmentGroupExpanded(.light) &&
                   model.isAdjustmentGroupExpanded(.color) &&
@@ -793,8 +794,9 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.hsl) &&
                   model.isAdjustmentToolExpanded(.pointColor) &&
                   model.isAdjustmentToolExpanded(.toneCurve) &&
-                  model.inspectorExpansion.expandedOptics == ["halation", "bloom"],
-                  "Multi-expand keeps nested tools and optics open simultaneously")
+                  model.isAdjustmentToolExpanded(.halation) &&
+                  model.isAdjustmentToolExpanded(.bloom),
+                  "Multi-expand keeps nested tools and promoted halation/bloom tools open simultaneously")
 
         // Single-active canvas probe invariant across co-expanded panels
         model.hslTargetEnabled = true
@@ -821,7 +823,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentGroupExpanded(.color) &&
                   model.isAdjustmentToolExpanded(.hsl) &&
                   model.isAdjustmentToolExpanded(.toneCurve) &&
-                  model.inspectorExpansion.expandedOptics == ["halation", "bloom"],
+                  model.isAdjustmentToolExpanded(.halation) &&
+                  model.isAdjustmentToolExpanded(.bloom),
                   "Exiting chained LocalMasks -> SpotHeal modal restores original co-expanded set")
 
         // Quick presets modal suspends and restores
@@ -1110,5 +1113,142 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try rendered(model)
         try check(model.result != nil && model.openingPreview == nil,
                   "Non-identity geometry completes full render cleanly")
+    }
+
+    static func waveBChecks(root: URL, first: URL) throws {
+        let dir = root.appendingPathComponent("wave-b-checks")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = EditorModel(
+            lookDirectory: dir.appendingPathComponent("looks"),
+            editDirectory: dir.appendingPathComponent("edits"),
+            batchDirectory: dir.appendingPathComponent("batch"),
+            presetDirectory: dir.appendingPathComponent("presets")
+        )
+        let photo = dir.appendingPathComponent("wave-b.png")
+        try FileManager.default.copyItem(at: first, to: photo)
+        model.open(photo)
+        try rendered(model)
+
+        // 1. Promoted .halation & .bloom independent dirty state, reset, and collapsedToolSummary
+        try check(model.collapsedToolSummary(.exposure) == nil &&
+                  model.collapsedToolSummary(.halation) == nil &&
+                  model.collapsedToolSummary(.bloom) == nil,
+                  "Unmodified tools report nil collapsedToolSummary")
+
+        model.settings.exposure = 0.75
+        model.settings.setFilmOptics(.halationAmount, to: 35)
+        model.settings.setFilmOptics(.bloomAmount, to: 20)
+        model.settings.pointColorSettings = PointColorSettings(swatches: [
+            PointColorSwatch(srcHue: 30, srcSaturation: 0.5, srcLuminance: 0.5, hueShift: 12),
+            PointColorSwatch(srcHue: 180, srcSaturation: 0.5, srcLuminance: 0.5, saturationShift: -15),
+        ])
+        model.settings.hslSettings.set(.saturation, channel: 0, value: 25)
+        model.settings.hslSettings.set(.hue, channel: 4, value: -10)
+        try check(model.isAdjustmentModified(.tool(.halation)) &&
+                  model.isAdjustmentModified(.tool(.bloom)) &&
+                  !model.isAdjustmentModified(.tool(.grain)),
+                  "Halation and Bloom track dirty state independently from Grain")
+        try check(model.collapsedToolSummary(.halation) == "+35" &&
+                  model.collapsedToolSummary(.bloom) == "+20" &&
+                  model.collapsedToolSummary(.pointColor) == L10n.format("%d 色板", 2) &&
+                  model.collapsedToolSummary(.hsl) == L10n.format("%d 通道", 2) &&
+                  model.collapsedToolSummary(.exposure) != nil,
+                  "collapsedToolSummary formats promoted optics, pointColor, HSL, and exposure summaries")
+
+        guard case .prepared(let resetHalation) = model.prepareReset(scope: .tool(.halation)) else {
+            throw NSError(domain: "Expected .prepared reset for .halation", code: 1)
+        }
+        try check(model.commitReset(resetHalation), "commitReset(.tool(.halation)) succeeds")
+        try check(!model.isAdjustmentModified(.tool(.halation)) &&
+                  model.isAdjustmentModified(.tool(.bloom)) &&
+                  model.settings.filmOpticsSettings.bloomAmount == 20,
+                  "Resetting .halation leaves .bloom intact")
+
+        // Reset back to clean neutral baseline for pixel comparison
+        guard case .prepared(let resetAll) = model.prepareReset(scope: .all), model.commitReset(resetAll) else {
+            throw NSError(domain: "Expected .prepared resetAll", code: 1)
+        }
+        _ = model.saveEdits()
+        try rendered(model)
+        let neutralBaselinePixels = model.result!.image.dataProvider!.data! as Data
+
+        // 2. SDR missing external LUT graceful degradation: live neutral fallback preview, locked export, 1-click neutral recovery
+        model.settings.exposure = 1.1
+        _ = model.saveEdits()
+        try rendered(model)
+        let neutralWithExposurePixels = model.result!.image.dataProvider!.data! as Data
+        try check(neutralWithExposurePixels != neutralBaselinePixels,
+                  "Exposure +1.1 produces visibly distinct pixels from unmodified neutral")
+
+        let lutSource = dir.appendingPathComponent("WarmTest.cube")
+        let lutText = "#Gamma:F-Log2 to Model Test\n#Gamut:F-Gamut to ITU-R BT.709\nLUT_3D_SIZE 2\n" +
+            Array(repeating: "0.95 0.15 0.05\n", count: 8).joined()
+        try lutText.write(to: lutSource, atomically: true, encoding: .utf8)
+        model.importLook(lutSource)
+        let importDeadline = Date().addingTimeInterval(10)
+        while model.lookLibraryBusy && Date() < importDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        guard let importedFilm = model.selectedFilm, let lookID = importedFilm.managedID else {
+            throw NSError(domain: "Expected imported managed look", code: 1)
+        }
+        try check(model.collapsedToolSummary(.film) == "WarmTest",
+                  "collapsedToolSummary(.film) reports active selected film name")
+        _ = model.saveEdits()
+        try rendered(model)
+        let withLookPixels = model.result!.image.dataProvider!.data! as Data
+        try check(withLookPixels != neutralWithExposurePixels && model.canExport && model.lookDegradationNotice == nil,
+                  "Active custom look renders distinct LUT pixels and allows export")
+        let savedCompletedIDBeforeRemove = model.completedEditPreview.map { ObjectIdentifier($0.image) }
+
+        model.removeLook(id: lookID)
+        let removeDeadline = Date().addingTimeInterval(10)
+        while (model.lookLibraryBusy || model.busy) && Date() < removeDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.selectedFilmID == lookID && model.missingFilm,
+                  "Removing active look preserves selectedFilmID and marks missingFilm")
+        try check(model.previewOutdated && !model.canExport,
+                  "Degraded missing-look state keeps previewOutdated == true and locks export")
+        try check(model.lookDegradationNotice == L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"),
+                  "lookDegradationNotice surfaces localized graceful degradation notice")
+        try check(model.exactPreviewCache.totalBytes == 0,
+                  "Degraded neutral fallback frame is never stored in exactPreviewCache")
+        let completedIDAfterRemove = model.completedEditPreview.map { ObjectIdentifier($0.image) }
+        try check(completedIDAfterRemove == savedCompletedIDBeforeRemove &&
+                  model.result.map({ ObjectIdentifier($0.image) }) != completedIDAfterRemove,
+                  "Degraded neutral fallback frame never repopulates completedEditPreview")
+        let degradedFallbackPixels = model.result!.image.dataProvider!.data! as Data
+        try check(degradedFallbackPixels == neutralWithExposurePixels && degradedFallbackPixels != withLookPixels,
+                  "Degraded canvas renders live Neutral-look preview preserving Exposure +1.1")
+
+        // Editing another slider while look is missing still updates live neutral fallback preview!
+        model.settings.exposure = 1.8
+        _ = model.saveEdits()
+        let editDegradedDeadline = Date().addingTimeInterval(10)
+        while model.busy && Date() < editDegradedDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let updatedDegradedPixels = model.result!.image.dataProvider!.data! as Data
+        try check(updatedDegradedPixels != degradedFallbackPixels && model.previewOutdated && !model.canExport,
+                  "Adjusting sliders during missing-look degradation live-updates Neutral preview while keeping export locked")
+
+        // 1-click switchToNeutralLook() recovers full export & undoable history while preserving Exposure +1.8
+        model.switchToNeutralLook()
+        _ = model.saveEdits()
+        try rendered(model)
+        let switchedPixels = model.result!.image.dataProvider!.data! as Data
+        try check(model.selectedFilmID.isEmpty && !model.missingFilm && model.lookDegradationNotice == nil,
+                  "switchToNeutralLook clears missing look to Neutral")
+        try check(!model.previewOutdated && model.canExport && model.settings.exposure == 1.8 &&
+                  switchedPixels == updatedDegradedPixels,
+                  "switchToNeutralLook unlocks export and preserves all other adjustments seamlessly")
+        model.undoAdjustment()
+        let undoDeadline = Date().addingTimeInterval(10)
+        while model.busy && Date() < undoDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        try check(model.selectedFilmID == lookID && model.missingFilm,
+                  "switchToNeutralLook is undoable through adjustment history")
     }
 }

@@ -139,10 +139,10 @@ internal sealed interface Work {
 internal sealed interface WorkResult {
     data class X3fImportFailure(val retry: Work.Import, val error: Throwable) : WorkResult
     data class UnusableEditImportFailure(val retry: Work.Import, val identity: PhotoIdentity, val error: Throwable) : WorkResult
-    data class Preview(val request: Work.Preview, val pair: PreviewPair) : WorkResult
+    data class Preview(val request: Work.Preview, val pair: PreviewPair, val lookDegraded: Boolean = false) : WorkResult
     data class DetailPreview(val request: Work.DetailPreview, val overlay: PreviewDetailOverlay?) : WorkResult
     data class MissingLook(val photo: ImportedPhoto, val edits: EditSettings, val importedRecord: PhotoEditState?,
-        val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false) : WorkResult
+        val persistOnImport: Boolean = false, val ownsImportedInput: Boolean = false, val pair: PreviewPair? = null) : WorkResult
     data class HslProbe(val request: Work.HslProbe, val sample: HslTargetSample) : WorkResult
     data class WbProbe(val request: Work.WbProbe, val sample: com.rawlab.android.engine.NativeProcessor.WbProbeSample) : WorkResult
     data class CameraHDRPreflight(val request: Work.CameraHDRPreflight) : WorkResult

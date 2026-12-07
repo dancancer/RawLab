@@ -187,27 +187,27 @@
       ]
     },
     "album_edit_filter_all": {
+      "file": "strings.xml",
       "formats": [],
       "source": "全部",
-      "file": "strings.xml",
       "types": []
     },
     "album_edit_filter_edited": {
+      "file": "strings.xml",
       "formats": [],
       "source": "已编辑",
-      "file": "strings.xml",
       "types": []
     },
     "album_edit_filter_unedited": {
+      "file": "strings.xml",
       "formats": [],
       "source": "未编辑",
-      "file": "strings.xml",
       "types": []
     },
     "album_edit_status_unavailable": {
+      "file": "strings.xml",
       "formats": [],
       "source": "无法读取编辑状态",
-      "file": "strings.xml",
       "types": []
     },
     "album_empty": {
@@ -223,15 +223,15 @@
       "types": []
     },
     "album_no_edit_matches": {
+      "file": "strings.xml",
       "formats": [],
       "source": "没有符合筛选的照片",
-      "file": "strings.xml",
       "types": []
     },
     "album_original_preview": {
+      "file": "strings.xml",
       "formats": [],
       "source": "原始预览",
-      "file": "strings.xml",
       "types": []
     },
     "album_original_ratio": {
@@ -247,15 +247,15 @@
       "types": []
     },
     "album_preview_unavailable": {
+      "file": "strings.xml",
       "formats": [],
       "source": "预览未更新",
-      "file": "strings.xml",
       "types": []
     },
     "album_preview_updating": {
+      "file": "strings.xml",
       "formats": [],
       "source": "预览待更新",
-      "file": "strings.xml",
       "types": []
     },
     "album_square": {
@@ -274,6 +274,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "全部相册",
+      "types": []
+    },
+    "amount_short": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "数量",
       "types": []
     },
     "app_name": {
@@ -339,15 +345,111 @@
       "types": []
     },
     "black_point": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "黑场",
+      "types": []
+    },
+    "bloom_amount": {
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "柔光",
+      "types": []
+    },
+    "bloom_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "柔光半径",
+      "types": []
+    },
+    "bloom_threshold": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "柔光阈值",
       "types": []
     },
     "browser_unavailable": {
       "file": "strings.xml",
       "formats": [],
       "source": "无法打开链接，请安装或启用浏览器。",
+      "types": []
+    },
+    "bw_enable_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "启用黑白",
+      "types": []
+    },
+    "bw_enabled": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黑白",
+      "types": []
+    },
+    "bw_mixer": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黑白混合",
+      "types": []
+    },
+    "calibration_blue_hue": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蓝原色色相",
+      "types": []
+    },
+    "calibration_blue_primary": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蓝原色",
+      "types": []
+    },
+    "calibration_blue_saturation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蓝原色饱和度",
+      "types": []
+    },
+    "calibration_green_hue": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿原色色相",
+      "types": []
+    },
+    "calibration_green_primary": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿原色",
+      "types": []
+    },
+    "calibration_green_saturation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿原色饱和度",
+      "types": []
+    },
+    "calibration_red_hue": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红原色色相",
+      "types": []
+    },
+    "calibration_red_primary": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红原色",
+      "types": []
+    },
+    "calibration_red_saturation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红原色饱和度",
+      "types": []
+    },
+    "calibration_shadow_tint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "阴影色调",
       "types": []
     },
     "camera_all": {
@@ -362,6 +464,78 @@
       "source": "全部日期",
       "types": []
     },
+    "camera_auth_connecting": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "正在验证访问凭据…",
+      "types": []
+    },
+    "camera_auth_failed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "访问验证失败，请核对相机屏幕中的用户名与密码。",
+      "types": []
+    },
+    "camera_auth_fingerprint": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "相机密钥指纹（请与相机屏幕核对）",
+      "types": []
+    },
+    "camera_auth_fingerprint_changed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "相机密钥指纹已变化，请与相机屏幕重新核对后再输入凭据。",
+      "types": []
+    },
+    "camera_auth_forget": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "忘记已保存凭据",
+      "types": []
+    },
+    "camera_auth_guide": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "请在相机“访问验证信息”菜单中查看用户名与密码，并在核对下方指纹后输入。",
+      "types": []
+    },
+    "camera_auth_hide_password": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "隐藏密码",
+      "types": []
+    },
+    "camera_auth_password": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "密码",
+      "types": []
+    },
+    "camera_auth_show_password": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "显示密码",
+      "types": []
+    },
+    "camera_auth_submit": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "验证并连接",
+      "types": []
+    },
+    "camera_auth_title": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "相机访问验证",
+      "types": []
+    },
+    "camera_auth_user": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "用户名",
+      "types": []
+    },
     "camera_auto": {
       "file": "strings.xml",
       "formats": [],
@@ -372,6 +546,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "继续挑选",
+      "types": []
+    },
+    "camera_ble_manual_wifi": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "此相机不支持蓝牙自动连接，请手动连接相机 Wi-Fi。",
       "types": []
     },
     "camera_bluetooth": {
@@ -390,6 +570,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "导入任务仍在进行",
+      "types": []
+    },
+    "camera_calibration": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相机校准",
       "types": []
     },
     "camera_cancel_connection": {
@@ -417,9 +603,9 @@
       "types": []
     },
     "camera_choose_connection": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "选择连接方式",
-      "file": "editor_strings.xml",
       "types": []
     },
     "camera_clear": {
@@ -453,15 +639,15 @@
       "types": []
     },
     "camera_connect_import": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "连接相机以导入",
-      "file": "editor_strings.xml",
       "types": []
     },
     "camera_connect_tether": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "连接相机以拍摄",
-      "file": "editor_strings.xml",
       "types": []
     },
     "camera_connect_wait": {
@@ -477,9 +663,9 @@
       "types": []
     },
     "camera_connected_receiving": {
-      "source": "已连接 · 自动接收原件",
       "file": "strings.xml",
       "formats": [],
+      "source": "已连接 · 自动接收原件",
       "types": []
     },
     "camera_connection_failed": {
@@ -645,9 +831,9 @@
       "types": []
     },
     "camera_guide_intro": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "相机菜单会随型号和固件变化，请按机身提供的手机连接方式操作。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "camera_guide_manual": {
@@ -699,9 +885,9 @@
       "types": []
     },
     "camera_guide_unverified_title": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "未验证的机型也可以连接",
-      "file": "editor_strings.xml",
       "types": []
     },
     "camera_hidden_selected": {
@@ -1072,16 +1258,16 @@
       "source": "打开编辑",
       "types": []
     },
-    "camera_open_settings": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "打开系统设置",
-      "types": []
-    },
     "camera_open_saved": {
       "file": "strings.xml",
       "formats": [],
       "source": "查看已导入",
+      "types": []
+    },
+    "camera_open_settings": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "打开系统设置",
       "types": []
     },
     "camera_original_changed": {
@@ -1106,6 +1292,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "请核对手机和相机的配对数字",
+      "types": []
+    },
+    "camera_pairing_failed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。",
       "types": []
     },
     "camera_param_aperture": {
@@ -1138,6 +1330,12 @@
       "source": "对焦模式",
       "types": []
     },
+    "camera_param_focus_area": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "对焦区域",
+      "types": []
+    },
     "camera_param_iso": {
       "file": "strings.xml",
       "formats": [],
@@ -1151,9 +1349,9 @@
       "types": []
     },
     "camera_param_readonly_short": {
-      "source": "只读",
       "file": "strings.xml",
       "formats": [],
+      "source": "只读",
       "types": []
     },
     "camera_param_shutter": {
@@ -1223,15 +1421,39 @@
       "types": []
     },
     "camera_previous_disconnected": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "上次使用的相机 · 未连接",
-      "file": "editor_strings.xml",
       "types": []
     },
     "camera_progress": {
       "file": "strings.xml",
       "formats": [],
       "source": "导入进度",
+      "types": []
+    },
+    "camera_qr_guide": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "对准相机「智能手机连接」画面中的二维码",
+      "types": []
+    },
+    "camera_qr_invalid": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "未识别到相机 Wi-Fi 二维码，请对准相机屏幕上的二维码。",
+      "types": []
+    },
+    "camera_qr_permission": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。",
+      "types": []
+    },
+    "camera_qr_unavailable": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "无法打开相机扫码，请改用手动连接 Wi-Fi。",
       "types": []
     },
     "camera_resume": {
@@ -1302,6 +1524,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "已保存到系统相册",
+      "types": []
+    },
+    "camera_scan_qr": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "扫描相机二维码",
       "types": []
     },
     "camera_scanning": {
@@ -1389,11 +1617,11 @@
       "types": []
     },
     "camera_tether_header": {
-      "source": "{0} · 联机",
       "file": "strings.xml",
       "formats": [
         "%1$s"
       ],
+      "source": "{0} · 联机",
       "types": [
         "s"
       ]
@@ -1569,9 +1797,9 @@
       "types": []
     },
     "clarity": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "清晰度",
-      "file": "editor_strings.xml",
       "types": []
     },
     "collapse_adjustments": {
@@ -1871,9 +2099,9 @@
       "types": []
     },
     "color_grading": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "颜色分级",
-      "file": "editor_strings.xml",
       "types": []
     },
     "compare": {
@@ -1901,107 +2129,149 @@
       "types": []
     },
     "curve_add_point": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "添加控制点",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_custom": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "多点曲线",
+      "types": []
+    },
+    "curve_darks": {
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暗部",
       "types": []
     },
     "curve_edit_point": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "编辑控制点",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_fixed_endpoint": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "端点固定",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_hint": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "点击添加控制点；双击控制点或拖出画布可删除。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_input": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "输入坐标",
+      "types": []
+    },
+    "curve_lights": {
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "亮部",
+      "types": []
+    },
+    "curve_luminosity_only": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "仅作用于明度",
       "types": []
     },
     "curve_output": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "输出坐标",
+      "types": []
+    },
+    "curve_parametric_mode": {
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "参数曲线",
+      "types": []
+    },
+    "curve_point_mode": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点曲线",
       "types": []
     },
     "curve_point_number": {
+      "file": "editor_strings.xml",
       "formats": [
         "%1$d"
       ],
       "source": "控制点 {0}",
-      "file": "editor_strings.xml",
       "types": [
         "d"
       ]
     },
     "curve_remove_point": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "删除控制点",
+      "types": []
+    },
+    "curve_reset": {
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置参数曲线",
       "types": []
     },
     "curve_reset_identity": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "重置为直线",
+      "types": []
+    },
+    "curve_split_points": {
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "拆分点",
       "types": []
     },
     "curve_summary": {
+      "file": "editor_strings.xml",
       "formats": [
         "%1$d"
       ],
       "source": "多点曲线（{0} 个控制点）",
-      "file": "editor_strings.xml",
       "types": [
         "d"
       ]
     },
     "curve_switch": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "切换",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_switch_custom": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "多点曲线将从直线开始，旧 S 曲线数值会保留。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_switch_legacy": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "切换到 S 曲线将移除当前控制点，可撤销此操作。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_switch_title": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "切换曲线模式",
-      "file": "editor_strings.xml",
       "types": []
     },
     "curve_title": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "曲线",
-      "file": "editor_strings.xml",
       "types": []
     },
     "dcp_automatic_black": {
@@ -2089,9 +2359,9 @@
       "types": []
     },
     "dehaze": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "去朦胧",
-      "file": "editor_strings.xml",
       "types": []
     },
     "delete_look": {
@@ -2140,6 +2410,154 @@
       "file": "strings.xml",
       "formats": [],
       "source": "亮度降噪",
+      "types": []
+    },
+    "diagnostics_clear": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清除日志",
+      "types": []
+    },
+    "diagnostics_cleared": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已清除本地诊断日志。",
+      "types": []
+    },
+    "diagnostics_code_format": {
+      "file": "strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "诊断码：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "diagnostics_copied": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已复制",
+      "types": []
+    },
+    "diagnostics_copy_code": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "复制诊断码",
+      "types": []
+    },
+    "diagnostics_empty": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "暂无可导出的错误日志。",
+      "types": []
+    },
+    "diagnostics_export_failed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "无法导出诊断包。",
+      "types": []
+    },
+    "diagnostics_note_label": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "问题简述（选填，勿填个人隐私）",
+      "types": []
+    },
+    "diagnostics_preview": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "预览日志",
+      "types": []
+    },
+    "diagnostics_privacy_notice": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。",
+      "types": []
+    },
+    "diagnostics_recording": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "记录详细诊断日志",
+      "types": []
+    },
+    "diagnostics_save_device": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "保存到设备…",
+      "types": []
+    },
+    "diagnostics_saved_feedback": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "诊断包已保存，可通过微信、小红书或 Issue 发送给开发者。",
+      "types": []
+    },
+    "diagnostics_share_zip": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "分享诊断包…",
+      "types": []
+    },
+    "diagnostics_status_off": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。",
+      "types": []
+    },
+    "diagnostics_status_ready": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已有可导出的本地诊断记录；详细日志录制当前处于关闭状态。",
+      "types": []
+    },
+    "diagnostics_status_recording": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。",
+      "types": []
+    },
+    "diagnostics_status_recovered": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "检测到上次录制的诊断日志，可直接保存到设备或一键上传。",
+      "types": []
+    },
+    "diagnostics_title": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "故障诊断与错误日志",
+      "types": []
+    },
+    "diagnostics_upload": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "一键云端上传",
+      "types": []
+    },
+    "diagnostics_upload_succeeded": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "上传成功，请复制诊断码发送给开发者。",
+      "types": []
+    },
+    "diagnostics_upload_too_large": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。",
+      "types": []
+    },
+    "diagnostics_upload_unavailable": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "云端上传暂不可用，请先将诊断包保存到设备后发送。",
+      "types": []
+    },
+    "diagnostics_uploading": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "正在上传…",
       "types": []
     },
     "disabled": {
@@ -2223,10 +2641,10 @@
       "types": []
     },
     "editor_collapse_histogram": {
-      "source": "收起直方图",
       "file": "editor_strings.xml",
-      "types": [],
-      "formats": []
+      "formats": [],
+      "source": "收起直方图",
+      "types": []
     },
     "editor_compare_before": {
       "file": "editor_strings.xml",
@@ -2289,10 +2707,10 @@
       "types": []
     },
     "editor_expand_histogram": {
-      "source": "展开直方图",
       "file": "editor_strings.xml",
-      "types": [],
-      "formats": []
+      "formats": [],
+      "source": "展开直方图",
+      "types": []
     },
     "editor_fine_hint": {
       "file": "editor_strings.xml",
@@ -2348,6 +2766,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "光线",
+      "types": []
+    },
+    "editor_group_local": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部",
       "types": []
     },
     "editor_group_looks": {
@@ -2609,10 +3033,10 @@
       "types": []
     },
     "editor_rgb_histogram": {
-      "source": "RGB 直方图",
       "file": "editor_strings.xml",
-      "types": [],
-      "formats": []
+      "formats": [],
+      "source": "RGB 直方图",
+      "types": []
     },
     "editor_settings": {
       "file": "editor_strings.xml",
@@ -2621,10 +3045,10 @@
       "types": []
     },
     "editor_statistics_unavailable": {
-      "source": "统计不可用",
       "file": "editor_strings.xml",
-      "types": [],
-      "formats": []
+      "formats": [],
+      "source": "统计不可用",
+      "types": []
     },
     "editor_zoom_display": {
       "file": "editor_strings.xml",
@@ -2660,6 +3084,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "照片已保存",
+      "types": []
+    },
+    "export_output_sharpening": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "输出锐化",
       "types": []
     },
     "exporting": {
@@ -2704,10 +3134,22 @@
       "source": "胶片",
       "types": []
     },
+    "fine_adjustments": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "精细调整",
+      "types": []
+    },
     "follow_system": {
       "file": "strings.xml",
       "formats": [],
       "source": "跟随系统",
+      "types": []
+    },
+    "force_gpu_unsupported": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
       "types": []
     },
     "geometry": {
@@ -2729,9 +3171,9 @@
       "types": []
     },
     "geometry_crop_tool": {
-      "source": "裁切",
-      "formats": [],
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "裁切",
       "types": []
     },
     "geometry_crop_width": {
@@ -2777,9 +3219,9 @@
       "types": []
     },
     "geometry_grid": {
-      "source": "三分网格",
-      "formats": [],
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "三分网格",
       "types": []
     },
     "geometry_lock_current_aspect": {
@@ -2825,9 +3267,9 @@
       "types": []
     },
     "geometry_perspective_tool": {
-      "source": "透视",
-      "formats": [],
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "透视",
       "types": []
     },
     "geometry_perspective_vertical": {
@@ -2873,9 +3315,9 @@
       "types": []
     },
     "geometry_rotation_tool": {
-      "source": "旋转",
       "file": "editor_strings.xml",
       "formats": [],
+      "source": "旋转",
       "types": []
     },
     "geometry_straighten": {
@@ -2922,28 +3364,52 @@
       "source": "硬件加速（自动回退）",
       "types": []
     },
+    "grading_balance": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "平衡",
+      "types": []
+    },
+    "grading_blending": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "融合",
+      "types": []
+    },
+    "grading_global": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "全局",
+      "types": []
+    },
+    "grading_luminance": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "明亮度",
+      "types": []
+    },
     "grading_midtones": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "中间调",
-      "file": "editor_strings.xml",
       "types": []
     },
     "grading_reset_all": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "重置颜色分级",
-      "file": "editor_strings.xml",
       "types": []
     },
     "grading_reset_message": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "恢复阴影、中间调和高光的颜色分级默认值？",
-      "file": "editor_strings.xml",
       "types": []
     },
     "grading_reset_zone": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "重置当前分区",
-      "file": "editor_strings.xml",
       "types": []
     },
     "grain": {
@@ -2956,6 +3422,36 @@
       "file": "strings.xml",
       "formats": [],
       "source": "强度",
+      "types": []
+    },
+    "grain_curve_legacy": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "传统曲线",
+      "types": []
+    },
+    "grain_curve_negative_asymmetric": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "负片非对称",
+      "types": []
+    },
+    "grain_format_120": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "120 中画幅",
+      "types": []
+    },
+    "grain_format_135": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "135 胶片",
+      "types": []
+    },
+    "grain_format_preset": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颗粒画幅",
       "types": []
     },
     "grain_roughness": {
@@ -2984,10 +3480,40 @@
         "f"
       ]
     },
+    "grain_tone_curve": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颗粒曲线",
+      "types": []
+    },
     "grant_access": {
       "file": "strings.xml",
       "formats": [],
       "source": "选择照片权限",
+      "types": []
+    },
+    "halation_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光晕",
+      "types": []
+    },
+    "halation_hue": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光晕色相",
+      "types": []
+    },
+    "halation_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光晕半径",
+      "types": []
+    },
+    "halation_threshold": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光晕阈值",
       "types": []
     },
     "hdr_above_white": {
@@ -3079,28 +3605,28 @@
       "types": []
     },
     "hdr_jpeg_description": {
-      "source": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP",
+      "file": "editor_strings.xml",
       "formats": [],
-      "types": [],
-      "file": "editor_strings.xml"
+      "source": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP",
+      "types": []
     },
     "hdr_memory": {
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。",
+      "file": "editor_strings.xml",
       "formats": [],
-      "types": [],
-      "file": "editor_strings.xml"
+      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。",
+      "types": []
     },
     "hdr_not_hdr": {
-      "source": "此照片没有可编辑的 HDR 增益图。",
+      "file": "editor_strings.xml",
       "formats": [],
-      "types": [],
-      "file": "editor_strings.xml"
+      "source": "此照片没有可编辑的 HDR 增益图。",
+      "types": []
     },
     "hdr_output_failed": {
-      "source": "无法写入 HDR 导出文件，请检查可用空间和目标权限。",
+      "file": "editor_strings.xml",
       "formats": [],
-      "types": [],
-      "file": "editor_strings.xml"
+      "source": "无法写入 HDR 导出文件，请检查可用空间和目标权限。",
+      "types": []
     },
     "hdr_peak_limit": {
       "file": "editor_strings.xml",
@@ -3139,14 +3665,14 @@
       "types": []
     },
     "hdr_processing_failed": {
-      "source": "HDR 处理失败（{0}）。",
+      "file": "editor_strings.xml",
       "formats": [
         "%1$d"
       ],
+      "source": "HDR 处理失败（{0}）。",
       "types": [
         "d"
-      ],
-      "file": "editor_strings.xml"
+      ]
     },
     "hdr_reference_white": {
       "file": "editor_strings.xml",
@@ -3179,10 +3705,10 @@
       "types": []
     },
     "hdr_unsupported": {
-      "source": "不支持此 HDR 格式或颜色描述。",
+      "file": "editor_strings.xml",
       "formats": [],
-      "types": [],
-      "file": "editor_strings.xml"
+      "source": "不支持此 HDR 格式或颜色描述。",
+      "types": []
     },
     "highlights": {
       "file": "strings.xml",
@@ -3275,11 +3801,11 @@
       "types": []
     },
     "hsl_target_active": {
-      "source": "目标调整：{0}",
+      "file": "editor_strings.xml",
       "formats": [
         "%1$s"
       ],
-      "file": "editor_strings.xml",
+      "source": "目标调整：{0}",
       "types": [
         "s"
       ]
@@ -3291,9 +3817,9 @@
       "types": []
     },
     "hsl_target_exit": {
-      "source": "退出目标调整",
-      "formats": [],
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "退出目标调整",
       "types": []
     },
     "hsl_target_failed": {
@@ -3321,9 +3847,9 @@
       "types": []
     },
     "hsl_target_pan_hint": {
-      "source": "拖动照片调整颜色；退出目标模式后可平移。",
-      "formats": [],
       "file": "editor_strings.xml",
+      "formats": [],
+      "source": "拖动照片调整颜色；退出目标模式后可平移。",
       "types": []
     },
     "hsl_target_ranges": {
@@ -3469,27 +3995,27 @@
       "types": []
     },
     "invalid_atmosphere": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "无效的清晰度或去朦胧参数",
-      "file": "editor_strings.xml",
       "types": []
     },
     "invalid_color_grading": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "无效的颜色分级参数",
-      "file": "editor_strings.xml",
       "types": []
     },
     "invalid_tone_controls": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "无效的黑白场或鲜艳度参数",
-      "file": "editor_strings.xml",
       "types": []
     },
     "invalid_tone_curve": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "无效的曲线参数",
-      "file": "editor_strings.xml",
       "types": []
     },
     "invalid_value": {
@@ -3590,6 +4116,48 @@
       "source": "镜头数据库不可用",
       "types": []
     },
+    "lens_defringe": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "去边",
+      "types": []
+    },
+    "lens_defringe_green": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "去绿边",
+      "types": []
+    },
+    "lens_defringe_green_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿边数量",
+      "types": []
+    },
+    "lens_defringe_green_hue": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿边色相",
+      "types": []
+    },
+    "lens_defringe_purple": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "去紫边",
+      "types": []
+    },
+    "lens_defringe_purple_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "紫边数量",
+      "types": []
+    },
+    "lens_defringe_purple_hue": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "紫边色相",
+      "types": []
+    },
     "lens_distortion": {
       "file": "strings.xml",
       "formats": [],
@@ -3603,9 +4171,9 @@
       "types": []
     },
     "lens_distortion_unavailable": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "畸变标定不可用",
-      "file": "editor_strings.xml",
       "types": []
     },
     "lens_embedded_geometry": {
@@ -3723,9 +4291,9 @@
       "types": []
     },
     "lens_tca_unavailable": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "横向色差标定不可用",
-      "file": "editor_strings.xml",
       "types": []
     },
     "lens_unmatched": {
@@ -3735,21 +4303,27 @@
       "types": []
     },
     "lens_vignetting": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "暗角校正",
-      "file": "editor_strings.xml",
       "types": []
     },
     "lens_vignetting_unavailable": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "暗角标定或光圈信息不可用",
-      "file": "editor_strings.xml",
       "types": []
     },
     "licenses": {
       "file": "strings.xml",
       "formats": [],
       "source": "开源许可",
+      "types": []
+    },
+    "local_masks": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部蒙版",
       "types": []
     },
     "look_category": {
@@ -3792,6 +4366,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "最近使用",
+      "types": []
+    },
+    "look_degraded_neutral_preview": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "外观不可用，当前以中性外观预览其余调整（导出已锁定）。",
       "types": []
     },
     "look_error": {
@@ -3882,6 +4462,24 @@
       "file": "strings.xml",
       "formats": [],
       "source": "此外观文件不可用，请删除后重新导入。",
+      "types": []
+    },
+    "look_unreadable_name": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "损坏的外观",
+      "types": []
+    },
+    "look_unreadable_reason": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "此外观无法读取，可能已损坏或来自不兼容版本。",
+      "types": []
+    },
+    "look_unreadable_title": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "不可读外观",
       "types": []
     },
     "lut_advanced_settings": {
@@ -4358,6 +4956,236 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "使用此照片",
+      "types": []
+    },
+    "mask_add_component": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加组件",
+      "types": []
+    },
+    "mask_add_layer": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加蒙版",
+      "types": []
+    },
+    "mask_adjustments": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部调整",
+      "types": []
+    },
+    "mask_brush_auto_mask": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动蒙版",
+      "types": []
+    },
+    "mask_brush_density": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "密度",
+      "types": []
+    },
+    "mask_brush_erase": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "擦除",
+      "types": []
+    },
+    "mask_brush_flow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "流量",
+      "types": []
+    },
+    "mask_brush_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "大小",
+      "types": []
+    },
+    "mask_components": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "组件",
+      "types": []
+    },
+    "mask_delete": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "删除",
+      "types": []
+    },
+    "mask_empty_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。",
+      "types": []
+    },
+    "mask_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "羽化",
+      "types": []
+    },
+    "mask_invert": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "反转",
+      "types": []
+    },
+    "mask_kind_brush": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "画笔",
+      "types": []
+    },
+    "mask_kind_color_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颜色范围",
+      "types": []
+    },
+    "mask_kind_linear": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "线性渐变",
+      "types": []
+    },
+    "mask_kind_low_sat_protect": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低饱和度保护",
+      "types": []
+    },
+    "mask_kind_luminance_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "亮度范围",
+      "types": []
+    },
+    "mask_kind_radial": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "径向渐变",
+      "types": []
+    },
+    "mask_layer_count": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "{0} 个图层",
+      "types": [
+        "d"
+      ]
+    },
+    "mask_layer_default_name": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "蒙版 {0}",
+      "types": [
+        "d"
+      ]
+    },
+    "mask_low_sat_strength": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "保护强度",
+      "types": []
+    },
+    "mask_midpoint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "中点",
+      "types": []
+    },
+    "mask_move_down": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下移",
+      "types": []
+    },
+    "mask_move_up": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "上移",
+      "types": []
+    },
+    "mask_op_add": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加",
+      "types": []
+    },
+    "mask_op_intersect": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "交集",
+      "types": []
+    },
+    "mask_op_subtract": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "减去",
+      "types": []
+    },
+    "mask_opacity": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "不透明度",
+      "types": []
+    },
+    "mask_overlay_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蒙版叠加",
+      "types": []
+    },
+    "mask_range_high": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高",
+      "types": []
+    },
+    "mask_range_high_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高端羽化",
+      "types": []
+    },
+    "mask_range_low": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低",
+      "types": []
+    },
+    "mask_range_low_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低端羽化",
+      "types": []
+    },
+    "mask_rename": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重命名",
+      "types": []
+    },
+    "mask_rotation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "旋转",
+      "types": []
+    },
+    "mask_show_hide": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示/隐藏",
       "types": []
     },
     "master_recipes": {
@@ -4972,6 +5800,30 @@
       "source": "原尺寸",
       "types": []
     },
+    "output_sharpening_high": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "高",
+      "types": []
+    },
+    "output_sharpening_low": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "低",
+      "types": []
+    },
+    "output_sharpening_off": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "关",
+      "types": []
+    },
+    "output_sharpening_standard": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "标准",
+      "types": []
+    },
     "output_size": {
       "file": "strings.xml",
       "formats": [],
@@ -4988,6 +5840,48 @@
       "file": "strings.xml",
       "formats": [],
       "source": "1–65535 像素",
+      "types": []
+    },
+    "overlay_gray_50": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "50% 中性灰",
+      "types": []
+    },
+    "overlay_none": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "关闭观察层",
+      "types": []
+    },
+    "overlay_oversaturation_heatmap": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "过饱和熔断热力图",
+      "types": []
+    },
+    "overlay_section": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "观察层",
+      "types": []
+    },
+    "overlay_sketch_luminance": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "素描明度",
+      "types": []
+    },
+    "overlay_skin_hue_boost": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "肤色色相放大",
+      "types": []
+    },
+    "overlay_warm_cool_bw": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "冷暖反差黑白",
       "types": []
     },
     "partial_access": {
@@ -5024,6 +5918,78 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "sRGB · 16 位无损图像 · 保留拍摄元数据",
+      "types": []
+    },
+    "point_color": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点颜色",
+      "types": []
+    },
+    "point_color_add_swatch": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加色板",
+      "types": []
+    },
+    "point_color_eyedropper": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "吸管取样",
+      "types": []
+    },
+    "point_color_hue_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色相范围",
+      "types": []
+    },
+    "point_color_hue_shift": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色相偏移",
+      "types": []
+    },
+    "point_color_lum_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "明亮度范围",
+      "types": []
+    },
+    "point_color_luminance_shift": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "明亮度偏移",
+      "types": []
+    },
+    "point_color_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "范围",
+      "types": []
+    },
+    "point_color_sat_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "饱和度范围",
+      "types": []
+    },
+    "point_color_saturation_shift": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "饱和度偏移",
+      "types": []
+    },
+    "point_color_swatch": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色板",
+      "types": []
+    },
+    "point_color_variance": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "方差",
       "types": []
     },
     "preset_another_name": {
@@ -5191,9 +6157,9 @@
       "types": []
     },
     "preset_quick_error_white_balance_scope": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "请将白平衡模式、色温和色调一起保存，再应用此预设。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "preset_quick_manage": {
@@ -5480,6 +6446,24 @@
       "source": "重试",
       "types": []
     },
+    "sampling_clear_anchors": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "清除锚点",
+      "types": []
+    },
+    "sampling_monitor": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "取样监视",
+      "types": []
+    },
+    "sampling_pin_anchor": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加锚点",
+      "types": []
+    },
     "saturation": {
       "file": "strings.xml",
       "formats": [],
@@ -5510,6 +6494,102 @@
       "source": "选择照片",
       "types": []
     },
+    "selective_band_blacks": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黑色",
+      "types": []
+    },
+    "selective_band_blues": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蓝色",
+      "types": []
+    },
+    "selective_band_cyans": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色",
+      "types": []
+    },
+    "selective_band_greens": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿色",
+      "types": []
+    },
+    "selective_band_magentas": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "洋红色",
+      "types": []
+    },
+    "selective_band_neutrals": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "中性色",
+      "types": []
+    },
+    "selective_band_reds": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红色",
+      "types": []
+    },
+    "selective_band_whites": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "白色",
+      "types": []
+    },
+    "selective_band_yellows": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黄色",
+      "types": []
+    },
+    "selective_black": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黑色 (K)",
+      "types": []
+    },
+    "selective_color": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "可选颜色",
+      "types": []
+    },
+    "selective_color_absolute": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绝对",
+      "types": []
+    },
+    "selective_color_relative": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "相对",
+      "types": []
+    },
+    "selective_cyan": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色 (C)",
+      "types": []
+    },
+    "selective_magenta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "洋红 (M)",
+      "types": []
+    },
+    "selective_yellow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黄色 (Y)",
+      "types": []
+    },
     "settings": {
       "file": "strings.xml",
       "formats": [],
@@ -5526,6 +6606,112 @@
       "file": "strings.xml",
       "formats": [],
       "source": "锐化",
+      "types": []
+    },
+    "sharpening_detail": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "锐化细节",
+      "types": []
+    },
+    "sharpening_edge_mask_preview": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘蒙版预览",
+      "types": []
+    },
+    "sharpening_luminance_v2": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "明度锐化",
+      "types": []
+    },
+    "sharpening_masking": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "锐化蒙版",
+      "types": []
+    },
+    "sharpening_masking_short": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蒙版",
+      "types": []
+    },
+    "sharpening_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "锐化半径",
+      "types": []
+    },
+    "sharpening_radius_short": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "半径",
+      "types": []
+    },
+    "spot_heal": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "污点修复",
+      "types": []
+    },
+    "spot_heal_count": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "{0} 处",
+      "types": [
+        "d"
+      ]
+    },
+    "spot_heal_empty_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "轻触或拖动照片即可修复或仿制瑕疵。",
+      "types": []
+    },
+    "spot_heal_mode_clone": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "仿制",
+      "types": []
+    },
+    "spot_heal_mode_heal": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "修复",
+      "types": []
+    },
+    "spot_heal_shape_circle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点按污点",
+      "types": []
+    },
+    "spot_heal_shape_stroke": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "画笔涂抹",
+      "types": []
+    },
+    "spot_heal_source_auto": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动源",
+      "types": []
+    },
+    "spot_heal_source_manual": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动源",
+      "types": []
+    },
+    "status_on": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已开启",
       "types": []
     },
     "storage_camera_originals_summary": {
@@ -5642,6 +6828,12 @@
       "source": "强度",
       "types": []
     },
+    "switch_to_neutral_look": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "改用中性外观",
+      "types": []
+    },
     "system_open_photo_too_large": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -5672,6 +6864,12 @@
       "source": "待接收照片较多，已暂停拍摄。重新连接后继续接收。",
       "types": []
     },
+    "tether_cancel_focus": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "取消对焦",
+      "types": []
+    },
     "tether_capturing": {
       "file": "strings.xml",
       "formats": [],
@@ -5694,6 +6892,30 @@
       "file": "strings.xml",
       "formats": [],
       "source": "确认结果后继续",
+      "types": []
+    },
+    "tether_focus_area_fixed": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "请将对焦区域设为点或区，或在机身开启触控操作。",
+      "types": []
+    },
+    "tether_focus_manual": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "当前为手动对焦（MF），无法选择对焦点。",
+      "types": []
+    },
+    "tether_focus_rejected": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "当前状态下相机未接受对焦点设置。",
+      "types": []
+    },
+    "tether_focus_unsupported": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "当前相机模式不支持远程选择对焦点。",
       "types": []
     },
     "tether_foreground": {
@@ -5896,6 +7118,18 @@
       "source": "等待相机保存",
       "types": []
     },
+    "texture": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "纹理",
+      "types": []
+    },
+    "threshold_short": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "阈值",
+      "types": []
+    },
     "tint": {
       "file": "strings.xml",
       "formats": [],
@@ -5909,27 +7143,27 @@
       "types": []
     },
     "tool_raw_lens_only": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "仅 RAW 照片支持镜头校正。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "tool_select_look_first": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "请先选择外观或配方。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "tool_unavailable_hdr": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "HDR 模式暂不支持此工具。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "tool_white_balance_unavailable": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "此照片没有可用的相机白平衡校准。",
-      "file": "editor_strings.xml",
       "types": []
     },
     "transfer_all": {
@@ -6131,9 +7365,9 @@
       "types": []
     },
     "transfer_field_curve": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "曲线模式与控制点",
-      "file": "editor_strings.xml",
       "types": []
     },
     "transfer_field_exposure": {
@@ -6743,9 +7977,9 @@
       "types": []
     },
     "vibrance": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "鲜艳度",
-      "file": "editor_strings.xml",
       "types": []
     },
     "view_update": {
@@ -6814,6 +8048,12 @@
         "f"
       ]
     },
+    "wb_eyedropper": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "白平衡吸管",
+      "types": []
+    },
     "wb_unavailable": {
       "file": "strings.xml",
       "formats": [],
@@ -6827,9 +8067,9 @@
       "types": []
     },
     "white_point": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "白场",
-      "file": "editor_strings.xml",
       "types": []
     },
     "x3f_legacy": {
@@ -6863,9 +8103,9 @@
       "types": []
     },
     "x3f_retry_legacy": {
+      "file": "editor_strings.xml",
       "formats": [],
       "source": "使用旧版显影重试",
-      "file": "editor_strings.xml",
       "types": []
     },
     "zoom_fit": {
@@ -6875,1220 +8115,10 @@
       "types": []
     },
     "zoom_restore_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
       "source": "放大 · 点按还原",
-      "file": "editor_strings.xml",
-      "formats": [],
       "types": []
-    },
-    "look_unreadable_title": {
-      "source": "不可读外观",
-      "formats": [],
-      "types": [],
-      "file": "strings.xml"
-    },
-    "look_unreadable_name": {
-      "source": "损坏的外观",
-      "formats": [],
-      "types": [],
-      "file": "strings.xml"
-    },
-    "look_unreadable_reason": {
-      "source": "此外观无法读取，可能已损坏或来自不兼容版本。",
-      "formats": [],
-      "types": [],
-      "file": "strings.xml"
-    },
-    "force_gpu_unsupported": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
-      "types": []
-    },
-    "camera_param_focus_area": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "对焦区域",
-      "types": []
-    },
-    "tether_cancel_focus": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "取消对焦",
-      "types": []
-    },
-    "tether_focus_manual": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "当前为手动对焦（MF），无法选择对焦点。",
-      "types": []
-    },
-    "tether_focus_area_fixed": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "请将对焦区域设为点或区，或在机身开启触控操作。",
-      "types": []
-    },
-    "tether_focus_unsupported": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "当前相机模式不支持远程选择对焦点。",
-      "types": []
-    },
-    "tether_focus_rejected": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "当前状态下相机未接受对焦点设置。",
-      "types": []
-    },
-    "curve_luminosity_only": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "仅作用于明度",
-      "types": []
-    },
-    "curve_point_mode": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "点曲线",
-      "types": []
-    },
-    "curve_parametric_mode": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "参数曲线",
-      "types": []
-    },
-    "curve_lights": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "亮部",
-      "types": []
-    },
-    "curve_darks": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "暗部",
-      "types": []
-    },
-    "curve_split_points": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "拆分点",
-      "types": []
-    },
-    "curve_reset": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "重置参数曲线",
-      "types": []
-    },
-    "grading_luminance": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "明亮度",
-      "types": []
-    },
-    "grading_global": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "全局",
-      "types": []
-    },
-    "grading_blending": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "融合",
-      "types": []
-    },
-    "grading_balance": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "平衡",
-      "types": []
-    },
-    "wb_eyedropper": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "白平衡吸管",
-      "types": []
-    },
-    "sampling_monitor": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "取样监视",
-      "types": []
-    },
-    "sampling_pin_anchor": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "添加锚点",
-      "types": []
-    },
-    "sampling_clear_anchors": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "清除锚点",
-      "types": []
-    },
-    "overlay_section": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "观察层",
-      "types": []
-    },
-    "overlay_none": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "关闭观察层",
-      "types": []
-    },
-    "overlay_sketch_luminance": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "素描明度",
-      "types": []
-    },
-    "overlay_warm_cool_bw": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "冷暖反差黑白",
-      "types": []
-    },
-    "overlay_oversaturation_heatmap": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "过饱和熔断热力图",
-      "types": []
-    },
-    "overlay_skin_hue_boost": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "肤色色相放大",
-      "types": []
-    },
-    "overlay_gray_50": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "50% 中性灰",
-      "types": []
-    },
-    "export_output_sharpening": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "输出锐化",
-      "types": []
-    },
-    "output_sharpening_off": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "关",
-      "types": []
-    },
-    "output_sharpening_low": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "低",
-      "types": []
-    },
-    "output_sharpening_standard": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "标准",
-      "types": []
-    },
-    "output_sharpening_high": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "高",
-      "types": []
-    },
-    "camera_auth_title": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "相机访问验证",
-      "types": []
-    },
-    "camera_auth_guide": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "请在相机“访问验证信息”菜单中查看用户名与密码，并在核对下方指纹后输入。",
-      "types": []
-    },
-    "camera_auth_fingerprint": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "相机密钥指纹（请与相机屏幕核对）",
-      "types": []
-    },
-    "camera_auth_fingerprint_changed": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "相机密钥指纹已变化，请与相机屏幕重新核对后再输入凭据。",
-      "types": []
-    },
-    "camera_auth_user": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "用户名",
-      "types": []
-    },
-    "camera_auth_password": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "密码",
-      "types": []
-    },
-    "camera_auth_show_password": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "显示密码",
-      "types": []
-    },
-    "camera_auth_hide_password": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "隐藏密码",
-      "types": []
-    },
-    "camera_auth_submit": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "验证并连接",
-      "types": []
-    },
-    "camera_auth_connecting": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "正在验证访问凭据…",
-      "types": []
-    },
-    "camera_auth_failed": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "访问验证失败，请核对相机屏幕中的用户名与密码。",
-      "types": []
-    },
-    "camera_auth_forget": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "忘记已保存凭据",
-      "types": []
-    },
-    "diagnostics_title": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "故障诊断与错误日志",
-      "types": []
-    },
-    "diagnostics_recording": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "记录详细诊断日志",
-      "types": []
-    },
-    "diagnostics_privacy_notice": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。",
-      "types": []
-    },
-    "diagnostics_status_recording": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。",
-      "types": []
-    },
-    "diagnostics_status_recovered": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "检测到上次录制的诊断日志，可直接保存到设备或一键上传。",
-      "types": []
-    },
-    "diagnostics_status_ready": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "已有可导出的本地诊断记录；详细日志录制当前处于关闭状态。",
-      "types": []
-    },
-    "diagnostics_status_off": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。",
-      "types": []
-    },
-    "diagnostics_note_label": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "问题简述（选填，勿填个人隐私）",
-      "types": []
-    },
-    "diagnostics_save_device": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "保存到设备…",
-      "types": []
-    },
-    "diagnostics_share_zip": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "分享诊断包…",
-      "types": []
-    },
-    "diagnostics_upload": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "一键云端上传",
-      "types": []
-    },
-    "diagnostics_uploading": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "正在上传…",
-      "types": []
-    },
-    "diagnostics_preview": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "预览日志",
-      "types": []
-    },
-    "diagnostics_clear": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "清除日志",
-      "types": []
-    },
-    "diagnostics_code_format": {
-      "file": "strings.xml",
-      "formats": [
-        "%1$s"
-      ],
-      "source": "诊断码：{0}",
-      "types": [
-        "s"
-      ]
-    },
-    "diagnostics_copy_code": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "复制诊断码",
-      "types": []
-    },
-    "diagnostics_copied": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "已复制",
-      "types": []
-    },
-    "diagnostics_saved_feedback": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "诊断包已保存，可通过微信、小红书或 Issue 发送给开发者。",
-      "types": []
-    },
-    "diagnostics_export_failed": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "无法导出诊断包。",
-      "types": []
-    },
-    "diagnostics_upload_succeeded": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "上传成功，请复制诊断码发送给开发者。",
-      "types": []
-    },
-    "diagnostics_upload_unavailable": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "云端上传暂不可用，请先将诊断包保存到设备后发送。",
-      "types": []
-    },
-    "diagnostics_upload_too_large": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。",
-      "types": []
-    },
-    "diagnostics_empty": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "暂无可导出的错误日志。",
-      "types": []
-    },
-    "diagnostics_cleared": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "已清除本地诊断日志。",
-      "types": []
-    },
-    "point_color_range": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "范围",
-      "types": []
-    },
-    "camera_calibration": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "相机校准",
-      "types": []
-    },
-    "calibration_shadow_tint": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "阴影色调",
-      "types": []
-    },
-    "calibration_red_primary": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "红原色",
-      "types": []
-    },
-    "calibration_green_primary": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绿原色",
-      "types": []
-    },
-    "calibration_blue_primary": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "蓝原色",
-      "types": []
-    },
-    "calibration_red_hue": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "红原色色相",
-      "types": []
-    },
-    "calibration_red_saturation": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "红原色饱和度",
-      "types": []
-    },
-    "calibration_green_hue": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绿原色色相",
-      "types": []
-    },
-    "calibration_green_saturation": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绿原色饱和度",
-      "types": []
-    },
-    "calibration_blue_hue": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "蓝原色色相",
-      "types": []
-    },
-    "calibration_blue_saturation": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "蓝原色饱和度",
-      "types": []
-    },
-    "point_color": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "点颜色",
-      "types": []
-    },
-    "point_color_hue_shift": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "色相偏移",
-      "types": []
-    },
-    "point_color_saturation_shift": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "饱和度偏移",
-      "types": []
-    },
-    "point_color_luminance_shift": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "明亮度偏移",
-      "types": []
-    },
-    "point_color_variance": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "方差",
-      "types": []
-    },
-    "point_color_hue_range": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "色相范围",
-      "types": []
-    },
-    "point_color_sat_range": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "饱和度范围",
-      "types": []
-    },
-    "point_color_lum_range": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "明亮度范围",
-      "types": []
-    },
-    "point_color_add_swatch": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "添加色板",
-      "types": []
-    },
-    "point_color_eyedropper": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "吸管取样",
-      "types": []
-    },
-    "point_color_swatch": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "色板",
-      "types": []
-    },
-    "selective_color": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "可选颜色",
-      "types": []
-    },
-    "selective_color_relative": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "相对",
-      "types": []
-    },
-    "selective_color_absolute": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绝对",
-      "types": []
-    },
-    "selective_band_reds": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "红色",
-      "types": []
-    },
-    "selective_band_yellows": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "黄色",
-      "types": []
-    },
-    "selective_band_greens": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绿色",
-      "types": []
-    },
-    "selective_band_cyans": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "青色",
-      "types": []
-    },
-    "selective_band_blues": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "蓝色",
-      "types": []
-    },
-    "selective_band_magentas": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "洋红色",
-      "types": []
-    },
-    "selective_band_whites": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "白色",
-      "types": []
-    },
-    "selective_band_neutrals": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "中性色",
-      "types": []
-    },
-    "selective_band_blacks": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "黑色",
-      "types": []
-    },
-    "selective_cyan": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "青色 (C)",
-      "types": []
-    },
-    "selective_magenta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "洋红 (M)",
-      "types": []
-    },
-    "selective_yellow": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "黄色 (Y)",
-      "types": []
-    },
-    "selective_black": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "黑色 (K)",
-      "types": []
-    },
-    "bw_enabled": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "黑白",
-      "types": []
-    },
-    "bw_enable_toggle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "启用黑白",
-      "types": []
-    },
-    "bw_mixer": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "黑白混合",
-      "types": []
-    },
-    "texture": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "纹理",
-      "types": []
-    },
-    "sharpening_luminance_v2": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "明度锐化",
-      "types": []
-    },
-    "sharpening_radius_short": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "半径",
-      "types": []
-    },
-    "sharpening_masking_short": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "蒙版",
-      "types": []
-    },
-    "sharpening_radius": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "锐化半径",
-      "types": []
-    },
-    "sharpening_detail": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "锐化细节",
-      "types": []
-    },
-    "sharpening_masking": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "锐化蒙版",
-      "types": []
-    },
-    "sharpening_edge_mask_preview": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "边缘蒙版预览",
-      "types": []
-    },
-    "lens_defringe": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "去边",
-      "types": []
-    },
-    "lens_defringe_purple": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "去紫边",
-      "types": []
-    },
-    "lens_defringe_green": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "去绿边",
-      "types": []
-    },
-    "amount_short": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "数量",
-      "types": []
-    },
-    "lens_defringe_purple_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "紫边数量",
-      "types": []
-    },
-    "lens_defringe_purple_hue": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "紫边色相",
-      "types": []
-    },
-    "lens_defringe_green_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绿边数量",
-      "types": []
-    },
-    "lens_defringe_green_hue": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "绿边色相",
-      "types": []
-    },
-    "halation_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "光晕",
-      "types": []
-    },
-    "halation_threshold": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "光晕阈值",
-      "types": []
-    },
-    "halation_radius": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "光晕半径",
-      "types": []
-    },
-    "halation_hue": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "光晕色相",
-      "types": []
-    },
-    "threshold_short": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "阈值",
-      "types": []
-    },
-    "bloom_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "柔光",
-      "types": []
-    },
-    "bloom_threshold": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "柔光阈值",
-      "types": []
-    },
-    "bloom_radius": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "柔光半径",
-      "types": []
-    },
-    "grain_tone_curve": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "颗粒曲线",
-      "types": []
-    },
-    "grain_format_preset": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "颗粒画幅",
-      "types": []
-    },
-    "grain_curve_legacy": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "传统曲线",
-      "types": []
-    },
-    "grain_curve_negative_asymmetric": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "负片非对称",
-      "types": []
-    },
-    "grain_format_135": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "135 胶片",
-      "types": []
-    },
-    "grain_format_120": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "120 中画幅",
-      "types": []
-    },
-    "camera_scan_qr": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "扫描相机二维码",
-      "types": []
-    },
-    "camera_qr_guide": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "对准相机「智能手机连接」画面中的二维码",
-      "types": []
-    },
-    "camera_qr_invalid": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "未识别到相机 Wi-Fi 二维码，请对准相机屏幕上的二维码。",
-      "types": []
-    },
-    "camera_qr_permission": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。",
-      "types": []
-    },
-    "camera_qr_unavailable": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "无法打开相机扫码，请改用手动连接 Wi-Fi。",
-      "types": []
-    },
-    "camera_ble_manual_wifi": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "此相机不支持蓝牙自动连接，请手动连接相机 Wi-Fi。",
-      "types": []
-    },
-    "camera_pairing_failed": {
-      "file": "strings.xml",
-      "formats": [],
-      "source": "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。",
-      "types": []
-    },
-    "local_masks": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "局部蒙版",
-      "types": []
-    },
-    "spot_heal": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "污点修复",
-      "types": []
-    },
-    "mask_add_layer": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "添加蒙版",
-      "types": []
-    },
-    "mask_layer_default_name": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "蒙版 {0}",
-      "types": [
-        "d"
-      ]
-    },
-    "mask_rename": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "重命名",
-      "types": []
-    },
-    "mask_invert": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "反转",
-      "types": []
-    },
-    "mask_show_hide": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "显示/隐藏",
-      "types": []
-    },
-    "mask_delete": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "删除",
-      "types": []
-    },
-    "mask_move_up": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "上移",
-      "types": []
-    },
-    "mask_move_down": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "下移",
-      "types": []
-    },
-    "mask_overlay_toggle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "蒙版叠加",
-      "types": []
-    },
-    "mask_components": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "组件",
-      "types": []
-    },
-    "mask_add_component": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "添加组件",
-      "types": []
-    },
-    "mask_kind_linear": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "线性渐变",
-      "types": []
-    },
-    "mask_kind_radial": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "径向渐变",
-      "types": []
-    },
-    "mask_kind_brush": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "画笔",
-      "types": []
-    },
-    "mask_kind_luminance_range": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "亮度范围",
-      "types": []
-    },
-    "mask_kind_color_range": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "颜色范围",
-      "types": []
-    },
-    "mask_kind_low_sat_protect": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "低饱和度保护",
-      "types": []
-    },
-    "mask_op_add": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "添加",
-      "types": []
-    },
-    "mask_op_subtract": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "减去",
-      "types": []
-    },
-    "mask_op_intersect": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "交集",
-      "types": []
-    },
-    "mask_feather": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "羽化",
-      "types": []
-    },
-    "mask_opacity": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "不透明度",
-      "types": []
-    },
-    "mask_midpoint": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "中点",
-      "types": []
-    },
-    "mask_rotation": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "旋转",
-      "types": []
-    },
-    "mask_brush_size": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "大小",
-      "types": []
-    },
-    "mask_brush_flow": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "流量",
-      "types": []
-    },
-    "mask_brush_density": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "密度",
-      "types": []
-    },
-    "mask_brush_erase": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "擦除",
-      "types": []
-    },
-    "mask_brush_auto_mask": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "自动蒙版",
-      "types": []
-    },
-    "mask_range_low": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "低",
-      "types": []
-    },
-    "mask_range_high": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "高",
-      "types": []
-    },
-    "mask_range_low_feather": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "低端羽化",
-      "types": []
-    },
-    "mask_range_high_feather": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "高端羽化",
-      "types": []
-    },
-    "mask_low_sat_strength": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "保护强度",
-      "types": []
-    },
-    "mask_adjustments": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "局部调整",
-      "types": []
-    },
-    "mask_empty_hint": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。",
-      "types": []
-    },
-    "mask_layer_count": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "{0} 个图层",
-      "types": [
-        "d"
-      ]
-    },
-    "spot_heal_mode_heal": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "修复",
-      "types": []
-    },
-    "spot_heal_mode_clone": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "仿制",
-      "types": []
-    },
-    "spot_heal_shape_circle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "点按污点",
-      "types": []
-    },
-    "spot_heal_shape_stroke": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "画笔涂抹",
-      "types": []
-    },
-    "spot_heal_source_auto": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "自动源",
-      "types": []
-    },
-    "spot_heal_source_manual": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "手动源",
-      "types": []
-    },
-    "spot_heal_empty_hint": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "轻触或拖动照片即可修复或仿制瑕疵。",
-      "types": []
-    },
-    "spot_heal_count": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "{0} 处",
-      "types": [
-        "d"
-      ]
     }
   },
   "overrides": {
@@ -8114,6 +8144,17 @@
         "zh-Hans": "双击名称或轨道恢复默认值。"
       }
     },
+    "局部蒙版": {
+      "reason": "Android 底部工具栏与传输开关采用简短的 Masks 标签，保留 M6 设定的英文与简短译名。",
+      "values": {
+        "de": "Masken",
+        "en": "Masks",
+        "es": "Máscaras",
+        "fr": "Masques",
+        "ja": "マスク",
+        "zh-Hans": "局部蒙版"
+      }
+    },
     "照片图库": {
       "reason": "Android 保存到 MediaStore 图库，不是 iOS Photos 应用；保留该端的 Photo gallery 说法。",
       "values": {
@@ -8123,17 +8164,6 @@
         "fr": "Galerie photo",
         "ja": "フォトギャラリー",
         "zh-Hans": "照片图库"
-      }
-    },
-    "局部蒙版": {
-      "reason": "Android 底部工具栏与传输开关采用简短的 Masks 标签，保留 M6 设定的英文与简短译名。",
-      "values": {
-        "zh-Hans": "局部蒙版",
-        "en": "Masks",
-        "de": "Masken",
-        "fr": "Masques",
-        "ja": "マスク",
-        "es": "Máscaras"
       }
     }
   },
@@ -8155,12 +8185,12 @@
       "zh-Hans": "1–65535 像素"
     },
     "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP": {
-      "zh-Hans": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP",
-      "en": "Display P3 SDR base + HDR gain map · ISO / XMP",
       "de": "Display-P3-SDR-Basis + HDR-Gain-Map · ISO / XMP",
+      "en": "Display P3 SDR base + HDR gain map · ISO / XMP",
       "es": "Base SDR Display P3 + mapa de ganancia HDR · ISO / XMP",
       "fr": "Base SDR Display P3 + carte de gain HDR · ISO / XMP",
-      "ja": "Display P3 SDR ベース + HDR ゲインマップ · ISO / XMP"
+      "ja": "Display P3 SDR ベース + HDR ゲインマップ · ISO / XMP",
+      "zh-Hans": "Display P3 SDR 底图 + HDR 增益图 · ISO / XMP"
     },
     "ISO": {
       "de": "ISO",
@@ -8203,12 +8233,12 @@
       "zh-Hans": "sRGB · 质量 95 · 保留拍摄元数据"
     },
     "{0} / {1}": {
-      "zh-Hans": "{0} / {1}",
-      "en": "{0} / {1}",
       "de": "{0} / {1}",
+      "en": "{0} / {1}",
       "es": "{0} / {1}",
       "fr": "{0} / {1}",
-      "ja": "{0} / {1}"
+      "ja": "{0} / {1}",
+      "zh-Hans": "{0} / {1}"
     },
     "{0} 张 · {1} · {2}": {
       "de": "Fotos: {0} · {1} · {2}",
@@ -8347,12 +8377,12 @@
       "zh-Hans": "先在相机打开「网络 → 连接/电脑遥控 → 智能手机连接」。首次连接需要核对配对数字，并允许连接相机 Wi-Fi。"
     },
     "全选。": {
-      "zh-Hans": "全选。",
-      "en": "Select all",
       "de": "Alle auswählen",
+      "en": "Select all",
       "es": "Seleccionar todo",
       "fr": "Tout sélectionner",
-      "ja": "すべて選択"
+      "ja": "すべて選択",
+      "zh-Hans": "全选。"
     },
     "全部相册": {
       "de": "Alle Alben",
@@ -8363,12 +8393,12 @@
       "zh-Hans": "全部相册"
     },
     "共 {0} 个文件 · {1}": {
-      "zh-Hans": "共 {0} 个文件 · {1}",
-      "en": "{0} files · {1}",
       "de": "{0} Dateien · {1}",
-      "fr": "{0} fichiers · {1}",
+      "en": "{0} files · {1}",
       "es": "{0} archivos · {1}",
-      "ja": "{0} 件のファイル · {1}"
+      "fr": "{0} fichiers · {1}",
+      "ja": "{0} 件のファイル · {1}",
+      "zh-Hans": "共 {0} 个文件 · {1}"
     },
     "内存不足，无法处理这张照片。": {
       "de": "Nicht genügend Speicher zum Verarbeiten dieses Fotos",
@@ -8443,20 +8473,20 @@
       "zh-Hans": "原片无法访问"
     },
     "取消选择": {
-      "zh-Hans": "取消选择",
-      "en": "Cancel selection",
       "de": "Auswahl aufheben",
+      "en": "Cancel selection",
       "es": "Cancelar selección",
       "fr": "Annuler la sélection",
-      "ja": "選択を解除"
+      "ja": "選択を解除",
+      "zh-Hans": "取消选择"
     },
     "可以拍摄": {
-      "zh-Hans": "可以拍摄",
-      "en": "Ready to shoot",
       "de": "Aufnahmebereit",
+      "en": "Ready to shoot",
       "es": "Listo para disparar",
       "fr": "Prêt à prendre des photos",
-      "ja": "撮影できます"
+      "ja": "撮影できます",
+      "zh-Hans": "可以拍摄"
     },
     "向上移动裁切": {
       "de": "Zuschnitt nach oben",
@@ -8491,12 +8521,12 @@
       "zh-Hans": "向左移动裁切"
     },
     "在手机上取景、单拍，自动保存相机卡内的 RAW 和 JPEG 原件。": {
-      "zh-Hans": "在手机上取景、单拍，自动保存相机卡内的 RAW 和 JPEG 原件。",
-      "en": "Frame and capture single photos from your phone; the original RAW and JPEG files on the camera card are saved automatically.",
       "de": "Auf dem Smartphone den Bildausschnitt wählen, einzelne Fotos aufnehmen und die originalen RAW- und JPEG-Dateien von der Speicherkarte automatisch speichern.",
+      "en": "Frame and capture single photos from your phone; the original RAW and JPEG files on the camera card are saved automatically.",
       "es": "Encuadra y toma fotos individuales desde el teléfono; los originales RAW y JPEG de la tarjeta de la cámara se guardan automáticamente.",
       "fr": "Cadrez et prenez des photos individuelles depuis votre téléphone ; les originaux RAW et JPEG de la carte de l’appareil sont automatiquement enregistrés.",
-      "ja": "スマートフォンで構図を確認して1枚ずつ撮影し、カメラカード内のRAWとJPEGのオリジナルを自動保存します。"
+      "ja": "スマートフォンで構図を確認して1枚ずつ撮影し、カメラカード内のRAWとJPEGのオリジナルを自動保存します。",
+      "zh-Hans": "在手机上取景、单拍，自动保存相机卡内的 RAW 和 JPEG 原件。"
     },
     "在相册中查看": {
       "de": "In der Galerie ansehen",
@@ -8539,12 +8569,12 @@
       "zh-Hans": "外观库读取失败，请稍后重试或删除损坏的外观记录。"
     },
     "存储": {
-      "zh-Hans": "存储",
-      "en": "Storage",
       "de": "Speicher",
-      "fr": "Stockage",
+      "en": "Storage",
       "es": "Almacenamiento",
-      "ja": "ストレージ"
+      "fr": "Stockage",
+      "ja": "ストレージ",
+      "zh-Hans": "存储"
     },
     "存储空间不足，无法导入照片。": {
       "de": "Es ist nicht genügend Speicherplatz vorhanden, um das Foto zu importieren.",
@@ -8555,12 +8585,12 @@
       "zh-Hans": "存储空间不足，无法导入照片。"
     },
     "实时取景已中断，请重新连接。": {
-      "zh-Hans": "实时取景已中断，请重新连接。",
-      "en": "Live view was interrupted. Reconnect.",
       "de": "Das Livebild wurde unterbrochen. Verbinden Sie sich erneut.",
+      "en": "Live view was interrupted. Reconnect.",
       "es": "La vista en directo se ha interrumpido. Vuelve a conectar.",
       "fr": "La visée en direct a été interrompue. Reconnectez-vous.",
-      "ja": "ライブビューが中断されました。再接続してください。"
+      "ja": "ライブビューが中断されました。再接続してください。",
+      "zh-Hans": "实时取景已中断，请重新连接。"
     },
     "导入 {0} 张": {
       "de": "{0} Fotos importieren",
@@ -8611,12 +8641,12 @@
       "zh-Hans": "导出结果"
     },
     "将删除应用内保存的照片副本（共 {0} 个文件，占用 {1}），此操作不可撤销。\n\n原照片仍在系统相册时不受影响；副本删除后，下次打开该照片会重新复制。": {
-      "zh-Hans": "将删除应用内保存的照片副本（共 {0} 个文件，占用 {1}），此操作不可撤销。\n\n原照片仍在系统相册时不受影响；副本删除后，下次打开该照片会重新复制。",
-      "en": "This will delete the photo copies saved in the app ({0} files, {1}). This action cannot be undone.\n\nOriginal photos still in the system gallery are not affected; after copies are deleted, opening the photo again will make a new copy.",
       "de": "Dadurch werden die in der App gespeicherten Fotokopien gelöscht ({0} Dateien, {1}). Dieser Vorgang kann nicht rückgängig gemacht werden.\n\nOriginalfotos, die sich noch in der Systemgalerie befinden, sind nicht betroffen; nach dem Löschen der Kopien wird das Foto beim nächsten Öffnen erneut kopiert.",
-      "fr": "Cela supprimera les copies de photos enregistrées dans l’application ({0} fichiers, {1}). Cette action est irréversible.\n\nLes photos d’origine toujours présentes dans la galerie système ne sont pas affectées ; une fois les copies supprimées, la photo sera de nouveau copiée lors de sa prochaine ouverture.",
+      "en": "This will delete the photo copies saved in the app ({0} files, {1}). This action cannot be undone.\n\nOriginal photos still in the system gallery are not affected; after copies are deleted, opening the photo again will make a new copy.",
       "es": "Se eliminarán las copias de fotos guardadas en la aplicación ({0} archivos, {1}). Esta acción no se puede deshacer.\n\nLas fotos originales que sigan en la galería del sistema no se verán afectadas; tras eliminar las copias, la foto se volverá a copiar la próxima vez que la abras.",
-      "ja": "アプリ内に保存された写真のコピー（合計 {0} 件、{1}）を削除します。この操作は元に戻せません。\n\n元の写真がシステムギャラリーに残っている場合は影響ありません。コピーの削除後、次回その写真を開くと再度コピーされます。"
+      "fr": "Cela supprimera les copies de photos enregistrées dans l’application ({0} fichiers, {1}). Cette action est irréversible.\n\nLes photos d’origine toujours présentes dans la galerie système ne sont pas affectées ; une fois les copies supprimées, la photo sera de nouveau copiée lors de sa prochaine ouverture.",
+      "ja": "アプリ内に保存された写真のコピー（合計 {0} 件、{1}）を削除します。この操作は元に戻せません。\n\n元の写真がシステムギャラリーに残っている場合は影響ありません。コピーの削除後、次回その写真を開くと再度コピーされます。",
+      "zh-Hans": "将删除应用内保存的照片副本（共 {0} 个文件，占用 {1}），此操作不可撤销。\n\n原照片仍在系统相册时不受影响；副本删除后，下次打开该照片会重新复制。"
     },
     "将移除已导出原件的导入记录（共 {0} 个文件，占用 {1}），相册中的照片不受影响。": {
       "de": "Entfernt die Importdatensätze exportierter Originale ({0} Dateien, {1}). Fotos in der Galerie bleiben erhalten.",
@@ -8731,12 +8761,12 @@
       "zh-Hans": "强度 {0} · 大小 {1} · 粗糙度 {2}"
     },
     "待接收照片较多，已暂停拍摄。重新连接后继续接收。": {
-      "zh-Hans": "待接收照片较多，已暂停拍摄。重新连接后继续接收。",
-      "en": "There are too many photos waiting to be received, so shooting has been paused. Reconnect to continue receiving.",
       "de": "Es warten zu viele Fotos auf den Empfang. Die Aufnahme wurde pausiert. Verbinden Sie sich erneut, um den Empfang fortzusetzen.",
+      "en": "There are too many photos waiting to be received, so shooting has been paused. Reconnect to continue receiving.",
       "es": "Hay demasiadas fotos pendientes de recibir, así que se ha pausado el disparo. Vuelve a conectar para continuar recibiéndolas.",
       "fr": "Trop de photos sont en attente de réception ; la prise de vue a été mise en pause. Reconnectez-vous pour reprendre la réception.",
-      "ja": "受信待ちの写真が多いため、撮影を一時停止しました。再接続すると受信を続行します。"
+      "ja": "受信待ちの写真が多いため、撮影を一時停止しました。再接続すると受信を続行します。",
+      "zh-Hans": "待接收照片较多，已暂停拍摄。重新连接后继续接收。"
     },
     "待核对": {
       "de": "Prüfung ausstehend",
@@ -8747,12 +8777,12 @@
       "zh-Hans": "待核对"
     },
     "恢复 {0} 的联机": {
-      "zh-Hans": "恢复 {0} 的联机",
-      "en": "Resume tethering with {0}",
       "de": "Tethering mit {0} fortsetzen",
+      "en": "Resume tethering with {0}",
       "es": "Reanudar el disparo conectado de {0}",
       "fr": "Reprendre le mode connecté de {0}",
-      "ja": "{0}のテザー撮影を再開"
+      "ja": "{0}のテザー撮影を再開",
+      "zh-Hans": "恢复 {0} 的联机"
     },
     "打开 Wi-Fi 设置": {
       "de": "WLAN-Einstellungen öffnen",
@@ -8771,12 +8801,12 @@
       "zh-Hans": "拍摄时间"
     },
     "拍摄模式": {
-      "zh-Hans": "拍摄模式",
-      "en": "Shooting mode",
       "de": "Aufnahmemodus",
+      "en": "Shooting mode",
       "es": "Modo de disparo",
       "fr": "Mode de prise de vue",
-      "ja": "撮影モード"
+      "ja": "撮影モード",
+      "zh-Hans": "拍摄模式"
     },
     "按拍摄日期": {
       "de": "Nach Aufnahmedatum",
@@ -8795,12 +8825,12 @@
       "zh-Hans": "按拍摄月份"
     },
     "收起搜索": {
-      "zh-Hans": "收起搜索",
-      "en": "Close search",
       "de": "Suche schließen",
+      "en": "Close search",
       "es": "Cerrar búsqueda",
       "fr": "Fermer la recherche",
-      "ja": "検索を閉じる"
+      "ja": "検索を閉じる",
+      "zh-Hans": "收起搜索"
     },
     "放弃": {
       "de": "Verwerfen",
@@ -8883,12 +8913,12 @@
       "zh-Hans": "无法打开链接，请安装或启用浏览器。"
     },
     "无法确认上次联机的相机原件。请手动选片补传。已保存的原件会保留。": {
-      "zh-Hans": "无法确认上次联机的相机原件。请手动选片补传。已保存的原件会保留。",
-      "en": "Couldn’t verify the camera originals from the last tethering session. Select photos manually to import them. Saved originals are kept.",
       "de": "Die Kameraoriginale der letzten Tether-Aufnahme konnten nicht geprüft werden. Wählen Sie die Fotos zum Importieren manuell aus. Gespeicherte Originale bleiben erhalten.",
+      "en": "Couldn’t verify the camera originals from the last tethering session. Select photos manually to import them. Saved originals are kept.",
       "es": "No se pudieron verificar los originales de la última sesión de disparo conectado. Selecciona las fotos manualmente para importarlas. Los originales guardados se conservan.",
       "fr": "Impossible de vérifier les originaux de la dernière prise de vue connectée. Sélectionnez les photos à importer manuellement. Les originaux enregistrés sont conservés.",
-      "ja": "前回のテザー撮影のオリジナルを確認できませんでした。写真を手動で選んで取り込んでください。保存済みのオリジナルは残ります。"
+      "ja": "前回のテザー撮影のオリジナルを確認できませんでした。写真を手動で選んで取り込んでください。保存済みのオリジナルは残ります。",
+      "zh-Hans": "无法确认上次联机的相机原件。请手动选片补传。已保存的原件会保留。"
     },
     "无法确认照片保存结果，请核对照片图库": {
       "de": "Der Speichervorgang des Fotos konnte nicht bestätigt werden. Prüfen Sie die Fotogalerie.",
@@ -8923,10 +8953,10 @@
       "zh-Hans": "无法读取相册，请检查照片权限。"
     },
     "无法读取编辑状态": {
-      "en": "Edit status is unavailable",
       "de": "Bearbeitungsstatus nicht verfügbar",
-      "fr": "État de modification indisponible",
+      "en": "Edit status is unavailable",
       "es": "Estado de edición no disponible",
+      "fr": "État de modification indisponible",
       "ja": "編集状態を読み込めません",
       "zh-Hans": "无法读取编辑状态"
     },
@@ -8987,12 +9017,12 @@
       "zh-Hans": "普通"
     },
     "暂时无法显示预览": {
-      "zh-Hans": "暂时无法显示预览",
-      "en": "Preview temporarily unavailable",
       "de": "Vorschau vorübergehend nicht verfügbar",
+      "en": "Preview temporarily unavailable",
       "es": "La vista previa no está disponible temporalmente",
       "fr": "Aperçu temporairement indisponible",
-      "ja": "プレビューを一時的に表示できません"
+      "ja": "プレビューを一時的に表示できません",
+      "zh-Hans": "暂时无法显示预览"
     },
     "曝光 {0} EV": {
       "de": "Belichtung {0} EV",
@@ -9107,12 +9137,12 @@
       "zh-Hans": "正在导入 {0}"
     },
     "正在结束上次连接…": {
-      "zh-Hans": "正在结束上次连接…",
-      "en": "Finishing previous connection…",
       "de": "Vorherige Verbindung wird beendet …",
+      "en": "Finishing previous connection…",
       "es": "Finalizando la conexión anterior…",
       "fr": "Finalisation de la connexion précédente…",
-      "ja": "前回の接続を終了中…"
+      "ja": "前回の接続を終了中…",
+      "zh-Hans": "正在结束上次连接…"
     },
     "正在读取照片": {
       "de": "Foto wird gelesen",
@@ -9138,13 +9168,21 @@
       "ja": "このルックファイルは利用できません。削除してもう一度読み込んでください。",
       "zh-Hans": "此外观文件不可用，请删除后重新导入。"
     },
+    "此相机不支持蓝牙自动连接，请手动连接相机 Wi-Fi。": {
+      "de": "Diese Kamera unterstützt keine automatische Bluetooth-Verbindung. Verbinden Sie sich manuell mit dem WLAN der Kamera.",
+      "en": "This camera does not support automatic Bluetooth connection. Connect to the camera’s Wi-Fi manually.",
+      "es": "Esta cámara no admite la conexión automática por Bluetooth. Conéctate manualmente al Wi-Fi de la cámara.",
+      "fr": "Cet appareil photo ne prend pas en charge la connexion Bluetooth automatique. Connectez-vous manuellement au Wi-Fi de l’appareil.",
+      "ja": "このカメラは Bluetooth 自動接続に対応していません。カメラの Wi-Fi に手動で接続してください。",
+      "zh-Hans": "此相机不支持蓝牙自动连接，请手动连接相机 Wi-Fi。"
+    },
     "此相机或固件尚不支持联机拍摄。": {
-      "zh-Hans": "此相机或固件尚不支持联机拍摄。",
-      "en": "Tethered shooting is not supported for this camera or firmware.",
       "de": "Tether-Aufnahmen werden für diese Kamera oder Firmware nicht unterstützt.",
+      "en": "Tethered shooting is not supported for this camera or firmware.",
       "es": "Esta cámara o firmware no admite el disparo conectado.",
       "fr": "La prise de vue connectée n’est pas prise en charge pour cet appareil ou ce micrologiciel.",
-      "ja": "このカメラまたはファームウェアはテザー撮影に対応していません。"
+      "ja": "このカメラまたはファームウェアはテザー撮影に対応していません。",
+      "zh-Hans": "此相机或固件尚不支持联机拍摄。"
     },
     "此输入没有可用的相机白平衡校准": {
       "de": "Für diese Eingabe ist keine Kamera-Weißabgleichkalibrierung verfügbar",
@@ -9178,29 +9216,61 @@
       "ja": "アクセスできる写真がありません",
       "zh-Hans": "没有可访问的照片"
     },
+    "添加组件": {
+      "de": "Komponente hinzufügen",
+      "en": "Add Component",
+      "es": "Añadir componente",
+      "fr": "Ajouter un composant",
+      "ja": "コンポーネントを追加",
+      "zh-Hans": "添加组件"
+    },
+    "添加蒙版": {
+      "de": "Maske hinzufügen",
+      "en": "Add Mask",
+      "es": "Añadir máscara",
+      "fr": "Ajouter un masque",
+      "ja": "マスクを追加",
+      "zh-Hans": "添加蒙版"
+    },
     "清理": {
-      "zh-Hans": "清理",
-      "en": "Clear",
       "de": "Bereinigen",
-      "fr": "Nettoyer",
+      "en": "Clear",
       "es": "Limpiar",
-      "ja": "整理"
+      "fr": "Nettoyer",
+      "ja": "整理",
+      "zh-Hans": "清理"
     },
     "清理系统相册副本": {
-      "zh-Hans": "清理系统相册副本",
-      "en": "Clear system gallery copies",
       "de": "Kopien aus der Systemgalerie bereinigen",
-      "fr": "Nettoyer les copies de la galerie système",
+      "en": "Clear system gallery copies",
       "es": "Limpiar copias de la galería del sistema",
-      "ja": "システムギャラリーのコピーを整理"
+      "fr": "Nettoyer les copies de la galerie système",
+      "ja": "システムギャラリーのコピーを整理",
+      "zh-Hans": "清理系统相册副本"
     },
     "清理系统相册副本失败，请重试。": {
-      "zh-Hans": "清理系统相册副本失败，请重试。",
-      "en": "Couldn’t clear system gallery copies. Try again.",
       "de": "Kopien aus der Systemgalerie konnten nicht bereinigt werden. Versuchen Sie es erneut.",
-      "fr": "Impossible de nettoyer les copies de la galerie système. Réessayez.",
+      "en": "Couldn’t clear system gallery copies. Try again.",
       "es": "No se pudieron limpiar las copias de la galería del sistema. Inténtalo de nuevo.",
-      "ja": "システムギャラリーのコピーを整理できませんでした。もう一度お試しください。"
+      "fr": "Impossible de nettoyer les copies de la galerie système. Réessayez.",
+      "ja": "システムギャラリーのコピーを整理できませんでした。もう一度お試しください。",
+      "zh-Hans": "清理系统相册副本失败，请重试。"
+    },
+    "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。": {
+      "de": "Tippe auf +, um eine Maskenebene hinzuzufügen, und wähle Linear, Radial, Pinsel oder Bereich.",
+      "en": "Tap + to add a mask layer, then choose Linear, Radial, Brush, or Range.",
+      "es": "Toca + para añadir una capa de máscara y elige Lineal, Radial, Pincel o Rango.",
+      "fr": "Appuyez sur + pour ajouter un masque, puis choisissez Linéaire, Radial, Pinceau ou Plage.",
+      "ja": "＋ をタップしてマスクレイヤーを追加し、線形、円形、ブラシ、または範囲を選択します。",
+      "zh-Hans": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。"
+    },
+    "点按污点": {
+      "de": "Bereich",
+      "en": "Spot",
+      "es": "Punto",
+      "fr": "Point",
+      "ja": "スポット",
+      "zh-Hans": "点按污点"
     },
     "照片已保存": {
       "de": "Foto gespeichert",
@@ -9211,10 +9281,10 @@
       "zh-Hans": "照片已保存"
     },
     "照片或调整已更改，未应用导入的相机配置。请重试。": {
-      "en": "The photo or its adjustments changed. The imported camera profile was not applied. Try again.",
       "de": "Das Foto oder seine Anpassungen wurden geändert. Das importierte Kameraprofil wurde nicht angewendet. Versuchen Sie es erneut.",
-      "fr": "La photo ou ses réglages ont changé. Le profil de caméra importé n’a pas été appliqué. Réessayez.",
+      "en": "The photo or its adjustments changed. The imported camera profile was not applied. Try again.",
       "es": "La foto o sus ajustes han cambiado. El perfil de cámara importado no se ha aplicado. Inténtalo de nuevo.",
+      "fr": "La photo ou ses réglages ont changé. Le profil de caméra importé n’a pas été appliqué. Réessayez.",
       "ja": "写真または調整が変更されたため、読み込んだカメラプロファイルは適用されませんでした。もう一度お試しください。",
       "zh-Hans": "照片或调整已更改，未应用导入的相机配置。请重试。"
     },
@@ -9233,6 +9303,14 @@
       "fr": "Le fichier photo dépasse 1 Gio et ne peut pas être importé.",
       "ja": "写真ファイルが 1 GiB を超えているため、読み込めません。",
       "zh-Hans": "照片文件超过 1 GiB，无法导入。"
+    },
+    "画笔涂抹": {
+      "de": "Pinselstrich",
+      "en": "Brush Stroke",
+      "es": "Trazo de pincel",
+      "fr": "Trait de pinceau",
+      "ja": "ブラシストローク",
+      "zh-Hans": "画笔涂抹"
     },
     "目录": {
       "de": "Ordner",
@@ -9307,12 +9385,12 @@
       "zh-Hans": "相机文件超过上限，联机拍摄只列出最近的照片。"
     },
     "相机未接受设置，请检查当前值后重试。": {
-      "zh-Hans": "相机未接受设置，请检查当前值后重试。",
-      "en": "The camera did not accept the setting. Check the current value and try again.",
       "de": "Die Kamera hat die Einstellung nicht übernommen. Prüfen Sie den aktuellen Wert und versuchen Sie es erneut.",
+      "en": "The camera did not accept the setting. Check the current value and try again.",
       "es": "La cámara no aceptó el ajuste. Comprueba el valor actual y vuelve a intentarlo.",
       "fr": "L’appareil photo n’a pas accepté le réglage. Vérifiez la valeur actuelle, puis réessayez.",
-      "ja": "カメラが設定を受け付けませんでした。現在の値を確認して、もう一度お試しください。"
+      "ja": "カメラが設定を受け付けませんでした。現在の値を確認して、もう一度お試しください。",
+      "zh-Hans": "相机未接受设置，请检查当前值后重试。"
     },
     "硬件加速（自动回退）": {
       "de": "Hardwarebeschleunigung (CPU-Fallback)",
@@ -9339,12 +9417,12 @@
       "zh-Hans": "确认结果后继续"
     },
     "离开此页面会暂停联机，已保存照片不受影响。": {
-      "zh-Hans": "离开此页面会暂停联机，已保存照片不受影响。",
-      "en": "Leaving this page will pause tethering. Saved photos are not affected.",
       "de": "Wenn Sie diese Seite verlassen, wird die Tether-Aufnahme pausiert. Bereits gespeicherte Fotos bleiben erhalten.",
+      "en": "Leaving this page will pause tethering. Saved photos are not affected.",
       "es": "Si sales de esta página, se pausará el disparo conectado. Las fotos guardadas no se verán afectadas.",
       "fr": "Quitter cette page mettra la prise de vue connectée en pause. Les photos déjà enregistrées ne sont pas affectées.",
-      "ja": "このページを離れるとテザー撮影を一時停止します。保存済みの写真には影響しません。"
+      "ja": "このページを離れるとテザー撮影を一時停止します。保存済みの写真には影響しません。",
+      "zh-Hans": "离开此页面会暂停联机，已保存照片不受影响。"
     },
     "等待导入": {
       "de": "Warten auf Import",
@@ -9411,20 +9489,28 @@
       "zh-Hans": "缺少拍摄日期的照片会保存到“Unknown date”目录。"
     },
     "自定义 {0}": {
-      "zh-Hans": "自定义 {0}",
-      "en": "Custom {0}",
       "de": "Benutzerdefiniert {0}",
+      "en": "Custom {0}",
       "es": "Personalizado {0}",
       "fr": "Personnalisé {0}",
-      "ja": "カスタム {0}"
+      "ja": "カスタム {0}",
+      "zh-Hans": "自定义 {0}"
     },
     "荧光灯": {
-      "zh-Hans": "荧光灯",
-      "en": "Fluorescent",
       "de": "Leuchtstofflampe",
+      "en": "Fluorescent",
       "es": "Fluorescente",
       "fr": "Fluorescent",
-      "ja": "蛍光灯"
+      "ja": "蛍光灯",
+      "zh-Hans": "荧光灯"
+    },
+    "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。": {
+      "de": "Die Bluetooth-Kopplung wurde nicht abgeschlossen. Prüfen Sie, ob sich die Kamera auf dem Bluetooth-Kopplungsbildschirm befindet, oder nutzen Sie unten „Mit Kamera-WLAN verbinden“.",
+      "en": "Bluetooth pairing did not complete. Check that the camera is on its Bluetooth pairing screen, or use “Connect to camera Wi-Fi” below.",
+      "es": "El emparejamiento Bluetooth no se completó. Comprueba que la cámara esté en la pantalla de emparejamiento Bluetooth o usa «Conectar al Wi-Fi de la cámara» abajo.",
+      "fr": "Le jumelage Bluetooth n’a pas abouti. Vérifiez que l’appareil est sur son écran de jumelage Bluetooth ou utilisez « Se connecter au Wi-Fi de l’appareil » ci-dessous.",
+      "ja": "Bluetooth ペアリングが完了しませんでした。カメラが Bluetooth ペアリング画面であることを確認するか、下の「カメラ Wi-Fi に接続」を使用してください。",
+      "zh-Hans": "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。"
     },
     "裁切 {0},{1} · {2} × {3}% · 旋转 {4}° · 拉直 {5}°": {
       "de": "Zuschnitt {0},{1} · {2} × {3}% · Drehung {4}° · Begradigung {5}°",
@@ -9459,12 +9545,12 @@
       "zh-Hans": "请允许位置和附近设备权限，再查找相机。"
     },
     "请在相机上调整。": {
-      "zh-Hans": "请在相机上调整。",
-      "en": "Adjust on the camera.",
       "de": "An der Kamera einstellen.",
+      "en": "Adjust on the camera.",
       "es": "Ajústalo en la cámara.",
       "fr": "Réglez sur l’appareil photo.",
-      "ja": "カメラ本体で調整してください。"
+      "ja": "カメラ本体で調整してください。",
+      "zh-Hans": "请在相机上调整。"
     },
     "请打开系统位置服务后重试。": {
       "de": "Aktivieren Sie die Standortdienste in den Systemeinstellungen und versuchen Sie es erneut.",
@@ -9490,6 +9576,14 @@
       "ja": "パスの例",
       "zh-Hans": "路径示例"
     },
+    "轻触或拖动照片即可修复或仿制瑕疵。": {
+      "de": "Tippe oder ziehe über das Foto, um Makel zu reparieren oder zu klonen.",
+      "en": "Tap or drag on the photo to heal or clone blemishes.",
+      "es": "Toca o arrastra sobre la foto para corregir o clonar imperfecciones.",
+      "fr": "Touchez ou faites glisser sur la photo pour corriger ou cloner les imperfections.",
+      "ja": "写真をタップまたはドラッグして、シミやキズを修復・複製します。",
+      "zh-Hans": "轻触或拖动照片即可修复或仿制瑕疵。"
+    },
     "输出存储失败：{0}": {
       "de": "Fehler beim Speichern der Ausgabe: {0}",
       "en": "Output storage failed: {0}",
@@ -9507,12 +9601,12 @@
       "zh-Hans": "连接 ZV-E10"
     },
     "连接相机": {
-      "zh-Hans": "连接相机",
-      "en": "Connect camera",
       "de": "Kamera verbinden",
+      "en": "Connect camera",
       "es": "Conectar cámara",
       "fr": "Connecter l’appareil photo",
-      "ja": "カメラに接続"
+      "ja": "カメラに接続",
+      "zh-Hans": "连接相机"
     },
     "选择可供 RawLab 浏览的照片。也可以从文件导入 JPEG、PNG 或 RAW。": {
       "de": "Wählen Sie Fotos aus, die RawLab durchsuchen darf. JPEG-, PNG- oder RAW-Dateien können auch aus Dateien importiert werden.",
@@ -9633,70 +9727,6 @@
       "fr": "Limite du grand côté (px)",
       "ja": "長辺の上限（px）",
       "zh-Hans": "长边上限（px）"
-    },
-    "此相机不支持蓝牙自动连接，请手动连接相机 Wi-Fi。": {
-      "zh-Hans": "此相机不支持蓝牙自动连接，请手动连接相机 Wi-Fi。",
-      "en": "This camera does not support automatic Bluetooth connection. Connect to the camera’s Wi-Fi manually.",
-      "de": "Diese Kamera unterstützt keine automatische Bluetooth-Verbindung. Verbinden Sie sich manuell mit dem WLAN der Kamera.",
-      "fr": "Cet appareil photo ne prend pas en charge la connexion Bluetooth automatique. Connectez-vous manuellement au Wi-Fi de l’appareil.",
-      "ja": "このカメラは Bluetooth 自動接続に対応していません。カメラの Wi-Fi に手動で接続してください。",
-      "es": "Esta cámara no admite la conexión automática por Bluetooth. Conéctate manualmente al Wi-Fi de la cámara."
-    },
-    "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。": {
-      "zh-Hans": "蓝牙配对未完成。请确认相机处于蓝牙配对画面，或改用下方的“连接相机 Wi-Fi”手动连接。",
-      "en": "Bluetooth pairing did not complete. Check that the camera is on its Bluetooth pairing screen, or use “Connect to camera Wi-Fi” below.",
-      "de": "Die Bluetooth-Kopplung wurde nicht abgeschlossen. Prüfen Sie, ob sich die Kamera auf dem Bluetooth-Kopplungsbildschirm befindet, oder nutzen Sie unten „Mit Kamera-WLAN verbinden“.",
-      "fr": "Le jumelage Bluetooth n’a pas abouti. Vérifiez que l’appareil est sur son écran de jumelage Bluetooth ou utilisez « Se connecter au Wi-Fi de l’appareil » ci-dessous.",
-      "ja": "Bluetooth ペアリングが完了しませんでした。カメラが Bluetooth ペアリング画面であることを確認するか、下の「カメラ Wi-Fi に接続」を使用してください。",
-      "es": "El emparejamiento Bluetooth no se completó. Comprueba que la cámara esté en la pantalla de emparejamiento Bluetooth o usa «Conectar al Wi-Fi de la cámara» abajo."
-    },
-    "添加蒙版": {
-      "zh-Hans": "添加蒙版",
-      "en": "Add Mask",
-      "de": "Maske hinzufügen",
-      "fr": "Ajouter un masque",
-      "ja": "マスクを追加",
-      "es": "Añadir máscara"
-    },
-    "添加组件": {
-      "zh-Hans": "添加组件",
-      "en": "Add Component",
-      "de": "Komponente hinzufügen",
-      "fr": "Ajouter un composant",
-      "ja": "コンポーネントを追加",
-      "es": "Añadir componente"
-    },
-    "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。": {
-      "zh-Hans": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。",
-      "en": "Tap + to add a mask layer, then choose Linear, Radial, Brush, or Range.",
-      "de": "Tippe auf +, um eine Maskenebene hinzuzufügen, und wähle Linear, Radial, Pinsel oder Bereich.",
-      "fr": "Appuyez sur + pour ajouter un masque, puis choisissez Linéaire, Radial, Pinceau ou Plage.",
-      "ja": "＋ をタップしてマスクレイヤーを追加し、線形、円形、ブラシ、または範囲を選択します。",
-      "es": "Toca + para añadir una capa de máscara y elige Lineal, Radial, Pincel o Rango."
-    },
-    "点按污点": {
-      "zh-Hans": "点按污点",
-      "en": "Spot",
-      "de": "Bereich",
-      "fr": "Point",
-      "ja": "スポット",
-      "es": "Punto"
-    },
-    "画笔涂抹": {
-      "zh-Hans": "画笔涂抹",
-      "en": "Brush Stroke",
-      "de": "Pinselstrich",
-      "fr": "Trait de pinceau",
-      "ja": "ブラシストローク",
-      "es": "Trazo de pincel"
-    },
-    "轻触或拖动照片即可修复或仿制瑕疵。": {
-      "zh-Hans": "轻触或拖动照片即可修复或仿制瑕疵。",
-      "en": "Tap or drag on the photo to heal or clone blemishes.",
-      "de": "Tippe oder ziehe über das Foto, um Makel zu reparieren oder zu klonen.",
-      "fr": "Touchez ou faites glisser sur la photo pour corriger ou cloner les imperfections.",
-      "ja": "写真をタップまたはドラッグして、シミやキズを修復・複製します。",
-      "es": "Toca o arrastra sobre la foto para corregir o clonar imperfecciones."
     }
   }
 }

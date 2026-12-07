@@ -1,5 +1,33 @@
 import Foundation
 
+public enum MobileEditorGroupItem: Equatable, Hashable, Identifiable, Sendable {
+    case adjustment(EditorAdjustmentGroup)
+    case local
+
+    public static var allPossibleCases: [Self] {
+        EditorAdjustmentGroup.allCases.map(Self.adjustment) + [.local]
+    }
+
+    public var id: String {
+        switch self {
+        case .adjustment(let group): return group.rawValue
+        case .local: return "local"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .adjustment(let group): return group.title
+        case .local: return L10n.text("局部")
+        }
+    }
+
+    public var adjustmentGroup: EditorAdjustmentGroup? {
+        if case .adjustment(let group) = self { return group }
+        return nil
+    }
+}
+
 public enum EditorLayoutPolicy {
     public static func usesSidePanel(width: Double, height: Double, accessibility: Bool) -> Bool {
         !accessibility && width >= 600 && width > height
@@ -76,6 +104,14 @@ public enum EditorLayoutPolicy {
     public static func mobileEditorGroups(isHDREditing: Bool) -> [EditorAdjustmentGroup] {
         let base: [EditorAdjustmentGroup] = [.looks, .light, .color, .detail, .geometry, .effects]
         return isHDREditing ? base + [.hdrRendition] : base
+    }
+
+    public static func mobileEditorGroupItems(isHDREditing: Bool) -> [MobileEditorGroupItem] {
+        let base: [MobileEditorGroupItem] = [
+            .adjustment(.looks), .adjustment(.light), .adjustment(.color),
+            .adjustment(.detail), .adjustment(.geometry), .adjustment(.effects), .local
+        ]
+        return isHDREditing ? base + [.adjustment(.hdrRendition)] : base
     }
 
     public static func mobileEditorTools(for group: EditorAdjustmentGroup) -> [EditorToolSelection] {

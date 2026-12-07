@@ -49,6 +49,8 @@ public static class InspectorExpansionRules
             EditorAdjustmentTool.BwMixer or
             EditorAdjustmentTool.CameraCalibration or
             EditorAdjustmentTool.Texture or
+            EditorAdjustmentTool.Halation or
+            EditorAdjustmentTool.Bloom or
             EditorAdjustmentTool.Lens);
 
     public static string Serialize(InspectorExpansionMode mode) => mode switch

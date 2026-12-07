@@ -1,0 +1,183 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using RawLab.Windows;
+using Xunit;
+
+namespace RawLab.Windows.Tests;
+
+[Collection("Wpf")]
+public sealed class WaveBIaAndDegradedLookWpfTests
+{
+    private static void PumpUntil(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+            Thread.Sleep(15);
+        }
+        Assert.True(condition(), "Timed out waiting for WPF dispatcher condition.");
+    }
+
+    private static string WriteTestPng(string directory, string name = "wave-b-photo.png")
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, name);
+        const int w = 16, h = 16, stride = w * 4;
+        var pixels = new byte[stride * h];
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = 96;
+            pixels[i + 1] = 128;
+            pixels[i + 2] = 164;
+            pixels[i + 3] = 255;
+        }
+        var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
+        bmp.Freeze();
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var fs = File.Create(path);
+        enc.Save(fs);
+        return path;
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void WaveB_CollapsedSummariesFineDisclosuresOpticsCoExpansionAndMissingSdrLutFallbackWork() =>
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-waveb-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            MainWindow? window = null;
+            try
+            {
+                var photo = WriteTestPng(Path.Combine(root, "photos"));
+                var missingLutPath = Path.Combine(root, "looks", "missing-external.cube");
+                var winDir = Path.Combine(root, "win-state");
+
+                window = TestWindowState.CreateIsolatedWindow(winDir, width: 1200, height: 800);
+                window.GpuMode.SelectedIndex = 1;
+                window.Show();
+
+                // Seed photo with missing external LUT + non-default secondary PointColor, SharpenV2, Grain, Halation & Bloom
+                var store = new EditStore(window.Paths.EditsDirectory);
+                var identity = OriginalIdentity.Read(photo);
+                var seeded = new Adjustments
+                {
+                    ExposureMode = 2,
+                    Effects = new PhotoEffectsSettings(
+                        GrainAmount: 35,
+                        GrainSize: 18,
+                        GrainRoughness: 65,
+                        GrainToneCurve: GrainToneCurve.NegativeAsymmetric,
+                        GrainFormatPreset: GrainFormatPreset.Film135),
+                    FilmOptics = new FilmOpticsSettings(HalationAmount: 40, BloomAmount: 25),
+                    SharpenV2 = new SharpenV2Settings(LuminanceV2: true, Radius: 1.6, Detail: 35, Masking: 20),
+                    PointColor = new PointColorSettings(
+                    [
+                        new PointColorSwatch(SrcHue: 30, SrcSaturation: 0.5, SrcLuminance: 0.6, HueShift: 12, Variance: 15)
+                    ])
+                };
+                seeded.Set(Parameter.Exposure, 0.70);
+                seeded.Set(Parameter.Highlights, ParameterSpec.All[(int)Parameter.Highlights].ToCanonical(18));
+                seeded.Set(Parameter.Sharpening, ParameterSpec.All[(int)Parameter.Sharpening].ToCanonical(45));
+                store.SaveState(identity, new SavedEdit(identity, seeded.Capture(), missingLutPath));
+
+                // 1. Open photo with missing SDR LUT -> delivers Neutral-fallback preview without blanking/failing
+                window.OpenFile(photo);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(30));
+
+                Assert.NotNull(window.CurrentResult);
+                Assert.False(window.RenderFailed);
+                Assert.Equal(missingLutPath, window.CurrentLut);
+                Assert.Equal(Visibility.Visible, window.LookDegradedBanner.Visibility);
+                Assert.Equal(Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), window.Status.Text);
+                Assert.False(window.ExportJpeg.IsEnabled);
+                Assert.False(window.BatchExportMenu.IsEnabled);
+                window.MainMenu.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
+                window.CopyAdjustmentMenu.Parent.As<MenuItem>()?.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent));
+                Assert.False(window.CopyAdjustmentMenu.IsEnabled);
+
+                if (window.PhotoPreviewCacheDirectory is { } cacheDir && Directory.Exists(cacheDir))
+                {
+                    Assert.Empty(Directory.GetFiles(cacheDir, "*", SearchOption.AllDirectories));
+                }
+
+                // 2. Collapsed tool header summaries show when collapsed & modified, and hide when expanded
+                window.SelectGroupForTests(EditorAdjustmentGroup.Light);
+                window.SelectToolForTests(EditorAdjustmentTool.Exposure);
+                Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
+                Assert.Equal("+18%", window.GetToolSummaryText(EditorAdjustmentTool.Highlights));
+
+                window.SelectToolForTests(EditorAdjustmentTool.Highlights);
+                Assert.Equal("+0.70 EV", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
+                Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Highlights));
+
+                // 3. Secondary "精细调整" progressive disclosures auto-expand when secondary params are non-default
+                window.SelectToolForTests(EditorAdjustmentTool.PointColor);
+                Assert.True(window.PointColorEditor.FineAdjustmentsExpander.IsExpanded);
+
+                window.SelectToolForTests(EditorAdjustmentTool.Sharpening);
+                Assert.True(window.SharpenFineExpander.IsExpanded);
+
+                window.SelectToolForTests(EditorAdjustmentTool.Grain);
+                Assert.True(window.PhotoEffectsEditor.GrainDetails.IsExpanded);
+
+                // 4. Top-bar InspectorExpansionModeButton toggles MultiByType and co-expands Grain + Halation + Bloom independently
+                Assert.Equal(InspectorExpansionMode.Exclusive, window.InspectorExpansionMode);
+                window.InspectorExpansionModeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(InspectorExpansionMode.MultiByType, window.InspectorExpansionMode);
+                window.SelectToolForTests(EditorAdjustmentTool.Halation);
+                window.SelectToolForTests(EditorAdjustmentTool.Bloom);
+                Assert.Contains(EditorAdjustmentTool.Grain, window.ExpandedToolsForTests);
+                Assert.Contains(EditorAdjustmentTool.Halation, window.ExpandedToolsForTests);
+                Assert.Contains(EditorAdjustmentTool.Bloom, window.ExpandedToolsForTests);
+
+                // 5. Live adjustment while look is degraded renders via real UI commit and preserves missing look identity
+                window.SetInspectorExpansionModeForTests(InspectorExpansionMode.Exclusive);
+                window.SelectToolForTests(EditorAdjustmentTool.Exposure);
+                window.OrdinaryParameter.Number.Text = "1.15";
+                Assert.True(window.OrdinaryParameter.Commit());
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && Math.Abs(window.Settings[Parameter.Exposure] - 1.15) < 1e-6, TimeSpan.FromSeconds(30));
+                window.SelectToolForTests(EditorAdjustmentTool.Highlights);
+                Assert.Equal("+1.15 EV", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
+                Assert.Equal(missingLutPath, window.CurrentLut);
+                Assert.Equal(Visibility.Visible, window.LookDegradedBanner.Visibility);
+                Assert.False(window.ExportJpeg.IsEnabled);
+
+                // 6. 1-click "改用中性外观" switches look to Neutral, clears banner, preserves edits, and unlocks Export
+                window.SwitchToNeutralLookButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.CurrentLut == null, TimeSpan.FromSeconds(30));
+                Assert.Null(window.CurrentLut);
+                Assert.Equal(1.15, window.Settings[Parameter.Exposure], precision: 6);
+                Assert.Equal(Visibility.Collapsed, window.LookDegradedBanner.Visibility);
+                Assert.True(window.ExportJpeg.IsEnabled);
+            }
+            finally
+            {
+                if (window != null)
+                {
+                    window.UpdateQuitApproved = true;
+                    window.Close();
+                }
+                try { Directory.Delete(root, recursive: true); } catch { }
+            }
+        });
+}
+
+internal static class WaveBTestExtensions
+{
+    internal static T? As<T>(this object? obj) where T : class => obj as T;
+}

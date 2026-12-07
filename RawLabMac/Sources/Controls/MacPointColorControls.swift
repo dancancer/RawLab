@@ -199,10 +199,19 @@ private struct MacPointColorSwatchDetail: View {
     let swatchIndex: Int
     let resetVersion: Int
     let onEditingChanged: (Bool) -> Void
+    @State private var showFineAdjustments = false
 
     private static let spec = AdjustmentFieldSpec.SubFields.PointColor.self
 
+    private static func swatchHasNonDefaultRanges(_ swatch: PointColorSwatch) -> Bool {
+        let def = spec.rangeControlDefault
+        return swatch.variance != 0 || swatch.range != def || swatch.hueRange != def
+            || swatch.satRange != def || swatch.lumRange != def
+    }
+
     var body: some View {
+        let nonDefaultRanges = Self.swatchHasNonDefaultRanges(swatch)
+        let fineOpen = showFineAdjustments || nonDefaultRanges
         VStack(alignment: .leading, spacing: 6) {
             previewHeader
             VStack(alignment: .leading, spacing: 6) {
@@ -218,26 +227,53 @@ private struct MacPointColorSwatchDetail: View {
                              range: Self.spec.shiftRange, defaultValue: 0,
                              identifier: "pointColor.value.luminanceShift", onEditingChanged: onEditingChanged)
                     .id("pointColor.\(swatchIndex).lumShift.\(resetVersion)")
-                ParameterRow(title: L10n.text("方差"), value: shiftBinding(\.variance),
-                             range: Self.spec.shiftRange, defaultValue: 0,
-                             identifier: "pointColor.value.variance", onEditingChanged: onEditingChanged)
-                    .id("pointColor.\(swatchIndex).variance.\(resetVersion)")
-                ParameterRow(title: L10n.text("范围"), value: rangeBinding(\.range),
-                             range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
-                             identifier: "pointColor.value.range", onEditingChanged: onEditingChanged)
-                    .id("pointColor.\(swatchIndex).range.\(resetVersion)")
-                ParameterRow(title: L10n.text("色相范围"), value: rangeBinding(\.hueRange),
-                             range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
-                             identifier: "pointColor.value.hueRange", onEditingChanged: onEditingChanged)
-                    .id("pointColor.\(swatchIndex).hueRange.\(resetVersion)")
-                ParameterRow(title: L10n.text("饱和度范围"), value: rangeBinding(\.satRange),
-                             range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
-                             identifier: "pointColor.value.satRange", onEditingChanged: onEditingChanged)
-                    .id("pointColor.\(swatchIndex).satRange.\(resetVersion)")
-                ParameterRow(title: L10n.text("明亮度范围"), value: rangeBinding(\.lumRange),
-                             range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
-                             identifier: "pointColor.value.lumRange", onEditingChanged: onEditingChanged)
-                    .id("pointColor.\(swatchIndex).lumRange.\(resetVersion)")
+                Button {
+                    ParameterValueField.cancelPendingInputs()
+                    showFineAdjustments = !fineOpen
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: fineOpen ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 10)
+                        Text(L10n.text("精细调整"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if nonDefaultRanges {
+                            Circle().fill(.yellow).frame(width: 4, height: 4).accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pointColor.fineAdjustments")
+                .accessibilityValue(L10n.text(fineOpen ? "已展开" : "已收起"))
+                if fineOpen {
+                    ParameterRow(title: L10n.text("方差"), value: shiftBinding(\.variance),
+                                 range: Self.spec.shiftRange, defaultValue: 0,
+                                 identifier: "pointColor.value.variance", onEditingChanged: onEditingChanged)
+                        .id("pointColor.\(swatchIndex).variance.\(resetVersion)")
+                    ParameterRow(title: L10n.text("范围"), value: rangeBinding(\.range),
+                                 range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
+                                 identifier: "pointColor.value.range", onEditingChanged: onEditingChanged)
+                        .id("pointColor.\(swatchIndex).range.\(resetVersion)")
+                    ParameterRow(title: L10n.text("色相范围"), value: rangeBinding(\.hueRange),
+                                 range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
+                                 identifier: "pointColor.value.hueRange", onEditingChanged: onEditingChanged)
+                        .id("pointColor.\(swatchIndex).hueRange.\(resetVersion)")
+                    ParameterRow(title: L10n.text("饱和度范围"), value: rangeBinding(\.satRange),
+                                 range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
+                                 identifier: "pointColor.value.satRange", onEditingChanged: onEditingChanged)
+                        .id("pointColor.\(swatchIndex).satRange.\(resetVersion)")
+                    ParameterRow(title: L10n.text("明亮度范围"), value: rangeBinding(\.lumRange),
+                                 range: Self.spec.rangeControlRange, defaultValue: Self.spec.rangeControlDefault,
+                                 identifier: "pointColor.value.lumRange", onEditingChanged: onEditingChanged)
+                        .id("pointColor.\(swatchIndex).lumRange.\(resetVersion)")
+                }
             }
             .disabled(!swatch.enabled)
         }

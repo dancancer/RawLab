@@ -19,6 +19,7 @@ internal sealed class ToolPaletteBuilder
     private readonly Dictionary<EditorAdjustmentGroup, Button> groupSectionHeaders = [];
     private readonly Dictionary<EditorAdjustmentGroup, TextBlock> groupSectionTitles = [];
     private readonly Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> workspaceTools = [];
+    private readonly Dictionary<EditorAdjustmentTool, TextBlock> workspaceToolSummaries = [];
     private readonly Dictionary<string, Button> filmButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> recipeButtons = new();
 
@@ -34,6 +35,9 @@ internal sealed class ToolPaletteBuilder
     internal Dictionary<EditorAdjustmentGroup, Button> GroupButtons => groupButtons;
     internal IReadOnlyDictionary<EditorAdjustmentGroup, Button> GroupSectionHeaders => groupSectionHeaders;
     internal Dictionary<EditorAdjustmentTool, (Button Button, AdjustmentRing Ring)> WorkspaceTools => workspaceTools;
+    internal IReadOnlyDictionary<EditorAdjustmentTool, TextBlock> WorkspaceToolSummaries => workspaceToolSummaries;
+    internal string GetToolSummaryText(EditorAdjustmentTool tool) =>
+        workspaceToolSummaries.TryGetValue(tool, out var block) && block.Visibility == Visibility.Visible ? block.Text : "";
     internal Dictionary<string, Button> FilmButtons => filmButtons;
     internal Dictionary<string, Button> RecipeButtons => recipeButtons;
     internal Button? ImportLookButton => importLookButton;
@@ -118,7 +122,9 @@ internal sealed class ToolPaletteBuilder
         foreach (var (tool, title, icon) in new[]
         {
             (PhotoEffectTool.Vignette, Loc.Text("暗角"), "Vignette"),
-            (PhotoEffectTool.Grain, Loc.Text("颗粒"), "Grain")
+            (PhotoEffectTool.Grain, Loc.Text("颗粒"), "Grain"),
+            (PhotoEffectTool.Halation, Loc.Text("光晕"), "Halation"),
+            (PhotoEffectTool.Bloom, Loc.Text("柔光"), "Bloom")
         })
         {
             var ring = new AdjustmentRing { Width = 18, Height = 18, Compact = true };
@@ -139,7 +145,7 @@ internal sealed class ToolPaletteBuilder
             var button = new Button { Content = stack, Style = (Style)findResource("ToolButton"), ToolTip = title };
             AutomationProperties.SetName(button, title);
             AutomationProperties.SetAutomationId(button, tool.ToString());
-            button.Click += (_, _) => selectTool(tool == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain);
+            button.Click += (_, _) => selectTool(tool.ToAdjustmentTool());
             toolsPanel.Children.Add(button);
             effectToolButtons[tool] = (button, ring);
         }
@@ -264,6 +270,7 @@ internal sealed class ToolPaletteBuilder
         groupSectionHeaders.Clear();
         groupSectionTitles.Clear();
         workspaceTools.Clear();
+        workspaceToolSummaries.Clear();
         multiExpandLayoutActive = false;
 
         foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
@@ -324,12 +331,13 @@ internal sealed class ToolPaletteBuilder
         foreach (var (parameter, controls) in toneToolButtons) workspaceTools[EditorAdjustmentRules.ToolFor(parameter)] = controls;
         foreach (var (parameter, controls) in atmosphereToolButtons) workspaceTools[EditorAdjustmentRules.ToolFor(parameter)] = controls;
         foreach (var (parameter, controls) in hdrRenditionToolButtons) workspaceTools[EditorAdjustmentRules.ToolFor(parameter)] = controls;
-        foreach (var (tool, controls) in effectToolButtons) workspaceTools[tool == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain] = controls;
+        foreach (var (tool, controls) in effectToolButtons) workspaceTools[tool.ToAdjustmentTool()] = controls;
 
         foreach (var (tool, controls) in workspaceTools)
         {
             AutomationProperties.SetAutomationId(controls.Button, tool.ToString());
-            StyleInspectorTool(controls.Button);
+            if (StyleInspectorToolWithSummary(controls.Button, tool) is { } summary)
+                workspaceToolSummaries[tool] = summary;
         }
         StyleInspectorTool(perspectiveCategory);
 
@@ -362,20 +370,49 @@ internal sealed class ToolPaletteBuilder
         _ = toolsScroller;
     }
 
-    internal static void StyleInspectorTool(Button button)
+    internal static void StyleInspectorTool(Button button) =>
+        _ = StyleInspectorToolWithSummary(button, null);
+
+    private static TextBlock? StyleInspectorToolWithSummary(Button button, EditorAdjustmentTool? tool)
     {
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        if (button.Content is DockPanel existingDock)
+        {
+            return existingDock.Children.OfType<TextBlock>()
+                .FirstOrDefault(tb => Equals(tb.Tag, "tool-summary"));
+        }
         if (button.Content is not StackPanel stack || stack.Children.Count != 2 ||
-            stack.Children[1] is not TextBlock title) return;
+            stack.Children[1] is not TextBlock title) return null;
         var icon = stack.Children[0];
         stack.Children.Clear();
         var row = new DockPanel { IsHitTestVisible = false };
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
+        TextBlock? summary = null;
+        if (tool is { } adjustmentTool)
+        {
+            summary = new TextBlock
+            {
+                Tag = "tool-summary",
+                FontFamily = new FontFamily("Cascadia Mono, Consolas, Segoe UI"),
+                TextAlignment = TextAlignment.Right,
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 2, 0),
+                Visibility = Visibility.Collapsed
+            };
+            Typography.SetNumeralAlignment(summary, FontNumeralAlignment.Tabular);
+            summary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            summary.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            AutomationProperties.SetAutomationId(summary, "tool.summary." + adjustmentTool);
+            DockPanel.SetDock(summary, Dock.Right);
+            row.Children.Add(summary);
+        }
         title.TextWrapping = TextWrapping.Wrap;
         title.TextAlignment = TextAlignment.Left;
         row.Children.Add(title);
         button.Content = row;
+        return summary;
     }
 
     internal static void DetachFromParent(FrameworkElement element)
@@ -829,7 +866,9 @@ internal sealed class ToolPaletteBuilder
         IReadOnlyList<FrameworkElement> allInspectorPanels,
         Func<EditorAdjustmentTool, Border>? resolveMultiToolHost = null,
         Action? restoreExclusiveLayout = null,
-        Action? restoreUnusedMultiSurfaces = null)
+        Action? restoreUnusedMultiSurfaces = null,
+        Adjustments? currentSettings = null,
+        string? currentLut = null)
     {
         inspector.NormalizeExpansion(hdrEditing);
         var multiActive = inspector.IsMultiExpandActive && resolveMultiToolHost != null;
@@ -901,7 +940,34 @@ internal sealed class ToolPaletteBuilder
             var modified = ModifiedTool(tool);
             controls.Ring.Progress = modified ? (controls.Ring.Progress == 0 ? 1 : controls.Ring.Progress) : 0;
             controls.Ring.InvalidateVisual();
-            var isSelected = multiActive ? inspector.IsToolExpanded(tool) : activeTool == tool;
+            var isExpanded = inspector.IsToolExpanded(tool);
+            if (workspaceToolSummaries.TryGetValue(tool, out var summaryBlock))
+            {
+                if (!isExpanded && modified && (currentSettings != null || edit != null))
+                {
+                    var summarySource = currentSettings ?? edit!.Settings.Restore();
+                    var lookText = tool == EditorAdjustmentTool.Film
+                        ? inspector.InspectorLookTitle(summarySource, currentLut)
+                        : null;
+                    var summaryText = EditorAdjustmentRules.CollapsedSummary(tool, summarySource, lookText);
+                    if (!string.IsNullOrEmpty(summaryText))
+                    {
+                        summaryBlock.Text = summaryText;
+                        summaryBlock.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        summaryBlock.Text = "";
+                        summaryBlock.Visibility = Visibility.Collapsed;
+                    }
+                }
+                else
+                {
+                    summaryBlock.Text = "";
+                    summaryBlock.Visibility = Visibility.Collapsed;
+                }
+            }
+            var isSelected = multiActive ? isExpanded : activeTool == tool;
             AutomationProperties.SetItemStatus(controls.Button, string.Join(" · ", new[]
             {
                 isSelected ? Loc.Text("当前工具") : "",

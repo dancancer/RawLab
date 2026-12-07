@@ -259,7 +259,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         // 底栏按内容收紧；复杂工具仍受外层高度上限约束，侧栏保持填满。
         Box(Modifier.weight(1f, fill = sideDock).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
         CompositionLocalProvider(LocalAdjustmentSession provides parameterSession, LocalAdjustmentFine provides fine,
-            com.rawlab.android.editor.controls.LocalCompactAdjustmentRows provides (tool in listOf(8, 9, 11, 12, 13, 14, 21, 29, 30, 31, 32))) {
+            com.rawlab.android.editor.controls.LocalCompactAdjustmentRows provides (tool in listOf(8, 9, 11, 12, 13, 14, 21, 29, 30, 31, 32, 35, 36))) {
         Column(Modifier.fillMaxWidth()) {
         if (quickPresetsVisible) quickPresetContent() else when (tool) {
             0 -> if (edits.isHDREditing) {
@@ -453,11 +453,21 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 vignette = false,
                 enabled = parameterEnabled,
                 isHDREditing = edits.isHDREditing,
+                onChange = { value, dragging -> editParameter(edits.withEditingEffects(value), dragging) },
+            )
+            35 -> com.rawlab.android.editor.panels.HalationControls(
                 filmOptics = edits.filmOptics,
-                onFilmOpticsChange = { optics, dragging ->
+                enabled = parameterEnabled && !edits.isHDREditing,
+                onChange = { optics, dragging ->
                     if (!edits.isHDREditing) editParameter(edits.copy(filmOptics = optics), dragging)
                 },
-                onChange = { value, dragging -> editParameter(edits.withEditingEffects(value), dragging) },
+            )
+            36 -> com.rawlab.android.editor.panels.BloomControls(
+                filmOptics = edits.filmOptics,
+                enabled = parameterEnabled && !edits.isHDREditing,
+                onChange = { optics, dragging ->
+                    if (!edits.isHDREditing) editParameter(edits.copy(filmOptics = optics), dragging)
+                },
             )
             21 -> ColorGradingControls(edits.editingGrading, parameterEnabled, gradingZone, onGradingZoneChange,
                 globalSelected = gradingGlobal, onGlobalSelectedChange = onGradingGlobalChange) { value, dragging ->
@@ -466,7 +476,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             14 -> Column {
                 if (hslTarget.state.enabled) HslTargetControls(hslTarget, parameterEnabled)
                 HslControls(edits.editingHsl, parameterEnabled, channel, onChannelChange,
-                    { all -> resetParameter(if (all) EditorResetScope.AllHsl else EditorResetScope.HslChannel(channel)) }) { value, dragging -> editParameter(edits.withEditingHsl(value), dragging) }
+                    { all -> resetParameter(if (all) EditorResetScope.AllHsl else EditorResetScope.HslChannel(channel)) },
+                    hslTarget = hslTarget) { value, dragging -> editParameter(edits.withEditingHsl(value), dragging) }
             }
             16 -> LensControls(edits.lens, state.preview?.lens, !normalX3f && parameterEnabled && state.draft != null, state.rendering, onReset = { resetParameter(EditorResetScope.Tool(16)) }) { value ->
                 if (ownsDraft()) onDraftEdit(edits.copy(lens = value), false)

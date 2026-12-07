@@ -138,6 +138,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     onGeometryLock: () -> Unit = {}, onGeometrySwap: () -> Unit = {}, onGeometryGrid: () -> Unit = {},
     onFilmSelected: (UsageFilmKind) -> Unit = {},
     onSelectFilm: (String) -> Boolean = { false },
+    onSwitchToNeutralLook: () -> Unit = { onSelectFilm("neutral") },
     onPrepareReset: (EditorResetScope) -> EditorResetPreparation = {
         EditorResetPreparation(EditorResetResult.Blocked("The current preview is not ready"))
     },
@@ -288,8 +289,8 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             prepareReset(EditorResetScope.All)
         }
     }
-    LaunchedEffect(tool, toolOpen, draftOpened, state.canExport, pendingAll) {
-        if (toolOpen && !draftOpened && !pendingAll && state.draft == null && state.canExport)
+    LaunchedEffect(tool, toolOpen, draftOpened, state.canBeginDraft, pendingAll) {
+        if (toolOpen && !draftOpened && !pendingAll && state.draft == null && state.canBeginDraft)
             onBeginDraft(AdjustmentGroup.forTool(tool))
     }
     LaunchedEffect(state.draft?.group) {
@@ -746,7 +747,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.preset_library)) },
                         modifier = Modifier.testTag("preset-menu"), onClick = { menu = false; openQuickPresets() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.transfer_copy)) }, enabled = state.controlsEnabled,
+                    DropdownMenuItem(text = { Text(stringResource(R.string.transfer_copy)) }, enabled = state.controlsEnabled && !state.lookDegraded,
                         modifier = Modifier.testTag("adjustment-menu-copy"), leadingIcon = { Icon(AppIcons.Outlined.ContentCopy, null) },
                         onClick = { menu = false; leave(onCopyAdjustments) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.transfer_paste)) }, enabled = state.controlsEnabled && canPasteAdjustment,
@@ -897,6 +898,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                                     maskColorEyedropperEnabled = maskColorEyedropperEnabled,
                                     onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
                                     onPickMaskColorRange = onPickMaskColorRange,
+                                    onSwitchToNeutralLook = { leave(onSwitchToNeutralLook) },
                                 )
                                 EditorCanvasBottomStack(
                                     visible = !view.purePreview,
@@ -950,6 +952,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                             maskColorEyedropperEnabled = maskColorEyedropperEnabled,
                             onUpdateWorkspaceDraft = onUpdateWorkspaceDraft,
                             onPickMaskColorRange = onPickMaskColorRange,
+                            onSwitchToNeutralLook = { leave(onSwitchToNeutralLook) },
                         )
                         EditorCanvasBottomStack(
                             visible = !view.purePreview && state.photo != null,

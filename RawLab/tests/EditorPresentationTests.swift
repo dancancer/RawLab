@@ -181,11 +181,26 @@ struct EditorPresentationTests {
         check(settings.effectSettings == PhotoEffectsSettings(), "Grain group reset restores all defaults")
         let opticsContext = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview)
         var opticsSettings = Adjustments()
-        check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
-              "Default film optics leaves the grain/optics tool unmodified")
+        check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
+              !EditorAdjustmentRules.isModified(.tool(.halation), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
+              !EditorAdjustmentRules.isModified(.tool(.bloom), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
+              "Default film optics leaves grain, halation, and bloom unmodified")
         opticsSettings.filmOpticsSettings.halationAmount = 40
-        check(EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
-              "Modifying halationAmount marks the grain/optics tool modified in SDR")
+        check(!EditorAdjustmentRules.isModified(.tool(.adjustment(.grain)), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
+              EditorAdjustmentRules.isModified(.tool(.halation), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext) &&
+              !EditorAdjustmentRules.isModified(.tool(.bloom), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
+              "Modifying halationAmount marks only .halation modified without dirtying .grain or .bloom")
+        opticsSettings.filmOpticsSettings.bloomAmount = 25
+        check(EditorAdjustmentRules.isModified(.tool(.bloom), snapshot: PhotoEditState(settings: opticsSettings), context: opticsContext),
+              "Modifying bloomAmount marks .bloom modified in SDR")
+        check(EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: false) == [
+            .adjustment(.looks), .adjustment(.light), .adjustment(.color),
+            .adjustment(.detail), .adjustment(.geometry), .adjustment(.effects), .local
+        ], "Mobile editor group strip places dedicated .local tab after .effects")
+        check(EditorLayoutPolicy.mobileEditorTools(for: .effects) == [
+            .adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture),
+            .adjustment(.vignette), .adjustment(.grain), .halation, .bloom
+        ], "Effects group promotes .halation and .bloom as first-class tools")
         settings.displayChromaDenoise = 3
         check(settings.displayChromaDenoise == 2, "Display chroma mode clamps to the supported range")
         settings.displayChromaDenoise = -1

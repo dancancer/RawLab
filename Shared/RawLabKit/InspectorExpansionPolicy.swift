@@ -57,20 +57,17 @@ public extension EditorAdjustmentTool {
 public struct InspectorExpansionSnapshot: Equatable, Sendable {
     public var groups: Set<EditorAdjustmentGroup>
     public var tools: Set<EditorAdjustmentTool>
-    public var optics: Set<String>
     public var primaryGroup: EditorAdjustmentGroup?
     public var primaryTool: EditorAdjustmentTool
 
     public init(
         groups: Set<EditorAdjustmentGroup>,
         tools: Set<EditorAdjustmentTool>,
-        optics: Set<String> = [],
         primaryGroup: EditorAdjustmentGroup?,
         primaryTool: EditorAdjustmentTool
     ) {
         self.groups = groups
         self.tools = tools
-        self.optics = optics
         self.primaryGroup = primaryGroup
         self.primaryTool = primaryTool
     }
@@ -80,20 +77,17 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
     public var mode: InspectorExpansionMode
     public var expandedGroups: Set<EditorAdjustmentGroup>
     public var expandedTools: Set<EditorAdjustmentTool>
-    public var expandedOptics: Set<String>
     public var suspendedSnapshot: InspectorExpansionSnapshot?
 
     public init(
         mode: InspectorExpansionMode = .exclusive,
         expandedGroups: Set<EditorAdjustmentGroup> = [],
         expandedTools: Set<EditorAdjustmentTool> = [],
-        expandedOptics: Set<String> = [],
         suspendedSnapshot: InspectorExpansionSnapshot? = nil
     ) {
         self.mode = mode
         self.expandedGroups = expandedGroups
         self.expandedTools = expandedTools
-        self.expandedOptics = expandedOptics
         self.suspendedSnapshot = suspendedSnapshot
     }
 
@@ -141,12 +135,10 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
                     suspendedSnapshot = InspectorExpansionSnapshot(
                         groups: seedGroup.map { [$0] } ?? [],
                         tools: defaultSeedTool.map { [$0] } ?? [],
-                        optics: [],
                         primaryGroup: seedGroup,
                         primaryTool: seedTool
                     )
                 }
-                expandedOptics.removeAll()
             } else if let group = navigation.expandedGroup, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) {
                 expandedGroups.insert(group)
                 if navigation.tool.group == group,
@@ -155,11 +147,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
                    (!isHDREditing || navigation.tool.isAvailableInHDREditing) {
                     expandedTools.insert(navigation.tool)
                 }
-                if group != .effects || isHDREditing {
-                    expandedOptics.removeAll()
-                }
-            } else {
-                expandedOptics.removeAll()
             }
         case .exclusive:
             if !inModalMode {
@@ -176,12 +163,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
                         navigation.tool = Self.defaultOpenTool(for: primaryGroup, isHDREditing: isHDREditing) ?? primaryGroup.defaultTool
                     }
                 }
-            }
-            if expandedOptics.count > 1, let first = expandedOptics.sorted().first {
-                expandedOptics = [first]
-            }
-            if navigation.expandedGroup != .effects || isHDREditing {
-                expandedOptics.removeAll()
             }
             expandedGroups.removeAll()
             expandedTools.removeAll()
@@ -202,7 +183,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
             expandedGroups.remove(group)
             let removed = Set(group.tools.filter { expandedTools.contains($0) })
             expandedTools.subtract(removed)
-            if group == .effects { expandedOptics.removeAll() }
             if navigation.expandedGroup == group {
                 let fallbackGroup = EditorAdjustmentGroup.allCases.first(where: { expandedGroups.contains($0) })
                 navigation.expandedGroup = fallbackGroup
@@ -277,35 +257,16 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         navigation.tool = tool
     }
 
-    public mutating func toggleOptic(_ optic: String, isHDREditing: Bool) {
-        guard !isHDREditing else {
-            expandedOptics.removeAll()
-            return
-        }
-        if mode == .multiByType {
-            expandedGroups.insert(.effects)
-            if expandedOptics.contains(optic) {
-                expandedOptics.remove(optic)
-            } else {
-                expandedOptics.insert(optic)
-            }
-        } else {
-            expandedOptics = expandedOptics.contains(optic) ? [] : [optic]
-        }
-    }
-
     public mutating func suspendForModal(navigation: EditorAdjustmentNavigation) {
         guard mode == .multiByType, suspendedSnapshot == nil else { return }
         let safeGroups = expandedGroups.filter(\.isCoExpandable)
         let safeTools = expandedTools.filter { $0.group.isCoExpandable && safeGroups.contains($0.group) }
-        let safeOptics = safeGroups.contains(.effects) ? expandedOptics : []
         let primaryGroup = navigation.expandedGroup.flatMap { safeGroups.contains($0) ? $0 : nil }
             ?? EditorAdjustmentGroup.allCases.first(where: { safeGroups.contains($0) })
         let primaryTool = navigation.tool.group.isCoExpandable ? navigation.tool : (primaryGroup?.defaultTool ?? .exposure)
         suspendedSnapshot = InspectorExpansionSnapshot(
             groups: safeGroups,
             tools: safeTools,
-            optics: safeOptics,
             primaryGroup: primaryGroup,
             primaryTool: primaryTool
         )
@@ -320,7 +281,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         suspendedSnapshot = nil
         expandedGroups = snapshot.groups
         expandedTools = snapshot.tools
-        expandedOptics = snapshot.optics
         navigation.expandedGroup = snapshot.primaryGroup
         navigation.tool = snapshot.primaryTool
         normalize(navigation: &navigation, isHDREditing: isHDREditing)
@@ -355,9 +315,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
     }
 
     public mutating func normalize(navigation: inout EditorAdjustmentNavigation, isHDREditing: Bool) {
-        if isHDREditing {
-            expandedOptics.removeAll()
-        }
         guard mode == .multiByType else {
             navigation.normalize(isHDREditing: isHDREditing)
             return
@@ -368,7 +325,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
             $0.group.isCoExpandable && $0 != .strength && expandedGroups.contains($0.group) &&
                 (!isHDREditing || $0.isAvailableInHDREditing)
         }
-        if !expandedGroups.contains(.effects) { expandedOptics.removeAll() }
         if !isHDREditing && hadOnlyHdr {
             expandedGroups.insert(.light)
             expandedTools.insert(.exposure)
@@ -399,7 +355,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
                 $0.group.isCoExpandable && $0 != .strength && snap.groups.contains($0.group) &&
                     (!isHDREditing || $0.isAvailableInHDREditing)
             }
-            if isHDREditing || !snap.groups.contains(.effects) { snap.optics.removeAll() }
             if !isHDREditing && snapHadOnlyHdr {
                 snap.groups = [.light]
                 snap.tools = [.exposure]

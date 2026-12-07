@@ -333,6 +333,7 @@
 "外观" = "Looks";
 "外观不可用" = "Look nicht verfügbar";
 "外观不可用。" = "Der Look ist nicht verfügbar.";
+"外观不可用，当前以中性外观预览其余调整（导出已锁定）。" = "Look nicht verfügbar. Übrige Anpassungen werden mit neutralem Look angezeigt (Export gesperrt).";
 "外观分类" = "Look-Kategorie";
 "外观名称" = "Look-Name";
 "外观名称不能为空或包含控制字符。" = "Der Name des Looks darf nicht leer sein und keine Steuerzeichen enthalten.";
@@ -405,6 +406,7 @@
 "尚未选择照片" = "Keine Fotos ausgewählt";
 "尝试应用内自动加入（需 Hotspot 权限）" = "Automatisches Beitreten in der App (Hotspot-Berechtigung erforderlich)";
 "尺寸" = "Größe";
+"局部" = "Lokal";
 "局部蒙版" = "Lokale Masken";
 "屏幕容量 %@ EV" = "Display-Spielraum %@ EV";
 "展开直方图" = "Histogramm erweitern";
@@ -433,6 +435,7 @@
 "已导出 %@ 个渲染型 DNG" = "Entwickelte DNG-Dateien exportiert: %@";
 "已导出渲染型 DNG。" = "Entwickeltes DNG exportiert.";
 "已展开" = "Aufgeklappt";
+"已开启" = "Ein";
 "已忽略旧版 RAW 降噪（FBDD）" = "Frühere RAW-Rauschunterdrückung (FBDD) ignoriert";
 "已忽略渲染后 RGB 降噪" = "RGB-Rauschunterdrückung nach dem Rendern ignoriert";
 "已忽略目标不支持的普通降噪设置" = "Vom Ziel nicht unterstützte Standard-Rauschunterdrückung wurde ignoriert";
@@ -563,6 +566,7 @@
 "操作未完成，请重试。" = "Der Vorgang ist nicht abgeschlossen. Versuchen Sie es erneut.";
 "收起其他方案" = "Weitere Optionen ausblenden";
 "收起直方图" = "Histogramm ausblenden";
+"改用中性外观" = "Auf neutralen Look wechseln";
 "放大 · 点按还原" = "Vergrößert · Tippen zum Einpassen";
 "放大预览" = "Vergrößerte Vorschau";
 "放弃任务" = "Auftrag verwerfen";
@@ -949,6 +953,7 @@
 "粗色斑抑制" = "Grobe Artefaktunterdrückung";
 "粘贴调整" = "Anpassungen einfügen";
 "精细" = "Fein";
+"精细调整" = "Feinabstimmung";
 "系统权限设置" = "Systemberechtigungen";
 "素描明度" = "Skizzen-Luminanz";
 "紫" = "Violett";

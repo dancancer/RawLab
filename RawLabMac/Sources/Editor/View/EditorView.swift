@@ -141,9 +141,44 @@ struct EditorView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if model.busy || model.importing {
-                    if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
-                    else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
+                VStack(spacing: 8) {
+                    if model.busy || model.importing {
+                        if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
+                        else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
+                    }
+                    if let notice = model.lookDegradationNotice {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                            Text(notice)
+                                .font(.callout)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Button(L10n.text("改用中性外观"), action: model.switchToNeutralLook)
+                                .buttonStyle(.borderedProminent)
+                                .tint(.yellow)
+                                .foregroundStyle(.black)
+                                .controlSize(.small)
+                                .disabled(model.exporting || model.importing || model.lookLibraryBusy)
+                                .accessibilityIdentifier("lookDegradation.switchNeutral")
+                            Button(L10n.text("导入外观…"), action: model.chooseLookImport)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(model.exporting || model.importing || model.lookLibraryBusy || model.geometryDraft != nil)
+                                .accessibilityIdentifier("lookDegradation.importLook")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(Color.yellow.opacity(0.45), lineWidth: 1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("lookDegradation.banner")
+                    }
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -205,7 +240,7 @@ struct EditorView: View {
                         .padding(8)
                         .accessibilityIdentifier("externalReload.banner")
                     }
-                    if model.previewOutdated {
+                    if model.previewOutdated && (model.lookDegradationNotice == nil || model.error != nil) {
                         HStack(spacing: 8) {
                             Label(L10n.text("预览未更新"), systemImage: "exclamationmark.triangle")
                             Button(L10n.text("重试"), action: model.schedule)

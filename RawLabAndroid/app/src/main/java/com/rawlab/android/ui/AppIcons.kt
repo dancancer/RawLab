@@ -2399,6 +2399,88 @@ internal object AppIcons {
                     close()
                 }
             }.also { _filterBAndW = it }
+        private var _halation: ImageVector? = null
+        val Halation: ImageVector
+            get() = _halation ?: materialIcon("Outlined.Halation", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    // Outer halo ring
+                    moveTo(12.0f, 4.0f)
+                    curveTo(7.58f, 4.0f, 4.0f, 7.58f, 4.0f, 12.0f)
+                    reflectiveCurveToRelative(3.58f, 8.0f, 8.0f, 8.0f)
+                    reflectiveCurveToRelative(8.0f, -3.58f, 8.0f, -8.0f)
+                    reflectiveCurveTo(16.42f, 4.0f, 12.0f, 4.0f)
+                    close()
+                    moveTo(12.0f, 18.2f)
+                    curveTo(8.58f, 18.2f, 5.8f, 15.42f, 5.8f, 12.0f)
+                    reflectiveCurveTo(8.58f, 5.8f, 12.0f, 5.8f)
+                    reflectiveCurveToRelative(6.2f, 2.78f, 6.2f, 6.2f)
+                    reflectiveCurveTo(15.42f, 18.2f, 12.0f, 18.2f)
+                    close()
+                }
+                path(fill = SolidColor(Color.Black)) {
+                    // Bright core + cardinal halo rays
+                    moveTo(12.0f, 9.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, 1.34f, -3.0f, 3.0f)
+                    reflectiveCurveToRelative(1.34f, 3.0f, 3.0f, 3.0f)
+                    reflectiveCurveToRelative(3.0f, -1.34f, 3.0f, -3.0f)
+                    reflectiveCurveToRelative(-1.34f, -3.0f, -3.0f, -3.0f)
+                    close()
+                    moveTo(11.25f, 1.0f)
+                    horizontalLineToRelative(1.5f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(-1.5f)
+                    close()
+                    moveTo(11.25f, 21.0f)
+                    horizontalLineToRelative(1.5f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(-1.5f)
+                    close()
+                    moveTo(1.0f, 11.25f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(1.5f)
+                    horizontalLineTo(1.0f)
+                    close()
+                    moveTo(21.0f, 11.25f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(1.5f)
+                    horizontalLineTo(21.0f)
+                    close()
+                }
+            }.also { _halation = it }
+        private var _bloom: ImageVector? = null
+        val Bloom: ImageVector
+            get() = _bloom ?: materialIcon("Outlined.Bloom", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    // Main soft 4-point diffuse glow star + secondary accent sparkle
+                    moveTo(11.0f, 3.0f)
+                    lineToRelative(1.75f, 4.75f)
+                    lineTo(17.5f, 9.5f)
+                    lineToRelative(-4.75f, 1.75f)
+                    lineTo(11.0f, 16.0f)
+                    lineToRelative(-1.75f, -4.75f)
+                    lineTo(4.5f, 9.5f)
+                    lineToRelative(4.75f, -1.75f)
+                    close()
+                    moveTo(11.0f, 7.1f)
+                    lineToRelative(-0.75f, 1.65f)
+                    lineTo(8.6f, 9.5f)
+                    lineToRelative(1.65f, 0.75f)
+                    lineTo(11.0f, 11.9f)
+                    lineToRelative(0.75f, -1.65f)
+                    lineTo(13.4f, 9.5f)
+                    lineToRelative(-1.65f, -0.75f)
+                    close()
+                    moveTo(18.0f, 14.0f)
+                    lineToRelative(0.95f, 2.55f)
+                    lineTo(21.5f, 17.5f)
+                    lineToRelative(-2.55f, 0.95f)
+                    lineTo(18.0f, 21.0f)
+                    lineToRelative(-0.95f, -2.55f)
+                    lineTo(14.5f, 17.5f)
+                    lineToRelative(2.55f, -0.95f)
+                    close()
+                }
+            }.also { _bloom = it }
     }
 
     object Filled {

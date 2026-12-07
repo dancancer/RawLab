@@ -225,6 +225,7 @@ final class EditorCoordinator {
         var workspaceDraftID = UUID()
         var inspection = InspectionSessionState()
         var selectedGroup = EditorAdjustmentGroup.looks
+        var localGroupSelected = false
         var selectedAdjustment: AdjustmentKind? = nil
         var selectedHDRRenditionTool: EditorToolSelection? = nil
         var selectedColorScienceTool: EditorToolSelection? = nil
@@ -437,6 +438,10 @@ final class EditorCoordinator {
     var selectedGroup: EditorAdjustmentGroup {
         get { toolState.selectedGroup }
         set { toolState.selectedGroup = newValue }
+    }
+    var localGroupSelected: Bool {
+        get { toolState.localGroupSelected }
+        set { toolState.localGroupSelected = newValue }
     }
     var selectedAdjustment: AdjustmentKind? {
         get { toolState.selectedAdjustment }
@@ -1237,18 +1242,19 @@ final class EditorCoordinator {
         switch selection {
         case .localMasks:
             choosingMasterRecipe = false
-            selectedGroup = .effects
+            localGroupSelected = true
             selectedAdjustment = nil
             selectedHDRRenditionTool = nil
             selectedColorScienceTool = nil
         case .spotHeal:
             choosingMasterRecipe = false
-            selectedGroup = .effects
+            localGroupSelected = true
             selectedAdjustment = nil
             selectedHDRRenditionTool = nil
             selectedColorScienceTool = nil
         case .standard(let standard):
             choosingMasterRecipe = standard == .recipe
+            localGroupSelected = false
             selectedGroup = EditorAdjustmentRules.groupFor(standard)
             if case .adjustment(let adjustment) = standard {
                 selectedAdjustment = adjustment
@@ -1258,7 +1264,8 @@ final class EditorCoordinator {
                 selectedAdjustment = nil
                 selectedHDRRenditionTool = standard
                 selectedColorScienceTool = nil
-            } else if standard == .pointColor || standard == .selectiveColor || standard == .bwMixer || standard == .cameraCalibration {
+            } else if standard == .pointColor || standard == .selectiveColor || standard == .bwMixer ||
+                        standard == .cameraCalibration || standard == .halation || standard == .bloom {
                 selectedAdjustment = nil
                 selectedHDRRenditionTool = nil
                 selectedColorScienceTool = standard
@@ -1302,8 +1309,10 @@ final class EditorCoordinator {
         toolWorkspaceOpen = false
         pendingToolSelection = nil
         pendingWorkspaceTool = nil
+        let keepLocalGroup = localGroupSelected || localMasksSelected || spotHealSelected
         geometrySelected = false
         lensSelected = false
+        localGroupSelected = keepLocalGroup
         localMasksSelected = false
         spotHealSelected = false
         maskOverlayVisible = false
@@ -1449,11 +1458,23 @@ final class EditorCoordinator {
         guard !editorBusy else { return }
         closeQuickPresets()
         guard !isEditorDraftActive else { return }
+        localGroupSelected = false
         selectedGroup = group
+    }
+
+    func selectLocalEditorGroup() {
+        guard !editorBusy, !settings.isHDREditing else { return }
+        closeQuickPresets()
+        guard !isEditorDraftActive else { return }
+        localGroupSelected = true
     }
 
     func normalizeHDRNavigation(isHDREditing: Bool) {
         if isHDREditing {
+            if localGroupSelected {
+                localGroupSelected = false
+                selectedGroup = .light
+            }
             if localMasksSelected || spotHealSelected {
                 if toolWorkspaceOpen {
                     discardEditorDraft()
@@ -1519,6 +1540,7 @@ final class EditorCoordinator {
         workspaceDraftID = UUID()
         geometrySelected = false
         lensSelected = false
+        localGroupSelected = false
         localMasksSelected = false
         spotHealSelected = false
         selectedMaskLayerID = nil
@@ -1570,13 +1592,17 @@ final class EditorCoordinator {
         switch scope {
         case .shared(let sharedScope):
             requestEditorReset(sharedScope)
-        case .localMasks, .spotHeal:
+        case .localMasks, .spotHeal, .allLocal:
             let baseState = backend?.currentEditState(settings: settings)
                 ?? PhotoEditState(settings: settings, updatedAt: Date(timeIntervalSince1970: 0))
             let workingState = baseState.replacing(settings: effectivePreviewSettings, preservingFilmID: baseState.filmID)
-            let result = scope == .localMasks
-                ? EditorAdjustmentRules.resetLocalMasks(in: workingState)
-                : EditorAdjustmentRules.resetSpotHeal(in: workingState)
+            let result: EditorAdjustmentResetResult
+            switch scope {
+            case .localMasks: result = EditorAdjustmentRules.resetLocalMasks(in: workingState)
+            case .spotHeal: result = EditorAdjustmentRules.resetSpotHeal(in: workingState)
+            case .allLocal: result = EditorAdjustmentRules.resetAllLocalAdjustments(in: workingState)
+            case .shared: return
+            }
             switch result {
             case .unchanged:
                 break
@@ -1661,11 +1687,12 @@ final class EditorCoordinator {
             } else {
                 workingSettings = localCandidate.settings
             }
-            if localScope == .localMasks {
+            if localScope == .localMasks || localScope == .allLocal {
                 selectedMaskLayerID = nil
                 selectedMaskComponentID = nil
                 maskRangeEyedropperActive = false
-            } else if localScope == .spotHeal {
+            }
+            if localScope == .spotHeal || localScope == .allLocal {
                 selectedSpotHealID = nil
             }
             return
@@ -1830,12 +1857,15 @@ final class EditorCoordinator {
         guard !editorBusy, backend?.hasImage == true else { return }
         guard closeEditorDraftCleanly() else { return }
         backend?.quickPresetsVisible = true
+        localGroupSelected = false
         selectedGroup = .looks
     }
 
     func closeQuickPresets() {
         backend?.closeQuickPresets()
-        selectedGroup = EditorAdjustmentRules.groupFor(currentEditorTool)
+        if !localGroupSelected {
+            selectedGroup = EditorAdjustmentRules.groupFor(currentEditorTool)
+        }
     }
 
     func queuePresetAction(_ action: IOSAdjustmentAction) {
