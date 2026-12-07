@@ -158,7 +158,7 @@ library.
   excludes photo content, previews, file names/paths and EXIF from collection.
 - Roadmap entries and prototypes record intent, not implementation or device
   acceptance. Refer to release records such as the
-  [0.15.0 release notes](docs/releases/v0.15/v0.15.0.md) and version-specific
+  [0.15.1 release notes](docs/releases/v0.15/v0.15.1.md) and version-specific
   verification evidence before describing a capability as available on a particular
   platform or hardware device.
 
