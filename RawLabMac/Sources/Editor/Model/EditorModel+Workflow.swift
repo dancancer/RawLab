@@ -139,67 +139,298 @@ extension EditorModel {
         }
     }
 
+    func cancelProbe(for tool: EditorAdjustmentTool) {
+        switch tool {
+        case .hsl:
+            cancelHSLTarget(); hslTargetEnabled = false
+        case .toneCurve:
+            cancelCurveTarget(); curveTargetEnabled = false; cancelAdjustmentInteraction()
+        case .whiteBalance:
+            cancelWBProbe(); wbEyedropperEnabled = false
+        case .pointColor:
+            cancelPointColorEyedropper()
+        case .colorGrading:
+            cancelAdjustmentInteraction()
+        case .sharpening:
+            setSharpenMaskPreview(false)
+        default:
+            break
+        }
+    }
+
+    func cancelInactiveCanvasProbes() {
+        if hslTargetEnabled && !isAdjustmentToolExpanded(.hsl) {
+            cancelHSLTarget(); hslTargetEnabled = false
+        }
+        if curveTargetEnabled && !isAdjustmentToolExpanded(.toneCurve) {
+            cancelCurveTarget(); curveTargetEnabled = false
+        }
+        if wbEyedropperEnabled && !isAdjustmentToolExpanded(.whiteBalance) {
+            cancelWBProbe(); wbEyedropperEnabled = false
+        }
+        if pointColorEyedropperEnabled && !isAdjustmentToolExpanded(.pointColor) {
+            cancelPointColorEyedropper()
+        }
+        if sharpenMaskPreviewActive && !isAdjustmentToolExpanded(.sharpening) {
+            setSharpenMaskPreview(false)
+        }
+    }
+
     func normalizeAdjustmentNavigation() {
-        let normalized = adjustmentNavigation.normalized(isHDREditing: settings.isHDREditing)
-        if adjustmentNavigation != normalized { adjustmentNavigation = normalized }
+        var nav = adjustmentNavigation
+        var expansion = inspectorExpansion
         if settings.isHDREditing {
-            if localEditMode != .none { localEditMode = .none }
+            let wasLocal = localEditMode != .none
+            if wasLocal { localEditMode = .none }
             cancelMaskRangeEyedropper()
             clearMaskOverlayCache()
+            if wasLocal && !quickPresetsVisible && geometryDraft == nil {
+                _ = expansion.restoreFromModal(navigation: &nav, isHDREditing: true)
+            }
         }
+        expansion.normalize(navigation: &nav, isHDREditing: settings.isHDREditing)
+        if inspectorExpansion != expansion { inspectorExpansion = expansion }
+        if adjustmentNavigation != nav { adjustmentNavigation = nav }
+        cancelInactiveCanvasProbes()
+    }
+
+    func promoteActiveAdjustmentTool(_ tool: EditorAdjustmentTool) {
+        guard inspectorExpansionMode == .multiByType, !inModalInspectorMode, tool.group.isCoExpandable else { return }
+        guard adjustmentNavigation.tool != tool || adjustmentNavigation.expandedGroup != tool.group else { return }
+        adjustmentNavigation.expandedGroup = tool.group
+        adjustmentNavigation.tool = tool
     }
 
     func selectAdjustmentGroup(_ group: EditorAdjustmentGroup) {
         guard group.isVisible(isHDREditing: settings.isHDREditing) else { return }
+        if inspectorExpansionMode == .multiByType {
+            selectAdjustmentGroupMulti(group)
+            return
+        }
         if localEditMode != .none {
-            selectLocalEditMode(.none)
+            selectLocalEditMode(.none, restoreExpansion: false)
         }
         if group == .looks && !quickPresetsVisible && geometryDraft != nil {
             showQuickPresets(); return
         }
-        if quickPresetsVisible { closeQuickPresets() }
+        if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
         else if settings.isHDREditing && group != .looks { cancelQuickPreset() }
         var target = adjustmentNavigation
         target.selectGroup(group)
         navigateAdjustment(to: target)
     }
 
-    func selectAdjustmentTool(_ tool: EditorAdjustmentTool) {
-        guard tool.group.isVisible(isHDREditing: settings.isHDREditing),
-              localEditMode != .none || quickPresetsVisible || tool != adjustmentNavigation.tool || adjustmentNavigation.expandedGroup == nil else { return }
-        if localEditMode != .none {
-            selectLocalEditMode(.none)
+    private func selectAdjustmentGroupMulti(_ group: EditorAdjustmentGroup) {
+        guard resetReturnTool == nil, resetConfirmation == nil else { return }
+        if group == .geometry {
+            let hadPriorModal = localEditMode != .none || quickPresetsVisible
+            if localEditMode != .none {
+                selectLocalEditMode(.none, restoreExpansion: false)
+            }
+            if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
+            if geometryDraft != nil {
+                requestLeavingGeometryDraft { [weak self] in
+                    guard let self else { return }
+                    var nav = self.adjustmentNavigation
+                    var expansion = self.inspectorExpansion
+                    if expansion.restoreFromModal(navigation: &nav, isHDREditing: self.settings.isHDREditing) {
+                        self.inspectorExpansion = expansion
+                        self.adjustmentNavigation = nav
+                    }
+                    self.cancelInactiveCanvasProbes()
+                }
+                return
+            }
+            var target = adjustmentNavigation
+            target.selectTool(.geometry)
+            navigateAdjustment(to: target, restoreOnDraftAbort: hadPriorModal)
+            return
         }
-        if quickPresetsVisible { closeQuickPresets() }
+        if group == .looks && !quickPresetsVisible && geometryDraft != nil {
+            showQuickPresets(); return
+        }
+        if geometryDraft != nil {
+            if settings.isHDREditing && group != .looks { cancelQuickPreset() }
+            if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
+            requestLeavingGeometryDraft { [weak self] in
+                guard let self else { return }
+                var nav = self.adjustmentNavigation
+                var expansion = self.inspectorExpansion
+                expansion.restoreFromModalAndEnsureGroup(group, navigation: &nav, isHDREditing: self.settings.isHDREditing)
+                self.inspectorExpansion = expansion
+                self.adjustmentNavigation = nav
+                self.cancelInactiveCanvasProbes()
+            }
+            return
+        }
+        let wasModal = localEditMode != .none || quickPresetsVisible
+        if localEditMode != .none {
+            selectLocalEditMode(.none, restoreExpansion: false)
+        }
+        if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
+        else if settings.isHDREditing && group != .looks { cancelQuickPreset() }
+        ParameterValueField.cancelPendingInputs()
+        var nav = adjustmentNavigation
+        var expansion = inspectorExpansion
+        if wasModal {
+            expansion.restoreFromModalAndEnsureGroup(group, navigation: &nav, isHDREditing: settings.isHDREditing)
+            inspectorExpansion = expansion
+            adjustmentNavigation = nav
+            cancelInactiveCanvasProbes()
+        } else {
+            let closed = expansion.toggleGroup(group, navigation: &nav, isHDREditing: settings.isHDREditing)
+            inspectorExpansion = expansion
+            adjustmentNavigation = nav
+            for tool in closed { cancelProbe(for: tool) }
+        }
+    }
+
+    func selectAdjustmentTool(_ tool: EditorAdjustmentTool) {
+        guard tool.group.isVisible(isHDREditing: settings.isHDREditing) else { return }
+        if inspectorExpansionMode == .multiByType && tool.group.isCoExpandable {
+            guard resetReturnTool == nil, resetConfirmation == nil else { return }
+            if geometryDraft != nil {
+                requestLeavingGeometryDraft { [weak self] in
+                    guard let self else { return }
+                    var nav = self.adjustmentNavigation
+                    var expansion = self.inspectorExpansion
+                    expansion.restoreFromModalAndEnsureTool(tool, navigation: &nav, isHDREditing: self.settings.isHDREditing)
+                    self.inspectorExpansion = expansion
+                    self.adjustmentNavigation = nav
+                    self.cancelInactiveCanvasProbes()
+                }
+                return
+            }
+            let wasModal = localEditMode != .none || quickPresetsVisible
+            if localEditMode != .none {
+                selectLocalEditMode(.none, restoreExpansion: false)
+            }
+            if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
+            else if settings.isHDREditing && tool.group != .looks { cancelQuickPreset() }
+            ParameterValueField.cancelPendingInputs()
+            var nav = adjustmentNavigation
+            var expansion = inspectorExpansion
+            if wasModal {
+                expansion.restoreFromModalAndEnsureTool(tool, navigation: &nav, isHDREditing: settings.isHDREditing)
+            } else {
+                expansion.ensureToolExpanded(tool, navigation: &nav, isHDREditing: settings.isHDREditing)
+            }
+            inspectorExpansion = expansion
+            adjustmentNavigation = nav
+            cancelInactiveCanvasProbes()
+            return
+        }
+        guard localEditMode != .none || quickPresetsVisible || tool != adjustmentNavigation.tool || adjustmentNavigation.expandedGroup == nil else { return }
+        let hadPriorModal = localEditMode != .none || quickPresetsVisible
+        if localEditMode != .none {
+            selectLocalEditMode(.none, restoreExpansion: false)
+        }
+        if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
         else if settings.isHDREditing && tool.group != .looks { cancelQuickPreset() }
         var target = adjustmentNavigation; target.selectTool(tool)
-        navigateAdjustment(to: target)
+        navigateAdjustment(to: target, restoreOnDraftAbort: hadPriorModal)
+    }
+
+    func toggleAdjustmentTool(_ tool: EditorAdjustmentTool) {
+        if tool.usesGeometryDraft {
+            selectAdjustmentGeometryTab(tool == .lens ? .lens : .crop)
+            return
+        }
+        if inspectorExpansionMode == .multiByType {
+            guard tool.group.isVisible(isHDREditing: settings.isHDREditing),
+                  resetReturnTool == nil, resetConfirmation == nil else { return }
+            if inModalInspectorMode {
+                selectAdjustmentTool(tool)
+                return
+            }
+            ParameterValueField.cancelPendingInputs()
+            var nav = adjustmentNavigation
+            var expansion = inspectorExpansion
+            let opened = expansion.toggleTool(tool, navigation: &nav, isHDREditing: settings.isHDREditing)
+            inspectorExpansion = expansion
+            adjustmentNavigation = nav
+            if !opened { cancelProbe(for: tool) }
+            return
+        }
+        let open = adjustmentNavigation.tool == tool && collapsedExclusiveTool != tool
+        if adjustmentNavigation.tool != tool {
+            collapsedExclusiveTool = nil
+            inspectorExpansion.expandedOptics.removeAll()
+            selectAdjustmentTool(tool)
+        } else if open {
+            cancelProbe(for: tool)
+            ParameterValueField.cancelPendingInputs()
+            collapsedExclusiveTool = tool
+        } else {
+            collapsedExclusiveTool = nil
+            inspectorExpansion.expandedOptics.removeAll()
+        }
+    }
+
+    func toggleFilmOptics(_ rawValue: String) {
+        ParameterValueField.cancelPendingInputs()
+        var expansion = inspectorExpansion
+        expansion.toggleOptic(rawValue, isHDREditing: settings.isHDREditing)
+        inspectorExpansion = expansion
     }
 
     func selectAdjustmentGeometryTab(_ tab: MacGeometryTab) {
         let tool: EditorAdjustmentTool = tab == .lens ? .lens : .geometry
+        let hadPriorModal = localEditMode != .none || quickPresetsVisible
+        if localEditMode != .none {
+            selectLocalEditMode(.none, restoreExpansion: false)
+        }
+        if quickPresetsVisible {
+            closeQuickPresets(restoreExpansion: false)
+        }
         if geometryDraft != nil && adjustmentNavigation.tool == tool {
             _ = selectGeometryDraftTab(tab)
             return
         }
         var target = adjustmentNavigation; target.selectTool(tool)
-        navigateAdjustment(to: target, geometryTab: tab)
+        navigateAdjustment(to: target, geometryTab: tab, restoreOnDraftAbort: hadPriorModal)
     }
 
-    private func navigateAdjustment(to target: EditorAdjustmentNavigation, geometryTab: MacGeometryTab? = nil) {
+    private func navigateAdjustment(
+        to target: EditorAdjustmentNavigation,
+        geometryTab: MacGeometryTab? = nil,
+        restoreOnDraftAbort: Bool = false
+    ) {
         cancelHSLTarget(); hslTargetEnabled = false
         cancelCurveTarget(); curveTargetEnabled = false
         cancelWBProbe(); wbEyedropperEnabled = false
         cancelPointColorEyedropper()
         cancelMaskRangeEyedropper()
-        if adjustmentNavigation.tool == .colorGrading || adjustmentNavigation.tool == .toneCurve { cancelAdjustmentInteraction() }
+        if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         ParameterValueField.cancelPendingInputs()
-        guard resetReturnTool == nil, resetConfirmation == nil else { return }
+        guard resetReturnTool == nil, resetConfirmation == nil else {
+            if restoreOnDraftAbort && !inModalInspectorMode {
+                var nav = adjustmentNavigation
+                var expansion = inspectorExpansion
+                if expansion.restoreFromModal(navigation: &nav, isHDREditing: settings.isHDREditing) {
+                    inspectorExpansion = expansion
+                    adjustmentNavigation = nav
+                }
+            }
+            return
+        }
         let action = { [weak self] in
             guard let self else { return }
             if target.expandedGroup != nil && target.tool.usesGeometryDraft {
-                guard self.beginGeometryDraft(tab: geometryTab ?? (target.tool == .lens ? .lens : .crop)) else { return }
+                guard self.beginGeometryDraft(tab: geometryTab ?? (target.tool == .lens ? .lens : .crop)) else {
+                    if restoreOnDraftAbort && !self.inModalInspectorMode {
+                        var nav = self.adjustmentNavigation
+                        var expansion = self.inspectorExpansion
+                        if expansion.restoreFromModal(navigation: &nav, isHDREditing: self.settings.isHDREditing) {
+                            self.inspectorExpansion = expansion
+                            self.adjustmentNavigation = nav
+                        }
+                    }
+                    return
+                }
             }
+            self.collapsedExclusiveTool = nil
+            self.inspectorExpansion.expandedOptics.removeAll()
             self.adjustmentNavigation = target
         }
         if geometryDraft != nil { requestLeavingGeometryDraft(action) }
@@ -505,7 +736,7 @@ extension EditorModel {
             requestLeavingGeometryDraft { [weak self] in self?.open(url) }
             return
         }
-        if [.colorGrading, .toneCurve].contains(adjustmentNavigation.tool) { cancelAdjustmentInteraction() }
+        if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         if scheduler.interacting { setInteracting(false) }
         guard saveEdits() else { return }
         let session: AdjustmentTransferSession
@@ -701,7 +932,17 @@ extension EditorModel {
             }
             statusState = .preview(stagedResult.image.width,stagedResult.image.height,original:false)
             pendingImportEvent=false; onUsage(.photoImported)
-            if settings.isHDREditing { adjustmentNavigation.selectTool(.exposure) }
+            if settings.isHDREditing {
+                if inspectorExpansionMode == .multiByType {
+                    var nav = adjustmentNavigation
+                    var expansion = inspectorExpansion
+                    expansion.ensureToolExpanded(.exposure, navigation: &nav, isHDREditing: true)
+                    inspectorExpansion = expansion
+                    adjustmentNavigation = nav
+                } else {
+                    adjustmentNavigation.selectTool(.exposure)
+                }
+            }
         } else { schedule() }
         if settings.isHDREditing { error = settings.hdr?.missingResourceMessage }
         startProcessingMigrationIfNeeded()

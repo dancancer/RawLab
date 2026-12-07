@@ -102,11 +102,13 @@ public partial class MainWindow : Window
             resolvedAiDiag,
             resolvedAiPrefStore.Read(),
             resolvedUpdates);
+        inspectorController.SetExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), isHdrEditing: false);
         AttachAIModelManager(workspaceController.AiModelManager);
 
         exportStagingDirectory = appPaths.ExportStagingDirectory;
 
         InitializeComponent();
+        CaptureInspectorElementHomes();
         InitializeAI();
         inspectorController.LoadLooks(lookLibraryDirectory, appPaths);
 
@@ -141,6 +143,7 @@ public partial class MainWindow : Window
             CurveEditor.RefreshLanguage();
             GeometryEditor.RefreshLanguage();
             PhotoEffectsEditor.RefreshLanguage();
+            grainEffectsEditor?.RefreshLanguage();
             RefreshControls();
             RefreshPhotoInfo();
             RefreshExportSizeMenu();
@@ -238,6 +241,7 @@ public partial class MainWindow : Window
         DenoiseEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Denoise);
             documentController.Settings.Denoise = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -248,6 +252,7 @@ public partial class MainWindow : Window
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active ||
                 documentController.Settings.HDR is not { Mode: HDRMode.Hdr } hdr) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Denoise);
             documentController.Settings.HDR = hdr.WithDetail(hdr.DetailSettings with { Denoise = value });
             documentController.Interacting = dragging;
             RefreshControls();
@@ -255,27 +260,19 @@ public partial class MainWindow : Window
             Schedule();
         };
         PhotoEffectsEditor.Changed += (value, dragging) =>
-        {
-            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-            documentController.Settings.EditingEffects = value;
-            documentController.Interacting = dragging;
-            RefreshControls();
-            MarkEdited();
-            Schedule();
-        };
-        PhotoEffectsEditor.FilmOpticsChanged += (value, dragging) =>
-        {
-            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active ||
-                documentController.Settings.IsHDREditing) return;
-            documentController.Settings.FilmOptics = value;
-            documentController.Interacting = dragging;
-            RefreshControls();
-            MarkEdited();
-            Schedule();
-        };
+            ApplyPhotoEffectsEdit(
+                value,
+                dragging,
+                inspectorController.IsMultiExpandActive
+                    ? EditorAdjustmentTool.Vignette
+                    : inspectorController.SelectedEffect == PhotoEffectTool.Vignette
+                        ? EditorAdjustmentTool.Vignette
+                        : EditorAdjustmentTool.Grain);
+        PhotoEffectsEditor.FilmOpticsChanged += ApplyFilmOpticsEdit;
         WhiteBalanceEditor.Changed += (parameter, value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.WhiteBalance);
             if (documentController.File != null && PhotoInput.IsRaster(documentController.File) && !documentController.Settings.IsHDREditing)
                 documentController.Settings.SetRasterWhiteBalance(parameter, value);
             else
@@ -294,6 +291,7 @@ public partial class MainWindow : Window
         CurveEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
             documentController.Settings.EditingCurve = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -303,6 +301,7 @@ public partial class MainWindow : Window
         CurveEditor.LegacyChanged += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
             documentController.Settings.Set(Parameter.ToneCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToCanonical(value));
             documentController.Interacting = dragging;
             RefreshControls();
@@ -312,6 +311,7 @@ public partial class MainWindow : Window
         GradingEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.ColorGrading);
             documentController.Settings.EditingGrading = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -327,6 +327,7 @@ public partial class MainWindow : Window
         PointColorEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.PointColor);
             documentController.Settings.PointColor = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -337,6 +338,7 @@ public partial class MainWindow : Window
         SelectiveColorEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.SelectiveColor);
             documentController.Settings.SelectiveColor = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -347,6 +349,7 @@ public partial class MainWindow : Window
         BwMixerEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.BwMixer);
             documentController.Settings.BwMixer = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -357,6 +360,7 @@ public partial class MainWindow : Window
         CalibrationEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.CameraCalibration);
             documentController.Settings.Calibration = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -364,10 +368,12 @@ public partial class MainWindow : Window
             Schedule();
         };
         CalibrationEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.CameraCalibration));
-        PhotoEffectsEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: inspectorController.CurrentTool));
+        PhotoEffectsEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool,
+            Tool: inspectorController.IsMultiExpandActive ? EditorAdjustmentTool.Vignette : inspectorController.CurrentTool));
         HslEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Hsl);
             documentController.Settings.EditingHsl = value;
             documentController.Interacting = dragging;
             RefreshControls();
@@ -384,26 +390,11 @@ public partial class MainWindow : Window
         ResultCanvas.PrepareCropInteraction = GeometryEditor.CommitInputs;
 
         OrdinaryParameter.Changed += (value, dragging) =>
-        {
-            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-            documentController.Interacting = dragging;
-            if (inspectorController.SelectedHdrRenditionParameter is { } rendition)
-                documentController.Settings.SetHDRRendition(rendition, value);
-            else if (inspectorController.SelectedAtmosphereParameter is { } atmosphere)
-                documentController.Settings.SetAtmosphere(atmosphere, value);
-            else if (inspectorController.SelectedToneParameter is { } tone)
-                documentController.Settings.SetTone(tone, value);
-            else if (inspectorController.SelectedParameter == Parameter.Sharpening && !documentController.Settings.IsHDREditing)
-                documentController.Settings.ApplySharpenV2Edit(amount: ParameterSpec.All[(int)Parameter.Sharpening].ToCanonical(value));
-            else
-                documentController.Settings.Set(inspectorController.SelectedParameter, ParameterSpec.All[(int)inspectorController.SelectedParameter].ToCanonical(value));
-            MarkEdited();
-            RefreshControls();
-            Schedule();
-        };
+            ApplyScalarToolValue(inspectorController.CurrentTool, value, dragging);
         SharpenRadiusRow.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active || documentController.Settings.IsHDREditing) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Sharpening);
             documentController.Interacting = dragging;
             documentController.Settings.ApplySharpenV2Edit(radius: value);
             MarkEdited();
@@ -414,6 +405,7 @@ public partial class MainWindow : Window
         SharpenDetailRow.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active || documentController.Settings.IsHDREditing) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Sharpening);
             documentController.Interacting = dragging;
             documentController.Settings.ApplySharpenV2Edit(detail: value);
             MarkEdited();
@@ -423,6 +415,7 @@ public partial class MainWindow : Window
         SharpenMaskingRow.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active || documentController.Settings.IsHDREditing) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Sharpening);
             documentController.Interacting = dragging;
             documentController.Settings.ApplySharpenV2Edit(masking: value);
             MarkEdited();
@@ -437,6 +430,7 @@ public partial class MainWindow : Window
         LookStrengthRow.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Strength);
             documentController.Interacting = dragging;
             documentController.Settings.Set(Parameter.Strength, ParameterSpec.All[(int)Parameter.Strength].ToCanonical(value));
             MarkEdited();
@@ -448,6 +442,7 @@ public partial class MainWindow : Window
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active ||
                 documentController.Settings.HDR is not { Mode: HDRMode.Hdr } hdr || hdr.LookSettings.Sha256 == null) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Strength);
             documentController.Interacting = dragging;
             documentController.Settings.HDR = hdr.WithLook(hdr.LookSettings with { Strength = value / 100 });
             MarkEdited();
@@ -461,6 +456,7 @@ public partial class MainWindow : Window
     private void SharpenLuminanceV2Changed(object sender, RoutedEventArgs e)
     {
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active || documentController.Settings.IsHDREditing) return;
+        PromoteActiveToolForEdit(EditorAdjustmentTool.Sharpening);
         documentController.Settings.ApplySharpenV2Edit(luminanceV2: SharpenLuminanceV2Check.IsChecked == true);
         MarkEdited();
         RefreshControls();

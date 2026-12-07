@@ -64,7 +64,18 @@ extension EditorModel {
         restoreAdjustmentState(snapshot)
         dirty = false
         editRevision = UUID()
-        adjustmentNavigation.selectTool(.exposure)
+        normalizeAdjustmentNavigation()
+        if inspectorExpansionMode == .multiByType {
+            var nav = adjustmentNavigation
+            var expansion = inspectorExpansion
+            expansion.ensureToolExpanded(.exposure, navigation: &nav, isHDREditing: settings.isHDREditing)
+            expansion.normalize(navigation: &nav, isHDREditing: settings.isHDREditing)
+            inspectorExpansion = expansion
+            adjustmentNavigation = nav
+        } else {
+            adjustmentNavigation.selectTool(.exposure)
+        }
+        cancelInactiveCanvasProbes()
         schedule(forceExact: true)
     }
 }

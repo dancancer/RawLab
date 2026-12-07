@@ -41,7 +41,8 @@ public partial class MainWindow
             workspaceController.AiDiagnostics.Latest() != null,
             () => ShowSoftwareUpdates(true),
             documentController.Paths.LanguagePreferencePath,
-            documentController.DiagnosticSession)
+            documentController.DiagnosticSession,
+            inspectorController.ExpansionMode)
         { Owner = this };
         if (dialog.ShowDialog() == true)
         {
@@ -56,6 +57,8 @@ public partial class MainWindow
                     RefreshControls();
                     Schedule();
                 }
+                if (inspectorController.ExpansionMode != dialog.ExpansionMode)
+                    SetInspectorExpansionMode(dialog.ExpansionMode);
                 if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
             }
             catch (Exception error) { Report(error); }

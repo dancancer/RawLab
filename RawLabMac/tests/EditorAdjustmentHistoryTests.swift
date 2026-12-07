@@ -756,5 +756,143 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.settings.hdr = HDRSettings()
         try check(model.localEditMode == .none && model.createMaskLayer(kind: .brush) == nil,
                   "HDR mode rejects/disables local mask edits")
+
+        // Desktop inspector expansion mode: default exclusive, optional type-aware multi-expand,
+        // modal suspend/restore, and single-active canvas probes while probe panels co-expand.
+        model.open(photoA)
+        try rendered(model)
+        let savedPref = UserDefaults.standard.string(forKey: InspectorExpansionMode.preferenceKey)
+        defer {
+            if let savedPref {
+                UserDefaults.standard.set(savedPref, forKey: InspectorExpansionMode.preferenceKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: InspectorExpansionMode.preferenceKey)
+            }
+        }
+        model.setInspectorExpansionMode(.exclusive, persist: false)
+        model.selectAdjustmentGroup(.light)
+        model.selectAdjustmentGroup(.color)
+        try check(model.isAdjustmentGroupExpanded(.color) && !model.isAdjustmentGroupExpanded(.light),
+                  "Exclusive mode collapses prior group on switch")
+
+        model.setInspectorExpansionMode(.multiByType, persist: false)
+        model.selectAdjustmentGroup(.looks)
+        model.selectAdjustmentGroup(.light)
+        model.toggleAdjustmentTool(.toneCurve)
+        model.toggleAdjustmentTool(.hsl)
+        model.toggleAdjustmentTool(.pointColor)
+        model.toggleFilmOptics("halation")
+        model.toggleFilmOptics("bloom")
+        try check(model.isAdjustmentGroupExpanded(.looks) &&
+                  model.isAdjustmentGroupExpanded(.light) &&
+                  model.isAdjustmentGroupExpanded(.color) &&
+                  model.isAdjustmentGroupExpanded(.effects),
+                  "Multi-expand keeps Looks, Light, Color, and Effects open together")
+        try check(model.isAdjustmentToolExpanded(.whiteBalance) &&
+                  model.isAdjustmentToolExpanded(.hsl) &&
+                  model.isAdjustmentToolExpanded(.pointColor) &&
+                  model.isAdjustmentToolExpanded(.toneCurve) &&
+                  model.inspectorExpansion.expandedOptics == ["halation", "bloom"],
+                  "Multi-expand keeps nested tools and optics open simultaneously")
+
+        // Single-active canvas probe invariant across co-expanded panels
+        model.hslTargetEnabled = true
+        try check(model.hslTargetEnabled && model.hslTargetActive, "HSL target probe activates while co-expanded")
+        model.curveTargetEnabled = true
+        try check(model.curveTargetEnabled && model.curveTargetActive && !model.hslTargetEnabled,
+                  "Enabling curve target probe automatically disables HSL target probe")
+        model.pointColorEyedropperEnabled = true
+        try check(model.pointColorEyedropperEnabled && model.pointColorEyedropperActive && !model.curveTargetEnabled,
+                  "Enabling point color eyedropper automatically disables curve target probe")
+        model.toggleAdjustmentTool(.pointColor)
+        try check(!model.isAdjustmentToolExpanded(.pointColor) && !model.pointColorEyedropperEnabled &&
+                  model.isAdjustmentToolExpanded(.hsl) && model.isAdjustmentToolExpanded(.toneCurve),
+                  "Collapsing owning panel disables its probe without collapsing sibling tools")
+
+        // Chained modal transitions preserve and restore original co-expanded set
+        model.selectLocalEditMode(.localMasks)
+        try check(!model.isAdjustmentGroupExpanded(.color) && !model.isAdjustmentGroupExpanded(.light),
+                  "Local Masks modal suspends global panels")
+        model.selectLocalEditMode(.spotHeal)
+        model.selectLocalEditMode(.none)
+        try check(model.isAdjustmentGroupExpanded(.looks) &&
+                  model.isAdjustmentGroupExpanded(.light) &&
+                  model.isAdjustmentGroupExpanded(.color) &&
+                  model.isAdjustmentToolExpanded(.hsl) &&
+                  model.isAdjustmentToolExpanded(.toneCurve) &&
+                  model.inspectorExpansion.expandedOptics == ["halation", "bloom"],
+                  "Exiting chained LocalMasks -> SpotHeal modal restores original co-expanded set")
+
+        // Quick presets modal suspends and restores
+        model.showQuickPresets()
+        try check(model.quickPresetsVisible && !model.isAdjustmentGroupExpanded(.color),
+                  "Quick Presets remains modal-exclusive")
+        model.closeQuickPresets()
+        try check(!model.quickPresetsVisible && model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
+                  "Closing Quick Presets restores co-expanded groups")
+
+        // Geometry draft modal suspends and restores
+        try check(model.beginGeometryDraft(tab: .crop), "Geometry draft starts cleanly from multi-expand")
+        try check(model.isAdjustmentGroupExpanded(.geometry) && !model.isAdjustmentGroupExpanded(.color),
+                  "Geometry draft is modal-exclusive")
+        model.cancelGeometryDraft()
+        try check(model.geometryDraft == nil &&
+                  model.isAdjustmentGroupExpanded(.looks) &&
+                  model.isAdjustmentGroupExpanded(.light) &&
+                  model.isAdjustmentGroupExpanded(.color) &&
+                  model.isAdjustmentToolExpanded(.toneCurve),
+                  "Cancelling geometry draft restores co-expanded groups and tools")
+
+        // Switching to geometry tab from Quick Presets closes Quick Presets and preserves/restores snapshot
+        model.showQuickPresets()
+        model.selectAdjustmentGeometryTab(.crop)
+        try check(!model.quickPresetsVisible && model.geometryDraft != nil &&
+                  model.inspectorExpansion.suspendedSnapshot != nil,
+                  "Geometry tab transition from Quick Presets dismisses Quick Presets and preserves snapshot")
+        model.cancelGeometryDraft()
+        try check(model.geometryDraft == nil && model.inspectorExpansion.suspendedSnapshot == nil &&
+                  model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
+                  "Cancelling geometry draft entered from Quick Presets restores co-expanded snapshot")
+
+        // Aborted geometry tab transition from Quick Presets restores snapshot instead of orphaning it
+        model.showQuickPresets()
+        let savedResult = model.result
+        model.result = nil
+        model.selectAdjustmentGeometryTab(.crop)
+        model.result = savedResult
+        try check(!model.quickPresetsVisible && model.geometryDraft == nil &&
+                  model.inspectorExpansion.suspendedSnapshot == nil &&
+                  model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
+                  "Aborted geometry tab transition restores suspended snapshot instead of orphaning it")
+
+        // Entering HDR via normalizeAdjustmentNavigation while in localMasks restores snapshot without orphaning it
+        model.selectLocalEditMode(.localMasks)
+        try check(model.inspectorExpansion.suspendedSnapshot != nil, "Local Masks suspends snapshot before HDR normalization")
+        model.updatingMetadata = true
+        model.settings.hdr = HDRSettings()
+        model.updatingMetadata = false
+        model.normalizeAdjustmentNavigation()
+        try check(model.localEditMode == .none && model.inspectorExpansion.suspendedSnapshot == nil &&
+                  model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
+                  "HDR normalization exits Local Masks and restores suspended snapshot")
+        model.updatingMetadata = true
+        model.settings.hdr = nil
+        model.updatingMetadata = false
+        model.normalizeAdjustmentNavigation()
+
+        // Promoting active tool tracks edits inside another co-expanded group
+        model.promoteActiveAdjustmentTool(.hsl)
+        try check(model.adjustmentNavigation.expandedGroup == .color && model.adjustmentNavigation.tool == .hsl,
+                  "promoteActiveAdjustmentTool updates active tool for reset menu without collapsing sibling groups")
+
+        // Switching back to exclusive collapses down cleanly and clears inactive probes
+        model.hslTargetEnabled = true
+        model.toggleAdjustmentTool(.toneCurve)
+        model.toggleAdjustmentTool(.toneCurve) // reopen to make toneCurve primary tool
+        model.setInspectorExpansionMode(.exclusive, persist: false)
+        try check(model.inspectorExpansionMode == .exclusive &&
+                  model.adjustmentNavigation.expandedGroup == .light &&
+                  !model.hslTargetEnabled,
+                  "Returning to exclusive mode collapses groups and cancels probes of closed tools")
     }
 }

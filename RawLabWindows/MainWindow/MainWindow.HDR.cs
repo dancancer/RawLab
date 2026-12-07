@@ -598,6 +598,6 @@ public partial class MainWindow
         workspaceController.WorkspaceLayout.SetMode(WorkspaceMode.Editing);
         workspaceController.WorkspaceLayout.ShowInspector();
         RefreshWorkspace();
-        SelectTool(EditorAdjustmentRules.DefaultTool(EditorAdjustmentGroup.HdrRendition));
+        SelectToolCore(EditorAdjustmentRules.DefaultTool(EditorAdjustmentGroup.HdrRendition), toggleInMulti: false);
     }
 }

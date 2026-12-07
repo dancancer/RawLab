@@ -29,16 +29,28 @@ extension EditorModel {
         guard file != nil, !exporting, !importing, !lookLibraryBusy else { return }
         cancelHSLTarget()
         cancelCurveTarget()
-        if [.colorGrading, .toneCurve].contains(adjustmentNavigation.tool) { cancelAdjustmentInteraction() }
+        cancelWBProbe(); wbEyedropperEnabled = false
+        cancelPointColorEyedropper()
+        if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
+        inspectorExpansion.suspendForModal(navigation: adjustmentNavigation)
         adjustmentNavigation.selectTool(.film)
         quickPresetsVisible = true
     }
 
-    func closeQuickPresets() {
+    func closeQuickPresets(restoreExpansion: Bool = true) {
         let wasVisible = quickPresetsVisible
         quickPresetsVisible = false
         cancelQuickPreset()
-        if wasVisible && geometryDraft != nil { adjustmentNavigation.selectTool(geometryDraftTab == .lens ? .lens : .geometry) }
+        if wasVisible && geometryDraft != nil {
+            adjustmentNavigation.selectTool(geometryDraftTab == .lens ? .lens : .geometry)
+        } else if wasVisible && restoreExpansion && localEditMode == .none {
+            var nav = adjustmentNavigation
+            var expansion = inspectorExpansion
+            if expansion.restoreFromModal(navigation: &nav, isHDREditing: settings.isHDREditing) {
+                inspectorExpansion = expansion
+                adjustmentNavigation = nav
+            }
+        }
     }
 
     func cancelQuickPreset() {
@@ -47,7 +59,7 @@ extension EditorModel {
     }
 
     private var canApplyQuickPresetContext: Bool {
-        quickPresetsVisible || (settings.isHDREditing && adjustmentNavigation.expandedGroup == .looks && geometryDraft == nil)
+        quickPresetsVisible || (settings.isHDREditing && isAdjustmentGroupExpanded(.looks) && geometryDraft == nil)
     }
 
     func applyPresetToCurrentPhoto(_ preset: AdjustmentPreset) {

@@ -138,6 +138,7 @@
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "To count active devices, the app stores a randomly generated installation ID on this device. It contains no personal information and is deleted when you turn analytics off.";
 "乡村秋日 · 古典油画" = "Countryside autumn · classical oil painting";
 "云端上传暂不可用，请先将诊断包保存到设备后发送。" = "Cloud upload is currently unavailable. Save the diagnostic package to your device and send it manually.";
+"互斥（单项展开）" = "Exclusive (Single Panel)";
 "交互预览… %@ × %@ · HDR" = "Interactive preview… %@ × %@ · HDR";
 "交互预览… %@ × %@ · sRGB" = "Interactive preview… %@ × %@ · sRGB";
 "交换横纵比例" = "Swap Aspect Orientation";
@@ -477,9 +478,11 @@
 "已重做 %@ 张 · 未完成 %@ 张" = "Redone %@ · Incomplete %@";
 "常用导出尺寸" = "Commonly used export sizes";
 "常用尺寸" = "Common sizes";
+"常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。" = "Standard adjustment panels can stay open together. Geometry & Lens, Local Masks, Spot Heal, and My Presets remain exclusive, and only one canvas eyedropper can be active at a time.";
 "平均差异 %@/255 · 最大差异 %@/255" = "Mean difference %@/255 · Maximum difference %@/255";
 "平衡" = "Balance";
 "并排" = "Side by side";
+"并行（按类型展开）" = "Concurrent (By Type)";
 "应用" = "Apply";
 "应用几何和镜头编辑" = "Apply Geometry and Lens Changes";
 "应用到多张照片" = "Apply to multiple photos";
@@ -1276,6 +1279,7 @@
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
+"面板展开模式" = "Panel Expansion Mode";
 "项目与作者" = "Project and Author";
 "预览" = "Preview";
 "预览不能用于导出，请从原始照片重新生成。" = "A preview cannot be exported. Render again from the original photo.";

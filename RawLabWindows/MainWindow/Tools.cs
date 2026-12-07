@@ -8,6 +8,366 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
+    private sealed record InspectorElementHome(FrameworkElement Element, Panel HomePanel, int HomeIndex);
+
+    private readonly List<InspectorElementHome> inspectorElementHomes = [];
+    private readonly Dictionary<FrameworkElement, InspectorElementHome> inspectorElementHomeMap = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<EditorAdjustmentTool, Border> multiToolHosts = [];
+    private readonly Dictionary<EditorAdjustmentTool, ParameterRow> inlineScalarRows = [];
+    private Border? grainEffectsSurface;
+    private PhotoEffectsPanel? grainEffectsEditor;
+    private StackPanel? exposureInlineStack;
+    private WrapPanel? autoExposureInlineWrap;
+    private StackPanel? sharpeningInlineStack;
+
+    private static bool IsScalarParameterTool(EditorAdjustmentTool tool) =>
+        EditorToolModeRules.ModeFor(tool) == EditorToolMode.Parameter &&
+        tool is not (EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve);
+
+    private void CaptureInspectorElementHomes()
+    {
+        inspectorElementHomes.Clear();
+        inspectorElementHomeMap.Clear();
+        foreach (var element in new FrameworkElement[]
+        {
+            LookStrengthRow,
+            HdrLookPanel,
+            SharpenV2Panel,
+            AutoExposureButton,
+            FilmPanel,
+            MasterRecipePanel,
+            DenoiseSurface,
+            HslSurface,
+            GradingSurface,
+            PointColorSurface,
+            SelectiveColorSurface,
+            BwMixerSurface,
+            CalibrationSurface,
+            CurveSurface,
+            WhiteBalanceSurface,
+            PhotoEffectsSurface
+        })
+        {
+            if (element.Parent is Panel homePanel)
+            {
+                var home = new InspectorElementHome(element, homePanel, homePanel.Children.IndexOf(element));
+                inspectorElementHomes.Add(home);
+                inspectorElementHomeMap[element] = home;
+            }
+        }
+        inspectorElementHomes.Sort(static (a, b) => a.HomeIndex.CompareTo(b.HomeIndex));
+    }
+
+    private (EditorAdjustmentTool Tool, FrameworkElement Surface)[] UniqueMultiSurfaceMap() =>
+    [
+        (EditorAdjustmentTool.Film, FilmPanel),
+        (EditorAdjustmentTool.MasterRecipe, MasterRecipePanel),
+        (EditorAdjustmentTool.Denoise, DenoiseSurface),
+        (EditorAdjustmentTool.Hsl, HslSurface),
+        (EditorAdjustmentTool.ColorGrading, GradingSurface),
+        (EditorAdjustmentTool.PointColor, PointColorSurface),
+        (EditorAdjustmentTool.SelectiveColor, SelectiveColorSurface),
+        (EditorAdjustmentTool.BwMixer, BwMixerSurface),
+        (EditorAdjustmentTool.CameraCalibration, CalibrationSurface),
+        (EditorAdjustmentTool.ToneCurve, CurveSurface),
+        (EditorAdjustmentTool.WhiteBalance, WhiteBalanceSurface),
+        (EditorAdjustmentTool.Vignette, PhotoEffectsSurface)
+    ];
+
+    private void RestoreElementToHome(FrameworkElement element, bool collapse = false)
+    {
+        if (collapse) element.Visibility = Visibility.Collapsed;
+        if (!inspectorElementHomeMap.TryGetValue(element, out var home)) return;
+        if (ReferenceEquals(element.Parent, home.HomePanel)) return;
+        ToolPaletteBuilder.DetachFromParent(element);
+        var targetIndex = Math.Clamp(home.HomeIndex, 0, home.HomePanel.Children.Count);
+        home.HomePanel.Children.Insert(targetIndex, element);
+    }
+
+    private void RestoreExclusiveInspectorLayout()
+    {
+        autoExposureInlineWrap?.Children.Clear();
+        exposureInlineStack?.Children.Clear();
+        sharpeningInlineStack?.Children.Clear();
+        foreach (var host in multiToolHosts.Values)
+        {
+            host.Child = null;
+            host.Visibility = Visibility.Collapsed;
+        }
+        foreach (var home in inspectorElementHomes)
+            RestoreElementToHome(home.Element);
+        if (grainEffectsSurface != null)
+        {
+            ToolPaletteBuilder.DetachFromParent(grainEffectsSurface);
+            grainEffectsSurface.Visibility = Visibility.Collapsed;
+        }
+        ToolBody.Visibility = Visibility.Visible;
+    }
+
+    private void RestoreUnusedMultiSurfaces()
+    {
+        var hdrEditing = documentController.Settings.IsHDREditing;
+        if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Looks) || hdrEditing)
+            RestoreElementToHome(LookStrengthRow, collapse: true);
+        if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Looks) || !hdrEditing)
+            RestoreElementToHome(HdrLookPanel, collapse: true);
+        if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Exposure))
+            RestoreElementToHome(AutoExposureButton, collapse: true);
+        if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Sharpening) || hdrEditing)
+            RestoreElementToHome(SharpenV2Panel, collapse: true);
+        foreach (var (tool, surface) in UniqueMultiSurfaceMap())
+        {
+            if (!inspectorController.IsToolExpanded(tool))
+                RestoreElementToHome(surface, collapse: true);
+        }
+        if (grainEffectsSurface != null && !inspectorController.IsToolExpanded(EditorAdjustmentTool.Grain))
+        {
+            ToolPaletteBuilder.DetachFromParent(grainEffectsSurface);
+            grainEffectsSurface.Visibility = Visibility.Collapsed;
+        }
+        foreach (var (tool, host) in multiToolHosts)
+        {
+            if (!inspectorController.IsToolExpanded(tool))
+                host.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private ParameterRow EnsureInlineScalarRow(EditorAdjustmentTool tool)
+    {
+        if (inlineScalarRows.TryGetValue(tool, out var existing))
+            return existing;
+        var row = new ParameterRow
+        {
+            SourceIdentity = (documentController.File, documentController.OpenRevision)
+        };
+        AutomationProperties.SetAutomationId(row, "inspector.inline." + tool);
+        row.Changed += (value, dragging) => ApplyScalarToolValue(tool, value, dragging);
+        row.InvalidInput += () => SetStatus(() => Loc.Text("请输入有效数字"), true);
+        inlineScalarRows[tool] = row;
+        return row;
+    }
+
+    private Border EnsureGrainEffectsSurface()
+    {
+        if (grainEffectsSurface != null) return grainEffectsSurface;
+        var editor = new PhotoEffectsPanel();
+        editor.Changed += (value, dragging) => ApplyPhotoEffectsEdit(value, dragging, EditorAdjustmentTool.Grain);
+        editor.FilmOpticsChanged += ApplyFilmOpticsEdit;
+        editor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Grain));
+        var rowSource = (documentController.File, documentController.OpenRevision);
+        foreach (var row in ParameterRows(editor)) row.SourceIdentity = rowSource;
+        grainEffectsEditor = editor;
+        grainEffectsSurface = new Border { Child = editor, Visibility = Visibility.Collapsed };
+        return grainEffectsSurface;
+    }
+
+    private Border ResolveMultiToolHost(EditorAdjustmentTool tool)
+    {
+        if (!multiToolHosts.TryGetValue(tool, out var host))
+        {
+            host = new Border
+            {
+                Margin = new Thickness(6, 2, 2, 6),
+                Padding = new Thickness(6, 3, 2, 4),
+                BorderThickness = new Thickness(2, 0, 0, 0)
+            };
+            host.SetResourceReference(Border.BorderBrushProperty, "Outline");
+            AutomationProperties.SetAutomationId(host, "editor.toolHost." + tool);
+            multiToolHosts[tool] = host;
+        }
+
+        UIElement content;
+        if (tool == EditorAdjustmentTool.Exposure)
+        {
+            exposureInlineStack ??= new StackPanel();
+            autoExposureInlineWrap ??= new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
+            var row = EnsureInlineScalarRow(EditorAdjustmentTool.Exposure);
+            AutoExposureButton.Visibility = Visibility.Visible;
+            ToolPaletteBuilder.ReconcilePanelChildren(autoExposureInlineWrap, [AutoExposureButton]);
+            ToolPaletteBuilder.ReconcilePanelChildren(exposureInlineStack, [row, autoExposureInlineWrap]);
+            content = exposureInlineStack;
+        }
+        else if (tool == EditorAdjustmentTool.Sharpening)
+        {
+            sharpeningInlineStack ??= new StackPanel();
+            var row = EnsureInlineScalarRow(EditorAdjustmentTool.Sharpening);
+            if (!documentController.Settings.IsHDREditing)
+            {
+                SharpenV2Panel.Visibility = Visibility.Visible;
+                ToolPaletteBuilder.ReconcilePanelChildren(sharpeningInlineStack, [row, SharpenV2Panel]);
+            }
+            else
+            {
+                RestoreElementToHome(SharpenV2Panel, collapse: true);
+                ToolPaletteBuilder.ReconcilePanelChildren(sharpeningInlineStack, [row]);
+            }
+            content = sharpeningInlineStack;
+        }
+        else if (IsScalarParameterTool(tool))
+        {
+            content = EnsureInlineScalarRow(tool);
+        }
+        else if (tool == EditorAdjustmentTool.Grain)
+        {
+            var surface = EnsureGrainEffectsSurface();
+            surface.Visibility = Visibility.Visible;
+            content = surface;
+        }
+        else
+        {
+            var surface = tool switch
+            {
+                EditorAdjustmentTool.Film => (FrameworkElement)FilmPanel,
+                EditorAdjustmentTool.MasterRecipe => MasterRecipePanel,
+                EditorAdjustmentTool.Denoise => DenoiseSurface,
+                EditorAdjustmentTool.Hsl => HslSurface,
+                EditorAdjustmentTool.ColorGrading => GradingSurface,
+                EditorAdjustmentTool.PointColor => PointColorSurface,
+                EditorAdjustmentTool.SelectiveColor => SelectiveColorSurface,
+                EditorAdjustmentTool.BwMixer => BwMixerSurface,
+                EditorAdjustmentTool.CameraCalibration => CalibrationSurface,
+                EditorAdjustmentTool.ToneCurve => CurveSurface,
+                EditorAdjustmentTool.WhiteBalance => WhiteBalanceSurface,
+                EditorAdjustmentTool.Vignette => PhotoEffectsSurface,
+                _ => throw new ArgumentOutOfRangeException(nameof(tool))
+            };
+            surface.Visibility = Visibility.Visible;
+            if (tool == EditorAdjustmentTool.Denoise) DenoiseEditor.Visibility = Visibility.Visible;
+            content = surface;
+        }
+
+        if (!ReferenceEquals(host.Child, content))
+        {
+            if (content is FrameworkElement fe) ToolPaletteBuilder.DetachFromParent(fe);
+            host.Child = content;
+        }
+        return host;
+    }
+
+    private void PromoteActiveToolForEdit(EditorAdjustmentTool tool)
+    {
+        if (!inspectorController.IsMultiExpandActive || inspectorController.CurrentTool == tool) return;
+        inspectorController.ApplyToolSelection(tool);
+        inspectorController.ExpandedGroup = EditorAdjustmentRules.GroupFor(tool);
+    }
+
+    private void ApplyScalarToolValue(EditorAdjustmentTool tool, double value, bool dragging)
+    {
+        if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+        PromoteActiveToolForEdit(tool);
+        documentController.Interacting = dragging;
+        if (EditorAdjustmentRules.HdrRenditionParameterFor(tool) is { } rendition)
+            documentController.Settings.SetHDRRendition(rendition, value);
+        else if (EditorAdjustmentRules.AtmosphereParameterFor(tool) is { } atmosphere)
+            documentController.Settings.SetAtmosphere(atmosphere, value);
+        else if (EditorAdjustmentRules.ToneParameterFor(tool) is { } tone)
+            documentController.Settings.SetTone(tone, value);
+        else
+        {
+            var parameter = EditorAdjustmentRules.ParameterFor(tool);
+            if (parameter == Parameter.Sharpening && !documentController.Settings.IsHDREditing)
+                documentController.Settings.ApplySharpenV2Edit(amount: ParameterSpec.All[(int)Parameter.Sharpening].ToCanonical(value));
+            else
+                documentController.Settings.Set(parameter, ParameterSpec.All[(int)parameter].ToCanonical(value));
+        }
+        MarkEdited();
+        RefreshControls();
+        Schedule();
+    }
+
+    private void RefreshScalarRow(
+        ParameterRow row,
+        EditorAdjustmentTool tool,
+        Adjustments settings,
+        string? file,
+        bool exporting,
+        bool hdrEditing)
+    {
+        var hdrRenditionParameter = EditorAdjustmentRules.HdrRenditionParameterFor(tool);
+        var toneParameter = EditorAdjustmentRules.ToneParameterFor(tool);
+        var atmosphereParameter = EditorAdjustmentRules.AtmosphereParameterFor(tool);
+        var hdrRenditionSpec = hdrRenditionParameter is { } rp ? HDRRenditionSpec.For(rp) : null;
+        var toneSpec = toneParameter is { } tp ? ToneControlSpec.For(tp) : null;
+        var atmosphereSpec = atmosphereParameter is { } ap ? AtmosphereSpec.For(ap) : null;
+        var extensionControl = toneSpec != null || atmosphereSpec != null;
+        var parameter = hdrRenditionSpec == null && !extensionControl
+            ? EditorAdjustmentRules.ParameterFor(tool)
+            : Parameter.Exposure;
+        var spec = ParameterSpec.All[(int)parameter];
+        var hdrParameter = hdrRenditionSpec != null || atmosphereSpec is { Id: not AtmosphereParameter.Texture } ||
+            (toneSpec != null ? HDRSettings.Supports(toneSpec.Id) : HDRSettings.Supports(parameter));
+        var title = atmosphereSpec?.Title ?? toneSpec?.Title ?? spec.Title;
+        var unit = extensionControl ? "%" : spec.Unit;
+        var value = atmosphereSpec != null ? settings.EditingAtmosphereValue(atmosphereSpec.Id)
+            : toneSpec != null ? settings.EditingToneValue(toneSpec.Id) : spec.ToDisplay(settings[parameter]);
+        var inputRange = extensionControl ? new NumericRange(-100, 100) : NumericRange.For(spec);
+        if (hdrEditing && !extensionControl && hdrRenditionSpec == null && parameter == Parameter.Exposure)
+            inputRange = inputRange with { Min = -4, Max = 4 };
+        if (hdrRenditionSpec != null)
+        {
+            title = hdrRenditionSpec.Title;
+            unit = hdrRenditionSpec.Unit;
+            value = settings.EditingHDRRenditionValue(hdrRenditionSpec.Id);
+            inputRange = new NumericRange(hdrRenditionSpec.Min, hdrRenditionSpec.Max, hdrRenditionSpec.Grid);
+        }
+        var canAdjust = file != null && !exporting &&
+            (!hdrEditing || hdrParameter) &&
+            (hdrRenditionSpec != null || extensionControl ||
+             (parameter != Parameter.Strength || documentController.Lut != null) &&
+             (parameter is not (Parameter.Temperature or Parameter.Tint) || settings.AsShot != null));
+        row.Refresh(
+            Loc.Text(title),
+            inputRange,
+            value,
+            hdrRenditionSpec != null ? 0 : extensionControl ? 0 : spec.ToDisplay(settings.Default(parameter)),
+            unit,
+            enabled: canAdjust,
+            inputScope: (object?)hdrRenditionParameter ?? (object?)atmosphereParameter ?? (object?)toneParameter ?? parameter);
+    }
+
+    private void ApplyPhotoEffectsEdit(PhotoEffectsSettings value, bool dragging, EditorAdjustmentTool sourceTool)
+    {
+        if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+        PromoteActiveToolForEdit(sourceTool);
+        documentController.Settings.EditingEffects = value;
+        documentController.Interacting = dragging;
+        RefreshControls();
+        MarkEdited();
+        Schedule();
+    }
+
+    private void ApplyFilmOpticsEdit(FilmOpticsSettings value, bool dragging)
+    {
+        if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active ||
+            documentController.Settings.IsHDREditing) return;
+        PromoteActiveToolForEdit(EditorAdjustmentTool.Grain);
+        documentController.Settings.FilmOptics = value;
+        documentController.Interacting = dragging;
+        RefreshControls();
+        MarkEdited();
+        Schedule();
+    }
+
+    private void SetInspectorExpansionMode(InspectorExpansionMode mode, bool persist = true)
+    {
+        if (persist)
+            workspaceController.InspectorPreferenceStore.SaveMode(mode);
+        if (inspectorController.ExpansionMode == mode)
+            return;
+        var hdrEditing = documentController.Settings.IsHDREditing;
+        inspectorController.SetExpansionMode(mode, hdrEditing);
+        SyncCanvasProbesWithExpandedTools();
+        if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Sharpening))
+            ClearSharpenMaskPreview(refresh: true);
+        if (!inspectorController.IsMultiExpandActive)
+        {
+            RestoreExclusiveInspectorLayout();
+            toolPaletteBuilder.RestoreExclusiveToolsOrder(Tools, PerspectiveCategory);
+        }
+        if (documentController.Ready)
+            RefreshControls();
+    }
+
     private void AboutClicked(object sender, RoutedEventArgs e)
     {
         if (workspaceController.AboutWindow == null)
@@ -23,7 +383,10 @@ public partial class MainWindow
         }
     }
 
-    private void BuildTools() =>
+    private void BuildTools()
+    {
+        RestoreExclusiveInspectorLayout();
+        multiToolHosts.Clear();
         toolPaletteBuilder.BuildTools(
             Tools, Groups, ToolBody,
             FilmCategory, FilmCategoryRing,
@@ -47,6 +410,7 @@ public partial class MainWindow
             PreserveQuickPresetInputs,
             () => { if (inspectorController.QuickPresetsVisible) CloseQuickPresets(); else ShowQuickPresets(); },
             () => RefreshQuickPresets(true));
+    }
 
     private void FilmCategoryClicked(object sender, RoutedEventArgs e) => SelectTool(EditorAdjustmentTool.Film);
     private void DenoiseCategoryClicked(object sender, RoutedEventArgs e) => SelectTool(EditorAdjustmentTool.Denoise);
@@ -64,11 +428,95 @@ public partial class MainWindow
 
     private void SelectGroup(EditorAdjustmentGroup group)
     {
+        var hdrEditing = documentController.Settings.IsHDREditing;
         if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
-            !EditorAdjustmentRules.IsGroupVisible(group, documentController.Settings.IsHDREditing)) return;
+            !EditorAdjustmentRules.IsGroupVisible(group, hdrEditing)) return;
         var wasQuick = inspectorController.QuickPresetsVisible;
-        if (group == EditorAdjustmentGroup.Looks && documentController.Settings.IsHDREditing && !wasQuick) { ShowQuickPresets(); return; }
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.Exclusive &&
+            group == EditorAdjustmentGroup.Looks && hdrEditing && !wasQuick) { ShowQuickPresets(); return; }
+
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        {
+            var wasLocal = inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
+            var wasTransform = canvasController.Transform.Active ||
+                inspectorController.ToolMode is EditorToolMode.Geometry or EditorToolMode.Lens;
+            if (!InspectorExpansionRules.IsCoExpandable(group))
+            {
+                if (wasTransform)
+                {
+                    CancelAllCanvasProbes();
+                    CancelParameterInputs();
+                    if (!ResolveTransformDraft()) return;
+                    if (inspectorController.ToolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
+                        inspectorController.EndTransformToolState(hdrEditing);
+                    RefreshControls();
+                    return;
+                }
+                SelectToolCore(EditorAdjustmentRules.DefaultTool(group), toggleInMulti: false);
+                return;
+            }
+
+            if (wasQuick)
+            {
+                if (group == EditorAdjustmentGroup.Looks)
+                {
+                    CloseQuickPresets(restoreSuspended: true, refresh: true);
+                    return;
+                }
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                CloseQuickPresets(restoreSuspended: false, refresh: false);
+                inspectorController.RestoreFromModalAndEnsureGroup(group, hdrEditing);
+                workspaceController.SuspendedTransform = null;
+                SyncCanvasProbesWithExpandedTools();
+                RefreshControls();
+                return;
+            }
+
+            if (wasLocal)
+            {
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                CancelEditGesture();
+                inspectorController.RestoreFromModalAndEnsureGroup(group, hdrEditing);
+                workspaceController.SuspendedTransform = null;
+                SyncCanvasProbesWithExpandedTools();
+                RefreshControls();
+                return;
+            }
+
+            if (wasTransform)
+            {
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                if (!ResolveTransformDraft()) return;
+                if (inspectorController.ToolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
+                    inspectorController.EndTransformToolState(hdrEditing);
+                inspectorController.EnsureGroupExpandedMulti(group, hdrEditing);
+                workspaceController.SuspendedTransform = null;
+                SyncCanvasProbesWithExpandedTools();
+                RefreshControls();
+                return;
+            }
+
+            CancelParameterInputs(cancelProbeInputs: false);
+            inspectorController.ToggleGroupMulti(group, hdrEditing);
+            workspaceController.SuspendedTransform = null;
+            SyncCanvasProbesWithExpandedTools();
+            RefreshControls();
+            return;
+        }
+
+        var wasExclusiveLocal = inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
         if (wasQuick) CloseQuickPresets();
+        if (wasExclusiveLocal)
+        {
+            CancelAllCanvasProbes();
+            CancelParameterInputs();
+            CancelEditGesture();
+            SelectTool(EditorAdjustmentRules.DefaultTool(group));
+            return;
+        }
         if ((inspectorController.ExpandedGroup == group && !wasQuick) || (wasQuick && group == EditorAdjustmentGroup.Looks))
         {
             CancelAllCanvasProbes();
@@ -81,10 +529,80 @@ public partial class MainWindow
         SelectTool(EditorAdjustmentRules.DefaultTool(group));
     }
 
-    private void SelectTool(EditorAdjustmentTool tool)
+    private void SelectTool(EditorAdjustmentTool tool) => SelectToolCore(tool, toggleInMulti: true);
+
+    private void SelectToolCore(EditorAdjustmentTool tool, bool toggleInMulti)
     {
+        var hdrEditing = documentController.Settings.IsHDREditing;
         if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null) return;
-        tool = EditorAdjustmentRules.NormalizeTool(tool, documentController.Settings.IsHDREditing);
+        tool = EditorAdjustmentRules.NormalizeTool(tool, hdrEditing);
+
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        {
+            if (tool is EditorAdjustmentTool.Geometry or EditorAdjustmentTool.Lens)
+            {
+                var closedQuick = inspectorController.QuickPresetsVisible;
+                if (closedQuick) CloseQuickPresets(restoreSuspended: false, refresh: false);
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                var targetTransform = tool == EditorAdjustmentTool.Geometry ? TransformTool.Geometry : TransformTool.Lens;
+                var alreadyActive = canvasController.Transform.Active && canvasController.Transform.Tool == targetTransform;
+                BeginTransform(targetTransform);
+                if (!canvasController.Transform.Active || canvasController.Transform.Tool != targetTransform)
+                {
+                    if (closedQuick && !canvasController.Transform.Active)
+                    {
+                        inspectorController.RestoreFromModalAndApply(hdrEditing);
+                        RefreshControls();
+                    }
+                    return;
+                }
+                if (!alreadyActive && inspectorController.ExpandedGroup == EditorAdjustmentGroup.Geometry) return;
+                inspectorController.ExpandedGroup = EditorAdjustmentGroup.Geometry;
+                workspaceController.SuspendedTransform = null;
+                RefreshControls();
+                return;
+            }
+
+            if (inspectorController.QuickPresetsVisible)
+            {
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                CloseQuickPresets(restoreSuspended: false, refresh: false);
+                inspectorController.RestoreFromModalAndEnsureTool(tool, hdrEditing);
+            }
+            else if (inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+            {
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                CancelEditGesture();
+                inspectorController.RestoreFromModalAndEnsureTool(tool, hdrEditing);
+            }
+            else if (canvasController.Transform.Active ||
+                     inspectorController.ToolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
+            {
+                CancelAllCanvasProbes();
+                CancelParameterInputs();
+                if (!ResolveTransformDraft()) return;
+                if (inspectorController.ToolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
+                    inspectorController.EndTransformToolState(hdrEditing);
+                inspectorController.EnsureToolExpandedMulti(tool, hdrEditing);
+            }
+            else
+            {
+                CancelParameterInputs(cancelProbeInputs: false);
+                if (toggleInMulti)
+                    inspectorController.ToggleToolMulti(tool, hdrEditing);
+                else
+                    inspectorController.EnsureToolExpandedMulti(tool, hdrEditing);
+            }
+
+            SyncCanvasProbesWithExpandedTools();
+            workspaceController.SuspendedTransform = null;
+            RefreshControls();
+            return;
+        }
+
         if (inspectorController.QuickPresetsVisible) CloseQuickPresets();
         DeactivateCanvasProbeForTool(tool);
         CancelParameterInputs();
@@ -113,9 +631,24 @@ public partial class MainWindow
             foreach (var nested in ParameterRows(child)) yield return nested;
     }
 
-    private void CancelParameterInputs()
+    private void CancelParameterInputs() => CancelParameterInputs(cancelProbeInputs: true);
+
+    private void CancelParameterInputs(bool cancelProbeInputs)
     {
-        CancelCanvasProbeInputs();
+        if (cancelProbeInputs)
+        {
+            CancelCanvasProbeInputs();
+        }
+        else if (canvasController.CanvasProbes.IsHslTarget &&
+                 (canvasController.HslTarget.Waiting || canvasController.HslTarget.Dragging || canvasController.HslHistoryActive))
+        {
+            CancelHslTarget();
+        }
+        else if (canvasController.CanvasProbes.IsCurveTarget &&
+                 (canvasController.CurveTarget.Waiting || canvasController.CurveTarget.Dragging || canvasController.CurveHistoryActive))
+        {
+            CancelCurveTarget();
+        }
         GradingEditor.CancelInputs();
         PointColorEditor.CancelInputs();
         SelectiveColorEditor.CancelInputs();
@@ -127,6 +660,11 @@ public partial class MainWindow
             : [];
         foreach (var row in ParameterRows(AdjustmentPanel))
             if (!draftRows.Contains(row)) row.CancelInput();
+        if (grainEffectsEditor != null)
+        {
+            foreach (var row in ParameterRows(grainEffectsEditor))
+                row.CancelInput();
+        }
     }
 
     private void ParameterNavigationPressed(object sender, MouseButtonEventArgs e)
@@ -141,7 +679,9 @@ public partial class MainWindow
             PreserveUpdateNavigation();
             return;
         }
-        CancelParameterInputs();
+        var preserveCoExpandedProbe = inspectorController.IsMultiExpandActive &&
+            (ReferenceEquals(sender, Groups) || ReferenceEquals(sender, Tools));
+        CancelParameterInputs(cancelProbeInputs: !preserveCoExpandedProbe);
     }
 
     private SavedEdit? WorkspaceEdit() =>
@@ -179,7 +719,10 @@ public partial class MainWindow
                 ParameterPanel, FilmPanel, MasterRecipePanel, DenoiseSurface, LensSurface, GeometrySurface,
                 HslSurface, GradingSurface, PointColorSurface, SelectiveColorSurface, BwMixerSurface,
                 CalibrationSurface, CurveSurface, WhiteBalanceSurface, PhotoEffectsSurface, MaskSurface, SpotHealSurface, DraftActions
-            ]);
+            ],
+            ResolveMultiToolHost,
+            RestoreExclusiveInspectorLayout,
+            RestoreUnusedMultiSurfaces);
 
     private void BuildFilms() =>
         toolPaletteBuilder.BuildFilms(
@@ -231,25 +774,30 @@ public partial class MainWindow
                 previewController.HdrLookLoading = false;
                 previewController.HdrLookError = null;
                 foreach (var row in ParameterRows(AdjustmentPanel)) row.SourceIdentity = rowSource;
+                foreach (var row in inlineScalarRows.Values) row.SourceIdentity = rowSource;
+                if (grainEffectsEditor != null)
+                {
+                    foreach (var row in ParameterRows(grainEffectsEditor)) row.SourceIdentity = rowSource;
+                }
             }
             var raster = file != null && LibraryEntry.IsRaster(file);
             var hdrEditing = documentController.Settings.IsHDREditing;
             if (!dragFastPath)
             {
-                if (!hdrEditing)
+                inspectorController.NormalizeExpansion(hdrEditing);
+                if (!hdrEditing && inspectorController.SelectedHdrRenditionParameter != null)
                 {
-                    if (inspectorController.ExpandedGroup == EditorAdjustmentGroup.HdrRendition)
-                        inspectorController.ExpandedGroup = EditorAdjustmentGroup.Light;
-                    if (inspectorController.SelectedHdrRenditionParameter != null)
-                    {
-                        inspectorController.SelectedHdrRenditionParameter = null;
-                        inspectorController.SelectedParameter = Parameter.Exposure;
-                    }
+                    inspectorController.SelectedHdrRenditionParameter = null;
+                    inspectorController.SelectedParameter = Parameter.Exposure;
                 }
+                SyncCanvasProbesWithExpandedTools();
                 if (raster) documentController.Settings = RenderEngine.PrepareInputSettings(file!, documentController.Settings);
             }
 
             var settings = documentController.Settings;
+            var multiActive = inspectorController.IsMultiExpandActive;
+            bool ToolSelected(EditorAdjustmentTool tool, bool legacy) =>
+                multiActive ? inspectorController.IsToolExpanded(tool) : legacy;
             var selectedParameter = inspectorController.SelectedParameter;
             var selectedHdrRenditionParameter = inspectorController.SelectedHdrRenditionParameter;
             var selectedToneParameter = inspectorController.SelectedToneParameter;
@@ -296,11 +844,29 @@ public partial class MainWindow
                  (selectedParameter != Parameter.Strength || documentController.Lut != null) &&
                  (selectedParameter is not (Parameter.Temperature or Parameter.Tint) || settings.AsShot != null));
             ValueSlider.IsEnabled = ValueText.IsEnabled = canAdjust;
+            if (multiActive)
+            {
+                if (!dragFastPath)
+                {
+                    foreach (var expandedTool in inspectorController.Expansion.ExpandedTools)
+                    {
+                        if (IsScalarParameterTool(expandedTool))
+                            RefreshScalarRow(EnsureInlineScalarRow(expandedTool), expandedTool, settings, file, exporting, hdrEditing);
+                    }
+                }
+                else if (IsScalarParameterTool(currentTool) && inspectorController.IsToolExpanded(currentTool) &&
+                         inlineScalarRows.TryGetValue(currentTool, out var activeInlineRow))
+                {
+                    RefreshScalarRow(activeInlineRow, currentTool, settings, file, exporting, hdrEditing);
+                }
+            }
 
-            var showSharpenV2 = currentTool is not (EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve) &&
-                toolMode == EditorToolMode.Parameter && selectedHdrRenditionParameter == null &&
-                selectedToneParameter == null && selectedAtmosphereParameter == null &&
-                selectedParameter == Parameter.Sharpening && !hdrEditing;
+            var showSharpenV2 = (multiActive
+                ? inspectorController.IsToolExpanded(EditorAdjustmentTool.Sharpening)
+                : currentTool is not (EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve) &&
+                  toolMode == EditorToolMode.Parameter && selectedHdrRenditionParameter == null &&
+                  selectedToneParameter == null && selectedAtmosphereParameter == null &&
+                  selectedParameter == Parameter.Sharpening) && !hdrEditing;
             if (!dragFastPath)
             {
                 SharpenV2Panel.Visibility = showSharpenV2 ? Visibility.Visible : Visibility.Collapsed;
@@ -329,10 +895,26 @@ public partial class MainWindow
             }
             if (!dragFastPath)
             {
-                FilmPanel.Visibility = toolMode == EditorToolMode.Film ? Visibility.Visible : Visibility.Collapsed;
-                MasterRecipePanel.Visibility = toolMode == EditorToolMode.MasterRecipe ? Visibility.Visible : Visibility.Collapsed;
-                MasterRecipeCategory.Tag = toolMode == EditorToolMode.MasterRecipe ? "selected" : null;
-                MasterRecipeCategoryRing.Selected = toolMode == EditorToolMode.MasterRecipe;
+                var filmSelected = ToolSelected(EditorAdjustmentTool.Film, toolMode == EditorToolMode.Film);
+                var recipeSelected = ToolSelected(EditorAdjustmentTool.MasterRecipe, toolMode == EditorToolMode.MasterRecipe);
+                var gradingSelected = ToolSelected(EditorAdjustmentTool.ColorGrading, toolMode == EditorToolMode.ColorGrading);
+                var curveSelected = ToolSelected(EditorAdjustmentTool.ToneCurve, currentTool == EditorAdjustmentTool.ToneCurve);
+                var hslSelected = ToolSelected(EditorAdjustmentTool.Hsl, toolMode == EditorToolMode.Hsl);
+                var pointColorSelected = ToolSelected(EditorAdjustmentTool.PointColor, toolMode == EditorToolMode.PointColor);
+                var selectiveColorSelected = ToolSelected(EditorAdjustmentTool.SelectiveColor, toolMode == EditorToolMode.SelectiveColor);
+                var bwMixerSelected = ToolSelected(EditorAdjustmentTool.BwMixer, toolMode == EditorToolMode.BwMixer);
+                var calibrationSelected = ToolSelected(EditorAdjustmentTool.CameraCalibration, toolMode == EditorToolMode.CameraCalibration);
+                var wbSelected = ToolSelected(EditorAdjustmentTool.WhiteBalance, toolMode == EditorToolMode.WhiteBalance);
+                var denoiseSelected = ToolSelected(EditorAdjustmentTool.Denoise, toolMode == EditorToolMode.Denoise);
+                var vignetteOrEffectsSelected = ToolSelected(EditorAdjustmentTool.Vignette, toolMode == EditorToolMode.PhotoEffects);
+                var exposureSelected = ToolSelected(EditorAdjustmentTool.Exposure,
+                    selectedHdrRenditionParameter == null && selectedToneParameter == null &&
+                    selectedAtmosphereParameter == null && selectedParameter == Parameter.Exposure);
+
+                FilmPanel.Visibility = filmSelected ? Visibility.Visible : Visibility.Collapsed;
+                MasterRecipePanel.Visibility = recipeSelected ? Visibility.Visible : Visibility.Collapsed;
+                MasterRecipeCategory.Tag = recipeSelected ? "selected" : null;
+                MasterRecipeCategoryRing.Selected = recipeSelected;
                 MasterRecipeCategoryRing.Progress = settings.MasterRecipeID == null ? 0 : 1;
                 MasterRecipeCategoryRing.InvalidateVisual();
                 foreach (var pair in toolPaletteBuilder.RecipeButtons)
@@ -341,67 +923,71 @@ public partial class MainWindow
                     pair.Value.Tag = selected ? "selected" : null;
                     AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
                 }
-                ParameterPanel.Visibility = currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
+                ParameterPanel.Visibility = multiActive || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
                     ? Visibility.Collapsed : Visibility.Visible;
                 var canUseLensPanel = file != null && !hdrEditing && !exporting && !PhotoInput.IsNormalX3f(file, settings);
-                LensEditor.Visibility = toolMode == EditorToolMode.Lens ? Visibility.Visible : Visibility.Collapsed;
+                LensEditor.Visibility = !multiActive && toolMode == EditorToolMode.Lens ? Visibility.Visible : Visibility.Collapsed;
                 LensSurface.Visibility = LensEditor.Visibility;
                 LensEditor.IsEnabled = canUseLensPanel;
                 LensCategory.IsEnabled = canUseLensPanel;
-                LensCategory.Tag = toolMode == EditorToolMode.Lens ? "selected" : null;
-                LensCategoryRing.Selected = toolMode == EditorToolMode.Lens;
+                LensCategory.Tag = !multiActive && toolMode == EditorToolMode.Lens ? "selected" : null;
+                LensCategoryRing.Selected = !multiActive && toolMode == EditorToolMode.Lens;
                 LensCategoryRing.Progress = (settings.Lens.Enabled || settings.Lens.HasDefringeSettings) ? 1 : 0;
                 LensCategoryRing.InvalidateVisual();
-                GeometrySurface.Visibility = toolMode == EditorToolMode.Geometry ? Visibility.Visible : Visibility.Collapsed;
+                GeometrySurface.Visibility = !multiActive && toolMode == EditorToolMode.Geometry ? Visibility.Visible : Visibility.Collapsed;
                 GeometryEditor.IsEnabled = file != null && !exporting;
                 GeometryCategory.IsEnabled = PerspectiveCategory.IsEnabled = file != null && !exporting;
-                GeometryCategory.Tag = toolMode == EditorToolMode.Geometry && !GeometryEditor.ShowPerspective ? "selected" : null;
-                PerspectiveCategory.Tag = toolMode == EditorToolMode.Geometry && GeometryEditor.ShowPerspective ? "selected" : null;
-                GradingSurface.Visibility = toolMode == EditorToolMode.ColorGrading ? Visibility.Visible : Visibility.Collapsed;
-                CurveSurface.Visibility = currentTool == EditorAdjustmentTool.ToneCurve ? Visibility.Visible : Visibility.Collapsed;
+                GeometryCategory.Tag = !multiActive && toolMode == EditorToolMode.Geometry && !GeometryEditor.ShowPerspective ? "selected" : null;
+                PerspectiveCategory.Tag = !multiActive && toolMode == EditorToolMode.Geometry && GeometryEditor.ShowPerspective ? "selected" : null;
+                GradingSurface.Visibility = gradingSelected ? Visibility.Visible : Visibility.Collapsed;
+                CurveSurface.Visibility = curveSelected ? Visibility.Visible : Visibility.Collapsed;
                 CurveEditor.IsEnabled = file != null && !exporting;
                 GradingEditor.IsEnabled = file != null && !exporting;
                 GradingCategory.IsEnabled = HslCategory.IsEnabled = file != null && !exporting;
                 DenoiseCategory.IsEnabled = file != null && !exporting;
-                GradingCategory.Tag = toolMode == EditorToolMode.ColorGrading ? "selected" : null;
-                HslSurface.Visibility = toolMode == EditorToolMode.Hsl ? Visibility.Visible : Visibility.Collapsed;
+                GradingCategory.Tag = gradingSelected ? "selected" : null;
+                HslSurface.Visibility = hslSelected ? Visibility.Visible : Visibility.Collapsed;
                 HslEditor.IsEnabled = file != null && !exporting;
-                HslCategory.Tag = toolMode == EditorToolMode.Hsl ? "selected" : null;
-                PointColorSurface.Visibility = toolMode == EditorToolMode.PointColor ? Visibility.Visible : Visibility.Collapsed;
+                HslCategory.Tag = hslSelected ? "selected" : null;
+                PointColorSurface.Visibility = pointColorSelected ? Visibility.Visible : Visibility.Collapsed;
                 PointColorEditor.IsEnabled = file != null && !exporting && !hdrEditing;
                 PointColorCategory.IsEnabled = file != null && !exporting && !hdrEditing;
-                PointColorCategory.Tag = toolMode == EditorToolMode.PointColor ? "selected" : null;
-                SelectiveColorSurface.Visibility = toolMode == EditorToolMode.SelectiveColor ? Visibility.Visible : Visibility.Collapsed;
+                PointColorCategory.Tag = pointColorSelected ? "selected" : null;
+                SelectiveColorSurface.Visibility = selectiveColorSelected ? Visibility.Visible : Visibility.Collapsed;
                 SelectiveColorEditor.IsEnabled = file != null && !exporting && !hdrEditing;
                 SelectiveColorCategory.IsEnabled = file != null && !exporting && !hdrEditing;
-                SelectiveColorCategory.Tag = toolMode == EditorToolMode.SelectiveColor ? "selected" : null;
-                BwMixerSurface.Visibility = toolMode == EditorToolMode.BwMixer ? Visibility.Visible : Visibility.Collapsed;
+                SelectiveColorCategory.Tag = selectiveColorSelected ? "selected" : null;
+                BwMixerSurface.Visibility = bwMixerSelected ? Visibility.Visible : Visibility.Collapsed;
                 BwMixerEditor.IsEnabled = file != null && !exporting && !hdrEditing;
                 BwMixerCategory.IsEnabled = file != null && !exporting && !hdrEditing;
-                BwMixerCategory.Tag = toolMode == EditorToolMode.BwMixer ? "selected" : null;
-                CalibrationSurface.Visibility = toolMode == EditorToolMode.CameraCalibration ? Visibility.Visible : Visibility.Collapsed;
+                BwMixerCategory.Tag = bwMixerSelected ? "selected" : null;
+                CalibrationSurface.Visibility = calibrationSelected ? Visibility.Visible : Visibility.Collapsed;
                 CalibrationEditor.IsEnabled = file != null && !exporting && !hdrEditing;
                 CalibrationCategory.IsEnabled = file != null && !exporting && !hdrEditing;
-                CalibrationCategory.Tag = toolMode == EditorToolMode.CameraCalibration ? "selected" : null;
-                WhiteBalanceSurface.Visibility = toolMode == EditorToolMode.WhiteBalance ? Visibility.Visible : Visibility.Collapsed;
+                CalibrationCategory.Tag = calibrationSelected ? "selected" : null;
+                WhiteBalanceSurface.Visibility = wbSelected ? Visibility.Visible : Visibility.Collapsed;
                 WhiteBalanceEditor.IsEnabled = file != null && !exporting;
                 WhiteBalanceCategory.IsEnabled = file != null && !exporting;
-                WhiteBalanceCategory.Tag = toolMode == EditorToolMode.WhiteBalance ? "selected" : null;
-                AutoExposureButton.Visibility = selectedHdrRenditionParameter == null && selectedToneParameter == null &&
-                    selectedAtmosphereParameter == null && selectedParameter == Parameter.Exposure ? Visibility.Visible : Visibility.Collapsed;
+                WhiteBalanceCategory.Tag = wbSelected ? "selected" : null;
+                AutoExposureButton.Visibility = exposureSelected ? Visibility.Visible : Visibility.Collapsed;
                 AutoExposureButton.IsEnabled = CanAutoExpose;
-                DenoiseEditor.Visibility = toolMode == EditorToolMode.Denoise ? Visibility.Visible : Visibility.Collapsed;
+                DenoiseEditor.Visibility = denoiseSelected ? Visibility.Visible : Visibility.Collapsed;
                 DenoiseSurface.Visibility = DenoiseEditor.Visibility;
                 DenoiseEditor.IsEnabled = file != null && !exporting;
-                PhotoEffectsSurface.Visibility = toolMode == EditorToolMode.PhotoEffects ? Visibility.Visible : Visibility.Collapsed;
+                PhotoEffectsSurface.Visibility = vignetteOrEffectsSelected ? Visibility.Visible : Visibility.Collapsed;
                 PhotoEffectsEditor.IsEnabled = file != null && !exporting;
-                MaskSurface.Visibility = toolMode == EditorToolMode.LocalMasks ? Visibility.Visible : Visibility.Collapsed;
-                SpotHealSurface.Visibility = toolMode == EditorToolMode.SpotHeal ? Visibility.Visible : Visibility.Collapsed;
+                if (grainEffectsEditor != null) grainEffectsEditor.IsEnabled = file != null && !exporting;
+                if (grainEffectsSurface != null)
+                    grainEffectsSurface.Visibility = multiActive && inspectorController.IsToolExpanded(EditorAdjustmentTool.Grain)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                MaskSurface.Visibility = !multiActive && toolMode == EditorToolMode.LocalMasks ? Visibility.Visible : Visibility.Collapsed;
+                SpotHealSurface.Visibility = !multiActive && toolMode == EditorToolMode.SpotHeal ? Visibility.Visible : Visibility.Collapsed;
                 RefreshLocalTools();
-                DenoiseCategory.Tag = toolMode == EditorToolMode.Denoise ? "selected" : null;
-                FilmCategory.Tag = toolMode == EditorToolMode.Film ? "selected" : null;
+                DenoiseCategory.Tag = denoiseSelected ? "selected" : null;
+                FilmCategory.Tag = filmSelected ? "selected" : null;
                 FilmCategory.IsEnabled = !hdrEditing && !exporting;
-                FilmCategoryRing.Selected = toolMode == EditorToolMode.Film;
+                FilmCategoryRing.Selected = filmSelected;
                 FilmCategoryRing.InvalidateVisual();
                 if (toolPaletteBuilder.ImportLookButton != null) toolPaletteBuilder.ImportLookButton.IsEnabled = !exporting;
                 UnreadableLooksPanel.IsEnabled = !exporting && !canvasController.Transform.Active;
@@ -427,52 +1013,52 @@ public partial class MainWindow
                 {
                     var geom = canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry
                         ? canvasController.Transform.Geometry : settings.Geometry;
-                    GeometryCategoryRing.Selected = toolMode == EditorToolMode.Geometry && !GeometryEditor.ShowPerspective;
+                    GeometryCategoryRing.Selected = !multiActive && toolMode == EditorToolMode.Geometry && !GeometryEditor.ShowPerspective;
                     GeometryCategoryRing.Progress = (geom with { PerspectiveHorizontal = 0, PerspectiveVertical = 0 }).IsIdentity ? 0 : 1;
                     GeometryCategoryRing.InvalidateVisual();
-                    PerspectiveCategoryRing.Selected = toolMode == EditorToolMode.Geometry && GeometryEditor.ShowPerspective;
+                    PerspectiveCategoryRing.Selected = !multiActive && toolMode == EditorToolMode.Geometry && GeometryEditor.ShowPerspective;
                     PerspectiveCategoryRing.Progress = geom.PerspectiveHorizontal != 0 || geom.PerspectiveVertical != 0 ? 1 : 0;
                     PerspectiveCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.ColorGrading || !dragFastPath)
                 {
-                    GradingCategoryRing.Selected = toolMode == EditorToolMode.ColorGrading;
+                    GradingCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.ColorGrading, toolMode == EditorToolMode.ColorGrading);
                     GradingCategoryRing.Progress = settings.EditingGrading.IsDefault ? 0 : 1;
                     GradingCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.Hsl || !dragFastPath)
                 {
-                    HslCategoryRing.Selected = toolMode == EditorToolMode.Hsl;
+                    HslCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.Hsl, toolMode == EditorToolMode.Hsl);
                     HslCategoryRing.Progress = settings.EditingHsl.IsIdentity ? 0 : 1;
                     HslCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.PointColor || !dragFastPath)
                 {
-                    PointColorCategoryRing.Selected = toolMode == EditorToolMode.PointColor;
+                    PointColorCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.PointColor, toolMode == EditorToolMode.PointColor);
                     PointColorCategoryRing.Progress = settings.PointColor.IsDefault ? 0 : 1;
                     PointColorCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.SelectiveColor || !dragFastPath)
                 {
-                    SelectiveColorCategoryRing.Selected = toolMode == EditorToolMode.SelectiveColor;
+                    SelectiveColorCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.SelectiveColor, toolMode == EditorToolMode.SelectiveColor);
                     SelectiveColorCategoryRing.Progress = settings.SelectiveColor.IsDefault ? 0 : 1;
                     SelectiveColorCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.BwMixer || !dragFastPath)
                 {
-                    BwMixerCategoryRing.Selected = toolMode == EditorToolMode.BwMixer;
+                    BwMixerCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.BwMixer, toolMode == EditorToolMode.BwMixer);
                     BwMixerCategoryRing.Progress = settings.BwMixer.IsDefault ? 0 : 1;
                     BwMixerCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.CameraCalibration || !dragFastPath)
                 {
-                    CalibrationCategoryRing.Selected = toolMode == EditorToolMode.CameraCalibration;
+                    CalibrationCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.CameraCalibration, toolMode == EditorToolMode.CameraCalibration);
                     CalibrationCategoryRing.Progress = settings.Calibration.IsDefault ? 0 : 1;
                     CalibrationCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.WhiteBalance || !dragFastPath)
                 {
-                    WhiteBalanceCategoryRing.Selected = toolMode == EditorToolMode.WhiteBalance;
+                    WhiteBalanceCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.WhiteBalance, toolMode == EditorToolMode.WhiteBalance);
                     var temperatureSpec = ParameterSpec.All[(int)Parameter.Temperature];
                     var temperatureOrigin = temperatureSpec.Position(settings.Default(Parameter.Temperature));
                     var temperatureOffset = temperatureSpec.Position(settings[Parameter.Temperature]) - temperatureOrigin;
@@ -486,7 +1072,7 @@ public partial class MainWindow
                 }
                 if (toolMode == EditorToolMode.Denoise || !dragFastPath)
                 {
-                    DenoiseCategoryRing.Selected = toolMode == EditorToolMode.Denoise;
+                    DenoiseCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.Denoise, toolMode == EditorToolMode.Denoise);
                     DenoiseCategoryRing.Progress = hdrEditing ? settings.HDR!.DetailSettings.Denoise : settings.Denoise.Enabled ? 1 : 0;
                     DenoiseCategoryRing.InvalidateVisual();
                 }
@@ -496,35 +1082,56 @@ public partial class MainWindow
                 LensEditor.Refresh(PreviewLens, previewController.Result?.Lens, !raster);
             if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.Geometry))
                 GeometryEditor.Refresh(canvasController.Transform.Active ? canvasController.Transform.Geometry : settings.Geometry);
-            if (InspectorModificationCache.ShouldRefreshSubEditor(currentTool == EditorAdjustmentTool.ToneCurve))
+            var curveExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.ToneCurve);
+            var hslExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.Hsl);
+            var pointColorExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.PointColor);
+            var wbExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.WhiteBalance);
+            if (InspectorModificationCache.ShouldRefreshSubEditor(curveExpanded))
             {
                 CurveEditor.Refresh(settings.EditingCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), (file, openRevision, hdrEditing), hdrEditing);
                 RefreshCurveTarget();
             }
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.ColorGrading))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.ColorGrading)))
                 GradingEditor.Refresh(settings.EditingGrading, (file, openRevision, hdrEditing));
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.Hsl))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(hslExpanded))
             {
                 HslEditor.Refresh(settings.EditingHsl);
                 RefreshHslTarget();
             }
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.PointColor))
+            else if (!curveExpanded && ResultCanvas.HslTargetEnabled)
+            {
+                RefreshHslTarget();
+            }
+            if (InspectorModificationCache.ShouldRefreshSubEditor(pointColorExpanded) || ResultCanvas.PointColorProbeEnabled)
                 RefreshPointColorPanel();
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.SelectiveColor))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.SelectiveColor)))
                 SelectiveColorEditor.Refresh(settings.SelectiveColor, (file, openRevision, hdrEditing));
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.BwMixer))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.BwMixer)))
                 BwMixerEditor.Refresh(settings.BwMixer, (file, openRevision, hdrEditing));
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.CameraCalibration))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.CameraCalibration)))
                 CalibrationEditor.Refresh(settings.Calibration, (file, openRevision, hdrEditing));
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.WhiteBalance))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(wbExpanded) || ResultCanvas.WbProbeEnabled)
                 RefreshWbProbe();
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.Denoise))
+            if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.Denoise)))
             {
                 DenoiseEditor.Refresh(settings.Denoise, hdrEditing ? settings.HDR!.DetailSettings.Denoise : null);
                 RefreshAIControls();
             }
-            if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.PhotoEffects))
+            if (multiActive)
+            {
+                if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.Vignette)))
+                    PhotoEffectsEditor.Refresh(settings.EditingEffects, PhotoEffectTool.Vignette, settings.FilmOptics, hdrEditing);
+                if (InspectorModificationCache.ShouldRefreshSubEditor(inspectorController.IsToolExpanded(EditorAdjustmentTool.Grain)))
+                {
+                    _ = EnsureGrainEffectsSurface();
+                    grainEffectsEditor!.IsEnabled = file != null && !exporting;
+                    grainEffectsEditor.Refresh(settings.EditingEffects, PhotoEffectTool.Grain, settings.FilmOptics, hdrEditing);
+                }
+            }
+            else if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.PhotoEffects))
+            {
                 PhotoEffectsEditor.Refresh(settings.EditingEffects, inspectorController.SelectedEffect, settings.FilmOptics, hdrEditing);
+            }
             RefreshLocalSubEditors(toolMode);
             UpdateCategoryRings();
 
@@ -532,20 +1139,25 @@ public partial class MainWindow
             {
                 foreach (var (tool, controls) in toolPaletteBuilder.EffectToolButtons)
                 {
-                    var selected = toolMode == EditorToolMode.PhotoEffects && inspectorController.SelectedEffect == tool;
+                    var adjTool = tool == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain;
+                    var selected = ToolSelected(adjTool, toolMode == EditorToolMode.PhotoEffects && inspectorController.SelectedEffect == tool);
                     controls.Button.Tag = selected ? "selected" : null;
                     controls.Ring.Selected = selected;
                     controls.Ring.Progress = settings.IsEffectDefault(tool == PhotoEffectTool.Vignette) ? 0 : 1;
                     controls.Ring.InvalidateVisual();
                 }
                 foreach (var (id, controls) in toolPaletteBuilder.ToolButtons)
-                    ToolPaletteBuilder.UpdateParameterToolRing(id, controls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings);
+                    ToolPaletteBuilder.UpdateParameterToolRing(id, controls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(id)) : null);
                 foreach (var (id, controls) in toolPaletteBuilder.ToneToolButtons)
-                    ToolPaletteBuilder.UpdateToneToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings);
+                    ToolPaletteBuilder.UpdateToneToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(id)) : null);
                 foreach (var (id, controls) in toolPaletteBuilder.AtmosphereToolButtons)
-                    ToolPaletteBuilder.UpdateAtmosphereToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings);
+                    ToolPaletteBuilder.UpdateAtmosphereToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(id)) : null);
                 foreach (var (id, controls) in toolPaletteBuilder.HdrRenditionToolButtons)
-                    ToolPaletteBuilder.UpdateHdrRenditionToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings);
+                    ToolPaletteBuilder.UpdateHdrRenditionToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(id)) : null);
                 foreach (var pair in toolPaletteBuilder.FilmButtons)
                 {
                     var selected = pair.Key == (documentController.Lut ?? "");
@@ -564,19 +1176,25 @@ public partial class MainWindow
             {
                 if (toolMode == EditorToolMode.PhotoEffects && toolPaletteBuilder.EffectToolButtons.TryGetValue(inspectorController.SelectedEffect, out var effectControls))
                 {
-                    effectControls.Button.Tag = "selected";
-                    effectControls.Ring.Selected = true;
+                    var adjTool = inspectorController.SelectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain;
+                    var selected = ToolSelected(adjTool, true);
+                    effectControls.Button.Tag = selected ? "selected" : null;
+                    effectControls.Ring.Selected = selected;
                     effectControls.Ring.Progress = settings.IsEffectDefault(inspectorController.SelectedEffect == PhotoEffectTool.Vignette) ? 0 : 1;
                     effectControls.Ring.InvalidateVisual();
                 }
                 else if (selectedHdrRenditionParameter is { } hdrId && toolPaletteBuilder.HdrRenditionToolButtons.TryGetValue(hdrId, out var hdrControls))
-                    ToolPaletteBuilder.UpdateHdrRenditionToolRing(hdrId, hdrControls, currentTool, file != null, exporting, hdrEditing, settings);
+                    ToolPaletteBuilder.UpdateHdrRenditionToolRing(hdrId, hdrControls, currentTool, file != null, exporting, hdrEditing, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(hdrId)) : null);
                 else if (selectedAtmosphereParameter is { } atmoId && toolPaletteBuilder.AtmosphereToolButtons.TryGetValue(atmoId, out var atmoControls))
-                    ToolPaletteBuilder.UpdateAtmosphereToolRing(atmoId, atmoControls, currentTool, file != null, exporting, hdrEditing, settings);
+                    ToolPaletteBuilder.UpdateAtmosphereToolRing(atmoId, atmoControls, currentTool, file != null, exporting, hdrEditing, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(atmoId)) : null);
                 else if (selectedToneParameter is { } toneId && toolPaletteBuilder.ToneToolButtons.TryGetValue(toneId, out var toneControls))
-                    ToolPaletteBuilder.UpdateToneToolRing(toneId, toneControls, currentTool, file != null, exporting, hdrEditing, settings);
+                    ToolPaletteBuilder.UpdateToneToolRing(toneId, toneControls, currentTool, file != null, exporting, hdrEditing, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(toneId)) : null);
                 else if (toolPaletteBuilder.ToolButtons.TryGetValue(selectedParameter, out var toolControls))
-                    ToolPaletteBuilder.UpdateParameterToolRing(selectedParameter, toolControls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings);
+                    ToolPaletteBuilder.UpdateParameterToolRing(selectedParameter, toolControls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings,
+                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(selectedParameter)) : null);
             }
             ResetParameterButton.IsEnabled = ResetGroupButton.IsEnabled = canAdjust;
             ApplyDraftButton.IsEnabled = CanApplyTransform;
@@ -604,7 +1222,8 @@ public partial class MainWindow
             if (!dragFastPath) RefreshExportSizeMenu();
             RefreshWorkspaceNavigation(dragFastPath);
             if (!dragFastPath)
-                ToolPaletteBuilder.RefreshUnavailableToolReasons(Tools, file, settings, exporting, LensCategory, WhiteBalanceCategory, GeometryCategory, FilmCategory, MasterRecipeCategory);
+                ToolPaletteBuilder.RefreshUnavailableToolReasons(Tools, file, settings, exporting, LensCategory, WhiteBalanceCategory, GeometryCategory, FilmCategory, MasterRecipeCategory,
+                    skipButtons: toolPaletteBuilder.GroupSectionHeaders.Values);
         }
         finally { documentController.Syncing = false; }
     }

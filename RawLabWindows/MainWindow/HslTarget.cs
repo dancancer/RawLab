@@ -10,14 +10,14 @@ public partial class MainWindow
         HslEditor.TargetInputCancelled += CancelHslTarget;
         CurveEditor.TargetChanged += SetCurveTargetMode;
         CurveEditor.TargetInputCancelled += CancelCurveTarget;
-        ResultCanvas.HslTargetStarted += point => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) BeginCurveTarget(point); else BeginHslTarget(point); };
-        ResultCanvas.HslTargetMoved += delta => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) MoveCurveTarget(delta); else MoveHslTarget(delta); };
-        ResultCanvas.HslTargetEnded += () => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) EndCurveTarget(); else EndHslTarget(); };
-        ResultCanvas.HslTargetCancelled += () => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) CancelCurveTarget(); else CancelHslTarget(); };
-        ResultCanvas.HslTargetKey += delta => { if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve) KeyCurveTarget(delta); else KeyHslTarget(delta); };
+        ResultCanvas.HslTargetStarted += point => { if (canvasController.CanvasProbes.IsCurveTarget) BeginCurveTarget(point); else BeginHslTarget(point); };
+        ResultCanvas.HslTargetMoved += delta => { if (canvasController.CanvasProbes.IsCurveTarget) MoveCurveTarget(delta); else MoveHslTarget(delta); };
+        ResultCanvas.HslTargetEnded += () => { if (canvasController.CanvasProbes.IsCurveTarget) EndCurveTarget(); else EndHslTarget(); };
+        ResultCanvas.HslTargetCancelled += () => { if (canvasController.CanvasProbes.IsCurveTarget) CancelCurveTarget(); else CancelHslTarget(); };
+        ResultCanvas.HslTargetKey += delta => { if (canvasController.CanvasProbes.IsCurveTarget) KeyCurveTarget(delta); else KeyHslTarget(delta); };
         ResultCanvas.HslTargetRejected += () =>
         {
-            if (inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve)
+            if (canvasController.CanvasProbes.IsCurveTarget)
             {
                 CancelCurveTarget();
                 canvasController.CurveTargetNotice = HslTargetAvailability.Outside;
@@ -47,10 +47,14 @@ public partial class MainWindow
 
     private void RefreshHslTarget()
     {
-        var hslActive = canvasController.CanvasProbes.IsHslTarget && inspectorController.ToolMode == EditorToolMode.Hsl &&
-            inspectorController.ExpandedGroup != null && !canvasController.Transform.Active;
-        var curveActive = canvasController.CanvasProbes.IsCurveTarget && inspectorController.CurrentTool == EditorAdjustmentTool.ToneCurve &&
-            inspectorController.ExpandedGroup != null && !canvasController.Transform.Active;
+        var hslActive = canvasController.CanvasProbes.IsHslTarget &&
+            inspectorController.IsToolExpanded(EditorAdjustmentTool.Hsl) &&
+            !inspectorController.IsModalMode &&
+            !canvasController.Transform.Active;
+        var curveActive = canvasController.CanvasProbes.IsCurveTarget &&
+            inspectorController.IsToolExpanded(EditorAdjustmentTool.ToneCurve) &&
+            !inspectorController.IsModalMode &&
+            !canvasController.Transform.Active;
         ResultCanvas.HslTargetEnabled = hslActive || curveActive;
         HslTargetBanner.Visibility = ResultCanvas.HslTargetEnabled && AdjustmentPanel.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         HslTargetBannerCaption.Text = Loc.Text(curveActive ? "拖动照片调整曲线；退出目标模式后可平移。" : "拖动照片调整颜色；退出目标模式后可平移。");

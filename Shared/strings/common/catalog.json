@@ -10990,5 +10990,37 @@
     "fr": "Nom du masque",
     "ja": "マスク名",
     "es": "Nombre de máscara"
+  },
+  "面板展开模式": {
+    "zh-Hans": "面板展开模式",
+    "en": "Panel Expansion Mode",
+    "de": "Erweiterungsmodus der Bedienfelder",
+    "fr": "Mode de déploiement des panneaux",
+    "ja": "パネルの展開モード",
+    "es": "Modo de expansión de paneles"
+  },
+  "互斥（单项展开）": {
+    "zh-Hans": "互斥（单项展开）",
+    "en": "Exclusive (Single Panel)",
+    "de": "Exklusiv (einzelnes Bedienfeld)",
+    "fr": "Exclusif (un seul panneau)",
+    "ja": "排他（単一パネル）",
+    "es": "Exclusivo (un solo panel)"
+  },
+  "并行（按类型展开）": {
+    "zh-Hans": "并行（按类型展开）",
+    "en": "Concurrent (By Type)",
+    "de": "Parallel (nach Typ)",
+    "fr": "Simultané (par type)",
+    "ja": "並列（種類別）",
+    "es": "Simultáneo (por tipo)"
+  },
+  "常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。": {
+    "zh-Hans": "常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。",
+    "en": "Standard adjustment panels can stay open together. Geometry & Lens, Local Masks, Spot Heal, and My Presets remain exclusive, and only one canvas eyedropper can be active at a time.",
+    "de": "Standard-Anpassungsfelder können gleichzeitig geöffnet bleiben. Geometrie & Objektiv, Lokale Masken, Bereichsreparatur und Meine Presets bleiben exklusiv, und es kann jeweils nur eine Pipette aktiv sein.",
+    "fr": "Les panneaux de réglage standard peuvent rester ouverts ensemble. Géométrie et objectif, Masques locaux, Correction des taches et Mes préréglages restent exclusifs, et une seule pipette peut être active à la fois.",
+    "ja": "通常の調整パネルを同時に展開できます。ジオメトリとレンズ、ローカルマスク、スポット修復、マイプリセットは引き続き排他表示となり、キャンバスのスポイトは同時に1つのみ有効です。",
+    "es": "Los paneles de ajuste estándar pueden permanecer abiertos a la vez. Geometría y objetivo, Máscaras locales, Corrección puntual y Mis ajustes preestablecidos siguen siendo exclusivos, y solo puede haber un cuentagotas activo a la vez."
   }
 }

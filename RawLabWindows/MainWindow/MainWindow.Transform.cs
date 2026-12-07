@@ -66,7 +66,7 @@ public partial class MainWindow
         EndTransformUi: () =>
         {
             documentController.ExactReady = false;
-            inspectorController.EndTransformToolState();
+            inspectorController.EndTransformToolState(documentController.Settings.IsHDREditing);
             ResultCanvas.GeometryEditing = false;
             ResultCanvas.SetCropDraft(null, null, false);
             GeometryEditor.Begin(documentController.Settings.Geometry);
@@ -92,6 +92,8 @@ public partial class MainWindow
                 NeutralCanvas.Visibility = Visibility.Collapsed;
                 NeutralColumn.Width = new(0);
                 ResultCanvas.ComparisonEnabled = false;
+                CancelAllCanvasProbes();
+                inspectorController.SuspendForModal();
                 inspectorController.ToolMode = EditorToolModeRules.ModeFor(activeTool);
                 inspectorController.ExpandedGroup = EditorAdjustmentGroup.Geometry;
                 workspaceController.SuspendedTransform = null;

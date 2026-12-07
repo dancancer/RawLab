@@ -21,7 +21,11 @@ public partial class MainWindow
         if (documentController.File == null || documentController.Closing || documentController.Exporting) return;
         if (!ResolveTransformDraft()) return;
         PreserveQuickPresetInputs();
-        CancelCanvasProbeInputs();
+        CancelAllCanvasProbes();
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+            inspectorController.SuspendForModal();
+        if (inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+            inspectorController.ApplyToolSelection(EditorAdjustmentRules.NormalizeTool(inspectorController.CurrentTool, documentController.Settings.IsHDREditing));
         inspectorController.QuickPresetsVisible = true;
         inspectorController.ExpandedGroup = EditorAdjustmentGroup.Looks;
         workspaceController.SuspendedTransform = null;
@@ -32,13 +36,23 @@ public partial class MainWindow
         RefreshControls();
     }
 
-    internal void CloseQuickPresets()
+    internal void CloseQuickPresets() => CloseQuickPresets(restoreSuspended: true, refresh: true);
+
+    private void CloseQuickPresets(bool restoreSuspended, bool refresh = true)
     {
         if (!inspectorController.QuickPresetsVisible) return;
         CancelQuickPreset();
         inspectorController.QuickPresetsVisible = false;
-        inspectorController.ExpandedGroup = EditorAdjustmentRules.GroupFor(inspectorController.CurrentTool);
-        RefreshControls();
+        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        {
+            if (restoreSuspended)
+                inspectorController.RestoreFromModalAndApply(documentController.Settings.IsHDREditing);
+        }
+        else
+        {
+            inspectorController.ExpandedGroup = EditorAdjustmentRules.GroupFor(inspectorController.CurrentTool);
+        }
+        if (refresh) RefreshControls();
     }
 
     internal void CancelQuickPreset()
