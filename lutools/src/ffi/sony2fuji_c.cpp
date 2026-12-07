@@ -1924,6 +1924,127 @@ sony2fuji_status sony2fuji_session_render_surface_committed(
         handle, options, nullptr, target_surface, out_stats, out_roi);
 }
 
+sony2fuji_status sony2fuji_session_render_mask_overlay(
+    sony2fuji_session* session,
+    const sony2fuji_render_options_v1* render_options,
+    const sony2fuji_mask_overlay_options_v1* overlay_options,
+    const sony2fuji_buffer* base_image,
+    sony2fuji_buffer* out_overlay
+) {
+    if (!session || !render_options || !overlay_options || !out_overlay) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (overlapsRenderOptionsInput(render_options, out_overlay, sizeof(*out_overlay)) ||
+        overlapsBytes(overlay_options, sizeof(*overlay_options), out_overlay, sizeof(*out_overlay))) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (base_image != nullptr) {
+        if (base_image == out_overlay ||
+            overlapsBytes(base_image, sizeof(*base_image), out_overlay, sizeof(*out_overlay)) ||
+            overlapsRenderOptionsInput(render_options, base_image, sizeof(*base_image))) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        if (base_image->data != nullptr && base_image->size_bytes > 0u) {
+            const size_t checkSize = static_cast<size_t>(std::min<uint64_t>(base_image->size_bytes, SIZE_MAX));
+            if (overlapsBytes(base_image->data, checkSize, out_overlay, sizeof(*out_overlay))) {
+                return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+            }
+        }
+    }
+    *out_overlay = sony2fuji_buffer{};
+
+    if (overlay_options->version != SONY2FUJI_MASK_OVERLAY_OPTIONS_VERSION ||
+        overlay_options->struct_size != sizeof(*overlay_options) ||
+        overlay_options->reserved0 != 0u ||
+        overlay_options->apply_geometry > 1u ||
+        !std::isfinite(overlay_options->opacity) || overlay_options->opacity < 0.0f || overlay_options->opacity > 1.0f ||
+        !std::isfinite(overlay_options->tint_r) || overlay_options->tint_r < 0.0f || overlay_options->tint_r > 1.0f ||
+        !std::isfinite(overlay_options->tint_g) || overlay_options->tint_g < 0.0f || overlay_options->tint_g > 1.0f ||
+        !std::isfinite(overlay_options->tint_b) || overlay_options->tint_b < 0.0f || overlay_options->tint_b > 1.0f) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    SessionLease lease;
+    sony2fuji::Pipeline::RenderExecutionOptions execOpts;
+    if (!SessionLease::acquire(session, lease) || !toCoreRenderExecutionOptions(render_options, execOpts)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (execOpts.outputTarget != sony2fuji::RenderOutputTarget::Buffer) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (overlay_options->apply_geometry == 0u && execOpts.viewportRoi.enabled) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    sony2fuji::Pipeline::MaskOverlayBaseView baseView{};
+    const sony2fuji::Pipeline::MaskOverlayBaseView* basePtr = nullptr;
+    if (base_image != nullptr) {
+        if (!base_image->data || base_image->width == 0u || base_image->height == 0u ||
+            sony2fuji::exceedsOutputPixelCap(base_image->width, base_image->height)) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        sony2fuji::PixelBufferFormat fmt = sony2fuji::PixelBufferFormat::RGBA8;
+        uint64_t bpp = 4ull;
+        switch (base_image->pixel_format) {
+        case SONY2FUJI_PIXEL_RGB8:
+            fmt = sony2fuji::PixelBufferFormat::RGB8;
+            bpp = 3ull;
+            break;
+        case SONY2FUJI_PIXEL_RGBA8:
+            fmt = sony2fuji::PixelBufferFormat::RGBA8;
+            bpp = 4ull;
+            break;
+        case SONY2FUJI_PIXEL_BGRA8:
+            fmt = sony2fuji::PixelBufferFormat::BGRA8;
+            bpp = 4ull;
+            break;
+        default:
+            return SONY2FUJI_STATUS_UNSUPPORTED;
+        }
+        const uint64_t minStride = uint64_t(base_image->width) * bpp;
+        const uint64_t effStride = base_image->stride_bytes > 0u ? uint64_t(base_image->stride_bytes) : minStride;
+        if (effStride < minStride || effStride > SIZE_MAX / uint64_t(base_image->height)) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        const uint64_t reqBytes = uint64_t(base_image->height) * effStride;
+        if (base_image->size_bytes < reqBytes ||
+            overlapsRenderOptionsInput(render_options, base_image->data, static_cast<size_t>(reqBytes))) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        baseView.data = base_image->data;
+        baseView.sizeBytes = static_cast<size_t>(base_image->size_bytes);
+        baseView.width = base_image->width;
+        baseView.height = base_image->height;
+        baseView.strideBytes = static_cast<uint32_t>(effStride);
+        baseView.format = fmt;
+        basePtr = &baseView;
+    }
+
+    sony2fuji::Pipeline::MaskOverlayOptions coreOverlay{};
+    coreOverlay.layerIndex = overlay_options->layer_index;
+    coreOverlay.layerId = overlay_options->layer_id;
+    coreOverlay.opacity = overlay_options->opacity;
+    coreOverlay.tintR = overlay_options->tint_r;
+    coreOverlay.tintG = overlay_options->tint_g;
+    coreOverlay.tintB = overlay_options->tint_b;
+    coreOverlay.applyGeometry = overlay_options->apply_geometry != 0u;
+
+    try {
+        sony2fuji::OwnedPixelBuffer owned;
+        const auto status = lease.raw()->pipeline.renderMaskOverlayWithOptions(
+            execOpts, coreOverlay, basePtr, owned);
+        if (status != sony2fuji::RenderStatus::Ok) {
+            return toFfiStatus(status);
+        }
+        *out_overlay = toFfiBuffer(owned);
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
 uint32_t sony2fuji_executor_recommended_concurrency(uint32_t stage_kind) {
     return sony2fuji::CpuExecutor::recommendedConcurrency(stage_kind);
 }

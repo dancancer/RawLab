@@ -19,6 +19,7 @@
 #include "core/photo_tone_curve.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_defringe.h"
+#include "core/photo_local_masks.h"
 #include "core/photo_sharpen_v2.h"
 #include "core/photo_spot_heal.h"
 #include "sony2fuji/dcp_look.h"
@@ -1883,6 +1884,294 @@ void testSpotHealGlesParity() {
               "GLES !fullResident with SpotHeal returns UnsupportedCapability before cpuFallbackBasicField");
 }
 
+void testLocalMasksGlesParity() {
+    rawlabtest::resetGlesVmState();
+    sony2fuji::GlesPhotoRenderer renderer;
+    const int w = 48, h = 36;
+    sony2fuji::ImageData input(w, h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const float u = (x + 0.5f) / float(w);
+            const float v = (y + 0.5f) / float(h);
+            const float chk = (((x / 3) + (y / 3)) & 1) ? 0.06f : -0.05f;
+            float r = std::clamp(0.10f + 0.55f * u + chk, 0.01f, 1.4f);
+            float g = std::clamp(0.12f + 0.45f * v - chk, 0.01f, 1.3f);
+            float b = std::clamp(0.08f + 0.48f * (1.0f - u), 0.01f, 1.2f);
+            if (x > w * 3 / 4 && y < h / 4) {
+                r = 2.4f; g = 1.9f; b = 1.6f; // highlight headroom > 1.0
+            }
+            input.at(x, y) = sony2fuji::RGB(r, g, b);
+        }
+    }
+
+    sony2fuji::LocalMaskStackOptions stack;
+    // Layer 0: Linear + Radial(midpoint) Subtract + LowSatProtect Subtract + all pointwise ops + custom curve
+    {
+        sony2fuji::LocalMaskLayer l0;
+        l0.id = "gles_pt";
+        sony2fuji::MaskComponent cLin;
+        cLin.id = "lin";
+        cLin.kind = sony2fuji::MaskComponentKind::LinearGradient;
+        cLin.linear = {{0.1f, 0.1f}, {0.9f, 0.9f}, 80.0f};
+        sony2fuji::MaskComponent cRad;
+        cRad.id = "rad";
+        cRad.op = sony2fuji::MaskBooleanOp::Subtract;
+        cRad.kind = sony2fuji::MaskComponentKind::RadialGradient;
+        cRad.radial = {{0.25f, 0.25f}, 0.20f, 0.15f, 20.0f, 60.0f, 35.0f};
+        sony2fuji::MaskComponent cLsp;
+        cLsp.id = "lsp";
+        cLsp.op = sony2fuji::MaskBooleanOp::Subtract;
+        cLsp.kind = sony2fuji::MaskComponentKind::LowSatProtect;
+        cLsp.lowSatProtect = {0.25f, 0.2f, 50.0f};
+        l0.components = {cLin, cRad, cLsp};
+        l0.adjustments.exposureEv = 0.45f;
+        l0.adjustments.temperature = 30.0f;
+        l0.adjustments.tint = -20.0f;
+        l0.adjustments.highlights = -0.45f;
+        l0.adjustments.shadows = 0.35f;
+        l0.adjustments.whitePoint = 0.25f;
+        l0.adjustments.blackPoint = -0.15f;
+        l0.adjustments.contrast = 0.30f;
+        l0.adjustments.hueShift = 24.0f;
+        l0.adjustments.saturation = 0.25f;
+        l0.adjustments.toneCurve.mode = sony2fuji::ToneCurveMode::Custom;
+        l0.adjustments.toneCurve.count = 3;
+        l0.adjustments.toneCurve.points[0] = {0.0, 0.02};
+        l0.adjustments.toneCurve.points[1] = {0.5, 0.60};
+        l0.adjustments.toneCurve.points[2] = {1.0, 0.98};
+        stack.layers.push_back(l0);
+    }
+    // Layer 1: Edge-Aware Brush(autoMask + erase) + LuminanceRange Intersect + ColorRange + all spatial ops
+    {
+        sony2fuji::LocalMaskLayer l1;
+        l1.id = "gles_sp";
+        sony2fuji::MaskComponent cBr;
+        cBr.id = "br";
+        cBr.kind = sony2fuji::MaskComponentKind::Brush;
+        sony2fuji::BrushStroke st;
+        st.radius = 0.30f; st.feather = 35.0f; st.flow = 85.0f; st.density = 90.0f; st.autoMask = true;
+        st.points = {{0.45f, 0.45f}, {0.65f, 0.55f}};
+        sony2fuji::BrushStroke er;
+        er.radius = 0.08f; er.feather = 0.0f; er.erase = true;
+        er.points = {{0.50f, 0.50f}};
+        cBr.brush.strokes = {st, er};
+        sony2fuji::MaskComponent cLum;
+        cLum.id = "lum";
+        cLum.op = sony2fuji::MaskBooleanOp::Intersect;
+        cLum.kind = sony2fuji::MaskComponentKind::LuminanceRange;
+        cLum.luminanceRange = {0.10f, 0.95f, 0.08f, 0.05f};
+        sony2fuji::MaskComponent cCol;
+        cCol.id = "col";
+        cCol.op = sony2fuji::MaskBooleanOp::Add;
+        cCol.kind = sony2fuji::MaskComponentKind::ColorRange;
+        cCol.colorRange = {20.0f, 0.7f, 0.6f, 60.0f, 60.0f, 60.0f, 60.0f};
+        l1.components = {cBr, cLum, cCol};
+        l1.adjustments.dehaze = 0.35f;
+        l1.adjustments.denoise = 0.40f;
+        l1.adjustments.clarity = 0.45f;
+        l1.adjustments.texture = 0.35f;
+        l1.adjustments.sharpening = 0.50f;
+        stack.layers.push_back(l1);
+    }
+    // Layer 2: Inverted empty-component layer
+    {
+        sony2fuji::LocalMaskLayer l2;
+        l2.id = "gles_inv_empty";
+        l2.inverted = true;
+        l2.amount = 35.0f;
+        l2.adjustments.exposureEv = -0.35f;
+        l2.adjustments.sharpening = -0.30f;
+        stack.layers.push_back(l2);
+    }
+
+    sony2fuji::RenderParams params{};
+    params.inputType = sony2fuji::RenderInputType::DisplayBuffer;
+    params.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+    params.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+    params.sizeMode = sony2fuji::RenderSizeMode::Native;
+    params.intent = sony2fuji::RenderIntent::Preview;
+    params.displayInput = true;
+    params.processingVersion = sony2fuji::ProcessingVersion::C5V2;
+    params.localMasks = stack;
+
+    auto applyDisplayTransfer = [](sony2fuji::ImageData& img) {
+        for (auto& px : img.pixels) {
+            px = {
+                sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                sony2fuji::GammaConverter::applySRGBGamma(px.b)
+            };
+        }
+    };
+
+    sony2fuji::ImageData gpuOut;
+    const bool ok = renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 1u, gpuOut);
+    sony2fuji::ImageData cpuRef = input;
+    sony2fuji::applyLocalMasks(cpuRef, stack);
+    applyDisplayTransfer(cpuRef);
+    const float diff = ok ? maxPixelDiff(gpuOut, cpuRef) : std::numeric_limits<float>::infinity();
+    checkPass(ok && renderer.lastRenderResident(),
+              "GLES SPIR-V VM local masks full stack executes on resident path");
+    checkPass(diff <= (2.0f / 255.0f),
+              "GLES SPIR-V VM local masks 6-comp/16-op parity maxDiff=" + std::to_string(diff));
+
+    // ViewportROI parity with precomputed global LocalMaskPreparedAnchors
+    const int x0 = 14, y0 = 10, tw = 24, th = 18;
+    sony2fuji::ImageData roiTile(tw, th);
+    for (int y = 0; y < th; ++y)
+        for (int x = 0; x < tw; ++x)
+            roiTile.at(x, y) = input.at(x0 + x, y0 + y);
+    const sony2fuji::SubRectMap roiMap{w, h, double(x0), double(y0), double(tw), double(th)};
+    auto anchors = std::make_shared<sony2fuji::LocalMaskPreparedAnchors>(
+        sony2fuji::prepareLocalMaskAnchors(input, stack));
+    sony2fuji::RenderParams roiParams = params;
+    roiParams.roiMap = roiMap;
+    roiParams.precomputedLocalMaskAnchors = anchors.get();
+
+    sony2fuji::ImageData gpuRoi;
+    const bool okRoi = renderer.render(roiTile, sony2fuji::ColorSpace::sRGB, roiParams, tw, th, 0u, gpuRoi);
+    sony2fuji::ImageData cpuRoi = roiTile;
+    sony2fuji::applyLocalMasks(cpuRoi, stack, roiMap, anchors.get());
+    applyDisplayTransfer(cpuRoi);
+    const float roiDiff = okRoi ? maxPixelDiff(gpuRoi, cpuRoi) : std::numeric_limits<float>::infinity();
+    checkPass(okRoi && roiDiff <= (2.0f / 255.0f),
+              "GLES SPIR-V VM local masks ViewportROI parity maxDiff=" + std::to_string(roiDiff));
+
+    // Zero-overhead bypass parity when disabled
+    sony2fuji::RenderParams emptyParams = params;
+    emptyParams.localMasks.layers.clear();
+    sony2fuji::ImageData gpuEmpty;
+    const bool okEmpty = renderer.render(input, sony2fuji::ColorSpace::sRGB, emptyParams, w, h, 0u, gpuEmpty);
+    sony2fuji::RenderParams offParams = params;
+    for (auto& ly : offParams.localMasks.layers) ly.enabled = false;
+    sony2fuji::ImageData gpuOff;
+    const bool okOff = renderer.render(input, sony2fuji::ColorSpace::sRGB, offParams, w, h, 0u, gpuOff);
+    const float offDiff = (okEmpty && okOff) ? maxPixelDiff(gpuOff, gpuEmpty) : std::numeric_limits<float>::infinity();
+    checkPass(okEmpty && okOff && offDiff <= 1e-6f,
+              "GLES SPIR-V VM disabled local masks exact zero-overhead bypass (diff=" + std::to_string(offDiff) + ")");
+}
+
+void testCombinedSpotHealAndLocalMasksGlesParity() {
+    rawlabtest::resetGlesVmState();
+    sony2fuji::GlesPhotoRenderer renderer;
+    const uint32_t w = 48u, h = 36u;
+    auto input = makeColorfulTestImage(static_cast<int>(w), static_cast<int>(h));
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const float u = (x + 0.5f) / float(w);
+            const float v = (y + 0.5f) / float(h);
+            if (u < 0.28f && v < 0.28f) {
+                input.at(static_cast<int>(x), static_cast<int>(y)) = sony2fuji::RGB(0.10f, 0.42f, 0.14f);
+            }
+            const float dx = u - 0.55f, dy = v - 0.55f;
+            if (dx * dx + dy * dy < 0.008f) {
+                input.at(static_cast<int>(x), static_cast<int>(y)) = sony2fuji::RGB(0.95f, 0.92f, 0.88f);
+            }
+        }
+    }
+
+    sony2fuji::SpotHealOptions sh;
+    sony2fuji::SpotHealItem item;
+    item.id = "comb-sh";
+    item.mode = sony2fuji::SpotHealMode::Clone;
+    item.shape = sony2fuji::SpotHealShape::Circle;
+    item.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+    item.radius = 0.10f;
+    item.feather = 20.0f;
+    item.opacity = 100.0f;
+    item.target = {0.55f, 0.55f};
+    item.source = {0.14f, 0.14f};
+    sh.items.push_back(item);
+
+    sony2fuji::LocalMaskStackOptions lm;
+    sony2fuji::LocalMaskLayer layer;
+    layer.id = "comb-lm";
+    sony2fuji::MaskComponent cLum;
+    cLum.id = "lum";
+    cLum.kind = sony2fuji::MaskComponentKind::LuminanceRange;
+    cLum.luminanceRange = {0.02f, 0.55f, 0.05f, 0.05f};
+    sony2fuji::MaskComponent cBr;
+    cBr.id = "br";
+    cBr.op = sony2fuji::MaskBooleanOp::Intersect;
+    cBr.kind = sony2fuji::MaskComponentKind::Brush;
+    sony2fuji::BrushStroke st;
+    st.radius = 0.35f; st.feather = 25.0f; st.flow = 100.0f; st.density = 100.0f; st.autoMask = true;
+    st.points = {{0.55f, 0.55f}};
+    cBr.brush.strokes = {st};
+    layer.components = {cLum, cBr};
+    layer.adjustments.exposureEv = -0.65f;
+    layer.adjustments.saturation = 0.35f;
+    layer.adjustments.clarity = 0.30f;
+    lm.layers.push_back(layer);
+
+    sony2fuji::RenderParams params{};
+    params.inputType = sony2fuji::RenderInputType::Buffer;
+    params.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+    params.inputIsLinear = true;
+    params.displayInput = true;
+    params.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+    params.exposureEV = 0.15f;
+    params.basicV3 = true;
+    params.basicTone = {-0.20f, 0.25f};
+    params.computeBasicToneFieldOnGpu = true;
+    params.calibration.redHue = 8.0f;
+    params.defringe.purpleAmount = 0.35f;
+    params.spotHeal = sh;
+    params.localMasks = lm;
+
+    sony2fuji::ImageData glesOut;
+    const auto glesRes = renderer.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, params, w, h, 91u, glesOut);
+    checkPass(glesRes.succeeded() && renderer.lastRenderResident(),
+              "GLES combined SpotHeal+LocalMasks+BasicToneV3+Calibration+Defringe render succeeded");
+
+    sony2fuji::ImageData cpuRef = input;
+    const float expScale = std::exp2(params.exposureEV);
+    for (auto& px : cpuRef.pixels) {
+        px.r *= expScale; px.g *= expScale; px.b *= expScale;
+    }
+    sony2fuji::applySpotHeal(cpuRef, sh);
+    auto btField = sony2fuji::buildBasicToneV3Field(cpuRef, static_cast<int>(w), static_cast<int>(h));
+    const auto prepCal = sony2fuji::prepareCameraCalibration(params.calibration);
+    for (auto& px : cpuRef.pixels) {
+        px = sony2fuji::applyCameraCalibrationPixel(px, prepCal);
+    }
+    sony2fuji::applyBasicToneV3WithField(cpuRef, params.basicTone, btField, {});
+    sony2fuji::applyDefringe(cpuRef, params.defringe);
+    sony2fuji::applyLocalMasks(cpuRef, lm);
+    for (auto& px : cpuRef.pixels) {
+        px = {
+            sony2fuji::GammaConverter::applySRGBGamma(px.r),
+            sony2fuji::GammaConverter::applySRGBGamma(px.g),
+            sony2fuji::GammaConverter::applySRGBGamma(px.b)
+        };
+    }
+
+    auto qDn = [](float v) -> int {
+        return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+    };
+    int maxDnDiff = 0;
+    for (size_t i = 0; i < cpuRef.pixels.size(); ++i) {
+        maxDnDiff = std::max(maxDnDiff, std::abs(qDn(cpuRef.pixels[i].r) - qDn(glesOut.pixels[i].r)));
+        maxDnDiff = std::max(maxDnDiff, std::abs(qDn(cpuRef.pixels[i].g) - qDn(glesOut.pixels[i].g)));
+        maxDnDiff = std::max(maxDnDiff, std::abs(qDn(cpuRef.pixels[i].b) - qDn(glesOut.pixels[i].b)));
+    }
+    checkPass(maxDnDiff <= 2,
+              "GLES combined SpotHeal[3]+LocalMasks[6] matches CPU within <= 2 DN (maxDnDiff=" + std::to_string(maxDnDiff) + ")");
+
+    // Ensure LocalMasks actually executed alongside SpotHeal (non-trivial diff vs SpotHeal-only)
+    sony2fuji::RenderParams shOnly = params;
+    shOnly.localMasks.layers.clear();
+    sony2fuji::ImageData glesShOnly;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, shOnly, w, h, 91u, glesShOnly),
+              "GLES SpotHeal-only reference render succeeded");
+    int lmDelta = 0;
+    for (size_t i = 0; i < glesOut.pixels.size(); ++i) {
+        lmDelta = std::max(lmDelta, std::abs(qDn(glesOut.pixels[i].g) - qDn(glesShOnly.pixels[i].g)));
+    }
+    checkPass(lmDelta >= 15,
+              "GLES combined render applies LocalMasks on post-SpotHeal pixels (delta=" + std::to_string(lmDelta) + " DN)");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1907,6 +2196,8 @@ int main(int argc, char** argv) {
     testColorScienceGlesParity();
     testSpatialAndDcpLookParity();
     testSpotHealGlesParity();
+    testLocalMasksGlesParity();
+    testCombinedSpotHealAndLocalMasksGlesParity();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";

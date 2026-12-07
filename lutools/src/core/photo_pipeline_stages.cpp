@@ -1370,7 +1370,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     }
 
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
-    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook);
+    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook || params.localMasks.active());
     const bool deferBasicTone = buildField && (fieldAfterCalibration || preLookDefersBasicTone);
     const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
         ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
@@ -1529,7 +1529,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             if (spotHealActive) {
                 if (guide && pass.resolvedSpotHealOut != nullptr) {
                     resolveSpotHealSources(image, params.spotHeal, SubRectMap{}, *pass.resolvedSpotHealOut);
-                    if (!basicToneActive && !guideNeedsLook) {
+                    if (!basicToneActive && !guideNeedsLook &&
+                        !params.localMasks.needsGuide() && pass.localMaskAnchorsOut == nullptr) {
                         return RenderStatus::Ok;
                     }
                     applySpotHeal(image, params.spotHeal, SubRectMap{}, pass.resolvedSpotHealOut, nullptr);
@@ -1560,10 +1561,25 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (basicToneActive) {
             params.highlights = params.shadows = 0.0f;
         }
-        if (guide && !guideNeedsLook) return RenderStatus::Ok;
+        if (guide && !guideNeedsLook && !params.localMasks.active()) return RenderStatus::Ok;
         if (params.defringe.active()) {
             applyDefringe(image, params.defringe);
         }
+        if (params.localMasks.active()) {
+            const LocalMaskPreparedAnchors* anchors = pass.localMaskAnchors;
+            if (guide && pass.localMaskAnchorsOut != nullptr) {
+                *pass.localMaskAnchorsOut = prepareLocalMaskAnchors(image, params.localMasks);
+                anchors = pass.localMaskAnchorsOut;
+            }
+            if (!guide || guideNeedsLook) {
+                applyLocalMasks(
+                    image,
+                    params.localMasks,
+                    guide ? SubRectMap{} : pass.roiMap,
+                    anchors);
+            }
+        }
+        if (guide && !guideNeedsLook) return RenderStatus::Ok;
 
         const RenderStatus status = applyPhotoLook(image, params.lut, params.dcp, params.lutStrength,
             pass.displayInput, pass.lookConfig);

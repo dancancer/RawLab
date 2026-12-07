@@ -19,6 +19,7 @@
 #include "gpu/photo_bands.h"
 #include "gpu/photo_film_optics_shader.h"
 #include "gpu/photo_spot_heal_shader.h"
+#include "gpu/photo_local_masks_shader.h"
 #include "gpu/photo_tone_curve_shader.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -295,19 +296,23 @@ struct D3D11PhotoRenderer::Impl {
     ComPtr<ID3D11ComputeShader> chromaGaussHShader, chromaGaussVSubShader, chromaHighPassShader;
     ComPtr<ID3D11ComputeShader> chromaFineUpdateShader, chromaCoarseDsShader, chromaCoarseUsShader;
     ComPtr<ID3D11ComputeShader> chromaCoarseFinalizeShader;
+    ComPtr<ID3D11ComputeShader> localMasksExecuteShader, localMasksSampleAnchorsShader;
     ComPtr<ID3D11VertexShader> surfaceVs;
     ComPtr<ID3D11PixelShader> surfacePs;
     ComPtr<ID3D11ComputeShader> surfaceStatsCs;
     ComPtr<ID3D11RasterizerState> surfaceRasterizer;
     ComPtr<ID3D11Buffer> constants, dcpConstants, colorScienceConstants, spatialConstants, filterConstants;
     ComPtr<ID3D11Buffer> basicFieldConstants, atmoConstants, chromaConstants, geometryConstants, outputPostConstants;
-    ComPtr<ID3D11Buffer> surfaceConstants, spotHealConstants;
+    ComPtr<ID3D11Buffer> surfaceConstants, spotHealConstants, localMaskConstants;
     ComPtr<ID3D11Buffer> staging;
     Buffer source, tileSource, processing[2], resized, geomOut, uint8Out, film, basicField;
     Buffer basicBaseField, basicTmpField, basicScratchField;
     Buffer dcpData, dcpInvalid, spAux1, spAux2, spField;
     Buffer spotHealDesc, spotHealAux;
     uint64_t spotHealGpuKey = 0;
+    Buffer localMaskDesc, localMaskWork0, localMaskWork1, localMaskAux;
+    uint64_t localMaskDescHash = 0;
+    bool localMaskDescNeedsSample = false;
     Buffer filterDummy, filterProxyA, filterProxyTmp, filterProxyCore, filterProxyTail, filterGlowCombined;
     Buffer atmoAnalysis, atmoDark, atmoLuma, atmoTmp1, atmoTmp4A, atmoTmp4B;
     Buffer atmoHist, atmoState, atmoPartials, dehazeField, clarityField;
@@ -955,6 +960,149 @@ struct D3D11PhotoRenderer::Impl {
         spApply.stage = static_cast<uint32_t>(SpatialKernel::SharpenApply);
         dispatchSpatial(spApply, srcBuf, dstBuf, *auxPtr);
     }
+    void ensureLocalMaskShaders() {
+        createCbBuffer(sizeof(D3DLocalMaskGpuParams), localMaskConstants);
+        compileShaderEntry(localMasksExecuteShader, "RawLab local masks shader", kD3DLocalMaskShader, "localMasksExecute");
+        compileShaderEntry(localMasksSampleAnchorsShader, "RawLab local masks anchor shader", kD3DLocalMaskShader, "localMasksSampleAnchors");
+    }
+    void dispatchLocalMask(ID3D11ComputeShader* sh, D3DLocalMaskGpuParams p,
+                           const Buffer* srvs[3], const Buffer* uavs[2], uint32_t dispatchCount) {
+        context->CSSetShader(sh, nullptr, 0);
+        auto cb = localMaskConstants.Get();
+        context->CSSetConstantBuffers(0, 1, &cb);
+        ID3D11ShaderResourceView* sViews[3]{};
+        for (int i = 0; i < 3; ++i) sViews[i] = srvs[i] ? srvs[i]->srv.Get() : nullptr;
+        ID3D11UnorderedAccessView* uViews[2]{};
+        for (int i = 0; i < 2; ++i) uViews[i] = uavs[i] ? uavs[i]->uav.Get() : nullptr;
+        context->CSSetShaderResources(0, 3, sViews);
+        context->CSSetUnorderedAccessViews(0, 2, uViews, nullptr);
+        constexpr uint32_t kChunk = 65535u * 128u;
+        for (uint32_t off = 0; off < dispatchCount; off += kChunk) {
+            checkProcessingCancellation();
+            const uint32_t chunk = std::min(kChunk, dispatchCount - off);
+            p.baseIndex = off;
+            context->UpdateSubresource(cb, 0, nullptr, &p, 0, 0);
+            context->Dispatch((chunk + 127u) / 128u, 1u, 1u);
+        }
+        ID3D11ShaderResourceView* emptyS[3]{};
+        ID3D11UnorderedAccessView* emptyU[2]{};
+        context->CSSetShaderResources(0, 3, emptyS);
+        context->CSSetUnorderedAccessViews(0, 2, emptyU, nullptr);
+        checked(d3d11DeviceStatus(*device.Get()));
+    }
+    template <typename NextSlotFn>
+    void runLocalMasksResident(Buffer*& curPtr, NextSlotFn&& nextSlotFn,
+                               uint32_t w, uint32_t h, const RenderParams& params) {
+        ensureLocalMaskShaders();
+        float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+        fillRoiNormalizedRect(params.roiMap, lmRoiRect);
+        LocalMaskGpuPackResult pack;
+        if (!packLocalMasksGpuDescriptor(
+                params.localMasks, params.precomputedLocalMaskAnchors,
+                static_cast<int>(w), static_cast<int>(h), lmRoiRect, pack)) {
+            throw GpuCapabilityLimitError("Local masks descriptor packing failed for Direct3D 11");
+        }
+        const size_t totalPixels = static_cast<size_t>(w) * h;
+        const size_t workBytes = totalPixels * sizeof(RGB);
+        if (workBytes > residentBudget || (pack.anySpatialOps && workBytes > residentBudget)) {
+            throw GpuCapabilityLimitError("Local masks workspace exceeds Direct3D 11 resident budget");
+        }
+        const bool needAnchorSample = pack.anyAutoMask && (params.precomputedLocalMaskAnchors == nullptr);
+        allocateTyped(localMaskDesc, pack.words.size(), sizeof(uint32_t), true);
+        const bool reuseDesc = !needAnchorSample && !localMaskDescNeedsSample &&
+            localMaskDescHash == pack.descriptorHash &&
+            localMaskDesc.bytes >= pack.words.size() * sizeof(uint32_t);
+        if (!reuseDesc) {
+            writeBytes(localMaskDesc, pack.words.data(), pack.words.size() * sizeof(uint32_t));
+            localMaskDescHash = pack.descriptorHash;
+            localMaskDescNeedsSample = needAnchorSample;
+        }
+        if (needAnchorSample && pack.totalPoints > 0u) {
+            D3DLocalMaskGpuParams ap{};
+            ap.width = w; ap.height = h;
+            ap.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SampleAnchors);
+            ap.totalPoints = pack.totalPoints;
+            const Buffer* srvs[3]{curPtr, nullptr, nullptr};
+            const Buffer* uavs[2]{nullptr, &localMaskDesc};
+            dispatchLocalMask(localMasksSampleAnchorsShader.Get(), ap, srvs, uavs, pack.totalPoints);
+        }
+        if (pack.anySpatialOps) {
+            allocate(localMaskWork0, totalPixels, true);
+            allocate(localMaskWork1, totalPixels, true);
+            allocate(localMaskAux, totalPixels, true);
+        }
+        const uint32_t pixelCount = static_cast<uint32_t>(totalPixels);
+        for (uint32_t li = 0u; li < static_cast<uint32_t>(pack.layers.size()); ++li) {
+            const auto& meta = pack.layers[li];
+            D3DLocalMaskGpuParams lp{};
+            lp.width = w; lp.height = h;
+            lp.layerIndex = li;
+            lp.totalPoints = pack.totalPoints;
+            if (!meta.hasSpatialOps) {
+                Buffer& dst = nextSlotFn();
+                allocate(dst, totalPixels, true);
+                lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::NonSpatial);
+                const Buffer* srvs[3]{curPtr, &localMaskDesc, curPtr};
+                const Buffer* uavs[2]{&dst, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvs, uavs, pixelCount);
+                curPtr = &dst;
+                continue;
+            }
+            lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::PrepSrgb);
+            {
+                const Buffer* srvs[3]{curPtr, &localMaskDesc, curPtr};
+                const Buffer* uavs[2]{&localMaskWork0, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvs, uavs, pixelCount);
+            }
+            Buffer* curW = &localMaskWork0;
+            Buffer* altW = &localMaskWork1;
+            if (meta.hasDehaze) {
+                lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::BlurH);
+                lp.blurKind = static_cast<uint32_t>(LocalMaskGpuBlurKind::DehazeMin);
+                lp.blurRadius = meta.dehazeRadius;
+                lp.blurSigma = 1.0f;
+                const Buffer* srvsH[3]{curW, &localMaskDesc, curW};
+                const Buffer* uavsH[2]{&localMaskAux, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsH, uavsH, pixelCount);
+                lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::BlurVApply);
+                const Buffer* srvsV[3]{curW, &localMaskDesc, &localMaskAux};
+                const Buffer* uavsV[2]{altW, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsV, uavsV, pixelCount);
+                std::swap(curW, altW);
+            }
+            if (meta.hasDenoise) {
+                lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::Denoise5x5);
+                const Buffer* srvsD[3]{curW, &localMaskDesc, curW};
+                const Buffer* uavsD[2]{altW, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsD, uavsD, pixelCount);
+                std::swap(curW, altW);
+            }
+            auto runGauss = [&](LocalMaskGpuBlurKind kind, uint32_t rad, float sigma) {
+                lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::BlurH);
+                lp.blurKind = static_cast<uint32_t>(kind);
+                lp.blurRadius = rad;
+                lp.blurSigma = sigma;
+                const Buffer* srvsH[3]{curW, &localMaskDesc, curW};
+                const Buffer* uavsH[2]{&localMaskAux, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsH, uavsH, pixelCount);
+                lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::BlurVApply);
+                const Buffer* srvsV[3]{curW, &localMaskDesc, &localMaskAux};
+                const Buffer* uavsV[2]{altW, nullptr};
+                dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsV, uavsV, pixelCount);
+                std::swap(curW, altW);
+            };
+            if (meta.hasClarity) runGauss(LocalMaskGpuBlurKind::ClarityGaussian, meta.clarityRadius, meta.claritySigma);
+            if (meta.hasTexture) runGauss(LocalMaskGpuBlurKind::TextureGaussian, meta.textureRadius, meta.textureSigma);
+            if (meta.hasSharpening) runGauss(LocalMaskGpuBlurKind::SharpenGaussian, meta.sharpenRadius, meta.sharpenSigma);
+            Buffer& dst = nextSlotFn();
+            allocate(dst, totalPixels, true);
+            lp.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SpatialBlend);
+            const Buffer* srvsB[3]{curPtr, &localMaskDesc, curW};
+            const Buffer* uavsB[2]{&dst, nullptr};
+            dispatchLocalMask(localMasksExecuteShader.Get(), lp, srvsB, uavsB, pixelCount);
+            curPtr = &dst;
+        }
+    }
     void runDetailResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, uint32_t direction, float amount) {
         allocate(dstBuf, static_cast<size_t>(w) * h, true);
         FilterParams fp{};
@@ -1168,6 +1316,7 @@ struct D3D11PhotoRenderer::Impl {
             bfKey = fnvHashVal(bfKey, fh);
             bfKey = fnvHashVal(bfKey, toSrgb);
             bfKey = fnvHashVal(bfKey, unitWb);
+            bfKey = fnvHashVal(bfKey, sony2fuji::fnvHashSpotHeal(params.spotHeal));
         }
         const bool bfHit = bfKey != 0 && bfKey == basicFieldGpuKey &&
             basicBaseField.bytes >= bfCount * sizeof(float) * 2;
@@ -1859,6 +2008,7 @@ struct D3D11PhotoRenderer::Impl {
             chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
             chromaTileNoise.bytes + chromaProfile.bytes +
             spotHealDesc.bytes + spotHealAux.bytes +
+            localMaskDesc.bytes + localMaskWork0.bytes + localMaskWork1.bytes + localMaskAux.bytes +
             surfaceStatsTotals.bytes + surfaceStatsClipDummy.bytes + surfaceStatsClipOut.bytes;
     }
 
@@ -1930,6 +2080,12 @@ struct D3D11PhotoRenderer::Impl {
         surfaceStatsTotals = {};
         surfaceStatsClipDummy = {};
         surfaceStatsClipOut = {};
+        localMaskDesc = {};
+        localMaskWork0 = {};
+        localMaskWork1 = {};
+        localMaskAux = {};
+        localMaskDescHash = 0;
+        localMaskDescNeedsSample = false;
         staging.Reset();
         stagingBytes = 0;
     }
@@ -2337,14 +2493,14 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             geomBytes <= c.residentBudget && dstBytes <= c.residentBudget &&
             directUint8Bytes <= c.residentBudget && chromaPatchBytes <= c.residentBudget;
 
+        if (!fullResident && params.hasPreLookLinearStages()) {
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                "Pre-look linear stages require full Direct3D 11 resident buffers"};
+            return false;
+        }
         if (params.gpuSurface != nullptr && !fullResident) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                 "Image exceeds Direct3D 11 resident surface budget"};
-            return false;
-        }
-        if (!fullResident && params.hasPreLookLinearStages()) {
-            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-                "Spot Heal and pre-look linear stages require resident GPU execution and exceed Direct3D 11 budget"};
             return false;
         }
 
@@ -2417,10 +2573,9 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 dehazeKey = fnvHashVal(dehazeKey, params.basicV3);
                 dehazeKey = fnvHashVal(dehazeKey, params.basicTone);
                 dehazeKey = fnvHashVal(dehazeKey, params.defringe);
-                dehazeKey = fnvHashVal(dehazeKey, params.roiMap);
+                dehazeKey = fnvHashVal(dehazeKey, hashLocalMaskStack(params.localMasks));
                 dehazeKey = fnvHashVal(dehazeKey, fnvHashSpotHeal(params.spotHeal));
-                const uint8_t localMasksActiveFlag = params.localMasks.active() ? 1u : 0u;
-                dehazeKey = fnvHashVal(dehazeKey, localMasksActiveFlag);
+                dehazeKey = fnvHashVal(dehazeKey, params.roiMap);
                 const void* lutPtr = params.lut.get();
                 const void* dcpPtr = params.dcp.get();
                 dehazeKey = fnvHashVal(dehazeKey, lutPtr);
@@ -2611,30 +2766,44 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
                 }
 
-                if (defringeActive) {
+                if (defringeActive || params.localMasks.active()) {
                     Buffer& preDst = nextSlot();
                     c.dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
                     cur = &preDst;
-                    SpatialGpuParams spDefringe{};
-                    spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
-                    fillSpatialDefringeParams(params.defringe, spDefringe);
-                    Buffer& defDst = nextSlot();
-                    c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
-                    cur = &defDst;
-                    Buffer& lookDst = nextSlot();
-                    c.dispatch(*cur, lookDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 2u);
-                    cur = &lookDst;
-                    if (useDcp && c.hasDcpInvalid()) {
-                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
-                        OutputDebugStringA(outcome.message.c_str());
-                        return false;
+                    if (defringeActive) {
+                        SpatialGpuParams spDefringe{};
+                        spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                        fillSpatialDefringeParams(params.defringe, spDefringe);
+                        Buffer& defDst = nextSlot();
+                        c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
+                        cur = &defDst;
+                    }
+                    if (params.localMasks.active()) {
+                        c.runLocalMasksResident(cur, nextSlot, pw, ph, params);
                     }
                     if (dehazeActive) {
+                        Buffer& lookDst = nextSlot();
+                        c.dispatch(*cur, lookDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 2u);
+                        cur = &lookDst;
+                        if (useDcp && c.hasDcpInvalid()) {
+                            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
                         applyDehazeResident();
+                        Buffer& toneDst = nextSlot();
+                        c.dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
+                        cur = &toneDst;
+                    } else {
+                        Buffer& lookToneDst = nextSlot();
+                        c.dispatch(*cur, lookToneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 5u);
+                        cur = &lookToneDst;
+                        if (useDcp && c.hasDcpInvalid()) {
+                            outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                            OutputDebugStringA(outcome.message.c_str());
+                            return false;
+                        }
                     }
-                    Buffer& toneDst = nextSlot();
-                    c.dispatch(*cur, toneDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 3u);
-                    cur = &toneDst;
                 } else if (dehazeActive) {
                     Buffer& preDst = nextSlot();
                     c.dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 4u);
@@ -2662,26 +2831,40 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 Buffer& preDst = nextSlot();
                 c.dispatch(*cur, preDst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 1u);
                 cur = &preDst;
-                SpatialGpuParams spDefringe{};
-                spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
-                fillSpatialDefringeParams(params.defringe, spDefringe);
-                Buffer& defDst = nextSlot();
-                c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
-                cur = &defDst;
-                Buffer& lookDst = nextSlot();
-                c.dispatch(*cur, lookDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 2u);
-                cur = &lookDst;
-                if (useDcp && c.hasDcpInvalid()) {
-                    outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
-                    OutputDebugStringA(outcome.message.c_str());
-                    return false;
+                if (defringeActive) {
+                    SpatialGpuParams spDefringe{};
+                    spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                    fillSpatialDefringeParams(params.defringe, spDefringe);
+                    Buffer& defDst = nextSlot();
+                    c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
+                    cur = &defDst;
+                }
+                if (params.localMasks.active()) {
+                    c.runLocalMasksResident(cur, nextSlot, pw, ph, params);
                 }
                 if (dehazeActive) {
+                    Buffer& lookDst = nextSlot();
+                    c.dispatch(*cur, lookDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 2u);
+                    cur = &lookDst;
+                    if (useDcp && c.hasDcpInvalid()) {
+                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                        OutputDebugStringA(outcome.message.c_str());
+                        return false;
+                    }
                     applyDehazeResident();
+                    Buffer& toneDst = nextSlot();
+                    c.dispatch(*cur, toneDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 3u);
+                    cur = &toneDst;
+                } else {
+                    Buffer& lookToneDst = nextSlot();
+                    c.dispatch(*cur, lookToneDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 5u);
+                    cur = &lookToneDst;
+                    if (useDcp && c.hasDcpInvalid()) {
+                        outcome = {GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, "Non-finite DCP stage"};
+                        OutputDebugStringA(outcome.message.c_str());
+                        return false;
+                    }
                 }
-                Buffer& toneDst = nextSlot();
-                c.dispatch(*cur, toneDst, p, stageMode, pw, ph, pw, ph, 0u, 0u, ph, 3u);
-                cur = &toneDst;
             } else if (dehazeActive) {
                 Buffer& preDst = nextSlot();
                 c.dispatch(*cur, preDst, p, stageMode, inputW, inputH, pw, ph, 0u, 0u, ph, 4u);

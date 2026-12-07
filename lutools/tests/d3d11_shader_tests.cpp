@@ -147,6 +147,8 @@ int main() {
         {"RawLab chroma coarseUS", &sony2fuji::kD3DChromaShader, "chromaCoarseUpsampleAdd", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
         {"RawLab chroma coarseFin", &sony2fuji::kD3DChromaShader, "chromaCoarseFinalize", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
         {"RawLab spot heal shader", &sony2fuji::kD3DSpotHealShader, "main", "SpotHealCb", sizeof(sony2fuji::D3DSpotHealGpuParams)},
+        {"RawLab local masks execute", &sony2fuji::kD3DLocalMaskShader, "localMasksExecute", "LocalMaskCb", sizeof(sony2fuji::D3DLocalMaskGpuParams)},
+        {"RawLab local masks sample anchors", &sony2fuji::kD3DLocalMaskShader, "localMasksSampleAnchors", "LocalMaskCb", sizeof(sony2fuji::D3DLocalMaskGpuParams)},
     };
     for (const auto& chk : wave3bChecks) {
         ComPtr<ID3DBlob> cCode, cErr;

@@ -125,27 +125,9 @@ RenderStatus Pipeline::processPreviewRoi(
         isLinear = local.inputIsLinear;
     }
 
-    {
-        const uint64_t sourceId = computePhotoSourceIdentityKey(
-            local,
-            runtime_ ? runtime_->rawRevision : 0ULL,
-            local.inputType == RenderInputType::Raw ? rawCache_->rawKey : std::string{},
-            state_->lensCorrection.distortion,
-            state_->lensCorrection.tca,
-            state_->lensCorrection.vignetting,
-            state_->lensCorrection.autoCrop,
-            state_->lensCorrection.profileID,
-            state_->hasDisplayLensMetadata,
-            state_->displayLensOrientation);
-        if (fieldCaches_->lastSourceIdentityKey != sourceId) {
-            fieldCaches_->spotHealCache.reset();
-            viewportCache_->roiGuideCache = {};
-            if (runtime_) {
-                runtime_->releaseGpuWorkspaces();
-            }
-            fieldCaches_->lastSourceIdentityKey = sourceId;
-        }
-    }
+    const uint64_t sourceIdentityKey = computeSourceIdentityKey(local, colorSpace, isLinear);
+    syncSourceIdentityKey(sourceIdentityKey);
+    const uint64_t guideAppearanceKey = computeGuideAppearanceKey(local, wb, exposure);
 
     const auto native = geometryOutputSize(canvasW, canvasH, state_->geometry);
     if (native.first <= 0 || native.second <= 0) return RenderStatus::InvalidArgument;
@@ -169,8 +151,10 @@ RenderStatus Pipeline::processPreviewRoi(
             }
         }
     }
+    const bool localMasksNeedGuide = state_->localMasks.needsGuide();
     const bool needGuides = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
-        state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() || spotHealHasAuto;
+        state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
+        spotHealHasAuto || localMasksNeedGuide;
 
     int halo = state_->geometry.active() ? 4 : 2;
     if (state_->defringe.active()) halo += 4;
@@ -190,6 +174,7 @@ RenderStatus Pipeline::processPreviewRoi(
         }
         halo += spotHalo;
     }
+    halo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
 
     auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
         plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
@@ -229,6 +214,7 @@ RenderStatus Pipeline::processPreviewRoi(
     const bool rawIsLinear = isLinear;
 
     auto basicField = std::make_shared<BasicToneV3Field>();
+    auto localMaskAnchors = std::make_shared<LocalMaskPreparedAnchors>();
     auto dehazeState = std::make_shared<DehazeAnalysis>();
     auto clarityField = std::make_shared<ClarityField>();
     auto opticsField = std::make_shared<FilmOpticsField>();
@@ -282,70 +268,128 @@ RenderStatus Pipeline::processPreviewRoi(
     roiPass.dehaze = dehazeState.get();
     roiPass.clarity = clarityField.get();
     roiPass.filmOptics = opticsField.get();
-
     if (spotHealActive && !spotHealHasAuto) {
         resolveSpotHealSources(ImageData{}, state_->spotHeal, SubRectMap{}, *resolvedSpotHeal);
     }
 
-    if (needGuides) {
-        ImageData guideImage;
-        if (local.inputType == RenderInputType::Raw) {
-            uint32_t baselineBits = 0;
-            static_assert(sizeof(baselineBits) == sizeof(rawCache_->baselineEv));
-            std::memcpy(&baselineBits, &rawCache_->baselineEv, sizeof(baselineBits));
-            const std::string cacheKey = rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits);
-            auto& roiGuideCache = viewportCache_->roiGuideCache;
-            if (roiGuideCache.key != cacheKey || roiGuideCache.linearSrgb.pixels.empty()) {
-                const int longest = std::max(canvasW, canvasH);
-                if (longest > 1024) {
-                    const double gs = 1024.0 / double(longest);
-                    roiGuideCache.linearSrgb = resizeBilinear(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
-                        std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))),
-                        std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
-                } else {
-                    roiGuideCache.linearSrgb = rawCache_->rawCache.toImageData();
-                }
-                ColorSpace gSpace = rawColorSpace;
-                bool gLinear = rawIsLinear;
-                status = ensureLinear(roiGuideCache.linearSrgb, gSpace, &gLinear);
-                if (status != RenderStatus::Ok) return status;
-                ColorConverter().convertImage(roiGuideCache.linearSrgb, gSpace, ColorSpace::sRGB);
-                roiGuideCache.key = cacheKey;
-            }
-            guideImage = roiGuideCache.linearSrgb;
-        } else if (!guideSeed.pixels.empty()) {
-            guideImage = std::move(guideSeed);
-        } else {
-            ColorSpace gSpace = ColorSpace::sRGB;
-            bool gLinear = false;
-            status = loadBufferImageDownsampled(local, 1024, guideImage, &gSpace, &gLinear);
-            if (status != RenderStatus::Ok) return status;
-            status = ensureLinear(guideImage, gSpace, &gLinear);
-            if (status != RenderStatus::Ok) return status;
-            ColorConverter().convertImage(guideImage, gSpace, ColorSpace::sRGB);
+    auto hashPod = [](uint64_t& h, const void* ptr, size_t bytes) {
+        const auto* p = static_cast<const uint8_t*>(ptr);
+        for (size_t i = 0; i < bytes; ++i) {
+            h ^= p[i];
+            h *= 1099511628211ULL;
         }
+    };
+    auto makeLocalMaskCacheKey = [&](int gW, int gH) -> LocalMaskPreparedCacheKey {
+        LocalMaskPreparedCacheKey k{};
+        k.sourceIdentityKey = sourceIdentityKey;
+        k.targetKind = LocalMaskCacheTargetKind::RoiGuide;
+        k.workingWidth = gW;
+        k.workingHeight = gH;
+        k.appearanceKey = guideAppearanceKey;
+        k.spotHealHash = fnvHashSpotHeal(local.spotHeal);
+        k.localMasksHash = hashLocalMaskStack(local.localMasks);
+        uint64_t ch = 14695981039346656037ULL;
+        hashPod(ch, &local.calibration, sizeof(local.calibration));
+        k.calibHash = ch;
+        uint64_t bh = 14695981039346656037ULL;
+        hashPod(bh, &basicTone, sizeof(basicTone));
+        k.basicToneHash = bh;
+        uint64_t dh = 14695981039346656037ULL;
+        hashPod(dh, &local.defringe, sizeof(local.defringe));
+        k.defringeHash = dh;
+        return k;
+    };
 
-        // 链条会改写传入的参数（Basic 影调后归零高光/阴影），引导图用副本运行。
-        RenderParams guideParams = local;
-        CpuStagePass guidePass = roiPass;
-        guidePass.kind = CpuStagePass::Kind::RoiGuide;
-        guidePass.basicField = nullptr;
-        guidePass.basicFieldOut = basicField.get();
-        guidePass.resolvedSpotHealOut = spotHealActive ? resolvedSpotHeal.get() : nullptr;
-        status = runCpuStageChain(guideImage, guideParams, guidePass);
-        if (status != RenderStatus::Ok) return status;
+    if (needGuides) {
+        const bool otherGuidesNeeded = basicToneActive || state_->atmosphere.dehaze != 0.0f ||
+            state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() || spotHealHasAuto;
+        bool localMaskGuideHit = false;
+        if (localMasksNeedGuide && !otherGuidesNeeded) {
+            const int longest = std::max(canvasW, canvasH);
+            int expectedW = canvasW;
+            int expectedH = canvasH;
+            if (longest > 1024) {
+                const double gs = 1024.0 / double(longest);
+                expectedW = static_cast<int>(std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))));
+                expectedH = static_cast<int>(std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
+            }
+            const auto cacheKey = makeLocalMaskCacheKey(expectedW, expectedH);
+            if (const auto* cached = fieldCaches_->localMaskCache.find(cacheKey)) {
+                *localMaskAnchors = *cached;
+                localMaskGuideHit = true;
+            }
+        }
+        if (!localMaskGuideHit) {
+            ImageData guideImage;
+            if (local.inputType == RenderInputType::Raw) {
+                uint32_t baselineBits = 0;
+                static_assert(sizeof(baselineBits) == sizeof(rawCache_->baselineEv));
+                std::memcpy(&baselineBits, &rawCache_->baselineEv, sizeof(baselineBits));
+                const std::string cacheKey = rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits);
+                auto& roiGuideCache = viewportCache_->roiGuideCache;
+                if (roiGuideCache.key != cacheKey || roiGuideCache.linearSrgb.pixels.empty()) {
+                    const int longest = std::max(canvasW, canvasH);
+                    if (longest > 1024) {
+                        const double gs = 1024.0 / double(longest);
+                        roiGuideCache.linearSrgb = resizeBilinear(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
+                            std::max(1u, static_cast<uint32_t>(std::lround(canvasW * gs))),
+                            std::max(1u, static_cast<uint32_t>(std::lround(canvasH * gs))));
+                    } else {
+                        roiGuideCache.linearSrgb = rawCache_->rawCache.toImageData();
+                    }
+                    ColorSpace gSpace = rawColorSpace;
+                    bool gLinear = rawIsLinear;
+                    status = ensureLinear(roiGuideCache.linearSrgb, gSpace, &gLinear);
+                    if (status != RenderStatus::Ok) return status;
+                    ColorConverter().convertImage(roiGuideCache.linearSrgb, gSpace, ColorSpace::sRGB);
+                    roiGuideCache.key = cacheKey;
+                }
+                guideImage = roiGuideCache.linearSrgb;
+            } else if (!guideSeed.pixels.empty()) {
+                guideImage = std::move(guideSeed);
+            } else {
+                ColorSpace gSpace = ColorSpace::sRGB;
+                bool gLinear = false;
+                status = loadBufferImageDownsampled(local, 1024, guideImage, &gSpace, &gLinear);
+                if (status != RenderStatus::Ok) return status;
+                status = ensureLinear(guideImage, gSpace, &gLinear);
+                if (status != RenderStatus::Ok) return status;
+                ColorConverter().convertImage(guideImage, gSpace, ColorSpace::sRGB);
+            }
 
-        if (spotHealHasAuto) {
-            const uint64_t appearanceKey = computeSpotHealGuideAppearanceKey(
-                fieldCaches_->lastSourceIdentityKey, wb, exposure, state_->waveletDenoise, state_->processingVersion,
-                local.hasCustomToSrgb, local.hasCustomToSrgb ? &local.customToSrgb : nullptr);
-            fieldCaches_->spotHealCache.valid = true;
-            fieldCaches_->spotHealCache.sourceIdentityKey = appearanceKey;
-            fieldCaches_->spotHealCache.targetKind = SpotHealTargetKind::RoiGuide;
-            fieldCaches_->spotHealCache.workingWidth = guideImage.width;
-            fieldCaches_->spotHealCache.workingHeight = guideImage.height;
-            fieldCaches_->spotHealCache.spotHealHash = fnvHashSpotHeal(state_->spotHeal);
-            fieldCaches_->spotHealCache.resolved = resolvedSpotHeal;
+            // 链条会改写传入的参数（Basic 影调后归零高光/阴影），引导图用副本运行。
+            RenderParams guideParams = local;
+            CpuStagePass guidePass = roiPass;
+            guidePass.kind = CpuStagePass::Kind::RoiGuide;
+            guidePass.basicField = nullptr;
+            guidePass.basicFieldOut = basicField.get();
+            guidePass.resolvedSpotHealOut = spotHealActive ? resolvedSpotHeal.get() : nullptr;
+            guidePass.localMaskAnchorsOut = localMasksNeedGuide ? localMaskAnchors.get() : nullptr;
+            const int guideW = guideImage.width;
+            const int guideH = guideImage.height;
+            status = runCpuStageChain(guideImage, guideParams, guidePass);
+            if (status != RenderStatus::Ok) return status;
+
+            if (spotHealHasAuto) {
+                uint64_t spotBaseKey = sourceIdentityKey;
+                detail_source_identity::fnvMixPod(spotBaseKey, guideAppearanceKey);
+                const uint64_t appearanceKey = computeSpotHealGuideAppearanceKey(
+                    spotBaseKey, wb, exposure, state_->waveletDenoise, state_->processingVersion,
+                    local.hasCustomToSrgb, local.hasCustomToSrgb ? &local.customToSrgb : nullptr);
+                fieldCaches_->spotHealCache.valid = true;
+                fieldCaches_->spotHealCache.sourceIdentityKey = appearanceKey;
+                fieldCaches_->spotHealCache.targetKind = SpotHealTargetKind::RoiGuide;
+                fieldCaches_->spotHealCache.workingWidth = guideW;
+                fieldCaches_->spotHealCache.workingHeight = guideH;
+                fieldCaches_->spotHealCache.spotHealHash = fnvHashSpotHeal(state_->spotHeal);
+                fieldCaches_->spotHealCache.resolved = resolvedSpotHeal;
+            }
+            if (localMasksNeedGuide) {
+                fieldCaches_->localMaskCache.store(makeLocalMaskCacheKey(guideW, guideH), *localMaskAnchors);
+            }
+        }
+        if (localMasksNeedGuide) {
+            roiPass.localMaskAnchors = localMaskAnchors.get();
         }
     }
 
@@ -691,6 +735,9 @@ RenderStatus Pipeline::processPreviewRoi(
         if (spotHealActive) {
             gpuLocal.resolvedSpotHeal = resolvedSpotHeal;
             gpuLocal.spotHealAuxPatches = auxPatchSet;
+        }
+        if (localMasksNeedGuide && local.localMasks.active()) {
+            gpuLocal.precomputedLocalMaskAnchors = localMaskAnchors.get();
         }
         const uint32_t tileW = static_cast<uint32_t>(image.width);
         const uint32_t tileH = static_cast<uint32_t>(image.height);

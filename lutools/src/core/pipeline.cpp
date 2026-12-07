@@ -135,24 +135,4 @@ size_t Pipeline::metalWorkspaceBytes() const noexcept {
 #endif
 }
 
-void Pipeline::releaseWorkspaces() noexcept {
-    if (runtime_) {
-        runtime_->releaseGpuSourceCaches();
-        runtime_->releaseGpuWorkspaces();
-    }
-}
-
-void Pipeline::releaseCaches() noexcept {
-    if (fieldCaches_) {
-        fieldCaches_->spotHealCache.reset();
-        fieldCaches_->basicToneFieldCache = {};
-        fieldCaches_->lastSourceIdentityKey = 0;
-    }
-    if (viewportCache_) {
-        viewportCache_->roiGuideCache = {};
-    }
-    clearViewportRawCache();
-    releaseWorkspaces();
-}
-
 } // namespace sony2fuji

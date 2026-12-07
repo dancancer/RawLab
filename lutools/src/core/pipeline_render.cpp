@@ -168,6 +168,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     features_.defringe = state.defringe.active();
     features_.sharpenV2Luminance = state.sharpenV2.luminanceV2 && local_.sharpening > 0.0f;
     features_.spotHeal = state.spotHeal.active();
+    features_.localMasks = state.localMasks.active();
 
     // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
     // 只有导出才把工作图移走缓存来省一次整幅拷贝。
@@ -199,6 +200,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     admissionFacts_.masterCurveGpuSupported = state.toneCurve.gpuSupported();
     admissionFacts_.channelCurvesGpuSupported = std::all_of(state.channelCurves.begin(), state.channelCurves.end(),
         [](const auto& curve) { return curve.gpuSupported(); });
+    admissionFacts_.localMaskCurveGpuSupported = state.localMasks.gpuSupported();
     admissionFacts_.c5Wavelet = c5Wavelet_;
     admissionFacts_.c5WaveletGpuSupported = kGpuBackendCompiled && waveletDenoiseAvailable();
     admissionFacts_.roiActive = roiActive_;
@@ -447,6 +449,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             rawCache.resetProcessorAndWbValidity();
             caches.basicToneFieldCache = {};
             caches.spotHealCache.reset();
+            caches.localMaskCache.reset();
+            caches.lastSourceIdentityKey = 0;
             viewport.clearViewportRawCache();
             if (runtime) {
                 runtime->releaseGpuSourceCaches();
@@ -467,29 +471,10 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         caches.lensReport = applyDisplayLensCorrection(image_, state.lensDatabase,
             state.displayLensMetadata, state.lensCorrection, state.displayLensOrientation);
     }
-    {
-        const uint64_t sourceId = computePhotoSourceIdentityKey(
-            local_,
-            runtime ? runtime->rawRevision : 0ULL,
-            rawCache.rawKey,
-            state.lensCorrection.distortion,
-            state.lensCorrection.tca,
-            state.lensCorrection.vignetting,
-            state.lensCorrection.autoCrop,
-            state.lensCorrection.profileID,
-            state.hasDisplayLensMetadata,
-            state.displayLensOrientation);
-        if (caches.lastSourceIdentityKey != sourceId) {
-            caches.spotHealCache.reset();
-            viewport.roiGuideCache = {};
-            if (runtime) {
-                runtime->releaseGpuWorkspaces();
-            }
-            caches.lastSourceIdentityKey = sourceId;
-        }
-    }
     checkProcessingCancellation();
     if (colorSpace_ == ColorSpace::SonyNative) return RenderStatus::Unsupported;
+    pipeline_.syncSourceIdentityKey(
+        pipeline_.computeSourceIdentityKey(local_, colorSpace_, isLinear_));
 
     atmosphereSourceWidth_ = image_.width;
     atmosphereSourceHeight_ = image_.height;
@@ -734,8 +719,11 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             const int srcH = useViewportSrc ? viewport.viewportRawCache.height
                 : (useFullRawSrc ? rawCache.rawCache.height : image_.height);
 
+            uint64_t spotBaseKey = caches.lastSourceIdentityKey;
+            detail_source_identity::fnvMixPod(spotBaseKey,
+                pipeline_.computeGuideAppearanceKey(local_, wb_, exposure_));
             const uint64_t appearanceKey = computeSpotHealGuideAppearanceKey(
-                caches.lastSourceIdentityKey, wb_, exposure_, state.waveletDenoise, state.processingVersion,
+                spotBaseKey, wb_, exposure_, state.waveletDenoise, state.processingVersion,
                 local_.hasCustomToSrgb, local_.hasCustomToSrgb ? &local_.customToSrgb : nullptr);
             const uint64_t spotHash = fnvHashSpotHeal(state.spotHeal);
             if (caches.spotHealCache.valid &&

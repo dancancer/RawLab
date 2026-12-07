@@ -1,6 +1,7 @@
 #include "test_harness.h"
 
 #include "core/edit_recipe_params.h"
+#include "core/photo_local_masks.h"
 #include "core/photo_spot_heal.h"
 #include "core/pipeline.h"
 #include "core/render_params.h"
@@ -685,6 +686,227 @@ void testGlesIfAvailable() {
 #endif
 }
 
+void testSpotHealPlusLocalMasksCombinedPipeline() {
+    const int W = 128;
+    const int H = 96;
+    auto src = makePatternImage(W, H);
+    std::vector<uint8_t> rgb8(static_cast<size_t>(W) * static_cast<size_t>(H) * 3u);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const float u = (x + 0.5f) / static_cast<float>(W);
+            const float v = (y + 0.5f) / static_cast<float>(H);
+            sony2fuji::RGB p = src.at(x, y);
+            if (u < 0.28f && v < 0.28f) {
+                p = sony2fuji::RGB(0.18f, 0.52f, 0.22f);
+            }
+            const float dx = u - 0.55f;
+            const float dy = v - 0.55f;
+            if (dx * dx + dy * dy < 0.008f) {
+                p = sony2fuji::RGB(0.96f, 0.94f, 0.90f);
+            }
+            const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 3u;
+            rgb8[idx + 0u] = static_cast<uint8_t>(std::clamp(std::lround(p.r * 255.0f), 0l, 255l));
+            rgb8[idx + 1u] = static_cast<uint8_t>(std::clamp(std::lround(p.g * 255.0f), 0l, 255l));
+            rgb8[idx + 2u] = static_cast<uint8_t>(std::clamp(std::lround(p.b * 255.0f), 0l, 255l));
+        }
+    }
+
+    sony2fuji::SpotHealItem shItem;
+    shItem.id = "comb-manual";
+    shItem.mode = sony2fuji::SpotHealMode::Clone;
+    shItem.shape = sony2fuji::SpotHealShape::Circle;
+    shItem.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+    shItem.radius = 0.09f;
+    shItem.feather = 20.0f;
+    shItem.opacity = 100.0f;
+    shItem.target = {0.55f, 0.55f};
+    shItem.source = {0.14f, 0.14f};
+
+    sony2fuji::SpotHealItem shAuto;
+    shAuto.id = "comb-auto";
+    shAuto.mode = sony2fuji::SpotHealMode::Heal;
+    shAuto.shape = sony2fuji::SpotHealShape::Circle;
+    shAuto.sourceMode = sony2fuji::SpotHealSourceMode::Auto;
+    shAuto.radius = 0.05f;
+    shAuto.feather = 30.0f;
+    shAuto.opacity = 100.0f;
+    shAuto.target = {0.72f, 0.72f};
+
+    sony2fuji::LocalMaskLayer lmLayer;
+    lmLayer.id = "comb-lm";
+    sony2fuji::MaskComponent cLum;
+    cLum.id = "lum";
+    cLum.kind = sony2fuji::MaskComponentKind::LuminanceRange;
+    cLum.luminanceRange = {0.01f, 0.50f, 0.04f, 0.04f};
+    sony2fuji::MaskComponent cBr;
+    cBr.id = "br";
+    cBr.op = sony2fuji::MaskBooleanOp::Intersect;
+    cBr.kind = sony2fuji::MaskComponentKind::Brush;
+    sony2fuji::BrushStroke st;
+    st.radius = 0.30f;
+    st.feather = 20.0f;
+    st.flow = 100.0f;
+    st.density = 100.0f;
+    st.autoMask = true;
+    st.points = {{0.55f, 0.55f}};
+    cBr.brush.strokes = {st};
+    lmLayer.components = {cLum, cBr};
+    lmLayer.adjustments.exposureEv = -0.80f;
+    lmLayer.adjustments.clarity = 0.35f;
+
+    auto renderFull = [&](const sony2fuji::CanonicalEditState& state, sony2fuji::GpuMode mode, sony2fuji::RenderBackend* usedBackend) {
+        sony2fuji::Pipeline pipe;
+        pipe.setGpuConfig(mode);
+        require(pipe.applyEditState(state) == sony2fuji::RenderStatus::Ok, "combined applyEditState", __FILE__, __LINE__);
+        sony2fuji::RenderParams rp = state.toRenderParams();
+        rp.inputType = sony2fuji::RenderInputType::Buffer;
+        rp.inputPixels = rgb8.data();
+        rp.inputWidth = static_cast<uint32_t>(W);
+        rp.inputHeight = static_cast<uint32_t>(H);
+        rp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+        rp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        rp.inputIsLinear = false;
+        rp.intent = sony2fuji::RenderIntent::Final;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+        sony2fuji::ImageData out;
+        const auto status = pipe.processToImageData(rp, out);
+        if (usedBackend) *usedBackend = pipe.lastBackend();
+        return std::pair<sony2fuji::RenderStatus, sony2fuji::ImageData>{status, std::move(out)};
+    };
+
+    sony2fuji::CanonicalEditState fullState;
+    fullState.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+    fullState.exposureEv = 0.15f;
+    fullState.highlights = -0.25f;
+    fullState.shadows = 0.30f;
+    fullState.calibration.redHue = 10.0f;
+    fullState.defringe.purpleAmount = 0.30f;
+    fullState.spotHeal.items = {shItem, shAuto};
+    fullState.localMasks.layers = {lmLayer};
+
+    const auto [cpuSt, cpuFull] = renderFull(fullState, sony2fuji::GpuMode::Off, nullptr);
+    require(cpuSt == sony2fuji::RenderStatus::Ok, "Combined CPU full render succeeded", __FILE__, __LINE__);
+
+    // Confirm LocalMasks actually affected the healed target region (non-trivial delta vs SpotHeal-only)
+    sony2fuji::CanonicalEditState shOnlyState = fullState;
+    shOnlyState.localMasks.layers.clear();
+    const auto [shOnlySt, cpuShOnly] = renderFull(shOnlyState, sony2fuji::GpuMode::Off, nullptr);
+    require(shOnlySt == sony2fuji::RenderStatus::Ok, "SpotHeal-only CPU render succeeded", __FILE__, __LINE__);
+    require(maxRgb8Diff(cpuFull, cpuShOnly) >= 15,
+        "Combined stage order executes LocalMasks on post-SpotHeal pixels", __FILE__, __LINE__);
+
+    // Native GPU (Metal / D3D11 / GLES) parity when GPU adapter is ready
+    sony2fuji::RenderBackend backend = sony2fuji::RenderBackend::Cpu;
+    const auto [gpuSt, gpuFull] = renderFull(fullState, sony2fuji::GpuMode::Auto, &backend);
+    require(gpuSt == sony2fuji::RenderStatus::Ok, "Combined Auto GPU/CPU render succeeded", __FILE__, __LINE__);
+    if (backend != sony2fuji::RenderBackend::Cpu) {
+        const int diff = maxRgb8Diff(cpuFull, gpuFull);
+        require(diff <= 2,
+            "Combined SpotHeal[3]+LocalMasks[6] GPU vs CPU parity <= 2 DN (got " + std::to_string(diff) + ")",
+            __FILE__, __LINE__);
+    }
+
+    // ViewportROI with basicToneActive == false && guideNeedsLook == false:
+    // Auto SpotHeal + autoMask Brush LocalMasks MUST still heal guide & sample post-heal anchors,
+    // and toggling SpotHeal sourceMode/enabled MUST invalidate cached ROI localMask anchors.
+    sony2fuji::CanonicalEditState roiState;
+    roiState.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+    roiState.spotHeal.items = {shItem, shAuto};
+    roiState.localMasks.layers = {lmLayer};
+
+    auto renderRoi = [&](sony2fuji::Pipeline& pipe, const sony2fuji::CanonicalEditState& st,
+                         sony2fuji::Pipeline::ViewportRoiResult* outMeta = nullptr) {
+        require(pipe.applyEditState(st) == sony2fuji::RenderStatus::Ok, "combined ROI applyEditState", __FILE__, __LINE__);
+        sony2fuji::Pipeline::ViewportRoiConfig roi{};
+        roi.enabled = true;
+        roi.normX0 = 0.35;
+        roi.normY0 = 0.35;
+        roi.normX1 = 0.85;
+        roi.normY1 = 0.85;
+        roi.maxOutputLongEdge = 128u;
+        require(pipe.setViewportRoi(roi) == sony2fuji::RenderStatus::Ok, "combined setViewportRoi", __FILE__, __LINE__);
+        sony2fuji::RenderParams rp = st.toRenderParams();
+        rp.inputType = sony2fuji::RenderInputType::Buffer;
+        rp.inputPixels = rgb8.data();
+        rp.inputWidth = static_cast<uint32_t>(W);
+        rp.inputHeight = static_cast<uint32_t>(H);
+        rp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+        rp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+        rp.inputIsLinear = false;
+        rp.intent = sony2fuji::RenderIntent::Preview;
+        rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+        sony2fuji::OwnedPixelBuffer pb;
+        require(pipe.process(rp, &pb) == sony2fuji::RenderStatus::Ok,
+            "combined ROI process", __FILE__, __LINE__);
+        if (outMeta) *outMeta = pipe.viewportRoiResult();
+        return pb;
+    };
+
+    const auto [roiFullSt, cpuRoiFullRef] = renderFull(roiState, sony2fuji::GpuMode::Off, nullptr);
+    require(roiFullSt == sony2fuji::RenderStatus::Ok, "combined ROI full-frame reference render succeeded", __FILE__, __LINE__);
+
+    sony2fuji::Pipeline cpuPipe;
+    cpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+    sony2fuji::Pipeline::ViewportRoiResult roiMeta{};
+    const auto cpuRoiHealed = renderRoi(cpuPipe, roiState, &roiMeta);
+    require(cpuRoiHealed.width > 0u && cpuRoiHealed.height > 0u, "combined ROI non-empty", __FILE__, __LINE__);
+    {
+        const auto* roiBytes = static_cast<const uint8_t*>(cpuRoiHealed.data);
+        int cropDiff = 0;
+        for (uint32_t y = 0; y < cpuRoiHealed.height; ++y) {
+            for (uint32_t x = 0; x < cpuRoiHealed.width; ++x) {
+                const uint32_t fx = roiMeta.nativeX0 + x;
+                const uint32_t fy = roiMeta.nativeY0 + y;
+                if (fx >= static_cast<uint32_t>(W) || fy >= static_cast<uint32_t>(H)) continue;
+                const auto& fp = cpuRoiFullRef.at(static_cast<int>(fx), static_cast<int>(fy));
+                const int fr = static_cast<int>(std::clamp(std::lround(std::clamp(fp.r, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+                const int fg = static_cast<int>(std::clamp(std::lround(std::clamp(fp.g, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+                const int fb = static_cast<int>(std::clamp(std::lround(std::clamp(fp.b, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+                const size_t idx = static_cast<size_t>(y) * cpuRoiHealed.strideBytes + static_cast<size_t>(x) * 3u;
+                cropDiff = std::max(cropDiff, std::abs(int(roiBytes[idx + 0u]) - fr));
+                cropDiff = std::max(cropDiff, std::abs(int(roiBytes[idx + 1u]) - fg));
+                cropDiff = std::max(cropDiff, std::abs(int(roiBytes[idx + 2u]) - fb));
+            }
+        }
+        require(cropDiff <= 2,
+            "Combined ROI Auto SpotHeal + autoMask LocalMasks (no basicTone/look) matches full-frame <= 2 DN (got " +
+            std::to_string(cropDiff) + ")", __FILE__, __LINE__);
+    }
+
+    // Disable SpotHeal on the SAME pipeline instance to verify localMaskCache key invalidation
+    sony2fuji::CanonicalEditState roiUnhealed = roiState;
+    roiUnhealed.spotHeal.items[0].enabled = false;
+    roiUnhealed.spotHeal.items[1].enabled = false;
+    const auto cpuRoiReused = renderRoi(cpuPipe, roiUnhealed);
+
+    sony2fuji::Pipeline freshCpuPipe;
+    freshCpuPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+    const auto cpuRoiFresh = renderRoi(freshCpuPipe, roiUnhealed);
+    const auto* reusedBytes = static_cast<const uint8_t*>(cpuRoiReused.data);
+    const auto* freshBytes = static_cast<const uint8_t*>(cpuRoiFresh.data);
+    require(cpuRoiReused.sizeBytes == cpuRoiFresh.sizeBytes &&
+            std::equal(reusedBytes, reusedBytes + cpuRoiReused.sizeBytes, freshBytes),
+        "Disabling SpotHeal invalidates cached ROI LocalMask guide anchors", __FILE__, __LINE__);
+
+    sony2fuji::Pipeline gpuPipe;
+    gpuPipe.setGpuConfig(sony2fuji::GpuMode::Auto);
+    const auto gpuRoiHealed = renderRoi(gpuPipe, roiState);
+    if (gpuPipe.lastBackend() != sony2fuji::RenderBackend::Cpu) {
+        require(cpuRoiHealed.sizeBytes == gpuRoiHealed.sizeBytes, "Combined ROI output sizes match", __FILE__, __LINE__);
+        const auto* cBytes = static_cast<const uint8_t*>(cpuRoiHealed.data);
+        const auto* gBytes = static_cast<const uint8_t*>(gpuRoiHealed.data);
+        int maxDiff = 0;
+        for (size_t i = 0; i < cpuRoiHealed.sizeBytes; ++i) {
+            maxDiff = std::max(maxDiff, std::abs(int(cBytes[i]) - int(gBytes[i])));
+        }
+        require(maxDiff <= 2,
+            "Combined ROI Auto SpotHeal + autoMask LocalMasks GPU vs CPU <= 2 DN (got " + std::to_string(maxDiff) + ")",
+            __FILE__, __LINE__);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -694,5 +916,6 @@ int main() {
     testMetalPingPongStageOrderRoiAndLifecycle();
     testD3D11IfAvailable();
     testGlesIfAvailable();
+    testSpotHealPlusLocalMasksCombinedPipeline();
     return 0;
 }

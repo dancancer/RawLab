@@ -371,6 +371,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     FilmOpticsOptions filmOptics{};
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
+    bool localMasksCurveGpuSupported = true;
     bool hasPreLookLinearStages = false;
     std::string lookPath;
     float lookStrength = 1.0f;
@@ -387,6 +388,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         masterCurveGpuSupported = state_->toneCurve.gpuSupported();
         channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
             [](const auto& curve) { return curve.gpuSupported(); });
+        localMasksCurveGpuSupported = state_->localMasks.gpuSupported();
         if (state_->hasCommittedEditState) {
             lookPath = state_->committedEditState.lookPath;
             lookStrength = state_->committedEditState.lookStrength;
@@ -425,6 +427,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
                 validated.channelCurves[0].gpuSupported() &&
                 validated.channelCurves[1].gpuSupported() &&
                 validated.channelCurves[2].gpuSupported();
+            localMasksCurveGpuSupported = parsed.localMasks.gpuSupported();
             lookPath = std::move(parsed.lookPath);
             lookStrength = parsed.lookStrength;
             stateInputPath = std::move(parsed.inputPath);
@@ -449,7 +452,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     // fall back to CPU.
     const bool legacyWaveletCpuOnly =
         wavelet.active() && (pv == ProcessingVersion::Legacy || !waveletDenoiseAvailable());
-    if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported) {
+    if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported || !localMasksCurveGpuSupported) {
         return RenderStatus::Ok;
     }
 

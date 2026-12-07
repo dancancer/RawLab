@@ -6,8 +6,14 @@
 #include "core/lut_compatibility.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/photo_tone_curve.h"
+#include "core/pipeline_field_caches.h"
+#include "core/pipeline_raw_cache.h"
+#include "core/pipeline_runtime.h"
+#include "core/pipeline_state.h"
+#include "core/pipeline_viewport_cache.h"
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -131,6 +137,170 @@ RenderStatus Pipeline::sampleToneCurveV2(
         return RenderStatus::OutOfMemory;
     } catch (...) {
         return RenderStatus::ProcessingError;
+    }
+}
+
+void Pipeline::releaseWorkspaces() noexcept {
+    if (fieldCaches_) {
+        fieldCaches_->localMaskCache.reset();
+    }
+    if (viewportCache_) {
+        viewportCache_->roiGuideCache = {};
+        clearViewportRawCache();
+    }
+    if (runtime_) {
+        runtime_->releaseGpuWorkspaces();
+    }
+}
+
+void Pipeline::releaseCaches() noexcept {
+    if (fieldCaches_) {
+        fieldCaches_->basicToneFieldCache = {};
+        fieldCaches_->localMaskCache.reset();
+        fieldCaches_->spotHealCache.reset();
+        fieldCaches_->lastSourceIdentityKey = 0;
+    }
+    if (viewportCache_) {
+        viewportCache_->roiGuideCache = {};
+        clearViewportRawCache();
+    }
+    if (runtime_) {
+        runtime_->releaseGpuSourceCaches();
+        runtime_->releaseGpuWorkspaces();
+    }
+}
+
+uint64_t Pipeline::computeSourceIdentityKey(
+    const RenderParams& params,
+    ColorSpace cs,
+    bool isLinear
+) const {
+    uint64_t h = 14695981039346656037ULL;
+    auto mixU64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) {
+            h ^= (v >> (i * 8)) & 0xFFu;
+            h *= 1099511628211ULL;
+        }
+    };
+    auto mixStr = [&](const std::string& s) {
+        mixU64(s.size());
+        for (unsigned char c : s) {
+            h ^= c;
+            h *= 1099511628211ULL;
+        }
+    };
+
+    mixU64(static_cast<uint64_t>(params.inputType));
+    mixU64(runtime_ ? runtime_->rawRevision : 0ULL);
+    if (params.inputType == RenderInputType::Raw) {
+        if (rawCache_) {
+            mixStr(rawCache_->rawKey);
+        }
+        mixStr(params.inputPath);
+        if (!params.inputPath.empty()) {
+            std::error_code ec;
+            const auto sz = std::filesystem::file_size(params.inputPath, ec);
+            if (!ec) mixU64(static_cast<uint64_t>(sz));
+            const auto mt = std::filesystem::last_write_time(params.inputPath, ec);
+            if (!ec) mixU64(static_cast<uint64_t>(mt.time_since_epoch().count()));
+        }
+    } else if (params.inputPixels && params.inputWidth > 0 && params.inputHeight > 0) {
+        size_t bpp = 3u;
+        switch (params.inputPixelFormat) {
+        case PixelBufferFormat::RGB8: bpp = 3u; break;
+        case PixelBufferFormat::RGBA8:
+        case PixelBufferFormat::BGRA8: bpp = 4u; break;
+        case PixelBufferFormat::RGBA16: bpp = 8u; break;
+        }
+        const size_t total = static_cast<size_t>(params.inputWidth) * static_cast<size_t>(params.inputHeight) * bpp;
+        mixU64(params.inputWidth);
+        mixU64(params.inputHeight);
+        mixU64(static_cast<uint64_t>(params.inputPixelFormat));
+        mixU64(total);
+        const auto* bytes = static_cast<const uint8_t*>(params.inputPixels);
+        const size_t step = std::max<size_t>(1u, total / 64u);
+        for (size_t i = 0; i < total; i += step) {
+            h ^= bytes[i];
+            h *= 1099511628211ULL;
+        }
+        h ^= bytes[total - 1u];
+        h *= 1099511628211ULL;
+    }
+    mixU64(static_cast<uint64_t>(params.inputType == RenderInputType::Raw ? cs : params.inputColorSpace));
+    mixU64((params.inputType == RenderInputType::Raw ? isLinear : params.inputIsLinear) ? 1u : 0u);
+    return h;
+}
+
+uint64_t Pipeline::computeGuideAppearanceKey(
+    const RenderParams& params,
+    const RGB& wb,
+    float exposure
+) const {
+    uint64_t h = 14695981039346656037ULL;
+    auto mixU64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) {
+            h ^= (v >> (i * 8)) & 0xFFu;
+            h *= 1099511628211ULL;
+        }
+    };
+    auto mixF32 = [&](float f) {
+        uint32_t bits = 0;
+        const float canonical = (f == 0.0f) ? 0.0f : f;
+        std::memcpy(&bits, &canonical, sizeof(bits));
+        mixU64(bits);
+    };
+    auto mixStr = [&](const std::string& s) {
+        mixU64(s.size());
+        for (unsigned char c : s) {
+            h ^= c;
+            h *= 1099511628211ULL;
+        }
+    };
+
+    mixF32(wb.r);
+    mixF32(wb.g);
+    mixF32(wb.b);
+    mixF32(exposure);
+    mixU64(params.hasCustomToSrgb ? 1u : 0u);
+    if (params.hasCustomToSrgb) {
+        for (const auto& row : params.customToSrgb) {
+            for (float v : row) {
+                mixF32(v);
+            }
+        }
+    }
+    if (state_) {
+        mixU64(state_->lensCorrection.active() ? 1u : 0u);
+        mixU64(state_->lensCorrection.distortion ? 1u : 0u);
+        mixU64(state_->lensCorrection.vignetting ? 1u : 0u);
+        mixU64(state_->lensCorrection.tca ? 1u : 0u);
+        mixU64(state_->lensCorrection.autoCrop ? 1u : 0u);
+        mixStr(state_->lensCorrection.profileID);
+        mixU64(state_->hasDisplayLensMetadata ? 1u : 0u);
+        mixStr(state_->displayLensMetadata.cameraMake);
+        mixStr(state_->displayLensMetadata.cameraModel);
+        mixStr(state_->displayLensMetadata.lensMake);
+        mixStr(state_->displayLensMetadata.lensModel);
+        mixF32(state_->displayLensMetadata.focalLength);
+        mixF32(state_->displayLensMetadata.aperture);
+        mixF32(state_->displayLensMetadata.cropFactor);
+        mixU64(state_->displayLensMetadata.embeddedGeometry ? 1u : 0u);
+        mixU64(state_->displayLensOrientation);
+    }
+    return h;
+}
+
+void Pipeline::syncSourceIdentityKey(uint64_t key) {
+    if (fieldCaches_ && fieldCaches_->lastSourceIdentityKey != key) {
+        fieldCaches_->localMaskCache.reset();
+        fieldCaches_->spotHealCache.reset();
+        if (viewportCache_) {
+            viewportCache_->roiGuideCache = {};
+        }
+        fieldCaches_->lastSourceIdentityKey = key;
+        if (runtime_) {
+            runtime_->releaseGpuWorkspaces();
+        }
     }
 }
 

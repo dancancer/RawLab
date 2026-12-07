@@ -185,8 +185,14 @@ RenderStatus Pipeline::loadRawImage(
         // 失效的整图缓存必须在下一次解码之前释放，WB/照片切换不能叠加两张 RAW。
         rawCache_->resetDecodedRawCache();
         clearViewportRawCache();
-        fieldCaches_->spotHealCache.reset();
-        viewportCache_->roiGuideCache = {};
+        if (fieldCaches_) {
+            fieldCaches_->spotHealCache.reset();
+            fieldCaches_->localMaskCache.reset();
+            fieldCaches_->lastSourceIdentityKey = 0;
+        }
+        if (viewportCache_) {
+            viewportCache_->roiGuideCache = {};
+        }
         if (runtime_) {
             runtime_->releaseGpuSourceCaches();
             runtime_->releaseGpuWorkspaces();
