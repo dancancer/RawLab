@@ -276,6 +276,52 @@ final class AIPreparation {
     }
 }
 
+enum MacGPUModePreference: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case cpuOnly
+    case forceGPU
+
+    static let preferenceKey = "rendering.gpuMode"
+
+    var id: String { rawValue }
+
+    static func parse(_ raw: String?) -> Self {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return .auto
+        }
+        switch trimmed {
+        case Self.auto.rawValue:
+            return .auto
+        case Self.cpuOnly.rawValue, "cpu", "off":
+            return .cpuOnly
+        case Self.forceGPU.rawValue, "force":
+            return .forceGPU
+        default:
+            return .auto
+        }
+    }
+
+    static func current(defaults: UserDefaults = .standard) -> Self {
+        parse(defaults.string(forKey: preferenceKey))
+    }
+
+    var coreMode: sony2fuji_gpu_mode {
+        switch self {
+        case .auto: return SONY2FUJI_GPU_AUTO
+        case .cpuOnly: return SONY2FUJI_GPU_OFF
+        case .forceGPU: return SONY2FUJI_GPU_FORCE
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .auto: return L10n.text("GPU 自动")
+        case .cpuOnly: return L10n.text("仅 CPU")
+        case .forceGPU: return L10n.text("强制 GPU")
+        }
+    }
+}
+
 final class RenderEngine {
     private final class DisplayImage {
         var buffer = sony2fuji_buffer()
@@ -401,6 +447,7 @@ final class RenderEngine {
     }
 
     private let gpuMode: sony2fuji_gpu_mode
+    var currentGPUMode: sony2fuji_gpu_mode { gpuMode }
     private let statisticsProvider: (inout sony2fuji_buffer, Bool) -> PreviewStatistics?
     private let usesDefaultStatisticsProvider: Bool
     private var surfaceSizeCache: [SurfaceDimensionKey: (width: Int, height: Int)] = [:]
@@ -1109,7 +1156,8 @@ final class RenderEngine {
         edge: Int?,
         layerIndex: Int32,
         layerID: String?,
-        opacity: Float = 0.55
+        opacity: Float = 0.55,
+        interactive: Bool = false
     ) throws -> CGImage? {
         guard !settings.isHDREditing, !settings.localMaskSettings.isEmpty else { return nil }
         let plan = try photoRenderPlan(
@@ -1118,7 +1166,7 @@ final class RenderEngine {
             lut: lut,
             edge: edge,
             output: nil,
-            interactive: false,
+            interactive: interactive,
             exportLongEdge: nil,
             viewportPreview: edge != nil
         )

@@ -65,7 +65,7 @@ final class MacControlGroupTests: XCTestCase {
     func testCurrentTools() throws {
         XCTAssertTrue(EditorAdjustmentGroup.allCases.map(\.rawValue) == ["looks", "light", "color", "effects", "detail", "geometry", "hdrRendition"], "Seven stable group IDs keep their order")
         XCTAssertTrue(EditorAdjustmentGroup.allCases.map(\.defaultTool) == [.film, .exposure, .whiteBalance, .clarity, .denoise, .geometry, .hdrPeakLimit], "Each group opens its declared default tool")
-        XCTAssertTrue(EditorAdjustmentGroup.allCases.flatMap(\.tools).count == 32 && EditorAdjustmentTool.allCases.allSatisfy { $0.group.tools.contains($0) }, "One descriptor owns all thirty-two tools")
+        XCTAssertTrue(EditorAdjustmentGroup.allCases.flatMap(\.tools).count == 34 && EditorAdjustmentTool.allCases.allSatisfy { $0.group.tools.contains($0) }, "One descriptor owns all thirty-four tools")
         var navigation = EditorAdjustmentNavigation()
         navigation.selectedHSLChannel = 6
         navigation.selectGroup(.color)

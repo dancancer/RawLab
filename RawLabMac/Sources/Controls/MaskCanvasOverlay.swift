@@ -8,11 +8,14 @@ struct MaskCanvasOverlay: View {
     let imageRect: CGRect
     let sourceSize: CGSize
     let geometry: GeometrySettings
+    var spacePanActive: Bool = false
     let onPan: (CGSize) -> Void
     let onPanEnd: () -> Void
+    var onSpacePanActivity: () -> Void = {}
     let onMagnify: (CGFloat, CGPoint) -> Void
     let onScrollPan: (CGSize) -> Void
     let onHover: (CGPoint?) -> Void
+    var contextMenuProvider: ((CGPoint?) -> NSMenu?)? = nil
 
     @State private var hoverViewPoint: CGPoint?
 
@@ -29,12 +32,15 @@ struct MaskCanvasOverlay: View {
                 imageRect: imageRect,
                 sourceSize: sourceSize,
                 geometry: geometry,
+                spacePanActive: spacePanActive,
                 onHoverViewPoint: { hoverViewPoint = $0 },
                 onPan: onPan,
                 onPanEnd: onPanEnd,
+                onSpacePanActivity: onSpacePanActivity,
                 onMagnify: onMagnify,
                 onScrollPan: onScrollPan,
-                onHover: onHover
+                onHover: onHover,
+                contextMenuProvider: contextMenuProvider
             )
         }
     }
@@ -44,24 +50,26 @@ struct MaskCanvasOverlay: View {
               sourceSize.width >= 1, sourceSize.height >= 1 else { return }
 
         if model.localEditMode == .localMasks {
+            if model.maskOverlayEnabled {
+                drawLiveMaskOverlayLayer(in: &context)
+            }
             if let comp = model.selectedMaskComponent {
                 switch comp.payload {
                 case .linear(let linear):
                     drawLinearHandles(linear, in: &context)
                 case .radial(let radial):
                     drawRadialHandles(radial, in: &context)
-                case .brush(let brush):
-                    drawBrushStrokes(brush, in: &context)
-                    drawBrushCursor(in: &context)
+                case .brush:
+                    if !spacePanActive { drawBrushCursor(in: &context) }
                 case .luminanceRange, .colorRange, .lowSatProtect:
                     break
                 }
-            } else {
+            } else if !spacePanActive {
                 drawBrushCursor(in: &context)
             }
         } else if model.localEditMode == .spotHeal {
             drawSpotHealItems(in: &context)
-            drawSpotCursor(in: &context)
+            if !spacePanActive { drawSpotCursor(in: &context) }
         }
     }
 
@@ -147,29 +155,98 @@ struct MaskCanvasOverlay: View {
         }
     }
 
-    private func drawBrushStrokes(_ brush: LocalMaskBrush, in context: inout GraphicsContext) {
-        for stroke in brush.strokes {
-            guard let first = stroke.points.first else { continue }
-            var path = Path()
-            var moved = false
-            for pt in stroke.points {
-                guard let viewPt = MaskCanvasGeometry.sourcePointToView(
-                    CGPoint(x: pt.x, y: pt.y), sourceSize: sourceSize, geometry: geometry, imageRect: imageRect
-                ) else { continue }
-                if !moved {
-                    path.move(to: viewPt)
-                    moved = true
-                } else {
-                    path.addLine(to: viewPt)
+    private func drawLiveMaskOverlayLayer(in context: inout GraphicsContext) {
+        let baseImage = model.maskOverlayImage
+        let liveStroke = model.activeBrushPreview.stroke
+        guard baseImage != nil || liveStroke != nil else { return }
+
+        context.drawLayer { layerCtx in
+            layerCtx.clip(to: Path(imageRect))
+            if let baseImage {
+                let resolved = layerCtx.resolve(Image(decorative: baseImage, scale: 1))
+                layerCtx.draw(resolved, in: imageRect)
+            }
+            guard let live = liveStroke, !live.points.isEmpty else { return }
+            var viewPoints: [CGPoint] = []
+            viewPoints.reserveCapacity(live.points.count)
+            for pt in live.points {
+                if let vp = MaskCanvasGeometry.sourcePointToView(
+                    CGPoint(x: pt.x, y: pt.y),
+                    sourceSize: sourceSize,
+                    geometry: geometry,
+                    imageRect: imageRect
+                ) {
+                    viewPoints.append(vp)
                 }
             }
-            if moved && stroke.points.count > 1 {
-                context.stroke(path, with: .color(stroke.erase ? .orange.opacity(0.35) : .white.opacity(0.28)),
-                               style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-            } else if let viewPt = MaskCanvasGeometry.sourcePointToView(
-                CGPoint(x: first.x, y: first.y), sourceSize: sourceSize, geometry: geometry, imageRect: imageRect
-            ) {
-                drawPin(at: viewPt, fill: stroke.erase ? .orange : .white, size: 5, in: &context)
+            guard let firstView = viewPoints.first,
+                  let anchorSrc = live.points.first else { return }
+            let rPts = max(2.0, MaskCanvasGeometry.displayRadiusPoints(
+                sourceLongEdgeRadius: live.radius,
+                atSourcePoint: CGPoint(x: anchorSrc.x, y: anchorSrc.y),
+                sourceSize: sourceSize,
+                geometry: geometry,
+                imageRect: imageRect
+            ) ?? 12.0)
+            let innerR = max(1.0, rPts * CGFloat(max(0.0, 1.0 - live.feather / 100.0)))
+            let midR = (innerR + rPts) * 0.5
+
+            var path = Path()
+            path.move(to: firstView)
+            if viewPoints.count == 1 {
+                path.addLine(to: firstView)
+            } else {
+                for vp in viewPoints.dropFirst() {
+                    path.addLine(to: vp)
+                }
+            }
+
+            let activeLayer = model.settings.localMaskSettings.layers.first { $0.id == live.layerID }
+            let activeComp = activeLayer?.components.first { $0.id == live.componentID }
+            if let activeLayer, (!activeLayer.enabled || activeLayer.amount <= 0) {
+                return
+            }
+            if let activeComp, (!activeComp.enabled || activeComp.opacity <= 0) {
+                return
+            }
+            let enabledComponents = activeLayer?.components.filter { $0.enabled && $0.opacity > 0 } ?? []
+            let isFirstEnabled = activeComp.map { comp in enabledComponents.first?.id == comp.id } ?? true
+            let previewBehavior = EditorModel.brushStrokePreviewBehavior(
+                erase: live.erase,
+                op: activeComp?.op ?? .add,
+                componentInverted: activeComp?.inverted ?? false,
+                layerInverted: activeLayer?.inverted ?? false,
+                isFirstEnabledComponent: isFirstEnabled
+            )
+            guard !previewBehavior.isNoOp else { return }
+
+            let layerScale = (activeLayer?.amount ?? 100.0) / 100.0
+            let compScale = (activeComp?.opacity ?? 100.0) / 100.0
+            let flowScale = max(0.05, min(1.0, live.flow / 100.0) * min(1.0, max(0.15, live.density / 100.0)) * layerScale * compScale)
+            if previewBehavior.erases {
+                var eraseCtx = layerCtx
+                eraseCtx.blendMode = .destinationOut
+                eraseCtx.opacity = flowScale
+                eraseCtx.drawLayer { sub in
+                    sub.stroke(path, with: .color(.white.opacity(0.25)),
+                               style: StrokeStyle(lineWidth: rPts * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(.white.opacity(0.35)),
+                               style: StrokeStyle(lineWidth: midR * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(.white.opacity(0.65)),
+                               style: StrokeStyle(lineWidth: innerR * 2.0, lineCap: .round, lineJoin: .round))
+                }
+            } else {
+                let magenta = Color(red: 1.0, green: 0.15, blue: 0.75)
+                var paintCtx = layerCtx
+                paintCtx.opacity = 0.55 * flowScale
+                paintCtx.drawLayer { sub in
+                    sub.stroke(path, with: .color(magenta.opacity(0.22)),
+                               style: StrokeStyle(lineWidth: rPts * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(magenta.opacity(0.35)),
+                               style: StrokeStyle(lineWidth: midR * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(magenta.opacity(0.65)),
+                               style: StrokeStyle(lineWidth: innerR * 2.0, lineCap: .round, lineJoin: .round))
+                }
             }
         }
     }
@@ -188,7 +265,21 @@ struct MaskCanvasOverlay: View {
 
         let outerR = max(2.0, rPts)
         let innerR = max(1.0, outerR * CGFloat(max(0.0, 1.0 - model.maskBrushFeather / 100.0)))
-        let ringColor: Color = model.maskBrushErase ? .orange : .white
+        let activeLayer = model.selectedMaskLayer
+        let activeComp: LocalMaskComponent? = {
+            if let comp = model.selectedMaskComponent, comp.kind == .brush { return comp }
+            return activeLayer?.components.first { $0.kind == .brush }
+        }()
+        let enabledComponents = activeLayer?.components.filter { $0.enabled && $0.opacity > 0 } ?? []
+        let isFirstEnabled = activeComp.map { comp in enabledComponents.first?.id == comp.id } ?? true
+        let cursorErases = EditorModel.brushStrokePreviewBehavior(
+            erase: model.maskBrushErase,
+            op: activeComp?.op ?? .add,
+            componentInverted: activeComp?.inverted ?? false,
+            layerInverted: activeLayer?.inverted ?? false,
+            isFirstEnabledComponent: isFirstEnabled
+        ).erases
+        let ringColor: Color = cursorErases ? .orange : .white
 
         let outerRect = CGRect(x: hover.x - outerR, y: hover.y - outerR, width: outerR * 2, height: outerR * 2)
         context.stroke(Path(ellipseIn: outerRect), with: .color(.black.opacity(0.6)), lineWidth: 2.2)
@@ -290,12 +381,15 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
     var imageRect: CGRect
     var sourceSize: CGSize
     var geometry: GeometrySettings
+    var spacePanActive: Bool
     var onHoverViewPoint: (CGPoint?) -> Void
     var onPan: (CGSize) -> Void
     var onPanEnd: () -> Void
+    var onSpacePanActivity: () -> Void
     var onMagnify: (CGFloat, CGPoint) -> Void
     var onScrollPan: (CGSize) -> Void
     var onHover: (CGPoint?) -> Void
+    var contextMenuProvider: ((CGPoint?) -> NSMenu?)?
 
     func makeNSView(context: Context) -> InteractionNSView { InteractionNSView() }
 
@@ -307,9 +401,10 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         view.cancelAllInteractions()
     }
 
-    final class InteractionNSView: NSView {
+    final class InteractionNSView: NSView, MacPhotoCanvasResponder {
         enum DragMode {
             case none
+            case spacePan(origin: CGPoint)
             case linearStart(layerID: String, compID: String)
             case linearEnd(layerID: String, compID: String)
             case linearMove(layerID: String, compID: String, startOrigin: LocalMaskPoint, endOrigin: LocalMaskPoint, pointerOrigin: CGPoint)
@@ -331,10 +426,20 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         override var isFlipped: Bool { true }
         override var acceptsFirstResponder: Bool { true }
 
+        private var isSpacePanning: Bool {
+            if case .spacePan = dragMode { return true }
+            return false
+        }
+
         func configure(_ next: MaskCanvasInteractionView) {
             let needsCursorReset = owner?.imageRect != next.imageRect ||
+                owner?.spacePanActive != next.spacePanActive ||
                 owner?.model.maskRangeEyedropperActive != next.model.maskRangeEyedropperActive ||
                 owner?.model.localEditMode != next.model.localEditMode
+            if owner?.spacePanActive == true && !next.spacePanActive && isSpacePanning {
+                dragMode = .none
+                next.onPanEnd()
+            }
             owner = next
             if needsCursorReset {
                 window?.invalidateCursorRects(for: self)
@@ -346,9 +451,24 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             guard let owner, owner.imageRect.width > 0, owner.imageRect.height > 0 else { return }
             let clipped = owner.imageRect.intersection(bounds)
             guard !clipped.isEmpty else { return }
-            if owner.model.maskRangeEyedropperActive {
+            if owner.spacePanActive {
+                addCursorRect(clipped, cursor: isSpacePanning ? .closedHand : .openHand)
+            } else if owner.model.maskRangeEyedropperActive {
                 addCursorRect(clipped, cursor: .crosshair)
             }
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard let owner, let provider = owner.contextMenuProvider else { return super.menu(for: event) }
+            let pt = convert(event.locationInWindow, from: nil)
+            let normPoint: CGPoint?
+            if owner.imageRect.contains(pt), let outNorm = MaskCanvasGeometry.outputNorm(fromViewPoint: pt, imageRect: owner.imageRect) {
+                normPoint = MaskCanvasGeometry.clampedOutputNorm(outNorm)
+            } else {
+                normPoint = nil
+            }
+            cancelAllInteractions()
+            return provider(normPoint)
         }
 
         override func updateTrackingAreas() {
@@ -399,18 +519,25 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
-            case .none:
+            case .none, .spacePan:
                 break
             }
             dragMode = .none
             owner?.onHoverViewPoint(nil)
             owner?.onHover(nil)
             owner?.onPanEnd()
+            window?.invalidateCursorRects(for: self)
         }
 
         override func cancelOperation(_ sender: Any?) {
             if owner?.model.maskRangeEyedropperActive == true {
                 owner?.model.cancelMaskRangeEyedropper()
+            }
+            if case .maskBrush = dragMode {
+                dragMode = .none
+                owner?.model.cancelMaskBrushStroke()
+            } else if owner?.model.isMaskBrushStrokeActive == true {
+                owner?.model.cancelMaskBrushStroke()
             }
             cancelAllInteractions()
         }
@@ -436,6 +563,12 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             let pt = convert(event.locationInWindow, from: nil)
             owner.onHoverViewPoint(pt)
             window?.makeFirstResponder(self)
+
+            if owner.spacePanActive {
+                dragMode = .spacePan(origin: pt)
+                window?.invalidateCursorRects(for: self)
+                return
+            }
 
             if owner.model.localEditMode == .localMasks {
                 if owner.model.maskRangeEyedropperActive {
@@ -465,7 +598,8 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                             return
                         }
                     case .brush:
-                        if let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
+                        if owner.imageRect.contains(pt),
+                           let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
                             if owner.model.beginMaskBrushStroke(at: LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y))) {
                                 dragMode = .maskBrush
                                 return
@@ -475,7 +609,8 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                         break
                     }
                 } else {
-                    if let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
+                    if owner.imageRect.contains(pt),
+                       let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) {
                         if owner.model.beginMaskBrushStroke(at: LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y))) {
                             dragMode = .maskBrush
                             return
@@ -505,10 +640,18 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             guard let owner else { return }
             let pt = convert(event.locationInWindow, from: nil)
             owner.onHoverViewPoint(pt)
+            if case .spacePan(let origin) = dragMode {
+                let delta = CGSize(width: pt.x - origin.x, height: pt.y - origin.y)
+                if hypot(delta.width, delta.height) >= 1.5 {
+                    owner.onSpacePanActivity()
+                }
+                owner.onPan(delta)
+                return
+            }
             guard let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) else { return }
 
             switch dragMode {
-            case .none:
+            case .none, .spacePan:
                 break
             case .linearStart(let lid, let cid):
                 let nextPt = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.coordRange)
@@ -605,6 +748,11 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
+            case .spacePan:
+                owner?.onPanEnd()
+                dragMode = .none
+                window?.invalidateCursorRects(for: self)
+                return
             case .none:
                 break
             }

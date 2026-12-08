@@ -41,6 +41,9 @@ sealed interface AdjustmentPresetAction {
     data class ApplyMultiple(val preset: AdjustmentPreset) : AdjustmentPresetAction
 }
 
+internal fun canCreatePresetFromEditor(controlsEnabled: Boolean, lookDegraded: Boolean): Boolean =
+    controlsEnabled && !lookDegraded
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = false, onClose: () -> Unit,
@@ -99,7 +102,10 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
                     val validName = AdjustmentPreset.normalizedName(name).isNotEmpty()
-                    if (creating) AdjustmentScopeEditor(stringResource(R.string.preset_save), "preset-save", validName && editor.controlsEnabled,
+                    if (creating) AdjustmentScopeEditor(
+                        stringResource(R.string.preset_save),
+                        "preset-save",
+                        validName && canCreatePresetFromEditor(editor.controlsEnabled, editor.lookDegraded),
                         allowed = editor.adjustmentTransferFields,
                         previewCapture = model::previewAdjustmentPayload, lookName = model::adjustmentSummaryLookName) { scope ->
                         val savedName = name
@@ -122,8 +128,11 @@ internal fun AdjustmentPresetSheet(model: EditorViewModel, saving: Boolean = fal
                         Text(stringResource(R.string.cancel))
                     }
                 } else {
-                    Button(onClick = { onRequest(AdjustmentPresetAction.Save) }, enabled = loaded && editor.controlsEnabled,
-                        modifier = Modifier.testTag("preset-create")) { Text(stringResource(R.string.preset_create)) }
+                    Button(
+                        onClick = { onRequest(AdjustmentPresetAction.Save) },
+                        enabled = loaded && canCreatePresetFromEditor(editor.controlsEnabled, editor.lookDegraded),
+                        modifier = Modifier.testTag("preset-create"),
+                    ) { Text(stringResource(R.string.preset_create)) }
                     if (loaded && presets.isEmpty() && unreadable.isEmpty()) {
                         Text(stringResource(R.string.preset_empty), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.preset_empty_hint))

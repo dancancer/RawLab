@@ -83,7 +83,7 @@ public partial class MainWindow
         var overlays = hdrOverlayElements ??=
         [
             NeutralLabel, FilmLabel, InfoOverlay, LibraryOverlay, BusyIndicator, HslTargetBanner,
-            ExternalReloadBanner, CanvasErrorBanner, CanvasEmptyStatus, UpdateLockBanner, InspectionOverlayChip, InspectionHud
+            ExternalReloadBanner, LookDegradedBanner, CanvasErrorBanner, CanvasEmptyStatus, UpdateLockBanner, InspectionOverlayChip, InspectionHud
         ];
         var resultPresented = false;
         void Present(HDRSurface surface, PhotoCanvas canvas, HDRFloatImage? image, HDRFloatImage? reference)
@@ -300,6 +300,13 @@ public partial class MainWindow
         finally { documentController.Syncing = previousSyncing; }
         HdrLookNotice.Text = previewController.HdrLookError ?? "";
         HdrLookNotice.Visibility = string.IsNullOrEmpty(previewController.HdrLookError) ? Visibility.Collapsed : Visibility.Visible;
+        if (hdr != null)
+        {
+            var inspectorLookTitle = inspectorController.InspectorLookTitle(documentController.Settings, documentController.Lut);
+            InspectorLook.Text = inspectorLookTitle;
+            InspectorLook.ToolTip = inspectorLookTitle;
+            InspectorLookButton.ToolTip = inspectorLookTitle;
+        }
     }
 
     private Task ApplyInlineHDRLookAsync(Func<HDRSettings, HDRSettings> load) =>

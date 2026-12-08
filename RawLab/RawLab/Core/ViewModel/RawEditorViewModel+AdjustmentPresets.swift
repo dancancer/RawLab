@@ -82,6 +82,9 @@ extension RawEditorViewModel {
     }
 
     func previewAdjustmentPayload(scope: AdjustmentTransferScope, settings: RawSettings) throws -> AdjustmentTransferPayload {
+        guard isLookAvailable(for: settings) else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier(for: settings))
+        }
         guard let source = editorEditSource, let record = loadedEditRecord,
               record.identity == source.identity,
               adjustmentTargetIsCurrent(source.identity.key) else { throw AdjustmentTransferError.draftRequiresPreflight }
@@ -104,6 +107,9 @@ extension RawEditorViewModel {
     }
 
     func capturePresetAdjustments(scope: AdjustmentTransferScope, settings: RawSettings) throws -> AdjustmentTransferPayload {
+        guard isLookAvailable(for: settings) else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier(for: settings))
+        }
         guard let source = editorEditSource, adjustmentSession != nil,
               adjustmentTargetIsCurrent(source.identity.key) else { throw AdjustmentTransferError.draftRequiresPreflight }
         guard let expected = loadedEditRecord, expected.identity == source.identity else {

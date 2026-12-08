@@ -145,7 +145,7 @@ void Pipeline::releaseWorkspaces() noexcept {
         fieldCaches_->localMaskCache.reset();
     }
     if (viewportCache_) {
-        viewportCache_->roiGuideCache = {};
+        viewportCache_->clearRoiCaches();
         clearViewportRawCache();
     }
     if (runtime_) {
@@ -161,7 +161,7 @@ void Pipeline::releaseCaches() noexcept {
         fieldCaches_->lastSourceIdentityKey = 0;
     }
     if (viewportCache_) {
-        viewportCache_->roiGuideCache = {};
+        viewportCache_->clearRoiCaches();
         clearViewportRawCache();
     }
     if (runtime_) {
@@ -295,7 +295,7 @@ void Pipeline::syncSourceIdentityKey(uint64_t key) {
         fieldCaches_->localMaskCache.reset();
         fieldCaches_->spotHealCache.reset();
         if (viewportCache_) {
-            viewportCache_->roiGuideCache = {};
+            viewportCache_->clearRoiCaches();
         }
         fieldCaches_->lastSourceIdentityKey = key;
         if (runtime_) {

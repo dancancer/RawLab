@@ -1,5 +1,33 @@
 import Foundation
 
+public enum MobileEditorGroupItem: Equatable, Hashable, Identifiable, Sendable {
+    case adjustment(EditorAdjustmentGroup)
+    case local
+
+    public static var allPossibleCases: [Self] {
+        EditorAdjustmentGroup.allCases.map(Self.adjustment) + [.local]
+    }
+
+    public var id: String {
+        switch self {
+        case .adjustment(let group): return group.rawValue
+        case .local: return "local"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .adjustment(let group): return group.title
+        case .local: return L10n.text("局部")
+        }
+    }
+
+    public var adjustmentGroup: EditorAdjustmentGroup? {
+        if case .adjustment(let group) = self { return group }
+        return nil
+    }
+}
+
 public enum EditorLayoutPolicy {
     public static func usesSidePanel(width: Double, height: Double, accessibility: Bool) -> Bool {
         !accessibility && width >= 600 && width > height
@@ -27,11 +55,28 @@ public enum EditorLayoutPolicy {
         side ? nil : (accessibility ? 148 : 116)
     }
 
+    public static func toolGridVisibleRows(accessibility: Bool, itemCount: Int) -> Int {
+        let columns = toolGridColumns(accessibility: accessibility)
+        let totalRows = max(1, Int(ceil(Double(itemCount) / Double(columns))))
+        let maxRows = accessibility ? 2 : 3
+        return min(maxRows, totalRows)
+    }
+
+    public static func toolGridShowsScrollIndicators(side: Bool, accessibility: Bool, itemCount: Int) -> Bool {
+        guard !side else { return false }
+        let columns = toolGridColumns(accessibility: accessibility)
+        let totalRows = max(1, Int(ceil(Double(itemCount) / Double(columns))))
+        return totalRows > toolGridVisibleRows(accessibility: accessibility, itemCount: itemCount)
+    }
+
     public static func toolGridHeight(side: Bool, accessibility: Bool, itemCount: Int) -> Double? {
         guard !side else { return nil }
-        let columns = toolGridColumns(accessibility: accessibility)
-        let rows = min(2, max(1, Int(ceil(Double(itemCount) / Double(columns)))))
-        return rows == 1 ? (accessibility ? 76 : 60) : (accessibility ? 148 : 116)
+        let rows = toolGridVisibleRows(accessibility: accessibility, itemCount: itemCount)
+        switch rows {
+        case 1: return accessibility ? 76 : 60
+        case 2: return accessibility ? 148 : 116
+        default: return accessibility ? 148 : 172
+        }
     }
 
     public static func editorToolHeight(accessibility: Bool, bodyLineHeight: Double, standardHeight: Double) -> Double {
@@ -59,6 +104,14 @@ public enum EditorLayoutPolicy {
     public static func mobileEditorGroups(isHDREditing: Bool) -> [EditorAdjustmentGroup] {
         let base: [EditorAdjustmentGroup] = [.looks, .light, .color, .detail, .geometry, .effects]
         return isHDREditing ? base + [.hdrRendition] : base
+    }
+
+    public static func mobileEditorGroupItems(isHDREditing: Bool) -> [MobileEditorGroupItem] {
+        let base: [MobileEditorGroupItem] = [
+            .adjustment(.looks), .adjustment(.light), .adjustment(.color),
+            .adjustment(.detail), .adjustment(.geometry), .adjustment(.effects), .local
+        ]
+        return isHDREditing ? base + [.adjustment(.hdrRendition)] : base
     }
 
     public static func mobileEditorTools(for group: EditorAdjustmentGroup) -> [EditorToolSelection] {

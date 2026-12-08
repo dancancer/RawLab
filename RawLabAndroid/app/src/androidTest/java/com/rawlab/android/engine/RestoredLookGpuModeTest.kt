@@ -69,8 +69,9 @@ class RestoredLookGpuModeTest {
             assertTrue(state.photo!!.file.canonicalPath.startsWith(application.cacheDir.canonicalPath + File.separator))
             assertEquals(settings, state.edits)
             assertEquals(EditSaveState.RESTORED, state.saveState)
+            assertTrue(state.lookDegraded)
             assertNotNull(state.error)
-            assertNull(state.preview)
+            assertNotNull(state.preview)
             val after = reports()
             assertEquals("The log cursor must remain intact", before, after.take(before.size))
             assertEquals("Observe the actual validation frame, not a later session probe", listOf(

@@ -105,7 +105,8 @@ extension RawEditorViewModel {
             return nil
         }
         if lutID.hasPrefix("recipe-lut:") { return MasterRecipe.recipe(for: String(lutID.dropFirst("recipe-lut:".count)))?.lutURL() }
-        return lutMap[lutID]?.sourceURL
+        guard let url = lutMap[lutID]?.sourceURL, FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+        return url
     }
 
     func renameLook(id: String, name: String) {

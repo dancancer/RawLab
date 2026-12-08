@@ -48,7 +48,7 @@ struct QuickPresetView: View {
             .accessibilityIdentifier("preset.quick.manage")
         Button(L10n.text("保存当前调整为预设…")) {
             model.preparePresetAction { model.requestAdjustmentSheet(.presets, savingPreset: true) }
-        }.disabled(!model.canUsePresetPhoto || model.quickPresetState.isPreparing || libraryError != nil)
+        }.disabled(!model.canCapturePresetPhoto || model.quickPresetState.isPreparing || libraryError != nil)
             .accessibilityIdentifier("preset.quick.create")
     }
 

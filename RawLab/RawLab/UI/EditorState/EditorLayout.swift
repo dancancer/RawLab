@@ -6,6 +6,9 @@ extension ContentView {
     var mobileEditorGroups: [EditorAdjustmentGroup] {
         EditorLayoutPolicy.mobileEditorGroups(isHDREditing: settings.isHDREditing)
     }
+    var mobileEditorGroupItems: [MobileEditorGroupItem] {
+        EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: settings.isHDREditing)
+    }
     var mobileEditorTools: [EditorToolSelection] {
         EditorLayoutPolicy.mobileEditorTools(for: selectedGroup)
     }
@@ -35,9 +38,9 @@ extension ContentView {
 
     var groupNavigationButtonWidth: CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .caption1)
-        return EditorAdjustmentGroup.allCases.map { group in
+        return MobileEditorGroupItem.allPossibleCases.map { item in
             for width in stride(from: CGFloat(44), through: 240, by: 2) {
-                if groupTextMetrics(group.title, width: width, font: font).lines <= 2 { return width }
+                if groupTextMetrics(item.title, width: width, font: font).lines <= 2 { return width }
             }
             return CGFloat(240)
         }.max() ?? 44
@@ -46,7 +49,7 @@ extension ContentView {
     var groupNavigationButtonHeight: CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .caption1)
         let width = groupNavigationButtonWidth
-        let textHeight = EditorAdjustmentGroup.allCases.map {
+        let textHeight = MobileEditorGroupItem.allPossibleCases.map {
             groupTextMetrics($0.title, width: width, font: font, lineLimit: 2).height
         }.max() ?? 0
         return max(44, ceil(textHeight) + 8)
@@ -122,51 +125,11 @@ extension ContentView {
                 Divider().opacity(photoViewing.previewOnly ? 0 : 1)
                 VStack(spacing: 0) {
                     if !isTool {
-                        let itemCount = mobileEditorTools.count + (selectedGroup == .looks ? 1 : (selectedGroup == .effects ? 2 : 0))
-                        ScrollView {
+                        let isLocalGroup = coordinator.localGroupSelected && !settings.isHDREditing
+                        let itemCount = isLocalGroup ? 2 : (mobileEditorTools.count + (selectedGroup == .looks ? 1 : 0))
+                        ScrollView(showsIndicators: EditorLayoutPolicy.toolGridShowsScrollIndicators(side: side, accessibility: accessibility, itemCount: itemCount)) {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: EditorLayoutPolicy.toolGridColumns(accessibility: accessibility)), spacing: 4) {
-                                ForEach(mobileEditorTools, id: \.self) { tool in
-                                    let disabledByMode = (settings.isHDREditing && !supportsHDR(tool)) ||
-                                        (tool == .lens && usesNormalX3f) ||
-                                        (tool == .adjustment(.temperature) && !settings.isHDREditing &&
-                                            ((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) ||
-                                             (viewModel.sourceKind == .raster && workingSettings.masterRecipeID != nil)))
-                                    let tileTitle = settings.isHDREditing && tool == .film ? L10n.text("外观") : tool.title
-                                    ZStack {
-                                        Button { coordinator.geometryPerspective = false; coordinator.geometryRotation = false; selectEditorTool(tool) } label: {
-                                            VStack(spacing: 4) {
-                                                Image(systemName: tool.symbol).font(.system(size: 21)).frame(height: 24)
-                                                Text(tileTitle).font(.caption).multilineTextAlignment(.center)
-                                                Circle().fill(resetModified(.tool(tool)) ? Color.yellow : .clear).frame(width: 3, height: 3)
-                                            }.frame(maxWidth: .infinity, minHeight: EditorLayoutPolicy.toolGridMinRowHeight(accessibility: accessibility)).contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(editorBusy || disabledByMode)
-                                        .opacity(!editorBusy && disabledByMode ? 0.38 : 1)
-                                        .accessibilityLabel(tileTitle).accessibilityValue(editorToolAccessibilityValue(tool))
-                                        .accessibilityIdentifier("tool.\(tool.stableID)")
-                                        if disabledByMode, !editorBusy, let reason = toolUnavailableReason(tool) {
-                                            Color.clear
-                                                .contentShape(Rectangle())
-                                                .onTapGesture { coordinator.showToolNotice(reason) }
-                                                .accessibilityHidden(true)
-                                        }
-                                    }
-                                }
-                                if selectedGroup == .looks {
-                                    Button(action: showQuickPresets) {
-                                        VStack(spacing: 4) {
-                                            Image(systemName: "bookmark").font(.system(size: 21)).frame(height: 24)
-                                            Text(L10n.text("我的预设")).font(.caption).multilineTextAlignment(.center)
-                                            Circle().fill(Color.clear).frame(width: 3, height: 3)
-                                        }.frame(maxWidth: .infinity, minHeight: EditorLayoutPolicy.toolGridMinRowHeight(accessibility: accessibility)).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(editorBusy)
-                                    .accessibilityLabel(L10n.text("我的预设"))
-                                    .accessibilityIdentifier("tool.presets")
-                                }
-                                if selectedGroup == .effects {
+                                if isLocalGroup {
                                     localWorkspaceTile(
                                         title: L10n.text("局部蒙版"),
                                         symbol: "theatermask.and.paintbrush",
@@ -183,10 +146,52 @@ extension ContentView {
                                         identifier: "tool.spotHeal",
                                         tool: .spotHeal
                                     )
+                                } else {
+                                    ForEach(mobileEditorTools, id: \.self) { tool in
+                                        let disabledByMode = (settings.isHDREditing && !supportsHDR(tool)) ||
+                                            (tool == .lens && usesNormalX3f) ||
+                                            (tool == .adjustment(.temperature) && !settings.isHDREditing &&
+                                                ((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) ||
+                                                 (viewModel.sourceKind == .raster && workingSettings.masterRecipeID != nil)))
+                                        let tileTitle = settings.isHDREditing && tool == .film ? L10n.text("外观") : tool.title
+                                        ZStack {
+                                            Button { coordinator.geometryPerspective = false; coordinator.geometryRotation = false; selectEditorTool(tool) } label: {
+                                                VStack(spacing: 4) {
+                                                    Image(systemName: tool.symbol).font(.system(size: 21)).frame(height: 24)
+                                                    Text(tileTitle).font(.caption).multilineTextAlignment(.center)
+                                                    Circle().fill(resetModified(.tool(tool)) ? Color.yellow : .clear).frame(width: 3, height: 3)
+                                                }.frame(maxWidth: .infinity, minHeight: EditorLayoutPolicy.toolGridMinRowHeight(accessibility: accessibility)).contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(editorBusy || disabledByMode)
+                                            .opacity(!editorBusy && disabledByMode ? 0.38 : 1)
+                                            .accessibilityLabel(tileTitle).accessibilityValue(editorToolAccessibilityValue(tool))
+                                            .accessibilityIdentifier("tool.\(tool.stableID)")
+                                            if disabledByMode, !editorBusy, let reason = toolUnavailableReason(tool) {
+                                                Color.clear
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture { coordinator.showToolNotice(reason) }
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
+                                    }
+                                    if selectedGroup == .looks {
+                                        Button(action: showQuickPresets) {
+                                            VStack(spacing: 4) {
+                                                Image(systemName: "bookmark").font(.system(size: 21)).frame(height: 24)
+                                                Text(L10n.text("我的预设")).font(.caption).multilineTextAlignment(.center)
+                                                Circle().fill(Color.clear).frame(width: 3, height: 3)
+                                            }.frame(maxWidth: .infinity, minHeight: EditorLayoutPolicy.toolGridMinRowHeight(accessibility: accessibility)).contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(editorBusy)
+                                        .accessibilityLabel(L10n.text("我的预设"))
+                                        .accessibilityIdentifier("tool.presets")
+                                    }
                                 }
                             }.padding(.horizontal, 8).padding(.vertical, 4)
                         }.frame(height: EditorLayoutPolicy.toolGridHeight(side: side, accessibility: accessibility, itemCount: itemCount).map { CGFloat($0) })
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedGroup)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isLocalGroup ? "local" : selectedGroup.rawValue)
                             .accessibilityIdentifier("editor.tools")
                         groupNavigation(side: false, singleLine: true, availableWidth: side ? panelWidth : size.width)
                     } else {
@@ -316,7 +321,7 @@ extension ContentView {
                         Menu(L10n.text("对比方式")) { comparisonModeMenu }.disabled(geometrySelected)
                             .accessibilityIdentifier("editor.compare.mode")
                         Toggle(L10n.text("直方图"), isOn: $coordinator.histogramExpanded)
-                        Button(L10n.text("照片信息")) { coordinator.photoInfoMode = coordinator.photoInfoMode.next }
+                        Menu(L10n.text("照片信息")) { photoInfoModeMenu }
                             .accessibilityIdentifier("editor.photoInfo").accessibilityValue(coordinator.photoInfoMode.title)
                         Button(L10n.text("纯预览")) { coordinator.photoViewing.togglePreview(isDraft: geometrySelected) }
                         Button(L10n.text("照片处理设置")) { coordinator.presentProcessingContext() }
@@ -340,6 +345,7 @@ extension ContentView {
             toolWorkspaceOpen: toolWorkspaceOpen,
             quickPresetsVisible: viewModel.quickPresetsVisible,
             selectedGroup: selectedGroup,
+            localGroupSelected: coordinator.localGroupSelected && !settings.isHDREditing,
             currentTool: currentEditorTool,
             workspaceTool: currentWorkspaceTool,
             hslChannel: hslChannel,
@@ -349,8 +355,11 @@ extension ContentView {
             isModified: resetModified,
             isLocalModified: { scope in
                 switch scope {
-                case .localMasks: return !workingSettings.localMaskSettings.isEmpty
-                case .spotHeal: return !workingSettings.spotHealSettings.isEmpty
+                case .localMasks: return !settings.isHDREditing && !workingSettings.localMaskSettings.isEmpty
+                case .spotHeal: return !settings.isHDREditing && !workingSettings.spotHealSettings.isEmpty
+                case .allLocal:
+                    return !settings.isHDREditing &&
+                        (!workingSettings.localMaskSettings.isEmpty || !workingSettings.spotHealSettings.isEmpty)
                 case .shared(let shared): return resetModified(shared)
                 }
             }

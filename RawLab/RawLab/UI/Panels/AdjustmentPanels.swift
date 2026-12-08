@@ -77,16 +77,21 @@ extension ContentView {
                 onEditingChanged: setSliderEditing, onCancelled: cancelSliderInteraction)
                 .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .hsl {
-            VStack(spacing: 8) {
-                if coordinator.hslTargetEnabled { HSLTargetControls(enabled: $coordinator.hslTargetEnabled, axis: $coordinator.hslTargetAxis,
-                    sample: coordinator.hslTargetInteraction.selection, waiting: coordinator.hslTargetInteraction.isWaiting,
-                    notice: coordinator.hslTargetNotice, onCancel: cancelHSLTarget).padding(.horizontal, 16) }
-                IOSHSLMixer(settings: Binding(get: { workingSettings.editingHSLSettings }, set: { workingSettings.editingHSLSettings = $0 }),
-                    onEditingChanged: { editing in
-                        if editing { cancelHSLTarget() }
-                        setSliderEditing(editing)
-                    }, channel: $coordinator.hslChannel)
-            }.disabled(!viewModel.hasImage || editingLocked)
+            IOSHSLMixer(
+                settings: Binding(get: { workingSettings.editingHSLSettings }, set: { workingSettings.editingHSLSettings = $0 }),
+                onEditingChanged: { editing in
+                    if editing { cancelHSLTarget() }
+                    setSliderEditing(editing)
+                },
+                channel: $coordinator.hslChannel,
+                targetEnabled: $coordinator.hslTargetEnabled,
+                targetAxis: $coordinator.hslTargetAxis,
+                targetSample: coordinator.hslTargetInteraction.selection,
+                targetWaiting: coordinator.hslTargetInteraction.isWaiting,
+                targetNotice: coordinator.hslTargetNotice,
+                onCancelTarget: cancelHSLTarget
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .vignette || selectedAdjustment == .grain {
             let isGrain = selectedAdjustment == .grain
             IOSPhotoEffectsControls(
@@ -110,13 +115,21 @@ extension ContentView {
                     get: { workingSettings.effectSettings.grainFormatPreset },
                     set: { workingSettings.applyGrainFormatPreset($0) }
                 ),
-                filmOptics: Binding(
-                    get: { workingSettings.filmOpticsSettings },
-                    set: { workingSettings.filmOpticsSettings = $0 }
-                )
+                scopeIdentity: viewModel.sourceRevision
             )
                 .padding(.horizontal, 16)
                 .disabled(!viewModel.hasImage || editingLocked)
+        } else if (coordinator.selectedColorScienceTool == .halation || coordinator.selectedColorScienceTool == .bloom) && !workingSettings.isHDREditing {
+            IOSFilmOpticsPanel(
+                isHalation: coordinator.selectedColorScienceTool == .halation,
+                filmOptics: Binding(
+                    get: { workingSettings.filmOpticsSettings },
+                    set: { workingSettings.filmOpticsSettings = $0 }
+                ),
+                onEditingChanged: setSliderEditing
+            )
+            .padding(.horizontal, 16)
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .noiseReduction && !workingSettings.isHDREditing {
             IOSDenoiseControls(settings: Binding(
                 get: { workingSettings.denoise },

@@ -45,6 +45,8 @@ public sealed class InspectorExpansionPolicyTests
             EditorAdjustmentTool.BwMixer,
             EditorAdjustmentTool.CameraCalibration,
             EditorAdjustmentTool.Texture,
+            EditorAdjustmentTool.Halation,
+            EditorAdjustmentTool.Bloom,
             EditorAdjustmentTool.Lens
         };
 
@@ -57,6 +59,7 @@ public sealed class InspectorExpansionPolicyTests
         Assert.False(InspectorExpansionRules.IsToolAvailableInHdr((EditorAdjustmentTool)999));
 
         Assert.Equal("exclusive", InspectorExpansionRules.Serialize(InspectorExpansionMode.Exclusive));
+        Assert.Equal("groupExclusive", InspectorExpansionRules.Serialize(InspectorExpansionMode.GroupExclusive));
         Assert.Equal("multiByType", InspectorExpansionRules.Serialize(InspectorExpansionMode.MultiByType));
 
         Assert.Equal(InspectorExpansionMode.Exclusive, InspectorExpansionRules.Parse(null));
@@ -65,6 +68,9 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(InspectorExpansionMode.Exclusive, InspectorExpansionRules.Parse("exclusive"));
         Assert.Equal(InspectorExpansionMode.Exclusive, InspectorExpansionRules.Parse("EXCLUSIVE"));
         Assert.Equal(InspectorExpansionMode.Exclusive, InspectorExpansionRules.Parse("unknown-mode"));
+        Assert.Equal(InspectorExpansionMode.GroupExclusive, InspectorExpansionRules.Parse("groupExclusive"));
+        Assert.Equal(InspectorExpansionMode.GroupExclusive, InspectorExpansionRules.Parse("GROUPEXCLUSIVE"));
+        Assert.Equal(InspectorExpansionMode.GroupExclusive, InspectorExpansionRules.Parse("group_exclusive"));
         Assert.Equal(InspectorExpansionMode.MultiByType, InspectorExpansionRules.Parse("multiByType"));
         Assert.Equal(InspectorExpansionMode.MultiByType, InspectorExpansionRules.Parse("MultiByType"));
         Assert.Equal(InspectorExpansionMode.MultiByType, InspectorExpansionRules.Parse("  MULTIBYTYPE  "));
@@ -605,6 +611,124 @@ public sealed class InspectorExpansionPolicyTests
             Assert.False(inspector.IsMultiExpandActive);
             Assert.NotNull(inspector.ExpandedGroup);
             Assert.True(inspector.IsToolExpanded(inspector.CurrentTool));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void GroupExclusiveKeepsSingleMajorGroupWhileCoExpandingAndRememberingSubTools()
+    {
+        var state = new InspectorExpansionState();
+        var (seededGroup, seededTool) = state.SetMode(
+            InspectorExpansionMode.GroupExclusive,
+            EditorAdjustmentGroup.Light,
+            EditorAdjustmentTool.Exposure,
+            inModalMode: false);
+
+        Assert.Equal(InspectorExpansionMode.GroupExclusive, state.Mode);
+        Assert.Equal(EditorAdjustmentGroup.Light, seededGroup);
+        Assert.Equal(EditorAdjustmentTool.Exposure, seededTool);
+        Assert.Equal(new[] { EditorAdjustmentGroup.Light }, state.ExpandedGroups.ToArray());
+
+        // Co-expand Contrast and ToneCurve inside Light while Light remains the sole expanded group.
+        Assert.True(state.ToggleTool(EditorAdjustmentTool.Contrast, isHdrEditing: false));
+        Assert.True(state.ToggleTool(EditorAdjustmentTool.ToneCurve, isHdrEditing: false));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Exposure, EditorAdjustmentGroup.Light, EditorAdjustmentTool.ToneCurve));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Contrast, EditorAdjustmentGroup.Light, EditorAdjustmentTool.ToneCurve));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.ToneCurve, EditorAdjustmentGroup.Light, EditorAdjustmentTool.ToneCurve));
+
+        // Switching to Color collapses Light as the active major group while co-expanding WhiteBalance + Hsl inside Color.
+        var switchColor = state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
+        Assert.True(switchColor.Expanded);
+        Assert.Equal(new[] { EditorAdjustmentGroup.Color }, state.ExpandedGroups.ToArray());
+        Assert.False(state.IsGroupExpanded(EditorAdjustmentGroup.Light, EditorAdjustmentGroup.Color));
+        Assert.False(state.IsToolExpanded(EditorAdjustmentTool.ToneCurve, EditorAdjustmentGroup.Color, EditorAdjustmentTool.WhiteBalance));
+        Assert.True(state.ToggleTool(EditorAdjustmentTool.Hsl, isHdrEditing: false));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.WhiteBalance, EditorAdjustmentGroup.Color, EditorAdjustmentTool.Hsl));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Hsl, EditorAdjustmentGroup.Color, EditorAdjustmentTool.Hsl));
+
+        // Returning to Light restores Light's previously co-expanded sub-tools (Exposure + Contrast + ToneCurve).
+        var returnLight = state.ToggleGroup(EditorAdjustmentGroup.Light, isHdrEditing: false);
+        Assert.True(returnLight.Expanded);
+        Assert.NotNull(returnLight.PrimaryTool);
+        Assert.Equal(new[] { EditorAdjustmentGroup.Light }, state.ExpandedGroups.ToArray());
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Exposure, EditorAdjustmentGroup.Light, returnLight.PrimaryTool!.Value));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Contrast, EditorAdjustmentGroup.Light, returnLight.PrimaryTool!.Value));
+        Assert.True(state.IsToolExpanded(EditorAdjustmentTool.ToneCurve, EditorAdjustmentGroup.Light, returnLight.PrimaryTool!.Value));
+    }
+
+    [Fact]
+    public void MultiByTypeCollapsingLastOpenToolInActiveGroupFallsBackToAnotherExpandedGroup()
+    {
+        var state = new InspectorExpansionState();
+        state.SetMode(
+            InspectorExpansionMode.MultiByType,
+            EditorAdjustmentGroup.Light,
+            EditorAdjustmentTool.ToneCurve,
+            inModalMode: false);
+
+        state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
+        state.ToggleTool(EditorAdjustmentTool.Hsl, EditorAdjustmentTool.WhiteBalance, isHdrEditing: false);
+        Assert.Equal(EditorAdjustmentGroup.Color, state.PrimaryGroup);
+
+        // Collapsing a non-active tool in another group keeps active PrimaryGroup and ActiveTool unchanged.
+        state.ToggleGroup(EditorAdjustmentGroup.Effects, isHdrEditing: false);
+        state.ToggleTool(EditorAdjustmentTool.Vignette, EditorAdjustmentTool.Clarity, isHdrEditing: false);
+        var collapseInactive = state.ToggleTool(EditorAdjustmentTool.Hsl, EditorAdjustmentTool.Vignette, isHdrEditing: false);
+        Assert.False(collapseInactive.Expanded);
+        Assert.Equal(EditorAdjustmentGroup.Effects, collapseInactive.PrimaryGroup);
+        Assert.Equal(EditorAdjustmentTool.Vignette, collapseInactive.ActiveTool);
+
+        // Re-activate Color with WhiteBalance + Hsl open; collapsing Hsl falls back to sibling WhiteBalance first.
+        var reopenHsl = state.ToggleTool(EditorAdjustmentTool.Hsl, collapseInactive.ActiveTool, isHdrEditing: false);
+        Assert.True(reopenHsl.Expanded);
+        Assert.Equal(EditorAdjustmentGroup.Color, reopenHsl.PrimaryGroup);
+        Assert.Equal(EditorAdjustmentTool.Hsl, reopenHsl.ActiveTool);
+
+        var collapseToSibling = state.ToggleTool(EditorAdjustmentTool.Hsl, reopenHsl.ActiveTool, isHdrEditing: false);
+        Assert.False(collapseToSibling.Expanded);
+        Assert.Equal(EditorAdjustmentGroup.Color, collapseToSibling.PrimaryGroup);
+        Assert.Equal(EditorAdjustmentTool.WhiteBalance, collapseToSibling.ActiveTool);
+
+        // Collapsing the LAST open tool in Color keeps Color group expanded while falling back ActiveTool & PrimaryGroup to Light's ToneCurve.
+        var collapseLastInColor = state.ToggleTool(EditorAdjustmentTool.WhiteBalance, collapseToSibling.ActiveTool, isHdrEditing: false);
+        Assert.False(collapseLastInColor.Expanded);
+        Assert.True(state.ExpandedGroups.Contains(EditorAdjustmentGroup.Color));
+        Assert.Equal(EditorAdjustmentGroup.Light, collapseLastInColor.PrimaryGroup);
+        Assert.Equal(EditorAdjustmentGroup.Light, state.PrimaryGroup);
+        Assert.Equal(EditorAdjustmentTool.ToneCurve, collapseLastInColor.ActiveTool);
+
+        // Controller integration: ToggleToolMulti updates CurrentTool and ExpandedGroup identically.
+        var root = CreateTempDirectory();
+        try
+        {
+            var controller = new InspectorToolController(
+                new AdjustmentPresetStore(Path.Combine(root, "presets")),
+                Path.Combine(root, "recent.json"));
+            controller.SetExpansionMode(InspectorExpansionMode.MultiByType, isHdrEditing: false);
+            controller.ToggleToolMulti(EditorAdjustmentTool.ToneCurve, isHdrEditing: false);
+            controller.ToggleToolMulti(EditorAdjustmentTool.Exposure, isHdrEditing: false); // collapse default Exposure so ToneCurve is sole open tool in Light
+            controller.ToggleGroupMulti(EditorAdjustmentGroup.Color, isHdrEditing: false);
+            Assert.Equal(EditorAdjustmentGroup.Color, controller.ExpandedGroup);
+            Assert.Equal(EditorAdjustmentTool.WhiteBalance, controller.CurrentTool);
+
+            controller.ToggleToolMulti(EditorAdjustmentTool.WhiteBalance, isHdrEditing: false);
+            Assert.True(controller.IsGroupExpanded(EditorAdjustmentGroup.Color));
+            Assert.Equal(EditorAdjustmentGroup.Light, controller.ExpandedGroup);
+            Assert.Equal(EditorAdjustmentGroup.Light, controller.Expansion.PrimaryGroup);
+            Assert.Equal(EditorAdjustmentTool.ToneCurve, controller.CurrentTool);
+
+            // GroupExclusive must NOT jump to a remembered tool in an inactive group when collapsing the last open tool.
+            controller.SetExpansionMode(InspectorExpansionMode.GroupExclusive, isHdrEditing: false);
+            controller.ToggleGroupMulti(EditorAdjustmentGroup.Color, isHdrEditing: false);
+            Assert.Equal(EditorAdjustmentGroup.Color, controller.ExpandedGroup);
+            Assert.Equal(EditorAdjustmentTool.WhiteBalance, controller.CurrentTool);
+            controller.ToggleToolMulti(EditorAdjustmentTool.WhiteBalance, isHdrEditing: false);
+            Assert.Equal(EditorAdjustmentGroup.Color, controller.ExpandedGroup);
+            Assert.Equal(EditorAdjustmentTool.WhiteBalance, controller.CurrentTool);
         }
         finally
         {

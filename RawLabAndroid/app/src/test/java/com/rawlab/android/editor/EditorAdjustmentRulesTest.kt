@@ -138,13 +138,13 @@ class EditorAdjustmentRulesTest {
     }
 
     @Test fun sixGroupsRetainToolIdsAndTintAliasIsNotVisible() {
-        assertEquals(listOf("looks", "light", "color", "effects", "detail", "geometry"),
+        assertEquals(listOf("looks", "light", "color", "effects", "detail", "geometry", "local"),
             rules.visibleGroups(isHDREditing = false).map { it.id })
-        assertEquals(listOf("looks", "light", "color", "effects", "detail", "geometry", "hdrRendition"),
+        assertEquals(listOf("looks", "light", "color", "effects", "detail", "geometry", "local", "hdrRendition"),
             EditorAdjustmentGroup.entries.map { it.id })
         assertEquals(EditorAdjustmentGroup.entries, rules.visibleGroups(isHDREditing = true))
         val expected = listOf(listOf(0, 15, 1), listOf(2, 3, 4, 18, 19, 5, 6), listOf(8, 7, 20, 14, 29, 30, 31, 21, 32),
-            listOf(22, 23, 28, 12, 13, 33, 34), listOf(11, 10), listOf(17, 16), listOf(24, 25, 26, 27))
+            listOf(22, 23, 28, 12, 13, 35, 36), listOf(11, 10), listOf(17, 16), listOf(33, 34), listOf(24, 25, 26, 27))
         EditorAdjustmentGroup.entries.zip(expected).forEach { (group, tools) ->
             assertEquals(tools, rules.tools(group)); tools.forEach { assertEquals(group, rules.groupFor(it)) }
         }

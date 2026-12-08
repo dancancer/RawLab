@@ -88,6 +88,7 @@ class PhotoStorage(
     private val resolver = context.contentResolver
     private val mediaLibrary = MediaPhotoLibrary(context)
     private val directory = File(context.cacheDir, "rawlab-${UUID.randomUUID()}").also(WorkingCopyCleanup::protect)
+    internal val workingDirectory: File get() = directory
     private val systemPhotos = File(context.filesDir, "system-photos")
     private val lookLibrary = LookLibrary(looksDirectory, lookValidator, dcpCompiler)
     internal val hdrLookDirectory = File(looksDirectory, "HDR")
@@ -154,20 +155,84 @@ class PhotoStorage(
         return result
     }
 
-    fun thumbnail(uri: Uri, size: Int = 256, orientation: Int = 0): Bitmap? = try {
-        if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(uri, Size(size, size), null)
-        else {
-            @Suppress("DEPRECATION")
-            val bitmap = MediaStore.Images.Thumbnails.getThumbnail(resolver, ContentUris.parseId(uri), MediaStore.Images.Thumbnails.MINI_KIND, null)
-            // Android 10 起系统负责缩略图方向，旧接口需要单独旋转。
-            if (bitmap == null || orientation == 0) bitmap else {
-                val matrix = Matrix().apply { postRotate(orientation.toFloat()) }
-                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
-                    if (it !== bitmap) bitmap.recycle()
+    fun thumbnail(uri: Uri, size: Int = 256, orientation: Int = 0): Bitmap? {
+        val system = try {
+            if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(uri, Size(size, size), null)
+            else {
+                @Suppress("DEPRECATION")
+                val bitmap = MediaStore.Images.Thumbnails.getThumbnail(resolver, ContentUris.parseId(uri), MediaStore.Images.Thumbnails.MINI_KIND, null)
+                // Android 10 起系统负责缩略图方向，旧接口需要单独旋转。
+                if (bitmap == null || orientation == 0) bitmap else {
+                    val matrix = Matrix().apply { postRotate(orientation.toFloat()) }
+                    Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+                        if (it !== bitmap) bitmap.recycle()
+                    }
                 }
             }
+        } catch (_: Exception) { null }
+        return system ?: embeddedRawThumbnail(uri, size, orientation)
+    }
+
+    private fun embeddedRawThumbnail(uri: Uri, size: Int, orientation: Int): Bitmap? = try {
+        val source = runCatching { knownCameraSource(uri) }.getOrNull() ?: uri
+        val localFile = source.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf(File::isFile)
+        if (localFile != null) {
+            NativeProcessor.extractEmbeddedThumbnail(localFile, size, orientation)
+        } else if (isLikelyX3fSource(source)) {
+            directory.mkdirs()
+            val temporary = File.createTempFile("thumb-", ".x3f", directory)
+            try {
+                val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
+                resolver.openInputStream(source)?.use { input ->
+                    WorkingCopy.copyTo(
+                        destination = temporary,
+                        input = input,
+                        expectedBytes = expectedBytes,
+                        spaceDirectory = directory,
+                        maxBytes = SystemPhotoStore.MAX_BYTES,
+                    )
+                    NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
+                }
+            } finally {
+                temporary.delete()
+            }
+        } else {
+            null
         }
-    } catch (_: Exception) { null }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun isLikelyX3fSource(source: Uri): Boolean {
+        val name = runCatching {
+            resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: source.lastPathSegment?.substringAfterLast('/')
+        if (name != null && name.substringAfterLast('.', "").equals("x3f", ignoreCase = true)) return true
+        val mime = runCatching { resolver.getType(source) }.getOrNull()
+        if (mime != null && mime.contains("x3f", ignoreCase = true)) return true
+        if (name == null || !name.contains('.')) {
+            val header = ByteArray(4)
+            val read = runCatching {
+                resolver.openInputStream(source)?.use { input ->
+                    var offset = 0
+                    while (offset < 4) {
+                        val n = input.read(header, offset, 4 - offset)
+                        if (n <= 0) break
+                        offset += n
+                    }
+                    offset
+                } ?: 0
+            }.getOrDefault(0)
+            if (read == 4 && header[0] == 'F'.code.toByte() && header[1] == 'O'.code.toByte() &&
+                header[2] == 'V'.code.toByte() && header[3] == 'b'.code.toByte()
+            ) {
+                return true
+            }
+        }
+        return false
+    }
 
     fun retainSystemPhoto(uri: Uri): Uri {
         knownCameraSource(uri)?.let { return it }
@@ -235,16 +300,17 @@ class PhotoStorage(
         val validate = original.validate
         val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
         val stream = resolver.openInputStream(source) ?: throw IOException("Cannot open input")
-        val file = WorkingCopy.import(directory, stream, retained?.name ?: name, expectedBytes = expectedBytes)
-        try {
-            validate()
-            val hdrSource = when (inputKind) {
-                PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, resolver.getType(source)))
-                    NativeHDRBridge.probe(file) else null
-                PhotoInputKind.RAW -> NativeHDRBridge.probeCameraRaw(file)
+        return stream.use { input ->
+            WorkingCopy.importAndPrepare(directory, input, retained?.name ?: name, expectedBytes = expectedBytes) { file ->
+                validate()
+                val hdrSource = when (inputKind) {
+                    PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, resolver.getType(source)))
+                        NativeHDRBridge.probe(file) else null
+                    PhotoInputKind.RAW -> NativeHDRBridge.probeCameraRaw(file)
+                }
+                ImportedPhoto(source, name, file, PhotoIdentity(source.toString()), inputKind, validate, hdrSource, original.fingerprint)
             }
-            return ImportedPhoto(source, name, file, PhotoIdentity(source.toString()), inputKind, validate, hdrSource, original.fingerprint)
-        } catch (error: Throwable) { file.delete(); throw error }
+        }
     }
 
     private fun knownCameraSource(uri: Uri): Uri? = try { mediaLibrary.resolveKnown(uri) }

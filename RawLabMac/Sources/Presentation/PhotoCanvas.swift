@@ -7,16 +7,20 @@ struct PhotoCanvas: View {
     @Binding var viewport: PhotoViewport
     let sourceWidth: Int
     let clipping: Bool
-    var margins = true
+    var margins = false
     var beforeFrame: RenderedImage? = nil
     var split: Binding<Double>? = nil
     var comparisonLabel: String? = nil
     var hslTarget: HSLTargetCanvasInput? = nil
     var hslTargetPoint: CGPoint? = nil
     var canHold = false
+    var spacePanActive = false
     var onHold: (Bool) -> Void = { _ in }
+    var onSingleClickPoint: ((CGPoint?) -> Void)? = nil
     var onDoubleClick: () -> Void = {}
     var onDoubleClickPoint: ((CGPoint?) -> Void)? = nil
+    var onSpacePanActivity: () -> Void = {}
+    var contextMenuProvider: ((CGPoint?) -> NSMenu?)? = nil
     var sourceHeight: Int? = nil
     var onPreviewSizeChange: ((Int) -> Void)? = nil
     var onActualToFitRatioChange: ((CGFloat) -> Void)? = nil
@@ -46,6 +50,7 @@ struct PhotoCanvas: View {
     @State private var dragOrigin: CGPoint?
     @State private var labelRects: [CGRect] = []
     @State private var hoveringWipe = false
+    @FocusState private var wipeSplitFocused: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -65,12 +70,21 @@ struct PhotoCanvas: View {
                                      (geometry.size.height - 2 * margin) / fitted.height))
             let factor = viewport.factor(fit: fit, displayScale: displayScale,
                                          sourceWidth: CGFloat(sourceWidth), renderedWidth: CGFloat(frame.pixelWidth))
-            let actualToFitRatio = viewport.pixelMode ? (factor / max(0.0001, viewport.magnification)) / fit : 1
+            let pixelFactor = CGFloat(sourceWidth) / max(1, CGFloat(frame.pixelWidth)) / max(1, displayScale)
+            let actualToFitRatio = pixelFactor / fit
             let previewEdge = viewport.previewLongEdge(canvas: geometry.size, displayScale: displayScale,
                 source: CGSize(width: CGFloat(sourceWidth), height: sourceHeight.map(CGFloat.init) ??
                     CGFloat(sourceWidth) * CGFloat(frame.pixelHeight) / CGFloat(max(1, frame.pixelWidth))), margin: margin)
             let displayedSize = CGSize(width: safeRendered.width * factor, height: safeRendered.height * factor)
-            let pan = viewport.pan(displayed: displayedSize)
+            let visibleDisplayedSize = CGSize(
+                width: (selection?.width ?? safeRendered.width) * factor,
+                height: (selection?.height ?? safeRendered.height) * factor
+            )
+            let pan = viewport.clampedPan(
+                displayed: displayedSize,
+                visibleDisplayed: visibleDisplayedSize,
+                canvas: geometry.size
+            )
             let displayPan = CGSize(width: pan.width + (safeRendered.width / 2 - (selection?.midX ?? safeRendered.width / 2)) * factor,
                                     height: pan.height + (safeRendered.height / 2 - (selection?.midY ?? safeRendered.height / 2)) * factor)
             let imageBounds = MacCropInteraction.imageBounds(canvasSize: geometry.size,
@@ -144,9 +158,12 @@ struct PhotoCanvas: View {
                 .clipped().contentShape(Rectangle())
                 .overlay {
                     if onCropChange == nil {
+                        let zoomed = viewport.isZoomed(fitRatio: actualToFitRatio)
                         let panHandler: (CGSize) -> Void = { translation in
-                            if dragOrigin == nil { dragOrigin = viewport.focus }
-                            viewport.moveFocus(from: dragOrigin ?? viewport.focus, translation: translation, displayed: displayedSize)
+                            guard viewport.isZoomed(fitRatio: actualToFitRatio) else { return }
+                            let startFocus = dragOrigin ?? viewport.clampedFocus(displayed: displayedSize, canvas: geometry.size)
+                            if dragOrigin == nil { dragOrigin = startFocus }
+                            viewport.moveFocus(from: startFocus, translation: translation, displayed: displayedSize, canvas: geometry.size)
                         }
                         let panEndHandler: () -> Void = { dragOrigin = nil }
                         let magnifyHandler: (CGFloat, CGPoint) -> Void = { multiplier, location in
@@ -159,26 +176,47 @@ struct PhotoCanvas: View {
                             } else {
                                 anchor = CGPoint(x: 0.5, y: 0.5)
                             }
-                            viewport.zoom(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
+                            let oldEffective = max(0.001, viewport.effectiveZoom(fitRatio: actualToFitRatio))
+                            viewport.focus = viewport.clampedFocus(displayed: displayedSize, canvas: geometry.size)
+                            viewport.zoomClampedToFit(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
+                            if viewport.isZoomed(fitRatio: actualToFitRatio) {
+                                let ratio = viewport.effectiveZoom(fitRatio: actualToFitRatio) / oldEffective
+                                let nextDisplayed = CGSize(width: displayedSize.width * ratio, height: displayedSize.height * ratio)
+                                viewport.focus = viewport.clampedFocus(displayed: nextDisplayed, canvas: geometry.size)
+                            }
                         }
                         let scrollPanHandler: (CGSize) -> Void = { delta in
-                            if viewport.pixelMode || viewport.magnification > 1.001 {
-                                viewport.panBy(delta: delta, displayed: displayedSize)
+                            if viewport.isZoomed(fitRatio: actualToFitRatio) {
+                                viewport.panBy(delta: delta, displayed: displayedSize, canvas: geometry.size)
                             }
                         }
                         if let localEditOverlay, hslTarget == nil, !inspectionPinMode {
                             localEditOverlay(sourceBounds, panHandler, panEndHandler, magnifyHandler, scrollPanHandler)
                         } else {
+                            let wipeExcludedRects: [CGRect] = if beforeFrame != nil, let splitValue = split?.wrappedValue {
+                                [CGRect(
+                                    x: sourceBounds.minX + sourceBounds.width * splitValue - 14,
+                                    y: sourceBounds.minY,
+                                    width: 28,
+                                    height: sourceBounds.height
+                                )]
+                            } else {
+                                []
+                            }
                             MacCanvasInput(imageRect: sourceBounds,
-                                excludedRects: labelRects + (beforeFrame != nil && split != nil ?
-                                    [CGRect(x: sourceBounds.minX, y: sourceBounds.minY,
-                                        width: sourceBounds.width * (split?.wrappedValue ?? 0) + 12, height: sourceBounds.height)] : []),
-                                target: hslTarget, pinMode: inspectionPinMode, canHold: canHold, onHold: onHold,
-                                onPan: panHandler, onPanEnd: panEndHandler, onDoubleClick: onDoubleClick,
+                                excludedRects: labelRects + wipeExcludedRects,
+                                target: hslTarget, pinMode: inspectionPinMode,
+                                isZoomed: zoomed, spacePanActive: spacePanActive,
+                                canHold: canHold, onHold: onHold,
+                                onPan: panHandler, onPanEnd: panEndHandler,
+                                onSingleClickPoint: onSingleClickPoint,
+                                onDoubleClick: onDoubleClick,
                                 onDoubleClickPoint: onDoubleClickPoint,
+                                onSpacePanActivity: onSpacePanActivity,
                                 onMagnify: magnifyHandler,
                                 onScrollPan: scrollPanHandler,
-                                onHover: onInspectionHover, onPin: onInspectionPin)
+                                onHover: onInspectionHover, onPin: onInspectionPin,
+                                contextMenuProvider: contextMenuProvider)
                         }
                     }
                 }
@@ -224,8 +262,14 @@ struct PhotoCanvas: View {
                                 }
                             }
                             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("photoCanvas"))
-                                .onChanged { hslTarget?.cancel(); split.wrappedValue = min(1, max(0, ($0.location.x - sourceBounds.minX) / max(1, sourceBounds.width))) })
-                            .focusable().onKeyPress { key in
+                                .onChanged {
+                                    wipeSplitFocused = true
+                                    hslTarget?.cancel()
+                                    split.wrappedValue = min(1, max(0, ($0.location.x - sourceBounds.minX) / max(1, sourceBounds.width)))
+                                })
+                            .focusable()
+                            .focused($wipeSplitFocused)
+                            .onKeyPress { key in
                                 if key.key == .leftArrow { split.wrappedValue = max(0, split.wrappedValue - 0.01); return .handled }
                                 if key.key == .rightArrow { split.wrappedValue = min(1, split.wrappedValue + 0.01); return .handled }
                                 if key.key == .home { split.wrappedValue = 0.5; return .handled }

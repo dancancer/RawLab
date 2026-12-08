@@ -156,13 +156,21 @@ RenderStatus Pipeline::processPreviewRoi(
         state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
         spotHealHasAuto || localMasksNeedGuide;
 
-    int halo = state_->geometry.active() ? 4 : 2;
-    if (state_->defringe.active()) halo += 4;
-    if (waveletActive) halo += 96;
-    if (chromaMode != 0) halo += 32;
-    if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) halo += 16;
-    if (state_->atmosphere.texture != 0.0f) halo += 14;
-    if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) halo += 12;
+    const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
+    const double outScaleY = double(plan.outputHeight) / double(plan.nativeHeight());
+    const double uniformOutScale = std::min(1.0, std::max(outScaleX, outScaleY));
+    const double candidateDownsampledScale = uniformOutScale < 0.999
+        ? std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0)
+        : 1.0;
+
+    const int waveletHalo = c5Wavelet ? 140
+        : ((state_->waveletDenoise.chroma > 0.0f && state_->waveletDenoise.coarse > 0.0f) ? 268 : 108);
+    int nonWaveletHalo = state_->geometry.active() ? 4 : 2;
+    if (state_->defringe.active()) nonWaveletHalo += 4;
+    if (chromaMode != 0) nonWaveletHalo += 32;
+    if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) nonWaveletHalo += 16;
+    if (state_->atmosphere.texture != 0.0f) nonWaveletHalo += 14;
+    if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) nonWaveletHalo += 12;
     if (spotHealActive) {
         const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
         int spotHalo = 0;
@@ -172,13 +180,28 @@ RenderStatus Pipeline::processPreviewRoi(
             const int rBg = static_cast<int>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
             spotHalo = std::max(spotHalo, rBg + 4);
         }
-        halo += spotHalo;
+        nonWaveletHalo += spotHalo;
     }
-    halo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
+    nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
 
+    int halo = nonWaveletHalo + (waveletActive ? waveletHalo : 0);
     auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
         plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
     if (srcRect.empty()) return RenderStatus::InvalidArgument;
+    // When a large (>6 MP) ROI will be downsampled by candidateDownsampledScale before running
+    // working-space wavelet and spatial filters, inflate the source-pixel halo by 1/workScale so
+    // the post-resize working patch retains the full wavelet support radius without edge bleed.
+    if (waveletActive && candidateDownsampledScale < 0.999 &&
+        uint64_t(srcRect.width()) * uint64_t(srcRect.height()) > 6000000ULL) {
+        const int scaledHalo = static_cast<int>(std::ceil(
+            static_cast<double>(nonWaveletHalo + waveletHalo) / candidateDownsampledScale));
+        if (scaledHalo > halo) {
+            halo = scaledHalo;
+            srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
+                plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
+            if (srcRect.empty()) return RenderStatus::InvalidArgument;
+        }
+    }
 
     const bool needsFullDisplayLens = local.inputType == RenderInputType::DisplayBuffer &&
         state_->hasDisplayLensMetadata && state_->lensCorrection.active();
@@ -393,20 +416,104 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
 
-    const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
-    const double outScaleY = double(plan.outputHeight) / double(plan.nativeHeight());
-    const double uniformOutScale = std::min(1.0, std::max(outScaleX, outScaleY));
     auto computeWorkScale = [&](const RoiSubRect& rect) -> double {
-        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && uniformOutScale < 0.999) {
-            return std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0);
+        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && candidateDownsampledScale < 0.999) {
+            return candidateDownsampledScale;
         }
         return 1.0;
     };
 
-    ImageData rawNoiseCopy;
-    if (waveletActive && local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
-        rawNoiseCopy = rawCache_->rawCache.toImageData();
+    std::string roiWaveletBaseKey;
+    RenderStatus waveletRectLoadStatus = RenderStatus::Ok;
+    WaveletLinearSrgbRectLoader loadNativeLinearSrgbRect;
+    if (waveletActive) {
+        roiWaveletBaseKey = std::to_string(sourceIdentityKey);
+        if (local.inputType == RenderInputType::Raw) {
+            uint32_t baselineBits = 0;
+            static_assert(sizeof(baselineBits) == sizeof(rawCache_->baselineEv));
+            std::memcpy(&baselineBits, &rawCache_->baselineEv, sizeof(baselineBits));
+            roiWaveletBaseKey += ":raw:" + rawCache_->rawKey + ":baseline:" + std::to_string(baselineBits);
+        } else if (needsFullDisplayLens) {
+            uint64_t lensKey = 14695981039346656037ULL;
+            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.distortion);
+            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.vignetting);
+            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.tca);
+            detail_source_identity::fnvMixPod(lensKey, state_->lensCorrection.autoCrop);
+            detail_source_identity::fnvMixStr(lensKey, state_->lensCorrection.profileID);
+            detail_source_identity::fnvMixPod(lensKey, state_->displayLensOrientation);
+            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.cameraMake);
+            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.cameraModel);
+            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.lensMake);
+            detail_source_identity::fnvMixStr(lensKey, state_->displayLensMetadata.lensModel);
+            detail_source_identity::fnvMixPod(lensKey, state_->displayLensMetadata.focalLength);
+            detail_source_identity::fnvMixPod(lensKey, state_->displayLensMetadata.aperture);
+            detail_source_identity::fnvMixPod(lensKey, state_->displayLensMetadata.cropFactor);
+            roiWaveletBaseKey += ":dlens:" + std::to_string(lensKey);
+        }
+        loadNativeLinearSrgbRect = [&](int x0, int y0, int x1, int y1, ImageData& outPatch) -> ErrorCode {
+            const RoiSubRect r{x0, y0, x1, y1};
+            ColorSpace pSpace = rawColorSpace;
+            bool pLinear = rawIsLinear;
+            if (local.inputType == RenderInputType::Raw) {
+                outPatch = extractImageSubRect(rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height, r);
+                if (outPatch.width <= 0 || outPatch.height <= 0) {
+                    waveletRectLoadStatus = RenderStatus::ProcessingError;
+                    return ErrorCode::ProcessingError;
+                }
+                const RenderStatus pSt = ensureLinear(outPatch, pSpace, &pLinear);
+                if (pSt != RenderStatus::Ok) {
+                    waveletRectLoadStatus = pSt;
+                    return pSt == RenderStatus::OutOfMemory ? ErrorCode::OutOfMemory
+                        : (pSt == RenderStatus::Unsupported ? ErrorCode::Unsupported : ErrorCode::InvalidFormat);
+                }
+            } else if (needsFullDisplayLens) {
+                outPatch = extractImageSubRect(fullDisplayImage, r);
+                if (outPatch.width <= 0 || outPatch.height <= 0) {
+                    waveletRectLoadStatus = RenderStatus::ProcessingError;
+                    return ErrorCode::ProcessingError;
+                }
+            } else {
+                RenderStatus pSt = loadBufferImageROI(local, r, outPatch, &pSpace, &pLinear);
+                if (pSt != RenderStatus::Ok) {
+                    waveletRectLoadStatus = pSt;
+                    return pSt == RenderStatus::OutOfMemory ? ErrorCode::OutOfMemory
+                        : (pSt == RenderStatus::Unsupported ? ErrorCode::Unsupported : ErrorCode::InvalidFormat);
+                }
+                pSt = ensureLinear(outPatch, pSpace, &pLinear);
+                if (pSt != RenderStatus::Ok) {
+                    waveletRectLoadStatus = pSt;
+                    return pSt == RenderStatus::OutOfMemory ? ErrorCode::OutOfMemory
+                        : (pSt == RenderStatus::Unsupported ? ErrorCode::Unsupported : ErrorCode::InvalidFormat);
+                }
+            }
+            if (pSpace == ColorSpace::SonyNative) {
+                waveletRectLoadStatus = RenderStatus::Unsupported;
+                return ErrorCode::Unsupported;
+            }
+            return ColorConverter().convertImage(outPatch, pSpace, ColorSpace::sRGB);
+        };
     }
+    auto ensureRoiWaveletAnalysis = [&](double targetWorkScale, WaveletDenoiseAnalysisCache*& outAnalysis) -> RenderStatus {
+        const bool isScaled = targetWorkScale < 0.999;
+        const int scaledW = isScaled
+            ? std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasW) * targetWorkScale)))
+            : canvasW;
+        const int scaledH = isScaled
+            ? std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasH) * targetWorkScale)))
+            : canvasH;
+        const std::string key = roiWaveletBaseKey + ":work:" + std::to_string(scaledW) + "x" + std::to_string(scaledH);
+        auto& slot = isScaled ? viewportCache_->roiWaveletScaledAnalysis : viewportCache_->roiWaveletNativeAnalysis;
+        waveletRectLoadStatus = RenderStatus::Ok;
+        WaveletDenoiseDiagnostics prepDiag;
+        const ErrorCode ec = prepareWaveletRoiAnalysis(
+            canvasW, canvasH, isScaled ? targetWorkScale : 1.0,
+            state_->waveletDenoise, key, loadNativeLinearSrgbRect, slot, &prepDiag);
+        if (ec != ErrorCode::Success) {
+            return waveletRectLoadStatus != RenderStatus::Ok ? waveletRectLoadStatus : mapErrorCode(ec);
+        }
+        outAnalysis = &slot;
+        return RenderStatus::Ok;
+    };
 
     if (spotHealActive && resolvedSpotHeal->size() == state_->spotHeal.items.size()) {
         const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
@@ -487,10 +594,19 @@ RenderStatus Pipeline::processPreviewRoi(
         }
 
         const double finalWorkScale = computeWorkScale(srcRect);
-        const ImageData* noiseSource = !rawNoiseCopy.pixels.empty() ? &rawNoiseCopy : nullptr;
+        WaveletDenoiseAnalysisCache* spotWaveletAnalysis = nullptr;
+        if (waveletActive) {
+            status = ensureRoiWaveletAnalysis(finalWorkScale, spotWaveletAnalysis);
+            if (status != RenderStatus::Ok) return status;
+        }
 
         auto extractPreparedPatch = [&](const RoiSubRect& patchRect, ImageData& outPatch) -> RenderStatus {
-            const int wavePad = waveletActive ? 96 : 0;
+            const bool scaledPatch = finalWorkScale < 0.999;
+            const int wavePad = waveletActive
+                ? (scaledPatch
+                    ? static_cast<int>(std::ceil(static_cast<double>(waveletHalo) / std::max(finalWorkScale, 0.25)))
+                    : waveletHalo)
+                : 0;
             const RoiSubRect paddedRect{
                 std::max(0, patchRect.x0 - wavePad),
                 std::max(0, patchRect.y0 - wavePad),
@@ -517,23 +633,47 @@ RenderStatus Pipeline::processPreviewRoi(
             ColorConverter converter;
             converter.convertImage(outPatch, patchSpace, ColorSpace::sRGB);
 
+            const int targetW = scaledPatch
+                ? std::max(1, static_cast<int>(std::lround(patchRect.width() * finalWorkScale)))
+                : patchRect.width();
+            const int targetH = scaledPatch
+                ? std::max(1, static_cast<int>(std::lround(patchRect.height() * finalWorkScale)))
+                : patchRect.height();
+            const int padL = scaledPatch
+                ? static_cast<int>(std::lround((patchRect.x0 - paddedRect.x0) * finalWorkScale))
+                : (patchRect.x0 - paddedRect.x0);
+            const int padT = scaledPatch
+                ? static_cast<int>(std::lround((patchRect.y0 - paddedRect.y0) * finalWorkScale))
+                : (patchRect.y0 - paddedRect.y0);
+            const int padR = scaledPatch
+                ? static_cast<int>(std::lround((paddedRect.x1 - patchRect.x1) * finalWorkScale))
+                : (paddedRect.x1 - patchRect.x1);
+            const int padB = scaledPatch
+                ? static_cast<int>(std::lround((paddedRect.y1 - patchRect.y1) * finalWorkScale))
+                : (paddedRect.y1 - patchRect.y1);
+
+            if (scaledPatch) {
+                const uint32_t pw = static_cast<uint32_t>(std::max(1, padL + targetW + padR));
+                const uint32_t ph = static_cast<uint32_t>(std::max(1, padT + targetH + padB));
+                outPatch = resizeBilinear(outPatch, pw, ph);
+            }
+
             if (waveletActive) {
                 WaveletDenoiseDiagnostics diagnostics;
                 const auto wMode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
-                auto wRes = applyWaveletDenoise(outPatch, state_->waveletDenoise, &diagnostics,
-                    wMode, nullptr, "", nullptr, patchSpace, noiseSource);
+                auto wRes = applyWaveletDenoiseRoi(outPatch, state_->waveletDenoise, *spotWaveletAnalysis,
+                    &diagnostics, wMode);
                 if (wRes != ErrorCode::Success && wRes != ErrorCode::OutOfMemory && gpuConfig_.mode == GpuMode::Auto) {
-                    wRes = applyWaveletDenoise(outPatch, state_->waveletDenoise, &diagnostics,
-                        GpuMode::Off, nullptr, "", nullptr, patchSpace, noiseSource);
+                    wRes = applyWaveletDenoiseRoi(outPatch, state_->waveletDenoise, *spotWaveletAnalysis,
+                        &diagnostics, GpuMode::Off);
                 }
                 if (wRes != ErrorCode::Success) return mapErrorCode(wRes);
-                if (paddedRect.x0 != patchRect.x0 || paddedRect.y0 != patchRect.y0 ||
-                    paddedRect.x1 != patchRect.x1 || paddedRect.y1 != patchRect.y1) {
+                if (padL > 0 || padT > 0 || padR > 0 || padB > 0) {
                     const RoiSubRect localCrop{
-                        patchRect.x0 - paddedRect.x0,
-                        patchRect.y0 - paddedRect.y0,
-                        patchRect.x1 - paddedRect.x0,
-                        patchRect.y1 - paddedRect.y0
+                        padL,
+                        padT,
+                        padL + targetW,
+                        padT + targetH
                     };
                     outPatch = extractImageSubRect(outPatch, localCrop);
                 }
@@ -544,11 +684,6 @@ RenderStatus Pipeline::processPreviewRoi(
                 px.r *= expWB.r;
                 px.g *= expWB.g;
                 px.b *= expWB.b;
-            }
-            if (finalWorkScale < 0.999) {
-                const uint32_t pw = std::max(1u, static_cast<uint32_t>(std::lround(outPatch.width * finalWorkScale)));
-                const uint32_t ph = std::max(1u, static_cast<uint32_t>(std::lround(outPatch.height * finalWorkScale)));
-                outPatch = resizeBilinear(outPatch, pw, ph);
             }
             return RenderStatus::Ok;
         };
@@ -620,7 +755,6 @@ RenderStatus Pipeline::processPreviewRoi(
         if (image.width <= 0 || image.height <= 0) return RenderStatus::ProcessingError;
     } else if (needsFullDisplayLens) {
         image = extractImageSubRect(fullDisplayImage, srcRect);
-        fullDisplayImage = ImageData{};
     } else {
         status = loadBufferImageROI(local, srcRect, image, &colorSpace, &isLinear);
         if (status != RenderStatus::Ok) return status;
@@ -634,15 +768,22 @@ RenderStatus Pipeline::processPreviewRoi(
     checkProcessingCancellation();
     if (colorSpace == ColorSpace::SonyNative) return RenderStatus::Unsupported;
 
+    const double tileWorkScale = computeWorkScale(srcRect);
+    WaveletDenoiseAnalysisCache* tileWaveletAnalysis = nullptr;
+    if (waveletActive) {
+        status = ensureRoiWaveletAnalysis(tileWorkScale, tileWaveletAnalysis);
+        if (status != RenderStatus::Ok) return status;
+    }
+    if (needsFullDisplayLens) {
+        fullDisplayImage = ImageData{};
+    }
+
     // Bound large intermediate ROI work patches (e.g. slight zoom on ultra-high-MP sensors)
     // while keeping strict 1:1 source pixels whenever close to or beyond 1:1 magnification.
-    if (uint64_t(image.width) * uint64_t(image.height) > 6000000ULL && uniformOutScale < 0.999) {
-        const double workScale = std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0);
-        if (workScale < 0.999) {
-            const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * workScale)));
-            const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * workScale)));
-            image = resizeBilinear(image, wW, wH);
-        }
+    if (tileWorkScale < 0.999) {
+        const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * tileWorkScale)));
+        const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * tileWorkScale)));
+        image = resizeBilinear(image, wW, wH);
     }
 
     const SubRectMap roiMap{
@@ -688,11 +829,10 @@ RenderStatus Pipeline::processPreviewRoi(
         ColorConverter converter;
         converter.convertImage(image, colorSpace, ColorSpace::sRGB);
         WaveletDenoiseDiagnostics diagnostics;
-        const ImageData* noiseSource = !rawNoiseCopy.pixels.empty() ? &rawNoiseCopy : nullptr;
         const auto mode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
         lastGpuFilterOutcome() = {};
-        auto wResult = applyWaveletDenoise(image, state_->waveletDenoise, &diagnostics,
-            mode, nullptr, "", nullptr, colorSpace, noiseSource);
+        auto wResult = applyWaveletDenoiseRoi(image, state_->waveletDenoise, *tileWaveletAnalysis,
+            &diagnostics, mode);
         checkProcessingCancellation();
         if (wResult != ErrorCode::Success && mode == GpuMode::Force && gpuConfig_.mode != GpuMode::Off) {
             const auto filterOutcome = lastGpuFilterOutcome();
@@ -707,8 +847,8 @@ RenderStatus Pipeline::processPreviewRoi(
             gpuConfig_.mode == GpuMode::Auto;
         if (fallback) {
             gpuPipeline = false;
-            wResult = applyWaveletDenoise(image, state_->waveletDenoise, &diagnostics,
-                GpuMode::Off, nullptr, "", nullptr, colorSpace, noiseSource);
+            wResult = applyWaveletDenoiseRoi(image, state_->waveletDenoise, *tileWaveletAnalysis,
+                &diagnostics, GpuMode::Off);
             checkProcessingCancellation();
         }
         if (wResult != ErrorCode::Success) {

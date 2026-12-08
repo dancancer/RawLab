@@ -5,9 +5,36 @@ namespace RawLab.Windows;
 
 public partial class MainWindow
 {
+    internal bool CanCaptureCurrentLook =>
+        LookAvailable &&
+        (documentController.Settings.IsHDREditing
+            ? documentController.Settings.HDR is not { Mode: HDRMode.Hdr } hdr ||
+              hdr.LookSettings.AssetIsAvailable(documentController.Paths.HdrLooksDirectory)
+            : !previewController.LookDegraded &&
+              (documentController.Settings.Recipe is not { } recipe || File.Exists(recipe.LutPath)));
+
+    internal bool CanCapturePresetPhoto =>
+        documentController.File != null &&
+        !documentController.Closing &&
+        !documentController.Exporting &&
+        !workspaceController.AiJob.State.IsRunning &&
+        !canvasController.Transform.Active &&
+        CanCaptureCurrentLook;
+
+    private string MissingLookTransferIdentifier()
+    {
+        if (documentController.Settings.HDR is { Mode: HDRMode.Hdr } hdr && !hdr.LookSettings.IsDefault)
+            return !string.IsNullOrWhiteSpace(hdr.LookSettings.Name) ? hdr.LookSettings.Name : "HDR LUT";
+        if (documentController.Settings.MasterRecipeID is { Length: > 0 } recipeId)
+            return "recipe:" + recipeId;
+        return CurrentLookIdentity() is { Length: > 0 } id ? id : documentController.Lut ?? "look";
+    }
+
     internal AdjustmentPayload PreviewAdjustmentPayload(AdjustmentScope scope)
     {
         var file = documentController.File;
+        if (file != null && !CanCaptureCurrentLook)
+            throw new AdjustmentTransferException(AdjustmentFailure.MissingLook, MissingLookTransferIdentifier());
         var currentEditRecord = documentController.CurrentEditRecord;
         if (file == null || currentEditRecord == null ||
             !StringComparer.OrdinalIgnoreCase.Equals(currentEditRecord.Identity.Path, Path.GetFullPath(file)) ||
@@ -29,6 +56,8 @@ public partial class MainWindow
     private SavedEdit CaptureVerifiedAdjustmentSource()
     {
         var file = documentController.File;
+        if (file != null && !CanCaptureCurrentLook)
+            throw new AdjustmentTransferException(AdjustmentFailure.MissingLook, MissingLookTransferIdentifier());
         var currentEditRecord = documentController.CurrentEditRecord;
         if (file == null || documentController.EditDirty || canvasController.Transform.Active ||
             documentController.EditGesture != null || documentController.Exporting ||
@@ -46,14 +75,21 @@ public partial class MainWindow
         if (documentController.Closing || documentController.Exporting || inspectorController.TransferPreparing) return;
         while (!documentController.Closing)
         {
+            var canUsePhoto = documentController.File != null && !workspaceController.AiJob.State.IsRunning;
             var library = new AdjustmentPresetLibraryDialog(
                 this,
                 inspectorController.PresetStore,
-                documentController.File != null && !workspaceController.AiJob.State.IsRunning,
-                AdjustmentSummaryLookName);
+                canUsePhoto,
+                AdjustmentSummaryLookName,
+                canSavePhoto: canUsePhoto && CanCaptureCurrentLook);
             library.ShowDialog();
             if (library.SaveRequested)
             {
+                if (!CanCaptureCurrentLook)
+                {
+                    SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+                    return;
+                }
                 if (!PrepareQuickPresetCommand()) return;
                 ShowPresetSaveEditor();
                 RefreshQuickPresets(true);
@@ -78,8 +114,13 @@ public partial class MainWindow
         }
     }
 
-    private void ShowPresetSaveEditor()
+    internal void ShowPresetSaveEditor()
     {
+        if (!CanCaptureCurrentLook)
+        {
+            SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+            return;
+        }
         AdjustmentPresetNameDialog? editor = null;
         editor = new(this, "保存预设", Loc.Text("新预设"), true, (name, scope) =>
         {

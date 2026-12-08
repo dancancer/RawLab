@@ -75,7 +75,8 @@ public partial class MainWindow
 
     private void CacheCurrentPhotoPreview(string resources)
     {
-        if (!documentController.ExactReady || previewController.Result is not { } result ||
+        if (!LookAvailable || previewController.LookDegraded ||
+            !documentController.ExactReady || previewController.Result is not { } result ||
             documentController.CurrentEditRecord?.Edit is not { } edit ||
             canvasController.HslAcceptedSettings is not { } acceptedSettings ||
             canvasController.HslAcceptedWork?.Source?.SameFile(edit.Identity) != true ||

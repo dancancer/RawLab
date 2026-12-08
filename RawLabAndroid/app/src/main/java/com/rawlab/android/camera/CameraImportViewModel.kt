@@ -1461,6 +1461,29 @@ internal class CameraImportViewModel(application: Application) : AndroidViewMode
             )
         }
     }
+    suspend fun inspectTransferCacheBytes(): Long = withContext(Dispatchers.IO) {
+        com.rawlab.android.photo.SettingsCacheCleaner.inspectCameraTransferCacheBytes(getApplication<Application>().cacheDir)
+    }
+
+    suspend fun clearTransferCache(): Long? = withContext(Dispatchers.IO) {
+        if (mutable.value.transferring || mutable.value.preparing || mutable.value.closing || tether.state.value.active) {
+            return@withContext null
+        }
+        storeLock.withLock {
+            if (mutable.value.transferring || mutable.value.preparing || mutable.value.closing || tether.state.value.active) {
+                return@withLock null
+            }
+            val cacheDir = getApplication<Application>().cacheDir
+            val before = com.rawlab.android.photo.SettingsCacheCleaner.inspectCameraTransferCacheBytes(cacheDir)
+            previewDiskCache.clear()
+            com.rawlab.android.photo.SettingsCacheCleaner.clearCameraTransferCache(cacheDir)
+            smallPreviews.evictAll()
+            largePreviews.evictAll()
+            val after = com.rawlab.android.photo.SettingsCacheCleaner.inspectCameraTransferCacheBytes(cacheDir)
+            (before - after).coerceAtLeast(0L)
+        }
+    }
+
     // Q6 相机原件手动清理：与传输/恢复共用 storeLock；清理后重新加载 jobs 刷新 state，
     // 否则相机页继续显示已删除的任务（内存与磁盘失同步）。
     suspend fun inspectOriginals(): CameraOriginalsSummary? = withContext(Dispatchers.IO) {

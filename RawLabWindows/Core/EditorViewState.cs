@@ -32,7 +32,7 @@ internal sealed class EditorViewState
     internal bool Enabled { get; private set; }
     internal ComparisonMode PreferredMode { get; private set; }=ComparisonMode.SideBySide;
     internal bool HoldingBefore { get; private set; }
-    internal bool PhotoMargin { get; set; }=true;
+    internal bool PhotoMargin { get; set; }
     internal bool NeedsReference=>Enabled || HoldingBefore;
     internal void Toggle(){Enabled=!Enabled;HoldingBefore=false;}
     internal void Select(ComparisonMode mode){PreferredMode=mode;Enabled=true;HoldingBefore=false;}
@@ -72,6 +72,15 @@ internal static class PhotoViewProjection
         if(newEffectiveZoom<=1)return .5;
         var keep=(1-1/newEffectiveZoom)/(1-1/oldEffectiveZoom);
         return .5+(focus-.5)*keep;
+    }
+    internal static double ClampFocus(double focus,double areaLength,double projectedLength)
+    {
+        if(!double.IsFinite(focus))return .5;
+        if(!double.IsFinite(areaLength) || !double.IsFinite(projectedLength) || areaLength<=0 || projectedLength<=0)
+            return Math.Clamp(focus,0,1);
+        if(projectedLength<=areaLength)return .5;
+        var minFocus=areaLength/(2*projectedLength);
+        return Math.Clamp(focus,minFocus,1-minFocus);
     }
 }
 

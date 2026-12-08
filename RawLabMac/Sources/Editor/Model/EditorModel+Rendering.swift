@@ -30,7 +30,10 @@ extension EditorModel {
         }
     }
     func schedule() {
-        schedule(forceExact: false)
+        schedule(forceExact: false, immediate: false)
+    }
+    func schedule(immediate: Bool) {
+        schedule(forceExact: false, immediate: immediate)
     }
     func updatePreviewLongEdge(_ edge: Int) {
         let edge = min(65535, max(1, edge))
@@ -61,21 +64,20 @@ extension EditorModel {
         viewportResizeWork = nil
         renderPreviewLongEdge = previewLongEdge
     }
-    func schedule(forceExact: Bool) {
+    func schedule(forceExact: Bool, immediate: Bool = false) {
         guard let file else { return }
         synchronizeAI()
         if settings.activeAIDenoise && (aiState.isRunning || aiRequiresExplicitRetry) {
+            clearOpeningPreview()
             scheduler.invalidatePending()
             previewOutdated = true
             refreshBusy()
             return
         }
         if !settings.isDenoiseEnabled { cancelViewportResize() }
-        guard !missingFilm, !missingMasterRecipe else {
+        if missingFilm || missingMasterRecipe {
             previewOutdated = true
-            error = missingMasterRecipe ? L10n.text("大师配方外观文件不可用。") : L10n.text("上次使用的外观不可用，请重新选择或导入外观。")
             invalidateEditedThumbnail(for: file)
-            return
         }
         let preview = geometryPreviewSettings
         let interactive = geometryDraft == nil && scheduler.interacting && !forceExact && preview.geometrySettings.isIdentity
@@ -89,6 +91,17 @@ extension EditorModel {
             // 拖动时由串行队列限流。命中精确帧时也可以直接发布。
             if !workerActive { launchNextRender() }
             else { refreshBusy() }
+        } else if immediate {
+            // 首次打开跳过 150ms 防抖，在当前主线程事务末尾（0ms）立即启动渲染，同时合并同帧同步参数更新。
+            busy = true
+            if !immediateRenderScheduled {
+                immediateRenderScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.immediateRenderScheduled = false
+                    self.launchNextRender()
+                }
+            }
         } else {
             busy = true
             debounceTimer?.schedule(deadline: .now() + 0.15, repeating: .never, leeway: .milliseconds(5))
@@ -97,11 +110,12 @@ extension EditorModel {
 
     func renderWork(file: URL, preview: Adjustments, edge: Int?, pass: RenderPass,
                     verifiedSource: MacReferenceSource? = nil) -> RenderWork {
-        let effectiveLUT = settings.masterRecipe?.lutURL() ?? selectedFilm?.url
+        let degradedLook = missingFilm || missingMasterRecipe
+        let effectiveLUT: URL? = degradedLook ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
         let lookIdentity = effectiveLUT.flatMap { try? OriginalFileIdentity($0) }
-        // AI 降噪仍需由原生层校验模型和磁盘缓存。
-        let scope: MacExactPreviewCache.Scope? = geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
+        // AI 降噪仍需由原生层校验模型和磁盘缓存；外观缺失降级预览不写入精确帧缓存。
+        let scope: MacExactPreviewCache.Scope? = !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
             (!preview.isHDREditing || preview.hdr?.missingResourceMessage == nil) &&
             source.modified != nil && source.size != nil && (effectiveLUT == nil || lookIdentity != nil)
             ? .init(source: source, editRevision: editRevision, look: lookIdentity) : nil
@@ -231,12 +245,14 @@ extension EditorModel {
                 }
                 break
             }
+            let degradedLook = missingFilm || missingMasterRecipe
             guard sameFile, request.value.draftEpoch == geometryDraftEpoch,
-                  !missingFilm, !missingMasterRecipe else { break }
+                  (!degradedLook || request.value.lut == nil) else { break }
             // 拖动仍可显示较早参数，但窗口尺寸变化后不能发布旧尺寸。
             if completion == .publishInteractive && request.value.edge != renderPreviewLongEdge { break }
             if let failure {
                 if completion == .publishExact || scheduler.latest?.id == request.id {
+                    clearOpeningPreview()
                     var failContext: [String: String] = ["hdr": String(request.value.settings.isHDREditing)]
                     if let ext = ErrorDiagnostics.fileNameExtension(request.value.file) { failContext["extension"] = ext }
                     DiagnosticCenter.appErrorDiagnostics.record(
@@ -253,6 +269,7 @@ extension EditorModel {
                     }
                 }
             } else if let neutral, let result {
+                clearOpeningPreview()
                 let previousCanvas = geometryCanvasSize
                 if !request.value.editingGeometry { pendingGeometryPresentation = nil }
                 self.neutral = neutral
@@ -266,7 +283,7 @@ extension EditorModel {
                     )
                 }
                 if request.value.settings.isHDREditing { self.error = request.value.settings.hdr?.missingResourceMessage }
-                if completion == .publishExact { previewOutdated = false }
+                if completion == .publishExact { previewOutdated = degradedLook }
                 if request.value.settings.activeAIDenoise && !self.aiState.isRunning {
                     self.aiState = .ready
                     self.aiIdentity = try? AIWorkIdentity(request.value.file, settings: request.value.settings)
@@ -299,6 +316,7 @@ extension EditorModel {
                     updatingMetadata = false
                 }
                 if completion == .publishExact, !request.value.editingGeometry,
+                   !degradedLook,
                    let committedEdit, isRecordModified(committedEdit),
                    committedEdit.state == editState(settings: request.value.settings),
                    request.value.lut == nil || request.value.previewScope?.look == request.value.lut.flatMap({ try? OriginalFileIdentity($0) }) {
@@ -401,9 +419,26 @@ final class MacViewportTileEngine {
     private let cache = ViewportTileCache(byteBudget: 112 * 1024 * 1024, maxCount: 36)
     private var tileEngine: RenderEngine?
     private var generation: UInt64 = 0
+    private var desiredGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
 
     var cachedBytes: Int { lock.withLock { cache.totalBytes } }
     var cachedTileCount: Int { lock.withLock { cache.tiles.count } }
+
+    func setGPUMode(_ mode: sony2fuji_gpu_mode) {
+        let changed = lock.withLock { () -> Bool in
+            guard desiredGPUMode != mode else { return false }
+            desiredGPUMode = mode
+            generation &+= 1
+            _ = cache.resetIfFrameChanged(nil)
+            return true
+        }
+        guard changed else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.tileEngine?.releaseSurfaceCaches()
+            self.tileEngine = nil
+        }
+    }
 
     func reset(forNewSource: Bool) {
         lock.withLock {
@@ -480,11 +515,13 @@ final class MacViewportTileEngine {
                 guard stillValid else { return }
                 do {
                     let activeTileEngine: RenderEngine
+                    let targetGPUMode = self.lock.withLock { self.desiredGPUMode }
                     if let existing = self.tileEngine,
-                       existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+                       existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory,
+                       existing.currentGPUMode == targetGPUMode {
                         activeTileEngine = existing
                     } else {
-                        let created = try RenderEngine()
+                        let created = try RenderEngine(gpuMode: targetGPUMode)
                         self.tileEngine = created
                         activeTileEngine = created
                     }
@@ -578,7 +615,7 @@ extension EditorModel {
             clearDetailTiles()
             return
         }
-        let lut = settings.masterRecipe?.lutURL() ?? selectedFilm?.url
+        let lut: URL? = (missingFilm || missingMasterRecipe) ? nil : (settings.masterRecipe?.lutURL() ?? selectedFilm?.url)
         let expectedFile = file.standardizedFileURL
         let expectedEditRev = editRevision
         let expectedDraftRev = geometryDraftRevision

@@ -109,6 +109,34 @@ public final class EditedPhotoPreviewCache: @unchecked Sendable {
         }
     }
 
+    public func sizeBytes() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoaded()
+        return Int64(max(0, indexedBytes))
+    }
+
+    public func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        let manager = FileManager.default
+        if let urls = try? manager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isSymbolicLinkKey],
+            options: .skipsHiddenFiles
+        ) {
+            for url in urls {
+                let ext = url.pathExtension.lowercased()
+                guard ext == "preview" || ext == "tmp" else { continue }
+                if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
+                try? manager.removeItem(at: url)
+            }
+        }
+        order = []
+        sizes.removeAll()
+        indexedBytes = 0
+    }
+
     private func location(_ key: PhotoPreviewCacheKey) -> URL {
         directory.appendingPathComponent(key.digest).appendingPathExtension("preview")
     }

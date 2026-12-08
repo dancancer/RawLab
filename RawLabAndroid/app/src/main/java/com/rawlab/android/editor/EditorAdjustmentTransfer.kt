@@ -27,6 +27,7 @@ import com.rawlab.android.settings.PhotoIdentity
 import java.io.IOException
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class EditorAdjustmentHistoryRequest(val transactionID: UUID, val photo: PhotoIdentity?, val undo: Boolean)
 data class EditorAdjustmentTransferState(val preparing: Boolean = false, val prepared: PreparedAdjustmentTransfer? = null,
@@ -119,6 +120,10 @@ internal class EditorAdjustmentPreparation(
     private val sourceValidation: (ImportedPhoto) -> () -> Unit = EditorAdjustmentHistory::sourceValidation,
     private val historySourceValidation: (ImportedPhoto) -> () -> Unit = EditorAdjustmentHistory::historySourceValidation,
 ) {
+    private val inFlightFiles = ConcurrentHashMap.newKeySet<File>()
+
+    fun activeOwnedFiles(): Set<File> = inFlightFiles.toSet()
+
     fun prepare(work: AdjustmentPreparationWork, isCancelled: () -> Boolean = { false }): AdjustmentPreparationResult = synchronized(storage) {
         fun checkActive() { if (isCancelled()) throw java.util.concurrent.CancellationException() }
         checkActive()
@@ -145,7 +150,10 @@ internal class EditorAdjustmentPreparation(
                 try {
                     val photo = work.collectionPhotos[identity.value]
                         ?: work.currentPhoto?.takeIf { it.identity == identity }
-                        ?: importPhoto(uri).also { owned[identity.value] = it.file }
+                        ?: importPhoto(uri).also {
+                            owned[identity.value] = it.file
+                            inFlightFiles.add(it.file)
+                        }
                     displayName = photo.name
                     val sourceValidator = sourceValidation(photo)
                     work.validateCollection?.invoke(identity.value)
@@ -215,7 +223,10 @@ internal class EditorAdjustmentPreparation(
                         validateHistorySource = historySourceValidation(photo), isX3f = isX3f)
                 } catch (error: java.util.concurrent.CancellationException) { throw error }
                   catch (error: Exception) {
-                    owned.remove(identity.value)?.delete()
+                    owned.remove(identity.value)?.let {
+                        inFlightFiles.remove(it)
+                        it.delete()
+                    }
                     AdjustmentTransferTarget(identity, displayName, EditSettings(), AdjustmentTransferContext(identity.value, true),
                         isCurrent = { work.isCurrent(identity.value) }, validateSource = { throw error })
                 }
@@ -224,7 +235,15 @@ internal class EditorAdjustmentPreparation(
             val operation = session.prepare(work.payload, targets, work.action, ::checkActive)
             checkActive()
             AdjustmentPreparationResult(work.generation, operation, owned.toMap())
-        } catch (error: Throwable) { owned.values.forEach(File::delete); throw error }
+        } catch (error: Throwable) {
+            owned.values.forEach {
+                inFlightFiles.remove(it)
+                it.delete()
+            }
+            throw error
+        } finally {
+            owned.values.forEach(inFlightFiles::remove)
+        }
     }
 }
 

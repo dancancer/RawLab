@@ -16,7 +16,7 @@ public partial class DenoisePanel : UserControl
     public event Action<double,bool>? AIStrengthChanged;
     public event Action? AICancelRequested,AIRetryRequested;
     public event Action? AIDiagnosticsRequested;
-    public event Action? AIModelDownloadRequested,AIModelCancelRequested,AIModelLicenseRequested,AIModelRemoveRequested;
+    public event Action? AIModelDownloadRequested,AIModelCancelRequested,AIModelLicenseRequested;
     public DenoisePanel()
     {
         InitializeComponent();
@@ -64,11 +64,11 @@ public partial class DenoisePanel : UserControl
     private void Set(int axis,double number,bool interactive)=>Publish(axis switch {
         0=>value with {Luma=number},1=>value with {Chroma=number},_=>value with {Coarse=number}},interactive);
     internal void RefreshAI(bool visible,bool enabled,bool canStart,AIDenoiseState state,string? unavailableHint=null,bool cpuPreview=false,double aiStrength=100.0,
-        AIModelPackageState? modelState=null,bool canDownloadModel=true,bool canRemoveModel=true)
+        AIModelPackageState? modelState=null,bool canDownloadModel=true)
     {
         syncing=true;
         AISurface.Visibility=visible ? Visibility.Visible : Visibility.Collapsed;
-        var modelVisible=RefreshAIModel(modelState,canDownloadModel,canRemoveModel);
+        var modelVisible=RefreshAIModel(modelState,canDownloadModel);
         var suppressIdleUnavailable=modelVisible && modelState is { IsInstalled: false };
         AIEnabledBox.IsChecked=enabled || state.IsRunning;AIEnabledBox.IsEnabled=enabled || state.IsRunning || canStart;
         AICancel.Visibility=state.IsRunning ? Visibility.Visible : Visibility.Collapsed;
@@ -97,7 +97,7 @@ public partial class DenoisePanel : UserControl
         AIStatus.Visibility=AIStatus.Text.Length>0 ? Visibility.Visible : Visibility.Collapsed;
         syncing=false;
     }
-    private bool RefreshAIModel(AIModelPackageState? modelState,bool canDownload,bool canRemove)
+    private bool RefreshAIModel(AIModelPackageState? modelState,bool canDownload)
     {
         AIModelProgress.Visibility=Visibility.Collapsed;
         AIModelStatus.Visibility=Visibility.Collapsed;
@@ -106,7 +106,6 @@ public partial class DenoisePanel : UserControl
         AIModelRetry.Visibility=Visibility.Collapsed;
         AIModelCancel.Visibility=Visibility.Collapsed;
         AIModelLicense.Visibility=Visibility.Collapsed;
-        AIModelRemove.Visibility=Visibility.Collapsed;
         AIModelStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
 
         if(modelState==null || modelState.Status==AIModelPackageStatus.Unavailable ||
@@ -182,8 +181,6 @@ public partial class DenoisePanel : UserControl
                 }
                 AIModelStatus.Visibility=Visibility.Visible;
                 AIModelLicense.Visibility=Visibility.Visible;
-                AIModelRemove.Visibility=Visibility.Visible;
-                AIModelRemove.IsEnabled=canRemove;
                 break;
         }
         return true;
@@ -195,5 +192,4 @@ public partial class DenoisePanel : UserControl
     private void AIModelDownloadClicked(object sender,RoutedEventArgs e)=>AIModelDownloadRequested?.Invoke();
     private void AIModelCancelClicked(object sender,RoutedEventArgs e)=>AIModelCancelRequested?.Invoke();
     private void AIModelLicenseClicked(object sender,RoutedEventArgs e)=>AIModelLicenseRequested?.Invoke();
-    private void AIModelRemoveClicked(object sender,RoutedEventArgs e)=>AIModelRemoveRequested?.Invoke();
 }

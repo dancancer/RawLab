@@ -14,17 +14,16 @@ public sealed class Viewport
     private double focusX=.5,focusY=.5;
     private double lastActualToFitRatio=1;
     private Size lastProjection;
+    private Size lastArea;
     public Vector Pan=>new(Math.Round((.5-focusX)*lastProjection.Width,8),Math.Round((.5-focusY)*lastProjection.Height,8));
     public Size SourceSize { get; private set; }
     public void SetSourceSize(int width,int height) { SourceSize=width>0 && height>0 ? new(width,height) : default;Changed?.Invoke(); }
     public event Action? Changed;
     public event Action? ResolutionChanged;
-    public void Fit() { var wasActual=ActualPixels;ActualPixels=false; Zoom=1; focusX=focusY=.5; lastActualToFitRatio=1; Changed?.Invoke();if(wasActual)ResolutionChanged?.Invoke(); }
+    public void Fit() { var wasActual=ActualPixels;ActualPixels=false; Zoom=1; focusX=focusY=.5; Changed?.Invoke();if(wasActual)ResolutionChanged?.Invoke(); }
     public void Actual() { var wasActual=ActualPixels;ActualPixels=true; Zoom=1; focusX=focusY=.5; Changed?.Invoke();if(!wasActual)ResolutionChanged?.Invoke(); }
-    public void ToggleActualPixels() { if(ActualPixels || Zoom!=1)Fit();else Actual(); }
-    public void ToggleActualPixelsAt(Point cursor,Rect imageBounds)
+    public void ActualAt(Point cursor,Rect imageBounds)
     {
-        if(ActualPixels || Zoom!=1) { Fit(); return; }
         var wasActual=ActualPixels;
         ActualPixels=true;
         Zoom=1;
@@ -37,7 +36,52 @@ public sealed class Viewport
         Changed?.Invoke();
         if(!wasActual)ResolutionChanged?.Invoke();
     }
+    public void ToggleActualPixels() { if(ActualPixels || Zoom!=1)Fit();else Actual(); }
+    public void ToggleActualPixelsAt(Point cursor,Rect imageBounds)
+    {
+        if(ActualPixels || Zoom!=1) { Fit(); return; }
+        ActualAt(cursor,imageBounds);
+    }
     private double EffectiveZoom(double zoom)=>ActualPixels && lastActualToFitRatio>0 ? zoom*lastActualToFitRatio : zoom;
+    public bool IsZoomed=>ActualPixels || EffectiveZoom(Zoom)>1.005;
+    public void MagnifyClampedToFit(double factor)=>MagnifyAtClampedToFit(factor,null,Rect.Empty);
+    public void MagnifyAtClampedToFit(double factor,Point? cursor,Rect imageBounds)
+    {
+        if(!double.IsFinite(factor) || factor<=0)return;
+        var scale=ActualPixels && lastActualToFitRatio>0 ? lastActualToFitRatio : 1;
+        var oldEffective=Zoom*scale;
+        var maxEffective=Math.Max(16,scale*16);
+        var rawEffective=oldEffective*factor;
+        if(factor<1)
+        {
+            if(rawEffective<=1.005){Fit();return;}
+            var nextEffective=Math.Min(maxEffective,rawEffective);
+            focusX=PhotoViewProjection.ZoomOutFocus(focusX,oldEffective,nextEffective);
+            focusY=PhotoViewProjection.ZoomOutFocus(focusY,oldEffective,nextEffective);
+            if(ActualPixels && scale>1 && nextEffective<scale*0.999)
+            {
+                ActualPixels=false;
+                Zoom=nextEffective;
+                Changed?.Invoke();
+                ResolutionChanged?.Invoke();
+                return;
+            }
+            Zoom=ActualPixels ? nextEffective/scale : nextEffective;
+            Changed?.Invoke();
+        }
+        else if(factor>1)
+        {
+            var floorEffective=ActualPixels && scale<1 ? scale : 1;
+            var nextEffective=Math.Clamp(rawEffective,floorEffective,maxEffective);
+            if(nextEffective>oldEffective && cursor is {} c && imageBounds.Width>0 && imageBounds.Height>0 && imageBounds.Contains(c))
+            {
+                focusX=PhotoViewProjection.ZoomFocus(focusX,(c.X-imageBounds.X)/imageBounds.Width,oldEffective,nextEffective);
+                focusY=PhotoViewProjection.ZoomFocus(focusY,(c.Y-imageBounds.Y)/imageBounds.Height,oldEffective,nextEffective);
+            }
+            Zoom=ActualPixels ? nextEffective/scale : nextEffective;
+            Changed?.Invoke();
+        }
+    }
     public void Magnify(double factor)
     {
         if(!double.IsFinite(factor) || factor<=0)return;
@@ -75,21 +119,41 @@ public sealed class Viewport
     }
     public void Move(Vector delta)=>Move(delta,lastProjection);
     internal void Move(Vector delta,Size photo)
-    {if(photo.Width<=0 || photo.Height<=0)return;focusX-=delta.X/photo.Width;focusY-=delta.Y/photo.Height;Changed?.Invoke();}
+    {
+        if(photo.Width<=0 || photo.Height<=0)return;
+        var nextX=focusX-delta.X/photo.Width;
+        var nextY=focusY-delta.Y/photo.Height;
+        if(lastArea.Width>0 && lastArea.Height>0)
+        {
+            focusX=PhotoViewProjection.ClampFocus(nextX,lastArea.Width,photo.Width);
+            focusY=PhotoViewProjection.ClampFocus(nextY,lastArea.Height,photo.Height);
+        }
+        else
+        {
+            focusX=Math.Clamp(nextX,0,1);
+            focusY=Math.Clamp(nextY,0,1);
+        }
+        Changed?.Invoke();
+    }
     internal Rect Project(Size area,Size source,DpiScale dpi,double margin)
     {
         var value=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,Zoom,focusX,focusY,margin,
             ActualPixels ? 1/dpi.DpiScaleX : 0,ActualPixels ? 1/dpi.DpiScaleY : 0);
-        if(ActualPixels && Zoom>0 && value.Width>0)
+        if(dpi.DpiScaleX>0 && dpi.DpiScaleY>0 && source.Width>0 && source.Height>0 && area.Width>0 && area.Height>0)
         {
             var fit=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,1,.5,.5,margin);
-            if(fit.Width>0)lastActualToFitRatio=(value.Width/Zoom)/fit.Width;
+            var actual=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,1,.5,.5,margin,1/dpi.DpiScaleX,1/dpi.DpiScaleY);
+            if(fit.Width>0 && actual.Width>0)lastActualToFitRatio=actual.Width/fit.Width;
         }
-        else if(!ActualPixels)
+        lastArea=area;
+        lastProjection=new(value.Width,value.Height);
+        if(area.Width>0 && area.Height>0 && value.Width>0 && value.Height>0)
         {
-            lastActualToFitRatio=1;
+            focusX=PhotoViewProjection.ClampFocus(focusX,area.Width,value.Width);
+            focusY=PhotoViewProjection.ClampFocus(focusY,area.Height,value.Height);
+            return new(area.Width/2-focusX*value.Width,area.Height/2-focusY*value.Height,value.Width,value.Height);
         }
-        lastProjection=new(value.Width,value.Height);return new(value.X,value.Y,value.Width,value.Height);
+        return new(value.X,value.Y,value.Width,value.Height);
     }
     internal int PreviewLongEdge(Size area,DpiScale dpi,Size fallback)
     {
@@ -117,11 +181,23 @@ public sealed partial class PhotoCanvas : FrameworkElement
     private DxgiDisplayResource? imageResource,comparisonResource;
     private Viewport? viewport;
     private Point? drag;
-    private bool draggingDivider,comparisonEnabled,showingBefore,photoMargin,panning;
+    private bool draggingDivider,comparisonEnabled,showingBefore,photoMargin,panning,spacePanning,heldBeforeDuringPress,pendingZoomClick;
     private Point pressOrigin;
+    private Point? lastHoverCanvasPoint;
     private readonly DispatcherTimer holdTimer=new();
     public event Action? HoldStarted;
     public event Action? HoldEnded;
+    internal event Action? SpacePanDragged;
+    internal bool SpacePanActive { get; private set; }
+    internal Point? LastHoverCanvasPoint => lastHoverCanvasPoint;
+    internal void SetSpacePanActive(bool active)
+    {
+        if(SpacePanActive==active)return;
+        SpacePanActive=active;
+        if(!active && spacePanning)EndPointer();
+        UpdateCanvasCursor(lastHoverCanvasPoint);
+        if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();
+    }
     public event Action? ImageBoundsChanged;
     public event Action? DividerChanged;
     public bool PhotoMargin {get=>photoMargin;set{if(photoMargin==value)return;photoMargin=value;UpdateTransform();}}
@@ -228,14 +304,20 @@ public sealed partial class PhotoCanvas : FrameworkElement
         referenceLayer.Children.Add(referenceDrawing);editedLayer.Children.Add(editedDrawing);editedLayer.Children.Add(maskOverlayDrawing);
         referenceDrawing.Transform=editedDrawing.Transform=maskOverlayDrawing.Transform=imageTransform;
         RenderOptions.SetBitmapScalingMode(this,BitmapScalingMode.LowQuality);
-        ClipToBounds=true; Focusable=true; Cursor=Cursors.Hand;
+        ClipToBounds=true; Focusable=true; KeyboardNavigation.SetIsTabStop(this,false); Cursor=Cursors.Arrow;
         // 照片只接收查看快捷键，避免输入法组合在焦点往返后吞掉原始按键；文本控件仍保留输入法。
         InputMethod.SetIsInputMethodEnabled(this,false);
-        holdTimer.Interval=TimeSpan.FromMilliseconds(Math.Max(1,SystemParameters.MouseHoverTime.TotalMilliseconds));
-        holdTimer.Tick+=(_,_)=>{holdTimer.Stop();if(drag!=null && !panning && !GeometryEditing && !ComparisonEnabled && Mouse.LeftButton==MouseButtonState.Pressed)HoldStarted?.Invoke();};
-        MouseWheel+=(_,e)=> { CancelHslPointer();CancelHold();if(!GeometryEditing && image!=null)Viewport?.MagnifyAt(e.Delta>0 ? 1.2 : 1/1.2,e.GetPosition(this),ImageBounds);e.Handled=image!=null; };
+        holdTimer.Interval=TimeSpan.FromMilliseconds(350);
+        holdTimer.Tick+=(_,_)=>{holdTimer.Stop();if(drag!=null && !panning && !spacePanning && !GeometryEditing && !ComparisonEnabled && localEditMode==LocalCanvasEditMode.None && Mouse.LeftButton==MouseButtonState.Pressed){heldBeforeDuringPress=true;pendingZoomClick=false;HoldStarted?.Invoke();}};
+        MouseWheel+=(_,e)=> { CancelHslPointer();CancelHold();if(!GeometryEditing && image!=null)Viewport?.MagnifyAtClampedToFit(e.Delta>0 ? 1.2 : 1/1.2,e.GetPosition(this),ImageBounds);UpdateCanvasCursor(e.GetPosition(this));e.Handled=image!=null; };
         MouseLeftButtonDown+=(_,e)=> {
             Focus();var point=e.GetPosition(this);CancelHold();
+            heldBeforeDuringPress=false;pendingZoomClick=false;spacePanning=false;
+            if(SpacePanActive && !GeometryEditing && image!=null)
+            {
+                pressOrigin=point;drag=point;panning=false;spacePanning=true;
+                CaptureMouse();UpdateCanvasCursor(point);e.Handled=true;return;
+            }
             if(HandleCropDown(point)){e.Handled=true;return;}
             draggingDivider=ComparisonEnabled && VisibleImageBounds.Contains(point) && Math.Abs(point.X-DividerX)<=18;
             if(HslTargetEnabled) {
@@ -255,28 +337,64 @@ public sealed partial class PhotoCanvas : FrameworkElement
             }
             if(HandleLocalDown(point)){e.Handled=true;return;}
             BeginPendingInspectionPin(point);
-            if(e.ClickCount==2 && !draggingDivider && !pendingInspectionPin && image!=null)
-            {drag=null;Viewport?.ToggleActualPixelsAt(point,ImageBounds);e.Handled=true;return;}
             pressOrigin=point;panning=false;
-            if(!draggingDivider){drag=point;if(image!=null && ImageBounds.Contains(point) && !ComparisonEnabled && !pendingInspectionPin)holdTimer.Start();}
+            if(!draggingDivider)
+            {
+                drag=point;
+                pendingZoomClick=localEditMode==LocalCanvasEditMode.None && !pendingInspectionPin && image!=null && ImageBounds.Contains(point);
+                if(pendingZoomClick && !ComparisonEnabled)holdTimer.Start();
+            }
             CaptureMouse();e.Handled=true;
         };
         MouseMove+=(_,e)=> {
             var next=e.GetPosition(this);
+            lastHoverCanvasPoint=ImageBounds.Contains(next) ? next : null;
+            if(spacePanning)
+            {
+                HandleInspectionMove(next);
+                UpdateCanvasCursor(next);
+                if(drag is {} spPoint)
+                {
+                    if(!panning && (Math.Abs(next.X-pressOrigin.X)>SystemParameters.MinimumHorizontalDragDistance || Math.Abs(next.Y-pressOrigin.Y)>SystemParameters.MinimumVerticalDragDistance))
+                    {panning=true;SpacePanDragged?.Invoke();}
+                    if(panning)
+                    {
+                        if(Viewport?.IsZoomed==true)Viewport.Move(next-spPoint,ImageBounds.Size);
+                        drag=next;
+                    }
+                }
+                e.Handled=true;
+                return;
+            }
             if(MoveHslPointer(next)){e.Handled=true;return;}
             if(HandleCropMove(next)){CancelHold();e.Handled=true;return;}
             if(HandleLocalMove(next)){CancelHold();e.Handled=true;return;}
             HandleInspectionMove(next);
-            Cursor=ComparisonEnabled && VisibleImageBounds.Contains(next) && (draggingDivider || Math.Abs(next.X-DividerX)<=18) ? Cursors.SizeWE : (WbProbeEnabled || PointColorProbeEnabled || MaskRangeEyedropperEnabled || HslTargetEnabled || inspectionPinMode || localEditMode != LocalCanvasEditMode.None ? Cursors.Cross : Cursors.Hand);
+            UpdateCanvasCursor(next);
             if(draggingDivider){if(ImageBounds.Width>0)Divider=(next.X-ImageBounds.X)/ImageBounds.Width;return;}
             if(drag is not {} point)return;
             if(!panning && (Math.Abs(next.X-pressOrigin.X)>SystemParameters.MinimumHorizontalDragDistance || Math.Abs(next.Y-pressOrigin.Y)>SystemParameters.MinimumVerticalDragDistance))
-            {panning=true;pendingInspectionPin=false;CancelHold();}
-            if(panning){Viewport?.Move(next-point,ImageBounds.Size);drag=next;}
+            {panning=true;pendingInspectionPin=false;pendingZoomClick=false;CancelHold();}
+            if(panning)
+            {
+                if(Viewport?.IsZoomed==true)Viewport.Move(next-point,ImageBounds.Size);
+                drag=next;
+            }
         };
-        MouseLeftButtonUp+=(_,e)=>{if(HandleLocalUp(e.GetPosition(this))){e.Handled=true;return;}if(FinishHslPointer(e.GetPosition(this)) || HslTargetEnabled && !draggingDivider)return;var shouldPin=pendingInspectionPin && !panning && !draggingDivider;var upPoint=e.GetPosition(this);EndPointer();if(shouldPin)CommitInspectionPin(upPoint);};
-        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=draggingDivider=panning=false;DrawLocalOverlay();};
-        MouseLeave+=(_,_)=>{localHoverCanvasPoint=null;if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();InspectionHoverChanged?.Invoke(null);};
+        MouseLeftButtonUp+=(_,e)=>{
+            var upPoint=e.GetPosition(this);
+            if(spacePanning){EndPointer();UpdateCanvasCursor(upPoint);e.Handled=true;return;}
+            if(HandleLocalUp(upPoint)){e.Handled=true;return;}
+            if(FinishHslPointer(upPoint) || HslTargetEnabled && !draggingDivider)return;
+            var shouldPin=pendingInspectionPin && !panning && !draggingDivider;
+            var shouldZoomClick=pendingZoomClick && !panning && !heldBeforeDuringPress && !draggingDivider && !GeometryEditing;
+            EndPointer();
+            if(shouldPin)CommitInspectionPin(upPoint);
+            else if(shouldZoomClick && ImageBounds.Contains(upPoint))Viewport?.ToggleActualPixelsAt(upPoint,ImageBounds);
+            UpdateCanvasCursor(upPoint);
+        };
+        LostMouseCapture+=(_,_)=>{if(hslPointerOrigin!=null)CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;DrawLocalOverlay();};
+        MouseLeave+=(_,_)=>{lastHoverCanvasPoint=null;localHoverCanvasPoint=null;if(localEditMode!=LocalCanvasEditMode.None)DrawLocalOverlay();InspectionHoverChanged?.Invoke(null);};
         LostKeyboardFocus+=(_,_)=>{CancelHslPointer();CancelHold();};
         TouchDown+=(_,_)=>{CancelHslPointer();CancelHold();};
         IsVisibleChanged+=(_,_)=>{if(!IsVisible)CancelPointer();else UpdateTransform();};
@@ -284,8 +402,17 @@ public sealed partial class PhotoCanvas : FrameworkElement
         SizeChanged+=(_,_)=>{CancelPointer();UpdateTransform();};
         IsKeyboardFocusedChanged+=(_,_)=>UpdateComparison();
     }
+    private void UpdateCanvasCursor(Point? point)
+    {
+        if(SpacePanActive){Cursor=Cursors.Hand;return;}
+        if(point is {} next && ComparisonEnabled && VisibleImageBounds.Contains(next) && (draggingDivider || Math.Abs(next.X-DividerX)<=18))
+        {Cursor=Cursors.SizeWE;return;}
+        if(WbProbeEnabled || PointColorProbeEnabled || MaskRangeEyedropperEnabled || HslTargetEnabled || inspectionPinMode || localEditMode!=LocalCanvasEditMode.None)
+        {Cursor=Cursors.Cross;return;}
+        Cursor=Viewport?.IsZoomed==true ? Cursors.Hand : Cursors.Arrow;
+    }
     internal void CancelHold(){holdTimer.Stop();HoldEnded?.Invoke();}
-    internal void CancelPointer(){CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=draggingDivider=panning=false;if(IsMouseCaptured)ReleaseMouseCapture();DrawLocalOverlay();}
+    internal void CancelPointer(){CancelHslPointer();CancelLocalDrag();CancelHold();EndCropDrag();drag=null;pendingInspectionPin=pendingZoomClick=heldBeforeDuringPress=draggingDivider=panning=spacePanning=false;if(IsMouseCaptured)ReleaseMouseCapture();DrawLocalOverlay();}
     private void EndPointer(){CancelPointer();}
     protected override int VisualChildrenCount=>layers.Count;
     protected override Visual GetVisualChild(int index)=>layers[index];
@@ -504,8 +631,17 @@ public sealed class AdjustmentRing : FrameworkElement
     public bool Compact { get; set; }
     public double Progress { get; set; }
     public bool Selected { get; set; }
+    protected override Size MeasureOverride(Size availableSize) =>
+        Compact && double.IsNaN(Width) && (double.IsPositiveInfinity(availableSize.Width) || HorizontalAlignment != HorizontalAlignment.Stretch)
+            ? new Size(6, double.IsNaN(Height) && (double.IsPositiveInfinity(availableSize.Height) || VerticalAlignment != VerticalAlignment.Stretch) ? 6 : Math.Min(6, availableSize.Height))
+            : base.MeasureOverride(availableSize);
     protected override void OnRender(DrawingContext dc)
     {
-        if(Math.Abs(Progress)>=.001)dc.DrawEllipse((Brush)GetValue(ProgressBrushProperty),null,new Point(ActualWidth-1,ActualHeight-1),2,2);
+        if(Math.Abs(Progress)>=.001)
+        {
+            var cx = ActualWidth <= 6 ? ActualWidth / 2 : ActualWidth - 1;
+            var cy = ActualHeight <= 6 ? ActualHeight / 2 : ActualHeight - 1;
+            dc.DrawEllipse((Brush)GetValue(ProgressBrushProperty),null,new Point(cx,cy),2,2);
+        }
     }
 }

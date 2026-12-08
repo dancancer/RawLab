@@ -39,8 +39,11 @@ internal fun QuickPresetContent(model: EditorViewModel, libraryRevision: Int, on
             TextButton(onClick = onManage, enabled = !quick.busy, modifier = Modifier.testTag("preset.quick.manage")) {
                 Text(stringResource(R.string.preset_quick_manage))
             }
-            TextButton(onClick = { onRequest(AdjustmentPresetAction.Save) }, enabled = loaded && error == null && !quick.busy && editor.controlsEnabled,
-                modifier = Modifier.testTag("preset.quick.create")) { Text(stringResource(R.string.preset_create)) }
+            TextButton(
+                onClick = { onRequest(AdjustmentPresetAction.Save) },
+                enabled = loaded && error == null && !quick.busy && canCreatePresetFromEditor(editor.controlsEnabled, editor.lookDegraded),
+                modifier = Modifier.testTag("preset.quick.create"),
+            ) { Text(stringResource(R.string.preset_create)) }
         }
         quick.preset?.let { preset ->
             val status = when (quick.phase) {

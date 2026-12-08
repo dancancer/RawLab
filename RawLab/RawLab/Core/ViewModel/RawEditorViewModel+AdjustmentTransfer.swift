@@ -55,7 +55,20 @@ extension RawEditorViewModel {
             cameraTint: whiteBalance?.isCalibrated == true ? whiteBalance?.tint : nil)
     }
 
+    func missingLookTransferIdentifier(for settings: RawSettings) -> String {
+        if settings.isHDREditing {
+            return settings.hdr?.lookSettings.name ?? "HDR LUT"
+        }
+        if let recipeID = settings.masterRecipeID {
+            return "recipe:\(recipeID)"
+        }
+        return settings.lutID ?? "look"
+    }
+
     func copyAdjustments(scope: AdjustmentTransferScope, settings: RawSettings) throws {
+        guard isLookAvailable(for: settings) else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier(for: settings))
+        }
         guard let source = editorEditSource, let session = adjustmentSession,
               adjustmentTargetIsCurrent(source.identity.key) else { throw AdjustmentTransferError.draftRequiresPreflight }
         var context = adjustmentContext(identifier: source.identity.key, isRaw: sourceKind == .raw, whiteBalance: rawWhiteBalance)

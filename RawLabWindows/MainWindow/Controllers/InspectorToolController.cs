@@ -77,6 +77,8 @@ internal sealed class InspectorToolController
 
     private bool quickPresetsVisible;
     private QuickPresetState quickPreset = new();
+    private bool localGroupExpanded;
+    private EditorToolMode lastActiveLocalToolMode = EditorToolMode.LocalMasks;
     private long quickPresetGeneration;
     private IReadOnlyList<AdjustmentPreset> quickPresetLibrary = [];
     private string? quickPresetLibraryError;
@@ -96,9 +98,12 @@ internal sealed class InspectorToolController
     internal InspectorModificationCache ModificationCache => inspectorModificationCache;
     internal InspectorExpansionState Expansion => expansion;
     internal InspectorExpansionMode ExpansionMode => expansion.Mode;
-    internal bool IsModalMode => quickPresetsVisible ||
-        toolMode is EditorToolMode.Geometry or EditorToolMode.Lens or EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
-    internal bool IsMultiExpandActive => expansion.Mode == InspectorExpansionMode.MultiByType && !IsModalMode;
+    internal bool LocalGroupExpanded { get => localGroupExpanded; set => localGroupExpanded = value; }
+    internal EditorToolMode LastActiveLocalToolMode { get => lastActiveLocalToolMode; set => lastActiveLocalToolMode = value; }
+    internal bool IsLocalCategoryActive => localGroupExpanded || toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
+    internal bool IsModalMode => quickPresetsVisible || IsLocalCategoryActive ||
+        toolMode is EditorToolMode.Geometry or EditorToolMode.Lens;
+    internal bool IsMultiExpandActive => InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && !IsModalMode;
 
     internal EditorToolMode ToolMode { get => toolMode; set => toolMode = value; }
     internal Parameter SelectedParameter { get => selectedParameter; set => selectedParameter = value; }
@@ -142,7 +147,7 @@ internal sealed class InspectorToolController
         selectedToneParameter,
         selectedAtmosphereParameter,
         selectedHdrRenditionParameter,
-        selectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain);
+        selectedEffect.ToAdjustmentTool());
 
     internal static EditorAdjustmentTool ToolFor(Parameter parameter) => EditorToolModeRules.ToolFor(parameter);
 
@@ -208,9 +213,22 @@ internal sealed class InspectorToolController
     // │ 大师配方与“中性”按界面语言显示；胶片和导入外观用自己的名字                    │
     // └────────────────────────────────────────────────────────────────────────────┘
     internal string LookTitle(Adjustments settings, string? lut) =>
-        settings.HDR is { Mode: HDRMode.Hdr } hdr ? hdr.LookSettings.Name ?? Loc.Text("中性")
-        : settings.Recipe is { } recipe ? Loc.Text(recipe.Name)
-        : lut == null ? Loc.Text("中性") : films.FirstOrDefault(film => film.Path == lut)?.Name ?? Path.GetFileNameWithoutExtension(lut);
+        settings.HDR is { Mode: HDRMode.Hdr } hdr
+            ? (!string.IsNullOrWhiteSpace(hdr.LookSettings.Name) ? hdr.LookSettings.Name : hdr.LookSettings.IsDefault ? Loc.Text("中性") : "HDR LUT")
+            : settings.Recipe is { } recipe ? Loc.Text(recipe.Name)
+            : lut == null ? Loc.Text("中性") : films.FirstOrDefault(film => film.Path == lut)?.Name ?? Path.GetFileNameWithoutExtension(lut);
+
+    internal string InspectorLookTitle(Adjustments settings, string? lut)
+    {
+        var baseTitle = LookTitle(settings, lut);
+        if (settings.HDR is { Mode: HDRMode.Hdr } hdr && !hdr.LookSettings.IsDefault)
+        {
+            var percent = (int)Math.Round(hdr.LookSettings.Strength * 100, MidpointRounding.AwayFromZero);
+            if (percent != 100)
+                return $"{baseTitle} · {percent}%";
+        }
+        return baseTitle;
+    }
 
     internal string? AdjustmentSummaryLookName(string kind, string id)
     {
@@ -269,7 +287,7 @@ internal sealed class InspectorToolController
     {
         var next = EditorToolModeRules.SelectTool(
             new(toolMode, selectedParameter, selectedToneParameter, selectedAtmosphereParameter, selectedHdrRenditionParameter,
-                selectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain),
+                selectedEffect.ToAdjustmentTool()),
             tool);
         toolMode = next.Mode;
         selectedParameter = next.SelectedParameter;
@@ -277,12 +295,14 @@ internal sealed class InspectorToolController
         selectedAtmosphereParameter = next.SelectedAtmosphereParameter;
         selectedHdrRenditionParameter = next.SelectedHdrRenditionParameter;
         if (toolMode == EditorToolMode.PhotoEffects)
-            selectedEffect = next.SelectedEffectTool == EditorAdjustmentTool.Vignette ? PhotoEffectTool.Vignette : PhotoEffectTool.Grain;
+            selectedEffect = PhotoEffectToolExtensions.ToPhotoEffectTool(next.SelectedEffectTool);
     }
 
     internal bool IsGroupExpanded(EditorAdjustmentGroup group)
     {
-        if (expansion.Mode == InspectorExpansionMode.MultiByType && IsModalMode)
+        if (IsLocalCategoryActive)
+            return false;
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && IsModalMode)
         {
             if (quickPresetsVisible) return group == EditorAdjustmentGroup.Looks;
             if (toolMode is EditorToolMode.Geometry or EditorToolMode.Lens) return group == EditorAdjustmentGroup.Geometry;
@@ -293,9 +313,9 @@ internal sealed class InspectorToolController
 
     internal bool IsToolExpanded(EditorAdjustmentTool tool)
     {
-        if (quickPresetsVisible || toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+        if (quickPresetsVisible || IsLocalCategoryActive)
             return false;
-        if (expansion.Mode == InspectorExpansionMode.MultiByType &&
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) &&
             toolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
         {
             return expandedGroup == EditorAdjustmentGroup.Geometry && CurrentTool == tool;
@@ -307,7 +327,7 @@ internal sealed class InspectorToolController
     {
         var modal = IsModalMode;
         var (nextGroup, nextTool) = expansion.SetMode(nextMode, expandedGroup, CurrentTool, modal);
-        if (nextMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(nextMode))
         {
             expansion.Normalize(isHdrEditing);
             if (!modal)
@@ -318,6 +338,8 @@ internal sealed class InspectorToolController
                 else if (isHdrEditing && !InspectorExpansionRules.IsToolAvailableInHdr(CurrentTool) &&
                          expansion.FindExpandedTool(expandedGroup) is { } hdrTool)
                     ApplyToolSelection(hdrTool);
+                else if (nextGroup != null && CurrentTool != nextTool)
+                    ApplyToolSelection(nextTool);
             }
             return;
         }
@@ -332,9 +354,10 @@ internal sealed class InspectorToolController
 
     internal void NormalizeExpansion(bool isHdrEditing)
     {
-        if (isHdrEditing && toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+        if (isHdrEditing && IsLocalCategoryActive)
         {
-            if (expansion.Mode == InspectorExpansionMode.MultiByType)
+            localGroupExpanded = false;
+            if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode))
             {
                 if (expansion.SuspendedSnapshot != null)
                 {
@@ -358,10 +381,10 @@ internal sealed class InspectorToolController
 
         expansion.Normalize(isHdrEditing);
         if (!isHdrEditing && expandedGroup == EditorAdjustmentGroup.HdrRendition)
-            expandedGroup = expansion.Mode == InspectorExpansionMode.MultiByType
+            expandedGroup = InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode)
                 ? expansion.PrimaryGroup ?? EditorAdjustmentGroup.Light
                 : EditorAdjustmentGroup.Light;
-        if (expansion.Mode == InspectorExpansionMode.MultiByType && !IsModalMode)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && !IsModalMode)
         {
             if (expandedGroup is { } current && !expansion.ExpandedGroups.Contains(current))
                 expandedGroup = expansion.PrimaryGroup;
@@ -398,18 +421,18 @@ internal sealed class InspectorToolController
 
     internal void ToggleToolMulti(EditorAdjustmentTool tool, bool isHdrEditing)
     {
-        if (expansion.ToggleTool(tool, isHdrEditing))
+        var (expanded, nextGroup, nextTool) = expansion.ToggleTool(tool, CurrentTool, isHdrEditing);
+        if (expanded)
         {
-            ApplyToolSelection(tool);
-            expandedGroup = EditorAdjustmentRules.GroupFor(tool);
+            ApplyToolSelection(nextTool);
+            expandedGroup = nextGroup;
             return;
         }
 
-        if (CurrentTool == tool && expansion.FindExpandedTool(EditorAdjustmentRules.GroupFor(tool)) is { } fallback)
-        {
-            ApplyToolSelection(fallback);
-            expandedGroup = EditorAdjustmentRules.GroupFor(fallback);
-        }
+        if (CurrentTool != nextTool)
+            ApplyToolSelection(nextTool);
+        if (nextGroup != null)
+            expandedGroup = nextGroup;
     }
 
     internal void EnsureToolExpandedMulti(EditorAdjustmentTool tool, bool isHdrEditing)
@@ -467,13 +490,13 @@ internal sealed class InspectorToolController
     {
         var ended = EditorToolModeRules.EndTransform(
             new(toolMode, selectedParameter, selectedToneParameter, selectedAtmosphereParameter, selectedHdrRenditionParameter,
-                selectedEffect == PhotoEffectTool.Vignette ? EditorAdjustmentTool.Vignette : EditorAdjustmentTool.Grain));
+                selectedEffect.ToAdjustmentTool()));
         toolMode = ended.Mode;
         selectedParameter = ended.SelectedParameter;
         selectedToneParameter = ended.SelectedToneParameter;
         selectedAtmosphereParameter = ended.SelectedAtmosphereParameter;
         selectedHdrRenditionParameter = ended.SelectedHdrRenditionParameter;
-        if (expansion.Mode == InspectorExpansionMode.MultiByType && !quickPresetsVisible)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && !quickPresetsVisible)
         {
             if (expansion.RestoreFromModal(isHdrEditing) is { } restored)
             {

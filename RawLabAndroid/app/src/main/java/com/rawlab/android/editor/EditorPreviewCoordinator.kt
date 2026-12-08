@@ -80,7 +80,7 @@ internal class EditorPreviewCoordinator(
         }, { error ->
             if (mutable.value.operation == Operation.IMPORT) session.actions.clearPendingImport()
             val finished = EditorStateReducer.renderFinished(mutable.value)
-            mutable.value = if (isExportCancellation(error)) finished else finished.copy(error = session.failure(error))
+            mutable.value = if (isExportCancellation(error)) finished else finished.copy(lookDegraded = false, error = session.failure(error))
         })
         session.actions.releaseDeferredCollections()
         session.actions.updatePreviewSize(session.actions.requestedPreviewLongEdge())
@@ -111,14 +111,26 @@ internal class EditorPreviewCoordinator(
             val draft = current.draft ?: return
             val refitted = session.actions.fitGeometryDraft(draft, value.pair)
             if (refitted != draft) session.actions.incrementDraftRevision()
-            mutable.value = EditorStateReducer.renderFinished(current)
-                .copy(draft = refitted, preview = value.pair, exact = !request.interactive, error = null)
+            mutable.value = EditorStateReducer.renderFinished(current).copy(
+                draft = refitted,
+                preview = value.pair,
+                exact = !request.interactive,
+                lookDegraded = value.lookDegraded,
+                error = if (value.lookDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
+            )
             val projected = refitted.project(current.edits)
             session.actions.recordHslAcceptedPreview(request, projected, session.sourceRevision, session.currentRevision)
             session.actions.recordWbAcceptedPreview(request, projected, session.sourceRevision, session.currentRevision)
             session.emit(EditorSessionEvent.PreviewAccepted(request, projected, session.sourceRevision, session.currentRevision))
             if (!request.interactive && refitted.group != AdjustmentGroup.GEOMETRY) viewport.scheduleDetailIfNeeded()
             return
+        }
+        if (request.importing && value.lookDegraded) {
+            com.rawlab.android.diagnostics.DiagnosticRegistry.peek()?.recordBreadcrumb(
+                category = "look",
+                stage = "missingLook",
+                message = "Referenced look is unavailable on import",
+            )
         }
         val imported = session.actions.completePendingImport(request.photo.identity)
         if (request.importing) {
@@ -166,7 +178,8 @@ internal class EditorPreviewCoordinator(
             edits = settings,
             preview = value.pair,
             exact = !request.interactive,
-            error = null,
+            lookDegraded = value.lookDegraded,
+            error = if (value.lookDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
             saveState = if (request.restored && saved?.state == EditSaveState.SAVED) EditSaveState.RESTORED else saved?.state ?: mutable.value.saveState,
             saveError = if (saved == null) mutable.value.saveError else saved.formatMessage(strings),
             processingMigration = processingMigration,
@@ -174,7 +187,7 @@ internal class EditorPreviewCoordinator(
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.emit(EditorSessionEvent.PreviewAccepted(request, settings, session.sourceRevision, session.currentRevision))
-        if (!request.interactive) scope.launch {
+        if (!request.interactive && !value.lookDegraded) scope.launch {
             runCatching { previewCache.accept(request.photo, request.edits, value.pair.result) }
         }
         session.actions.includeIndependentRecipeLook(settings)
@@ -235,7 +248,8 @@ internal class EditorPreviewCoordinator(
             }
         } else if (!adjustmentHistory.finish(current.photo!!, session.sourceRevision)) return
         val look = current.looks.firstOrNull { it.id == edits.film }
-        if (!edits.isHDREditing && look?.managed == true && !look.available) {
+        val targetLookUnavailable = !edits.isHDREditing && look?.managed == true && !look.available
+        if (targetLookUnavailable && edits.film != current.edits.film) {
             mutable.value = current.copy(error = strings.text(R.string.look_unavailable))
             return
         }
@@ -247,8 +261,13 @@ internal class EditorPreviewCoordinator(
         if (edits != current.edits) session.incrementEditRevision()
         if (!interactive && clearProcessingMigration) session.actions.scheduleResetClear(session.sourceRevision, edits)
         else session.actions.clearPendingResetMigration(null, null)
+        val retainDegraded = !edits.isHDREditing && (targetLookUnavailable ||
+            (current.lookDegraded && edits.film == current.edits.film && edits.recipeID == current.edits.recipeID))
         mutable.value = current.copy(
-            edits = edits, rendering = true, exact = false, error = null, matchingProcessing = false,
+            edits = edits, rendering = true, exact = false,
+            lookDegraded = retainDegraded,
+            error = if (retainDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
+            matchingProcessing = false,
             previewResizePending = session.actions.hasPreviewResizePending(),
             hdrCameraDraft = current.hdrCameraDraft?.retainedFor(edits.hdr?.cameraSettings),
         )
@@ -290,7 +309,7 @@ internal class EditorPreviewCoordinator(
         val current = mutable.value
         val request = session.actions.acceptedHslPreviewRequest() ?: return
         val pair = current.preview ?: return
-        if (!current.exact || current.draft != null || request.interactive || current.photo?.identity != request.photo.identity) return
+        if (!current.exact || current.lookDegraded || current.draft != null || request.interactive || current.photo?.identity != request.photo.identity) return
         scope.launch { runCatching { previewCache.accept(request.photo, request.edits, pair.result) } }
     }
 
@@ -308,7 +327,7 @@ internal class EditorPreviewCoordinator(
             if (!current.controlsEnabled) Log.w(PREVIEW_TAG, "edit-dropped method=autoExposure reason=controlsDisabled op=${current.operation}")
             return
         }
-        mutable.value = current.copy(rendering = true, error = null)
+        mutable.value = current.copy(rendering = true, error = if (current.lookDegraded) current.error else null)
         viewport.submitPreview(
             Work.AutoExposure(
                 current.photo!!, current.visibleEdits, session.gpuMode(),

@@ -23,10 +23,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -77,8 +79,10 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
             return@work it
         }
         cancellation.check()
-        val imported = storage.import(photo.uri)
+        val activeDirectory = beginActiveWorkingDirectory(storage.workingDirectory)
+        var imported: ImportedPhoto? = null
         try {
+            imported = storage.import(photo.uri)
             cancellation.check()
             val result = renderer.perform(thumbnailPreviewWork(imported, settings), cancellation) as WorkResult.Preview
             cancellation.check()
@@ -88,7 +92,8 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
             result.pair.result
         } finally {
             if (rendererDelegate.isInitialized()) renderer.releaseDecodedRaster()
-            imported.file.delete()
+            imported?.file?.delete()
+            endActiveWorkingDirectory(activeDirectory)
         }
     }
 
@@ -197,6 +202,29 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
         private val busyOwners = mutableSetOf<String>()
         private val busy = MutableStateFlow(false)
         val foregroundBusy = busy.asStateFlow()
+        private val activeDirectories = ConcurrentHashMap<Path, AtomicInteger>()
+
+        internal fun beginActiveWorkingDirectory(directory: File): Path? {
+            val canonical = runCatching {
+                directory.mkdirs()
+                directory.canonicalFile.toPath()
+            }.getOrNull() ?: return null
+            activeDirectories.compute(canonical) { _, existing ->
+                (existing ?: AtomicInteger(0)).also { it.incrementAndGet() }
+            }
+            return canonical
+        }
+
+        internal fun endActiveWorkingDirectory(path: Path?) {
+            if (path == null) return
+            activeDirectories.computeIfPresent(path) { _, count ->
+                if (count.decrementAndGet() <= 0) null else count
+            }
+        }
+
+        internal fun activeWorkingDirectories(): Set<Path> =
+            activeDirectories.keys.toSet()
+
         @Synchronized fun setForegroundBusy(owner: String, value: Boolean) {
             if (value) busyOwners += owner else busyOwners -= owner
             busy.value = busyOwners.isNotEmpty()

@@ -309,7 +309,7 @@ RenderStatus Pipeline::finishOutput(
     if (params.intent != RenderIntent::Preview ||
         (params.outputTarget != RenderOutputTarget::Buffer &&
          params.outputTarget != RenderOutputTarget::GpuSurface)) {
-        viewportCache_->roiGuideCache = {};
+        viewportCache_->clearRoiCaches();
         clearViewportRawCache();
         if (fieldCaches_) {
             fieldCaches_->localMaskCache.reset();

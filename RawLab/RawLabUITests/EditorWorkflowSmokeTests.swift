@@ -142,7 +142,7 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         editor.exportCurrentPhotoToLibrary(longEdge: 1024)
         editor.exportCurrentPhotoToLibrary(longEdge: nil)
 
-        importer.openMenuAction(identifier: "editor.privacy.open", labels: ["Privacy settings"])
+        importer.openMenuAction(identifier: "editor.privacy.open", labels: ["Settings…", "Privacy settings"])
         let usage = importer.app.switches["usage.consent"]
         XCTAssertTrue(usage.waitForExistence(timeout: 5), importer.app.debugDescription)
         XCTAssertTrue(usage.isHittable)

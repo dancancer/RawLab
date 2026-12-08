@@ -91,6 +91,88 @@ class ResetScenarioTest {
         println("PASS: ${evaluated.size} Android reset scenarios evaluated (${skipped.size} platform-scoped skipped, ${knownResetDivergences.size} scenario / $totalFieldDivergences field divergences; ratchet cap $maxKnownFieldDivergences)")
     }
 
+    @Test fun grainHalationBloomAndLocalGroupTrackAndResetIndependentlyWithoutClobberingDormantSdrInHdr() {
+        val context = EditorResetContext(
+            input = PhotoInputKind.RASTER,
+            defaults = EditSettings(),
+        )
+        val combined = EditSettings(
+            filmOptics = FilmOpticsSettings(halationAmount = 35f, halationHue = -10f, bloomAmount = 20f, bloomRadius = 55f),
+            localMasks = LocalMaskStackSettings(
+                layers = listOf(
+                    LocalMaskLayer(
+                        id = "mask-1",
+                        name = "Mask 1",
+                        components = listOf(LocalMaskComponent(id = "comp-1", kind = MaskComponentKind.LINEAR_GRADIENT)),
+                        adjustments = LocalMaskAdjustments(exposureEv = 0.5f),
+                    ),
+                ),
+            ),
+            spotHeal = SpotHealSettings(
+                items = listOf(SpotHealItem(id = "spot-1")),
+            ),
+        ).let { it.withEditingEffects(it.editingEffects.copy(grainAmount = 30f)) }
+
+        // Grain (13), Halation (35), and Bloom (36) are completely independent in Wave B
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), combined, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(35), combined, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), combined, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), combined, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.LOCAL), combined, context))
+
+        val afterGrainReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(13), combined, context) as EditorResetResult.Ready).candidate
+        assertEquals(0f, afterGrainReset.editingEffects.grainAmount, 0f)
+        assertEquals(35f, afterGrainReset.filmOptics.halationAmount, 0f)
+        assertEquals(20f, afterGrainReset.filmOptics.bloomAmount, 0f)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), afterGrainReset, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(35), afterGrainReset, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), afterGrainReset, context))
+
+        val afterHalationReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(35), afterGrainReset, context) as EditorResetResult.Ready).candidate
+        assertTrue(afterHalationReset.filmOptics.isHalationDefault)
+        assertEquals(20f, afterHalationReset.filmOptics.bloomAmount, 0f)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(35), afterHalationReset, context))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), afterHalationReset, context))
+
+        val afterBloomReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(36), afterHalationReset, context) as EditorResetResult.Ready).candidate
+        assertTrue(afterBloomReset.filmOptics.isDefault)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), afterBloomReset, context))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), afterBloomReset, context))
+        // Local tools remain untouched by Effects resets
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.LOCAL), afterBloomReset, context))
+
+        // Effects group reset clears Grain + Halation + Bloom together while preserving Local tools
+        val effectsGroupReset = EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), combined, context) as EditorResetResult.Ready
+        assertTrue(effectsGroupReset.requiresConfirmation)
+        assertEquals(0f, effectsGroupReset.candidate.editingEffects.grainAmount, 0f)
+        assertTrue(effectsGroupReset.candidate.filmOptics.isDefault)
+        assertEquals(1, effectsGroupReset.candidate.localMasks.layers.size)
+        assertEquals(1, effectsGroupReset.candidate.spotHeal.items.size)
+
+        // Local group reset clears both Local Masks (33) and Spot Heal (34) with confirmation while preserving Effects
+        val localGroupReset = EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.LOCAL), combined, context) as EditorResetResult.Ready
+        assertTrue(localGroupReset.requiresConfirmation)
+        assertTrue(localGroupReset.candidate.localMasks.isDefault)
+        assertTrue(localGroupReset.candidate.spotHeal.isDefault)
+        assertEquals(30f, localGroupReset.candidate.editingEffects.grainAmount, 0f)
+        assertEquals(35f, localGroupReset.candidate.filmOptics.halationAmount, 0f)
+
+        // In HDR mode, SDR-only Halation/Bloom/Local stay unmodified and dormant SDR filmOptics survives HDR Grain reset
+        val hdrWithDormantOptics = combined.withEditingEffects(combined.editingEffects.copy(grainAmount = 0f)).withHDRMode(true, true)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), hdrWithDormantOptics, context))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(35), hdrWithDormantOptics, context))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), hdrWithDormantOptics, context))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.LOCAL), hdrWithDormantOptics, context))
+        val hdrWithGrain = hdrWithDormantOptics.withEditingEffects(
+            hdrWithDormantOptics.editingEffects.copy(grainAmount = 25f),
+        )
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), hdrWithGrain, context))
+        val hdrReset = EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(13), hdrWithGrain, context) as EditorResetResult.Ready
+        assertEquals(0f, hdrReset.candidate.editingEffects.grainAmount, 0f)
+        assertEquals(35f, hdrReset.candidate.filmOptics.halationAmount, 0f)
+        assertEquals(20f, hdrReset.candidate.filmOptics.bloomAmount, 0f)
+    }
+
     private fun evaluate(id: String, scenario: JSONObject): List<ResetDiff> {
         val target = scenario.getJSONObject("target")
         val kind = target.getString("kind")

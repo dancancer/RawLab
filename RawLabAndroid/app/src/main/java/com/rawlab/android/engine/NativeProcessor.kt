@@ -1,9 +1,13 @@
 package com.rawlab.android.engine
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
+import android.graphics.Matrix
 import android.hardware.HardwareBuffer
 import android.os.Build
+import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
 import com.rawlab.android.R
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportMetadata
@@ -912,6 +916,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         @JvmStatic external fun nativeX3fDefaultMode(input: String): Int
         @JvmStatic external fun nativeSupportsHardwareBufferDisplay(): Boolean
         @JvmStatic external fun nativeRecommendedBatchConcurrency(stageKind: Int): Int
+        @JvmStatic private external fun nativeExtractEmbeddedThumbnail(
+            inputPath: String,
+            metaOut: IntArray,
+        ): ByteArray?
         @JvmStatic private external fun nativeRenderSharpenMaskPreview(
             sourceBitmap: Bitmap,
             radius: Float,
@@ -944,6 +952,25 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         fun recommendedBatchConcurrency(stageKind: Int): Int = runCatching {
             nativeRecommendedBatchConcurrency(stageKind).coerceIn(1, 8)
         }.getOrDefault(if (stageKind == 2) 1 else 2)
+
+        fun extractEmbeddedThumbnail(
+            input: File,
+            targetSize: Int,
+            fallbackOrientationDegrees: Int = 0,
+        ): Bitmap? {
+            if (targetSize <= 0 || !input.isFile) return null
+            val meta = IntArray(4)
+            val payload = runCatching { nativeExtractEmbeddedThumbnail(input.path, meta) }.getOrNull() ?: return null
+            return decodeEmbeddedThumbnailPayload(
+                payload = payload,
+                kind = meta[0],
+                flip = meta[1],
+                width = meta[2],
+                height = meta[3],
+                targetSize = targetSize,
+                fallbackOrientationDegrees = fallbackOrientationDegrees,
+            )
+        }
 
         fun renderSharpenMaskPreview(
             sourceBitmap: Bitmap,
@@ -1065,6 +1092,104 @@ internal fun executeExport(
         throw error
     } finally {
         if (!completed) staging.delete()
+    }
+}
+
+internal fun computeEmbeddedThumbnailSampleSize(width: Int, height: Int, targetSize: Int): Int {
+    val clamped = targetSize.coerceAtLeast(1)
+    val maxDim = maxOf(width, height)
+    var sample = 1
+    while (maxDim / (sample * 2) >= clamped) {
+        sample *= 2
+    }
+    return sample
+}
+
+internal fun applyLibRawFlipToMatrix(matrix: Matrix, flip: Int): Boolean {
+    val sx = if ((flip and 1) != 0) -1f else 1f
+    val sy = if ((flip and 2) != 0) -1f else 1f
+    if (sx != 1f || sy != 1f) {
+        matrix.postScale(sx, sy)
+    }
+    val transpose = (flip and 4) != 0
+    if (transpose) {
+        matrix.postConcat(Matrix().apply {
+            setValues(floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f))
+        })
+    }
+    return transpose
+}
+
+internal fun decodeEmbeddedThumbnailPayload(
+    payload: ByteArray,
+    kind: Int,
+    flip: Int,
+    width: Int,
+    height: Int,
+    targetSize: Int,
+    fallbackOrientationDegrees: Int = 0,
+): Bitmap? {
+    val clampedSize = targetSize.coerceAtLeast(1)
+    val matrix = Matrix()
+    val decoded: Bitmap
+    val swapsAxes: Boolean
+    when (kind) {
+        1 -> {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(payload, 0, payload.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeEmbeddedThumbnailSampleSize(bounds.outWidth, bounds.outHeight, clampedSize)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            decoded = BitmapFactory.decodeByteArray(payload, 0, payload.size, opts) ?: return null
+            swapsAxes = if (flip != 0) {
+                applyLibRawFlipToMatrix(matrix, flip)
+            } else {
+                val exif = runCatching { ExifInterface(ByteArrayInputStream(payload)) }.getOrNull()
+                val exifFlipped = exif?.isFlipped == true
+                val exifRotation = exif?.rotationDegrees ?: 0
+                val rotation = if (exifFlipped || exifRotation != 0) {
+                    exifRotation
+                } else {
+                    ((fallbackOrientationDegrees % 360) + 360) % 360
+                }
+                if (exifFlipped) matrix.postScale(-1f, 1f)
+                if (rotation != 0) matrix.postRotate(rotation.toFloat())
+                rotation == 90 || rotation == 270
+            }
+        }
+        2 -> {
+            if (width <= 0 || height <= 0) return null
+            val requiredBytes = width.toLong() * height.toLong() * 4L
+            if (requiredBytes <= 0L || requiredBytes > payload.size.toLong()) return null
+            decoded = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) ?: return null
+            decoded.copyPixelsFromBuffer(ByteBuffer.wrap(payload, 0, requiredBytes.toInt()))
+            swapsAxes = if (flip != 0) {
+                applyLibRawFlipToMatrix(matrix, flip)
+            } else {
+                val rotation = ((fallbackOrientationDegrees % 360) + 360) % 360
+                if (rotation != 0) matrix.postRotate(rotation.toFloat())
+                rotation == 90 || rotation == 270
+            }
+        }
+        else -> return null
+    }
+
+    val orientedW = if (swapsAxes) decoded.height else decoded.width
+    val orientedH = if (swapsAxes) decoded.width else decoded.height
+    val scale = minOf(1f, clampedSize.toFloat() / maxOf(orientedW, orientedH).coerceAtLeast(1))
+    if (matrix.isIdentity && scale >= 1f) return decoded
+    if (scale < 1f) matrix.postScale(scale, scale)
+    return try {
+        val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        if (transformed !== decoded) {
+            decoded.recycle()
+        }
+        transformed
+    } catch (_: Throwable) {
+        decoded.recycle()
+        null
     }
 }
 

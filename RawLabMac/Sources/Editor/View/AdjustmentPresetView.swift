@@ -66,7 +66,7 @@ struct AdjustmentPresetView: View {
                 }.padding(24).frame(width: 600).frame(minHeight: 380, maxHeight: 680).tint(.yellow)
             }
         }
-        .onAppear { reload(); if startSaving && libraryError == nil { startEditor() } }
+        .onAppear { reload(); if startSaving && libraryError == nil && model.canCapturePresetPhoto { startEditor() } }
         .onChange(of: model.presetLibraryRevision) { _, _ in reload() }
         .sheet(isPresented: Binding(get: { model.geometryDraftDeparturePending }, set: { _ in })) {
             MacGeometryDeparturePrompt(model: model)
@@ -91,7 +91,7 @@ struct AdjustmentPresetView: View {
         VStack(alignment: .leading, spacing: 12) {
             Button(L10n.text("保存当前调整为预设…")) {
                 model.preparePresetAction(startEditor)
-            }.buttonStyle(.borderedProminent).disabled(!model.canUsePresetPhoto || libraryError != nil)
+            }.buttonStyle(.borderedProminent).disabled(!model.canCapturePresetPhoto || libraryError != nil)
                 .accessibilityIdentifier("preset.create")
             if let libraryError {
                 Text(libraryError).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

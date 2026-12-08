@@ -81,6 +81,37 @@ internal sealed class WorkspaceLayout
     internal void ToggleInspector() => inspectorVisible = !inspectorVisible;
     internal void ShowInspector() => inspectorVisible = true;
 
+    internal void ToggleBothPanels(double width, bool hasPhoto)
+    {
+        if (Mode == WorkspaceMode.Selection)
+        {
+            ToggleLibrary(width);
+            return;
+        }
+        if (Mode != WorkspaceMode.Editing) return;
+        var libraryVisible = LibraryAt(width) != LibraryPresentation.Hidden;
+        var inspectorShown = ShowsInspector(hasPhoto);
+        if (libraryVisible || inspectorShown)
+        {
+            if (Compact(width)) drawerOpen = false;
+            else libraryDocked = false;
+            inspectorVisible = false;
+        }
+        else
+        {
+            if (Compact(width))
+            {
+                if (hasPhoto) inspectorVisible = true;
+                else drawerOpen = true;
+            }
+            else
+            {
+                libraryDocked = true;
+                if (hasPhoto) inspectorVisible = true;
+            }
+        }
+    }
+
     internal void SetMode(WorkspaceMode mode)
     {
         if (mode == Mode) return;

@@ -59,30 +59,60 @@ struct IOSPhotoEffectsControls: View {
     var isHDREditing: Bool = false
     var grainToneCurve: Binding<GrainToneCurve> = .constant(.legacy)
     var grainFormatPreset: Binding<GrainFormatPreset> = .constant(.custom)
-    var filmOptics: Binding<FilmOpticsSettings> = .constant(.init())
+    var scopeIdentity: AnyHashable = ""
     @State private var advancedExpanded = false
-    @State private var halationExpanded = false
-    @State private var bloomExpanded = false
 
     private var parameters: [PhotoEffectParameter] {
         PhotoEffectParameter.allCases.filter { $0.isVignette == (effect == .vignette) }
     }
 
+    private var grainFineModified: Bool {
+        value(.grainSize).wrappedValue != 25
+            || value(.grainRoughness).wrappedValue != 50
+            || (!isHDREditing && grainToneCurve.wrappedValue != .legacy)
+    }
+
     var body: some View {
         let _ = localizationLocale
+        let isGrain = effect == .grain
         VStack(alignment: .leading, spacing: 12) {
-            if effect == .grain && !isHDREditing {
-                IOSFilmGrainOptionsView(
-                    toneCurve: grainToneCurve,
-                    formatPreset: grainFormatPreset,
-                    localeIdentifier: localizationLocale.identifier
-                )
+            if isGrain && !isHDREditing {
+                HStack {
+                    Text(L10n.text("颗粒画幅"))
+                        .font(.subheadline)
+                    Spacer(minLength: 4)
+                    Picker(L10n.text("颗粒画幅"), selection: grainFormatPreset) {
+                        ForEach(GrainFormatPreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .id("preset.\(localizationLocale.identifier)")
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("effects.grain.formatPreset")
+                }
             }
             parameterControl(effect == .vignette ? .vignetteAmount : .grainAmount)
             DisclosureGroup(isExpanded: $advancedExpanded) {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(parameters.dropFirst()) { parameter in
                         parameterControl(parameter)
+                    }
+                    if isGrain && !isHDREditing {
+                        HStack {
+                            Text(L10n.text("颗粒曲线"))
+                                .font(.subheadline)
+                            Spacer(minLength: 4)
+                            Picker(L10n.text("颗粒曲线"), selection: grainToneCurve) {
+                                ForEach(GrainToneCurve.allCases) { curve in
+                                    Text(curve.title).tag(curve)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .id("curve.\(localizationLocale.identifier)")
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("effects.grain.toneCurve")
+                        }
                     }
                     if effect == .vignette && value(.vignetteAmount).wrappedValue >= 0 {
                         Text(L10n.text("仅在暗角强度为负值时可用。"))
@@ -94,29 +124,33 @@ struct IOSPhotoEffectsControls: View {
                 }
                 .padding(.top, 8)
             } label: {
-                Text(L10n.text("高级参数"))
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("effects.\(effect.rawValue).advanced")
-            }
-            if effect == .grain && !isHDREditing {
-                IOSFilmOpticsGroupSection(
-                    title: L10n.text("光晕"),
-                    isHalation: true,
-                    isExpanded: $halationExpanded,
-                    filmOptics: filmOptics,
-                    onEditingChanged: onEditingChanged
-                )
-                IOSFilmOpticsGroupSection(
-                    title: L10n.text("柔光"),
-                    isHalation: false,
-                    isExpanded: $bloomExpanded,
-                    filmOptics: filmOptics,
-                    onEditingChanged: onEditingChanged
-                )
+                HStack(spacing: 6) {
+                    Text(L10n.text(isGrain ? "精细调整" : "高级参数"))
+                        .font(.subheadline)
+                    if isGrain && grainFineModified {
+                        Circle().fill(Color.yellow).frame(width: 5, height: 5).accessibilityHidden(true)
+                    }
+                }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("effects.\(effect.rawValue).advanced")
             }
         }
         .id(effect.rawValue)
+        .onAppear {
+            if isGrain {
+                advancedExpanded = grainFineModified
+            }
+        }
+        .onChange(of: scopeIdentity) { _, _ in
+            if isGrain {
+                advancedExpanded = grainFineModified
+            }
+        }
+        .onChange(of: grainFineModified) { oldVal, newVal in
+            if isGrain && !oldVal && newVal {
+                advancedExpanded = true
+            }
+        }
     }
 
     private func parameterControl(_ parameter: PhotoEffectParameter) -> some View {
@@ -129,107 +163,53 @@ struct IOSPhotoEffectsControls: View {
     }
 }
 
-private struct IOSFilmGrainOptionsView: View {
-    @Binding var toneCurve: GrainToneCurve
-    @Binding var formatPreset: GrainFormatPreset
-    let localeIdentifier: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Picker(L10n.text("颗粒曲线"), selection: $toneCurve) {
-                ForEach(GrainToneCurve.allCases) { curve in
-                    Text(curve.title).tag(curve)
-                }
-            }
-            .pickerStyle(.menu)
-            .id("curve.\(localeIdentifier)")
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("effects.grain.toneCurve")
-
-            Spacer(minLength: 4)
-
-            Picker(L10n.text("颗粒画幅"), selection: $formatPreset) {
-                ForEach(GrainFormatPreset.allCases) { preset in
-                    Text(preset.title).tag(preset)
-                }
-            }
-            .pickerStyle(.menu)
-            .id("preset.\(localeIdentifier)")
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("effects.grain.formatPreset")
-        }
-    }
-}
-
-private struct IOSFilmOpticsGroupSection: View {
-    let title: String
+struct IOSFilmOpticsPanel: View {
+    @Environment(\.locale) private var localizationLocale
     let isHalation: Bool
-    @Binding var isExpanded: Bool
     @Binding var filmOptics: FilmOpticsSettings
     let onEditingChanged: (Bool) -> Void
 
+    private var kindKey: String { isHalation ? "halation" : "bloom" }
     private var parameters: [FilmOpticsParameter] {
         FilmOpticsParameter.allCases.filter { $0.isHalation == isHalation }
     }
-
     private var amountValue: Double {
         isHalation ? filmOptics.halationAmount : filmOptics.bloomAmount
     }
 
-    private var isDefault: Bool {
-        isHalation ? filmOptics.isHalationDefault : filmOptics.isBloomDefault
-    }
-
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Spacer(minLength: 0)
-                    Button {
-                        if isHalation { filmOptics.resetHalation() }
-                        else { filmOptics.resetBloom() }
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isDefault)
-                    .accessibilityLabel(L10n.format("重置%@", title))
-                    .accessibilityIdentifier("effects.\(isHalation ? "halation" : "bloom").reset")
-                }
-                ForEach(parameters) { parameter in
-                    AdjustmentControl(
-                        title: parameter.title,
-                        value: Binding(
-                            get: { filmOptics[keyPath: parameter.keyPath] },
-                            set: { newValue in
-                                guard newValue.isFinite else { return }
-                                let r = parameter.range
-                                let quantized = min(r.upperBound, max(r.lowerBound, (newValue * 10).rounded() / 10))
-                                filmOptics[keyPath: parameter.keyPath] = quantized
-                            }
-                        ),
-                        range: parameter.range,
-                        step: 1,
-                        defaultValue: parameter.defaultValue,
-                        formatter: { String(format: $0 == 0 || parameter.range.lowerBound >= 0 ? "%.0f" : "%+.0f", locale: L10n.locale, $0) },
-                        identifier: "effects.\(isHalation ? "halation" : "bloom").\(parameter.rawValue)",
-                        onEditingChanged: onEditingChanged
-                    )
-                    .disabled(parameter != .halationAmount && parameter != .bloomAmount && amountValue == 0)
-                }
+        let _ = localizationLocale
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(parameters) { parameter in
+                AdjustmentControl(
+                    title: parameter.title,
+                    value: Binding(
+                        get: { filmOptics[keyPath: parameter.keyPath] },
+                        set: { newValue in
+                            guard newValue.isFinite else { return }
+                            let r = parameter.range
+                            let quantized = min(r.upperBound, max(r.lowerBound, (newValue * 10).rounded() / 10))
+                            filmOptics[keyPath: parameter.keyPath] = quantized
+                        }
+                    ),
+                    range: parameter.range,
+                    step: 1,
+                    defaultValue: parameter.defaultValue,
+                    formatter: { String(format: $0 == 0 || parameter.range.lowerBound >= 0 ? "%.0f" : "%+.0f", locale: L10n.locale, $0) },
+                    identifier: "effects.\(kindKey).\(parameter.rawValue)",
+                    onEditingChanged: onEditingChanged
+                )
+                .disabled(parameter != .halationAmount && parameter != .bloomAmount && amountValue == 0)
             }
-            .padding(.top, 8)
-        } label: {
-            HStack(spacing: 6) {
-                Text(title).font(.subheadline)
-                if !isDefault {
-                    Circle().fill(Color.yellow).frame(width: 5, height: 5).accessibilityHidden(true)
-                }
+            if amountValue == 0 {
+                Text(L10n.text("强度为 0，其他参数会保留。"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("effects.disabledReason.\(kindKey)")
             }
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("effects.\(isHalation ? "halation" : "bloom").disclosure")
         }
+        .id(kindKey)
     }
 }
 
@@ -237,12 +217,56 @@ struct IOSHSLMixer: View {
     @Binding var settings: HSLSettings
     let onEditingChanged: (Bool) -> Void
     @Binding var channel: Int
+    @Binding var targetEnabled: Bool
+    @Binding var targetAxis: HSLAxis
+    var targetSample: HSLTargetSample? = nil
+    var targetWaiting: Bool = false
+    var targetNotice: HSLTargetAvailability? = nil
+    var onCancelTarget: () -> Void = {}
+
     private let colors = [0xe65c5a, 0xe8a04f, 0xdfce51, 0x7bba64, 0x68c8c7, 0x5c89df, 0xa075d2, 0xcb6eaf].map {
         Color(red: Double(($0 >> 16) & 255) / 255, green: Double(($0 >> 8) & 255) / 255, blue: Double($0 & 255) / 255)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    onCancelTarget()
+                    targetEnabled.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eyedropper")
+                        Text(L10n.text("目标调整"))
+                    }
+                    .fixedSize()
+                }
+                .buttonStyle(EditorCompactActionStyle(selected: targetEnabled))
+                .accessibilityLabel(L10n.text("目标调整"))
+                .accessibilityValue(L10n.text(targetEnabled ? "开启" : "关闭"))
+                .accessibilityIdentifier("hsl.target.inline")
+
+                if targetEnabled {
+                    Picker(L10n.text("调整轴"), selection: Binding(
+                        get: { targetAxis },
+                        set: { onCancelTarget(); targetAxis = $0 }
+                    )) {
+                        ForEach(HSLAxis.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityIdentifier("hsl.target.axis")
+                } else {
+                    Spacer(minLength: 0)
+                }
+            }
+            if targetEnabled {
+                Text(targetStatusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("hsl.target.status")
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(colors.indices, id: \.self) { index in
@@ -293,6 +317,22 @@ struct IOSHSLMixer: View {
         case .hue: return L10n.text("色相：向相邻颜色偏移。")
         case .saturation: return L10n.text("饱和度：从灰色到彩色。")
         case .lightness: return L10n.text("明度：从暗到亮。")
+        }
+    }
+
+    private var targetStatusText: String {
+        if targetWaiting { return L10n.text("正在取色…") }
+        switch targetNotice ?? targetSample?.availability {
+        case .nearGray: return L10n.text("颜色接近灰色，无法选择色域。")
+        case .outside: return L10n.text("请在调整后的照片区域取色。")
+        case .stale: return L10n.text("预览已变化，请重新取色。")
+        case .nonfinite: return L10n.text("此像素不可取样。")
+        case .failed: return L10n.text("取色失败，请重试。")
+        default:
+            if let sample = targetSample, sample.isUsable {
+                return L10n.format("受影响色域：%@", sample.channels.map { L10n.text(HSLSettings.channelNames[$0]) }.joined(separator: " · "))
+            }
+            return L10n.text("在照片上取色并上下拖动")
         }
     }
 

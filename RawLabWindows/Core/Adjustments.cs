@@ -605,6 +605,15 @@ public sealed class Adjustments
             .All(spec => EditingEffects[spec.Id] == spec.DefaultValue)
         && (vignette || (EditingEffects.GrainToneCurve == GrainToneCurve.Legacy
             && EditingEffects.GrainFormatPreset == GrainFormatPreset.Custom));
+
+    public bool IsPhotoEffectToolDefault(PhotoEffectTool tool) => tool switch
+    {
+        PhotoEffectTool.Vignette => IsEffectDefault(true),
+        PhotoEffectTool.Grain => IsEffectDefault(false),
+        PhotoEffectTool.Halation => IsHDREditing || FilmOptics.IsHalationDefault,
+        PhotoEffectTool.Bloom => IsHDREditing || FilmOptics.IsBloomDefault,
+        _ => true
+    };
     public void ResetGroup(string group)
     {
         foreach (var spec in ParameterSpec.All.Where(p => p.Group == group)) Reset(spec.Id);

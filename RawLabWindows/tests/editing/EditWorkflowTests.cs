@@ -7,6 +7,7 @@ using Xunit;
 
 namespace RawLab.Windows.Tests;
 
+[Collection("Wpf")]
 public sealed class EditWorkflowTests
 {
     private static void Check(bool condition, string message) => Assert.True(condition, message);
@@ -222,6 +223,7 @@ public sealed class EditWorkflowTests
                 ownedState.PointColor = new PointColorSettings([new PointColorSwatch(SrcHue: 25, SrcSaturation: 0.4, SrcLuminance: 0.6, Variance: -50)]);
                 ownedState.SelectiveColor = new SelectiveColorSettings(SelectiveColorMethod.Absolute, new SelectiveColorBands { Reds = new SelectiveColorBand(Cyan: 20) });
                 ownedState.BwMixer = new BwMixerSettings(true, new BwMixerWeights(Red: 30));
+                ownedState.FilmOptics = new FilmOpticsSettings(HalationAmount: 35, HalationThreshold: 70, HalationRadius: 45, BloomAmount: 25, BloomThreshold: 60, BloomRadius: 55);
                 var edit = Edit(ownedState); var frozen = edit.Settings.Copy(); var expected = frozen.Copy(); var ownedLook = edit.Look;
                 switch (tool)
                 {
@@ -238,6 +240,8 @@ public sealed class EditWorkflowTests
                     case EditorAdjustmentTool.CameraCalibration: expected = expected with { CameraCalibration = null }; break;
                     case EditorAdjustmentTool.Vignette: expected = expected with { Effects = new(GrainAmount: 0, GrainSize: 66, GrainRoughness: 80) }; break;
                     case EditorAdjustmentTool.Grain: expected = expected with { Effects = new(0, 21, 11, 70, 33) }; break;
+                    case EditorAdjustmentTool.Halation: expected = expected with { FilmOptics = expected.FilmOptics!.ResetHalation() }; break;
+                    case EditorAdjustmentTool.Bloom: expected = expected with { FilmOptics = expected.FilmOptics!.ResetBloom() }; break;
                     case EditorAdjustmentTool.Denoise: expected = expected with { Denoise = new(), DisplayChromaDenoise = 0 }; break;
                     case EditorAdjustmentTool.Geometry: expected = expected with { Geometry = new() }; break;
                     case EditorAdjustmentTool.Lens: expected = expected with { Lens = new() }; break;

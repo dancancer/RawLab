@@ -67,12 +67,85 @@ public partial class MainWindow
         previewController.Result != null;
 
     private void LocalMaskToolClicked(object sender, RoutedEventArgs e) =>
-        SelectLocalToolMode(EditorToolMode.LocalMasks);
+        SelectLocalToolMode(EditorToolMode.LocalMasks, keepCategoryOpen: true);
 
     private void SpotHealToolClicked(object sender, RoutedEventArgs e) =>
-        SelectLocalToolMode(EditorToolMode.SpotHeal);
+        SelectLocalToolMode(EditorToolMode.SpotHeal, keepCategoryOpen: true);
 
-    private void SelectLocalToolMode(EditorToolMode mode)
+    internal void ToggleSpotHealShortcut()
+    {
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
+            documentController.Settings.IsHDREditing || previewController.Result == null)
+            return;
+        if (workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Editing)
+            SwitchWorkspace(WorkspaceMode.Editing);
+        if (!ShowsInspector)
+        {
+            workspaceController.WorkspaceLayout.ShowInspector();
+            RefreshWorkspace();
+        }
+        if (inspectorController.ToolMode == EditorToolMode.SpotHeal)
+        {
+            CancelAllCanvasProbes();
+            CancelParameterInputs();
+            CancelEditGesture();
+            ExitLocalToolMode(collapseExclusiveGroup: false);
+            RefreshControls();
+            return;
+        }
+        SelectLocalToolMode(EditorToolMode.SpotHeal, keepCategoryOpen: true);
+    }
+
+    internal void ActivateLocalMaskShortcut(LocalMaskComponentKind kind)
+    {
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
+            documentController.Settings.IsHDREditing || previewController.Result == null)
+            return;
+        if (inspectorController.ToolMode == EditorToolMode.LocalMasks && MaskEditor.SelectedComponentKind == kind)
+        {
+            CancelAllCanvasProbes();
+            CancelParameterInputs();
+            CancelEditGesture();
+            ExitLocalToolMode(collapseExclusiveGroup: false);
+            RefreshControls();
+            return;
+        }
+        if (workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Editing)
+            SwitchWorkspace(WorkspaceMode.Editing);
+        if (!ShowsInspector)
+        {
+            workspaceController.WorkspaceLayout.ShowInspector();
+            RefreshWorkspace();
+        }
+        if (inspectorController.ToolMode != EditorToolMode.LocalMasks)
+            SelectLocalToolMode(EditorToolMode.LocalMasks, keepCategoryOpen: true);
+        if (inspectorController.ToolMode == EditorToolMode.LocalMasks)
+            MaskEditor.ActivateComponentKind(kind);
+    }
+
+    internal void SelectLocalCategory()
+    {
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
+            documentController.Settings.IsHDREditing || !ResolveTransformDraft())
+            return;
+
+        if (inspectorController.IsLocalCategoryActive)
+        {
+            CancelAllCanvasProbes();
+            CancelParameterInputs();
+            CancelEditGesture();
+            ExitLocalToolMode(collapseExclusiveGroup: true);
+            RefreshControls();
+            return;
+        }
+
+        var target = inspectorController.LastActiveLocalToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal
+            ? inspectorController.LastActiveLocalToolMode
+            : EditorToolMode.LocalMasks;
+        SelectLocalToolMode(target, keepCategoryOpen: true);
+    }
+
+    private void SelectLocalToolMode(EditorToolMode mode, bool keepCategoryOpen = false)
     {
         if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
             documentController.Settings.IsHDREditing || !ResolveTransformDraft())
@@ -84,28 +157,41 @@ public partial class MainWindow
             CloseQuickPresets(restoreSuspended: false, refresh: false);
         if (inspectorController.ToolMode == mode)
         {
-            ExitLocalToolMode();
+            if (keepCategoryOpen)
+            {
+                inspectorController.LocalGroupExpanded = true;
+                inspectorController.ApplyToolSelection(EditorAdjustmentRules.NormalizeTool(inspectorController.CurrentTool, documentController.Settings.IsHDREditing));
+            }
+            else
+            {
+                ExitLocalToolMode(collapseExclusiveGroup: false);
+            }
             RefreshControls();
             return;
         }
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
             inspectorController.SuspendForModal();
             inspectorController.ExpandedGroup = null;
         }
+        inspectorController.LocalGroupExpanded = true;
+        inspectorController.LastActiveLocalToolMode = mode;
         inspectorController.ToolMode = mode;
         RefreshControls();
     }
 
-    private void ExitLocalToolMode()
+    private void ExitLocalToolMode(bool collapseExclusiveGroup = false)
     {
         var hdrEditing = documentController.Settings.IsHDREditing;
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        inspectorController.LocalGroupExpanded = false;
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
             inspectorController.RestoreFromModalAndApply(hdrEditing);
             return;
         }
         inspectorController.ApplyToolSelection(EditorAdjustmentRules.NormalizeTool(inspectorController.CurrentTool, hdrEditing));
+        if (collapseExclusiveGroup)
+            inspectorController.ExpandedGroup = null;
     }
 
     private void ApplyMaskStackEdit(LocalMaskStackSettings nextStack, bool commit)
@@ -176,6 +262,13 @@ public partial class MainWindow
         SpotHealToolRing.Selected = toolMode == EditorToolMode.SpotHeal;
         SpotHealToolRing.Progress = settings.SpotHeal.IsDefault ? 0 : 1;
         SpotHealToolRing.InvalidateVisual();
+
+        var highlightedMode = inspectorController.ExpansionMode != InspectorExpansionMode.Exclusive;
+        InspectorExpansionModeButton.IsEnabled = !exporting && inspectorController.PendingAllReset == null;
+        InspectorExpansionModeButton.Tag = highlightedMode ? "selected" : null;
+        var modeStatus = Loc.Text(InspectorExpansionRules.TitleKey(inspectorController.ExpansionMode));
+        InspectorExpansionModeButton.ToolTip = $"{Loc.Text("面板展开模式")} · {modeStatus}";
+        System.Windows.Automation.AutomationProperties.SetItemStatus(InspectorExpansionModeButton, modeStatus);
 
         var canvasMode = file == null || hdrEditing || canvasController.Transform.Active
             ? LocalCanvasEditMode.None

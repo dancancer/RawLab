@@ -144,22 +144,82 @@ import SwiftUI
 
         var opticsBase = RawSettings.default
         opticsBase.setEffect(.vignetteAmount, to: -25)
+        opticsBase.setFilmOptics(.halationAmount, to: 22)
+        opticsBase.setFilmOptics(.bloomAmount, to: 14)
         var opticsDraft = EditorToolDraft(tool: .adjustment(.grain), original: opticsBase)
         var opticsEdit = opticsDraft.value
         opticsEdit.applyGrainToneCurve(.negativeAsymmetric)
         opticsEdit.applyGrainFormatPreset(.film135)
+        opticsEdit.setEditingEffect(.grainAmount, to: 34)
         opticsEdit.setFilmOptics(.halationAmount, to: 55)
         opticsEdit.setFilmOptics(.bloomAmount, to: 30)
+        opticsEdit.setEditingEffect(.vignetteAmount, to: -10)
         opticsDraft.update(opticsEdit)
-        try check(opticsDraft.changed, "Film optics and grain curve/preset changes mark Grain draft changed")
+        try check(opticsDraft.changed, "Grain curve/preset/amount changes mark Grain draft changed")
         let projectedOptics = opticsDraft.projecting(on: opticsBase)
         try check(projectedOptics.effectSettings.grainToneCurve == .negativeAsymmetric
             && projectedOptics.effectSettings.grainFormatPreset == .film135
             && projectedOptics.effectSettings.grainSize == 18
-            && projectedOptics.filmOpticsSettings.halationAmount == 55
-            && projectedOptics.filmOpticsSettings.bloomAmount == 30
+            && projectedOptics.effectSettings.grainAmount == 34
+            && projectedOptics.filmOpticsSettings.halationAmount == 22
+            && projectedOptics.filmOpticsSettings.bloomAmount == 14
             && projectedOptics.effectSettings.vignetteAmount == -25,
-            "Grain draft projection preserves vignette while keeping film optics and grain physics")
+            "Grain draft projection updates grain curve/size/amount while preserving pre-existing filmOptics and vignette")
+
+        var halationBase = RawSettings.default
+        halationBase.setEffect(.vignetteAmount, to: -25)
+        halationBase.setEffect(.grainAmount, to: 16)
+        halationBase.setEffect(.grainSize, to: 28)
+        halationBase.filmOptics = FilmOpticsSettings(bloomAmount: 30, bloomThreshold: 60, bloomRadius: 45)
+        var halationDraft = EditorToolDraft(tool: .halation, original: halationBase)
+        try check(!halationDraft.changed, "Unmodified Halation draft starts unchanged")
+        var halationEdit = halationDraft.value
+        halationEdit.setFilmOptics(.halationAmount, to: 55)
+        halationEdit.setFilmOptics(.halationThreshold, to: 68)
+        halationEdit.setFilmOptics(.halationRadius, to: 42)
+        halationEdit.setFilmOptics(.halationHue, to: 12)
+        halationEdit.setFilmOptics(.bloomAmount, to: 80)
+        halationEdit.setEditingEffect(.grainAmount, to: 60)
+        halationEdit.setEditingEffect(.vignetteAmount, to: 10)
+        halationDraft.update(halationEdit)
+        try check(halationDraft.changed, "Halation parameter changes mark Halation draft changed")
+        let projectedHalation = halationDraft.projecting(on: halationBase)
+        try check(projectedHalation.filmOpticsSettings.halationAmount == 55
+            && projectedHalation.filmOpticsSettings.halationThreshold == 68
+            && projectedHalation.filmOpticsSettings.halationRadius == 42
+            && projectedHalation.filmOpticsSettings.halationHue == 12
+            && projectedHalation.filmOpticsSettings.bloomAmount == 30
+            && projectedHalation.filmOpticsSettings.bloomThreshold == 60
+            && projectedHalation.filmOpticsSettings.bloomRadius == 45
+            && projectedHalation.effectSettings.grainAmount == 16
+            && projectedHalation.effectSettings.grainSize == 28
+            && projectedHalation.effectSettings.vignetteAmount == -25,
+            "Halation draft projection updates only halation parameters without disturbing bloom, grain, or vignette")
+
+        let bloomBase = projectedHalation
+        var bloomDraft = EditorToolDraft(tool: .bloom, original: bloomBase)
+        try check(!bloomDraft.changed, "Unmodified Bloom draft starts unchanged")
+        var bloomEdit = bloomDraft.value
+        bloomEdit.setFilmOptics(.bloomAmount, to: 48)
+        bloomEdit.setFilmOptics(.bloomThreshold, to: 62)
+        bloomEdit.setFilmOptics(.bloomRadius, to: 52)
+        bloomEdit.setFilmOptics(.halationAmount, to: 5)
+        bloomEdit.setEditingEffect(.grainAmount, to: 70)
+        bloomEdit.setEditingEffect(.vignetteAmount, to: 15)
+        bloomDraft.update(bloomEdit)
+        try check(bloomDraft.changed, "Bloom parameter changes mark Bloom draft changed")
+        let projectedBloom = bloomDraft.projecting(on: bloomBase)
+        try check(projectedBloom.filmOpticsSettings.bloomAmount == 48
+            && projectedBloom.filmOpticsSettings.bloomThreshold == 62
+            && projectedBloom.filmOpticsSettings.bloomRadius == 52
+            && projectedBloom.filmOpticsSettings.halationAmount == 55
+            && projectedBloom.filmOpticsSettings.halationThreshold == 68
+            && projectedBloom.filmOpticsSettings.halationRadius == 42
+            && projectedBloom.filmOpticsSettings.halationHue == 12
+            && projectedBloom.effectSettings.grainAmount == 16
+            && projectedBloom.effectSettings.grainSize == 28
+            && projectedBloom.effectSettings.vignetteAmount == -25,
+            "Bloom draft projection updates only bloom parameters without disturbing halation, grain, or vignette")
 
         // M4: Local Masks & Spot Heal drafts
         var localBase = RawSettings.default

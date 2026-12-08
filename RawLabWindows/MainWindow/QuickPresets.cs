@@ -22,8 +22,9 @@ public partial class MainWindow
         if (!ResolveTransformDraft()) return;
         PreserveQuickPresetInputs();
         CancelAllCanvasProbes();
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
             inspectorController.SuspendForModal();
+        inspectorController.LocalGroupExpanded = false;
         if (inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
             inspectorController.ApplyToolSelection(EditorAdjustmentRules.NormalizeTool(inspectorController.CurrentTool, documentController.Settings.IsHDREditing));
         inspectorController.QuickPresetsVisible = true;
@@ -43,7 +44,7 @@ public partial class MainWindow
         if (!inspectorController.QuickPresetsVisible) return;
         CancelQuickPreset();
         inspectorController.QuickPresetsVisible = false;
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
             if (restoreSuspended)
                 inspectorController.RestoreFromModalAndApply(documentController.Settings.IsHDREditing);
@@ -115,12 +116,33 @@ public partial class MainWindow
             inspectorController.QuickPreset,
             AdjustmentSummaryLookName,
             () => ShowPresetsClicked(this, new()),
-            () => { if (PrepareQuickPresetCommand()) ShowPresetSaveEditor(); RefreshQuickPresets(true); },
+            () =>
+            {
+                if (!CanCaptureCurrentLook)
+                {
+                    SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+                    RefreshQuickPresets();
+                    return;
+                }
+                if (PrepareQuickPresetCommand()) ShowPresetSaveEditor();
+                RefreshQuickPresets(true);
+            },
             () => RefreshQuickPresets(true),
             async preset => await ApplyPresetToCurrentPhoto(preset),
             async preset => await ApplyPresetToPhotos(preset),
             UndoQuickPreset,
-            CancelQuickPreset);
+            CancelQuickPreset,
+            canSave: CanCapturePresetPhoto);
+    }
+
+    private void RefreshQuickPresetAvailability()
+    {
+        if (!inspectorController.QuickPresetsVisible) return;
+        QuickPresetView.UpdateSaveEnabled(
+            QuickPresetSurface.Content,
+            CanCapturePresetPhoto,
+            inspectorController.QuickPresetLibraryError,
+            inspectorController.QuickPreset);
     }
 
     private async Task ApplyPresetToPhotos(AdjustmentPreset preset)

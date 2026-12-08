@@ -59,10 +59,12 @@ struct MacMenuAndSummaryTests {
         check(changeNotifications > countAfterEnable && FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing) == .jpeg,
               "Disabling HDR notifies FileMenuCommands observer to restore SDR export menu items")
 
-        // 2. ViewCommands scoping strictly to the active editor window without attached sheets
+        // 2. ViewCommands & AdjustmentCommands scoping strictly to the active editor window without attached sheets
         let viewState = MacViewCommandState()
         _ = ViewCommands(model: model, commands: viewState).body
-        check(!viewState.editorWindowActive, "View commands start inactive before editor window attaches")
+        let adjustmentCommands = AdjustmentCommands(model: model, commands: viewState)
+        _ = adjustmentCommands.body
+        check(!viewState.editorWindowActive, "View and Adjustment commands start inactive before editor window attaches")
 
         let editorWindow = NSWindow(
             contentRect: NSRect(x: -1000, y: -1000, width: 640, height: 480),
@@ -111,8 +113,9 @@ struct MacMenuAndSummaryTests {
         check(invoked == 1, "View commands execute when editor NSWindow is key")
 
         viewState.performIfActive(viewState.canZoom, keyWindow: batchWindow, action: viewState.zoomIn)
+        adjustmentCommands.perform(undo: true, keyWindow: batchWindow)
         check(invoked == 1 && !viewState.editorWindowActive,
-              "Secondary NSWindow (Batch Selection/Export) deactivates and blocks editor view commands")
+              "Secondary NSWindow (Settings/About/Batch Selection/Export) deactivates and blocks editor view and adjustment commands")
         check(!MacViewCommandState.isEditorWindowActive(editorWindow: editorWindow, keyWindow: batchWindow),
               "Window identity check rejects non-panel secondary windows")
 

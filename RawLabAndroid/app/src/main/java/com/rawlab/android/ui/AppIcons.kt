@@ -1,5 +1,7 @@
 package com.rawlab.android.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1831,6 +1833,8 @@ internal object AppIcons {
                     close()
                 }
             }.also { _saveAlt = it }
+        val Settings: ImageVector
+            get() = Icons.Outlined.Settings
         private var _settingsBackupRestore: ImageVector? = null
         val SettingsBackupRestore: ImageVector
             get() = _settingsBackupRestore ?: materialIcon("Outlined.SettingsBackupRestore", autoMirrored = false) {
@@ -2339,6 +2343,148 @@ internal object AppIcons {
                     close()
                 }
             }.also { _healing = it }
+        private var _colorize: ImageVector? = null
+        val Colorize: ImageVector
+            get() = _colorize ?: materialIcon("Outlined.Colorize", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(17.66f, 5.41f)
+                    lineToRelative(0.92f, 0.92f)
+                    lineToRelative(-2.69f, 2.69f)
+                    lineToRelative(-0.92f, -0.92f)
+                    lineToRelative(2.69f, -2.69f)
+                    moveTo(17.67f, 3.0f)
+                    curveToRelative(-0.26f, 0.0f, -0.51f, 0.1f, -0.71f, 0.29f)
+                    lineToRelative(-3.12f, 3.12f)
+                    lineToRelative(-1.93f, -1.91f)
+                    lineToRelative(-1.41f, 1.41f)
+                    lineToRelative(1.42f, 1.42f)
+                    lineTo(3.0f, 16.25f)
+                    verticalLineTo(21.0f)
+                    horizontalLineToRelative(4.75f)
+                    lineToRelative(8.92f, -8.92f)
+                    lineToRelative(1.42f, 1.42f)
+                    lineToRelative(1.41f, -1.41f)
+                    lineToRelative(-1.92f, -1.92f)
+                    lineToRelative(3.12f, -3.12f)
+                    curveToRelative(0.4f, -0.4f, 0.4f, -1.03f, 0.01f, -1.42f)
+                    lineToRelative(-2.34f, -2.34f)
+                    curveToRelative(-0.2f, -0.19f, -0.45f, -0.29f, -0.7f, -0.29f)
+                    close()
+                    moveTo(6.92f, 19.0f)
+                    lineTo(5.0f, 17.08f)
+                    lineToRelative(8.06f, -8.06f)
+                    lineToRelative(1.92f, 1.92f)
+                    lineTo(6.92f, 19.0f)
+                    close()
+                }
+            }.also { _colorize = it }
+        private var _filterBAndW: ImageVector? = null
+        val FilterBAndW: ImageVector
+            get() = _filterBAndW ?: materialIcon("Outlined.FilterBAndW", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(19.0f, 3.0f)
+                    horizontalLineTo(5.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    verticalLineToRelative(14.0f)
+                    curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                    horizontalLineToRelative(14.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                    verticalLineTo(5.0f)
+                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                    moveTo(19.0f, 19.0f)
+                    lineToRelative(-7.0f, -8.0f)
+                    verticalLineToRelative(8.0f)
+                    horizontalLineTo(5.0f)
+                    lineToRelative(7.0f, -8.0f)
+                    verticalLineTo(5.0f)
+                    horizontalLineToRelative(7.0f)
+                    verticalLineToRelative(14.0f)
+                    close()
+                }
+            }.also { _filterBAndW = it }
+        private var _halation: ImageVector? = null
+        val Halation: ImageVector
+            get() = _halation ?: materialIcon("Outlined.Halation", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    // Outer halo ring
+                    moveTo(12.0f, 4.0f)
+                    curveTo(7.58f, 4.0f, 4.0f, 7.58f, 4.0f, 12.0f)
+                    reflectiveCurveToRelative(3.58f, 8.0f, 8.0f, 8.0f)
+                    reflectiveCurveToRelative(8.0f, -3.58f, 8.0f, -8.0f)
+                    reflectiveCurveTo(16.42f, 4.0f, 12.0f, 4.0f)
+                    close()
+                    moveTo(12.0f, 18.2f)
+                    curveTo(8.58f, 18.2f, 5.8f, 15.42f, 5.8f, 12.0f)
+                    reflectiveCurveTo(8.58f, 5.8f, 12.0f, 5.8f)
+                    reflectiveCurveToRelative(6.2f, 2.78f, 6.2f, 6.2f)
+                    reflectiveCurveTo(15.42f, 18.2f, 12.0f, 18.2f)
+                    close()
+                }
+                path(fill = SolidColor(Color.Black)) {
+                    // Bright core + cardinal halo rays
+                    moveTo(12.0f, 9.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, 1.34f, -3.0f, 3.0f)
+                    reflectiveCurveToRelative(1.34f, 3.0f, 3.0f, 3.0f)
+                    reflectiveCurveToRelative(3.0f, -1.34f, 3.0f, -3.0f)
+                    reflectiveCurveToRelative(-1.34f, -3.0f, -3.0f, -3.0f)
+                    close()
+                    moveTo(11.25f, 1.0f)
+                    horizontalLineToRelative(1.5f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(-1.5f)
+                    close()
+                    moveTo(11.25f, 21.0f)
+                    horizontalLineToRelative(1.5f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(-1.5f)
+                    close()
+                    moveTo(1.0f, 11.25f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(1.5f)
+                    horizontalLineTo(1.0f)
+                    close()
+                    moveTo(21.0f, 11.25f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(1.5f)
+                    horizontalLineTo(21.0f)
+                    close()
+                }
+            }.also { _halation = it }
+        private var _bloom: ImageVector? = null
+        val Bloom: ImageVector
+            get() = _bloom ?: materialIcon("Outlined.Bloom", autoMirrored = false) {
+                path(fill = SolidColor(Color.Black)) {
+                    // Main soft 4-point diffuse glow star + secondary accent sparkle
+                    moveTo(11.0f, 3.0f)
+                    lineToRelative(1.75f, 4.75f)
+                    lineTo(17.5f, 9.5f)
+                    lineToRelative(-4.75f, 1.75f)
+                    lineTo(11.0f, 16.0f)
+                    lineToRelative(-1.75f, -4.75f)
+                    lineTo(4.5f, 9.5f)
+                    lineToRelative(4.75f, -1.75f)
+                    close()
+                    moveTo(11.0f, 7.1f)
+                    lineToRelative(-0.75f, 1.65f)
+                    lineTo(8.6f, 9.5f)
+                    lineToRelative(1.65f, 0.75f)
+                    lineTo(11.0f, 11.9f)
+                    lineToRelative(0.75f, -1.65f)
+                    lineTo(13.4f, 9.5f)
+                    lineToRelative(-1.65f, -0.75f)
+                    close()
+                    moveTo(18.0f, 14.0f)
+                    lineToRelative(0.95f, 2.55f)
+                    lineTo(21.5f, 17.5f)
+                    lineToRelative(-2.55f, 0.95f)
+                    lineTo(18.0f, 21.0f)
+                    lineToRelative(-0.95f, -2.55f)
+                    lineTo(14.5f, 17.5f)
+                    lineToRelative(2.55f, -0.95f)
+                    close()
+                }
+            }.also { _bloom = it }
     }
 
     object Filled {

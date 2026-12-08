@@ -108,6 +108,12 @@ public partial class MainWindow : Window
         exportStagingDirectory = appPaths.ExportStagingDirectory;
 
         InitializeComponent();
+        var openSettingsCommand = new RoutedUICommand("OpenSettings", "OpenSettings", typeof(MainWindow));
+        CommandBindings.Add(new CommandBinding(
+            openSettingsCommand,
+            (_, _) => OpenSettings(),
+            (_, args) => args.CanExecute = CanOpenSettings));
+        InputBindings.Add(new KeyBinding(openSettingsCommand, Key.OemComma, ModifierKeys.Control));
         CaptureInspectorElementHomes();
         InitializeAI();
         inspectorController.LoadLooks(lookLibraryDirectory, appPaths);
@@ -143,7 +149,7 @@ public partial class MainWindow : Window
             CurveEditor.RefreshLanguage();
             GeometryEditor.RefreshLanguage();
             PhotoEffectsEditor.RefreshLanguage();
-            grainEffectsEditor?.RefreshLanguage();
+            foreach (var (_, editor) in secondaryPhotoEffectsSurfaces.Values) editor.RefreshLanguage();
             RefreshControls();
             RefreshPhotoInfo();
             RefreshExportSizeMenu();
@@ -179,6 +185,10 @@ public partial class MainWindow : Window
         ResultCanvas.PreviewSizeChanged += UpdatePreviewSize;
         ResultCanvas.HoldStarted += BeginHoldingBefore;
         ResultCanvas.HoldEnded += EndHoldingBefore;
+        ResultCanvas.SpacePanDragged += NoteSpacePanDragged;
+        ResultCanvas.ContextMenuOpening += ResultCanvasContextMenuOpening;
+        NeutralCanvas.SpacePanDragged += NoteSpacePanDragged;
+        NeutralCanvas.ContextMenuOpening += ResultCanvasContextMenuOpening;
         NeutralCanvas.ImageBoundsChanged += RefreshPhotoLabels;
         ResultCanvas.ImageBoundsChanged += () =>
         {
@@ -186,8 +196,8 @@ public partial class MainWindow : Window
             if (documentController.Settings.IsHDREditing) RefreshHDRPresentation();
         };
         PreviewKeyUp += ViewKeyReleased;
-        Activated += (_, _) => SyncBeforeKeyState();
-        AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => SyncBeforeKeyState()), true);
+        Activated += (_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); };
+        AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); }), true);
         Deactivated += (_, _) =>
         {
             if (!workspaceController.PreservingUpdateNavigation)
@@ -215,7 +225,7 @@ public partial class MainWindow : Window
         BuildResetMenu();
         WireSubEditors();
 
-        SetPhotoMargin(true);
+        SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
         documentController.Ready = true;
         RefreshControls();
         RefreshRenderLabels();
@@ -265,10 +275,14 @@ public partial class MainWindow : Window
                 dragging,
                 inspectorController.IsMultiExpandActive
                     ? EditorAdjustmentTool.Vignette
-                    : inspectorController.SelectedEffect == PhotoEffectTool.Vignette
-                        ? EditorAdjustmentTool.Vignette
-                        : EditorAdjustmentTool.Grain);
-        PhotoEffectsEditor.FilmOpticsChanged += ApplyFilmOpticsEdit;
+                    : inspectorController.SelectedEffect.ToAdjustmentTool());
+        PhotoEffectsEditor.FilmOpticsChanged += (value, dragging) =>
+            ApplyFilmOpticsEdit(
+                value,
+                dragging,
+                inspectorController.IsMultiExpandActive
+                    ? EditorAdjustmentTool.Vignette
+                    : inspectorController.SelectedEffect.ToAdjustmentTool());
         WhiteBalanceEditor.Changed += (parameter, value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;

@@ -12,6 +12,10 @@ extension EditorModel {
         file != nil && canApplyPresetToPhotos
     }
 
+    var canCapturePresetPhoto: Bool {
+        canUsePresetPhoto && !missingFilm && !missingMasterRecipe
+    }
+
     var canApplyPresetToPhotos: Bool {
         !exporting && !lookLibraryBusy && !aiState.isRunning && !geometryDraftDeparturePending
     }
@@ -43,7 +47,7 @@ extension EditorModel {
         cancelQuickPreset()
         if wasVisible && geometryDraft != nil {
             adjustmentNavigation.selectTool(geometryDraftTab == .lens ? .lens : .geometry)
-        } else if wasVisible && restoreExpansion && localEditMode == .none {
+        } else if wasVisible && restoreExpansion && localEditMode == .none && !localGroupExpanded {
             var nav = adjustmentNavigation
             var expansion = inspectorExpansion
             if expansion.restoreFromModal(navigation: &nav, isHDREditing: settings.isHDREditing) {
@@ -144,6 +148,9 @@ extension EditorModel {
     }
 
     func capturePresetAdjustments(scope: AdjustmentTransferScope) throws -> AdjustmentTransferPayload {
+        guard !missingFilm && !missingMasterRecipe else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier)
+        }
         guard canUsePresetPhoto, let file, geometryDraft == nil else { throw AdjustmentTransferError.draftRequiresPreflight }
         if scheduler.interacting { setInteracting(false) }
         guard saveEdits() else { throw AdjustmentTransferError.draftRequiresPreflight }
@@ -156,6 +163,9 @@ extension EditorModel {
     }
 
     func previewAdjustmentPayload(scope: AdjustmentTransferScope) throws -> AdjustmentTransferPayload {
+        guard !missingFilm && !missingMasterRecipe else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier)
+        }
         guard canUsePresetPhoto, let file, let committedEdit,
               committedEdit.identity.path == file.resolvingSymlinksInPath().standardizedFileURL.path,
               !dirty, !hasPendingEditCommits, geometryDraft == nil, !scheduler.interacting,
