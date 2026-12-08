@@ -135,3 +135,39 @@ pub fn render(
     }
     Ok((pixels, image.columns, image.rows))
 }
+
+pub fn read_capture_iso(path: &Path, cancel: &AtomicBool) -> Result<Option<f64>, sys::Error> {
+    let control = Control::new(cancel);
+    let reader = open(path, control)?;
+    unsafe {
+        let camf = sys::x3f_get_camf(reader.raw);
+        if !camf.is_null() {
+            sys::load_data(reader.raw, camf, control)?;
+            let mut capture = 0.0_f64;
+            if sys::x3f_get_camf_float(reader.raw, c"CaptureISO".as_ptr().cast_mut(), &mut capture)
+                != 0
+                && capture.is_finite()
+                && capture > 0.0
+            {
+                return Ok(Some(capture));
+            }
+        }
+        let prop = sys::x3f_get_prop(reader.raw);
+        if !prop.is_null() {
+            sys::load_data(reader.raw, prop, control)?;
+            let mut value = ptr::null_mut();
+            if sys::x3f_get_prop_entry(reader.raw, c"ISO".as_ptr().cast_mut(), &mut value) != 0
+                && !value.is_null()
+            {
+                if let Ok(text) = std::ffi::CStr::from_ptr(value).to_str() {
+                    if let Ok(parsed) = text.trim().parse::<f64>() {
+                        if parsed.is_finite() && parsed > 0.0 {
+                            return Ok(Some(parsed));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}

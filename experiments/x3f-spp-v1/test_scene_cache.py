@@ -46,6 +46,19 @@ class SceneCacheTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.module().load_scene(source, prefix, settings, expected_block=1)
 
+    def test_resolve_capture_iso_prefers_scene_metadata_and_falls_back_to_prop(self):
+        from test_saved_settings import x3f_with_props
+        mod = self.module()
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory) / "iso50.X3F"
+            raw.write_bytes(x3f_with_props([("WB_DESC", "Sunlight"), ("ISO", "50")]))
+            self.assertEqual(mod.resolve_capture_iso(raw, {"capture_iso": 100.0}), 100.0)
+            self.assertIsNone(mod.resolve_capture_iso(raw, {"capture_iso": None}))
+            self.assertEqual(mod.resolve_capture_iso(raw, {}), 50.0)
+            for bad in (0, -50.0, True, "50", float("nan")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    mod.resolve_capture_iso(raw, {"capture_iso": bad})
+
 
 if __name__ == "__main__":
     unittest.main()

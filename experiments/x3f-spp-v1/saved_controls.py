@@ -34,6 +34,50 @@ def curve_lookup(curve, values):
     return np.interp(values, curve["x"], curve["y"])
 
 
+def _spp_highlight_scalar(y_pre: float, amount: float, shoulder: dict) -> float:
+    if y_pre <= 0.0:
+        return 0.0
+    h_norm = (amount + 2.0) * 0.25
+    p = shoulder["base"] ** ((1.0 + shoulder["slope"] * h_norm) ** 4)
+    a = shoulder["gain_base"] + shoulder["gain_scale"] * h_norm
+    g = a * (max(y_pre, shoulder["floor"]) ** shoulder["gamma"])
+    m = max(y_pre, g)
+    return (y_pre * g / m) / (((y_pre / m) ** p + (g / m) ** p) ** (1.0 / p))
+
+
+def build_highlight_shoulder_curve(amount: float, shoulder: dict, levels: int = 1025) -> dict:
+    if not (-0.500001 <= amount <= 1.300001):
+        raise ValueError("Effective highlight amount is outside the calibrated Classic range")
+    xs = [i / (levels - 1) for i in range(levels)]
+    ys = []
+    lo_prev = 0.0
+    for x in xs:
+        if x <= 0.0:
+            ys.append(0.0)
+            continue
+        ylin = x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+        lo, hi = lo_prev, 4.0
+        for _ in range(56):
+            mid = 0.5 * (lo + hi)
+            if _spp_highlight_scalar(mid, 0.0, shoulder) < ylin:
+                lo = mid
+            else:
+                hi = mid
+        y_pre = 0.5 * (lo + hi)
+        lo_prev = lo
+        yout_lin = min(max(_spp_highlight_scalar(y_pre, amount, shoulder), 0.0), 1.0)
+        yout = yout_lin * 12.92 if yout_lin <= 0.0031308 else 1.055 * (yout_lin ** (1.0 / 2.4)) - 0.055
+        ys.append(yout)
+    return {"x": xs, "y": ys}
+
+
+def apply_highlight_shoulder(image, amount: float, shoulder: dict):
+    if amount == 0.0:
+        return np.asarray(image).copy()
+    curve = build_highlight_shoulder_curve(amount, shoulder)
+    return curve_lookup(curve, image)
+
+
 def apply_curve(image, amount, curves):
     if amount == 0:
         return np.asarray(image).copy()

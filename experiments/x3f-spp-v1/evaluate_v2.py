@@ -12,7 +12,7 @@ from compare_corpus import load_reference
 from frozen_render import render as render_v1
 from render_v2 import render_scene, validate_settings
 from saved_settings import read_saved_settings
-from scene_cache import load_scene
+from scene_cache import load_scene, resolve_capture_iso
 from evaluation_contract import paired_summary, source_hashes, validate_frozen, version_summary
 
 
@@ -54,9 +54,11 @@ def main():
             print(json.dumps(results[-1]), flush=True)
             continue
         scene, meta = load_scene(source, scene_directory / stem, settings)
+        capture_iso = resolve_capture_iso(source, meta)
         scene = rotate_saved(scene, settings.rotation)
         reference = reduce_reference(load_reference(reference_path), meta["block"])
-        actual = render_scene(scene, settings, model["base"], model["controls"], model["fill"])
+        actual = render_scene(scene, settings, model["base"], model["controls"], model["fill"],
+                              capture_iso=capture_iso)
         metrics = measure(actual, reference)
         bounded = np.clip(actual, 0, 1)
         metrics["false_white_fraction"] = float(np.mean(np.all(bounded > .995, axis=-1) & np.any(reference < .97, axis=-1)))

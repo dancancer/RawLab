@@ -71,6 +71,11 @@ RenderStatus Pipeline::setX3fMode(X3fMode mode) {
     return RenderStatus::Ok;
 }
 
+void Pipeline::clearX3fError() noexcept {
+    fieldCaches_->x3fError.clear();
+    fieldCaches_->unsupportedReason = UnsupportedReason::None;
+}
+
 const std::string& Pipeline::x3fError() const noexcept {
     return fieldCaches_->x3fError;
 }

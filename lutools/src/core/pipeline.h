@@ -286,6 +286,7 @@ public:
     // X3F per-pipeline state (pipeline_x3f.cpp)
     static bool isNormalX3f(const char* inputPath, X3fMode mode);
     RenderStatus setX3fMode(X3fMode mode);
+    void clearX3fError() noexcept;
     const std::string& x3fError() const noexcept;
 
     // Lens per-pipeline state & inspection (pipeline_lens.cpp)

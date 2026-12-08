@@ -114,7 +114,7 @@ bool Pipeline::buildRawCacheWbKeys(
     if (aiEnabled()) outFileKey += ":ai-source:" + ai::sourceIdentityKey(params.inputPath.c_str());
 #endif
     const std::string processingKey = ":processing:" + std::to_string(static_cast<int>(state_->processingVersion)) +
-        ":x3f-v1:" + std::to_string(static_cast<int>(state_->x3fMode));
+        ":x3f-v2:" + std::to_string(static_cast<int>(state_->x3fMode));
     std::string lensKey;
     if (state_->lensCorrection.active()) {
         ensureLensDatabase();
