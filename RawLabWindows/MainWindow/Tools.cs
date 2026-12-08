@@ -362,10 +362,29 @@ public partial class MainWindow
 
     private void InspectorExpansionModeClicked(object sender, RoutedEventArgs e)
     {
-        var next = inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType
-            ? InspectorExpansionMode.Exclusive
-            : InspectorExpansionMode.MultiByType;
-        SetInspectorExpansionMode(next);
+        var menu = new ContextMenu();
+        foreach (var mode in new[]
+        {
+            InspectorExpansionMode.Exclusive,
+            InspectorExpansionMode.GroupExclusive,
+            InspectorExpansionMode.MultiByType
+        })
+        {
+            var item = new MenuItem
+            {
+                Header = Loc.Text(InspectorExpansionRules.TitleKey(mode)),
+                IsCheckable = true,
+                IsChecked = inspectorController.ExpansionMode == mode
+            };
+            AutomationProperties.SetAutomationId(item, "inspector.expansionMode." + InspectorExpansionRules.Serialize(mode));
+            var targetMode = mode;
+            item.Click += (_, _) => SetInspectorExpansionMode(targetMode);
+            menu.Items.Add(item);
+        }
+        InspectorExpansionModeButton.ContextMenu = menu;
+        menu.PlacementTarget = InspectorExpansionModeButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
     private void SwitchToNeutralLookClicked(object sender, RoutedEventArgs e) =>
@@ -459,11 +478,14 @@ public partial class MainWindow
             GeometryCategory, GeometryCategoryRing,
             PerspectiveCategory,
             LensCategory, LensCategoryRing,
+            LocalMaskToolButton,
+            SpotHealToolButton,
             ToolsScroller,
             inspectorController,
             FindResource,
             SelectTool,
             SelectGroup,
+            SelectLocalCategory,
             PreserveQuickPresetInputs,
             () => { if (inspectorController.QuickPresetsVisible) CloseQuickPresets(); else ShowQuickPresets(); },
             () => RefreshQuickPresets(true));
@@ -487,7 +509,7 @@ public partial class MainWindow
     {
         var hdrEditing = documentController.Settings.IsHDREditing;
         if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null) return;
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
             if (inspectorController.QuickPresetsVisible || !inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Looks) ||
                 inspectorController.IsModalMode || canvasController.Transform.Active)
@@ -503,7 +525,7 @@ public partial class MainWindow
             return;
         }
         if (inspectorController.ExpandedGroup != EditorAdjustmentGroup.Looks || inspectorController.QuickPresetsVisible ||
-            inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+            inspectorController.IsLocalCategoryActive)
             SelectGroup(EditorAdjustmentGroup.Looks);
         else if (inspectorController.ToolMode != EditorToolMode.Film)
             SelectTool(EditorAdjustmentTool.Film);
@@ -519,13 +541,15 @@ public partial class MainWindow
         if (inspectorController.ExpansionMode == InspectorExpansionMode.Exclusive &&
             group == EditorAdjustmentGroup.Looks && hdrEditing && !wasQuick) { ShowQuickPresets(); return; }
 
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
-            var wasLocal = inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
+            var wasLocal = inspectorController.IsLocalCategoryActive;
             var wasTransform = canvasController.Transform.Active ||
                 inspectorController.ToolMode is EditorToolMode.Geometry or EditorToolMode.Lens;
             if (!InspectorExpansionRules.IsCoExpandable(group))
             {
+                if (wasLocal)
+                    inspectorController.LocalGroupExpanded = false;
                 if (wasTransform)
                 {
                     CancelAllCanvasProbes();
@@ -542,6 +566,7 @@ public partial class MainWindow
 
             if (wasQuick)
             {
+                inspectorController.LocalGroupExpanded = false;
                 if (group == EditorAdjustmentGroup.Looks)
                 {
                     CloseQuickPresets(restoreSuspended: true, refresh: true);
@@ -562,6 +587,7 @@ public partial class MainWindow
                 CancelAllCanvasProbes();
                 CancelParameterInputs();
                 CancelEditGesture();
+                inspectorController.LocalGroupExpanded = false;
                 inspectorController.RestoreFromModalAndEnsureGroup(group, hdrEditing);
                 workspaceController.SuspendedTransform = null;
                 SyncCanvasProbesWithExpandedTools();
@@ -591,13 +617,14 @@ public partial class MainWindow
             return;
         }
 
-        var wasExclusiveLocal = inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
+        var wasExclusiveLocal = inspectorController.IsLocalCategoryActive;
         if (wasQuick) CloseQuickPresets();
         if (wasExclusiveLocal)
         {
             CancelAllCanvasProbes();
             CancelParameterInputs();
             CancelEditGesture();
+            inspectorController.LocalGroupExpanded = false;
             SelectTool(EditorAdjustmentRules.DefaultTool(group));
             return;
         }
@@ -621,10 +648,11 @@ public partial class MainWindow
         if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null) return;
         tool = EditorAdjustmentRules.NormalizeTool(tool, hdrEditing);
 
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
             if (tool is EditorAdjustmentTool.Geometry or EditorAdjustmentTool.Lens)
             {
+                inspectorController.LocalGroupExpanded = false;
                 var closedQuick = inspectorController.QuickPresetsVisible;
                 if (closedQuick) CloseQuickPresets(restoreSuspended: false, refresh: false);
                 CancelAllCanvasProbes();
@@ -650,16 +678,18 @@ public partial class MainWindow
 
             if (inspectorController.QuickPresetsVisible)
             {
+                inspectorController.LocalGroupExpanded = false;
                 CancelAllCanvasProbes();
                 CancelParameterInputs();
                 CloseQuickPresets(restoreSuspended: false, refresh: false);
                 inspectorController.RestoreFromModalAndEnsureTool(tool, hdrEditing);
             }
-            else if (inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+            else if (inspectorController.IsLocalCategoryActive)
             {
                 CancelAllCanvasProbes();
                 CancelParameterInputs();
                 CancelEditGesture();
+                inspectorController.LocalGroupExpanded = false;
                 inspectorController.RestoreFromModalAndEnsureTool(tool, hdrEditing);
             }
             else if (canvasController.Transform.Active ||
@@ -687,6 +717,7 @@ public partial class MainWindow
             return;
         }
 
+        inspectorController.LocalGroupExpanded = false;
         if (inspectorController.QuickPresetsVisible) CloseQuickPresets();
         DeactivateCanvasProbeForTool(tool);
         CancelParameterInputs();
@@ -1019,7 +1050,7 @@ public partial class MainWindow
                     pair.Value.Tag = selected ? "selected" : null;
                     AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
                 }
-                ParameterPanel.Visibility = multiActive || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
+                ParameterPanel.Visibility = multiActive || inspectorController.IsLocalCategoryActive || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
                     ? Visibility.Collapsed : Visibility.Visible;
                 var canUseLensPanel = file != null && !hdrEditing && !exporting && !PhotoInput.IsNormalX3f(file, settings);
                 LensEditor.Visibility = !multiActive && toolMode == EditorToolMode.Lens ? Visibility.Visible : Visibility.Collapsed;

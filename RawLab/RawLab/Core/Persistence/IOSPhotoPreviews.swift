@@ -500,13 +500,20 @@ private actor IOSPhotoPreviewWorker {
     func original(_ source: IOSPhotoPreviewSource) -> UIImage? {
         guard !Task.isCancelled else { return nil }
         return source.file.withReadAccess { url in
-            guard let image = CGImageSourceCreateWithURL(url as CFURL, nil), let small = CGImageSourceCreateThumbnailAtIndex(image, 0, [
+            if let image = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let small = CGImageSourceCreateThumbnailAtIndex(image, 0, [
                 kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
                 kCGImageSourceCreateThumbnailFromImageAlways: !source.isRaw,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: IOSPhotoPreviewPlan.edge
-            ] as CFDictionary) else { return nil }
-            return UIImage(cgImage: small)
+               ] as CFDictionary) {
+                return UIImage(cgImage: small)
+            }
+            if source.isRaw,
+               let x3fThumb = X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: IOSPhotoPreviewPlan.edge) {
+                return UIImage(cgImage: x3fThumb)
+            }
+            return nil
         }
     }
     func image(_ source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?, editDirectory: URL,

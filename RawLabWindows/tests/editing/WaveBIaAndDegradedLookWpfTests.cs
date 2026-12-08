@@ -153,15 +153,41 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 DragPrimarySlider(window.PhotoEffectsEditor.Rows[PhotoEffectParameter.GrainAmount], 0.50);
                 Assert.False(window.PhotoEffectsEditor.GrainDetails.IsExpanded);
 
-                // 4. Top-bar InspectorExpansionModeButton toggles MultiByType and co-expands Grain + Halation + Bloom independently
+                // 4. Top-bar InspectorExpansionModeButton opens 3-mode menu (Exclusive / GroupExclusive / MultiByType),
+                //    and unified Local category button ("editor.group.local") groups LocalMaskToolButton + SpotHealToolButton
                 Assert.Equal(InspectorExpansionMode.Exclusive, window.InspectorExpansionMode);
                 window.InspectorExpansionModeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(InspectorExpansionMode.MultiByType, window.InspectorExpansionMode);
+                Assert.NotNull(window.InspectorExpansionModeButton.ContextMenu);
+                var modeMenuItems = window.InspectorExpansionModeButton.ContextMenu!.Items.OfType<MenuItem>().ToArray();
+                Assert.Equal(3, modeMenuItems.Length);
+                window.InspectorExpansionModeButton.ContextMenu.IsOpen = false;
+
+                // Mode B: GroupExclusive keeps single major category open while co-expanding multiple sub-tools
+                modeMenuItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal(InspectorExpansionMode.GroupExclusive, window.InspectorExpansionMode);
                 window.SelectToolForTests(EditorAdjustmentTool.Halation);
                 window.SelectToolForTests(EditorAdjustmentTool.Bloom);
                 Assert.Contains(EditorAdjustmentTool.Grain, window.ExpandedToolsForTests);
                 Assert.Contains(EditorAdjustmentTool.Halation, window.ExpandedToolsForTests);
                 Assert.Contains(EditorAdjustmentTool.Bloom, window.ExpandedToolsForTests);
+                window.SelectGroupForTests(EditorAdjustmentGroup.Color);
+                Assert.DoesNotContain(EditorAdjustmentTool.Grain, window.ExpandedToolsForTests);
+
+                // Unified Local category button reveals LocalMaskToolButton & SpotHealToolButton inside Tools
+                var localGroupBtn = window.Groups.Children.OfType<Button>()
+                    .Single(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "editor.group.local");
+                localGroupBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Visible, window.LocalMaskToolButton.Visibility);
+                Assert.Equal(Visibility.Visible, window.SpotHealToolButton.Visibility);
+                localGroupBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Collapsed, window.LocalMaskToolButton.Visibility);
+
+                // Mode C: MultiByType co-expands multiple major categories simultaneously
+                modeMenuItems[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal(InspectorExpansionMode.MultiByType, window.InspectorExpansionMode);
+                window.SelectGroupForTests(EditorAdjustmentGroup.Effects);
+                Assert.Contains(EditorAdjustmentTool.WhiteBalance, window.ExpandedToolsForTests);
+                Assert.Contains(EditorAdjustmentTool.Clarity, window.ExpandedToolsForTests);
 
                 // 5. Live adjustment while look is degraded renders via real UI commit and preserves missing look identity
                 window.SetInspectorExpansionModeForTests(InspectorExpansionMode.Exclusive);

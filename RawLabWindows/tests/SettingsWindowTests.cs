@@ -174,6 +174,15 @@ public sealed class SettingsWindowTests
                             el => AutomationProperties.GetAutomationId(el) == requiredId);
                     }
 
+                    var expansionCombo = LogicalDescendants(settings).OfType<ComboBox>()
+                        .Single(cb => AutomationProperties.GetAutomationId(cb) == "settings.inspectorExpansionMode");
+                    Assert.Equal(3, expansionCombo.Items.Count);
+                    Assert.Equal(0, expansionCombo.SelectedIndex);
+                    expansionCombo.SelectedIndex = 1;
+                    Assert.Equal(InspectorExpansionMode.GroupExclusive, settings.ExpansionMode);
+                    expansionCombo.SelectedIndex = 2;
+                    Assert.Equal(InspectorExpansionMode.MultiByType, settings.ExpansionMode);
+
                     // Storage & Cache category cleanup (async size computation & single-pass off-UI-thread clear)
                     settings.SelectedCategoryIndex = 2;
                     var cacheSize = LogicalDescendants(settings).OfType<TextBlock>()

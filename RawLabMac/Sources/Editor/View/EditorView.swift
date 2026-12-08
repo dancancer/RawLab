@@ -1164,7 +1164,7 @@ struct EditorView: View {
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
                     detailTiles: model.geometryDraft == nil ? model.detailTiles : [],
                     onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil,
-                    maskOverlayImage: model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,
+                    maskOverlayImage: model.localEditMode == .localMasks && !localEditOverlayActive && model.result?.storageIdentity === frame.storageIdentity && model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,
                     localEditOverlay: localOverlayBuilder)
             .accessibilityElement(children: .contain).accessibilityLabel(title)
             .accessibilityActions {

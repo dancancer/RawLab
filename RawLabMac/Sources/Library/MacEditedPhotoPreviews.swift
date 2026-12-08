@@ -520,7 +520,7 @@ private struct MacAcceptedPhotoPreview {
             }
             .store(in: &persistenceCancellables)
 
-        NotificationCenter.default.publisher(for: EditorModel.didClearEditedThumbnailCacheNotification)
+        NotificationCenter.default.publisher(for: Notification.Name("RawLabMac.EditorModel.didClearEditedThumbnailCache"))
             .sink { [weak self] _ in
                 if let cache = self?.cache {
                     Task.detached(priority: .utility) {

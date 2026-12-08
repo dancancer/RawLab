@@ -657,10 +657,6 @@
       "formats": [],
       "source": "云端上传暂不可用，请先将诊断包保存到设备后发送。"
     },
-    "互斥（单项展开）": {
-      "formats": [],
-      "source": "互斥（单项展开）"
-    },
     "交互预览": {
       "formats": [],
       "source": "交互预览"
@@ -696,6 +692,10 @@
     "仅作用于明度": {
       "formats": [],
       "source": "仅作用于明度"
+    },
+    "仅大类互斥（细项可多开）": {
+      "formats": [],
+      "source": "仅大类互斥（细项可多开）"
     },
     "仅已修改": {
       "formats": [],
@@ -946,6 +946,10 @@
     "全选": {
       "formats": [],
       "source": "全选"
+    },
+    "全部互斥（单项展开）": {
+      "formats": [],
+      "source": "全部互斥（单项展开）"
     },
     "全部外观": {
       "formats": [],
@@ -5625,14 +5629,6 @@
       "fr": "Le GPU s’est replié sur le CPU : {0} ({1})",
       "ja": "GPU は CPU にフォールバックしました：{0}（{1}）",
       "zh-Hans": "GPU 已回退至 CPU：{0}（{1}）"
-    },
-    "HDR 模式暂不支持局部蒙版与污点修复": {
-      "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
-      "en": "Local masks and spot heal are unavailable in HDR mode.",
-      "es": "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.",
-      "fr": "Les masques locaux et le correcteur localisé ne sont pas disponibles en mode HDR.",
-      "ja": "HDR モードでは部分マスクとスポット修復を使用できません。",
-      "zh-Hans": "HDR 模式暂不支持局部蒙版与污点修复"
     },
     "HDR 调整记录无效，原有文件未被覆盖。": {
       "de": "Der HDR-Anpassungsdatensatz ist ungültig. Die Originaldatei wurde beibehalten.",

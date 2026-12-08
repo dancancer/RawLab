@@ -22,8 +22,9 @@ public partial class MainWindow
         if (!ResolveTransformDraft()) return;
         PreserveQuickPresetInputs();
         CancelAllCanvasProbes();
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
             inspectorController.SuspendForModal();
+        inspectorController.LocalGroupExpanded = false;
         if (inspectorController.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
             inspectorController.ApplyToolSelection(EditorAdjustmentRules.NormalizeTool(inspectorController.CurrentTool, documentController.Settings.IsHDREditing));
         inspectorController.QuickPresetsVisible = true;
@@ -43,7 +44,7 @@ public partial class MainWindow
         if (!inspectorController.QuickPresetsVisible) return;
         CancelQuickPreset();
         inspectorController.QuickPresetsVisible = false;
-        if (inspectorController.ExpansionMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(inspectorController.ExpansionMode))
         {
             if (restoreSuspended)
                 inspectorController.RestoreFromModalAndApply(documentController.Settings.IsHDREditing);

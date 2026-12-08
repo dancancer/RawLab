@@ -77,6 +77,8 @@ internal sealed class InspectorToolController
 
     private bool quickPresetsVisible;
     private QuickPresetState quickPreset = new();
+    private bool localGroupExpanded;
+    private EditorToolMode lastActiveLocalToolMode = EditorToolMode.LocalMasks;
     private long quickPresetGeneration;
     private IReadOnlyList<AdjustmentPreset> quickPresetLibrary = [];
     private string? quickPresetLibraryError;
@@ -96,9 +98,12 @@ internal sealed class InspectorToolController
     internal InspectorModificationCache ModificationCache => inspectorModificationCache;
     internal InspectorExpansionState Expansion => expansion;
     internal InspectorExpansionMode ExpansionMode => expansion.Mode;
-    internal bool IsModalMode => quickPresetsVisible ||
-        toolMode is EditorToolMode.Geometry or EditorToolMode.Lens or EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
-    internal bool IsMultiExpandActive => expansion.Mode == InspectorExpansionMode.MultiByType && !IsModalMode;
+    internal bool LocalGroupExpanded { get => localGroupExpanded; set => localGroupExpanded = value; }
+    internal EditorToolMode LastActiveLocalToolMode { get => lastActiveLocalToolMode; set => lastActiveLocalToolMode = value; }
+    internal bool IsLocalCategoryActive => localGroupExpanded || toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
+    internal bool IsModalMode => quickPresetsVisible || IsLocalCategoryActive ||
+        toolMode is EditorToolMode.Geometry or EditorToolMode.Lens;
+    internal bool IsMultiExpandActive => InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && !IsModalMode;
 
     internal EditorToolMode ToolMode { get => toolMode; set => toolMode = value; }
     internal Parameter SelectedParameter { get => selectedParameter; set => selectedParameter = value; }
@@ -295,7 +300,9 @@ internal sealed class InspectorToolController
 
     internal bool IsGroupExpanded(EditorAdjustmentGroup group)
     {
-        if (expansion.Mode == InspectorExpansionMode.MultiByType && IsModalMode)
+        if (IsLocalCategoryActive)
+            return false;
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && IsModalMode)
         {
             if (quickPresetsVisible) return group == EditorAdjustmentGroup.Looks;
             if (toolMode is EditorToolMode.Geometry or EditorToolMode.Lens) return group == EditorAdjustmentGroup.Geometry;
@@ -306,9 +313,9 @@ internal sealed class InspectorToolController
 
     internal bool IsToolExpanded(EditorAdjustmentTool tool)
     {
-        if (quickPresetsVisible || toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+        if (quickPresetsVisible || IsLocalCategoryActive)
             return false;
-        if (expansion.Mode == InspectorExpansionMode.MultiByType &&
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) &&
             toolMode is EditorToolMode.Geometry or EditorToolMode.Lens)
         {
             return expandedGroup == EditorAdjustmentGroup.Geometry && CurrentTool == tool;
@@ -320,7 +327,7 @@ internal sealed class InspectorToolController
     {
         var modal = IsModalMode;
         var (nextGroup, nextTool) = expansion.SetMode(nextMode, expandedGroup, CurrentTool, modal);
-        if (nextMode == InspectorExpansionMode.MultiByType)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(nextMode))
         {
             expansion.Normalize(isHdrEditing);
             if (!modal)
@@ -331,6 +338,8 @@ internal sealed class InspectorToolController
                 else if (isHdrEditing && !InspectorExpansionRules.IsToolAvailableInHdr(CurrentTool) &&
                          expansion.FindExpandedTool(expandedGroup) is { } hdrTool)
                     ApplyToolSelection(hdrTool);
+                else if (nextGroup != null && CurrentTool != nextTool)
+                    ApplyToolSelection(nextTool);
             }
             return;
         }
@@ -345,9 +354,10 @@ internal sealed class InspectorToolController
 
     internal void NormalizeExpansion(bool isHdrEditing)
     {
-        if (isHdrEditing && toolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal)
+        if (isHdrEditing && IsLocalCategoryActive)
         {
-            if (expansion.Mode == InspectorExpansionMode.MultiByType)
+            localGroupExpanded = false;
+            if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode))
             {
                 if (expansion.SuspendedSnapshot != null)
                 {
@@ -371,10 +381,10 @@ internal sealed class InspectorToolController
 
         expansion.Normalize(isHdrEditing);
         if (!isHdrEditing && expandedGroup == EditorAdjustmentGroup.HdrRendition)
-            expandedGroup = expansion.Mode == InspectorExpansionMode.MultiByType
+            expandedGroup = InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode)
                 ? expansion.PrimaryGroup ?? EditorAdjustmentGroup.Light
                 : EditorAdjustmentGroup.Light;
-        if (expansion.Mode == InspectorExpansionMode.MultiByType && !IsModalMode)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && !IsModalMode)
         {
             if (expandedGroup is { } current && !expansion.ExpandedGroups.Contains(current))
                 expandedGroup = expansion.PrimaryGroup;
@@ -486,7 +496,7 @@ internal sealed class InspectorToolController
         selectedToneParameter = ended.SelectedToneParameter;
         selectedAtmosphereParameter = ended.SelectedAtmosphereParameter;
         selectedHdrRenditionParameter = ended.SelectedHdrRenditionParameter;
-        if (expansion.Mode == InspectorExpansionMode.MultiByType && !quickPresetsVisible)
+        if (InspectorExpansionRules.AllowsToolCoExpansion(expansion.Mode) && !quickPresetsVisible)
         {
             if (expansion.RestoreFromModal(isHdrEditing) is { } restored)
             {

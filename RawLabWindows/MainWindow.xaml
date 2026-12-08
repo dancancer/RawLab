@@ -415,28 +415,12 @@
                   <Grid x:Name="InspectionInlineHost" Margin="0,4,0,2"/>
                 </DockPanel>
               </Border>
-              <Border x:Name="LocalModeTopBar" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1" Padding="0,2,0,5" Margin="0,2,0,2">
-                <DockPanel>
-                  <Button x:Name="InspectorExpansionModeButton" DockPanel.Dock="Right" Click="InspectorExpansionModeClicked" Style="{StaticResource ToolButton}" Padding="6,3" VerticalAlignment="Center" ToolTip="{DynamicResource '面板展开模式'}" AutomationProperties.Name="{DynamicResource '面板展开模式'}" AutomationProperties.AutomationId="inspector.expansionMode">
-                    <local:EditorIcon Kind="Inspector" Width="16" Height="16"/>
-                  </Button>
-                  <WrapPanel x:Name="LocalToolModes" VerticalAlignment="Center">
-                    <Button x:Name="LocalMaskToolButton" Click="LocalMaskToolClicked" Style="{StaticResource ToolButton}" Margin="0,0,4,0" ToolTip="{DynamicResource '局部蒙版'}" AutomationProperties.Name="{DynamicResource '局部蒙版'}" AutomationProperties.AutomationId="tool.localMasks">
-                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Grid Width="18" Height="18" VerticalAlignment="Center"><local:AdjustmentRing Compact="True" x:Name="LocalMaskToolRing"/><local:EditorIcon Kind="LocalMask" Width="16" Height="16"/></Grid>
-                        <TextBlock Text="{DynamicResource '局部蒙版'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                      </StackPanel>
-                    </Button>
-                    <Button x:Name="SpotHealToolButton" Click="SpotHealToolClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '污点修复'}" AutomationProperties.Name="{DynamicResource '污点修复'}" AutomationProperties.AutomationId="tool.spotHeal">
-                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Grid Width="18" Height="18" VerticalAlignment="Center"><local:AdjustmentRing Compact="True" x:Name="SpotHealToolRing"/><local:EditorIcon Kind="SpotHeal" Width="16" Height="16"/></Grid>
-                        <TextBlock Text="{DynamicResource '污点修复'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                      </StackPanel>
-                    </Button>
-                  </WrapPanel>
-                </DockPanel>
-              </Border>
-              <WrapPanel x:Name="Groups" Margin="0,4"/>
+              <DockPanel x:Name="GroupsHeaderBar" Margin="0,4">
+                <Button x:Name="InspectorExpansionModeButton" DockPanel.Dock="Right" Click="InspectorExpansionModeClicked" Style="{StaticResource ToolButton}" Padding="6,3" Margin="4,0,0,0" VerticalAlignment="Top" ToolTip="{DynamicResource '面板展开模式'}" AutomationProperties.Name="{DynamicResource '面板展开模式'}" AutomationProperties.AutomationId="inspector.expansionMode">
+                  <local:EditorIcon Kind="Inspector" Width="16" Height="16"/>
+                </Button>
+                <WrapPanel x:Name="Groups"/>
+              </DockPanel>
               <local:ParameterRow x:Name="LookStrengthRow" Visibility="Collapsed" AutomationProperties.AutomationId="workspace.lookStrength"/>
             </StackPanel>
             <Popup x:Name="ProcessingPopup" PlacementTarget="{Binding ElementName=ProcessingSettingsButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True">
@@ -497,6 +481,12 @@
               </Button>
               <Button x:Name="PerspectiveCategory" Click="PerspectiveCategoryClicked" Style="{StaticResource ToolButton}" AutomationProperties.Name="{DynamicResource '透视'}" AutomationProperties.AutomationId="Perspective">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Grid Width="18" Height="18"><local:AdjustmentRing Compact="True" x:Name="PerspectiveCategoryRing"/><local:EditorIcon Kind="Perspective" Width="16" Height="16"/></Grid><TextBlock Text="{DynamicResource '透视'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
+              </Button>
+              <Button x:Name="LocalMaskToolButton" Click="LocalMaskToolClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '局部蒙版'}" AutomationProperties.Name="{DynamicResource '局部蒙版'}" AutomationProperties.AutomationId="tool.localMasks">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Grid Width="18" Height="18" VerticalAlignment="Center"><local:AdjustmentRing Compact="True" x:Name="LocalMaskToolRing"/><local:EditorIcon Kind="LocalMask" Width="16" Height="16"/></Grid><TextBlock Text="{DynamicResource '局部蒙版'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
+              </Button>
+              <Button x:Name="SpotHealToolButton" Click="SpotHealToolClicked" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '污点修复'}" AutomationProperties.Name="{DynamicResource '污点修复'}" AutomationProperties.AutomationId="tool.spotHeal">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Grid Width="18" Height="18" VerticalAlignment="Center"><local:AdjustmentRing Compact="True" x:Name="SpotHealToolRing"/><local:EditorIcon Kind="SpotHeal" Width="16" Height="16"/></Grid><TextBlock Text="{DynamicResource '污点修复'}" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>
               </Button>
               <Button x:Name="HslCategory" Click="HslCategoryClicked" Style="{StaticResource ToolButton}" ToolTip="HSL" AutomationProperties.Name="HSL">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Grid Width="18" Height="18"><local:AdjustmentRing Compact="True" x:Name="HslCategoryRing"/><local:EditorIcon Kind="Hsl" Width="16" Height="16"/></Grid><TextBlock Text="HSL" FontSize="{DynamicResource EditorCaptionSize}" TextWrapping="NoWrap" TextAlignment="Left" HorizontalAlignment="Left" Margin="6,0,0,0" VerticalAlignment="Center"/></StackPanel>

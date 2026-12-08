@@ -44,14 +44,16 @@ struct MaskCanvasOverlay: View {
               sourceSize.width >= 1, sourceSize.height >= 1 else { return }
 
         if model.localEditMode == .localMasks {
+            if model.maskOverlayEnabled {
+                drawLiveMaskOverlayLayer(in: &context)
+            }
             if let comp = model.selectedMaskComponent {
                 switch comp.payload {
                 case .linear(let linear):
                     drawLinearHandles(linear, in: &context)
                 case .radial(let radial):
                     drawRadialHandles(radial, in: &context)
-                case .brush(let brush):
-                    drawBrushStrokes(brush, in: &context)
+                case .brush:
                     drawBrushCursor(in: &context)
                 case .luminanceRange, .colorRange, .lowSatProtect:
                     break
@@ -147,29 +149,77 @@ struct MaskCanvasOverlay: View {
         }
     }
 
-    private func drawBrushStrokes(_ brush: LocalMaskBrush, in context: inout GraphicsContext) {
-        for stroke in brush.strokes {
-            guard let first = stroke.points.first else { continue }
-            var path = Path()
-            var moved = false
-            for pt in stroke.points {
-                guard let viewPt = MaskCanvasGeometry.sourcePointToView(
-                    CGPoint(x: pt.x, y: pt.y), sourceSize: sourceSize, geometry: geometry, imageRect: imageRect
-                ) else { continue }
-                if !moved {
-                    path.move(to: viewPt)
-                    moved = true
-                } else {
-                    path.addLine(to: viewPt)
+    private func drawLiveMaskOverlayLayer(in context: inout GraphicsContext) {
+        let baseImage = model.maskOverlayImage
+        let liveStroke = model.activeBrushPreview.stroke
+        guard baseImage != nil || liveStroke != nil else { return }
+
+        context.drawLayer { layerCtx in
+            layerCtx.clip(to: Path(imageRect))
+            if let baseImage {
+                let resolved = layerCtx.resolve(Image(decorative: baseImage, scale: 1))
+                layerCtx.draw(resolved, in: imageRect)
+            }
+            guard let live = liveStroke, !live.points.isEmpty else { return }
+            var viewPoints: [CGPoint] = []
+            viewPoints.reserveCapacity(live.points.count)
+            for pt in live.points {
+                if let vp = MaskCanvasGeometry.sourcePointToView(
+                    CGPoint(x: pt.x, y: pt.y),
+                    sourceSize: sourceSize,
+                    geometry: geometry,
+                    imageRect: imageRect
+                ) {
+                    viewPoints.append(vp)
                 }
             }
-            if moved && stroke.points.count > 1 {
-                context.stroke(path, with: .color(stroke.erase ? .orange.opacity(0.35) : .white.opacity(0.28)),
-                               style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-            } else if let viewPt = MaskCanvasGeometry.sourcePointToView(
-                CGPoint(x: first.x, y: first.y), sourceSize: sourceSize, geometry: geometry, imageRect: imageRect
-            ) {
-                drawPin(at: viewPt, fill: stroke.erase ? .orange : .white, size: 5, in: &context)
+            guard let firstView = viewPoints.first,
+                  let anchorSrc = live.points.first else { return }
+            let rPts = max(2.0, MaskCanvasGeometry.displayRadiusPoints(
+                sourceLongEdgeRadius: live.radius,
+                atSourcePoint: CGPoint(x: anchorSrc.x, y: anchorSrc.y),
+                sourceSize: sourceSize,
+                geometry: geometry,
+                imageRect: imageRect
+            ) ?? 12.0)
+            let innerR = max(1.0, rPts * CGFloat(max(0.0, 1.0 - live.feather / 100.0)))
+            let midR = (innerR + rPts) * 0.5
+
+            var path = Path()
+            path.move(to: firstView)
+            if viewPoints.count == 1 {
+                path.addLine(to: firstView)
+            } else {
+                for vp in viewPoints.dropFirst() {
+                    path.addLine(to: vp)
+                }
+            }
+
+            let flowScale = max(0.05, min(1.0, live.flow / 100.0) * min(1.0, max(0.15, live.density / 100.0)))
+            if live.erase {
+                var eraseCtx = layerCtx
+                eraseCtx.blendMode = .destinationOut
+                eraseCtx.opacity = flowScale
+                eraseCtx.drawLayer { sub in
+                    sub.stroke(path, with: .color(.white.opacity(0.25)),
+                               style: StrokeStyle(lineWidth: rPts * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(.white.opacity(0.35)),
+                               style: StrokeStyle(lineWidth: midR * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(.white.opacity(0.65)),
+                               style: StrokeStyle(lineWidth: innerR * 2.0, lineCap: .round, lineJoin: .round))
+                }
+            } else {
+                let magenta = Color(red: 1.0, green: 0.15, blue: 0.75)
+                var paintCtx = layerCtx
+                paintCtx.opacity = 0.55 * flowScale
+                paintCtx.drawLayer { sub in
+                    sub.stroke(path, with: .color(magenta.opacity(0.22)),
+                               style: StrokeStyle(lineWidth: rPts * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(magenta.opacity(0.35)),
+                               style: StrokeStyle(lineWidth: midR * 2.0, lineCap: .round, lineJoin: .round))
+                    sub.stroke(path, with: .color(magenta.opacity(0.65)),
+                               style: StrokeStyle(lineWidth: innerR * 2.0, lineCap: .round, lineJoin: .round))
+                }
             }
         }
     }

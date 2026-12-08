@@ -375,6 +375,14 @@
     "ja": "HDR 表示を利用できないため、SDR で表示しています。",
     "zh-Hans": "HDR 显示不可用，当前显示 SDR。"
   },
+  "HDR 模式暂不支持局部蒙版与污点修复": {
+    "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
+    "en": "Local masks and spot heal are unavailable in HDR mode.",
+    "es": "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.",
+    "fr": "Les masques locaux et le correcteur localisé ne sont pas disponibles en mode HDR.",
+    "ja": "HDR モードでは部分マスクとスポット修復を使用できません。",
+    "zh-Hans": "HDR 模式暂不支持局部蒙版与污点修复"
+  },
   "HDR 模式暂不支持此工具。": {
     "de": "Dieses Werkzeug ist im HDR-Modus noch nicht verfügbar.",
     "en": "This tool is not available in HDR mode yet.",
@@ -1111,14 +1119,6 @@
     "ja": "現在クラウドアップロードを利用できません。診断パッケージを端末に保存して送信してください。",
     "zh-Hans": "云端上传暂不可用，请先将诊断包保存到设备后发送。"
   },
-  "互斥（单项展开）": {
-    "de": "Exklusiv (einzelnes Bedienfeld)",
-    "en": "Exclusive (Single Panel)",
-    "es": "Exclusivo (un solo panel)",
-    "fr": "Exclusif (un seul panneau)",
-    "ja": "排他（単一パネル）",
-    "zh-Hans": "互斥（单项展开）"
-  },
   "交换横纵比例": {
     "de": "Seitenverhältnis drehen",
     "en": "Swap Aspect Orientation",
@@ -1214,6 +1214,14 @@
     "fr": "Disponible uniquement lorsque l’intensité du vignettage est négative.",
     "ja": "周辺減光の強度が負の値の場合のみ使用できます。",
     "zh-Hans": "仅在暗角强度为负值时可用。"
+  },
+  "仅大类互斥（细项可多开）": {
+    "de": "Nur Kategorien exklusiv (Unterelemente kombinierbar)",
+    "en": "Category Exclusive (Multi Sub-items)",
+    "es": "Solo categorías exclusivas (subelementos múltiples)",
+    "fr": "Catégories exclusives (sous-éléments multiples)",
+    "ja": "カテゴリ排他（サブ項目は複数展開可）",
+    "zh-Hans": "仅大类互斥（细项可多开）"
   },
   "仅已修改": {
     "de": "Nur geändert",
@@ -1806,6 +1814,14 @@
     "fr": "Tout",
     "ja": "すべて",
     "zh-Hans": "全部"
+  },
+  "全部互斥（单项展开）": {
+    "de": "Vollständig exklusiv (einzelnes Bedienfeld)",
+    "en": "All Exclusive (Single Panel)",
+    "es": "Totalmente exclusivo (un solo panel)",
+    "fr": "Entièrement exclusif (un seul panneau)",
+    "ja": "完全排他（単一パネル）",
+    "zh-Hans": "全部互斥（单项展开）"
   },
   "全部外观": {
     "de": "Alle Looks",

@@ -66,7 +66,7 @@ extension EditorModel {
         dirty = false
         editRevision = UUID()
         normalizeAdjustmentNavigation()
-        if inspectorExpansionMode == .multiByType {
+        if inspectorExpansionMode.allowsToolCoExpansion {
             var nav = adjustmentNavigation
             var expansion = inspectorExpansion
             expansion.ensureToolExpanded(.exposure, navigation: &nav, isHDREditing: settings.isHDREditing)

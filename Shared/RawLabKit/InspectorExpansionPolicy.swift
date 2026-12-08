@@ -2,11 +2,20 @@ import Foundation
 
 public enum InspectorExpansionMode: String, CaseIterable, Identifiable, Sendable {
     case exclusive
+    case groupExclusive
     case multiByType
 
     public static let preferenceKey = "workspace.inspector.expansionMode"
 
     public var id: String { rawValue }
+
+    public var allowsToolCoExpansion: Bool {
+        self != .exclusive
+    }
+
+    public var allowsGroupCoExpansion: Bool {
+        self == .multiByType
+    }
 
     public static func parse(_ raw: String?) -> Self {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
@@ -15,6 +24,8 @@ public enum InspectorExpansionMode: String, CaseIterable, Identifiable, Sendable
         switch trimmed.lowercased() {
         case "multibytype", "multi_by_type", "multi":
             return .multiByType
+        case "groupexclusive", "group_exclusive", "group":
+            return .groupExclusive
         case "exclusive":
             return .exclusive
         default:
@@ -120,32 +131,83 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         isHDREditing: Bool = false
     ) {
         guard mode != next else { return }
+        let previous = mode
         mode = next
         switch next {
         case .multiByType:
-            expandedGroups.removeAll()
-            expandedTools.removeAll()
-            if inModalMode {
-                let seedGroup: EditorAdjustmentGroup? = navigation.expandedGroup.flatMap {
-                    $0.isCoExpandable && $0.isVisible(isHDREditing: isHDREditing) ? $0 : nil
-                } ?? .light
-                let defaultSeedTool = seedGroup.flatMap { Self.defaultOpenTool(for: $0, isHDREditing: isHDREditing) }
-                let seedTool = defaultSeedTool ?? seedGroup?.defaultTool ?? .exposure
-                if suspendedSnapshot == nil {
-                    suspendedSnapshot = InspectorExpansionSnapshot(
-                        groups: seedGroup.map { [$0] } ?? [],
-                        tools: defaultSeedTool.map { [$0] } ?? [],
-                        primaryGroup: seedGroup,
-                        primaryTool: seedTool
-                    )
+            if previous == .groupExclusive {
+                if inModalMode {
+                    if var snap = suspendedSnapshot {
+                        snap.tools = snap.tools.filter { snap.groups.contains($0.group) }
+                        suspendedSnapshot = snap
+                    } else {
+                        seedModalSnapshot(from: navigation, isHDREditing: isHDREditing)
+                    }
+                } else {
+                    expandedTools = expandedTools.filter { expandedGroups.contains($0.group) }
                 }
-            } else if let group = navigation.expandedGroup, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) {
-                expandedGroups.insert(group)
-                if navigation.tool.group == group,
-                   navigation.tool != .strength,
-                   collapsedTool != navigation.tool,
-                   (!isHDREditing || navigation.tool.isAvailableInHDREditing) {
-                    expandedTools.insert(navigation.tool)
+            } else {
+                expandedGroups.removeAll()
+                expandedTools.removeAll()
+                if inModalMode {
+                    seedModalSnapshot(from: navigation, isHDREditing: isHDREditing)
+                } else if let group = navigation.expandedGroup, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) {
+                    expandedGroups.insert(group)
+                    if navigation.tool.group == group,
+                       navigation.tool != .strength,
+                       collapsedTool != navigation.tool,
+                       (!isHDREditing || navigation.tool.isAvailableInHDREditing) {
+                        expandedTools.insert(navigation.tool)
+                    }
+                }
+            }
+        case .groupExclusive:
+            if previous == .multiByType {
+                if inModalMode {
+                    if var snap = suspendedSnapshot {
+                        let primaryGroup = snap.primaryGroup.flatMap { snap.groups.contains($0) ? $0 : nil }
+                            ?? EditorAdjustmentGroup.allCases.first(where: { snap.groups.contains($0) })
+                        snap.groups = primaryGroup.map { [$0] } ?? []
+                        snap.tools = snap.tools.filter { snap.groups.contains($0.group) }
+                        snap.primaryGroup = primaryGroup
+                        if let pg = primaryGroup, snap.primaryTool.group != pg {
+                            snap.primaryTool = pg.tools.first(where: { snap.tools.contains($0) })
+                                ?? Self.defaultOpenTool(for: pg, isHDREditing: isHDREditing)
+                                ?? pg.defaultTool
+                        }
+                        suspendedSnapshot = snap
+                    } else {
+                        seedModalSnapshot(from: navigation, isHDREditing: isHDREditing)
+                    }
+                } else {
+                    let primaryGroup: EditorAdjustmentGroup? =
+                        navigation.expandedGroup.flatMap { expandedGroups.contains($0) ? $0 : nil }
+                        ?? EditorAdjustmentGroup.allCases.first(where: { expandedGroups.contains($0) })
+                    expandedGroups = primaryGroup.map { [$0] } ?? []
+                    expandedTools = expandedTools.filter { expandedGroups.contains($0.group) }
+                    navigation.expandedGroup = primaryGroup
+                    if let primaryGroup {
+                        if navigation.tool.group != primaryGroup ||
+                            (!expandedTools.contains(navigation.tool) && !(primaryGroup == .looks && isHDREditing)) {
+                            navigation.tool = primaryGroup.tools.first(where: { expandedTools.contains($0) })
+                                ?? Self.defaultOpenTool(for: primaryGroup, isHDREditing: isHDREditing)
+                                ?? primaryGroup.defaultTool
+                        }
+                    }
+                }
+            } else {
+                expandedGroups.removeAll()
+                expandedTools.removeAll()
+                if inModalMode {
+                    seedModalSnapshot(from: navigation, isHDREditing: isHDREditing)
+                } else if let group = navigation.expandedGroup, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) {
+                    expandedGroups = [group]
+                    if navigation.tool.group == group,
+                       navigation.tool != .strength,
+                       collapsedTool != navigation.tool,
+                       (!isHDREditing || navigation.tool.isAvailableInHDREditing) {
+                        expandedTools.insert(navigation.tool)
+                    }
                 }
             }
         case .exclusive:
@@ -170,14 +232,49 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         }
     }
 
+    private mutating func seedModalSnapshot(from navigation: EditorAdjustmentNavigation, isHDREditing: Bool) {
+        guard suspendedSnapshot == nil else { return }
+        let seedGroup: EditorAdjustmentGroup? = navigation.expandedGroup.flatMap {
+            $0.isCoExpandable && $0.isVisible(isHDREditing: isHDREditing) ? $0 : nil
+        } ?? .light
+        let defaultSeedTool = seedGroup.flatMap { Self.defaultOpenTool(for: $0, isHDREditing: isHDREditing) }
+        let seedTool = defaultSeedTool ?? seedGroup?.defaultTool ?? .exposure
+        suspendedSnapshot = InspectorExpansionSnapshot(
+            groups: seedGroup.map { [$0] } ?? [],
+            tools: defaultSeedTool.map { [$0] } ?? [],
+            primaryGroup: seedGroup,
+            primaryTool: seedTool
+        )
+    }
+
     @discardableResult
     public mutating func toggleGroup(
         _ group: EditorAdjustmentGroup,
         navigation: inout EditorAdjustmentNavigation,
         isHDREditing: Bool
     ) -> Set<EditorAdjustmentTool> {
-        guard mode == .multiByType, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) else {
+        guard mode.allowsToolCoExpansion, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) else {
             return []
+        }
+        if mode == .groupExclusive {
+            if expandedGroups.contains(group) {
+                let hiddenTools = Set(group.tools.filter { expandedTools.contains($0) })
+                expandedGroups.remove(group)
+                if navigation.expandedGroup == group {
+                    navigation.expandedGroup = nil
+                }
+                return hiddenTools
+            }
+            let hiddenPreviousTools = Set(expandedTools.filter { expandedGroups.contains($0.group) })
+            expandedGroups = [group]
+            var chosen = group.tools.first(where: { expandedTools.contains($0) })
+            if chosen == nil, let defaultTool = Self.defaultOpenTool(for: group, isHDREditing: isHDREditing) {
+                expandedTools.insert(defaultTool)
+                chosen = defaultTool
+            }
+            navigation.expandedGroup = group
+            navigation.tool = chosen ?? group.defaultTool
+            return hiddenPreviousTools
         }
         if expandedGroups.contains(group) {
             expandedGroups.remove(group)
@@ -211,7 +308,7 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         navigation: inout EditorAdjustmentNavigation,
         isHDREditing: Bool
     ) -> Bool {
-        guard mode == .multiByType,
+        guard mode.allowsToolCoExpansion,
               tool.group.isCoExpandable,
               tool != .strength,
               tool.group.isVisible(isHDREditing: isHDREditing) else {
@@ -222,9 +319,10 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
             if navigation.tool == tool {
                 if let sibling = tool.group.tools.first(where: { expandedTools.contains($0) }) {
                     navigation.tool = sibling
-                } else if let otherGroup = EditorAdjustmentGroup.allCases.first(where: { group in
-                    expandedGroups.contains(group) && group.tools.contains(where: { expandedTools.contains($0) })
-                }), let otherTool = otherGroup.tools.first(where: { expandedTools.contains($0) }) {
+                } else if mode == .multiByType,
+                          let otherGroup = EditorAdjustmentGroup.allCases.first(where: { group in
+                              expandedGroups.contains(group) && group.tools.contains(where: { expandedTools.contains($0) })
+                          }), let otherTool = otherGroup.tools.first(where: { expandedTools.contains($0) }) {
                     navigation.expandedGroup = otherGroup
                     navigation.tool = otherTool
                 }
@@ -232,7 +330,11 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
             return false
         }
         guard !isHDREditing || tool.isAvailableInHDREditing else { return false }
-        expandedGroups.insert(tool.group)
+        if mode == .groupExclusive {
+            expandedGroups = [tool.group]
+        } else {
+            expandedGroups.insert(tool.group)
+        }
         expandedTools.insert(tool)
         navigation.expandedGroup = tool.group
         navigation.tool = tool
@@ -244,12 +346,16 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         navigation: inout EditorAdjustmentNavigation,
         isHDREditing: Bool
     ) {
-        guard mode == .multiByType,
+        guard mode.allowsToolCoExpansion,
               tool.group.isCoExpandable,
               tool.group.isVisible(isHDREditing: isHDREditing) else {
             return
         }
-        expandedGroups.insert(tool.group)
+        if mode == .groupExclusive {
+            expandedGroups = [tool.group]
+        } else {
+            expandedGroups.insert(tool.group)
+        }
         if tool != .strength && (!isHDREditing || tool.isAvailableInHDREditing) {
             expandedTools.insert(tool)
         }
@@ -258,9 +364,14 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
     }
 
     public mutating func suspendForModal(navigation: EditorAdjustmentNavigation) {
-        guard mode == .multiByType, suspendedSnapshot == nil else { return }
+        guard mode.allowsToolCoExpansion, suspendedSnapshot == nil else { return }
         let safeGroups = expandedGroups.filter(\.isCoExpandable)
-        let safeTools = expandedTools.filter { $0.group.isCoExpandable && safeGroups.contains($0.group) }
+        let safeTools: Set<EditorAdjustmentTool>
+        if mode == .groupExclusive {
+            safeTools = expandedTools.filter(\.group.isCoExpandable)
+        } else {
+            safeTools = expandedTools.filter { $0.group.isCoExpandable && safeGroups.contains($0.group) }
+        }
         let primaryGroup = navigation.expandedGroup.flatMap { safeGroups.contains($0) ? $0 : nil }
             ?? EditorAdjustmentGroup.allCases.first(where: { safeGroups.contains($0) })
         let primaryTool = navigation.tool.group.isCoExpandable ? navigation.tool : (primaryGroup?.defaultTool ?? .exposure)
@@ -277,7 +388,7 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         navigation: inout EditorAdjustmentNavigation,
         isHDREditing: Bool
     ) -> Bool {
-        guard mode == .multiByType, let snapshot = suspendedSnapshot else { return false }
+        guard mode.allowsToolCoExpansion, let snapshot = suspendedSnapshot else { return false }
         suspendedSnapshot = nil
         expandedGroups = snapshot.groups
         expandedTools = snapshot.tools
@@ -292,7 +403,7 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         navigation: inout EditorAdjustmentNavigation,
         isHDREditing: Bool
     ) {
-        guard mode == .multiByType, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) else { return }
+        guard mode.allowsToolCoExpansion, group.isCoExpandable, group.isVisible(isHDREditing: isHDREditing) else { return }
         _ = restoreFromModal(navigation: &navigation, isHDREditing: isHDREditing)
         if !expandedGroups.contains(group) {
             _ = toggleGroup(group, navigation: &navigation, isHDREditing: isHDREditing)
@@ -309,24 +420,40 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         navigation: inout EditorAdjustmentNavigation,
         isHDREditing: Bool
     ) {
-        guard mode == .multiByType, tool.group.isCoExpandable, tool.group.isVisible(isHDREditing: isHDREditing) else { return }
+        guard mode.allowsToolCoExpansion, tool.group.isCoExpandable, tool.group.isVisible(isHDREditing: isHDREditing) else { return }
         _ = restoreFromModal(navigation: &navigation, isHDREditing: isHDREditing)
         ensureToolExpanded(tool, navigation: &navigation, isHDREditing: isHDREditing)
     }
 
     public mutating func normalize(navigation: inout EditorAdjustmentNavigation, isHDREditing: Bool) {
-        guard mode == .multiByType else {
+        guard mode.allowsToolCoExpansion else {
             navigation.normalize(isHDREditing: isHDREditing)
             return
         }
         let hadOnlyHdr = expandedGroups == [.hdrRendition]
         expandedGroups = expandedGroups.filter { $0.isCoExpandable && $0.isVisible(isHDREditing: isHDREditing) }
-        expandedTools = expandedTools.filter {
-            $0.group.isCoExpandable && $0 != .strength && expandedGroups.contains($0.group) &&
-                (!isHDREditing || $0.isAvailableInHDREditing)
+        if mode == .groupExclusive && expandedGroups.count > 1 {
+            let kept = navigation.expandedGroup.flatMap { expandedGroups.contains($0) ? $0 : nil }
+                ?? EditorAdjustmentGroup.allCases.first(where: { expandedGroups.contains($0) })
+            expandedGroups = kept.map { [$0] } ?? []
+        }
+        if mode == .groupExclusive {
+            expandedTools = expandedTools.filter {
+                $0.group.isCoExpandable && $0 != .strength && $0.group.isVisible(isHDREditing: isHDREditing) &&
+                    (!isHDREditing || $0.isAvailableInHDREditing)
+            }
+        } else {
+            expandedTools = expandedTools.filter {
+                $0.group.isCoExpandable && $0 != .strength && expandedGroups.contains($0.group) &&
+                    (!isHDREditing || $0.isAvailableInHDREditing)
+            }
         }
         if !isHDREditing && hadOnlyHdr {
-            expandedGroups.insert(.light)
+            if mode == .groupExclusive {
+                expandedGroups = [.light]
+            } else {
+                expandedGroups.insert(.light)
+            }
             expandedTools.insert(.exposure)
             navigation.expandedGroup = .light
             navigation.tool = .exposure
@@ -351,13 +478,29 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
         if var snap = suspendedSnapshot {
             let snapHadOnlyHdr = snap.groups == [.hdrRendition]
             snap.groups = snap.groups.filter { $0.isCoExpandable && $0.isVisible(isHDREditing: isHDREditing) }
-            snap.tools = snap.tools.filter {
-                $0.group.isCoExpandable && $0 != .strength && snap.groups.contains($0.group) &&
-                    (!isHDREditing || $0.isAvailableInHDREditing)
+            if mode == .groupExclusive && snap.groups.count > 1 {
+                let kept = snap.primaryGroup.flatMap { snap.groups.contains($0) ? $0 : nil }
+                    ?? EditorAdjustmentGroup.allCases.first(where: { snap.groups.contains($0) })
+                snap.groups = kept.map { [$0] } ?? []
+            }
+            if mode == .groupExclusive {
+                snap.tools = snap.tools.filter {
+                    $0.group.isCoExpandable && $0 != .strength && $0.group.isVisible(isHDREditing: isHDREditing) &&
+                        (!isHDREditing || $0.isAvailableInHDREditing)
+                }
+            } else {
+                snap.tools = snap.tools.filter {
+                    $0.group.isCoExpandable && $0 != .strength && snap.groups.contains($0.group) &&
+                        (!isHDREditing || $0.isAvailableInHDREditing)
+                }
             }
             if !isHDREditing && snapHadOnlyHdr {
                 snap.groups = [.light]
-                snap.tools = [.exposure]
+                if mode == .groupExclusive {
+                    snap.tools.insert(.exposure)
+                } else {
+                    snap.tools = [.exposure]
+                }
                 snap.primaryGroup = .light
                 snap.primaryTool = .exposure
             } else {

@@ -69,6 +69,7 @@
 "HDR 显示不可用，当前显示 SDR。" = "La visualización HDR no está disponible. Se muestra SDR.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Las máscaras locales y la corrección puntual no son compatibles con el modo HDR. Desmárcalas e inténtalo de nuevo.";
 "HDR 模式暂不支持局部蒙版。" = "Las máscaras locales no están disponibles en modo HDR.";
+"HDR 模式暂不支持局部蒙版与污点修复" = "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.";
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.";
 "HDR 模式暂不支持此工具。" = "Esta herramienta aún no está disponible en modo HDR.";
 "HDR 模式暂不支持污点修复。" = "La corrección puntual no está disponible en modo HDR.";
@@ -143,7 +144,6 @@
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Para contar los dispositivos activos, la aplicación guarda en este dispositivo un identificador de instalación generado al azar. No contiene información personal y se elimina al desactivar el análisis.";
 "乡村秋日 · 古典油画" = "Otoño rural · óleo clásico";
 "云端上传暂不可用，请先将诊断包保存到设备后发送。" = "La subida a la nube no está disponible ahora. Guarda el paquete en tu dispositivo y envíalo manualmente.";
-"互斥（单项展开）" = "Exclusivo (un solo panel)";
 "交互预览… %@ × %@ · HDR" = "Vista previa interactiva… %@ × %@ · HDR";
 "交互预览… %@ × %@ · sRGB" = "Vista previa interactiva… %@ × %@ · sRGB";
 "交换横纵比例" = "Intercambiar la orientación del formato";
@@ -160,6 +160,7 @@
 "仅包含此目录中的 RAW，不包含子目录。" = "Solo se incluyen los RAW de esta carpeta, no los de subcarpetas.";
 "仅包含此目录中的照片，不包含子目录。" = "Solo se incluyen las fotos de esta carpeta, no las subcarpetas.";
 "仅在暗角强度为负值时可用。" = "Disponible solo cuando la intensidad de la viñeta es negativa.";
+"仅大类互斥（细项可多开）" = "Solo categorías exclusivas (subelementos múltiples)";
 "仅已修改" = "Solo modificados";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Solo para fotos reveladas con el estilo base adecuado. No se aplica directamente a RAW.";
 "仅用于本次导出，保留各照片原有调整" = "Solo para esta exportación; se conservan los ajustes existentes de cada foto";
@@ -230,6 +231,7 @@
 "全局" = "Global";
 "全选" = "Seleccionar todo";
 "全部" = "Todo";
+"全部互斥（单项展开）" = "Totalmente exclusivo (un solo panel)";
 "全部外观" = "Todos los aspectos";
 "全部调整" = "Todos los ajustes";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "El tono, la saturación y la luminosidad de los ocho colores volverán a 0. Los demás ajustes no cambiarán.";

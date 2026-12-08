@@ -125,6 +125,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try waveAP0Checks(root: root, first: first)
         try waveBChecks(root: root, first: first)
         try waveCChecks(root: root, first: first)
+        try postLaunchRefinementChecks(root: root, first: first)
     }
 
     static func asyncCommitAndTerminationFlushChecks(root: URL, photo: URL) throws {
@@ -1416,5 +1417,105 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   PhotoThumbnails.shared.cachedImage(for: editedKey) == nil &&
                   PhotoThumbnails.shared.cachedImage(for: uneditedKey) != nil,
                   "clearEditedThumbnailCache removes disk preview files, evicts in-memory edited thumbnails while preserving unedited thumbnails, and notifies observers")
+    }
+
+    static func postLaunchRefinementChecks(root: URL, first: URL) throws {
+        let dir = root.appendingPathComponent("post-launch-refinements")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let photo = dir.appendingPathComponent("refinement.png")
+        try FileManager.default.copyItem(at: first, to: photo)
+
+        let model = EditorModel(
+            lookDirectory: dir.appendingPathComponent("looks"),
+            editDirectory: dir.appendingPathComponent("edits"),
+            batchDirectory: dir.appendingPathComponent("batch"),
+            presetDirectory: dir.appendingPathComponent("presets")
+        )
+        try check(model.maskOverlayEnabled == true,
+                  "Mask magenta overlay defaults to enabled on fresh EditorModel")
+
+        model.open(photo)
+        try rendered(model)
+
+        // 1. Three expansion modes: Exclusive vs GroupExclusive vs MultiByType
+        model.setInspectorExpansionMode(.groupExclusive, persist: false)
+        model.selectAdjustmentGroup(.light)
+        try check(model.isAdjustmentGroupExpanded(.light) &&
+                  model.macLightExposureExpanded && model.macLightTonesExpanded &&
+                  !model.isAdjustmentGroupExpanded(.color),
+                  "GroupExclusive keeps a single major category open while co-expanding Light Exposure + Tones sub-items")
+        model.toggleAdjustmentTool(.toneCurve)
+        try check(model.isAdjustmentToolExpanded(.toneCurve) &&
+                  model.macLightExposureExpanded && model.macLightTonesExpanded,
+                  "GroupExclusive co-expands Tone Curve alongside Exposure + Tones within Light")
+
+        model.selectAdjustmentGroup(.color)
+        model.toggleAdjustmentTool(.hsl)
+        model.toggleAdjustmentTool(.colorGrading)
+        try check(model.isAdjustmentGroupExpanded(.color) &&
+                  !model.isAdjustmentGroupExpanded(.light) &&
+                  model.isAdjustmentToolExpanded(.whiteBalance) &&
+                  model.isAdjustmentToolExpanded(.hsl) &&
+                  model.isAdjustmentToolExpanded(.colorGrading),
+                  "GroupExclusive switches major category exclusively while co-expanding WhiteBalance + HSL + ColorGrading inside Color")
+
+        model.selectAdjustmentGroup(.light)
+        try check(model.isAdjustmentGroupExpanded(.light) &&
+                  !model.isAdjustmentGroupExpanded(.color) &&
+                  model.isAdjustmentToolExpanded(.toneCurve),
+                  "Returning to Light in GroupExclusive remembers previously co-expanded sub-items")
+
+        // 2. Unified Local major category (局部) containing 局部蒙版 & 污点修复 sub-items
+        model.selectLocalCategory()
+        try check(model.localGroupExpanded &&
+                  model.localEditMode == .localMasks &&
+                  !model.isAdjustmentGroupExpanded(.light),
+                  "Selecting unified Local category opens Local Masks sub-item and suspends adjustment groups")
+        model.toggleLocalSubTool(.spotHeal)
+        try check(model.localGroupExpanded && model.localEditMode == .spotHeal && model.maskOverlayImage == nil,
+                  "Switching to Spot Heal inside Local category clears maskOverlayImage")
+        model.toggleLocalSubTool(.spotHeal)
+        try check(model.localGroupExpanded && model.localEditMode == .none,
+                  "Collapsing active Spot Heal sub-item keeps Local category open with both sub-items collapsed")
+        model.selectLocalCategory()
+        try check(!model.localGroupExpanded && model.localEditMode == .none &&
+                  model.isAdjustmentGroupExpanded(.light) &&
+                  model.isAdjustmentToolExpanded(.toneCurve),
+                  "Toggling Local category closed restores suspended GroupExclusive state")
+
+        // 3. Decoupled live brush stroke preview avoids mutating model.settings mid-drag and commits cleanly on end
+        model.selectLocalEditMode(.localMasks)
+        guard let brushLayer = model.createMaskLayer(kind: .brush),
+              let brushComp = brushLayer.components.first(where: { $0.kind == .brush }) else {
+            throw NSError(domain: "Failed to create brush mask layer", code: 1)
+        }
+        model.selectedMaskLayerID = brushLayer.id
+        model.selectedMaskComponentID = brushComp.id
+        let strokesBeforeDrag = model.settings.localMaskSettings.layers.first { $0.id == brushLayer.id }?.components.first { $0.id == brushComp.id }?.brush.strokes.count ?? -1
+        try check(strokesBeforeDrag == 0, "Fresh brush layer starts with zero committed strokes")
+        try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.2)), "Begin live brush stroke")
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.4, y: 0.35))
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.6, y: 0.5))
+        let strokesDuringDrag = model.settings.localMaskSettings.layers.first { $0.id == brushLayer.id }?.components.first { $0.id == brushComp.id }?.brush.strokes.count ?? -1
+        try check(strokesDuringDrag == 0 &&
+                  model.activeBrushPreview.stroke?.points.count == 3,
+                  "Live brush dragging updates decoupled activeBrushPreview without mutating model.settings on every mouseDragged tick")
+        model.endMaskBrushStroke()
+        try rendered(model)
+        let strokesAfterEnd = model.settings.localMaskSettings.layers.first { $0.id == brushLayer.id }?.components.first { $0.id == brushComp.id }?.brush.strokes.count ?? -1
+        try check(strokesAfterEnd == 1 && model.activeBrushPreview.stroke == nil,
+                  "Ending brush stroke commits decimated stroke once and clears activeBrushPreview")
+
+        // 4. resetAllLocalAdjustments clears both Local Masks and Spot Heal in one transaction
+        model.selectLocalEditMode(.spotHeal)
+        try check(model.beginSpotHealGesture(at: SpotHealPoint(x: 0.3, y: 0.3)), "Begin spot heal item")
+        model.endSpotHealGesture()
+        try rendered(model)
+        try check(!model.settings.localMaskSettings.isEmpty && !model.settings.spotHealSettings.isEmpty,
+                  "Both Local Masks and Spot Heal have active edits before category reset")
+        model.resetAllLocalAdjustments()
+        try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty && model.settings.spotHealSettings.isEmpty,
+                  "resetAllLocalAdjustments resets both Local Masks and Spot Heal together")
     }
 }

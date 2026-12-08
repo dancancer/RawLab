@@ -195,8 +195,11 @@ extension EditorModel {
         var nav = adjustmentNavigation
         var expansion = inspectorExpansion
         if settings.isHDREditing {
-            let wasLocal = localEditMode != .none
-            if wasLocal { localEditMode = .none }
+            let wasLocal = localEditMode != .none || localGroupExpanded
+            if wasLocal {
+                localEditMode = .none
+                localGroupExpanded = false
+            }
             cancelMaskRangeEyedropper()
             clearMaskOverlayCache()
             if wasLocal && !quickPresetsVisible && geometryDraft == nil {
@@ -210,7 +213,7 @@ extension EditorModel {
     }
 
     func promoteActiveAdjustmentTool(_ tool: EditorAdjustmentTool) {
-        guard inspectorExpansionMode == .multiByType, !inModalInspectorMode, tool.group.isCoExpandable else { return }
+        guard inspectorExpansionMode.allowsToolCoExpansion, !inModalInspectorMode, tool.group.isCoExpandable else { return }
         guard adjustmentNavigation.tool != tool || adjustmentNavigation.expandedGroup != tool.group else { return }
         adjustmentNavigation.expandedGroup = tool.group
         adjustmentNavigation.tool = tool
@@ -218,7 +221,7 @@ extension EditorModel {
 
     func revealLooksGroup() {
         guard !exporting, !importing else { return }
-        if inspectorExpansionMode == .multiByType {
+        if inspectorExpansionMode.allowsToolCoExpansion {
             if !isAdjustmentGroupExpanded(.looks) {
                 selectAdjustmentGroup(.looks)
             } else if !settings.isHDREditing && !isAdjustmentToolExpanded(.film) && !isAdjustmentToolExpanded(.recipe) {
@@ -230,7 +233,7 @@ extension EditorModel {
             selectAdjustmentGroup(.looks)
             return
         }
-        if localEditMode != .none {
+        if localEditMode != .none || localGroupExpanded {
             selectLocalEditMode(.none, restoreExpansion: false)
         }
         if quickPresetsVisible {
@@ -245,12 +248,17 @@ extension EditorModel {
 
     func selectAdjustmentGroup(_ group: EditorAdjustmentGroup) {
         guard group.isVisible(isHDREditing: settings.isHDREditing) else { return }
-        if inspectorExpansionMode == .multiByType {
+        if inspectorExpansionMode.allowsToolCoExpansion {
             selectAdjustmentGroupMulti(group)
             return
         }
-        if localEditMode != .none {
+        if localEditMode != .none || localGroupExpanded {
             selectLocalEditMode(.none, restoreExpansion: false)
+            var target = adjustmentNavigation
+            target.expandedGroup = nil
+            target.selectGroup(group)
+            navigateAdjustment(to: target)
+            return
         }
         if group == .looks && !quickPresetsVisible && geometryDraft != nil {
             showQuickPresets(); return
@@ -265,8 +273,8 @@ extension EditorModel {
     private func selectAdjustmentGroupMulti(_ group: EditorAdjustmentGroup) {
         guard resetReturnTool == nil, resetConfirmation == nil else { return }
         if group == .geometry {
-            let hadPriorModal = localEditMode != .none || quickPresetsVisible
-            if localEditMode != .none {
+            let hadPriorModal = localEditMode != .none || localGroupExpanded || quickPresetsVisible
+            if localEditMode != .none || localGroupExpanded {
                 selectLocalEditMode(.none, restoreExpansion: false)
             }
             if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
@@ -305,8 +313,8 @@ extension EditorModel {
             }
             return
         }
-        let wasModal = localEditMode != .none || quickPresetsVisible
-        if localEditMode != .none {
+        let wasModal = localEditMode != .none || localGroupExpanded || quickPresetsVisible
+        if localEditMode != .none || localGroupExpanded {
             selectLocalEditMode(.none, restoreExpansion: false)
         }
         if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
@@ -329,8 +337,10 @@ extension EditorModel {
 
     func selectAdjustmentTool(_ tool: EditorAdjustmentTool) {
         guard tool.group.isVisible(isHDREditing: settings.isHDREditing) else { return }
-        if inspectorExpansionMode == .multiByType && tool.group.isCoExpandable {
+        if inspectorExpansionMode.allowsToolCoExpansion && tool.group.isCoExpandable {
             guard resetReturnTool == nil, resetConfirmation == nil else { return }
+            if [.exposure, .contrast].contains(tool) { macLightExposureExpanded = true }
+            if [.highlights, .shadows, .whitePoint, .blackPoint].contains(tool) { macLightTonesExpanded = true }
             if geometryDraft != nil {
                 requestLeavingGeometryDraft { [weak self] in
                     guard let self else { return }
@@ -343,8 +353,8 @@ extension EditorModel {
                 }
                 return
             }
-            let wasModal = localEditMode != .none || quickPresetsVisible
-            if localEditMode != .none {
+            let wasModal = localEditMode != .none || localGroupExpanded || quickPresetsVisible
+            if localEditMode != .none || localGroupExpanded {
                 selectLocalEditMode(.none, restoreExpansion: false)
             }
             if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
@@ -355,16 +365,20 @@ extension EditorModel {
             if wasModal {
                 expansion.restoreFromModalAndEnsureTool(tool, navigation: &nav, isHDREditing: settings.isHDREditing)
             } else {
+                let previousTools = Set(expansion.expandedTools.filter { expansion.expandedGroups.contains($0.group) && $0.group != tool.group })
                 expansion.ensureToolExpanded(tool, navigation: &nav, isHDREditing: settings.isHDREditing)
+                if inspectorExpansionMode == .groupExclusive {
+                    for hidden in previousTools { cancelProbe(for: hidden) }
+                }
             }
             inspectorExpansion = expansion
             adjustmentNavigation = nav
             cancelInactiveCanvasProbes()
             return
         }
-        guard localEditMode != .none || quickPresetsVisible || tool != adjustmentNavigation.tool || adjustmentNavigation.expandedGroup == nil else { return }
-        let hadPriorModal = localEditMode != .none || quickPresetsVisible
-        if localEditMode != .none {
+        guard localEditMode != .none || localGroupExpanded || quickPresetsVisible || tool != adjustmentNavigation.tool || adjustmentNavigation.expandedGroup == nil else { return }
+        let hadPriorModal = localEditMode != .none || localGroupExpanded || quickPresetsVisible
+        if localEditMode != .none || localGroupExpanded {
             selectLocalEditMode(.none, restoreExpansion: false)
         }
         if quickPresetsVisible { closeQuickPresets(restoreExpansion: false) }
@@ -378,7 +392,7 @@ extension EditorModel {
             selectAdjustmentGeometryTab(tool == .lens ? .lens : .crop)
             return
         }
-        if inspectorExpansionMode == .multiByType {
+        if inspectorExpansionMode.allowsToolCoExpansion {
             guard tool.group.isVisible(isHDREditing: settings.isHDREditing),
                   resetReturnTool == nil, resetConfirmation == nil else { return }
             if inModalInspectorMode {
@@ -392,6 +406,7 @@ extension EditorModel {
             inspectorExpansion = expansion
             adjustmentNavigation = nav
             if !opened { cancelProbe(for: tool) }
+            else if inspectorExpansionMode == .groupExclusive { cancelInactiveCanvasProbes() }
             return
         }
         let open = adjustmentNavigation.tool == tool && collapsedExclusiveTool != tool
@@ -409,8 +424,8 @@ extension EditorModel {
 
     func selectAdjustmentGeometryTab(_ tab: MacGeometryTab) {
         let tool: EditorAdjustmentTool = tab == .lens ? .lens : .geometry
-        let hadPriorModal = localEditMode != .none || quickPresetsVisible
-        if localEditMode != .none {
+        let hadPriorModal = localEditMode != .none || localGroupExpanded || quickPresetsVisible
+        if localEditMode != .none || localGroupExpanded {
             selectLocalEditMode(.none, restoreExpansion: false)
         }
         if quickPresetsVisible {
@@ -967,7 +982,7 @@ extension EditorModel {
             statusState = .preview(stagedResult.image.width,stagedResult.image.height,original:false)
             pendingImportEvent=false; onUsage(.photoImported)
             if settings.isHDREditing {
-                if inspectorExpansionMode == .multiByType {
+                if inspectorExpansionMode.allowsToolCoExpansion {
                     var nav = adjustmentNavigation
                     var expansion = inspectorExpansion
                     expansion.ensureToolExpanded(.exposure, navigation: &nav, isHDREditing: true)
@@ -995,10 +1010,14 @@ extension EditorModel {
             kCGImageSourceShouldCache: false
         ]
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
-            return nil
+        if let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary),
+           let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return thumb
         }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        if RenderEngine.isX3fInput(url) {
+            return X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: maxPixelSize)
+        }
+        return nil
     }
 
     private func seedOpeningPreviewIfEligible(for url: URL, candidate: Adjustments) {

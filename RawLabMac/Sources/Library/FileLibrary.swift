@@ -329,14 +329,21 @@ final class PhotoThumbnails: @unchecked Sendable {
     }
 
     @Sendable private static func defaultDecodeThumbnail(url: URL, maxPixelSize: Int) -> NSImage? {
-        let raster = !DirectoryContents.rawExtensions.contains(url.pathExtension.lowercased())
+        let ext = url.pathExtension.lowercased()
+        let raster = !DirectoryContents.rawExtensions.contains(ext)
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
             kCGImageSourceCreateThumbnailFromImageAlways: raster,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        }
+        if ext == "x3f" || X3FEmbeddedPreview.isLikelyX3F(url),
+           let x3fThumb = X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: maxPixelSize) {
+            return NSImage(cgImage: x3fThumb, size: NSSize(width: x3fThumb.width, height: x3fThumb.height))
+        }
+        return nil
     }
 
     func cachedImage(for key: PhotoThumbnailCacheKey) -> NSImage? {

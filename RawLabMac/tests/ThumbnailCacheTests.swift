@@ -29,6 +29,30 @@ enum HDRCameraProfileAssetStore {
     }
 }
 
+enum MacGPUModePreference: String, Sendable {
+    case auto
+    case cpuOnly
+    case forceGPU
+
+    static let preferenceKey = "rendering.gpuMode"
+
+    static func current(defaults: UserDefaults = .standard) -> Self {
+        switch defaults.string(forKey: preferenceKey) {
+        case "cpuOnly", "cpu", "off": return .cpuOnly
+        case "forceGPU", "force": return .forceGPU
+        default: return .auto
+        }
+    }
+
+    var coreMode: sony2fuji_gpu_mode {
+        switch self {
+        case .auto: return SONY2FUJI_GPU_AUTO
+        case .cpuOnly: return SONY2FUJI_GPU_OFF
+        case .forceGPU: return SONY2FUJI_GPU_FORCE
+        }
+    }
+}
+
 final class RenderEngine {
     struct Frame {
         let image: CGImage
@@ -65,9 +89,11 @@ final class RenderEngine {
 
     static func validateAIInput(_ url: URL, settings: Adjustments) throws {}
 
+    let currentGPUMode: sony2fuji_gpu_mode
     let currentAIModelDirectory: URL?
 
-    init(aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory) throws {
+    init(gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO, aiModelDirectory: URL? = RenderEngine.resolvedAIModelDirectory) throws {
+        currentGPUMode = gpuMode
         currentAIModelDirectory = aiModelDirectory
     }
 
@@ -1846,5 +1872,44 @@ struct ThumbnailCacheTests {
         do { _ = try MacPhotoPreviewPlan(record: record, films: []) }
         catch { threwAfterRemove = true }
         check(threwAfterRemove, "AI preview plan fails closed again after model removal")
+
+        // Verify PhotoThumbnails decodes embedded FOVb .x3f thumbnails when ImageIO returns nil
+        let x3fFile = dir.appendingPathComponent("sigma-thumb.x3f")
+        var x3fData = Data("FOVb".utf8)
+        func appendLE32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { x3fData.append(contentsOf: $0) }
+        }
+        appendLE32(0x0002_0000) // version 2.0 (40-byte header)
+        x3fData.append(Data(repeating: 0, count: 16)) // unique ID
+        appendLE32(0) // mark bits
+        appendLE32(24) // columns
+        appendLE32(16) // rows
+        appendLE32(90) // 90 CW rotation -> decoded 16x24
+        let seciOffset = UInt32(x3fData.count)
+        x3fData.append(Data("SECi".utf8))
+        appendLE32(0x0002_0000)
+        appendLE32(2) // preview
+        appendLE32(3) // uncompressed RGB24
+        appendLE32(12) // width
+        appendLE32(8) // height
+        appendLE32(36) // rowSize
+        x3fData.append(Data(repeating: 180, count: 12 * 8 * 3))
+        let seciLength = UInt32(x3fData.count) - seciOffset
+        let secdOffset = UInt32(x3fData.count)
+        x3fData.append(Data("SECd".utf8))
+        appendLE32(0x0002_0000)
+        appendLE32(1)
+        appendLE32(seciOffset)
+        appendLE32(seciLength)
+        x3fData.append(Data("IMA2".utf8))
+        appendLE32(secdOffset)
+        try x3fData.write(to: x3fFile)
+
+        let x3fKey = PhotoThumbnailCacheKey(uneditedFileAt: x3fFile, maxPixelSize: 256)
+        check(x3fKey != nil, "PhotoThumbnailCacheKey initializes for .x3f file")
+        let decodedX3fThumb = await PhotoThumbnails().image(for: x3fFile, maxPixelSize: 256)
+        check(decodedX3fThumb != nil && Int(decodedX3fThumb!.size.width) == 8 && Int(decodedX3fThumb!.size.height) == 12,
+              "PhotoThumbnails falls back to X3FEmbeddedPreview and applies FOVb 90° rotation for .x3f files")
     }
 }

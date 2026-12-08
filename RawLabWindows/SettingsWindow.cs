@@ -136,7 +136,12 @@ public sealed class SettingsWindow : Window
     private readonly Button applyButton = new() { IsDefault = true, MinWidth = 84 };
 
     internal AIGpuPreference AIPreference => aiGpu.SelectedItem is GPUChoice choice ? new(choice.DeviceID, choice.DeviceName) : new();
-    internal InspectorExpansionMode ExpansionMode => expansionMode.SelectedIndex == 1 ? InspectorExpansionMode.MultiByType : InspectorExpansionMode.Exclusive;
+    internal InspectorExpansionMode ExpansionMode => expansionMode.SelectedIndex switch
+    {
+        1 => InspectorExpansionMode.GroupExclusive,
+        2 => InspectorExpansionMode.MultiByType,
+        _ => InspectorExpansionMode.Exclusive
+    };
     public int Backend => backend.SelectedIndex;
 
     internal int SelectedCategoryIndex
@@ -505,7 +510,12 @@ public sealed class SettingsWindow : Window
         PopulateLocalizedSelections(
             selectedCategory: 0,
             selectedLanguage: Loc.Preference,
-            selectedExpansion: currentExpansionMode == InspectorExpansionMode.MultiByType ? 1 : 0,
+            selectedExpansion: currentExpansionMode switch
+            {
+                InspectorExpansionMode.GroupExclusive => 1,
+                InspectorExpansionMode.MultiByType => 2,
+                _ => 0
+            },
             selectedBackend: currentBackend,
             selectedAiDeviceId: initialAiPreference.DeviceID);
         RefreshAllLocalizedText();
@@ -570,7 +580,12 @@ public sealed class SettingsWindow : Window
         language.ItemsSource = Loc.Choices.Select(c => c.Code == "system" ? c with { NativeName = Loc.Text("跟随系统") } : c).ToArray();
         language.SelectedValue = selectedLanguage;
 
-        expansionMode.ItemsSource = new[] { Loc.Text("互斥（单项展开）"), Loc.Text("并行（按类型展开）") };
+        expansionMode.ItemsSource = new[]
+        {
+            Loc.Text("全部互斥（单项展开）"),
+            Loc.Text("仅大类互斥（细项可多开）"),
+            Loc.Text("并行（按类型展开）")
+        };
         expansionMode.SelectedIndex = selectedExpansion;
 
         backend.ItemsSource = new[] { Loc.Text("GPU 自动"), Loc.Text("仅 CPU"), Loc.Text("强制 GPU") };

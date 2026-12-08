@@ -690,17 +690,44 @@ public sealed partial class PhotoCanvas
             }
             else if (comp?.Kind == LocalMaskComponentKind.Brush)
             {
-                if (activeBrushPoints.Count >= 2)
+                if (showMaskOverlay && activeBrushPoints.Count >= 1)
                 {
+                    var p0 = SourceNormToCanvas(activeBrushPoints[0].X, activeBrushPoints[0].Y);
+                    var rPx = Math.Max(2.0, ProjectRadiusPx(activeBrushPoints[0].X, activeBrushPoints[0].Y, brushToolRadius));
+                    var innerR = Math.Max(1.0, rPx * Math.Max(0.0, 1.0 - brushToolFeather / 100.0));
+                    var midR = (innerR + rPx) * 0.5;
+                    var flowScale = Math.Clamp((brushToolFlow / 100.0) * Math.Max(0.15, brushToolDensity / 100.0), 0.08, 1.0);
+                    var baseColor = brushToolErase
+                        ? Color.FromRgb(56, 189, 248)
+                        : Color.FromRgb(255, 38, 191);
                     var strokeGeo = new StreamGeometry();
                     using (var ctx = strokeGeo.Open())
                     {
-                        ctx.BeginFigure(SourceNormToCanvas(activeBrushPoints[0].X, activeBrushPoints[0].Y), false, false);
-                        for (var i = 1; i < activeBrushPoints.Count; i++)
-                            ctx.LineTo(SourceNormToCanvas(activeBrushPoints[i].X, activeBrushPoints[i].Y), true, false);
+                        ctx.BeginFigure(p0, false, false);
+                        if (activeBrushPoints.Count == 1)
+                        {
+                            ctx.LineTo(new Point(p0.X + 0.01, p0.Y), true, false);
+                        }
+                        else
+                        {
+                            for (var i = 1; i < activeBrushPoints.Count; i++)
+                                ctx.LineTo(SourceNormToCanvas(activeBrushPoints[i].X, activeBrushPoints[i].Y), true, false);
+                        }
                     }
                     strokeGeo.Freeze();
-                    dc.DrawGeometry(null, new Pen(brushToolErase ? Brushes.LightSkyBlue : Brushes.HotPink, 2.0), strokeGeo);
+                    dc.PushClip(new RectangleGeometry(ImageBounds));
+                    dc.PushOpacity((brushToolErase ? 0.40 : 0.52) * flowScale);
+                    var outerPen = new Pen(new SolidColorBrush(Color.FromArgb(60, baseColor.R, baseColor.G, baseColor.B)), rPx * 2.0)
+                    { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+                    var midPen = new Pen(new SolidColorBrush(Color.FromArgb(90, baseColor.R, baseColor.G, baseColor.B)), midR * 2.0)
+                    { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+                    var innerPen = new Pen(new SolidColorBrush(Color.FromArgb(150, baseColor.R, baseColor.G, baseColor.B)), innerR * 2.0)
+                    { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+                    dc.DrawGeometry(null, outerPen, strokeGeo);
+                    dc.DrawGeometry(null, midPen, strokeGeo);
+                    dc.DrawGeometry(null, innerPen, strokeGeo);
+                    dc.Pop();
+                    dc.Pop();
                 }
                 if (localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
                 {

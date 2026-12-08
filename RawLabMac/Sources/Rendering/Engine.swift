@@ -1156,7 +1156,8 @@ final class RenderEngine {
         edge: Int?,
         layerIndex: Int32,
         layerID: String?,
-        opacity: Float = 0.55
+        opacity: Float = 0.55,
+        interactive: Bool = false
     ) throws -> CGImage? {
         guard !settings.isHDREditing, !settings.localMaskSettings.isEmpty else { return nil }
         let plan = try photoRenderPlan(
@@ -1165,7 +1166,7 @@ final class RenderEngine {
             lut: lut,
             edge: edge,
             output: nil,
-            interactive: false,
+            interactive: interactive,
             exportLongEdge: nil,
             viewportPreview: edge != nil
         )

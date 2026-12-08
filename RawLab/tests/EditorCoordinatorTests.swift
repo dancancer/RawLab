@@ -952,7 +952,7 @@ struct EditorCoordinatorTests {
         coordinator.selectWorkspaceTool(.localMasks)
         check(coordinator.localMasksSelected && !coordinator.spotHealSelected &&
               coordinator.localGroupSelected && coordinator.toolWorkspaceOpen &&
-              coordinator.currentWorkspaceTool == .localMasks && !coordinator.maskOverlayVisible,
+              coordinator.currentWorkspaceTool == .localMasks && coordinator.maskOverlayVisible,
               "selectWorkspaceTool(.localMasks) activates Local Masks workspace in dedicated Local group")
 
         var layer = LocalMaskLayer(

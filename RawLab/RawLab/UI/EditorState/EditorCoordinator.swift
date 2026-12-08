@@ -1255,6 +1255,7 @@ final class EditorCoordinator {
         case .localMasks:
             choosingMasterRecipe = false
             localGroupSelected = true
+            maskOverlayVisible = true
             selectedAdjustment = nil
             selectedHDRRenditionTool = nil
             selectedColorScienceTool = nil

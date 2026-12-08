@@ -74,9 +74,13 @@ final class EditorModel {
         var curveTargetPoint: CGPoint?
         var curveTargetNotice: HSLTargetAvailability?
         var localEditMode: MacLocalEditMode = .none
+        var localGroupExpanded = false
+        var lastActiveLocalEditMode: MacLocalEditMode = .localMasks
+        var macLightExposureExpanded = true
+        var macLightTonesExpanded = true
         var selectedMaskLayerID: String?
         var selectedMaskComponentID: String?
-        var maskOverlayEnabled = false
+        var maskOverlayEnabled = true
         var maskBrushRadius = 0.03
         var maskBrushFeather = 50.0
         var maskBrushFlow = 100.0
@@ -150,9 +154,27 @@ final class EditorModel {
         var saveError: String?
     }
 
+    @Observable
+    final class ActiveBrushPreviewState {
+        struct LiveStroke: Equatable {
+            var layerID: String
+            var componentID: String
+            var radius: Double
+            var feather: Double
+            var flow: Double
+            var density: Double
+            var autoMask: Bool
+            var erase: Bool
+            var points: [LocalMaskPoint]
+            var awaitingOverlayEpoch: UInt64?
+        }
+        var stroke: LiveStroke?
+    }
+
     let canvasState = CanvasState()
     let settingsState = SettingsState()
     let toolState = ToolState()
+    let activeBrushPreview = ActiveBrushPreviewState()
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
@@ -245,15 +267,31 @@ final class EditorModel {
         get { toolState.collapsedExclusiveTool }
         set { toolState.collapsedExclusiveTool = newValue }
     }
+    var localGroupExpanded: Bool {
+        get { toolState.localGroupExpanded }
+        set { toolState.localGroupExpanded = newValue }
+    }
+    var lastActiveLocalEditMode: MacLocalEditMode {
+        get { toolState.lastActiveLocalEditMode }
+        set { toolState.lastActiveLocalEditMode = newValue }
+    }
+    var macLightExposureExpanded: Bool {
+        get { toolState.macLightExposureExpanded }
+        set { toolState.macLightExposureExpanded = newValue }
+    }
+    var macLightTonesExpanded: Bool {
+        get { toolState.macLightTonesExpanded }
+        set { toolState.macLightTonesExpanded = newValue }
+    }
     var inModalInspectorMode: Bool {
-        localEditMode != .none || geometryDraft != nil || quickPresetsVisible
+        localGroupExpanded || localEditMode != .none || geometryDraft != nil || quickPresetsVisible
     }
     var hasActiveInteractiveCurveOrGrading: Bool {
         isAdjustmentToolExpanded(.colorGrading) || isAdjustmentToolExpanded(.toneCurve)
     }
     func isAdjustmentGroupExpanded(_ group: EditorAdjustmentGroup) -> Bool {
         if group == .geometry {
-            return localEditMode == .none && !quickPresetsVisible &&
+            return !localGroupExpanded && localEditMode == .none && !quickPresetsVisible &&
                 (geometryDraft != nil || (inspectorExpansion.mode == .exclusive && adjustmentNavigation.expandedGroup == .geometry))
         }
         return inspectorExpansion.isGroupExpanded(group, navigation: adjustmentNavigation, inModalMode: inModalInspectorMode)
@@ -272,6 +310,20 @@ final class EditorModel {
             UserDefaults.standard.set(next.rawValue, forKey: InspectorExpansionMode.preferenceKey)
         }
         guard currentMode != next else { return }
+        if !currentMode.allowsToolCoExpansion && next.allowsToolCoExpansion {
+            let activeTool = toolState.adjustmentNavigation.tool
+            let collapsed = collapsedExclusiveTool
+            if toolState.adjustmentNavigation.expandedGroup == .light {
+                macLightExposureExpanded = true
+                macLightTonesExpanded = true
+                if collapsed != nil && [.exposure, .contrast].contains(activeTool) {
+                    macLightExposureExpanded = false
+                }
+            } else {
+                macLightExposureExpanded = true
+                macLightTonesExpanded = true
+            }
+        }
         var nav = toolState.adjustmentNavigation
         toolState.inspectorExpansion.setMode(
             next,
@@ -281,7 +333,7 @@ final class EditorModel {
             isHDREditing: settings.isHDREditing
         )
         toolState.adjustmentNavigation = nav
-        if next == .multiByType {
+        if next.allowsToolCoExpansion {
             collapsedExclusiveTool = nil
         }
         cancelInactiveCanvasProbes()
@@ -341,8 +393,9 @@ final class EditorModel {
                 }
                 if oldValue.isHDREditing != newValue.isHDREditing {
                     if newValue.isHDREditing {
-                        let wasLocal = localEditMode != .none
+                        let wasLocal = localEditMode != .none || localGroupExpanded
                         localEditMode = .none
+                        localGroupExpanded = false
                         cancelMaskRangeEyedropper()
                         endMaskBrushStroke()
                         endSpotHealGesture()
@@ -995,9 +1048,9 @@ final class EditorModel {
         set { canvasState.maskOverlayImage = newValue }
     }
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
-    @ObservationIgnored var activeMaskBrushStrokeLayerID: String?
-    @ObservationIgnored var activeMaskBrushStrokeComponentID: String?
-    @ObservationIgnored var activeMaskBrushStrokeIndex: Int?
+    @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
+    @ObservationIgnored var activeMaskBrushLastInteractiveRenderTime: CFAbsoluteTime = 0
+    @ObservationIgnored var activeMaskBrushOtherPointsCount = 0
     @ObservationIgnored var activeSpotHealStrokeID: String?
     @ObservationIgnored var activeSpotHealStrokeRawPoints: [SpotHealPoint] = []
     private let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)

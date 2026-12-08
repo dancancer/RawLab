@@ -10,9 +10,67 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertEqual(InspectorExpansionMode.parse("unknown"), .exclusive)
         XCTAssertEqual(InspectorExpansionMode.parse("exclusive"), .exclusive)
         XCTAssertEqual(InspectorExpansionMode.parse("EXCLUSIVE"), .exclusive)
+        XCTAssertEqual(InspectorExpansionMode.parse("groupExclusive"), .groupExclusive)
+        XCTAssertEqual(InspectorExpansionMode.parse("GROUP_EXCLUSIVE"), .groupExclusive)
+        XCTAssertEqual(InspectorExpansionMode.parse(" group "), .groupExclusive)
         XCTAssertEqual(InspectorExpansionMode.parse("multiByType"), .multiByType)
         XCTAssertEqual(InspectorExpansionMode.parse("MULTIBYTYPE"), .multiByType)
         XCTAssertEqual(InspectorExpansionMode.parse(" multi_by_type "), .multiByType)
+    }
+
+    func testGroupExclusiveKeepsSingleMajorGroupWhileCoExpandingNestedTools() {
+        var nav = EditorAdjustmentNavigation(expandedGroup: .color, tool: .whiteBalance)
+        var state = DesktopInspectorExpansionState.seeded(mode: .groupExclusive, navigation: nav)
+
+        XCTAssertEqual(state.expandedGroups, [.color])
+        XCTAssertEqual(state.expandedTools, [.whiteBalance])
+
+        // Multiple sub-items co-expand inside Color.
+        XCTAssertTrue(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
+        XCTAssertTrue(state.toggleTool(.colorGrading, navigation: &nav, isHDREditing: false))
+        XCTAssertTrue(state.isToolExpanded(.whiteBalance, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.hsl, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.colorGrading, navigation: nav))
+        XCTAssertEqual(state.expandedGroups, [.color])
+
+        // Switching major group to Effects hides Color (returning hidden Color tools so probes cancel)
+        // while keeping Effects as the sole expanded group.
+        let hiddenColorTools = state.toggleGroup(.effects, navigation: &nav, isHDREditing: false)
+        XCTAssertEqual(hiddenColorTools, [.whiteBalance, .hsl, .colorGrading])
+        XCTAssertEqual(state.expandedGroups, [.effects])
+        XCTAssertFalse(state.isGroupExpanded(.color, navigation: nav))
+        XCTAssertFalse(state.isToolExpanded(.hsl, navigation: nav))
+        XCTAssertTrue(state.isGroupExpanded(.effects, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.clarity, navigation: nav))
+        XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
+        XCTAssertTrue(state.isToolExpanded(.halation, navigation: nav))
+
+        // Switching back to Color restores the user's co-expanded Color sub-items.
+        let hiddenEffectTools = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
+        XCTAssertEqual(hiddenEffectTools, [.clarity, .halation])
+        XCTAssertEqual(state.expandedGroups, [.color])
+        XCTAssertTrue(state.isToolExpanded(.whiteBalance, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.hsl, navigation: nav))
+        XCTAssertTrue(state.isToolExpanded(.colorGrading, navigation: nav))
+
+        // Toggling the active major group collapses it.
+        let collapsedColor = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
+        XCTAssertEqual(collapsedColor, [.whiteBalance, .hsl, .colorGrading])
+        XCTAssertTrue(state.expandedGroups.isEmpty)
+        XCTAssertNil(nav.expandedGroup)
+
+        // Re-expanding Color brings back its co-expanded tools, and switching to multiByType keeps only Color's tools live.
+        _ = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
+        state.setMode(.multiByType, navigation: &nav, inModalMode: false, isHDREditing: false)
+        XCTAssertEqual(state.expandedGroups, [.color])
+        XCTAssertEqual(state.expandedTools, [.whiteBalance, .hsl, .colorGrading])
+
+        // Co-expanding Light in multiByType and switching back to groupExclusive narrows to primary group only.
+        _ = state.toggleGroup(.light, navigation: &nav, isHDREditing: false)
+        XCTAssertTrue(state.toggleTool(.toneCurve, navigation: &nav, isHDREditing: false))
+        state.setMode(.groupExclusive, navigation: &nav, inModalMode: false, isHDREditing: false)
+        XCTAssertEqual(state.expandedGroups, [.light])
+        XCTAssertEqual(state.expandedTools, [.exposure, .toneCurve])
     }
 
     func testAdjustmentGroupAndToolClassification() {

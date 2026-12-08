@@ -5,8 +5,17 @@ import AppKit
 extension InspectorExpansionMode {
     var title: String {
         switch self {
-        case .exclusive: return L10n.text("互斥（单项展开）")
+        case .exclusive: return L10n.text("全部互斥（单项展开）")
+        case .groupExclusive: return L10n.text("仅大类互斥（细项可多开）")
         case .multiByType: return L10n.text("并行（按类型展开）")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .exclusive: return "rectangle.stack"
+        case .groupExclusive: return "rectangle.grid.1x2"
+        case .multiByType: return "rectangle.expand.vertical"
         }
     }
 }
@@ -15,8 +24,6 @@ struct AdjustmentDock: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
     let resetVersion: Int
-    @State private var showsExposure = true
-    @State private var showsTones = true
     @State private var showFineAdjustments = false
     private var navigation: EditorAdjustmentNavigation {
         model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing)
@@ -26,40 +33,38 @@ struct AdjustmentDock: View {
         EditorAdjustmentGroup.visibleGroups(isHDREditing: model.settings.isHDREditing)
     }
 
+    private var singleActiveGroup: EditorAdjustmentGroup? {
+        let groups = visibleGroups
+        if model.inspectorExpansionMode == .groupExclusive {
+            return model.inspectorExpansion.orderedExpandedGroups(visibleGroups: groups, navigation: navigation).first
+        }
+        guard let group = navigation.expandedGroup, groups.contains(group) else { return nil }
+        return group
+    }
+
     var body: some View {
         let _ = localizationLocale
         let groups = visibleGroups
+        let isLocalActive = (model.localGroupExpanded || model.localEditMode != .none) &&
+            model.geometryDraft == nil && !model.quickPresetsVisible
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                localEditButton(mode: .localMasks,
-                                title: L10n.text("局部蒙版"),
-                                symbol: "theatermask.and.paintbrush",
-                                changed: !model.settings.localMaskSettings.isEmpty,
-                                identifier: "group.localMasks",
-                                hdrDisabledReason: L10n.text("HDR 模式暂不支持局部蒙版。"))
-                localEditButton(mode: .spotHeal,
-                                title: L10n.text("污点修复"),
-                                symbol: "bandage",
-                                changed: !model.settings.spotHealSettings.isEmpty,
-                                identifier: "group.spotHeal",
-                                hdrDisabledReason: L10n.text("HDR 模式暂不支持污点修复。"))
-                Spacer(minLength: 4)
+            HStack(alignment: .top, spacing: 4) {
+                GroupFlowLayout(spacing: 2, lineSpacing: 2) {
+                    ForEach(groups) { group in
+                        if group == .geometry {
+                            localGroupButton
+                        }
+                        groupButton(group)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 expansionModeButton
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            Divider()
-            GroupFlowLayout(spacing: 2, lineSpacing: 2) {
-                ForEach(groups) { groupButton($0) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
             .padding(.vertical, 4)
             Divider()
-            if model.localEditMode == .localMasks, model.geometryDraft == nil, !model.quickPresetsVisible {
-                LocalMaskInspector(model: model, resetVersion: resetVersion)
-            } else if model.localEditMode == .spotHeal, model.geometryDraft == nil, !model.quickPresetsVisible {
-                SpotHealInspector(model: model, resetVersion: resetVersion)
+            if isLocalActive {
+                localCategorySections
             } else if model.geometryDraft != nil && !model.quickPresetsVisible {
                 MacGeometryWorkspace(model: model)
             } else if model.quickPresetsVisible {
@@ -81,7 +86,7 @@ struct AdjustmentDock: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-            } else if let group = navigation.expandedGroup, groups.contains(group) {
+            } else if let group = singleActiveGroup {
                 if group == .looks && !model.settings.isHDREditing {
                     lookStrengthHeader
                     Divider()
@@ -113,26 +118,27 @@ struct AdjustmentDock: View {
     }
 
     private var expansionModeButton: some View {
-        let isMulti = model.inspectorExpansionMode == .multiByType
+        let mode = model.inspectorExpansionMode
+        let highlighted = mode != .exclusive
         return Menu {
             Text(L10n.text("面板展开模式"))
-            ForEach(InspectorExpansionMode.allCases) { mode in
+            ForEach(InspectorExpansionMode.allCases) { item in
                 Button {
-                    model.setInspectorExpansionMode(mode)
+                    model.setInspectorExpansionMode(item)
                 } label: {
-                    if model.inspectorExpansionMode == mode {
-                        Label(mode.title, systemImage: "checkmark")
+                    if mode == item {
+                        Label(item.title, systemImage: "checkmark")
                     } else {
-                        Text(mode.title)
+                        Text(item.title)
                     }
                 }
             }
         } label: {
-            Image(systemName: isMulti ? "rectangle.expand.vertical" : "rectangle.stack")
+            Image(systemName: mode.symbolName)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isMulti ? Color.yellow : Color.secondary)
+                .foregroundStyle(highlighted ? Color.yellow : Color.secondary)
                 .frame(width: 24, height: 29)
-                .background(isMulti ? Color.yellow.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                .background(highlighted ? Color.yellow.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
                 .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
@@ -140,8 +146,8 @@ struct AdjustmentDock: View {
         .fixedSize()
         .accessibilityIdentifier("inspector.expansionMode")
         .accessibilityLabel(L10n.text("面板展开模式"))
-        .accessibilityValue(model.inspectorExpansionMode.title)
-        .help("\(L10n.text("面板展开模式"))：\(model.inspectorExpansionMode.title)\n\(L10n.text("常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。"))")
+        .accessibilityValue(mode.title)
+        .help("\(L10n.text("面板展开模式"))：\(mode.title)\n\(L10n.text("常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。"))")
     }
 
     private var lookStrengthHeader: some View {
@@ -250,30 +256,124 @@ struct AdjustmentDock: View {
             .help(L10n.format(active ? "收起%@组" : "展开%@组", group.title))
     }
 
-    private func localEditButton(mode: MacLocalEditMode, title: String, symbol: String, changed: Bool,
-                                 identifier: String, hdrDisabledReason: String) -> some View {
-        let active = model.localEditMode == mode
+    private var localGroupButton: some View {
+        let title = L10n.text("局部")
+        let active = (model.localGroupExpanded || model.localEditMode != .none) &&
+            model.geometryDraft == nil && !model.quickPresetsVisible
+        let changed = !model.settings.localMaskSettings.isEmpty || !model.settings.spotHealSettings.isEmpty
         let disabled = model.settings.isHDREditing
-        return Button {
-            model.selectLocalEditMode(active ? .none : mode)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .medium))
-                    .accessibilityHidden(true)
+        return Button(action: model.selectLocalCategory) {
+            HStack(spacing: 3) {
                 Text(title).font(.system(size: 12, weight: .medium)).fixedSize()
                 Circle().fill(.yellow).frame(width: 3, height: 3).opacity(changed ? 1 : 0).accessibilityHidden(true)
-            }.padding(.horizontal, 6).frame(minHeight: 27)
+            }.padding(.horizontal, 5).frame(minHeight: 29)
                 .background(active ? Color.yellow.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
                 .foregroundStyle(active ? Color.yellow : Color.primary)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .disabled(disabled)
-            .accessibilityIdentifier(identifier)
+            .accessibilityIdentifier("group.local")
             .accessibilityLabel(title)
             .accessibilityValue([active ? L10n.text("已展开") : L10n.text("已收起"), changed ? L10n.text("已调整") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityAddTraits(active ? .isSelected : [])
-            .help(disabled ? hdrDisabledReason : L10n.format(active ? "收起%@组" : "展开%@组", title))
+            .help(disabled ? L10n.text("HDR 模式暂不支持局部蒙版与污点修复") : L10n.format(active ? "收起%@组" : "展开%@组", title))
+            .contextMenu {
+                Button(L10n.text("重置局部调整")) { model.resetAllLocalAdjustments() }
+                    .disabled(disabled || !changed)
+            }
+    }
+
+    private var localCategorySections: some View {
+        let masksOpen = model.localEditMode == .localMasks
+        let spotsOpen = model.localEditMode == .spotHeal
+        let masksChanged = !model.settings.localMaskSettings.isEmpty
+        let spotsChanged = !model.settings.spotHealSettings.isEmpty
+        let masksSummary = !masksOpen && masksChanged ? "\(model.settings.localMaskSettings.layers.count)" : nil
+        let spotsSummary = !spotsOpen && spotsChanged ? "\(model.settings.spotHealSettings.items.count)" : nil
+        return VStack(alignment: .leading, spacing: 0) {
+            localSubSectionHeader(
+                title: L10n.text("局部蒙版"),
+                symbol: "theatermask.and.paintbrush",
+                id: "group.localMasks",
+                open: masksOpen,
+                changed: masksChanged,
+                summary: masksSummary,
+                toggle: { model.toggleLocalSubTool(.localMasks) }
+            )
+            .contextMenu {
+                Button(L10n.format("重置%@", L10n.text("局部蒙版"))) { model.resetAllLocalMasks() }
+                    .disabled(!masksChanged)
+            }
+            if masksOpen {
+                LocalMaskInspector(model: model, resetVersion: resetVersion)
+            }
+            Divider()
+            localSubSectionHeader(
+                title: L10n.text("污点修复"),
+                symbol: "bandage",
+                id: "group.spotHeal",
+                open: spotsOpen,
+                changed: spotsChanged,
+                summary: spotsSummary,
+                toggle: { model.toggleLocalSubTool(.spotHeal) }
+            )
+            .contextMenu {
+                Button(L10n.format("重置%@", L10n.text("污点修复"))) { model.resetAllSpotHeal() }
+                    .disabled(!spotsChanged)
+            }
+            if spotsOpen {
+                SpotHealInspector(model: model, resetVersion: resetVersion)
+            }
+            Divider()
+            if !masksOpen && !spotsOpen {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func localSubSectionHeader(
+        title: String,
+        symbol: String,
+        id: String,
+        open: Bool,
+        changed: Bool,
+        summary: String?,
+        toggle: @escaping () -> Void
+    ) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: 7) {
+                Image(systemName: open ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 11)
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(open ? Color.yellow : .secondary)
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 4)
+                if !open, let summary, !summary.isEmpty {
+                    Text(summary)
+                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if changed {
+                    Circle().fill(.yellow).frame(width: 4, height: 4).accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 31)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .disabled(model.settings.isHDREditing)
+        .accessibilityIdentifier(id)
+        .accessibilityLabel(title)
+        .accessibilityValue([open ? L10n.text("已展开") : L10n.text("已收起"), changed ? L10n.text("已调整") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityAddTraits(open ? .isSelected : [])
+        .help(title)
     }
 
     private func compositeSectionSummary(_ tools: [EditorAdjustmentTool]) -> String? {
@@ -284,13 +384,32 @@ struct AdjustmentDock: View {
     }
 
     @ViewBuilder private var lightSections: some View {
+        let isExclusive = model.inspectorExpansionMode == .exclusive
+        let exposureOpen = isExclusive
+            ? ([EditorAdjustmentTool.exposure, .contrast].contains(navigation.tool) && model.collapsedExclusiveTool != navigation.tool)
+            : model.macLightExposureExpanded
+        let tonesOpen = isExclusive
+            ? ([EditorAdjustmentTool.highlights, .shadows, .whitePoint, .blackPoint].contains(navigation.tool) && model.collapsedExclusiveTool != navigation.tool)
+            : model.macLightTonesExpanded
         let exposureChanged = model.isAdjustmentModified(.tool(.exposure)) || model.isAdjustmentModified(.tool(.contrast))
         let tonesChanged = model.isAdjustmentModified(.tool(.highlights)) || model.isAdjustmentModified(.tool(.shadows)) ||
             model.isAdjustmentModified(.tool(.whitePoint)) || model.isAdjustmentModified(.tool(.blackPoint))
-        let exposureSummary = showsExposure ? nil : compositeSectionSummary([.exposure, .contrast])
-        let tonesSummary = showsTones ? nil : compositeSectionSummary([.highlights, .shadows, .whitePoint, .blackPoint])
-        section(title: L10n.text("曝光"), id: "light.exposure", open: showsExposure, available: true,
-                changed: exposureChanged, summary: exposureSummary, toggle: { showsExposure.toggle() }) {
+        let exposureSummary = exposureOpen ? nil : compositeSectionSummary([.exposure, .contrast])
+        let tonesSummary = tonesOpen ? nil : compositeSectionSummary([.highlights, .shadows, .whitePoint, .blackPoint])
+        section(title: L10n.text("曝光"), id: "light.exposure", open: exposureOpen, available: true,
+                changed: exposureChanged, summary: exposureSummary, toggle: {
+            if isExclusive {
+                if exposureOpen {
+                    ParameterValueField.cancelPendingInputs()
+                    model.collapsedExclusiveTool = navigation.tool
+                } else {
+                    model.collapsedExclusiveTool = nil
+                    model.selectAdjustmentTool(.exposure)
+                }
+            } else {
+                model.macLightExposureExpanded.toggle()
+            }
+        }) {
             parameterRow(.exposure)
             parameterRow(.contrast)
         }
@@ -301,8 +420,20 @@ struct AdjustmentDock: View {
                     .disabled(!model.isAdjustmentModified(.tool(t)))
             }
         }
-        section(title: L10n.text("明暗"), id: "light.tones", open: showsTones, available: true,
-                changed: tonesChanged, summary: tonesSummary, toggle: { showsTones.toggle() }) {
+        section(title: L10n.text("明暗"), id: "light.tones", open: tonesOpen, available: true,
+                changed: tonesChanged, summary: tonesSummary, toggle: {
+            if isExclusive {
+                if tonesOpen {
+                    ParameterValueField.cancelPendingInputs()
+                    model.collapsedExclusiveTool = navigation.tool
+                } else {
+                    model.collapsedExclusiveTool = nil
+                    model.selectAdjustmentTool(.highlights)
+                }
+            } else {
+                model.macLightTonesExpanded.toggle()
+            }
+        }) {
             parameterRow(.highlights, showsTicks: true)
             parameterRow(.shadows)
             parameterRow(.whitePoint)

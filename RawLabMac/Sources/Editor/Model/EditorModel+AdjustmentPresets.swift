@@ -47,7 +47,7 @@ extension EditorModel {
         cancelQuickPreset()
         if wasVisible && geometryDraft != nil {
             adjustmentNavigation.selectTool(geometryDraftTab == .lens ? .lens : .geometry)
-        } else if wasVisible && restoreExpansion && localEditMode == .none {
+        } else if wasVisible && restoreExpansion && localEditMode == .none && !localGroupExpanded {
             var nav = adjustmentNavigation
             var expansion = inspectorExpansion
             if expansion.restoreFromModal(navigation: &nav, isHDREditing: settings.isHDREditing) {

@@ -18,8 +18,10 @@ public partial class MainWindow
     internal AIGpuPreferenceStore AiPreferenceStoreInstance { get => workspaceController.AiPreferenceStore; set => workspaceController.AiPreferenceStore = value; }
     internal InspectorPreferenceStore InspectorPreferenceStoreInstance { get => workspaceController.InspectorPreferenceStore; set => workspaceController.InspectorPreferenceStore = value; }
     internal InspectorExpansionMode InspectorExpansionMode => inspectorController.ExpansionMode;
-    internal IReadOnlySet<EditorAdjustmentGroup> ExpandedGroupsForTests => inspectorController.Expansion.ExpandedGroups;
-    internal IReadOnlySet<EditorAdjustmentTool> ExpandedToolsForTests => inspectorController.Expansion.ExpandedTools;
+    internal IReadOnlySet<EditorAdjustmentGroup> ExpandedGroupsForTests =>
+        Enum.GetValues<EditorAdjustmentGroup>().Where(inspectorController.IsGroupExpanded).ToHashSet();
+    internal IReadOnlySet<EditorAdjustmentTool> ExpandedToolsForTests =>
+        Enum.GetValues<EditorAdjustmentTool>().Where(inspectorController.IsToolExpanded).ToHashSet();
     internal void SetInspectorExpansionModeForTests(InspectorExpansionMode mode, bool persist = false) => SetInspectorExpansionMode(mode, persist);
     internal AIGpuPreference AiPreferenceValue { get => workspaceController.AiPreference; set => workspaceController.AiPreference = value; }
     internal AIDiagnosticStore AiDiagnosticsInstance { get => workspaceController.AiDiagnostics; set => workspaceController.AiDiagnostics = value; }

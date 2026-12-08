@@ -69,6 +69,7 @@
 "HDR 显示不可用，当前显示 SDR。" = "HDR-Anzeige nicht verfügbar. SDR wird angezeigt.";
 "HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。" = "Lokale Masken und Bereichsreparatur werden im HDR-Modus nicht unterstützt. Deaktiviere sie und versuche es erneut.";
 "HDR 模式暂不支持局部蒙版。" = "Lokale Masken sind im HDR-Modus nicht verfügbar.";
+"HDR 模式暂不支持局部蒙版与污点修复" = "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.";
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.";
 "HDR 模式暂不支持此工具。" = "Dieses Werkzeug ist im HDR-Modus noch nicht verfügbar.";
 "HDR 模式暂不支持污点修复。" = "Bereichsreparatur ist im HDR-Modus nicht verfügbar.";
@@ -143,7 +144,6 @@
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Um aktive Geräte zu zählen, speichert die App eine zufällig erzeugte Installations-ID auf diesem Gerät. Sie enthält keine personenbezogenen Daten und wird gelöscht, wenn Sie die Analyse deaktivieren.";
 "乡村秋日 · 古典油画" = "Ländlicher Herbst · klassisches Ölgemälde";
 "云端上传暂不可用，请先将诊断包保存到设备后发送。" = "Cloud-Upload ist derzeit nicht verfügbar. Bitte speichern Sie das Diagnosepaket auf dem Gerät und senden Sie es manuell.";
-"互斥（单项展开）" = "Exklusiv (einzelnes Bedienfeld)";
 "交互预览… %@ × %@ · HDR" = "Interaktive Vorschau… %@ × %@ · HDR";
 "交互预览… %@ × %@ · sRGB" = "Interaktive Vorschau… %@ × %@ · sRGB";
 "交换横纵比例" = "Seitenverhältnis drehen";
@@ -160,6 +160,7 @@
 "仅包含此目录中的 RAW，不包含子目录。" = "Nur RAWs aus diesem Ordner, ohne Unterordner.";
 "仅包含此目录中的照片，不包含子目录。" = "Nur Fotos in diesem Ordner werden einbezogen, keine Unterordner.";
 "仅在暗角强度为负值时可用。" = "Nur bei negativer Vignettenstärke verfügbar.";
+"仅大类互斥（细项可多开）" = "Nur Kategorien exklusiv (Unterelemente kombinierbar)";
 "仅已修改" = "Nur geändert";
 "仅用于已显影且基础风格匹配的照片，不能直接用于 RAW。" = "Nur für entwickelte Fotos mit passendem Basisstil. Nicht direkt auf RAW anwendbar.";
 "仅用于本次导出，保留各照片原有调整" = "Nur für diesen Export; vorhandene Anpassungen der Fotos bleiben erhalten";
@@ -230,6 +231,7 @@
 "全局" = "Global";
 "全选" = "Alles auswählen";
 "全部" = "Alle";
+"全部互斥（单项展开）" = "Vollständig exklusiv (einzelnes Bedienfeld)";
 "全部外观" = "Alle Looks";
 "全部调整" = "Alle Anpassungen";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "Farbton, Sättigung und Helligkeit aller acht Farbbereiche werden auf 0 zurückgesetzt. Andere Anpassungen bleiben unverändert.";

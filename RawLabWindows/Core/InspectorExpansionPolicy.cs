@@ -7,6 +7,7 @@ namespace RawLab.Windows;
 public enum InspectorExpansionMode
 {
     Exclusive,
+    GroupExclusive,
     MultiByType
 }
 
@@ -18,6 +19,12 @@ public enum AdjustmentExpansionCategory
 
 public static class InspectorExpansionRules
 {
+    public static bool AllowsToolCoExpansion(InspectorExpansionMode mode) =>
+        mode != InspectorExpansionMode.Exclusive;
+
+    public static bool AllowsGroupCoExpansion(InspectorExpansionMode mode) =>
+        mode == InspectorExpansionMode.MultiByType;
+
     public static AdjustmentExpansionCategory CategoryFor(EditorAdjustmentGroup group) => group switch
     {
         EditorAdjustmentGroup.Geometry => AdjustmentExpansionCategory.ModalExclusive,
@@ -53,8 +60,16 @@ public static class InspectorExpansionRules
             EditorAdjustmentTool.Bloom or
             EditorAdjustmentTool.Lens);
 
+    public static string TitleKey(InspectorExpansionMode mode) => mode switch
+    {
+        InspectorExpansionMode.GroupExclusive => "仅大类互斥（细项可多开）",
+        InspectorExpansionMode.MultiByType => "并行（按类型展开）",
+        _ => "全部互斥（单项展开）"
+    };
+
     public static string Serialize(InspectorExpansionMode mode) => mode switch
     {
+        InspectorExpansionMode.GroupExclusive => "groupExclusive",
         InspectorExpansionMode.MultiByType => "multiByType",
         _ => "exclusive"
     };
@@ -64,7 +79,8 @@ public static class InspectorExpansionRules
         if (string.IsNullOrWhiteSpace(raw)) return InspectorExpansionMode.Exclusive;
         return raw.Trim().ToLowerInvariant() switch
         {
-            "multibytype" => InspectorExpansionMode.MultiByType,
+            "multibytype" or "multi_by_type" or "multi" => InspectorExpansionMode.MultiByType,
+            "groupexclusive" or "group_exclusive" or "group" => InspectorExpansionMode.GroupExclusive,
             "exclusive" => InspectorExpansionMode.Exclusive,
             _ => InspectorExpansionMode.Exclusive
         };
@@ -102,19 +118,40 @@ public sealed class InspectorExpansionState
         if (nextMode == mode)
             return (currentGroup, currentTool);
 
+        var previous = mode;
+        mode = nextMode;
+
         if (nextMode == InspectorExpansionMode.MultiByType)
         {
-            mode = InspectorExpansionMode.MultiByType;
+            if (previous == InspectorExpansionMode.GroupExclusive)
+            {
+                if (inModalMode)
+                {
+                    primaryGroup = null;
+                    if (suspendedSnapshot is { } snap)
+                    {
+                        var filteredTools = new HashSet<EditorAdjustmentTool>(
+                            snap.Tools.Where(t => snap.Groups.Contains(EditorAdjustmentRules.GroupFor(t))));
+                        suspendedSnapshot = snap with { Tools = filteredTools };
+                    }
+                    else
+                    {
+                        suspendedSnapshot = DefaultModalSnapshot();
+                    }
+                    return (currentGroup, currentTool);
+                }
+
+                expandedTools.RemoveWhere(t => !expandedGroups.Contains(EditorAdjustmentRules.GroupFor(t)));
+                primaryGroup = currentGroup is { } cg && expandedGroups.Contains(cg) ? cg : FirstCanonicalGroup(expandedGroups);
+                return (primaryGroup, currentTool);
+            }
+
             expandedGroups.Clear();
             expandedTools.Clear();
             if (inModalMode)
             {
                 primaryGroup = null;
-                suspendedSnapshot ??= new InspectorExpansionSnapshot(
-                    new HashSet<EditorAdjustmentGroup> { EditorAdjustmentGroup.Light },
-                    new HashSet<EditorAdjustmentTool> { EditorAdjustmentTool.Exposure },
-                    EditorAdjustmentGroup.Light,
-                    EditorAdjustmentTool.Exposure);
+                suspendedSnapshot ??= DefaultModalSnapshot();
                 return (currentGroup, currentTool);
             }
 
@@ -132,8 +169,77 @@ public sealed class InspectorExpansionState
             return (null, currentTool);
         }
 
-        // MultiByType -> Exclusive
-        mode = InspectorExpansionMode.Exclusive;
+        if (nextMode == InspectorExpansionMode.GroupExclusive)
+        {
+            if (previous == InspectorExpansionMode.MultiByType)
+            {
+                if (inModalMode)
+                {
+                    primaryGroup = null;
+                    if (suspendedSnapshot is { } snap)
+                    {
+                        var pg = snap.PrimaryGroup is { } spg && snap.Groups.Contains(spg)
+                            ? spg
+                            : FirstCanonicalGroup(snap.Groups);
+                        var singleGroups = pg is { } single ? new HashSet<EditorAdjustmentGroup> { single } : new HashSet<EditorAdjustmentGroup>();
+                        var filteredTools = new HashSet<EditorAdjustmentTool>(
+                            snap.Tools.Where(t => singleGroups.Contains(EditorAdjustmentRules.GroupFor(t))));
+                        var pt = pg is { } resolvedPg && EditorAdjustmentRules.GroupFor(snap.PrimaryTool) != resolvedPg
+                            ? FirstCanonicalToolInGroup(resolvedPg, filteredTools) ?? EditorAdjustmentRules.DefaultTool(resolvedPg)
+                            : snap.PrimaryTool;
+                        suspendedSnapshot = new InspectorExpansionSnapshot(singleGroups, filteredTools, pg, pt);
+                    }
+                    else
+                    {
+                        suspendedSnapshot = DefaultModalSnapshot();
+                    }
+                    return (currentGroup, currentTool);
+                }
+
+                var keptGroup = currentGroup is { } cg && expandedGroups.Contains(cg)
+                    ? cg
+                    : this.primaryGroup is { } curPg && expandedGroups.Contains(curPg)
+                        ? curPg
+                        : FirstCanonicalGroup(expandedGroups);
+                expandedGroups.Clear();
+                if (keptGroup is { } kg)
+                    expandedGroups.Add(kg);
+                expandedTools.RemoveWhere(t => !expandedGroups.Contains(EditorAdjustmentRules.GroupFor(t)));
+                primaryGroup = keptGroup;
+                var nextTool = keptGroup is { } g && EditorAdjustmentRules.GroupFor(currentTool) == g &&
+                    currentTool != EditorAdjustmentTool.Strength && expandedTools.Contains(currentTool)
+                    ? currentTool
+                    : keptGroup is { } g2
+                        ? FirstCanonicalToolInGroup(g2, expandedTools) ?? EditorAdjustmentRules.DefaultTool(g2)
+                        : currentTool;
+                return (keptGroup, nextTool);
+            }
+
+            // Exclusive -> GroupExclusive
+            expandedGroups.Clear();
+            expandedTools.Clear();
+            if (inModalMode)
+            {
+                primaryGroup = null;
+                suspendedSnapshot ??= DefaultModalSnapshot();
+                return (currentGroup, currentTool);
+            }
+
+            suspendedSnapshot = null;
+            if (currentGroup is { } exGroup && InspectorExpansionRules.IsCoExpandable(exGroup))
+            {
+                expandedGroups.Add(exGroup);
+                primaryGroup = exGroup;
+                if (EditorAdjustmentRules.GroupFor(currentTool) == exGroup && currentTool != EditorAdjustmentTool.Strength)
+                    expandedTools.Add(currentTool);
+                return (exGroup, currentTool);
+            }
+
+            primaryGroup = null;
+            return (null, currentTool);
+        }
+
+        // GroupExclusive / MultiByType -> Exclusive
         if (inModalMode)
         {
             expandedGroups.Clear();
@@ -167,12 +273,43 @@ public sealed class InspectorExpansionState
         return (nextPrimaryGroup, nextPrimaryTool);
     }
 
+    private static InspectorExpansionSnapshot DefaultModalSnapshot() =>
+        new(
+            new HashSet<EditorAdjustmentGroup> { EditorAdjustmentGroup.Light },
+            new HashSet<EditorAdjustmentTool> { EditorAdjustmentTool.Exposure },
+            EditorAdjustmentGroup.Light,
+            EditorAdjustmentTool.Exposure);
+
     public (bool Expanded, EditorAdjustmentGroup? PrimaryGroup, EditorAdjustmentTool? PrimaryTool) ToggleGroup(
         EditorAdjustmentGroup group,
         bool isHdrEditing)
     {
-        if (mode != InspectorExpansionMode.MultiByType || !InspectorExpansionRules.IsCoExpandable(group))
+        if (!InspectorExpansionRules.AllowsToolCoExpansion(mode) || !InspectorExpansionRules.IsCoExpandable(group))
             return (false, primaryGroup, null);
+
+        if (mode == InspectorExpansionMode.GroupExclusive)
+        {
+            if (expandedGroups.Contains(group))
+            {
+                expandedGroups.Remove(group);
+                primaryGroup = null;
+                return (false, null, null);
+            }
+
+            if (!EditorAdjustmentRules.IsGroupVisible(group, isHdrEditing))
+                return (false, primaryGroup, null);
+
+            expandedGroups.Clear();
+            expandedGroups.Add(group);
+            var remembered = FirstCanonicalToolInGroup(group, expandedTools);
+            if (remembered == null && FirstAvailableTool(group, isHdrEditing) is { } defaultGroupTool)
+            {
+                expandedTools.Add(defaultGroupTool);
+                remembered = defaultGroupTool;
+            }
+            primaryGroup = group;
+            return (true, primaryGroup, remembered);
+        }
 
         if (expandedGroups.Contains(group))
         {
@@ -203,13 +340,15 @@ public sealed class InspectorExpansionState
         EditorAdjustmentGroup group,
         bool isHdrEditing)
     {
-        if (mode != InspectorExpansionMode.MultiByType ||
+        if (!InspectorExpansionRules.AllowsToolCoExpansion(mode) ||
             !InspectorExpansionRules.IsCoExpandable(group) ||
             !EditorAdjustmentRules.IsGroupVisible(group, isHdrEditing))
         {
             return (primaryGroup, null);
         }
 
+        if (mode == InspectorExpansionMode.GroupExclusive)
+            expandedGroups.Clear();
         expandedGroups.Add(group);
         var groupTool = FirstCanonicalToolInGroup(group, expandedTools);
         if (groupTool == null && FirstAvailableTool(group, isHdrEditing) is { } defaultTool)
@@ -223,7 +362,7 @@ public sealed class InspectorExpansionState
 
     public bool ToggleTool(EditorAdjustmentTool tool, bool isHdrEditing)
     {
-        if (mode != InspectorExpansionMode.MultiByType || tool == EditorAdjustmentTool.Strength)
+        if (!InspectorExpansionRules.AllowsToolCoExpansion(mode) || tool == EditorAdjustmentTool.Strength)
             return false;
         var group = EditorAdjustmentRules.GroupFor(tool);
         if (!InspectorExpansionRules.IsCoExpandable(group))
@@ -242,6 +381,8 @@ public sealed class InspectorExpansionState
             return false;
         }
 
+        if (mode == InspectorExpansionMode.GroupExclusive)
+            expandedGroups.Clear();
         expandedGroups.Add(group);
         expandedTools.Add(tool);
         primaryGroup = group;
@@ -250,7 +391,7 @@ public sealed class InspectorExpansionState
 
     public bool EnsureToolExpanded(EditorAdjustmentTool tool, bool isHdrEditing)
     {
-        if (mode != InspectorExpansionMode.MultiByType || tool == EditorAdjustmentTool.Strength)
+        if (!InspectorExpansionRules.AllowsToolCoExpansion(mode) || tool == EditorAdjustmentTool.Strength)
             return false;
         var group = EditorAdjustmentRules.GroupFor(tool);
         if (!InspectorExpansionRules.IsCoExpandable(group) ||
@@ -260,6 +401,8 @@ public sealed class InspectorExpansionState
             return false;
         }
 
+        if (mode == InspectorExpansionMode.GroupExclusive)
+            expandedGroups.Clear();
         expandedGroups.Add(group);
         expandedTools.Add(tool);
         primaryGroup = group;
@@ -268,7 +411,7 @@ public sealed class InspectorExpansionState
 
     public void SuspendForModal(EditorAdjustmentGroup? primaryGroup, EditorAdjustmentTool primaryTool)
     {
-        if (mode != InspectorExpansionMode.MultiByType)
+        if (!InspectorExpansionRules.AllowsToolCoExpansion(mode))
             return;
 
         if (suspendedSnapshot == null)
@@ -292,13 +435,13 @@ public sealed class InspectorExpansionState
 
     public InspectorExpansionSnapshot? RestoreFromModal(bool isHdrEditing)
     {
-        if (mode != InspectorExpansionMode.MultiByType || suspendedSnapshot is not { } snapshot)
+        if (!InspectorExpansionRules.AllowsToolCoExpansion(mode) || suspendedSnapshot is not { } snapshot)
         {
             suspendedSnapshot = null;
             return null;
         }
 
-        var normalized = NormalizeSnapshot(snapshot, isHdrEditing);
+        var normalized = NormalizeSnapshot(snapshot, isHdrEditing, mode == InspectorExpansionMode.GroupExclusive);
         suspendedSnapshot = null;
         expandedGroups.Clear();
         expandedGroups.UnionWith(normalized.Groups);
@@ -311,7 +454,7 @@ public sealed class InspectorExpansionState
     public InspectorExpansionSnapshot RestoreFromModalAndEnsureGroup(EditorAdjustmentGroup group, bool isHdrEditing)
     {
         var restored = RestoreFromModal(isHdrEditing);
-        if (mode == InspectorExpansionMode.MultiByType &&
+        if (InspectorExpansionRules.AllowsToolCoExpansion(mode) &&
             InspectorExpansionRules.IsCoExpandable(group) &&
             EditorAdjustmentRules.IsGroupVisible(group, isHdrEditing))
         {
@@ -347,12 +490,30 @@ public sealed class InspectorExpansionState
         }
 
         expandedGroups.RemoveWhere(group => !InspectorExpansionRules.IsCoExpandable(group));
-        expandedTools.RemoveWhere(tool =>
-            tool == EditorAdjustmentTool.Strength ||
-            !expandedGroups.Contains(EditorAdjustmentRules.GroupFor(tool)));
-
-        if (!isHdrEditing && hadOnlyHdr && mode == InspectorExpansionMode.MultiByType)
+        if (mode == InspectorExpansionMode.GroupExclusive && expandedGroups.Count > 1)
         {
+            var kept = primaryGroup is { } pg && expandedGroups.Contains(pg) ? pg : FirstCanonicalGroup(expandedGroups);
+            expandedGroups.Clear();
+            if (kept is { } k) expandedGroups.Add(k);
+        }
+
+        if (mode == InspectorExpansionMode.GroupExclusive)
+        {
+            expandedTools.RemoveWhere(tool =>
+                tool == EditorAdjustmentTool.Strength ||
+                !InspectorExpansionRules.IsCoExpandable(EditorAdjustmentRules.GroupFor(tool)));
+        }
+        else
+        {
+            expandedTools.RemoveWhere(tool =>
+                tool == EditorAdjustmentTool.Strength ||
+                !expandedGroups.Contains(EditorAdjustmentRules.GroupFor(tool)));
+        }
+
+        if (!isHdrEditing && hadOnlyHdr && InspectorExpansionRules.AllowsToolCoExpansion(mode))
+        {
+            if (mode == InspectorExpansionMode.GroupExclusive)
+                expandedGroups.Clear();
             expandedGroups.Add(EditorAdjustmentGroup.Light);
             expandedTools.Add(EditorAdjustmentTool.Exposure);
             primaryGroup = EditorAdjustmentGroup.Light;
@@ -363,7 +524,7 @@ public sealed class InspectorExpansionState
         }
 
         if (suspendedSnapshot is { } snapshot)
-            suspendedSnapshot = NormalizeSnapshot(snapshot, isHdrEditing);
+            suspendedSnapshot = NormalizeSnapshot(snapshot, isHdrEditing, mode == InspectorExpansionMode.GroupExclusive);
     }
 
     public bool IsGroupExpanded(EditorAdjustmentGroup group, EditorAdjustmentGroup? legacyExpandedGroup) =>
@@ -397,21 +558,34 @@ public sealed class InspectorExpansionState
         return null;
     }
 
-    private static InspectorExpansionSnapshot NormalizeSnapshot(InspectorExpansionSnapshot snapshot, bool isHdrEditing)
+    private static InspectorExpansionSnapshot NormalizeSnapshot(
+        InspectorExpansionSnapshot snapshot,
+        bool isHdrEditing,
+        bool preserveRememberedGroupTools = false)
     {
         var snapHadOnlyHdr = snapshot.Groups.Count == 1 && snapshot.Groups.Contains(EditorAdjustmentGroup.HdrRendition);
         var groups = new HashSet<EditorAdjustmentGroup>(
             snapshot.Groups.Where(group =>
                 InspectorExpansionRules.IsCoExpandable(group) &&
                 EditorAdjustmentRules.IsGroupVisible(group, isHdrEditing)));
+        if (preserveRememberedGroupTools && groups.Count > 1)
+        {
+            var kept = snapshot.PrimaryGroup is { } spg && groups.Contains(spg) ? spg : FirstCanonicalGroup(groups);
+            groups.Clear();
+            if (kept is { } k) groups.Add(k);
+        }
+
         var tools = new HashSet<EditorAdjustmentTool>(
             snapshot.Tools.Where(tool =>
                 tool != EditorAdjustmentTool.Strength &&
-                groups.Contains(EditorAdjustmentRules.GroupFor(tool)) &&
+                InspectorExpansionRules.IsCoExpandable(EditorAdjustmentRules.GroupFor(tool)) &&
+                EditorAdjustmentRules.IsGroupVisible(EditorAdjustmentRules.GroupFor(tool), isHdrEditing) &&
+                (preserveRememberedGroupTools || groups.Contains(EditorAdjustmentRules.GroupFor(tool))) &&
                 (!isHdrEditing || InspectorExpansionRules.IsToolAvailableInHdr(tool))));
 
         if (!isHdrEditing && snapHadOnlyHdr)
         {
+            groups.Clear();
             groups.Add(EditorAdjustmentGroup.Light);
             tools.Add(EditorAdjustmentTool.Exposure);
             return new InspectorExpansionSnapshot(

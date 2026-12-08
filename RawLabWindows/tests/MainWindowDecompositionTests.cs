@@ -625,15 +625,14 @@ public sealed class MainWindowDecompositionTests
         Assert.Equal("inspector.activeLook", (string?)lookBtn.Attributes().Single(a => a.Name.LocalName is "AutomationProperties.AutomationId" or "AutomationId"));
         Assert.Contains(lookBtn.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorLook");
 
-        // Verify LocalModeTopBar sits above Groups with a 1px bottom hairline divider and hosts LocalToolModes + InspectorExpansionModeButton
+        // Verify GroupsHeaderBar hosts Groups alongside top-right InspectorExpansionModeButton, and LocalMaskToolButton + SpotHealToolButton live inside Tools under the unified Local category
         var dockHeader = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == "DockHeader");
-        var localModeTopBar = dockHeader.Elements().Single(e => (string?)e.Attribute(xNs + "Name") == "LocalModeTopBar");
-        var groupsPanel = dockHeader.Elements().Single(e => (string?)e.Attribute(xNs + "Name") == "Groups");
-        var dockHeaderChildren = dockHeader.Elements().ToList();
-        Assert.True(dockHeaderChildren.IndexOf(localModeTopBar) < dockHeaderChildren.IndexOf(groupsPanel));
-        Assert.Equal("0,0,0,1", (string?)localModeTopBar.Attribute("BorderThickness"));
-        Assert.Contains(localModeTopBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "LocalToolModes");
-        Assert.Contains(localModeTopBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorExpansionModeButton");
+        var groupsHeaderBar = dockHeader.Elements().Single(e => (string?)e.Attribute(xNs + "Name") == "GroupsHeaderBar");
+        Assert.Contains(groupsHeaderBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "Groups");
+        Assert.Contains(groupsHeaderBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorExpansionModeButton");
+        var toolsPanel = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == "Tools");
+        Assert.Contains(toolsPanel.Elements(), e => (string?)e.Attribute(xNs + "Name") == "LocalMaskToolButton");
+        Assert.Contains(toolsPanel.Elements(), e => (string?)e.Attribute(xNs + "Name") == "SpotHealToolButton");
 
         // Verify EditorIcon.Shapes contains distinct LocalMask, SpotHeal, Halation & Bloom geometries
         var shapesField = typeof(EditorIcon).GetField("Shapes", BindingFlags.NonPublic | BindingFlags.Static);
