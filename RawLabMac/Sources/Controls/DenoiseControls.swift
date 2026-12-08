@@ -119,7 +119,6 @@ struct MacAIDenoiseControls: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
     @State private var showingLicenses = false
-    @State private var confirmingRemoveModel = false
 
     var body: some View {
         let _ = localizationLocale
@@ -179,15 +178,6 @@ struct MacAIDenoiseControls: View {
             .sheet(isPresented: $showingLicenses) {
                 MacAIModelLicenseSheet(installedDirectory: model.aiModelManager.store.installedPackageURL())
                     .environment(\.locale, localizationLocale)
-            }
-            .alert(L10n.text("确定删除已下载的 AI 降噪模型？"), isPresented: $confirmingRemoveModel) {
-                Button(L10n.text("删除"), role: .destructive) { model.removeDownloadedAIModel() }
-                Button(L10n.text("取消"), role: .cancel) {}
-            } message: {
-                if case .installed(_, let unpackedBytes, _) = model.aiModelPackageState {
-                    Text(L10n.format("删除后将释放约 %@ MB 磁盘空间，需要时可重新下载。",
-                                     AIModelPackageError.formatMegabytes(unpackedBytes)))
-                }
             }
     }
 
@@ -357,29 +347,10 @@ struct MacAIDenoiseControls: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("denoise.ai.model.removeError")
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Button(L10n.text("查看许可")) { showingLicenses = true }
-                            .buttonStyle(.link)
-                            .fixedSize()
-                            .accessibilityIdentifier("denoise.ai.model.license")
-                        Spacer(minLength: 0)
-                        Button(L10n.text("删除已下载模型")) { confirmingRemoveModel = true }
-                            .buttonStyle(.borderless)
-                            .fixedSize()
-                            .disabled(!model.canRemoveDownloadedAIModel)
-                            .accessibilityIdentifier("denoise.ai.model.remove")
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Button(L10n.text("查看许可")) { showingLicenses = true }
-                            .buttonStyle(.link)
-                            .accessibilityIdentifier("denoise.ai.model.license")
-                        Button(L10n.text("删除已下载模型")) { confirmingRemoveModel = true }
-                            .buttonStyle(.borderless)
-                            .disabled(!model.canRemoveDownloadedAIModel)
-                            .accessibilityIdentifier("denoise.ai.model.remove")
-                    }
-                }
+                Button(L10n.text("查看许可")) { showingLicenses = true }
+                    .buttonStyle(.link)
+                    .fixedSize()
+                    .accessibilityIdentifier("denoise.ai.model.license")
             }
         case .installed(.bundled, _, _), .installed(.override, _, _), .unavailable:
             EmptyView()

@@ -90,29 +90,27 @@ internal static class AIDenoisePanelChecks
         var retryBtn = (Button)panel.FindName("AIModelRetry");
         var cancelBtn = (Button)panel.FindName("AIModelCancel");
         var licenseBtn = (Button)panel.FindName("AIModelLicense");
-        var removeBtn = (Button)panel.FindName("AIModelRemove");
+        check(panel.FindName("AIModelRemove") == null,
+            "Adjustment DenoisePanel does not expose a remove-downloaded-model button (managed in Settings instead)");
 
         var downloadClicks = 0;
         var cancelClicks = 0;
         var licenseClicks = 0;
-        var removeClicks = 0;
         panel.AIModelDownloadRequested += () => downloadClicks++;
         panel.AIModelCancelRequested += () => cancelClicks++;
         panel.AIModelLicenseRequested += () => licenseClicks++;
-        panel.AIModelRemoveRequested += () => removeClicks++;
 
         const ulong archiveBytes = 294_125_075UL;
         const ulong unpackedBytes = 333_603_381UL;
 
         // 1. NotInstalled
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
-            modelState: AIModelPackageState.NotInstalled(archiveBytes, unpackedBytes), canDownloadModel: true, canRemoveModel: false);
+            modelState: AIModelPackageState.NotInstalled(archiveBytes, unpackedBytes), canDownloadModel: true);
         check(modelSection.Visibility == Visibility.Visible &&
               modelStatus.Text == Loc.Format("尚未下载 AI 降噪模型（约 {0} MB）。", "294") &&
               modelNotice.Visibility == Visibility.Visible &&
               downloadBtn.Visibility == Visibility.Visible && downloadBtn.IsEnabled &&
               licenseBtn.Visibility == Visibility.Visible &&
-              removeBtn.Visibility == Visibility.Collapsed &&
               !toggle.IsEnabled,
             "NotInstalled state shows size, non-commercial notice, download and license buttons with AI toggle disabled");
         downloadBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -122,7 +120,7 @@ internal static class AIDenoisePanelChecks
 
         // Export busy disables download button
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
-            modelState: AIModelPackageState.NotInstalled(archiveBytes, unpackedBytes), canDownloadModel: false, canRemoveModel: false);
+            modelState: AIModelPackageState.NotInstalled(archiveBytes, unpackedBytes), canDownloadModel: false);
         check(!downloadBtn.IsEnabled, "Download button disables while export is active");
 
         // 2. Downloading
@@ -173,30 +171,25 @@ internal static class AIDenoisePanelChecks
         retryBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         check(downloadClicks == 2, "Clicking Retry dispatches exactly one download request");
 
-        // 7. Installed (Downloaded) — remove button reflects guard
+        // 7. Installed (Downloaded) — shows status and license link without a remove button in the adjustment panel
         var downloadedSource = new AIModelDirectorySource(AIModelDirectoryKind.Downloaded, Path.Combine(output, "fake-model"));
         panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
-            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes), canDownloadModel: true, canRemoveModel: false);
+            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes), canDownloadModel: true);
         check(modelStatus.Text == Loc.Format("已下载 AI 降噪模型（约 {0} MB）。", "334") &&
-              removeBtn.Visibility == Visibility.Visible && !removeBtn.IsEnabled &&
+              downloadBtn.Visibility == Visibility.Collapsed &&
+              retryBtn.Visibility == Visibility.Collapsed &&
               licenseBtn.Visibility == Visibility.Visible,
-            "Downloaded installed state disables Remove while AI/export/batch guard is active");
-        panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
-            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes), canDownloadModel: true, canRemoveModel: true);
-        check(removeBtn.IsEnabled, "Downloaded installed state enables Remove when idle");
-        removeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        check(removeClicks == 1, "Clicking Remove dispatches remove confirmation request");
+            "Downloaded installed state shows status and license link without remove button in DenoisePanel");
 
         // 7b. Failed removal while package remains intact stays Installed with error text and no download-retry button
         var removeErr = new AIModelPackageException(AIModelPackageErrorCode.RemoveFailed, "in use");
         panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
-            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes, removeErr), canDownloadModel: true, canRemoveModel: true);
+            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes, removeErr), canDownloadModel: true);
         check(modelStatus.Text.Contains(removeErr.LocalizedMessage, StringComparison.Ordinal) &&
               modelStatus.Text.Contains(Loc.Format("已下载 AI 降噪模型（约 {0} MB）。", "334"), StringComparison.Ordinal) &&
-              removeBtn.Visibility == Visibility.Visible && removeBtn.IsEnabled &&
               downloadBtn.Visibility == Visibility.Collapsed &&
               retryBtn.Visibility == Visibility.Collapsed,
-            "Failed removal while package remains intact shows error text and keeps Remove without any download retry button");
+            "Failed removal while package remains intact shows error text without any download retry button");
 
         // 8. Installed (Bundled / Override) and Unavailable (including missing DirectML hardware) hide download management
         panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
@@ -204,19 +197,19 @@ internal static class AIDenoisePanelChecks
         check(modelSection.Visibility == Visibility.Collapsed, "Bundled model hides download management section");
         var hardwareHint = Loc.Text("AI 降噪需要支持 DirectML 的 D3D12 硬件显卡。");
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle), unavailableHint: hardwareHint,
-            modelState: AIModelPackageState.Unavailable(), canDownloadModel: false, canRemoveModel: false);
+            modelState: AIModelPackageState.Unavailable(), canDownloadModel: false);
         check(modelSection.Visibility == Visibility.Collapsed &&
               downloadBtn.Visibility == Visibility.Collapsed &&
               retryBtn.Visibility == Visibility.Collapsed &&
               ((TextBlock)panel.FindName("AIStatus")).Text == hardwareHint,
             "Unavailable DirectML hardware hides model download controls while keeping hardware notice");
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle), unavailableHint: hardwareHint,
-            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes), canDownloadModel: false, canRemoveModel: true);
+            modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes), canDownloadModel: false);
         check(modelSection.Visibility == Visibility.Visible &&
-              removeBtn.Visibility == Visibility.Visible && removeBtn.IsEnabled &&
+              licenseBtn.Visibility == Visibility.Visible &&
               downloadBtn.Visibility == Visibility.Collapsed &&
               ((TextBlock)panel.FindName("AIStatus")).Text == hardwareHint,
-            "Already-downloaded models stay removable when DirectML hardware becomes unavailable");
+            "Already-downloaded models display installed status and license notice when DirectML hardware becomes unavailable");
 
         // 8b. Batch export effect inspection ("查看应用后的效果") blocks model removal via Busy/BusyChanged
         VerifyBatchInspectGuardsModelRemoval(output, check);
@@ -267,7 +260,7 @@ internal static class AIDenoisePanelChecks
                 };
                 foreach (var (name, mState, canStartAI) in modelStates) {
                     var statePanel = new DenoisePanel { FontSize = 14 }; statePanel.Refresh(DenoiseSettings.Clean);
-                    statePanel.RefreshAI(true, false, canStartAI, new(AIDenoiseStatus.Idle), modelState: mState, canDownloadModel: true, canRemoveModel: true);
+                    statePanel.RefreshAI(true, false, canStartAI, new(AIDenoiseStatus.Idle), modelState: mState, canDownloadModel: true);
                     var surface = new Border { Width = panelWidth, Background = (Brush)app.FindResource("Surface"), Padding = new Thickness(12), Child = statePanel };
                     surface.Measure(new Size(panelWidth, double.PositiveInfinity));
                     var height = Math.Max(1, Math.Ceiling(surface.DesiredSize.Height));
@@ -336,11 +329,10 @@ internal static class AIDenoisePanelChecks
             window.RefreshControlsForTests();
             DrainDispatcher();
 
-            var removeBtn = (Button)window.DenoiseEditor.FindName("AIModelRemove");
             check(window.ToolMode == EditorToolMode.Denoise &&
-                  removeBtn.Visibility == Visibility.Visible &&
-                  window.CanRemoveDownloadedAIModelForTests && removeBtn.IsEnabled,
-                "Before batch inspect, downloaded AI model removal is visible and enabled");
+                  window.DenoiseEditor.FindName("AIModelRemove") == null &&
+                  window.CanRemoveDownloadedAIModelForTests,
+                "Before batch inspect, downloaded AI model removal guard is enabled (entry resides in Settings only)");
 
             var job = BatchJob.Create(sampleImage, new Adjustments().Capture(), null, "Neutral");
             job.Items.Add(BatchItem.Create(sampleImage) with { Selected = true });
@@ -361,8 +353,8 @@ internal static class AIDenoisePanelChecks
                 check(inspectEntered.Wait(TimeSpan.FromSeconds(10)), "Batch inspect entered background render worker");
                 DrainDispatcher();
                 check(batch.Busy, "BatchExportWindow.Busy is true while effect inspection is running");
-                check(!window.CanRemoveDownloadedAIModelForTests && !removeBtn.IsEnabled,
-                    "AI model removal guard and button disable while batch effect inspection is active");
+                check(!window.CanRemoveDownloadedAIModelForTests,
+                    "AI model removal guard disables while batch effect inspection is active");
                 var removedWhileInspecting = window.TryRemoveDownloadedAIModelForTests();
                 check(!removedWhileInspecting && Directory.Exists(installedDir) && File.Exists(Path.Combine(installedDir, "manifest.json")),
                     "AI model removal handler refuses to delete model files during active batch inspection");
@@ -372,7 +364,7 @@ internal static class AIDenoisePanelChecks
 
             WaitForTaskOnDispatcher(inspectTask, TimeSpan.FromSeconds(10));
             DrainDispatcher();
-            check(!batch.Busy && window.CanRemoveDownloadedAIModelForTests && removeBtn.IsEnabled,
+            check(!batch.Busy && window.CanRemoveDownloadedAIModelForTests,
                 "AI model removal re-enables once batch effect inspection completes");
             check(window.TryRemoveDownloadedAIModelForTests() && !Directory.Exists(installedDir),
                 "AI model removal succeeds after batch effect inspection finishes");
@@ -530,16 +522,15 @@ internal static class AIDenoisePanelChecks
             window.RefreshControlsForTests();
             DrainDispatcher();
 
-            var removeBtn = (Button)window.DenoiseEditor.FindName("AIModelRemove");
-            check(window.CanRemoveDownloadedAIModelForTests && removeBtn.IsEnabled,
-                "Before starting AI job, Remove button is enabled");
+            check(window.CanRemoveDownloadedAIModelForTests,
+                "Before starting AI job, model removal guard is enabled");
 
             var identity = AIDenoiseIdentity.Read(sampleImage, new Adjustments(), 2);
             _ = job.StartAsync(identity, new Adjustments());
             try {
                 check(nativeEntered.Wait(TimeSpan.FromSeconds(10)), "AI job entered native prepare worker");
                 DrainDispatcher();
-                check(!window.CanRemoveDownloadedAIModelForTests && !removeBtn.IsEnabled,
+                check(!window.CanRemoveDownloadedAIModelForTests,
                     "Running AI job disables model removal");
 
                 // Cancel flips job.State.IsRunning to false immediately while native worker is still unwinding!
@@ -547,8 +538,8 @@ internal static class AIDenoisePanelChecks
                 DrainDispatcher();
                 check(!job.State.IsRunning && !job.Completion.IsCompleted,
                     "After Cancel(), AI job State.IsRunning is false while Completion is still pending");
-                check(!window.CanRemoveDownloadedAIModelForTests && !removeBtn.IsEnabled,
-                    "Cancelled AI job with pending native Completion keeps Remove button disabled");
+                check(!window.CanRemoveDownloadedAIModelForTests,
+                    "Cancelled AI job with pending native Completion keeps model removal disabled");
                 check(!window.TryRemoveDownloadedAIModelForTests() && Directory.Exists(installedDir),
                     "Removal handler refuses while cancelled AI job native call is still unwinding");
             } finally {
@@ -557,8 +548,8 @@ internal static class AIDenoisePanelChecks
 
             WaitForTaskOnDispatcher(job.Completion, TimeSpan.FromSeconds(10));
             DrainDispatcher();
-            check(job.Completion.IsCompleted && window.CanRemoveDownloadedAIModelForTests && removeBtn.IsEnabled,
-                "Remove button automatically re-enables once cancelled AI job Completion finishes");
+            check(job.Completion.IsCompleted && window.CanRemoveDownloadedAIModelForTests,
+                "Model removal guard automatically re-enables once cancelled AI job Completion finishes");
         } finally {
             releaseNative.Set();
             window?.Close();
@@ -699,7 +690,7 @@ internal static class AIDenoisePanelChecks
         }
 
         var visibleButtons = new List<(string Name, Rect Bounds)>();
-        foreach (var buttonName in new[] { "AIModelDownload", "AIModelRetry", "AIModelCancel", "AIModelLicense", "AIModelRemove" }) {
+        foreach (var buttonName in new[] { "AIModelDownload", "AIModelRetry", "AIModelCancel", "AIModelLicense" }) {
             var btn = (Button)panel.FindName(buttonName);
             if (btn.Visibility != Visibility.Visible) continue;
             var inSection = btn.TransformToAncestor(section).TransformBounds(new Rect(0, 0, btn.ActualWidth, btn.ActualHeight));

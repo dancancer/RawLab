@@ -15,10 +15,12 @@ extension EditorModel {
     }
 
     var canUndoAdjustment: Bool {
-        file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        _ = adjustmentHistoryRevision
+        return file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
     }
     var canRedoAdjustment: Bool {
-        file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        _ = adjustmentHistoryRevision
+        return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
     }
 
     // 一个正式提交入口；失败保留当前 UI / 草稿，成功回执成为下一次保存的前态。

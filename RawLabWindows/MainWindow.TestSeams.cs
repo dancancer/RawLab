@@ -21,7 +21,15 @@ public partial class MainWindow
     internal IReadOnlySet<EditorAdjustmentGroup> ExpandedGroupsForTests =>
         Enum.GetValues<EditorAdjustmentGroup>().Where(inspectorController.IsGroupExpanded).ToHashSet();
     internal IReadOnlySet<EditorAdjustmentTool> ExpandedToolsForTests =>
-        Enum.GetValues<EditorAdjustmentTool>().Where(inspectorController.IsToolExpanded).ToHashSet();
+        Enum.GetValues<EditorAdjustmentTool>()
+            .Where(t => InspectorExpansionRules.IsInlineSingleParameter(t)
+                ? inspectorController.IsGroupExpanded(EditorAdjustmentRules.GroupFor(t))
+                : inspectorController.IsToolExpanded(t))
+            .ToHashSet();
+    internal ParameterRow GetParameterRowForTests(EditorAdjustmentTool tool) =>
+        InspectorExpansionRules.IsInlineSingleParameter(tool) || (inspectorController.IsMultiExpandActive && IsScalarParameterTool(tool))
+            ? EnsureInlineScalarRow(tool)
+            : OrdinaryParameter;
     internal void SetInspectorExpansionModeForTests(InspectorExpansionMode mode, bool persist = false) => SetInspectorExpansionMode(mode, persist);
     internal AIGpuPreference AiPreferenceValue { get => workspaceController.AiPreference; set => workspaceController.AiPreference = value; }
     internal AIDiagnosticStore AiDiagnosticsInstance { get => workspaceController.AiDiagnostics; set => workspaceController.AiDiagnostics = value; }

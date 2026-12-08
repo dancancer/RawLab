@@ -231,5 +231,15 @@ struct PresentationTests {
         }
         check(FilmArtwork.url(for: "PROVIA", isCustom: true, in: artworkFolder) == customArtwork,
               "An imported look named after a built-in still uses the custom package")
+
+        var dualLayout = MacWorkspaceLayout()
+        check(dualLayout.libraryPresentation(width: 1320) == .pinned && dualLayout.showsInspector(hasPhoto: true),
+              "Default wide workspace starts with both sidebars visible")
+        dualLayout.toggleBothPanels(width: 1320, hasPhoto: true)
+        check(dualLayout.libraryPresentation(width: 1320) == .hidden && !dualLayout.showsInspector(hasPhoto: true),
+              "Tab collapses both file tree and inspector simultaneously")
+        dualLayout.toggleBothPanels(width: 1320, hasPhoto: true)
+        check(dualLayout.libraryPresentation(width: 1320) == .pinned && dualLayout.showsInspector(hasPhoto: true),
+              "Second Tab restores both file tree and inspector simultaneously")
     }
 }

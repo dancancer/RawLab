@@ -41,8 +41,13 @@
                     <Button.ContextMenu>
                       <ContextMenu Opened="PhotoContextMenuOpened">
                         <MenuItem Header="{DynamicResource '打开照片'}" Click="OpenLibraryPhotoClicked"/>
-                        <MenuItem Header="{DynamicResource '在资源管理器中打开'}" Click="OpenInExplorerClicked"/>
+                        <Separator/>
+                        <MenuItem Header="{DynamicResource '复制调整…'}" Click="CopyAdjustmentsClicked"/>
+                        <MenuItem Header="{DynamicResource '粘贴到所选照片…'}" Click="PasteContextPhotosClicked"/>
                         <MenuItem Header="{DynamicResource '应用当前设置'}" Click="ApplyCurrentSettingsClicked"/>
+                        <Separator/>
+                        <MenuItem Header="{DynamicResource '加入选片集合'}" Click="AddContextPhotoToCollectionClicked"/>
+                        <MenuItem Header="{DynamicResource '在资源管理器中打开'}" Click="OpenInExplorerClicked"/>
                       </ContextMenu>
                     </Button.ContextMenu>
                     <Grid>
@@ -129,12 +134,12 @@
           <MenuItem x:Name="MenuOverlayWarmCool" Header="{DynamicResource '冷暖反差黑白'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="WarmCoolBW"/>
           <MenuItem x:Name="MenuOverlayHeatmap" Header="{DynamicResource '过饱和熔断热力图'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="OversaturationHeatmap"/>
           <MenuItem x:Name="MenuOverlaySkin" Header="{DynamicResource '肤色色相放大'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="SkinHueAmplification"/>
-          <MenuItem x:Name="MenuOverlayGray50" Header="{DynamicResource '50% 中性灰'}" IsCheckable="True" InputGestureText="G" Click="InspectionOverlayItemClicked" Tag="NeutralGray50"/>
+          <MenuItem x:Name="MenuOverlayGray50" Header="{DynamicResource '50% 中性灰'}" IsCheckable="True" InputGestureText="Shift+G" Click="InspectionOverlayItemClicked" Tag="NeutralGray50"/>
         </MenuItem>
-        <Separator/><MenuItem Header="{DynamicResource '对比方式'}"><MenuItem x:Name="MenuCompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" Click="CompareOffClicked"/><MenuItem x:Name="MenuCompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" Click="CompareSideClicked"/><MenuItem x:Name="MenuCompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" Click="CompareSwipeClicked"/></MenuItem>
-        <MenuItem Header="{DynamicResource '缩放'}"><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="F" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="1" Click="ActualClicked"/><MenuItem Header="{DynamicResource '放大'}" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" Click="ZoomOutClicked"/></MenuItem>
+        <Separator/><MenuItem Header="{DynamicResource '对比方式'}"><MenuItem x:Name="MenuCompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" Click="CompareOffClicked"/><MenuItem x:Name="MenuCompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" InputGestureText="Y" Click="CompareSideClicked"/><MenuItem x:Name="MenuCompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" InputGestureText="Shift+Y" Click="CompareSwipeClicked"/></MenuItem>
+        <MenuItem Header="{DynamicResource '缩放'}"><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="Ctrl+0" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="Z" Click="ActualClicked"/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="Ctrl++" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="Ctrl+-" Click="ZoomOutClicked"/></MenuItem>
       </MenuItem>
-      <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoExposure" Header="{DynamicResource '自动调整曝光'}" Click="AutoExposureClicked" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
+      <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoExposure" Header="{DynamicResource '自动调整曝光'}" InputGestureText="Ctrl+U" Click="AutoExposureClicked" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
       <MenuItem Header="{DynamicResource '帮助(_H)'}"><MenuItem Header="{DynamicResource '关于 RawLab'}" Click="AboutClicked"/></MenuItem>
     </Menu>
     <Border Grid.Row="1" MinHeight="48" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1">
@@ -166,7 +171,7 @@
             <Button.ContextMenu><ContextMenu><MenuItem x:Name="CompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" IsChecked="True" Click="CompareOffClicked"/><MenuItem x:Name="CompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" Click="CompareSideClicked"/><MenuItem x:Name="CompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" Click="CompareSwipeClicked"/></ContextMenu></Button.ContextMenu>
           </Button>
           <Button x:Name="CompareModeButton" Click="CompareModeClicked" Style="{StaticResource ToolbarButton}" Width="24" Padding="3" ToolTip="{DynamicResource '对比方式'}" AutomationProperties.Name="{DynamicResource '对比方式'}"><local:EditorIcon Kind="ChevronDown" Width="14" Height="14"/></Button>
-          <Button x:Name="ZoomButton" Click="ZoomClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '缩放与显示'}" AutomationProperties.Name="{DynamicResource '缩放与显示'}"><local:EditorIcon Kind="Zoom" Width="22" Height="22"/><Button.ContextMenu><ContextMenu><MenuItem x:Name="ZoomPhotoMargin" Header="{DynamicResource '照片四周留白'}" IsCheckable="True" IsChecked="True" Click="PhotoMarginClicked"/><Separator/><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="F" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="1" Click="ActualClicked"/><Separator/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="+" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="−" Click="ZoomOutClicked"/></ContextMenu></Button.ContextMenu></Button>
+          <Button x:Name="ZoomButton" Click="ZoomClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '缩放与显示'}" AutomationProperties.Name="{DynamicResource '缩放与显示'}"><local:EditorIcon Kind="Zoom" Width="22" Height="22"/><Button.ContextMenu><ContextMenu><MenuItem x:Name="ZoomPhotoMargin" Header="{DynamicResource '照片四周留白'}" IsCheckable="True" IsChecked="True" Click="PhotoMarginClicked"/><Separator/><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="Ctrl+0" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="Z" Click="ActualClicked"/><Separator/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="Ctrl++" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="Ctrl+−" Click="ZoomOutClicked"/></ContextMenu></Button.ContextMenu></Button>
           <Button x:Name="ClippingButton" Click="ClippingClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '显示输出高光与黑位裁切'}" AutomationProperties.Name="{DynamicResource '显示裁切提示'}"><local:EditorIcon Kind="Clipping" Width="22" Height="22"/></Button>
           <Button x:Name="InspectionOverlayButton" Click="InspectionMenuButtonClicked" Style="{StaticResource ToolbarButton}" ToolTip="{DynamicResource '观察层'}" AutomationProperties.Name="{DynamicResource '观察层'}" AutomationProperties.AutomationId="inspection.menu">
             <local:EditorIcon Kind="Inspection" Width="22" Height="22"/>
@@ -181,7 +186,7 @@
                 <MenuItem x:Name="ToolbarOverlayWarmCool" Header="{DynamicResource '冷暖反差黑白'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="WarmCoolBW"/>
                 <MenuItem x:Name="ToolbarOverlayHeatmap" Header="{DynamicResource '过饱和熔断热力图'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="OversaturationHeatmap"/>
                 <MenuItem x:Name="ToolbarOverlaySkin" Header="{DynamicResource '肤色色相放大'}" IsCheckable="True" Click="InspectionOverlayItemClicked" Tag="SkinHueAmplification"/>
-                <MenuItem x:Name="ToolbarOverlayGray50" Header="{DynamicResource '50% 中性灰'}" IsCheckable="True" InputGestureText="G" Click="InspectionOverlayItemClicked" Tag="NeutralGray50"/>
+                <MenuItem x:Name="ToolbarOverlayGray50" Header="{DynamicResource '50% 中性灰'}" IsCheckable="True" InputGestureText="Shift+G" Click="InspectionOverlayItemClicked" Tag="NeutralGray50"/>
               </ContextMenu>
             </Button.ContextMenu>
           </Button>

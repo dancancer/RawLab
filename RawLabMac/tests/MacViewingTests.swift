@@ -72,6 +72,22 @@ import Foundation
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source, margin: 0) >= viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source), "removing margin changes only viewport demand and keeps a complete fit")
         viewport.fit(); check(viewport.focus == CGPoint(x: 0.5, y: 0.5), "fit resets photo focus")
 
+        // Lightroom zoom floor & Space/Tab helpers
+        var lr = PhotoViewport()
+        check(!lr.isZoomed(fitRatio: 2.5), "Fit viewport reports isZoomed == false")
+        lr.zoomClampedToFit(by: 0.5, fitRatio: 2.5)
+        check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
+              "zoomClampedToFit never shrinks below Fit")
+        lr.actualPixels(anchor: CGPoint(x: 0.8, y: 0.2))
+        check(lr.pixelMode && lr.focus == CGPoint(x: 0.8, y: 0.2) && lr.isZoomed(fitRatio: 2.5),
+              "actualPixels(anchor:) zooms to 100% centered on anchor")
+        lr.zoomClampedToFit(by: 0.8, fitRatio: 2.5)
+        check(!lr.pixelMode && abs(lr.magnification - 2.0) < 1e-6 && lr.isZoomed(fitRatio: 2.5),
+              "zooming out below 1:1 transitions smoothly to interpolated magnification above Fit")
+        lr.zoomClampedToFit(by: 0.4, fitRatio: 2.5)
+        check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
+              "zooming out past Fit snaps cleanly to Fit and recenters focus")
+
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-reference-key-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

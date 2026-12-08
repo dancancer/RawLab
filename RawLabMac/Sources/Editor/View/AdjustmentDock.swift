@@ -450,8 +450,24 @@ struct AdjustmentDock: View {
     }
 
     @ViewBuilder private func groupTools(_ group: EditorAdjustmentGroup) -> some View {
-        ForEach(group.tools) { tool in
-            if tool != .strength { toolSection(tool) }
+        switch group {
+        case .color:
+            toolSection(.whiteBalance)
+            inlineSingleParameterBlock([.saturation, .vibrance])
+            ForEach([EditorAdjustmentTool.hsl, .pointColor, .selectiveColor, .bwMixer, .colorGrading, .cameraCalibration]) { tool in
+                toolSection(tool)
+            }
+        case .effects:
+            inlineSingleParameterBlock([.clarity, .dehaze, .texture])
+            ForEach([EditorAdjustmentTool.vignette, .grain, .halation, .bloom]) { tool in
+                toolSection(tool)
+            }
+        case .hdrRendition:
+            inlineSingleParameterBlock([.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
+        default:
+            ForEach(group.tools) { tool in
+                if tool != .strength { toolSection(tool) }
+            }
         }
         if group == .looks {
             Button(action: model.showQuickPresets) {
@@ -460,6 +476,33 @@ struct AdjustmentDock: View {
             }.buttonStyle(.plain).padding(.horizontal, 10).disabled(model.lookLibraryBusy)
                 .accessibilityIdentifier("preset.library")
         }
+    }
+
+    @ViewBuilder
+    private func inlineSingleParameterBlock(_ tools: [EditorAdjustmentTool]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(tools) { tool in
+                inlineSingleParameterRow(tool)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        Divider()
+    }
+
+    @ViewBuilder
+    private func inlineSingleParameterRow(_ tool: EditorAdjustmentTool) -> some View {
+        let changed = model.isAdjustmentModified(.tool(tool))
+        let reason = toolUnavailableReason(tool)
+        let available = reason == nil && model.result != nil
+        editorContent(tool)
+            .disabled(!available)
+            .help(reason ?? tool.title)
+            .environment(\.parameterInputScope, inputScope(for: tool.rawValue))
+            .contextMenu {
+                Button(L10n.format("重置%@", tool.title)) { model.requestAdjustmentReset(.tool(tool)) }
+                    .disabled(!changed)
+            }
     }
 
     private func toolSection(_ tool: EditorAdjustmentTool) -> some View {

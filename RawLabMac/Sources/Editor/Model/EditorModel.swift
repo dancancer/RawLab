@@ -297,7 +297,10 @@ final class EditorModel {
         return inspectorExpansion.isGroupExpanded(group, navigation: adjustmentNavigation, inModalMode: inModalInspectorMode)
     }
     func isAdjustmentToolExpanded(_ tool: EditorAdjustmentTool) -> Bool {
-        inspectorExpansion.isToolExpanded(
+        if tool.isInlineSingleParameter {
+            return isAdjustmentGroupExpanded(tool.group)
+        }
+        return inspectorExpansion.isToolExpanded(
             tool,
             navigation: adjustmentNavigation,
             collapsedTool: collapsedExclusiveTool,

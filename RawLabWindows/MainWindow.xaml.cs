@@ -185,6 +185,10 @@ public partial class MainWindow : Window
         ResultCanvas.PreviewSizeChanged += UpdatePreviewSize;
         ResultCanvas.HoldStarted += BeginHoldingBefore;
         ResultCanvas.HoldEnded += EndHoldingBefore;
+        ResultCanvas.SpacePanDragged += NoteSpacePanDragged;
+        ResultCanvas.ContextMenuOpening += ResultCanvasContextMenuOpening;
+        NeutralCanvas.SpacePanDragged += NoteSpacePanDragged;
+        NeutralCanvas.ContextMenuOpening += ResultCanvasContextMenuOpening;
         NeutralCanvas.ImageBoundsChanged += RefreshPhotoLabels;
         ResultCanvas.ImageBoundsChanged += () =>
         {
@@ -192,8 +196,8 @@ public partial class MainWindow : Window
             if (documentController.Settings.IsHDREditing) RefreshHDRPresentation();
         };
         PreviewKeyUp += ViewKeyReleased;
-        Activated += (_, _) => SyncBeforeKeyState();
-        AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => SyncBeforeKeyState()), true);
+        Activated += (_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); };
+        AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); }), true);
         Deactivated += (_, _) =>
         {
             if (!workspaceController.PreservingUpdateNavigation)

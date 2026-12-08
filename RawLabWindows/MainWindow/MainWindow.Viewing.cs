@@ -12,10 +12,39 @@ namespace RawLab.Windows;
 public partial class MainWindow
 {
     private readonly HashSet<ContextMenu> viewingMenus = [];
+    private bool spaceKeyDown;
+    private bool spacePanDragged;
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 
     // 窗口外松键不会清掉 WPF 的 repeat 缓存；激活和焦点恢复时以真实键状态同步。
     private void SyncBeforeKeyState() => previewController.BeforeKeyDown = (GetAsyncKeyState(0xdc) & 0x8000) != 0;
+
+    private void SyncSpaceKeyState()
+    {
+        if (spaceKeyDown && (GetAsyncKeyState(0x20) & 0x8000) == 0)
+            CancelSpacePanState();
+    }
+
+    private void NoteSpacePanDragged() => spacePanDragged = true;
+
+    private void BeginSpacePanState()
+    {
+        if (spaceKeyDown) return;
+        spaceKeyDown = true;
+        spacePanDragged = false;
+        EndHoldingBefore();
+        ResultCanvas.SetSpacePanActive(true);
+        NeutralCanvas.SetSpacePanActive(true);
+    }
+
+    private void CancelSpacePanState()
+    {
+        if (!spaceKeyDown && !ResultCanvas.SpacePanActive && !NeutralCanvas.SpacePanActive) return;
+        spaceKeyDown = false;
+        spacePanDragged = false;
+        ResultCanvas.SetSpacePanActive(false);
+        NeutralCanvas.SetSpacePanActive(false);
+    }
 
     static MainWindow()
     {
@@ -142,6 +171,7 @@ public partial class MainWindow
     private void CancelViewingInput()
     {
         EndHoldingBefore();
+        CancelSpacePanState();
         ResultCanvas.CancelPointer();
         NeutralCanvas.CancelPointer();
     }
@@ -150,12 +180,161 @@ public partial class MainWindow
 
     private void ViewKeyReleased(object sender, KeyEventArgs e)
     {
-        if (ViewingKey(e) == Key.Oem5)
+        var key = ViewingKey(e);
+        if (key == Key.Oem5)
         {
             previewController.BeforeKeyDown = false;
             EndHoldingBefore();
             e.Handled = true;
+            return;
         }
+        if (key == Key.Space && spaceKeyDown)
+        {
+            var didDrag = spacePanDragged;
+            CancelSpacePanState();
+            if (!didDrag && ShowsPhotoWorkspace && previewController.Result != null &&
+                !canvasController.Transform.Active && !ViewInputBlocked)
+            {
+                ToggleZoomAtHoverOrCenter();
+            }
+            e.Handled = true;
+        }
+    }
+
+    internal void ToggleZoomAtHoverOrCenter()
+    {
+        CancelViewingInput();
+        if (canvasController.Transform.Active || previewController.Result == null) return;
+        if (ResultCanvas.LastHoverCanvasPoint is { } hover && ResultCanvas.ImageBounds.Contains(hover))
+            viewport.ToggleActualPixelsAt(hover, ResultCanvas.ImageBounds);
+        else
+            viewport.ToggleActualPixels();
+    }
+
+    private void ResultCanvasContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (!ShowsPhotoWorkspace || previewController.Result == null ||
+            documentController.Exporting || documentController.Closing ||
+            canvasController.Transform.Active || sender is not PhotoCanvas targetCanvas)
+        {
+            e.Handled = true;
+            return;
+        }
+        var cursorPoint = new Point(e.CursorLeft, e.CursorTop);
+        var hasCursor = e.CursorLeft >= 0 && e.CursorTop >= 0 && targetCanvas.ImageBounds.Contains(cursorPoint);
+        targetCanvas.ContextMenu = BuildCanvasContextMenu(targetCanvas, hasCursor ? cursorPoint : null);
+    }
+
+    internal ContextMenu BuildCanvasContextMenu(PhotoCanvas targetCanvas, Point? clickPoint = null)
+    {
+        var menu = new ContextMenu { PlacementTarget = targetCanvas };
+        var zoomed = viewport.IsZoomed;
+        var is100 = viewport.ActualPixels && Math.Abs(viewport.Zoom - 1.0) < 0.001;
+        var canCompare = documentController.File != null && !canvasController.Transform.Active && !documentController.Exporting;
+        var compare = previewController.Compare;
+        var swipe = previewController.Swipe;
+        var fileReady = documentController.File != null && !documentController.Exporting && !documentController.Closing &&
+            !workspaceController.AiJob.State.IsRunning;
+
+        MenuItem MakeItem(string header, Action onClick, bool enabled = true, bool isChecked = false)
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                IsEnabled = enabled,
+                IsCheckable = isChecked,
+                IsChecked = isChecked
+            };
+            item.Click += (_, _) => onClick();
+            return item;
+        }
+
+        menu.Items.Add(MakeItem(Loc.Text("适合窗口"), () => { CancelViewingInput(); viewport.Fit(); }, isChecked: !zoomed));
+        menu.Items.Add(MakeItem(Loc.Text("实际像素 · 100%"), () =>
+        {
+            CancelViewingInput();
+            if (clickPoint is { } pt && targetCanvas.ImageBounds.Contains(pt))
+                viewport.ActualAt(pt, targetCanvas.ImageBounds);
+            else
+                viewport.Actual();
+        }, isChecked: is100));
+        menu.Items.Add(MakeItem(Loc.Text("放大"), () =>
+        {
+            CancelViewingInput();
+            if (clickPoint is { } pt && targetCanvas.ImageBounds.Contains(pt))
+                viewport.MagnifyAtClampedToFit(1.25, pt, targetCanvas.ImageBounds);
+            else
+                viewport.MagnifyClampedToFit(1.25);
+        }));
+        menu.Items.Add(MakeItem(Loc.Text("缩小"), () => { CancelViewingInput(); viewport.MagnifyClampedToFit(0.8); }, enabled: zoomed));
+
+        menu.Items.Add(new Separator());
+
+        menu.Items.Add(MakeItem(Loc.Text("并排"), () =>
+        {
+            if (compare && !swipe) SetComparisonMode(false, false);
+            else SetComparisonMode(true, false);
+        }, enabled: canCompare, isChecked: compare && !swipe));
+        menu.Items.Add(MakeItem(Loc.Text("分割线"), () =>
+        {
+            if (compare && swipe) SetComparisonMode(false, false);
+            else SetComparisonMode(true, true);
+        }, enabled: canCompare, isChecked: compare && swipe));
+        menu.Items.Add(MakeItem(Loc.Text("显示裁切提示"), () => ClippingClicked(this, new RoutedEventArgs()), isChecked: previewController.Clipping));
+        menu.Items.Add(MakeItem(Loc.Text("照片信息"), () => InfoClicked(this, new RoutedEventArgs()), enabled: documentController.File != null, isChecked: documentController.PhotoInfoMode != PhotoInfoMode.Hidden));
+
+        menu.Items.Add(new Separator());
+
+        var canUndo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, true) != null;
+        var canRedo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
+        menu.Items.Add(MakeItem(Loc.Text("撤销"), () => RunPhotoHistory(true), enabled: canUndo));
+        menu.Items.Add(MakeItem(Loc.Text("重做"), () => RunPhotoHistory(false), enabled: canRedo));
+        menu.Items.Add(MakeItem(Loc.Text("自动调整曝光"), () => AutoExposureClicked(this, new RoutedEventArgs()), enabled: CanAutoExpose));
+        menu.Items.Add(MakeItem(Loc.Text("复制调整…"), () => CopyAdjustmentsClicked(this, new RoutedEventArgs()), enabled: fileReady && LookAvailable));
+        menu.Items.Add(MakeItem(Loc.Text("粘贴调整…"), () => PasteAdjustmentsClicked(this, new RoutedEventArgs()), enabled: fileReady && documentController.AdjustmentSession?.Clipboard != null));
+
+        var resetAllScope = new EditorResetScope(EditorResetKind.All);
+        var canResetAll = fileReady && inspectorController.PendingAllReset == null &&
+            (PrepareReset(resetAllScope) is { Status: EditorResetStatus.Ready or EditorResetStatus.Blocked } || HasPendingAIReset(resetAllScope));
+        menu.Items.Add(MakeItem(Loc.Text("重置全部调整…"), () => RequestReset(resetAllScope), enabled: canResetAll));
+
+        menu.Items.Add(new Separator());
+
+        menu.Items.Add(MakeItem(Loc.Text("裁切"), ToggleCropShortcut));
+        menu.Items.Add(MakeItem(Loc.Text("白平衡吸管"), ToggleWbProbeShortcut, isChecked: canvasController.CanvasProbes.IsWhiteBalance));
+        var hdrEditing = documentController.Settings.IsHDREditing;
+        menu.Items.Add(MakeItem(Loc.Text("局部蒙版"), () =>
+        {
+            if (inspectorController.ToolMode == EditorToolMode.LocalMasks)
+            {
+                ExitLocalToolMode(collapseExclusiveGroup: false);
+                RefreshControls();
+            }
+            else
+            {
+                ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush);
+            }
+        }, enabled: !hdrEditing, isChecked: inspectorController.ToolMode == EditorToolMode.LocalMasks));
+        menu.Items.Add(MakeItem(Loc.Text("污点修复"), ToggleSpotHealShortcut, enabled: !hdrEditing, isChecked: inspectorController.ToolMode == EditorToolMode.SpotHeal));
+
+        menu.Items.Add(new Separator());
+
+        var canExport = ExportButton.IsEnabled && (hdrEditing ? ExportHdrJpeg.IsEnabled : ExportJpeg.IsEnabled);
+        menu.Items.Add(MakeItem(Loc.Text("导出"), () =>
+        {
+            if (hdrEditing) ExportHdrJpegClicked(this, new RoutedEventArgs());
+            else ExportJpegClicked(this, new RoutedEventArgs());
+        }, enabled: canExport));
+        menu.Items.Add(MakeItem(Loc.Text("使用当前调整批量导出…"), () => BatchExportClicked(this, new RoutedEventArgs()), enabled: BatchExportMenu.IsEnabled));
+        menu.Items.Add(MakeItem(Loc.Text("在资源管理器中打开"), () =>
+        {
+            if (documentController.File is { } currentFile)
+            {
+                workspaceController.ContextEntry = new LibraryEntry(currentFile, false);
+                OpenInExplorerClicked(this, new RoutedEventArgs());
+            }
+        }, enabled: documentController.File != null));
+        return menu;
     }
 
     private void PhotoMarginClicked(object sender, RoutedEventArgs e) => SetPhotoMargin(!previewController.View.PhotoMargin);

@@ -152,23 +152,12 @@ public partial class MainWindow
         DenoiseEditor.AIModelDownloadRequested += () => workspaceController.AiModelManager.StartDownload();
         DenoiseEditor.AIModelCancelRequested += () => workspaceController.AiModelManager.CancelDownload();
         DenoiseEditor.AIModelLicenseRequested += ShowAIModelLicenses;
-        DenoiseEditor.AIModelRemoveRequested += ConfirmAndRemoveDownloadedAIModel;
     }
 
     private void ShowAIModelLicenses()
     {
         var dialog = new AIModelLicenseWindow(workspaceController.AiModelManager.Store.InstalledPackageDirectory()) { Owner = this };
         dialog.ShowDialog();
-    }
-
-    private void ConfirmAndRemoveDownloadedAIModel()
-    {
-        if (!CanRemoveDownloadedAIModel) return;
-        var state = workspaceController.AiModelManager.State;
-        var message = Loc.Format("删除后将释放约 {0} MB 磁盘空间，需要时可重新下载。", AIModelPackageException.FormatMegabytes(state.UnpackedBytes));
-        if (MessageBox.Show(this, message, Loc.Text("确定删除已下载的 AI 降噪模型？"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-            return;
-        RemoveDownloadedAIModelCore();
     }
 
     private bool RemoveDownloadedAIModelCore()
@@ -198,8 +187,7 @@ public partial class MainWindow
             GpuMode.SelectedIndex == 1,
             settings.AIDenoiseStrength,
             workspaceController.AiModelManager.State,
-            !documentController.Exporting && RenderEngine.AIModelDownloadSupported,
-            CanRemoveDownloadedAIModel);
+            !documentController.Exporting && RenderEngine.AIModelDownloadSupported);
     }
 
     private void ResetAITask() => workspaceController.ResetAITask();

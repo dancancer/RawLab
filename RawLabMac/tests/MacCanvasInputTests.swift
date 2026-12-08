@@ -93,6 +93,84 @@ import SwiftUI
               !MacViewingKeyboard.isCommandEqualsZoomShortcut(modifiers: .command, charactersIgnoringModifiers: "-") else {
             fatalError("Command+= zoom-in shortcut matching failed")
         }
-        print("PASS: native cancel, subsequent pan, pinMode tap-vs-drag, Command+= shortcut, and dismantle lifecycle; Escape exits HSL target mode")
+
+        // Lightroom single-click zoom toggle vs drag, Spacebar Hand pan override (even with target active), and right-click menu
+        var singleClicks: [CGPoint?] = []
+        var spacePans: [CGSize] = []
+        var spaceActivities = 0
+        var menuPoints: [CGPoint?] = []
+        input.configure(MacCanvasInput(
+            imageRect: CGRect(x: 0, y: 0, width: 400, height: 240),
+            target: nil,
+            pinMode: false,
+            isZoomed: false,
+            spacePanActive: false,
+            canHold: false,
+            onHold: { _ in },
+            onPan: { spacePans.append($0) },
+            onPanEnd: {},
+            onSingleClickPoint: { singleClicks.append($0) },
+            onSpacePanActivity: { spaceActivities += 1 },
+            contextMenuProvider: { pt in
+                menuPoints.append(pt)
+                let menu = NSMenu()
+                menu.addItem(MacContextMenuActionItem(title: "Test") {})
+                return menu
+            }
+        ))
+        input.mouseDown(with: barePointer(.leftMouseDown, CGPoint(x: 100, y: 60)))
+        input.mouseUp(with: barePointer(.leftMouseUp, CGPoint(x: 100, y: 60)))
+        guard singleClicks.count == 1 && singleClicks[0] == CGPoint(x: 0.25, y: 0.25) else {
+            fatalError("Single click on canvas did not fire Lightroom zoom toggle at clicked image point")
+        }
+        // Dragging >= 4pt must NOT trigger single-click zoom toggle
+        input.mouseDown(with: barePointer(.leftMouseDown, CGPoint(x: 100, y: 60)))
+        input.mouseDragged(with: barePointer(.leftMouseDragged, CGPoint(x: 120, y: 60)))
+        input.mouseUp(with: barePointer(.leftMouseUp, CGPoint(x: 120, y: 60)))
+        guard singleClicks.count == 1 else {
+            fatalError("Drag on canvas spuriously triggered single-click zoom toggle")
+        }
+        // Holding Spacebar overrides target/probe and pans instead of sampling target
+        let targetSamplesBeforeSpace = samples.count
+        input.configure(MacCanvasInput(
+            imageRect: CGRect(x: 0, y: 0, width: 400, height: 240),
+            target: target,
+            pinMode: false,
+            isZoomed: true,
+            spacePanActive: true,
+            canHold: false,
+            onHold: { _ in },
+            onPan: { spacePans.append($0) },
+            onPanEnd: {},
+            onSingleClickPoint: { singleClicks.append($0) },
+            onSpacePanActivity: { spaceActivities += 1 }
+        ))
+        input.mouseDown(with: barePointer(.leftMouseDown, CGPoint(x: 100, y: 100)))
+        input.mouseDragged(with: barePointer(.leftMouseDragged, CGPoint(x: 130, y: 115)))
+        input.mouseUp(with: barePointer(.leftMouseUp, CGPoint(x: 130, y: 115)))
+        guard samples.count == targetSamplesBeforeSpace && spaceActivities > 0 && spacePans.last == CGSize(width: 30, height: 15) else {
+            fatalError("Spacebar Hand pan did not override active canvas probe or deliver pan delta")
+        }
+        // Right-click menu provider receives normalized point
+        input.configure(MacCanvasInput(
+            imageRect: CGRect(x: 0, y: 0, width: 400, height: 240),
+            canHold: false,
+            onHold: { _ in },
+            onPan: { _ in },
+            onPanEnd: {},
+            contextMenuProvider: { pt in
+                menuPoints.append(pt)
+                let menu = NSMenu()
+                menu.addItem(MacContextMenuActionItem(title: "Zoom") {})
+                return menu
+            }
+        ))
+        let rightClick = NSEvent.mouseEvent(with: .rightMouseDown, location: input.convert(CGPoint(x: 200, y: 120), to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 3, clickCount: 1, pressure: 1)!
+        let builtMenu = input.menu(for: rightClick)
+        guard builtMenu?.items.count == 1 && menuPoints.last == CGPoint(x: 0.5, y: 0.5) else {
+            fatalError("Right-click context menu provider did not build menu at normalized image point")
+        }
+        print("PASS: native cancel, subsequent pan, pinMode tap-vs-drag, single-click zoom, Spacebar Hand pan, context menu, Command+= shortcut, and dismantle lifecycle; Escape exits HSL target mode")
     }
 }

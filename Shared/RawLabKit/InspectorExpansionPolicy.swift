@@ -63,6 +63,17 @@ public extension EditorAdjustmentTool {
         self == .geometry || self == .whiteBalance || self == .hsl || self == .colorGrading ||
             self == .vignette || self == .grain || hdrRenditionKeyPath != nil || parameter?.hdrKeyPath != nil
     }
+
+    var isInlineSingleParameter: Bool {
+        switch self {
+        case .saturation, .vibrance,
+             .clarity, .dehaze, .texture,
+             .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public struct InspectorExpansionSnapshot: Equatable, Sendable {

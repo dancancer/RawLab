@@ -484,7 +484,7 @@ internal sealed class ToolPaletteBuilder
         }
     }
 
-    internal void RestoreExclusiveToolsOrder(StackPanel toolsPanel, Button perspectiveCategory)
+    internal void RestoreExclusiveToolsOrder(StackPanel toolsPanel, Button perspectiveCategory, Func<EditorAdjustmentTool, Border>? resolveMultiToolHost = null)
     {
         var desired = new List<UIElement>();
         foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
@@ -493,6 +493,8 @@ internal sealed class ToolPaletteBuilder
             {
                 if (workspaceTools.TryGetValue(tool, out var controls))
                     desired.Add(controls.Button);
+                if (resolveMultiToolHost != null && InspectorExpansionRules.IsInlineSingleParameter(tool))
+                    desired.Add(resolveMultiToolHost(tool));
                 if (tool == EditorAdjustmentTool.Geometry)
                     desired.Add(perspectiveCategory);
             }
@@ -513,19 +515,22 @@ internal sealed class ToolPaletteBuilder
         ScrollViewer toolsScroller,
         Button filmCategory,
         Button lensCategory,
-        InspectorToolController inspector)
+        InspectorToolController inspector,
+        Func<EditorAdjustmentTool, Border>? resolveMultiToolHost = null)
     {
         var isLocalModal = inspector.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
         var isLocalCategory = inspector.IsLocalCategoryActive;
         var index = toolsPanel.Children.IndexOf(toolBody);
         if (inspector.ExpandedGroup != null || isLocalModal)
         {
-            var anchor = inspector.ToolMode == EditorToolMode.LocalMasks ? localMaskCategoryButton :
+            FrameworkElement? anchor = inspector.ToolMode == EditorToolMode.LocalMasks ? localMaskCategoryButton :
                 inspector.ToolMode == EditorToolMode.SpotHeal ? spotHealCategoryButton :
                 inspector.QuickPresetsVisible ? presetLibraryButton :
                 inspector.ExpandedGroup == EditorAdjustmentGroup.Geometry ? lensCategory :
                 inspector.CurrentTool == EditorAdjustmentTool.Strength ? filmCategory :
-                workspaceTools.GetValueOrDefault(inspector.CurrentTool).Button;
+                resolveMultiToolHost != null && InspectorExpansionRules.IsInlineSingleParameter(inspector.CurrentTool)
+                    ? resolveMultiToolHost(inspector.CurrentTool)
+                    : workspaceTools.GetValueOrDefault(inspector.CurrentTool).Button;
             var after = anchor == null ? -1 : toolsPanel.Children.IndexOf(anchor);
             if (index != after + 1 || index < 0)
             {
@@ -968,7 +973,8 @@ internal sealed class ToolPaletteBuilder
 
         void UpdateWorkspaceTool(EditorAdjustmentTool tool, (Button Button, AdjustmentRing Ring) controls)
         {
-            controls.Button.Visibility = tool != EditorAdjustmentTool.Strength && inspector.IsGroupExpanded(EditorAdjustmentRules.GroupFor(tool))
+            var inlineSingle = InspectorExpansionRules.IsInlineSingleParameter(tool);
+            controls.Button.Visibility = !inlineSingle && tool != EditorAdjustmentTool.Strength && inspector.IsGroupExpanded(EditorAdjustmentRules.GroupFor(tool))
                 ? Visibility.Visible
                 : Visibility.Collapsed;
             // 导航刷新沿用镜头面板的输入约束，避免重新启用普通图片的 RAW 工具。
@@ -1148,6 +1154,14 @@ internal sealed class ToolPaletteBuilder
                     foreach (var tool in EditorAdjustmentRules.Tools(group))
                     {
                         if (tool == EditorAdjustmentTool.Strength) continue;
+                        if (InspectorExpansionRules.IsInlineSingleParameter(tool))
+                        {
+                            workspaceTools[tool].Button.Visibility = Visibility.Collapsed;
+                            var host = resolveMultiToolHost!(tool);
+                            host.Visibility = Visibility.Visible;
+                            desired.Add(host);
+                            continue;
+                        }
                         desired.Add(workspaceTools[tool].Button);
                         if (inspector.IsToolExpanded(tool))
                         {
@@ -1181,11 +1195,32 @@ internal sealed class ToolPaletteBuilder
         if (multiExpandLayoutActive)
         {
             restoreExclusiveLayout?.Invoke();
-            RestoreExclusiveToolsOrder(toolsPanel, perspectiveCategory);
+            RestoreExclusiveToolsOrder(toolsPanel, perspectiveCategory, resolveMultiToolHost);
         }
         var isLocalModal = inspector.ToolMode is EditorToolMode.LocalMasks or EditorToolMode.SpotHeal;
         var isLocalCategoryOnly = inspector.LocalGroupExpanded && !isLocalModal;
         toolBody.Visibility = isLocalCategoryOnly ? Visibility.Collapsed : Visibility.Visible;
+
+        if (resolveMultiToolHost != null)
+        {
+            foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
+            {
+                foreach (var tool in EditorAdjustmentRules.Tools(group))
+                {
+                    if (!InspectorExpansionRules.IsInlineSingleParameter(tool)) continue;
+                    var host = resolveMultiToolHost(tool);
+                    if (host.Parent == null && workspaceTools.TryGetValue(tool, out var anchorControls))
+                    {
+                        var anchorIndex = toolsPanel.Children.IndexOf(anchorControls.Button);
+                        if (anchorIndex >= 0)
+                            toolsPanel.Children.Insert(anchorIndex + 1, host);
+                    }
+                    var showHost = !inspector.IsLocalCategoryActive && !inspector.QuickPresetsVisible &&
+                        expandedGroup == group && EditorAdjustmentRules.IsGroupVisible(group, hdrEditing);
+                    host.Visibility = showHost ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+        }
 
         if (presetLibraryButton is { } presetBtn)
         {
@@ -1213,7 +1248,7 @@ internal sealed class ToolPaletteBuilder
         var showStrength = expandedGroup == EditorAdjustmentGroup.Looks && !hdrEditing && !quickVisible && !inspector.IsLocalCategoryActive;
         lookStrengthRow.Visibility = showStrength ? Visibility.Visible : Visibility.Collapsed;
         toolsScroller.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        PositionInspectorContent(toolsPanel, toolBody, toolsScroller, filmCategory, lensCategory, inspector);
+        PositionInspectorContent(toolsPanel, toolBody, toolsScroller, filmCategory, lensCategory, inspector, resolveMultiToolHost);
         perspectiveCategory.Visibility = !inspector.IsLocalCategoryActive && expandedGroup == EditorAdjustmentGroup.Geometry ? Visibility.Visible : Visibility.Collapsed;
         if (!expanded)
         {

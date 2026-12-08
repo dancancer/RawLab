@@ -246,9 +246,10 @@ struct CompactControlsPresentationTests {
         let atmosphereOnly = ProcessInfo.processInfo.environment["RAWLAB_ATMOSPHERE_MATRIX"] == "1"
         if ProcessInfo.processInfo.environment["RAWLAB_PARAMETER_MATRIX"] == "1" || atmosphereOnly {
             if atmosphereOnly { model.settings.clarity = 37.251234; model.settings.dehaze = -42.5 }
-            let controls: [(EditorAdjustmentTool, Int)] = atmosphereOnly ? [(.clarity, 1), (.dehaze, 1)] :
-                // In default .exclusive mode, selecting .exposure opens only the 曝光 section (exposure, contrast).
-                [(.exposure, 2), (.hsl, 3), (.whiteBalance, 2), (.geometry, 1)]
+            let controls: [(EditorAdjustmentTool, Int)] = atmosphereOnly ? [(.clarity, 3), (.dehaze, 3)] :
+                // In default .exclusive mode, selecting .exposure opens only the 曝光 section (exposure, contrast),
+                // while Color always renders Saturation + Vibrance inline alongside the active collapsible tool.
+                [(.exposure, 2), (.hsl, 5), (.whiteBalance, 4), (.geometry, 1)]
             var snapshots: [SnapshotEvidence] = []
             for language in languages {
                 UserDefaults.standard.setVolatileDomain([L10n.preferenceKey: language.rawValue, "photoFolders": [String]()], forName: UserDefaults.argumentDomain)
@@ -291,6 +292,12 @@ struct CompactControlsPresentationTests {
             snapshots.append(try await snapshot(EditorView(model: model), name: "editor-exclusive-minimum", language: language,
                 size: NSSize(width: 950, height: 620), expectedFields: 2, output: output, renderModel: model,
                 expectedIdentifiers: exclusiveLightFields))
+            model.selectAdjustmentGroup(.color)
+            let inlineColorFields: Set<String> = ["value.temperature", "value.tint", "value.saturation", "value.vibrance"]
+            snapshots.append(try await snapshot(EditorView(model: model), name: "editor-color-inline", language: language,
+                size: NSSize(width: 950, height: 620), expectedFields: 4, output: output, renderModel: model,
+                expectedIdentifiers: inlineColorFields))
+            model.selectAdjustmentTool(.exposure)
             model.setInspectorExpansionMode(.groupExclusive, persist: false)
             let lightGroupFields: Set<String> = ["value.exposure", "value.contrast",
                 "value.highlights", "value.shadows", "value.whitePoint", "value.blackPoint"]

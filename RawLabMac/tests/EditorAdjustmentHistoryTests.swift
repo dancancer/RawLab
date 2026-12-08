@@ -1,5 +1,6 @@
 import RawLabKit
 import AppKit
+import Observation
 
 private func check(_ value: @autoclosure () throws -> Bool, _ label: String) throws {
     guard try value() else { throw NSError(domain: label, code: 1) }
@@ -1517,5 +1518,80 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try rendered(model)
         try check(model.settings.localMaskSettings.isEmpty && model.settings.spotHealSettings.isEmpty,
                   "resetAllLocalAdjustments resets both Local Masks and Spot Heal together")
+
+        // 5. Single-parameter items (Saturation, Vibrance, Clarity, Dehaze, Texture, HDR Rendition) stay inline without expand/collapse
+        let expectedInline: Set<EditorAdjustmentTool> = [
+            .saturation, .vibrance,
+            .clarity, .dehaze, .texture,
+            .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation
+        ]
+        for tool in EditorAdjustmentTool.allCases {
+            try check(tool.isInlineSingleParameter == expectedInline.contains(tool),
+                      "Inline single-parameter classification for \(tool.rawValue)")
+        }
+        model.setInspectorExpansionMode(.exclusive, persist: false)
+        model.selectAdjustmentGroup(.color)
+        try check(model.isAdjustmentToolExpanded(.whiteBalance) &&
+                  model.isAdjustmentToolExpanded(.saturation) &&
+                  model.isAdjustmentToolExpanded(.vibrance) &&
+                  !model.isAdjustmentToolExpanded(.hsl),
+                  "Exclusive Color group keeps Saturation and Vibrance always inline while WhiteBalance is active and HSL is collapsed")
+        model.selectAdjustmentTool(.hsl)
+        try check(!model.isAdjustmentToolExpanded(.whiteBalance) &&
+                  model.isAdjustmentToolExpanded(.saturation) &&
+                  model.isAdjustmentToolExpanded(.vibrance) &&
+                  model.isAdjustmentToolExpanded(.hsl),
+                  "Switching to HSL in Exclusive mode collapses WhiteBalance while keeping Saturation and Vibrance inline")
+
+        // 6. @Observable invalidation of canUndoAdjustment / canRedoAdjustment on async commit, undo, and redo (Cmd+Z fix)
+        final class ObservationFlag: @unchecked Sendable { var fired = false }
+        let photoUndo = root.appendingPathComponent("undo-obs.png")
+        try FileManager.default.copyItem(at: first, to: photoUndo)
+        model.open(photoUndo)
+        try rendered(model)
+        try check(!model.canUndoAdjustment && !model.canRedoAdjustment,
+                  "Freshly opened photo starts with canUndoAdjustment == false")
+        let undoObs = ObservationFlag()
+        withObservationTracking {
+            _ = model.canUndoAdjustment
+        } onChange: {
+            undoObs.fired = true
+        }
+        model.beginAdjustmentInteraction()
+        model.settings.exposure = 0.75
+        model.finishAdjustmentInteraction()
+        try rendered(model)
+        try check(undoObs.fired && model.canUndoAdjustment,
+                  "commitAdjustmentAsync invalidates @Observable canUndoAdjustment so Cmd+Z enables immediately")
+        let redoObs = ObservationFlag()
+        withObservationTracking {
+            _ = model.canRedoAdjustment
+        } onChange: {
+            redoObs.fired = true
+        }
+        model.undoAdjustment()
+        try rendered(model)
+        try check(redoObs.fired && !model.canUndoAdjustment && model.canRedoAdjustment &&
+                  abs(model.settings.exposure) < 1e-6,
+                  "undoAdjustment invalidates @Observable canRedoAdjustment and restores exposure")
+        model.redoAdjustment()
+        try rendered(model)
+        try check(model.canUndoAdjustment && !model.canRedoAdjustment &&
+                  abs(model.settings.exposure - 0.75) < 1e-6,
+                  "redoAdjustment restores committed exposure")
+
+        // 7. Lightroom local mask shortcuts (K = brush, M = linearGradient, Shift+M = radialGradient)
+        model.activateLocalMaskTool(kind: .brush)
+        try check(model.localEditMode == .localMasks && model.selectedMaskComponent?.kind == .brush,
+                  "K shortcut enters Local Masks and auto-creates/selects a Brush component")
+        model.activateLocalMaskTool(kind: .linearGradient)
+        try check(model.localEditMode == .localMasks && model.selectedMaskComponent?.kind == .linearGradient,
+                  "M shortcut switches to/creates a Linear Gradient mask component")
+        model.activateLocalMaskTool(kind: .radialGradient)
+        try check(model.localEditMode == .localMasks && model.selectedMaskComponent?.kind == .radialGradient,
+                  "Shift+M shortcut switches to/creates a Radial Gradient mask component")
+        model.activateLocalMaskTool(kind: .radialGradient)
+        try check(model.localEditMode == .none,
+                  "Pressing active mask shortcut again exits Local Masks back to global editing")
     }
 }

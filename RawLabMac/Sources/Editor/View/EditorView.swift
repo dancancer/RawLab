@@ -37,6 +37,8 @@ struct EditorView: View {
     @State private var showsHistogram = false
     @State private var viewport = PhotoViewport()
     @State private var actualToFitRatio: CGFloat = 1
+    @State private var spacePanHeld = false
+    @State private var spaceDidDrag = false
     @State private var dropTarget = false
     @State private var resetVersion = 0
     @State private var infoMode = PhotoInfoMode.hidden
@@ -119,17 +121,29 @@ struct EditorView: View {
     }
 
     private var fileBrowser: some View {
-        MacWorkspaceLibrary(library: library, navigation: browser, selected: model.file,
+        let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+        let canPaste = model.adjustmentClipboard != nil && !model.exporting
+        let canAdd = !model.exporting && !model.importing
+        return MacWorkspaceLibrary(library: library, navigation: browser, selected: model.file,
             foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
-            canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings)
+            canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
+            canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+            canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
+            canAddToCollection: canAdd, addToCollection: addToCollection)
             .disabled(model.exporting)
     }
 
     @ViewBuilder private var centerPane: some View {
         if workspaceLayout.mode == .selection {
+            let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+            let canPaste = model.adjustmentClipboard != nil && !model.exporting
             MacWorkspaceSelection(library: library, navigation: browser, selected: model.file,
                 open: openWorkspacePhoto, canAdd: !model.exporting && !model.importing, onAdd: addToCollection,
-                showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } })
+                showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } },
+                canApplySettings: model.canApplySettings,
+                applySettingsToTargets: { model.confirmApplySettings(to: $0) },
+                canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+                canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) })
                 .disabled(model.exporting)
         } else {
             photoPane
@@ -287,7 +301,7 @@ struct EditorView: View {
             .accessibilityValue(model.busy ? L10n.text("正在显影…") : model.previewOutdated ? L10n.text("预览未更新") : L10n.text("预览已更新"))
     }
 
-    private var observedEditor: some View {
+    private var observedPreviewEditor: some View {
         editorContent
         .environmentObject(photoPreviews)
         .onChange(of: model.films, initial: true) { _, films in
@@ -319,10 +333,19 @@ struct EditorView: View {
         .onChange(of: model.wbEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.pointColorEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.maskRangeEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
+    }
+
+    private var observedEditor: some View {
+        observedPreviewEditor
         .onChange(of: model.quickPresetsVisible) { _, visible in
             if visible { workspaceLayout.setMode(.editing); workspaceLayout.showInspector() }
         }
         .onChange(of: model.geometryDraft != nil, initial: true) { _, editing in geometryEditingChanged(editing) }
+        .onChange(of: viewport.pixelMode) { _, pixel in
+            if model.geometryDraft == nil && model.fullResolution != pixel {
+                model.fullResolution = pixel
+            }
+        }
         .onChange(of: model.busy) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.pendingGeometryPresentation) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.settings.geometrySettings) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
@@ -365,7 +388,24 @@ struct EditorView: View {
             model.cancelMaskRangeEyedropper(); model.endMaskBrushStroke(); model.endSpotHealGesture()
             model.cancelAdjustmentInteraction()
         }
-        .background(MacViewingKeyboard(canHold: canHoldBefore, onHold: { viewing.hold($0, allowed: canHoldBefore) },
+        .background(MacViewingKeyboard(
+            canHold: canHoldBefore,
+            canSpacePan: showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram,
+            onHold: { viewing.hold($0, allowed: canHoldBefore) },
+            onSpaceHoldChanged: { held, cancelled in
+                if held {
+                    spacePanHeld = true
+                    spaceDidDrag = false
+                    viewing.hold(false, allowed: false)
+                } else {
+                    let didDrag = spaceDidDrag
+                    spacePanHeld = false
+                    spaceDidDrag = false
+                    if !cancelled && !didDrag && showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil {
+                        toggleActualPixels(at: model.inspection.liveOutputPoint)
+                    }
+                }
+            },
             onInformation: { if showsPhotoWorkspace { infoMode = infoMode.next } },
             onToggleGray50: {
                 if showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil {
@@ -377,6 +417,7 @@ struct EditorView: View {
                 zoom(1.25)
                 return true
             },
+            onCommandKeyDown: handleCommandShortcut,
             onEscape: {
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
@@ -398,13 +439,7 @@ struct EditorView: View {
                 if viewing.enabled { viewing.close(); return true }
                 return false
             },
-            onKeyDown: { event in
-                guard showsPhotoWorkspace else { return false }
-                return model.handleLocalEditKeyDown(
-                    charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                    modifiers: event.modifierFlags
-                )
-            }).frame(width: 0, height: 0))
+            onKeyDown: handleEditorShortcut).frame(width: 0, height: 0))
         .background(MacGeometryWindowGuard(model: model) { window in
             viewCommands?.attachEditorWindow(window)
         }.frame(width: 0, height: 0))
@@ -808,7 +843,7 @@ struct EditorView: View {
                 .disabled(model.file == nil || !showsPhotoWorkspace)
             Menu {
                 Button(L10n.text("适合窗口"), action: fit)
-                Button(L10n.text("实际像素 · 100%"), action: actualPixels)
+                Button(L10n.text("实际像素 · 100%")) { actualPixels() }
                 Divider()
                 Button(L10n.text("放大")) { zoom(1.25) }
                 Button(L10n.text("缩小")) { zoom(1 / 1.25) }
@@ -1023,7 +1058,7 @@ struct EditorView: View {
         viewCommands.toggleInspector = toggleInspector
         viewCommands.openHistogram = openHistogram
         viewCommands.fit = fit
-        viewCommands.actualPixels = actualPixels
+        viewCommands.actualPixels = { actualPixels() }
         viewCommands.zoomIn = { zoom(1.25) }
         viewCommands.zoomOut = { zoom(1 / 1.25) }
         viewCommands.setMargins = {
@@ -1049,14 +1084,15 @@ struct EditorView: View {
         viewing.holdingBefore = false; viewport.fit()
         if model.fullResolution { model.fullResolution = false }
     }
-    private func actualPixels() {
+    private func actualPixels(at anchor: CGPoint? = nil) {
         viewing.holdingBefore = false
-        viewport.actualPixels()
-        viewport.focus = CGPoint(x: 0.5, y: 0.5)
+        viewport.actualPixels(anchor: anchor ?? CGPoint(x: 0.5, y: 0.5))
         if !model.fullResolution { model.fullResolution = true }
     }
-    private func zoom(_ multiplier: CGFloat) {
-        viewing.holdingBefore = false; viewport.zoom(by: multiplier, fitRatio: actualToFitRatio)
+    private func zoom(_ multiplier: CGFloat, anchor: CGPoint? = nil) {
+        viewing.holdingBefore = false
+        viewport.zoomClampedToFit(by: multiplier, anchor: anchor ?? model.inspection.liveOutputPoint, fitRatio: actualToFitRatio)
+        if model.fullResolution != viewport.pixelMode { model.fullResolution = viewport.pixelMode }
     }
     private func toggleActualPixels(at anchor: CGPoint? = nil) {
         viewing.holdingBefore = false
@@ -1142,11 +1178,19 @@ struct EditorView: View {
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
                     hslTarget: activeTargetInput,
                     hslTargetPoint: activeTargetPoint,
-                    canHold: canHoldBefore, onHold: { viewing.hold($0, allowed: canHoldBefore) }, onDoubleClick: {
+                    canHold: canHoldBefore, spacePanActive: spacePanHeld,
+                    onHold: { viewing.hold($0, allowed: canHoldBefore) },
+                    onSingleClickPoint: { point in
+                        if model.geometryDraft == nil { toggleActualPixels(at: point) }
+                    },
+                    onDoubleClick: {
                         if model.geometryDraft == nil { toggleActualPixels() }
                     }, onDoubleClickPoint: { point in
                         if model.geometryDraft == nil { toggleActualPixels(at: point) }
-                    }, sourceHeight: model.result?.nativeHeight,
+                    },
+                    onSpacePanActivity: { spaceDidDrag = true },
+                    contextMenuProvider: { point in buildCanvasContextMenu(at: point) },
+                    sourceHeight: model.result?.nativeHeight,
                     onActualToFitRatioChange: { actualToFitRatio = $0 },
                     cropSettings: model.geometryDraftPreviewReady ? model.geometryDraft?.geometry : nil,
                     pendingGeometry: model.geometryDraft == nil ? model.pendingGeometryPresentation : nil,
@@ -1197,17 +1241,21 @@ struct EditorView: View {
 
     private func makeLocalEditOverlayBuilder(sourceSize: CGSize) -> (CGRect, @escaping (CGSize) -> Void, @escaping () -> Void, @escaping (CGFloat, CGPoint) -> Void, @escaping (CGSize) -> Void) -> AnyView {
         let model = model
+        let spaceActive = spacePanHeld
         return { rect, onPan, onPanEnd, onMagnify, onScrollPan in
             AnyView(MaskCanvasOverlay(
                 model: model,
                 imageRect: rect,
                 sourceSize: sourceSize,
                 geometry: model.settings.geometrySettings,
+                spacePanActive: spaceActive,
                 onPan: onPan,
                 onPanEnd: onPanEnd,
+                onSpacePanActivity: { spaceDidDrag = true },
                 onMagnify: onMagnify,
                 onScrollPan: onScrollPan,
-                onHover: { point in model.updateInspectionHover(point) }
+                onHover: { point in model.updateInspectionHover(point) },
+                contextMenuProvider: { point in buildCanvasContextMenu(at: point) }
             ))
         }
     }
@@ -1233,6 +1281,391 @@ struct EditorView: View {
 
     private func exitPointColorEyedropper() {
         model.cancelPointColorEyedropper()
+    }
+
+    private func toggleBothSidebars() {
+        guard workspaceLayout.mode != .preview else { return }
+        if workspaceLayout.mode == .selection {
+            workspaceLayout.toggleLibrary(width: windowWidth)
+            return
+        }
+        let willHideInspector = showInspector && (showFiles || showInspector)
+        if willHideInspector {
+            ParameterValueField.cancelPendingInputs()
+            model.requestLeavingGeometryDraft {
+                exitHSLTarget()
+                exitCurveTarget()
+                exitWBProbe()
+                exitPointColorEyedropper()
+                model.cancelMaskRangeEyedropper()
+                model.endMaskBrushStroke()
+                model.endSpotHealGesture()
+                model.inspection.pinModeEnabled = false
+                model.closeQuickPresets()
+                workspaceLayout.toggleBothPanels(width: windowWidth, hasPhoto: model.file != nil)
+            }
+        } else {
+            workspaceLayout.toggleBothPanels(width: windowWidth, hasPhoto: model.file != nil)
+        }
+    }
+
+    private func handleCommandShortcut(_ event: NSEvent) -> Bool {
+        guard model.adjustmentSheet == nil else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if mods == .command {
+            switch key {
+            case "z":
+                guard model.canUndoAdjustment else { return false }
+                model.undoAdjustment()
+                return true
+            case "y":
+                guard model.canRedoAdjustment else { return false }
+                model.redoAdjustment()
+                return true
+            case "u":
+                guard !event.isARepeat, model.canAutoExposure else { return false }
+                model.autoExposure()
+                return true
+            case "0":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                fit()
+                return true
+            case "1":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                actualPixels()
+                return true
+            case "+", "=":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                zoom(1.25)
+                return true
+            case "-":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                zoom(1 / 1.25)
+                return true
+            default:
+                return false
+            }
+        }
+        if mods == [.command, .shift] {
+            switch key {
+            case "z":
+                guard model.canRedoAdjustment else { return false }
+                model.redoAdjustment()
+                return true
+            case "r":
+                guard !event.isARepeat, model.canResetAllAdjustments else { return false }
+                model.requestAdjustmentReset(.all)
+                return true
+            case "+", "=":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                zoom(1.25)
+                return true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    private func handleEditorShortcut(_ event: NSEvent) -> Bool {
+        guard model.adjustmentSheet == nil, !showsProcessingSettings, !showsHistogram else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard mods.isSubset(of: [.shift]) else { return false }
+        let shift = mods.contains(.shift)
+
+        if event.keyCode == 48 {
+            guard !event.isARepeat, workspaceLayout.mode != .preview else { return false }
+            toggleBothSidebars()
+            return true
+        }
+        if !shift && (event.keyCode == 123 || event.keyCode == 124) {
+            guard showsPhotoWorkspace, model.geometryDraft == nil, !anyTargetActive,
+                  !model.exporting, !model.importing else { return false }
+            return stepAdjacentPhoto(delta: event.keyCode == 123 ? -1 : 1)
+        }
+        if showsPhotoWorkspace && model.handleLocalEditKeyDown(
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags
+        ) {
+            return true
+        }
+        guard !event.isARepeat, let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        switch key {
+        case "g" where !shift:
+            guard !model.exporting && !model.importing else { return false }
+            switchWorkspace(to: .selection)
+            return true
+        case "d" where !shift:
+            guard !model.exporting && !model.importing else { return false }
+            switchWorkspace(to: .editing)
+            return true
+        case "f" where !shift:
+            guard !model.exporting && !model.importing else { return false }
+            if workspaceLayout.mode == .preview {
+                switchWorkspace(to: .editing)
+                return true
+            }
+            guard model.result != nil else { return false }
+            switchWorkspace(to: .preview)
+            return true
+        case "z" where !shift:
+            guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+            toggleActualPixels(at: model.inspection.liveOutputPoint)
+            return true
+        case "j" where !shift:
+            guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+            clipping.toggle()
+            return true
+        case "y":
+            guard showsPhotoWorkspace, model.result != nil, model.canComparePreview, model.neutral != nil else { return false }
+            let targetMode: MacCompareMode = shift ? .wipe : .sideBySide
+            if viewing.enabled && viewing.preferredMode == targetMode {
+                viewing.close()
+            } else {
+                viewing.select(targetMode)
+            }
+            return true
+        case "r" where !shift:
+            return toggleCropShortcut()
+        case "w" where !shift:
+            return toggleWBProbeShortcut()
+        case "q" where !shift:
+            return toggleSpotHealShortcut()
+        case "k" where !shift:
+            return activateLocalMaskShortcut(kind: .brush)
+        case "m":
+            return activateLocalMaskShortcut(kind: shift ? .radialGradient : .linearGradient)
+        default:
+            return false
+        }
+    }
+
+    private func stepAdjacentPhoto(delta: Int) -> Bool {
+        guard let current = model.file else { return false }
+        let currentStd = current.standardizedFileURL
+        let folderPhotos: [URL]
+        if let browsed = browser.folder?.photos,
+           browsed.contains(where: { $0.standardizedFileURL == currentStd }) {
+            folderPhotos = browsed
+        } else {
+            folderPhotos = (try? DirectoryContents.read(current.deletingLastPathComponent()).photos) ?? []
+        }
+        guard let index = folderPhotos.firstIndex(where: { $0.standardizedFileURL == currentStd }) else { return false }
+        let targetIndex = index + delta
+        guard folderPhotos.indices.contains(targetIndex) else { return false }
+        openWorkspacePhoto(folderPhotos[targetIndex])
+        return true
+    }
+
+    @discardableResult
+    private func toggleCropShortcut() -> Bool {
+        guard model.file != nil, model.result != nil, !model.exporting, !model.importing else { return false }
+        if model.geometryDraft != nil {
+            if model.geometryDraftTab != .crop {
+                _ = model.selectGeometryDraftTab(.crop)
+            } else {
+                model.requestLeavingGeometryDraft { model.cancelGeometryDraft() }
+            }
+            return true
+        }
+        if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+        workspaceLayout.showInspector()
+        model.selectAdjustmentGeometryTab(.crop)
+        return true
+    }
+
+    @discardableResult
+    private func toggleWBProbeShortcut() -> Bool {
+        guard model.file != nil, model.result != nil, !model.exporting, !model.importing else { return false }
+        if model.wbEyedropperEnabled {
+            exitWBProbe()
+            return true
+        }
+        let enableWB = {
+            if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+            workspaceLayout.showInspector()
+            model.selectAdjustmentTool(.whiteBalance)
+            model.wbEyedropperEnabled = true
+        }
+        if model.geometryDraft != nil {
+            model.requestLeavingGeometryDraft(enableWB)
+        } else if ParameterValueField.resolvePendingInputs() {
+            enableWB()
+        }
+        return true
+    }
+
+    @discardableResult
+    private func toggleSpotHealShortcut() -> Bool {
+        guard model.file != nil, model.result != nil, !model.settings.isHDREditing,
+              !model.exporting, !model.importing else { return false }
+        if model.localEditMode == .spotHeal {
+            model.selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            return true
+        }
+        let enterSpot = {
+            if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+            workspaceLayout.showInspector()
+            model.selectLocalEditMode(.spotHeal, restoreExpansion: false, keepCategoryOpen: true)
+        }
+        if model.geometryDraft != nil {
+            model.requestLeavingGeometryDraft(enterSpot)
+        } else if ParameterValueField.resolvePendingInputs() {
+            enterSpot()
+        }
+        return true
+    }
+
+    @discardableResult
+    private func activateLocalMaskShortcut(kind: LocalMaskComponentKind) -> Bool {
+        guard model.file != nil, model.result != nil, !model.settings.isHDREditing,
+              !model.exporting, !model.importing else { return false }
+        if model.localEditMode == .localMasks && model.selectedMaskComponent?.kind == kind {
+            model.selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            return true
+        }
+        let enterMask = {
+            if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+            workspaceLayout.showInspector()
+            model.activateLocalMaskTool(kind: kind)
+        }
+        if model.geometryDraft != nil {
+            model.requestLeavingGeometryDraft(enterMask)
+        } else if ParameterValueField.resolvePendingInputs() {
+            enterMask()
+        }
+        return true
+    }
+
+    private func buildCanvasContextMenu(at normalizedPoint: CGPoint?) -> NSMenu? {
+        guard showsPhotoWorkspace, model.result != nil, !model.exporting, model.geometryDraft == nil else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let zoomed = viewport.isZoomed(fitRatio: actualToFitRatio)
+        let is100 = viewport.pixelMode && abs(viewport.magnification - 1) < 0.001
+
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("适合窗口"),
+            state: !zoomed ? .on : .off
+        ) { fit() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("实际像素 · 100%"),
+            state: is100 ? .on : .off
+        ) { actualPixels(at: normalizedPoint) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("放大")
+        ) { zoom(1.25, anchor: normalizedPoint) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("缩小"),
+            enabled: zoomed
+        ) { zoom(1 / 1.25) })
+
+        menu.addItem(.separator())
+
+        let canCompare = model.canComparePreview && model.neutral != nil
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("并排"),
+            state: (viewing.enabled && viewing.preferredMode == .sideBySide) ? .on : .off,
+            enabled: canCompare
+        ) {
+            if viewing.enabled && viewing.preferredMode == .sideBySide { viewing.close() }
+            else { viewing.select(.sideBySide) }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("分割线"),
+            state: (viewing.enabled && viewing.preferredMode == .wipe) ? .on : .off,
+            enabled: canCompare
+        ) {
+            if viewing.enabled && viewing.preferredMode == .wipe { viewing.close() }
+            else { viewing.select(.wipe) }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("显示裁切提示"),
+            state: clipping ? .on : .off
+        ) { clipping.toggle() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("照片信息"),
+            state: infoMode != .hidden ? .on : .off,
+            enabled: model.file != nil
+        ) { infoMode = infoMode.next })
+
+        menu.addItem(.separator())
+
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("撤销"),
+            enabled: model.canUndoAdjustment
+        ) { model.undoAdjustment() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("重做"),
+            enabled: model.canRedoAdjustment
+        ) { model.redoAdjustment() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("自动调整曝光"),
+            enabled: model.canAutoExposure
+        ) { model.autoExposure() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("复制调整…"),
+            enabled: model.file != nil && !model.missingFilm && !model.missingMasterRecipe
+        ) { model.requestAdjustmentSheet(.copy) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("粘贴调整…"),
+            enabled: model.adjustmentClipboard != nil
+        ) { model.requestAdjustmentSheet(.paste) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("重置全部调整…"),
+            enabled: model.canResetAllAdjustments
+        ) { model.requestAdjustmentReset(.all) })
+
+        menu.addItem(.separator())
+
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("裁切")
+        ) { _ = toggleCropShortcut() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("白平衡吸管"),
+            state: model.wbProbeActive ? .on : .off
+        ) { _ = toggleWBProbeShortcut() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("局部蒙版"),
+            state: model.localEditMode == .localMasks ? .on : .off,
+            enabled: !model.settings.isHDREditing
+        ) {
+            if model.localEditMode == .localMasks {
+                model.selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            } else {
+                _ = activateLocalMaskShortcut(kind: .brush)
+            }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("污点修复"),
+            state: model.localEditMode == .spotHeal ? .on : .off,
+            enabled: !model.settings.isHDREditing
+        ) { _ = toggleSpotHealShortcut() })
+
+        menu.addItem(.separator())
+
+        let primaryFormat = FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing)
+        let exportTitle = primaryFormat == .hdrJPEG ? L10n.text("导出 HDR JPEG…") : L10n.text("导出 JPEG…")
+        menu.addItem(MacContextMenuActionItem(
+            title: exportTitle,
+            enabled: model.canExport
+        ) { model.export(format: primaryFormat) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("使用当前调整批量导出…"),
+            enabled: model.canExport
+        ) {
+            if model.prepareBatch() { openWindow(id: "batch-export") }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("在 Finder 中打开"),
+            enabled: model.file != nil
+        ) {
+            if let file = model.file {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
+        })
+        return menu
     }
 
     private func toggleInspector() {

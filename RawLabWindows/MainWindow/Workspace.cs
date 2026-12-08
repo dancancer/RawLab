@@ -202,6 +202,30 @@ public partial class MainWindow
         RefreshControls();
     }
 
+    internal void ToggleBothSidebars()
+    {
+        if (inspectorController.PendingAllReset != null || documentController.Closing ||
+            documentController.Exporting || UpdateInstallationActive ||
+            workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Preview)
+            return;
+        if (workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Selection)
+        {
+            workspaceController.WorkspaceLayout.ToggleLibrary(WorkspaceWidth);
+            RefreshWorkspace();
+            return;
+        }
+        if (ShowsInspector)
+        {
+            if (!SuspendInspectorTool()) return;
+            CancelAllCanvasProbes(includeInspectionPin: true);
+        }
+        workspaceController.WorkspaceLayout.ToggleBothPanels(WorkspaceWidth, documentController.File != null);
+        ProcessingPopup.IsOpen = false;
+        RefreshWorkspace();
+        RestoreInspectorTool();
+        RefreshControls();
+    }
+
     private bool ShowsInlineHistogram
     {
         get

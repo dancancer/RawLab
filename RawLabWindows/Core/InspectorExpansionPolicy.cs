@@ -60,6 +60,23 @@ public static class InspectorExpansionRules
             EditorAdjustmentTool.Bloom or
             EditorAdjustmentTool.Lens);
 
+    public static bool IsInlineSingleParameter(EditorAdjustmentTool tool) => tool is
+        EditorAdjustmentTool.Exposure or
+        EditorAdjustmentTool.Highlights or
+        EditorAdjustmentTool.Shadows or
+        EditorAdjustmentTool.BlackPoint or
+        EditorAdjustmentTool.WhitePoint or
+        EditorAdjustmentTool.Contrast or
+        EditorAdjustmentTool.Saturation or
+        EditorAdjustmentTool.Vibrance or
+        EditorAdjustmentTool.Clarity or
+        EditorAdjustmentTool.Dehaze or
+        EditorAdjustmentTool.Texture or
+        EditorAdjustmentTool.HdrPeakLimit or
+        EditorAdjustmentTool.HdrSdrExposure or
+        EditorAdjustmentTool.HdrSdrContrast or
+        EditorAdjustmentTool.HdrSdrSaturation;
+
     public static string TitleKey(InspectorExpansionMode mode) => mode switch
     {
         InspectorExpansionMode.GroupExclusive => "仅大类互斥（细项可多开）",

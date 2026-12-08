@@ -249,6 +249,38 @@ public sealed class MaskPanel : StackPanel
         }
     }
 
+    public LocalMaskComponentKind? SelectedComponentKind => CurrentComponent?.Kind;
+
+    public void ActivateComponentKind(LocalMaskComponentKind kind)
+    {
+        if (isHdr) return;
+        if (CurrentComponent?.Kind == kind) return;
+        if (CurrentLayer is { } currentLayer)
+        {
+            for (var cIdx = 0; cIdx < currentLayer.Components.Count; cIdx++)
+            {
+                if (currentLayer.Components[cIdx].Kind == kind)
+                {
+                    SelectLayerAndComponent(selectedLayerIndex, cIdx);
+                    return;
+                }
+            }
+        }
+        for (var lIdx = 0; lIdx < stack.Layers.Count; lIdx++)
+        {
+            var comps = stack.Layers[lIdx].Components;
+            for (var cIdx = 0; cIdx < comps.Count; cIdx++)
+            {
+                if (comps[cIdx].Kind == kind)
+                {
+                    SelectLayerAndComponent(lIdx, cIdx);
+                    return;
+                }
+            }
+        }
+        CreateLayerWithComponent(kind);
+    }
+
     public void SelectLayerAndComponent(int layerIndex, int componentIndex)
     {
         if (stack.Layers.Count == 0)

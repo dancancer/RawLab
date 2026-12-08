@@ -39,6 +39,24 @@ extension EditorModel {
         if kind == .copy, geometryDraft != nil { requestLeavingGeometryDraft(show) }
         else { show() }
     }
+
+    func requestPasteAdjustments(to targets: [URL]) {
+        guard !targets.isEmpty, adjustmentClipboard != nil, !exporting, !lookLibraryBusy,
+              adjustmentSheet == nil, !geometryDraftDeparturePending, !aiState.isRunning else { return }
+        if quickPresetState.isPreparing { cancelQuickPreset() }
+        guard ParameterValueField.resolvePendingInputs() else { return }
+        if scheduler.interacting { setInteracting(false) }
+        if file != nil && !saveEdits() { return }
+        adjustmentSheetPayload = nil
+        adjustmentSheetTargets = targets
+        adjustmentSheetPreset = nil
+        adjustmentSheetStartsPresetSave = false
+        adjustmentSheetExcludedSource = nil
+        adjustmentSheetExcludedIdentity = nil
+        pendingAdjustmentHistory = nil
+        adjustmentSheetInCollection = false
+        adjustmentSheet = .paste
+    }
     var availableAdjustmentLooks: Set<String> {
         var ids = Set(films.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }
             .map { $0.managedID ?? "builtin:\($0.url.lastPathComponent)" })

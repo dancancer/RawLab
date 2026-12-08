@@ -19,6 +19,7 @@ public partial class MainWindow
     private WrapPanel? autoExposureInlineWrap;
     private StackPanel? sharpeningInlineStack;
     private bool wasSharpenFineModified;
+    private EditorAdjustmentTool? activeDraggingScalarTool;
 
     private static bool IsScalarParameterTool(EditorAdjustmentTool tool) =>
         EditorToolModeRules.ModeFor(tool) == EditorToolMode.Parameter &&
@@ -111,7 +112,7 @@ public partial class MainWindow
             RestoreElementToHome(LookStrengthRow, collapse: true);
         if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Looks) || !hdrEditing)
             RestoreElementToHome(HdrLookPanel, collapse: true);
-        if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Exposure))
+        if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Light))
             RestoreElementToHome(AutoExposureButton, collapse: true);
         if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Sharpening) || hdrEditing)
             RestoreElementToHome(SharpenV2Panel, collapse: true);
@@ -130,7 +131,10 @@ public partial class MainWindow
         }
         foreach (var (tool, host) in multiToolHosts)
         {
-            if (!inspectorController.IsToolExpanded(tool))
+            var keepOpen = InspectorExpansionRules.IsInlineSingleParameter(tool)
+                ? inspectorController.IsGroupExpanded(EditorAdjustmentRules.GroupFor(tool))
+                : inspectorController.IsToolExpanded(tool);
+            if (!keepOpen)
                 host.Visibility = Visibility.Collapsed;
         }
     }
@@ -146,6 +150,18 @@ public partial class MainWindow
         AutomationProperties.SetAutomationId(row, "inspector.inline." + tool);
         row.Changed += (value, dragging) => ApplyScalarToolValue(tool, value, dragging);
         row.InvalidInput += () => SetStatus(() => Loc.Text("请输入有效数字"), true);
+        var resetMenu = new ContextMenu();
+        var resetItem = new MenuItem();
+        resetItem.Click += (_, _) => RequestReset(new(EditorResetKind.Tool, Tool: tool));
+        resetMenu.Items.Add(resetItem);
+        resetMenu.Opened += (_, _) =>
+        {
+            var title = Loc.Text(EditorAdjustmentRules.Title(tool));
+            resetItem.Header = Loc.Format("重置{0}", title);
+            resetItem.IsEnabled = documentController.File != null && !documentController.Exporting &&
+                WorkspaceEdit() is { } saved && EditorAdjustmentRules.IsModified(new(EditorResetKind.Tool, Tool: tool), saved);
+        };
+        row.ContextMenu = resetMenu;
         inlineScalarRows[tool] = row;
         return row;
     }
@@ -171,13 +187,15 @@ public partial class MainWindow
     {
         if (!multiToolHosts.TryGetValue(tool, out var host))
         {
+            var inlineSingle = InspectorExpansionRules.IsInlineSingleParameter(tool);
             host = new Border
             {
-                Margin = new Thickness(6, 2, 2, 6),
-                Padding = new Thickness(6, 3, 2, 4),
-                BorderThickness = new Thickness(2, 0, 0, 0)
+                Margin = inlineSingle ? new Thickness(2, 2, 2, 4) : new Thickness(6, 2, 2, 6),
+                Padding = inlineSingle ? new Thickness(4, 2, 4, 2) : new Thickness(6, 3, 2, 4),
+                BorderThickness = inlineSingle ? new Thickness(0) : new Thickness(2, 0, 0, 0)
             };
-            host.SetResourceReference(Border.BorderBrushProperty, "Outline");
+            if (!inlineSingle)
+                host.SetResourceReference(Border.BorderBrushProperty, "Outline");
             AutomationProperties.SetAutomationId(host, "editor.toolHost." + tool);
             multiToolHosts[tool] = host;
         }
@@ -260,6 +278,7 @@ public partial class MainWindow
     private void ApplyScalarToolValue(EditorAdjustmentTool tool, double value, bool dragging)
     {
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+        activeDraggingScalarTool = dragging ? tool : null;
         PromoteActiveToolForEdit(tool);
         documentController.Interacting = dragging;
         if (EditorAdjustmentRules.HdrRenditionParameterFor(tool) is { } rendition)
@@ -971,20 +990,27 @@ public partial class MainWindow
                  (selectedParameter != Parameter.Strength || documentController.Lut != null) &&
                  (selectedParameter is not (Parameter.Temperature or Parameter.Tint) || settings.AsShot != null));
             ValueSlider.IsEnabled = ValueText.IsEnabled = canAdjust;
-            if (multiActive)
+            if (!dragFastPath)
             {
-                if (!dragFastPath)
+                foreach (var candidateTool in Enum.GetValues<EditorAdjustmentTool>())
                 {
-                    foreach (var expandedTool in inspectorController.Expansion.ExpandedTools)
+                    if (InspectorExpansionRules.IsInlineSingleParameter(candidateTool) &&
+                        inspectorController.IsGroupExpanded(EditorAdjustmentRules.GroupFor(candidateTool)))
                     {
-                        if (IsScalarParameterTool(expandedTool))
-                            RefreshScalarRow(EnsureInlineScalarRow(expandedTool), expandedTool, settings, file, exporting, hdrEditing);
+                        RefreshScalarRow(EnsureInlineScalarRow(candidateTool), candidateTool, settings, file, exporting, hdrEditing);
+                    }
+                    else if (multiActive && IsScalarParameterTool(candidateTool) && inspectorController.IsToolExpanded(candidateTool))
+                    {
+                        RefreshScalarRow(EnsureInlineScalarRow(candidateTool), candidateTool, settings, file, exporting, hdrEditing);
                     }
                 }
-                else if (IsScalarParameterTool(currentTool) && inspectorController.IsToolExpanded(currentTool) &&
-                         inlineScalarRows.TryGetValue(currentTool, out var activeInlineRow))
+            }
+            else
+            {
+                var dragTool = activeDraggingScalarTool ?? currentTool;
+                if (IsScalarParameterTool(dragTool) && inlineScalarRows.TryGetValue(dragTool, out var activeInlineRow))
                 {
-                    RefreshScalarRow(activeInlineRow, currentTool, settings, file, exporting, hdrEditing);
+                    RefreshScalarRow(activeInlineRow, dragTool, settings, file, exporting, hdrEditing);
                 }
             }
 
@@ -1050,7 +1076,7 @@ public partial class MainWindow
                     pair.Value.Tag = selected ? "selected" : null;
                     AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
                 }
-                ParameterPanel.Visibility = multiActive || inspectorController.IsLocalCategoryActive || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
+                ParameterPanel.Visibility = multiActive || inspectorController.IsLocalCategoryActive || InspectorExpansionRules.IsInlineSingleParameter(currentTool) || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
                     ? Visibility.Collapsed : Visibility.Visible;
                 var canUseLensPanel = file != null && !hdrEditing && !exporting && !PhotoInput.IsNormalX3f(file, settings);
                 LensEditor.Visibility = !multiActive && toolMode == EditorToolMode.Lens ? Visibility.Visible : Visibility.Collapsed;
@@ -1096,7 +1122,7 @@ public partial class MainWindow
                 WhiteBalanceEditor.IsEnabled = file != null && !exporting;
                 WhiteBalanceCategory.IsEnabled = file != null && !exporting;
                 WhiteBalanceCategory.Tag = wbSelected ? "selected" : null;
-                AutoExposureButton.Visibility = exposureSelected ? Visibility.Visible : Visibility.Collapsed;
+                AutoExposureButton.Visibility = inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Light) && !inspectorController.IsLocalCategoryActive && !inspectorController.QuickPresetsVisible ? Visibility.Visible : Visibility.Collapsed;
                 AutoExposureButton.IsEnabled = CanAutoExpose;
                 DenoiseEditor.Visibility = denoiseSelected ? Visibility.Visible : Visibility.Collapsed;
                 DenoiseSurface.Visibility = DenoiseEditor.Visibility;

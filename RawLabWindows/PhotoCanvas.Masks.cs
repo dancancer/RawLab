@@ -729,7 +729,7 @@ public sealed partial class PhotoCanvas
                     dc.Pop();
                     dc.Pop();
                 }
-                if (localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
+                if (!SpacePanActive && localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
                 {
                     var hoverSrc = CanvasToSourceNorm(hover);
                     var rPx = ProjectRadiusPx(hoverSrc.SrcX, hoverSrc.SrcY, brushToolRadius);
@@ -791,7 +791,7 @@ public sealed partial class PhotoCanvas
                 dc.DrawGeometry(null, new Pen(Brushes.Gold, 2.0), geo);
             }
 
-            if (localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
+            if (!SpacePanActive && localHoverCanvasPoint is { } hover && ImageBounds.Contains(hover))
             {
                 var hoverSrc = CanvasToSourceNorm(hover);
                 var rPx = ProjectRadiusPx(hoverSrc.SrcX, hoverSrc.SrcY, spotToolRadius);

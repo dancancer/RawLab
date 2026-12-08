@@ -8,11 +8,14 @@ struct MaskCanvasOverlay: View {
     let imageRect: CGRect
     let sourceSize: CGSize
     let geometry: GeometrySettings
+    var spacePanActive: Bool = false
     let onPan: (CGSize) -> Void
     let onPanEnd: () -> Void
+    var onSpacePanActivity: () -> Void = {}
     let onMagnify: (CGFloat, CGPoint) -> Void
     let onScrollPan: (CGSize) -> Void
     let onHover: (CGPoint?) -> Void
+    var contextMenuProvider: ((CGPoint?) -> NSMenu?)? = nil
 
     @State private var hoverViewPoint: CGPoint?
 
@@ -29,12 +32,15 @@ struct MaskCanvasOverlay: View {
                 imageRect: imageRect,
                 sourceSize: sourceSize,
                 geometry: geometry,
+                spacePanActive: spacePanActive,
                 onHoverViewPoint: { hoverViewPoint = $0 },
                 onPan: onPan,
                 onPanEnd: onPanEnd,
+                onSpacePanActivity: onSpacePanActivity,
                 onMagnify: onMagnify,
                 onScrollPan: onScrollPan,
-                onHover: onHover
+                onHover: onHover,
+                contextMenuProvider: contextMenuProvider
             )
         }
     }
@@ -54,16 +60,16 @@ struct MaskCanvasOverlay: View {
                 case .radial(let radial):
                     drawRadialHandles(radial, in: &context)
                 case .brush:
-                    drawBrushCursor(in: &context)
+                    if !spacePanActive { drawBrushCursor(in: &context) }
                 case .luminanceRange, .colorRange, .lowSatProtect:
                     break
                 }
-            } else {
+            } else if !spacePanActive {
                 drawBrushCursor(in: &context)
             }
         } else if model.localEditMode == .spotHeal {
             drawSpotHealItems(in: &context)
-            drawSpotCursor(in: &context)
+            if !spacePanActive { drawSpotCursor(in: &context) }
         }
     }
 
@@ -340,12 +346,15 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
     var imageRect: CGRect
     var sourceSize: CGSize
     var geometry: GeometrySettings
+    var spacePanActive: Bool
     var onHoverViewPoint: (CGPoint?) -> Void
     var onPan: (CGSize) -> Void
     var onPanEnd: () -> Void
+    var onSpacePanActivity: () -> Void
     var onMagnify: (CGFloat, CGPoint) -> Void
     var onScrollPan: (CGSize) -> Void
     var onHover: (CGPoint?) -> Void
+    var contextMenuProvider: ((CGPoint?) -> NSMenu?)?
 
     func makeNSView(context: Context) -> InteractionNSView { InteractionNSView() }
 
@@ -360,6 +369,7 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
     final class InteractionNSView: NSView {
         enum DragMode {
             case none
+            case spacePan(origin: CGPoint)
             case linearStart(layerID: String, compID: String)
             case linearEnd(layerID: String, compID: String)
             case linearMove(layerID: String, compID: String, startOrigin: LocalMaskPoint, endOrigin: LocalMaskPoint, pointerOrigin: CGPoint)
@@ -381,10 +391,20 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
         override var isFlipped: Bool { true }
         override var acceptsFirstResponder: Bool { true }
 
+        private var isSpacePanning: Bool {
+            if case .spacePan = dragMode { return true }
+            return false
+        }
+
         func configure(_ next: MaskCanvasInteractionView) {
             let needsCursorReset = owner?.imageRect != next.imageRect ||
+                owner?.spacePanActive != next.spacePanActive ||
                 owner?.model.maskRangeEyedropperActive != next.model.maskRangeEyedropperActive ||
                 owner?.model.localEditMode != next.model.localEditMode
+            if owner?.spacePanActive == true && !next.spacePanActive && isSpacePanning {
+                dragMode = .none
+                next.onPanEnd()
+            }
             owner = next
             if needsCursorReset {
                 window?.invalidateCursorRects(for: self)
@@ -396,9 +416,24 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             guard let owner, owner.imageRect.width > 0, owner.imageRect.height > 0 else { return }
             let clipped = owner.imageRect.intersection(bounds)
             guard !clipped.isEmpty else { return }
-            if owner.model.maskRangeEyedropperActive {
+            if owner.spacePanActive {
+                addCursorRect(clipped, cursor: isSpacePanning ? .closedHand : .openHand)
+            } else if owner.model.maskRangeEyedropperActive {
                 addCursorRect(clipped, cursor: .crosshair)
             }
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard let owner, let provider = owner.contextMenuProvider else { return super.menu(for: event) }
+            let pt = convert(event.locationInWindow, from: nil)
+            let normPoint: CGPoint?
+            if owner.imageRect.contains(pt), let outNorm = MaskCanvasGeometry.outputNorm(fromViewPoint: pt, imageRect: owner.imageRect) {
+                normPoint = MaskCanvasGeometry.clampedOutputNorm(outNorm)
+            } else {
+                normPoint = nil
+            }
+            cancelAllInteractions()
+            return provider(normPoint)
         }
 
         override func updateTrackingAreas() {
@@ -449,13 +484,14 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
-            case .none:
+            case .none, .spacePan:
                 break
             }
             dragMode = .none
             owner?.onHoverViewPoint(nil)
             owner?.onHover(nil)
             owner?.onPanEnd()
+            window?.invalidateCursorRects(for: self)
         }
 
         override func cancelOperation(_ sender: Any?) {
@@ -486,6 +522,12 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             let pt = convert(event.locationInWindow, from: nil)
             owner.onHoverViewPoint(pt)
             window?.makeFirstResponder(self)
+
+            if owner.spacePanActive {
+                dragMode = .spacePan(origin: pt)
+                window?.invalidateCursorRects(for: self)
+                return
+            }
 
             if owner.model.localEditMode == .localMasks {
                 if owner.model.maskRangeEyedropperActive {
@@ -555,10 +597,18 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
             guard let owner else { return }
             let pt = convert(event.locationInWindow, from: nil)
             owner.onHoverViewPoint(pt)
+            if case .spacePan(let origin) = dragMode {
+                let delta = CGSize(width: pt.x - origin.x, height: pt.y - origin.y)
+                if hypot(delta.width, delta.height) >= 1.5 {
+                    owner.onSpacePanActivity()
+                }
+                owner.onPan(delta)
+                return
+            }
             guard let srcPt = MaskCanvasGeometry.viewPointToSource(pt, sourceSize: owner.sourceSize, geometry: owner.geometry, imageRect: owner.imageRect) else { return }
 
             switch dragMode {
-            case .none:
+            case .none, .spacePan:
                 break
             case .linearStart(let lid, let cid):
                 let nextPt = LocalMaskPoint(x: Double(srcPt.x), y: Double(srcPt.y)).clamped(to: LocalMaskLimits.coordRange)
@@ -655,6 +705,11 @@ private struct MaskCanvasInteractionView: NSViewRepresentable {
                 if owner?.model.scheduler.interacting == true {
                     owner?.model.setInteracting(false)
                 }
+            case .spacePan:
+                owner?.onPanEnd()
+                dragMode = .none
+                window?.invalidateCursorRects(for: self)
+                return
             case .none:
                 break
             }

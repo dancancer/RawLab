@@ -239,6 +239,7 @@ public partial class MainWindow
     private void PhotoTileContextPressed(object sender, MouseButtonEventArgs e)
     {
         if (sender is not Button { ContextMenu: { } menu } tile) return;
+        workspaceController.ContextEntry = tile.DataContext as LibraryEntry;
         menu.PlacementTarget = tile;
         menu.IsOpen = true;
         e.Handled = true;
@@ -258,11 +259,80 @@ public partial class MainWindow
         documentController.ExactReady && !previewController.Scheduler.Busy && !previewResize.IsEnabled &&
         !documentController.Exporting && LookAvailable;
 
+    private string[] ResolvePhotoContextTargets(LibraryEntry entry)
+    {
+        if (workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Selection &&
+            entry.IsMarked &&
+            workspaceController.WorkspaceSelection.Marks.Count > 1)
+        {
+            return workspaceController.WorkspaceSelection.Marks.ToArray();
+        }
+        return [entry.Path];
+    }
+
     private void PhotoContextMenuOpened(object sender, RoutedEventArgs e)
     {
         if (sender is not ContextMenu menu) return;
+        var entry = (menu.PlacementTarget as FrameworkElement)?.DataContext as LibraryEntry ?? workspaceController.ContextEntry;
+        var isActive = entry != null && !string.IsNullOrEmpty(documentController.File) &&
+            StringComparer.OrdinalIgnoreCase.Equals(entry.Path, documentController.File);
+        var targets = entry is { IsFolder: false } ? ResolvePhotoContextTargets(entry) : [];
+        var hasNonActiveTarget = targets.Any(path => !StringComparer.OrdinalIgnoreCase.Equals(path, documentController.File));
+        var canTransfer = documentController.File != null && !documentController.Exporting && !documentController.Closing &&
+            !workspaceController.AiJob.State.IsRunning;
+        var canPaste = !documentController.Exporting && !documentController.Closing &&
+            !workspaceController.AiJob.State.IsRunning && documentController.AdjustmentSession?.Clipboard != null &&
+            targets.Length > 0;
+        var canAdd = !CollectionBusy && targets.Length > 0 && !documentController.Exporting && !documentController.Closing;
+
         foreach (var item in menu.Items.OfType<MenuItem>())
-            if (string.Equals(item.Header?.ToString(), Loc.Text("应用当前设置"), StringComparison.Ordinal)) item.IsEnabled = CanApplyCurrentSettings;
+        {
+            var header = item.Header?.ToString();
+            if (string.Equals(header, Loc.Text("打开照片"), StringComparison.Ordinal))
+                item.IsEnabled = entry is { IsFolder: false } && (!isActive || workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Selection);
+            else if (string.Equals(header, Loc.Text("复制调整…"), StringComparison.Ordinal))
+                item.IsEnabled = isActive && canTransfer && LookAvailable;
+            else if (string.Equals(header, Loc.Text("粘贴到所选照片…"), StringComparison.Ordinal))
+                item.IsEnabled = canPaste;
+            else if (string.Equals(header, Loc.Text("应用当前设置"), StringComparison.Ordinal))
+                item.IsEnabled = CanApplyCurrentSettings && hasNonActiveTarget;
+            else if (string.Equals(header, Loc.Text("加入选片集合"), StringComparison.Ordinal))
+                item.IsEnabled = canAdd;
+        }
+    }
+
+    private async void PasteContextPhotosClicked(object sender, RoutedEventArgs e)
+    {
+        var entry = ResolveContextEntry(sender);
+        if (entry is not { IsFolder: false }) return;
+        if (!await PrepareAdjustmentCommandAsync()) return;
+        if (TransferSession.Clipboard is not { } payload)
+        {
+            SetStatus(() => Loc.Text("尚未复制调整。请先从一张照片复制所需范围。"), true);
+            return;
+        }
+        var targets = ResolvePhotoContextTargets(entry);
+        if (targets.Length == 0) return;
+        await ShowAdjustmentPreflight(payload, targets);
+    }
+
+    private void AddContextPhotoToCollectionClicked(object sender, RoutedEventArgs e)
+    {
+        var entry = ResolveContextEntry(sender);
+        if (entry is not { IsFolder: false }) return;
+        if (CollectionBusy || !CommitCollectionInputs() || !ResolveTransformDraft()) return;
+        if (documentController.File != null && !SaveEdits()) return;
+        var targets = ResolvePhotoContextTargets(entry);
+        if (targets.Length == 0) return;
+        AddCollectionPhotos(targets);
+        var accepted = Collection.Photos.Where(photo =>
+            targets.Contains(photo.Path, StringComparer.OrdinalIgnoreCase) &&
+            !Collection.Failures.ContainsKey(photo.ID)).ToArray();
+        foreach (var photo in accepted) Collection.Select(photo.ID, true);
+        workspaceController.WorkspaceSelection.Remove(accepted.Select(photo => photo.Path));
+        RefreshPhotoMarks();
+        Collection.ReturnToCollection();
+        ShowCollection();
     }
 
     private async void OpenInExplorerClicked(object sender, RoutedEventArgs e)
@@ -382,7 +452,8 @@ public partial class MainWindow
             }
             else
             {
-                targets = LibraryEntry.IsImage(entry.Path) ? [entry] : [];
+                var resolvedPaths = ResolvePhotoContextTargets(entry);
+                targets = resolvedPaths.Where(LibraryEntry.IsImage).Select(p => new LibraryEntry(p, false)).ToArray();
             }
             if (documentController.File != source || documentController.OpenRevision != opened || documentController.EditRevision != revision) return;
             var paths = targets.Select(target => target.Path).Where(path => !StringComparer.OrdinalIgnoreCase.Equals(path, source)).ToArray();

@@ -109,8 +109,8 @@ public partial class MainWindow
 
     private void FitClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.Fit(); }
     private void ActualClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.Actual(); }
-    private void ZoomInClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.Magnify(1.25); }
-    private void ZoomOutClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.Magnify(.8); }
+    private void ZoomInClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.MagnifyClampedToFit(1.25); }
+    private void ZoomOutClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.MagnifyClampedToFit(.8); }
 
     private void KeyPressed(object sender, KeyEventArgs e)
     {
@@ -139,29 +139,216 @@ public partial class MainWindow
             if (canvasController.Transform.Active) { _ = ResolveTransformDraft(); e.Handled = true; return; }
             if (canvasController.Inspection.HandleEscape()) { RefreshInspection(); RefreshViewingFrames(); e.Handled = true; return; }
             if (DismissWorkspaceTransient()) { e.Handled = true; return; }
+            if (previewController.Compare) { SetComparisonMode(false, false); e.Handled = true; return; }
         }
-        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
-        if ((e.Key == Key.Y && Keyboard.Modifiers == ModifierKeys.Control) ||
-            (e.Key == Key.Z && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)))
+        var mods = Keyboard.Modifiers;
+        if (e.Key == Key.Z && mods == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
+        if ((e.Key == Key.Y && mods == ModifierKeys.Control) ||
+            (e.Key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift)))
         { RunPhotoHistory(false); e.Handled = true; return; }
-        if (e.Key == Key.C && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
-        if (e.Key == Key.V && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
-        if (!ShowsPhotoWorkspace && !(e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)) return;
-        if ((viewingKey is Key.I or Key.Oem5 or Key.G or Key.O or Key.OemOpenBrackets or Key.OemCloseBrackets) && ViewInputBlocked) return;
-        if ((viewingKey is Key.I or Key.Oem5 or Key.G or Key.O) && Keyboard.Modifiers != ModifierKeys.None && !(e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)) return;
-        if (viewingKey == Key.Oem5) { if (startsBeforeKey) BeginHoldingBefore(); e.Handled = true; return; }
-        if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) OpenClicked(sender, e);
-        else if (viewingKey == Key.O && Keyboard.Modifiers == ModifierKeys.None) { ToggleMaskOverlayShortcut(); e.Handled = true; }
-        else if (viewingKey == Key.OemOpenBrackets && Keyboard.Modifiers == ModifierKeys.None) { StepLocalRadiusShortcut(false); e.Handled = true; }
-        else if (viewingKey == Key.OemCloseBrackets && Keyboard.Modifiers == ModifierKeys.None) { StepLocalRadiusShortcut(true); e.Handled = true; }
-        else if (viewingKey == Key.OemOpenBrackets && Keyboard.Modifiers == ModifierKeys.Shift) { StepLocalFeatherShortcut(false); e.Handled = true; }
-        else if (viewingKey == Key.OemCloseBrackets && Keyboard.Modifiers == ModifierKeys.Shift) { StepLocalFeatherShortcut(true); e.Handled = true; }
-        else if (e.Key == Key.F) FitClicked(sender, e);
-        else if (e.Key == Key.D1) ActualClicked(sender, e);
-        else if (e.Key is Key.Add or Key.OemPlus) ZoomInClicked(sender, e);
-        else if (e.Key is Key.Subtract or Key.OemMinus) ZoomOutClicked(sender, e);
-        else if (viewingKey == Key.I) InfoClicked(sender, e);
-        else if (viewingKey == Key.G) { ToggleGray50Clicked(sender, e); e.Handled = true; }
+        if (e.Key == Key.C && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
+        if (e.Key == Key.V && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
+        if (e.Key == Key.R && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { RequestReset(new(EditorResetKind.All)); e.Handled = true; return; }
+        if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoExpose) AutoExposureClicked(sender, e); e.Handled = true; return; }
+        if (e.Key == Key.O && mods == ModifierKeys.Control) { OpenClicked(sender, e); e.Handled = true; return; }
+        if (ShowsPhotoWorkspace && !ViewInputBlocked)
+        {
+            if ((e.Key is Key.D0 or Key.NumPad0) && mods == ModifierKeys.Control) { FitClicked(sender, e); e.Handled = true; return; }
+            if ((e.Key is Key.D1 or Key.NumPad1) && mods == ModifierKeys.Control) { ActualClicked(sender, e); e.Handled = true; return; }
+            if ((e.Key is Key.Add or Key.OemPlus) && (mods == ModifierKeys.Control || mods == (ModifierKeys.Control | ModifierKeys.Shift))) { ZoomInClicked(sender, e); e.Handled = true; return; }
+            if ((e.Key is Key.Subtract or Key.OemMinus) && mods == ModifierKeys.Control) { ZoomOutClicked(sender, e); e.Handled = true; return; }
+        }
+
+        if (ViewInputBlocked || ProcessingPopup.IsOpen || HistogramPopup.IsOpen) return;
+        if (mods is not ModifierKeys.None and not ModifierKeys.Shift) return;
+        var shift = mods == ModifierKeys.Shift;
+
+        if (viewingKey == Key.Tab)
+        {
+            if (!e.IsRepeat && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview)
+            {
+                ToggleBothSidebars();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (viewingKey == Key.G && !shift)
+        {
+            if (!e.IsRepeat) SwitchWorkspace(WorkspaceMode.Selection);
+            e.Handled = true;
+            return;
+        }
+        if (viewingKey == Key.D && !shift)
+        {
+            if (!e.IsRepeat) SwitchWorkspace(WorkspaceMode.Editing);
+            e.Handled = true;
+            return;
+        }
+        if (viewingKey == Key.F && !shift)
+        {
+            if (!e.IsRepeat)
+            {
+                if (workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Preview)
+                    SwitchWorkspace(WorkspaceMode.Editing);
+                else if (previewController.Result != null)
+                    SwitchWorkspace(WorkspaceMode.Preview);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (!ShowsPhotoWorkspace) return;
+
+        if (viewingKey == Key.Space && !shift)
+        {
+            if (previewController.Result != null && !canvasController.Transform.Active)
+            {
+                BeginSpacePanState();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (!shift && (viewingKey is Key.Left or Key.Right) &&
+            !canvasController.Transform.Active && !ResultCanvas.ComparisonEnabled &&
+            !ResultCanvas.HslTargetEnabled && !ResultCanvas.WbProbeEnabled &&
+            !ResultCanvas.PointColorProbeEnabled && !ResultCanvas.MaskRangeEyedropperEnabled &&
+            Keyboard.FocusedElement is not Slider)
+        {
+            if (StepAdjacentPhoto(viewingKey == Key.Left ? -1 : 1))
+                e.Handled = true;
+            return;
+        }
+        if (viewingKey == Key.Oem5 && !shift) { if (startsBeforeKey) BeginHoldingBefore(); e.Handled = true; return; }
+        if (viewingKey == Key.O && !shift) { ToggleMaskOverlayShortcut(); e.Handled = true; return; }
+        if (viewingKey == Key.OemOpenBrackets && !shift) { StepLocalRadiusShortcut(false); e.Handled = true; return; }
+        if (viewingKey == Key.OemCloseBrackets && !shift) { StepLocalRadiusShortcut(true); e.Handled = true; return; }
+        if (viewingKey == Key.OemOpenBrackets && shift) { StepLocalFeatherShortcut(false); e.Handled = true; return; }
+        if (viewingKey == Key.OemCloseBrackets && shift) { StepLocalFeatherShortcut(true); e.Handled = true; return; }
+
+        if (e.IsRepeat) return;
+
+        if (viewingKey == Key.Z && !shift) { ToggleZoomAtHoverOrCenter(); e.Handled = true; }
+        else if (viewingKey == Key.D1 && !shift) { ActualClicked(sender, e); e.Handled = true; }
+        else if ((viewingKey is Key.Add or Key.OemPlus) && !shift) { ZoomInClicked(sender, e); e.Handled = true; }
+        else if ((viewingKey is Key.Subtract or Key.OemMinus) && !shift) { ZoomOutClicked(sender, e); e.Handled = true; }
+        else if (viewingKey == Key.I && !shift) { InfoClicked(sender, e); e.Handled = true; }
+        else if (viewingKey == Key.G && shift) { ToggleGray50Clicked(sender, e); e.Handled = true; }
+        else if (viewingKey == Key.J && !shift)
+        {
+            if (previewController.Result != null && !canvasController.Transform.Active)
+                ClippingClicked(sender, e);
+            e.Handled = true;
+        }
+        else if (viewingKey == Key.Y)
+        {
+            if (documentController.File != null && previewController.Result != null && !canvasController.Transform.Active)
+            {
+                var targetSwipe = shift;
+                if (previewController.Compare && previewController.Swipe == targetSwipe)
+                    SetComparisonMode(false, false);
+                else
+                    SetComparisonMode(true, targetSwipe);
+            }
+            e.Handled = true;
+        }
+        else if (viewingKey == Key.R && !shift) { ToggleCropShortcut(); e.Handled = true; }
+        else if (viewingKey == Key.W && !shift) { ToggleWbProbeShortcut(); e.Handled = true; }
+        else if (viewingKey == Key.Q && !shift) { ToggleSpotHealShortcut(); e.Handled = true; }
+        else if (viewingKey == Key.K && !shift) { ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush); e.Handled = true; }
+        else if (viewingKey == Key.M) { ActivateLocalMaskShortcut(shift ? LocalMaskComponentKind.RadialGradient : LocalMaskComponentKind.LinearGradient); e.Handled = true; }
+    }
+
+    internal bool StepAdjacentPhoto(int delta)
+    {
+        if (documentController.File is not { } current || documentController.Exporting ||
+            documentController.Closing || UpdateInstallationActive || canvasController.Transform.Active)
+            return false;
+        IReadOnlyList<string> ordered = workspaceController.FolderPhotoOrder;
+        var index = -1;
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(ordered[i], current))
+            {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0 && Path.GetDirectoryName(current) is { Length: > 0 } dir && Directory.Exists(dir))
+        {
+            try
+            {
+                ordered = new DirectoryInfo(dir).EnumerateFiles()
+                    .Where(child => (child.Attributes & (FileAttributes.Hidden | FileAttributes.ReparsePoint)) == 0)
+                    .Where(child => LibraryEntry.IsImage(child.FullName))
+                    .OrderBy(child => child.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(child => child.FullName)
+                    .ToArray();
+                for (var i = 0; i < ordered.Count; i++)
+                {
+                    if (StringComparer.OrdinalIgnoreCase.Equals(ordered[i], current))
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+        var nextIndex = index + delta;
+        if (index < 0 || nextIndex < 0 || nextIndex >= ordered.Count) return false;
+        CancelParameterInputs();
+        CancelViewingInput();
+        if (!SaveEdits()) return false;
+        var nextPath = ordered[nextIndex];
+        var thumb = workspaceController.BrowsedFolder?.Photos.FirstOrDefault(p => StringComparer.OrdinalIgnoreCase.Equals(p.Path, nextPath))?.Thumbnail;
+        OpenFile(nextPath, thumb);
+        return true;
+    }
+
+    internal void ToggleCropShortcut()
+    {
+        if (documentController.File == null || previewController.Result == null ||
+            documentController.Exporting || documentController.Closing || inspectorController.PendingAllReset != null)
+            return;
+        if (canvasController.Transform.Active)
+        {
+            if (canvasController.Transform.Tool == TransformTool.Geometry && !GeometryEditor.ShowPerspective)
+            {
+                _ = ResolveTransformDraft();
+                RefreshControls();
+                return;
+            }
+        }
+        if (workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Editing)
+            SwitchWorkspace(WorkspaceMode.Editing);
+        if (!ShowsInspector)
+        {
+            workspaceController.WorkspaceLayout.ShowInspector();
+            RefreshWorkspace();
+        }
+        GeometryCategoryClicked(this, new RoutedEventArgs());
+    }
+
+    internal void ToggleWbProbeShortcut()
+    {
+        if (documentController.File == null || previewController.Result == null ||
+            documentController.Exporting || documentController.Closing || inspectorController.PendingAllReset != null)
+            return;
+        if (canvasController.CanvasProbes.IsWhiteBalance)
+        {
+            SetWbProbeMode(false);
+            return;
+        }
+        if (workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Editing)
+            SwitchWorkspace(WorkspaceMode.Editing);
+        if (!ShowsInspector)
+        {
+            workspaceController.WorkspaceLayout.ShowInspector();
+            RefreshWorkspace();
+        }
+        SelectTool(EditorAdjustmentTool.WhiteBalance);
+        if (CanUseWbProbe)
+            SetWbProbeMode(true);
     }
 
     private void ExportJpegClicked(object sender, RoutedEventArgs e) => Export(ExportFormat.Jpeg);

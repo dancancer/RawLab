@@ -116,15 +116,35 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                     Assert.Empty(Directory.GetFiles(cacheDir, "*", SearchOption.AllDirectories));
                 }
 
-                // 2. Collapsed tool header summaries show when collapsed & modified, and hide when expanded
-                window.SelectGroupForTests(EditorAdjustmentGroup.Light);
-                window.SelectToolForTests(EditorAdjustmentTool.Exposure);
-                Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
-                Assert.Equal("+18%", window.GetToolSummaryText(EditorAdjustmentTool.Highlights));
+                // 2. Single-parameter items render inline without collapsible headers, while multi-parameter tools show collapsed summaries
+                void EnsureGroupOpen(EditorAdjustmentGroup g)
+                {
+                    if (window.ExpandedGroup != g)
+                        window.SelectGroupForTests(g);
+                    window.UpdateLayout();
+                }
 
-                window.SelectToolForTests(EditorAdjustmentTool.Highlights);
-                Assert.Equal("+0.70 EV", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
-                Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Highlights));
+                EnsureGroupOpen(EditorAdjustmentGroup.Light);
+                Assert.False(window.WorkspaceTools[EditorAdjustmentTool.Exposure].Button.IsVisible);
+                Assert.False(window.WorkspaceTools[EditorAdjustmentTool.Highlights].Button.IsVisible);
+                Assert.True(window.GetParameterRowForTests(EditorAdjustmentTool.Exposure).IsVisible);
+                Assert.True(window.GetParameterRowForTests(EditorAdjustmentTool.Highlights).IsVisible);
+
+                EnsureGroupOpen(EditorAdjustmentGroup.Color);
+                Assert.False(window.WorkspaceTools[EditorAdjustmentTool.Saturation].Button.IsVisible);
+                Assert.False(window.WorkspaceTools[EditorAdjustmentTool.Vibrance].Button.IsVisible);
+                Assert.True(window.GetParameterRowForTests(EditorAdjustmentTool.Saturation).IsVisible);
+                Assert.True(window.GetParameterRowForTests(EditorAdjustmentTool.Vibrance).IsVisible);
+
+                EnsureGroupOpen(EditorAdjustmentGroup.Effects);
+                Assert.False(window.WorkspaceTools[EditorAdjustmentTool.Clarity].Button.IsVisible);
+                Assert.True(window.GetParameterRowForTests(EditorAdjustmentTool.Clarity).IsVisible);
+                window.SelectToolForTests(EditorAdjustmentTool.Grain);
+                Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Grain));
+                Assert.Equal("+40", window.GetToolSummaryText(EditorAdjustmentTool.Halation));
+                window.SelectToolForTests(EditorAdjustmentTool.Halation);
+                Assert.Equal("+35", window.GetToolSummaryText(EditorAdjustmentTool.Grain));
+                Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Halation));
 
                 // 3. Secondary "精细调整" progressive disclosures auto-expand when secondary params are non-default,
                 //    and manually collapsing them stays collapsed when dragging/adjusting primary sliders.
@@ -191,12 +211,12 @@ public sealed class WaveBIaAndDegradedLookWpfTests
 
                 // 5. Live adjustment while look is degraded renders via real UI commit and preserves missing look identity
                 window.SetInspectorExpansionModeForTests(InspectorExpansionMode.Exclusive);
-                window.SelectToolForTests(EditorAdjustmentTool.Exposure);
-                window.OrdinaryParameter.Number.Text = "1.15";
-                Assert.True(window.OrdinaryParameter.Commit());
+                EnsureGroupOpen(EditorAdjustmentGroup.Light);
+                var exposureRow = window.GetParameterRowForTests(EditorAdjustmentTool.Exposure);
+                Assert.True(exposureRow.IsVisible);
+                exposureRow.Number.Text = "1.15";
+                Assert.True(exposureRow.Commit());
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && Math.Abs(window.Settings[Parameter.Exposure] - 1.15) < 1e-6, TimeSpan.FromSeconds(30));
-                window.SelectToolForTests(EditorAdjustmentTool.Highlights);
-                Assert.Equal("+1.15 EV", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
                 Assert.Equal(missingLutPath, window.CurrentLut);
                 Assert.Equal(Visibility.Visible, window.LookDegradedBanner.Visibility);
                 Assert.False(window.ExportJpeg.IsEnabled);
@@ -208,6 +228,63 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Equal(1.15, window.Settings[Parameter.Exposure], precision: 6);
                 Assert.Equal(Visibility.Collapsed, window.LookDegradedBanner.Visibility);
                 Assert.True(window.ExportJpeg.IsEnabled);
+
+                // 7. Lightroom zoom floor, Tab dual-panel collapse, K/M/Shift+M/Q tool shortcuts, and canvas right-click menu
+                var vp = new Viewport();
+                vp.SetSourceSize(4000, 3000);
+                _ = vp.Project(new Size(800, 600), new Size(4000, 3000), new DpiScale(1, 1), 0);
+                Assert.False(vp.IsZoomed);
+                vp.MagnifyClampedToFit(0.5);
+                Assert.False(vp.IsZoomed);
+                Assert.Equal(1.0, vp.Zoom, precision: 6);
+                vp.ActualAt(new Point(400, 300), new Rect(0, 0, 800, 600));
+                Assert.True(vp.ActualPixels && vp.IsZoomed);
+                vp.MagnifyClampedToFit(0.1);
+                Assert.False(vp.ActualPixels);
+                Assert.False(vp.IsZoomed);
+                Assert.Equal(1.0, vp.Zoom, precision: 6);
+
+                var wideLayout = new WorkspaceLayout();
+                Assert.Equal(LibraryPresentation.Docked, wideLayout.LibraryAt(1320));
+                Assert.True(wideLayout.ShowsInspector(true));
+                wideLayout.ToggleBothPanels(1320, hasPhoto: true);
+                Assert.Equal(LibraryPresentation.Hidden, wideLayout.LibraryAt(1320));
+                Assert.False(wideLayout.ShowsInspector(true));
+                wideLayout.ToggleBothPanels(1320, hasPhoto: true);
+                Assert.Equal(LibraryPresentation.Docked, wideLayout.LibraryAt(1320));
+                Assert.True(wideLayout.ShowsInspector(true));
+
+                Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
+                window.ToggleBothSidebars();
+                Assert.Equal(Visibility.Collapsed, window.LibraryPanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.AdjustmentPanel.Visibility);
+                window.ToggleBothSidebars();
+                Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
+
+                window.ActivateLocalMaskShortcut(LocalMaskComponentKind.Brush);
+                Assert.Equal(EditorToolMode.LocalMasks, window.ToolMode);
+                Assert.Equal(LocalMaskComponentKind.Brush, window.MaskEditor.SelectedComponentKind);
+                window.ActivateLocalMaskShortcut(LocalMaskComponentKind.LinearGradient);
+                Assert.Equal(LocalMaskComponentKind.LinearGradient, window.MaskEditor.SelectedComponentKind);
+                window.ActivateLocalMaskShortcut(LocalMaskComponentKind.RadialGradient);
+                Assert.Equal(LocalMaskComponentKind.RadialGradient, window.MaskEditor.SelectedComponentKind);
+                window.ActivateLocalMaskShortcut(LocalMaskComponentKind.RadialGradient);
+                Assert.NotEqual(EditorToolMode.LocalMasks, window.ToolMode);
+
+                window.ToggleSpotHealShortcut();
+                Assert.Equal(EditorToolMode.SpotHeal, window.ToolMode);
+                window.ToggleSpotHealShortcut();
+                Assert.NotEqual(EditorToolMode.SpotHeal, window.ToolMode);
+
+                var canvasMenu = window.BuildCanvasContextMenu(window.ResultCanvas);
+                var headers = canvasMenu.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).ToArray();
+                Assert.Contains(Loc.Text("适合窗口"), headers);
+                Assert.Contains(Loc.Text("实际像素 · 100%"), headers);
+                Assert.Contains(Loc.Text("撤销"), headers);
+                Assert.Contains(Loc.Text("自动调整曝光"), headers);
+                Assert.Contains(Loc.Text("重置全部调整…"), headers);
+                Assert.Contains(Loc.Text("裁切"), headers);
+                Assert.Contains(Loc.Text("导出"), headers);
             }
             finally
             {

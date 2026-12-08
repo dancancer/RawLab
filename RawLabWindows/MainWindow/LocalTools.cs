@@ -72,6 +72,57 @@ public partial class MainWindow
     private void SpotHealToolClicked(object sender, RoutedEventArgs e) =>
         SelectLocalToolMode(EditorToolMode.SpotHeal, keepCategoryOpen: true);
 
+    internal void ToggleSpotHealShortcut()
+    {
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
+            documentController.Settings.IsHDREditing || previewController.Result == null)
+            return;
+        if (workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Editing)
+            SwitchWorkspace(WorkspaceMode.Editing);
+        if (!ShowsInspector)
+        {
+            workspaceController.WorkspaceLayout.ShowInspector();
+            RefreshWorkspace();
+        }
+        if (inspectorController.ToolMode == EditorToolMode.SpotHeal)
+        {
+            CancelAllCanvasProbes();
+            CancelParameterInputs();
+            CancelEditGesture();
+            ExitLocalToolMode(collapseExclusiveGroup: false);
+            RefreshControls();
+            return;
+        }
+        SelectLocalToolMode(EditorToolMode.SpotHeal, keepCategoryOpen: true);
+    }
+
+    internal void ActivateLocalMaskShortcut(LocalMaskComponentKind kind)
+    {
+        if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||
+            documentController.Settings.IsHDREditing || previewController.Result == null)
+            return;
+        if (inspectorController.ToolMode == EditorToolMode.LocalMasks && MaskEditor.SelectedComponentKind == kind)
+        {
+            CancelAllCanvasProbes();
+            CancelParameterInputs();
+            CancelEditGesture();
+            ExitLocalToolMode(collapseExclusiveGroup: false);
+            RefreshControls();
+            return;
+        }
+        if (workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Editing)
+            SwitchWorkspace(WorkspaceMode.Editing);
+        if (!ShowsInspector)
+        {
+            workspaceController.WorkspaceLayout.ShowInspector();
+            RefreshWorkspace();
+        }
+        if (inspectorController.ToolMode != EditorToolMode.LocalMasks)
+            SelectLocalToolMode(EditorToolMode.LocalMasks, keepCategoryOpen: true);
+        if (inspectorController.ToolMode == EditorToolMode.LocalMasks)
+            MaskEditor.ActivateComponentKind(kind);
+    }
+
     internal void SelectLocalCategory()
     {
         if (documentController.File == null || documentController.Exporting || inspectorController.PendingAllReset != null ||

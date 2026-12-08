@@ -14,9 +14,13 @@ struct PhotoCanvas: View {
     var hslTarget: HSLTargetCanvasInput? = nil
     var hslTargetPoint: CGPoint? = nil
     var canHold = false
+    var spacePanActive = false
     var onHold: (Bool) -> Void = { _ in }
+    var onSingleClickPoint: ((CGPoint?) -> Void)? = nil
     var onDoubleClick: () -> Void = {}
     var onDoubleClickPoint: ((CGPoint?) -> Void)? = nil
+    var onSpacePanActivity: () -> Void = {}
+    var contextMenuProvider: ((CGPoint?) -> NSMenu?)? = nil
     var sourceHeight: Int? = nil
     var onPreviewSizeChange: ((Int) -> Void)? = nil
     var onActualToFitRatioChange: ((CGFloat) -> Void)? = nil
@@ -65,7 +69,8 @@ struct PhotoCanvas: View {
                                      (geometry.size.height - 2 * margin) / fitted.height))
             let factor = viewport.factor(fit: fit, displayScale: displayScale,
                                          sourceWidth: CGFloat(sourceWidth), renderedWidth: CGFloat(frame.pixelWidth))
-            let actualToFitRatio = viewport.pixelMode ? (factor / max(0.0001, viewport.magnification)) / fit : 1
+            let pixelFactor = CGFloat(sourceWidth) / max(1, CGFloat(frame.pixelWidth)) / max(1, displayScale)
+            let actualToFitRatio = pixelFactor / fit
             let previewEdge = viewport.previewLongEdge(canvas: geometry.size, displayScale: displayScale,
                 source: CGSize(width: CGFloat(sourceWidth), height: sourceHeight.map(CGFloat.init) ??
                     CGFloat(sourceWidth) * CGFloat(frame.pixelHeight) / CGFloat(max(1, frame.pixelWidth))), margin: margin)
@@ -144,7 +149,9 @@ struct PhotoCanvas: View {
                 .clipped().contentShape(Rectangle())
                 .overlay {
                     if onCropChange == nil {
+                        let zoomed = viewport.isZoomed(fitRatio: actualToFitRatio)
                         let panHandler: (CGSize) -> Void = { translation in
+                            guard viewport.isZoomed(fitRatio: actualToFitRatio) else { return }
                             if dragOrigin == nil { dragOrigin = viewport.focus }
                             viewport.moveFocus(from: dragOrigin ?? viewport.focus, translation: translation, displayed: displayedSize)
                         }
@@ -159,10 +166,10 @@ struct PhotoCanvas: View {
                             } else {
                                 anchor = CGPoint(x: 0.5, y: 0.5)
                             }
-                            viewport.zoom(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
+                            viewport.zoomClampedToFit(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
                         }
                         let scrollPanHandler: (CGSize) -> Void = { delta in
-                            if viewport.pixelMode || viewport.magnification > 1.001 {
+                            if viewport.isZoomed(fitRatio: actualToFitRatio) {
                                 viewport.panBy(delta: delta, displayed: displayedSize)
                             }
                         }
@@ -173,12 +180,18 @@ struct PhotoCanvas: View {
                                 excludedRects: labelRects + (beforeFrame != nil && split != nil ?
                                     [CGRect(x: sourceBounds.minX, y: sourceBounds.minY,
                                         width: sourceBounds.width * (split?.wrappedValue ?? 0) + 12, height: sourceBounds.height)] : []),
-                                target: hslTarget, pinMode: inspectionPinMode, canHold: canHold, onHold: onHold,
-                                onPan: panHandler, onPanEnd: panEndHandler, onDoubleClick: onDoubleClick,
+                                target: hslTarget, pinMode: inspectionPinMode,
+                                isZoomed: zoomed, spacePanActive: spacePanActive,
+                                canHold: canHold, onHold: onHold,
+                                onPan: panHandler, onPanEnd: panEndHandler,
+                                onSingleClickPoint: onSingleClickPoint,
+                                onDoubleClick: onDoubleClick,
                                 onDoubleClickPoint: onDoubleClickPoint,
+                                onSpacePanActivity: onSpacePanActivity,
                                 onMagnify: magnifyHandler,
                                 onScrollPan: scrollPanHandler,
-                                onHover: onInspectionHover, onPin: onInspectionPin)
+                                onHover: onInspectionHover, onPin: onInspectionPin,
+                                contextMenuProvider: contextMenuProvider)
                         }
                     }
                 }

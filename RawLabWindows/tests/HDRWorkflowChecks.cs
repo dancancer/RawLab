@@ -36,17 +36,17 @@ internal static class HDRWorkflowChecks
         var window = TestWindowState.CreateIsolatedWindow(root);
         Adjustments Settings() => window.Settings;
         HDRRenderedPair Frame() => window.CurrentResult!.HDR!;
-        void SelectRenditionTool(EditorAdjustmentTool tool)
+        ParameterRow SelectRenditionTool(EditorAdjustmentTool tool)
         {
-            var button = window.WorkspaceTools[tool].Button;
-            check(button.IsVisible && button.IsEnabled, "Inline HDR rendition tool is reachable: " + tool);
-            WpfTestHost.Click(button);
+            check(!window.WorkspaceTools[tool].Button.IsVisible, "Single-parameter HDR rendition tool has no collapsible button: " + tool);
             window.UpdateLayout();
+            var row = window.GetParameterRowForTests(tool);
+            check(row.IsVisible && row.IsEnabled, "Inline HDR rendition row is directly visible: " + tool);
+            return row;
         }
         void Edit(EditorAdjustmentTool tool, string value)
         {
-            SelectRenditionTool(tool);
-            var row = window.OrdinaryParameter;
+            var row = SelectRenditionTool(tool);
             check(row.IsVisible && row.IsEnabled && row.Number.IsEnabled, "Visible inline rendition control accepts " + tool);
             row.Number.Text = value;
             check(row.Commit(), "Visible inline rendition control commits " + tool);
@@ -66,9 +66,9 @@ internal static class HDRWorkflowChecks
                   window.CurrentToolForTests == EditorAdjustmentTool.HdrPeakLimit &&
                   window.ToolsScroller.IsVisible,
                 "HDR rendition menu routes to the inline 7th inspector group instead of a modal dialog");
-            SelectRenditionTool(EditorAdjustmentTool.HdrSdrExposure);
-            window.OrdinaryParameter.Number.Text = "-1.5";
-            window.OrdinaryParameter.CancelInput();
+            var exposureRenditionRow = SelectRenditionTool(EditorAdjustmentTool.HdrSdrExposure);
+            exposureRenditionRow.Number.Text = "-1.5";
+            exposureRenditionRow.CancelInput();
             check(Settings().HDR == originalHDR, "Cancelling inline rendition edit preserves HDR settings");
             Edit(EditorAdjustmentTool.HdrSdrExposure, "-1.5");
             var baseEdited = Frame();
@@ -125,15 +125,22 @@ internal static class HDRWorkflowChecks
         HDRRenderedPair Frame() => window.CurrentResult!.HDR!;
         void Select(EditorAdjustmentTool tool)
         {
-            var button = window.Tools.Children.OfType<Button>().Single(item =>
-                AutomationProperties.GetAutomationId(item) == tool.ToString());
-            if (!button.IsVisible) {
-                var groups = window.GroupButtons;
-                var group = groups[EditorAdjustmentRules.GroupFor(tool)];
-                check(group.IsVisible && group.IsEnabled,"HDR tool group is reachable: "+tool);
+            var targetGroup = EditorAdjustmentRules.GroupFor(tool);
+            if (window.ExpandedGroup != targetGroup)
+            {
+                var group = window.GroupButtons[targetGroup];
+                check(group.IsVisible && group.IsEnabled, "HDR tool group is reachable: " + tool);
                 WpfTestHost.Click(group);
                 window.UpdateLayout();
             }
+            if (InspectorExpansionRules.IsInlineSingleParameter(tool))
+            {
+                var row = window.GetParameterRowForTests(tool);
+                check(row.IsVisible && row.IsEnabled, "HDR inline parameter row is directly visible: " + tool);
+                return;
+            }
+            var button = window.Tools.Children.OfType<Button>().Single(item =>
+                AutomationProperties.GetAutomationId(item) == tool.ToString());
             check(button.IsVisible && button.IsEnabled,"HDR tool button is reachable: "+tool);
             WpfTestHost.Click(button);
             window.UpdateLayout();
@@ -196,7 +203,7 @@ internal static class HDRWorkflowChecks
             }) {
                 var before = Frame();
                 Select(tool);
-                Commit(window.OrdinaryParameter,amount);
+                Commit(window.GetParameterRowForTests(tool),amount);
                 check(!Frame().HDR.RGB.SequenceEqual(before.HDR.RGB),"HDR detail changes the rendered master: "+tool);
             }
             var beforeDenoise = Frame();
@@ -778,21 +785,26 @@ internal static class HDRWorkflowChecks
                 (EditorAdjustmentTool.Shadows,Parameter.Shadows,30d),
                 (EditorAdjustmentTool.Contrast,Parameter.Contrast,25d),
                 (EditorAdjustmentTool.Saturation,Parameter.Saturation,-10d)}) {
-                var button=tools[tool].Button;check(button.IsEnabled,"HDR tool is enabled: "+tool);
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                window.OrdinaryParameter.Number.Text=value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                check(window.OrdinaryParameter.Commit(),"HDR parameter commits through the visible editor: "+tool);Ready(window);
+                var groupBtn = window.GroupButtons[EditorAdjustmentRules.GroupFor(tool)];
+                if (window.ExpandedGroup != EditorAdjustmentRules.GroupFor(tool)) WpfTestHost.Click(groupBtn);
+                window.UpdateLayout();
+                var row = window.GetParameterRowForTests(tool);
+                check(row.IsVisible && row.IsEnabled,"HDR inline row is enabled: "+tool);
+                row.Number.Text=value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                check(row.Commit(),"HDR parameter commits through the visible editor: "+tool);Ready(window);
                 check(Math.Abs(window.Settings[parameter]-ParameterSpec.All[(int)parameter].ToCanonical(value))<1e-9,"HDR record receives the edited value: "+tool);
             }
             foreach (var (tool, parameter, value) in new[] {
                 (EditorAdjustmentTool.BlackPoint, ToneControlParameter.BlackPoint, -25d),
                 (EditorAdjustmentTool.WhitePoint, ToneControlParameter.WhitePoint, 50d)
             }) {
-                var button = tools[tool].Button;
-                check(button.IsEnabled, "HDR tone tool is enabled: " + tool);
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                window.OrdinaryParameter.Number.Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                check(window.OrdinaryParameter.Commit(), "HDR tone commits through the visible editor: " + tool); Ready(window);
+                var groupBtn = window.GroupButtons[EditorAdjustmentRules.GroupFor(tool)];
+                if (window.ExpandedGroup != EditorAdjustmentRules.GroupFor(tool)) WpfTestHost.Click(groupBtn);
+                window.UpdateLayout();
+                var row = window.GetParameterRowForTests(tool);
+                check(row.IsVisible && row.IsEnabled, "HDR inline tone row is enabled: " + tool);
+                row.Number.Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                check(row.Commit(), "HDR tone commits through the visible editor: " + tool); Ready(window);
                 var active = window.Settings;
                 check(active.EditingToneValue(parameter) == value && active.ToneControls[parameter] == 0 &&
                     active.HDR!.ProcessingVersion == 2, "HDR tone changes the active record: " + tool);

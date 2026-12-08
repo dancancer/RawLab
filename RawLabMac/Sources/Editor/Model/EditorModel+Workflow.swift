@@ -484,6 +484,17 @@ extension EditorModel {
         else { action() }
     }
 
+    var canResetAllAdjustments: Bool {
+        file != nil && !busy && !exporting && !lookLibraryBusy && !geometryDraftDeparturePending &&
+            resetConfirmation == nil && resetReturnTool == nil && adjustmentSheet == nil &&
+            (isAdjustmentModified(.all) || geometryDraftHasChanges)
+    }
+
+    var canAutoExposure: Bool {
+        file != nil && result != nil && !importing && !autoExposing && !exporting &&
+            !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+    }
+
     func requestAdjustmentReset(_ scope: EditorResetScope) {
         cancelHSLTarget()
         cancelCurveTarget()
@@ -689,18 +700,29 @@ extension EditorModel {
     func confirmApplySettings(to url: URL, directory: Bool) {
         guard canApplySettings, adjustmentSheet == nil, let file else { return }
         do {
-            let sourcePath = file.resolvingSymlinksInPath().standardizedFileURL.path
-            let targets = (directory ? try DirectoryContents.read(url).photos : [url])
-                .filter { $0.resolvingSymlinksInPath().standardizedFileURL.path != sourcePath }
-            guard !targets.isEmpty else { throw RenderError.failed(L10n.text("没有可处理目标，请重新选择照片。")) }
-            guard ParameterValueField.resolvePendingInputs(), saveEdits() else { return }
-            adjustmentSheetPayload = try MacAdjustmentTransfer.capture(scope: .standard(isHDR: settings.isHDREditing),
-                snapshot: editState(settings: settings), context: adjustmentTransferContext(for: file))
-            adjustmentSheetTargets = targets
-            adjustmentSheetExcludedSource = sourcePath
-            pendingAdjustmentHistory = nil
-            adjustmentSheetInCollection = false; adjustmentSheet = .paste
+            let targets = directory ? try DirectoryContents.read(url).photos : [url]
+            try presentApplySettings(to: targets, sourceFile: file)
         } catch { self.error = error.localizedDescription }
+    }
+
+    func confirmApplySettings(to urls: [URL]) {
+        guard canApplySettings, adjustmentSheet == nil, let file else { return }
+        do {
+            try presentApplySettings(to: urls, sourceFile: file)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func presentApplySettings(to rawTargets: [URL], sourceFile: URL) throws {
+        let sourcePath = sourceFile.resolvingSymlinksInPath().standardizedFileURL.path
+        let targets = rawTargets.filter { $0.resolvingSymlinksInPath().standardizedFileURL.path != sourcePath }
+        guard !targets.isEmpty else { throw RenderError.failed(L10n.text("没有可处理目标，请重新选择照片。")) }
+        guard ParameterValueField.resolvePendingInputs(), saveEdits() else { return }
+        adjustmentSheetPayload = try MacAdjustmentTransfer.capture(scope: .standard(isHDR: settings.isHDREditing),
+            snapshot: editState(settings: settings), context: adjustmentTransferContext(for: sourceFile))
+        adjustmentSheetTargets = targets
+        adjustmentSheetExcludedSource = sourcePath
+        pendingAdjustmentHistory = nil
+        adjustmentSheetInCollection = false; adjustmentSheet = .paste
     }
 
     func prepareBatch() -> Bool {

@@ -195,6 +195,40 @@ extension EditorModel {
         }
     }
 
+    func activateLocalMaskTool(kind: LocalMaskComponentKind) {
+        guard !settings.isHDREditing else { return }
+        if localEditMode == .localMasks && selectedMaskComponent?.kind == kind {
+            selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            return
+        }
+        let enterAndSelect = { [weak self] in
+            guard let self, !self.settings.isHDREditing else { return }
+            self.selectLocalEditMode(.localMasks, restoreExpansion: false, keepCategoryOpen: true)
+            if self.selectedMaskComponent?.kind == kind { return }
+            if let layer = self.selectedMaskLayer,
+               let match = layer.components.first(where: { $0.kind == kind }) {
+                self.selectedMaskComponentID = match.id
+                if kind != .luminanceRange && kind != .colorRange {
+                    self.maskRangeEyedropperEnabled = false
+                }
+                return
+            }
+            if let matchLayer = self.settings.localMaskSettings.layers.first(where: { layer in
+                layer.components.contains { $0.kind == kind }
+            }), let matchComp = matchLayer.components.first(where: { $0.kind == kind }) {
+                self.selectMaskLayer(id: matchLayer.id)
+                self.selectedMaskComponentID = matchComp.id
+                return
+            }
+            _ = self.createMaskLayer(kind: kind)
+        }
+        if geometryDraft != nil {
+            requestLeavingGeometryDraft(enterAndSelect)
+        } else {
+            enterAndSelect()
+        }
+    }
+
     func resetAllLocalAdjustments() {
         guard !settings.isHDREditing,
               !settings.localMaskSettings.isEmpty || !settings.spotHealSettings.isEmpty else { return }

@@ -6,13 +6,62 @@ struct PhotoViewport: Equatable {
     private(set) var pixelMode = false
     var focus = CGPoint(x: 0.5, y: 0.5)
     mutating func fit() { self = PhotoViewport() }
-    mutating func actualPixels() { magnification = 1; pixelMode = true }
+    mutating func actualPixels(anchor: CGPoint? = nil) {
+        magnification = 1
+        pixelMode = true
+        if let anchor, anchor.x.isFinite, anchor.y.isFinite {
+            focus = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
+        }
+    }
     mutating func toggleActualPixels(anchor: CGPoint? = nil) {
         if pixelMode || magnification != 1 { fit() }
         else {
-            actualPixels()
-            if let anchor, anchor.x.isFinite, anchor.y.isFinite {
-                focus = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
+            actualPixels(anchor: anchor)
+        }
+    }
+    func effectiveZoom(fitRatio: CGFloat = 1) -> CGFloat {
+        let scale = pixelMode && fitRatio.isFinite && fitRatio > 0 ? fitRatio : 1
+        return magnification * scale
+    }
+    func isZoomed(fitRatio: CGFloat = 1) -> Bool {
+        pixelMode || effectiveZoom(fitRatio: fitRatio) > 1.005
+    }
+    mutating func zoomClampedToFit(by multiplier: CGFloat, anchor: CGPoint? = nil, fitRatio: CGFloat = 1) {
+        guard multiplier.isFinite, multiplier > 0 else { return }
+        let scale = pixelMode && fitRatio.isFinite && fitRatio > 0 ? fitRatio : 1
+        let oldEffective = magnification * scale
+        let maxEffective = max(16, scale * 16)
+        let rawEffective = oldEffective * multiplier
+        if multiplier < 1 {
+            if rawEffective <= 1.005 {
+                fit()
+                return
+            }
+            let nextEffective = min(maxEffective, rawEffective)
+            focus = Self.zoomOutFocus(from: focus, oldEffectiveZoom: oldEffective, newEffectiveZoom: nextEffective)
+            if pixelMode && scale > 1 && nextEffective < scale * 0.999 {
+                pixelMode = false
+                magnification = nextEffective
+            } else if pixelMode {
+                magnification = nextEffective / scale
+            } else {
+                magnification = nextEffective
+            }
+        } else if multiplier > 1 {
+            let floorEffective: CGFloat = pixelMode && scale < 1 ? scale : 1
+            let nextEffective = min(maxEffective, max(floorEffective, rawEffective))
+            if nextEffective > oldEffective, let anchor, anchor.x.isFinite, anchor.y.isFinite {
+                let clamped = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
+                let ratio = oldEffective / nextEffective
+                focus = CGPoint(
+                    x: min(1, max(0, clamped.x - (clamped.x - focus.x) * ratio)),
+                    y: min(1, max(0, clamped.y - (clamped.y - focus.y) * ratio))
+                )
+            }
+            if pixelMode {
+                magnification = nextEffective / scale
+            } else {
+                magnification = nextEffective
             }
         }
     }
