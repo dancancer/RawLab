@@ -33,6 +33,13 @@ internal object SettingsCacheCleaner {
         return runCatching { EditedPhotoPreviewCache.shared(editedPreviewsDir).clear() }.getOrDefault(0L)
     }
 
+    private data class ImportedCopyCandidate(
+        val file: File,
+        val canonicalFile: Path,
+        val canonicalParent: Path,
+        val isSystemPhotoImport: Boolean,
+    )
+
     fun inspectLocalImportedCopiesBytes(
         cacheDir: File,
         journalRoot: File? = null,
@@ -50,17 +57,34 @@ internal object SettingsCacheCleaner {
         journalRoot: File? = null,
         protectedFiles: Iterable<File> = emptyList(),
         includeSystemPhotoImports: Boolean = true,
+    ): Long = clearLocalImportedCopiesInternal(
+        cacheDir = cacheDir,
+        journalRoot = journalRoot,
+        protectedFiles = protectedFiles,
+        includeSystemPhotoImports = includeSystemPhotoImports,
+    )
+
+    internal fun clearLocalImportedCopiesInternal(
+        cacheDir: File,
+        journalRoot: File? = null,
+        protectedFiles: Iterable<File> = emptyList(),
+        includeSystemPhotoImports: Boolean = true,
+        afterDiskEnumeration: (() -> Unit)? = null,
+        beforeDelete: ((File) -> Unit)? = null,
     ): Long {
-        val files = listCleanableImportedCopyFiles(
+        val candidates = scanCleanableImportedCopyCandidates(
             cacheDir = cacheDir,
             journalRoot = journalRoot,
             protectedFiles = protectedFiles,
             includeSystemPhotoImports = includeSystemPhotoImports,
+            afterDiskEnumeration = afterDiskEnumeration,
         )
         var freed = 0L
-        for (file in files) {
-            val len = file.length()
-            if (file.delete() || !file.exists()) {
+        for (candidate in candidates) {
+            beforeDelete?.invoke(candidate.file)
+            if (!isCandidateStillCleanable(candidate, journalRoot, protectedFiles)) continue
+            val len = candidate.file.length()
+            if (candidate.file.delete() || !candidate.file.exists()) {
                 freed += len
             }
         }
@@ -104,41 +128,75 @@ internal object SettingsCacheCleaner {
         journalRoot: File? = null,
         protectedFiles: Iterable<File> = emptyList(),
         includeSystemPhotoImports: Boolean = true,
-    ): List<File> {
-        val cacheRoot = canonicalDirectoryPath(cacheDir) ?: return emptyList()
-        val protectedPaths = resolveProtectedPaths(journalRoot, protectedFiles) ?: return emptyList()
-        val activeStreams = WorkingCopy.activePaths()
-        val activePreviewDirs = EditedPhotoPreviews.activeWorkingDirectories()
-        val candidates = ArrayList<File>()
+        afterDiskEnumeration: (() -> Unit)? = null,
+    ): List<File> = scanCleanableImportedCopyCandidates(
+        cacheDir = cacheDir,
+        journalRoot = journalRoot,
+        protectedFiles = protectedFiles,
+        includeSystemPhotoImports = includeSystemPhotoImports,
+        afterDiskEnumeration = afterDiskEnumeration,
+    ).map { it.file }
 
+    private fun scanCleanableImportedCopyCandidates(
+        cacheDir: File,
+        journalRoot: File?,
+        protectedFiles: Iterable<File>,
+        includeSystemPhotoImports: Boolean,
+        afterDiskEnumeration: (() -> Unit)? = null,
+    ): List<ImportedCopyCandidate> {
+        val cacheRoot = canonicalDirectoryPath(cacheDir) ?: return emptyList()
+        val discovered = ArrayList<ImportedCopyCandidate>()
+
+        // Step 1: Enumerate disk files FIRST so any concurrent import/retain started before or during listFiles()
+        // is guaranteed to be visible in the live registries read in Step 2 (eliminating snapshot-then-listFiles TOCTOU).
         for (child in cacheDir.listFiles().orEmpty()) {
             if (!RAWLAB_WORKING_DIR.matches(child.name)) continue
             val subRoot = canonicalOwnedSubdirectory(child, cacheRoot) ?: continue
-            if (subRoot in activePreviewDirs) continue
             for (file in child.listFiles().orEmpty()) {
                 if (!IMPORTED_COPY_NAME.matches(file.name)) continue
                 val canonical = canonicalRegularFile(file, subRoot) ?: continue
-                if (canonical !in protectedPaths && canonical !in activeStreams) {
-                    candidates += file
-                }
+                discovered += ImportedCopyCandidate(file, canonical, subRoot, isSystemPhotoImport = false)
             }
         }
 
-        if (includeSystemPhotoImports && !SystemPhotoStore.isRetaining()) {
+        if (includeSystemPhotoImports) {
             val importsDir = File(cacheDir, "system-photo-imports")
             val subRoot = canonicalOwnedSubdirectory(importsDir, cacheRoot)
             if (subRoot != null) {
                 for (file in importsDir.listFiles().orEmpty()) {
                     if (!file.name.startsWith("raw-")) continue
                     val canonical = canonicalRegularFile(file, subRoot) ?: continue
-                    if (canonical !in protectedPaths && canonical !in activeStreams) {
-                        candidates += file
-                    }
+                    discovered += ImportedCopyCandidate(file, canonical, subRoot, isSystemPhotoImport = true)
                 }
             }
         }
 
-        return candidates
+        afterDiskEnumeration?.invoke()
+        if (discovered.isEmpty()) return emptyList()
+
+        // Step 2: Read live active/protected registries AFTER disk enumeration.
+        val protectedPaths = resolveProtectedPaths(journalRoot, protectedFiles) ?: return emptyList()
+        val activePreviewDirs = EditedPhotoPreviews.activeWorkingDirectories()
+        val retainingSystemPhoto = SystemPhotoStore.isRetaining()
+
+        return discovered.filter { candidate ->
+            !(candidate.isSystemPhotoImport && retainingSystemPhoto) &&
+                candidate.canonicalParent !in activePreviewDirs &&
+                !WorkingCopy.isActive(candidate.canonicalFile, candidate.canonicalParent) &&
+                candidate.canonicalFile !in protectedPaths
+        }
+    }
+
+    private fun isCandidateStillCleanable(
+        candidate: ImportedCopyCandidate,
+        journalRoot: File?,
+        protectedFiles: Iterable<File>,
+    ): Boolean {
+        if (candidate.isSystemPhotoImport && SystemPhotoStore.isRetaining()) return false
+        if (candidate.canonicalParent in EditedPhotoPreviews.activeWorkingDirectories()) return false
+        if (WorkingCopy.isActive(candidate.canonicalFile, candidate.canonicalParent)) return false
+        val protectedPaths = resolveProtectedPaths(journalRoot, protectedFiles) ?: return false
+        return candidate.canonicalFile !in protectedPaths
     }
 
     private fun resolveProtectedPaths(

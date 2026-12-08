@@ -160,7 +160,8 @@ public partial class MainWindow
     internal static bool ConsumesHorizontalArrowKey(DependencyObject? focused) =>
         IsInteractivePopupOrTextFocus(focused) ||
         AnyFocusAncestor(focused, static node =>
-            node is TreeView or TreeViewItem or Slider or ScrollBar or ComboBox or ComboBoxItem or
+            node is TreeView or TreeViewItem or Selector or ListBoxItem or Expander or TabItem or
+                    Slider or ScrollBar or ComboBox or ComboBoxItem or
                     MenuBase or MenuItem or TextBoxBase or PasswordBox or GridSplitter or
                     ColorGradingWheelControl or ToneCurveCanvas or HslPanel);
 
@@ -183,6 +184,9 @@ public partial class MainWindow
         return !IsInteractiveSpaceConsumer(focused) && !IsInteractiveSpaceConsumer(source);
     }
 
+    internal ModifierKeys? ModifierKeysOverrideForTests { get; set; }
+    private ModifierKeys CurrentKeyboardModifiers => ModifierKeysOverrideForTests ?? Keyboard.Modifiers;
+
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         // 编辑区已禁用；让横幅和菜单继续收到 Tab、Enter、空格等标准导航键。
@@ -198,7 +202,7 @@ public partial class MainWindow
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control && !inNestedDropdownOrMenuOrText)
+        if (e.Key == Key.OemComma && CurrentKeyboardModifiers == ModifierKeys.Control && !inNestedDropdownOrMenuOrText)
         {
             if (CanOpenSettings)
             {
@@ -224,7 +228,7 @@ public partial class MainWindow
             if (DismissWorkspaceTransient()) { e.Handled = true; return; }
             if (previewController.Compare) { SetComparisonMode(false, false); e.Handled = true; return; }
         }
-        var mods = Keyboard.Modifiers;
+        var mods = CurrentKeyboardModifiers;
         if (e.Key == Key.Z && mods == ModifierKeys.Control) { RunPhotoHistory(true); e.Handled = true; return; }
         if ((e.Key == Key.Y && mods == ModifierKeys.Control) ||
             (e.Key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift)))
@@ -250,7 +254,7 @@ public partial class MainWindow
 
         if (viewingKey == Key.Tab)
         {
-            if (!e.IsRepeat && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview &&
+            if (!shift && !e.IsRepeat && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview &&
                 CanToggleSidebarsOnTab(focused, source))
             {
                 ToggleBothSidebars();

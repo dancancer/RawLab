@@ -304,7 +304,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
         referenceLayer.Children.Add(referenceDrawing);editedLayer.Children.Add(editedDrawing);editedLayer.Children.Add(maskOverlayDrawing);
         referenceDrawing.Transform=editedDrawing.Transform=maskOverlayDrawing.Transform=imageTransform;
         RenderOptions.SetBitmapScalingMode(this,BitmapScalingMode.LowQuality);
-        ClipToBounds=true; Focusable=true; Cursor=Cursors.Arrow;
+        ClipToBounds=true; Focusable=true; KeyboardNavigation.SetIsTabStop(this,false); Cursor=Cursors.Arrow;
         // 照片只接收查看快捷键，避免输入法组合在焦点往返后吞掉原始按键；文本控件仍保留输入法。
         InputMethod.SetIsInputMethodEnabled(this,false);
         holdTimer.Interval=TimeSpan.FromMilliseconds(350);

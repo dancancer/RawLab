@@ -380,4 +380,170 @@ class SettingsCacheCleanerTest {
         assertTrue(applyLibRawFlipToMatrix(android.graphics.Matrix(), 5))
         assertTrue(applyLibRawFlipToMatrix(android.graphics.Matrix(), 6))
     }
+
+    @Test
+    fun importedCopyCleanupEliminatesToctouAndProtectsImportThroughProbePhase() {
+        val root = Files.createTempDirectory("rawlab-toctou").toFile()
+        try {
+            val cache = File(root, "cache").apply { mkdirs() }
+            val workingDirA = File(cache, "rawlab-${UUID.randomUUID()}").apply { mkdirs() }
+            val workingDirB = File(cache, "rawlab-${UUID.randomUUID()}").apply { mkdirs() }
+            val candidateA = File(workingDirA, "raw-race-a.input").apply { writeBytes(ByteArray(1_024)) }
+            val candidateB = File(workingDirB, "raw-race-b.input").apply { writeBytes(ByteArray(2_048)) }
+
+            // 1. Directory becomes active AFTER listFiles() completes (snapshot-after-listFiles protection).
+            var tokenAfterScanA: java.nio.file.Path? = null
+            var tokenAfterScanB: java.nio.file.Path? = null
+            try {
+                val listed = SettingsCacheCleaner.listCleanableImportedCopyFiles(
+                    cacheDir = cache,
+                    afterDiskEnumeration = {
+                        tokenAfterScanA = EditedPhotoPreviews.beginActiveWorkingDirectory(workingDirA)
+                        tokenAfterScanB = EditedPhotoPreviews.beginActiveWorkingDirectory(workingDirB)
+                    },
+                )
+                assertTrue(listed.isEmpty())
+            } finally {
+                EditedPhotoPreviews.endActiveWorkingDirectory(tokenAfterScanA)
+                EditedPhotoPreviews.endActiveWorkingDirectory(tokenAfterScanB)
+            }
+
+            // 2. Directory B becomes active right BEFORE candidateB.delete() (pre-delete double-check protection, independent of listFiles() order).
+            var tokenBeforeDelete: java.nio.file.Path? = null
+            try {
+                val freed = SettingsCacheCleaner.clearLocalImportedCopiesInternal(
+                    cacheDir = cache,
+                    beforeDelete = { file ->
+                        if (file == candidateB && tokenBeforeDelete == null) {
+                            tokenBeforeDelete = EditedPhotoPreviews.beginActiveWorkingDirectory(workingDirB)
+                        }
+                    },
+                )
+                assertEquals(1_024L, freed)
+                assertFalse(candidateA.exists())
+                assertTrue(candidateB.isFile)
+            } finally {
+                EditedPhotoPreviews.endActiveWorkingDirectory(tokenBeforeDelete)
+            }
+
+            // 3. WorkingCopy.importAndPrepare holds activeCopyPaths protection across post-copy probe phase.
+            var probedFile: File? = null
+            val prepared = WorkingCopy.importAndPrepare(
+                directory = workingDirB,
+                input = java.io.ByteArrayInputStream(ByteArray(512) { 0x2A }),
+                sourceName = "probe.dng",
+            ) { importedFile ->
+                probedFile = importedFile
+                assertTrue(
+                    WorkingCopy.isActive(
+                        importedFile.canonicalFile.toPath(),
+                        workingDirB.canonicalFile.toPath(),
+                    ),
+                )
+                // Only stale candidateB (2048 bytes) may be cleaned; importedFile (512 bytes) in probe phase MUST survive!
+                val freedDuringProbe = SettingsCacheCleaner.clearLocalImportedCopies(cache)
+                assertEquals(2_048L, freedDuringProbe)
+                assertTrue(importedFile.isFile)
+                assertFalse(candidateB.exists())
+                "probed-ok"
+            }
+            assertEquals("probed-ok", prepared)
+            val completedFile = checkNotNull(probedFile)
+            assertTrue(completedFile.isFile)
+            assertFalse(
+                WorkingCopy.isActive(
+                    completedFile.canonicalFile.toPath(),
+                    workingDirB.canonicalFile.toPath(),
+                ),
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun workingCopyImportAndCopyToAlwaysCloseInputStreamOnPrecheckFailure() {
+        class TrackingInputStream(bytes: ByteArray) : java.io.ByteArrayInputStream(bytes) {
+            var closed = false
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+
+        val root = Files.createTempDirectory("rawlab-stream-close").toFile()
+        try {
+            // WorkingCopy.copyTo failing maxBytes precheck closes InputStream
+            val copyTooLargeStream = TrackingInputStream(ByteArray(16))
+            val copyDest = File(root, "thumb.x3f")
+            var threwCopyTooLarge = false
+            try {
+                WorkingCopy.copyTo(
+                    destination = copyDest,
+                    input = copyTooLargeStream,
+                    expectedBytes = 100L,
+                    spaceDirectory = root,
+                    maxBytes = 32L,
+                )
+            } catch (_: WorkingCopyTooLarge) {
+                threwCopyTooLarge = true
+            }
+            assertTrue(threwCopyTooLarge)
+            assertTrue(copyTooLargeStream.closed)
+            assertFalse(copyDest.exists())
+
+            // WorkingCopy.copyTo failing usableSpace precheck closes InputStream
+            val copyStorageFullStream = TrackingInputStream(ByteArray(16))
+            var threwCopyFull = false
+            try {
+                WorkingCopy.copyTo(
+                    destination = copyDest,
+                    input = copyStorageFullStream,
+                    expectedBytes = Long.MAX_VALUE - 1L,
+                    spaceDirectory = root,
+                    maxBytes = Long.MAX_VALUE,
+                )
+            } catch (_: WorkingCopyStorageFull) {
+                threwCopyFull = true
+            }
+            assertTrue(threwCopyFull)
+            assertTrue(copyStorageFullStream.closed)
+
+            // WorkingCopy.import failing maxBytes precheck closes InputStream
+            val importTooLargeStream = TrackingInputStream(ByteArray(16))
+            var threwImportTooLarge = false
+            try {
+                WorkingCopy.import(
+                    directory = root,
+                    input = importTooLargeStream,
+                    sourceName = "too-large.dng",
+                    maxBytes = 32L,
+                    expectedBytes = 128L,
+                )
+            } catch (_: WorkingCopyTooLarge) {
+                threwImportTooLarge = true
+            }
+            assertTrue(threwImportTooLarge)
+            assertTrue(importTooLargeStream.closed)
+
+            // WorkingCopy.import failing usableSpace precheck closes InputStream
+            val importFullStream = TrackingInputStream(ByteArray(16))
+            var threwImportFull = false
+            try {
+                WorkingCopy.import(
+                    directory = root,
+                    input = importFullStream,
+                    sourceName = "full.dng",
+                    maxBytes = Long.MAX_VALUE,
+                    expectedBytes = Long.MAX_VALUE - 1L,
+                )
+            } catch (_: WorkingCopyStorageFull) {
+                threwImportFull = true
+            }
+            assertTrue(threwImportFull)
+            assertTrue(importFullStream.closed)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

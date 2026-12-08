@@ -195,7 +195,26 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 window.FitClickedForTests(window, new RoutedEventArgs());
                 Assert.False(window.ResultCanvas.Viewport.ActualPixels);
 
-                // 3. Tab on interactive child controls lets WPF focus traversal run without collapsing sidebars; Tab on PhotoCanvas toggles sidebars.
+                // 3. PhotoCanvas IsTabStop == false (no WCAG 2.1.2 Tab trap), Tab on interactive controls preserves sidebars,
+                //    plain Tab on PhotoCanvas toggles sidebars, and Shift+Tab on PhotoCanvas does not trap focus.
+                Assert.True(window.ResultCanvas.Focusable);
+                Assert.True(window.NeutralCanvas.Focusable);
+                Assert.False(KeyboardNavigation.GetIsTabStop(window.ResultCanvas));
+                Assert.False(KeyboardNavigation.GetIsTabStop(window.NeutralCanvas));
+
+                window.OpenPhoto.Focus();
+                for (var step = 0; step < 64; step++)
+                {
+                    if (Keyboard.FocusedElement is not UIElement currentFocus)
+                        break;
+                    Assert.False(ReferenceEquals(currentFocus, window.ResultCanvas), "Tab traversal must skip ResultCanvas.");
+                    Assert.False(ReferenceEquals(currentFocus, window.NeutralCanvas), "Tab traversal must skip NeutralCanvas.");
+                    if (!currentFocus.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)))
+                        break;
+                }
+                Assert.False(ReferenceEquals(Keyboard.FocusedElement, window.ResultCanvas));
+                Assert.False(ReferenceEquals(Keyboard.FocusedElement, window.NeutralCanvas));
+
                 Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
                 Assert.Equal(Visibility.Visible, window.LibraryPanel.Visibility);
                 window.OpenPhoto.Focus();
@@ -210,6 +229,22 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
 
                 window.ResultCanvas.Focus();
+                window.ModifierKeysOverrideForTests = ModifierKeys.Shift;
+                try
+                {
+                    var canvasShiftTab = SendPreviewKey(window.ResultCanvas, src, Key.Tab, UIElement.PreviewKeyDownEvent);
+                    Assert.False(canvasShiftTab.Handled);
+                    Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
+                    Assert.Equal(Visibility.Visible, window.LibraryPanel.Visibility);
+                    Assert.True(window.ResultCanvas.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous)));
+                    Assert.False(ReferenceEquals(Keyboard.FocusedElement, window.ResultCanvas));
+                }
+                finally
+                {
+                    window.ModifierKeysOverrideForTests = null;
+                }
+
+                window.ResultCanvas.Focus();
                 var canvasTabCollapse = SendPreviewKey(window.ResultCanvas, src, Key.Tab, UIElement.PreviewKeyDownEvent);
                 Assert.True(canvasTabCollapse.Handled);
                 Assert.Equal(Visibility.Collapsed, window.AdjustmentPanel.Visibility);
@@ -220,7 +255,19 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
                 Assert.Equal(Visibility.Visible, window.LibraryPanel.Visibility);
 
-                // 4. Left / Right inside Files TreeView / TreeViewItem / Slider does NOT step photos; Left / Right on PhotoCanvas DOES step photos.
+                // 4. Left / Right inside Files TreeView / SidebarGallery ListBox / ListBoxItem / Slider does NOT step photos; Left / Right on PhotoCanvas DOES step photos.
+                Assert.True(MainWindow.ConsumesHorizontalArrowKey(window.SidebarGallery));
+                Assert.True(MainWindow.ConsumesHorizontalArrowKey(new ListBoxItem()));
+                Assert.True(MainWindow.ConsumesHorizontalArrowKey(new Expander()));
+                Assert.True(MainWindow.ConsumesHorizontalArrowKey(new TabItem()));
+
+                window.SidebarGallery.UpdateLayout();
+                var galleryItem = window.SidebarGallery.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem;
+                var galleryTarget = (UIElement?)galleryItem ?? window.SidebarGallery;
+                var galleryRight = SendPreviewKey(galleryTarget, src, Key.Right, UIElement.PreviewKeyDownEvent);
+                Assert.False(galleryRight.Handled);
+                Assert.Equal(photoA, window.CurrentFile);
+
                 window.Files.UpdateLayout();
                 var treeItem = window.Files.ItemContainerGenerator.ContainerFromIndex(0) as TreeViewItem;
                 Assert.NotNull(treeItem);
@@ -240,51 +287,87 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && string.Equals(window.CurrentFile, photoB, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(30));
                 Assert.Equal(photoB, window.CurrentFile);
 
-                // 5. Polish 5(2): OpenSettings() cancels active held-before and Space-pan state before showing modal SettingsWindow.
-                window.ResultCanvas.Focus();
-                window.BeginHoldingBeforeCoreForTests(true);
-                Assert.True(window.ViewState.HoldingBefore);
-                _ = SendPreviewKey(window.ResultCanvas, src, Key.Space, UIElement.PreviewKeyDownEvent);
-                Assert.True(window.ResultCanvas.SpacePanActive);
+                // 5. OpenSettings() BOTH cancels active held-before / Space-pan state AND preserves uncommitted ParameterRow.Number drafts & UpdateStatus().Draft.
+                window.SelectToolForTests(EditorAdjustmentTool.Exposure);
+                window.UpdateLayout();
+                var exposureRow = window.GetParameterRowForTests(EditorAdjustmentTool.Exposure);
+                Assert.True(exposureRow.IsVisible);
+                var baselineExposure = window.Settings[Parameter.Exposure];
 
-                var sawSettingsDialog = false;
-                var holdingBeforeDuringModal = true;
-                var spacePanDuringModal = true;
-                var modalDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-                var closeModalTimer = new DispatcherTimer(DispatcherPriority.Normal, window.Dispatcher)
+                void RunModalSettingsCheck(string draftText, bool expectInvalid)
                 {
-                    Interval = TimeSpan.FromMilliseconds(20)
-                };
-                closeModalTimer.Tick += (_, _) =>
-                {
-                    var settingsDialog = window!.OwnedWindows.OfType<SettingsWindow>().FirstOrDefault();
-                    if (settingsDialog != null)
+                    exposureRow.Number.Focus();
+                    exposureRow.Number.Text = draftText;
+                    Assert.True(exposureRow.HasPendingInput);
+                    Assert.Equal(expectInvalid, exposureRow.HasInvalidInput);
+
+                    window!.BeginHoldingBeforeCoreForTests(true);
+                    Assert.True(window.ViewState.HoldingBefore);
+                    window.ResultCanvas.SetSpacePanActive(true);
+                    Assert.True(window.ResultCanvas.SpacePanActive);
+
+                    var sawSettingsDialog = false;
+                    var holdingBeforeDuringModal = true;
+                    var spacePanDuringModal = true;
+                    var updateDraftDuringModal = false;
+                    var pendingInputDuringModal = false;
+                    var textDuringModal = "";
+                    var committedExposureDuringModal = double.NaN;
+                    var modalDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+                    var closeModalTimer = new DispatcherTimer(DispatcherPriority.Normal, window.Dispatcher)
+                    {
+                        Interval = TimeSpan.FromMilliseconds(20)
+                    };
+                    closeModalTimer.Tick += (_, _) =>
+                    {
+                        var settingsDialog = window!.OwnedWindows.OfType<SettingsWindow>().FirstOrDefault();
+                        if (settingsDialog != null)
+                        {
+                            closeModalTimer.Stop();
+                            sawSettingsDialog = true;
+                            holdingBeforeDuringModal = window.ViewState.HoldingBefore;
+                            spacePanDuringModal = window.ResultCanvas.SpacePanActive;
+                            updateDraftDuringModal = window.UpdateStatusForTests().Draft;
+                            pendingInputDuringModal = exposureRow.HasPendingInput;
+                            textDuringModal = exposureRow.Number.Text;
+                            committedExposureDuringModal = window.Settings[Parameter.Exposure];
+                            settingsDialog.Close();
+                        }
+                        else if (DateTime.UtcNow >= modalDeadline)
+                        {
+                            closeModalTimer.Stop();
+                            foreach (var owned in window.OwnedWindows.OfType<Window>().ToArray())
+                                owned.Close();
+                        }
+                    };
+                    closeModalTimer.Start();
+                    try
+                    {
+                        window.OpenSettings();
+                    }
+                    finally
                     {
                         closeModalTimer.Stop();
-                        sawSettingsDialog = true;
-                        holdingBeforeDuringModal = window.ViewState.HoldingBefore;
-                        spacePanDuringModal = window.ResultCanvas.SpacePanActive;
-                        settingsDialog.Close();
                     }
-                    else if (DateTime.UtcNow >= modalDeadline)
-                    {
-                        closeModalTimer.Stop();
-                        foreach (var owned in window.OwnedWindows.OfType<Window>().ToArray())
-                            owned.Close();
-                    }
-                };
-                closeModalTimer.Start();
-                try
-                {
-                    window.OpenSettings();
+
+                    Assert.True(sawSettingsDialog);
+                    Assert.False(holdingBeforeDuringModal);
+                    Assert.False(spacePanDuringModal);
+                    Assert.True(updateDraftDuringModal);
+                    Assert.True(pendingInputDuringModal);
+                    Assert.Equal(draftText, textDuringModal);
+                    Assert.Equal(baselineExposure, committedExposureDuringModal, 6);
+
+                    Assert.True(exposureRow.HasPendingInput);
+                    Assert.Equal(expectInvalid, exposureRow.HasInvalidInput);
+                    Assert.Equal(draftText, exposureRow.Number.Text);
+                    Assert.Equal(baselineExposure, window.Settings[Parameter.Exposure], 6);
+                    exposureRow.CancelInput();
+                    Assert.False(exposureRow.HasPendingInput);
                 }
-                finally
-                {
-                    closeModalTimer.Stop();
-                }
-                Assert.True(sawSettingsDialog);
-                Assert.False(holdingBeforeDuringModal);
-                Assert.False(spacePanDuringModal);
+
+                RunModalSettingsCheck("1.25", expectInvalid: false);
+                RunModalSettingsCheck("-", expectInvalid: true);
             }
             finally
             {

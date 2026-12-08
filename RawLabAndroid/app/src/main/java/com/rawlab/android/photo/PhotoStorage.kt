@@ -182,15 +182,17 @@ class PhotoStorage(
             directory.mkdirs()
             val temporary = File.createTempFile("thumb-", ".x3f", directory)
             try {
-                val input = resolver.openInputStream(source) ?: return null
-                WorkingCopy.copyTo(
-                    destination = temporary,
-                    input = input,
-                    expectedBytes = WorkingCopy.declaredBytes(resolver, source),
-                    spaceDirectory = directory,
-                    maxBytes = SystemPhotoStore.MAX_BYTES,
-                )
-                NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
+                val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
+                resolver.openInputStream(source)?.use { input ->
+                    WorkingCopy.copyTo(
+                        destination = temporary,
+                        input = input,
+                        expectedBytes = expectedBytes,
+                        spaceDirectory = directory,
+                        maxBytes = SystemPhotoStore.MAX_BYTES,
+                    )
+                    NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
+                }
             } finally {
                 temporary.delete()
             }
@@ -298,16 +300,17 @@ class PhotoStorage(
         val validate = original.validate
         val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
         val stream = resolver.openInputStream(source) ?: throw IOException("Cannot open input")
-        val file = WorkingCopy.import(directory, stream, retained?.name ?: name, expectedBytes = expectedBytes)
-        try {
-            validate()
-            val hdrSource = when (inputKind) {
-                PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, resolver.getType(source)))
-                    NativeHDRBridge.probe(file) else null
-                PhotoInputKind.RAW -> NativeHDRBridge.probeCameraRaw(file)
+        return stream.use { input ->
+            WorkingCopy.importAndPrepare(directory, input, retained?.name ?: name, expectedBytes = expectedBytes) { file ->
+                validate()
+                val hdrSource = when (inputKind) {
+                    PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, resolver.getType(source)))
+                        NativeHDRBridge.probe(file) else null
+                    PhotoInputKind.RAW -> NativeHDRBridge.probeCameraRaw(file)
+                }
+                ImportedPhoto(source, name, file, PhotoIdentity(source.toString()), inputKind, validate, hdrSource, original.fingerprint)
             }
-            return ImportedPhoto(source, name, file, PhotoIdentity(source.toString()), inputKind, validate, hdrSource, original.fingerprint)
-        } catch (error: Throwable) { file.delete(); throw error }
+        }
     }
 
     private fun knownCameraSource(uri: Uri): Uri? = try { mediaLibrary.resolveKnown(uri) }
