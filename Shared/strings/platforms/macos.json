@@ -6342,14 +6342,6 @@
       "ja": "入力を適用",
       "zh-Hans": "应用输入"
     },
-    "强度为 0，其他参数会保留。": {
-      "de": "Die Stärke ist 0. Andere Einstellungen bleiben erhalten.",
-      "en": "Intensity is 0. Other settings are retained.",
-      "es": "La intensidad es 0. Los demás ajustes se conservan.",
-      "fr": "L’intensité est à 0. Les autres réglages sont conservés.",
-      "ja": "強度は0です。他の設定値は保持されます。",
-      "zh-Hans": "强度为 0，其他参数会保留。"
-    },
     "所选镜头不可用": {
       "de": "Gewähltes Objektiv nicht verfügbar",
       "en": "Selected Lens Unavailable",

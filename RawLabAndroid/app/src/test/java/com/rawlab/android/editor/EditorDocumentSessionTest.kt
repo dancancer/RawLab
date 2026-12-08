@@ -252,4 +252,93 @@ class EditorDocumentSessionTest {
             }
         }
     }
+
+    @Test
+    fun switchToNeutralLookNeverAutoCommitsDirtyNonLookDrafts() {
+        EditorViewModelTestHarness().use { harness ->
+            val storage = harness.createStorage()
+            val editsDir = File(harness.app.filesDirectory, "edits")
+            val (_, uri) = harness.createTempPhoto("degraded-draft-guard.arw")
+            val identity = PhotoIdentity(uri.toString())
+            val missingFilmId = "missing-external-look-uuid"
+            val initialSettings = EditSettings(
+                film = missingFilmId,
+                customWb = true,
+                temperature = 5600f,
+                exposure = 0.75f,
+            )
+            EditStore(editsDir).save(identity, initialSettings)
+
+            val model = harness.createViewModel(
+                storage = storage,
+                renderHandler = { work, _ ->
+                    when (val base = harness.defaultRender(work, editsDir)) {
+                        is WorkResult.Preview -> {
+                            val degraded = !base.request.edits.isHDREditing &&
+                                base.request.edits.film != "neutral" &&
+                                runCatching { storage.lookPath(base.request.edits) }.isFailure
+                            base.copy(lookDegraded = degraded)
+                        }
+                        else -> base
+                    }
+                },
+            )
+            try {
+                harness.onMain { model.importPhoto(uri) }
+                harness.awaitState(model) {
+                    it.operation == Operation.NONE && !it.rendering && it.photo?.identity == identity
+                }
+
+                // 1. Dirty Geometry draft must NOT be auto-committed or wiped by switchToNeutralLook()
+                harness.onMain {
+                    model.beginDraft(AdjustmentGroup.GEOMETRY)
+                    val dirtyGeometry = model.state.value.visibleEdits.geometry.copy(straightenDegrees = 12f)
+                    model.changeDraft(model.state.value.visibleEdits.copy(geometry = dirtyGeometry), interactive = false)
+                }
+                harness.awaitState(model) { it.draft != null && it.draft.changed && !it.rendering }
+                assertFalse(harness.onMain { model.switchToNeutralLook() })
+                val afterGeometryRefusal = harness.onMain { model.state.value }
+                assertNotNull("Dirty Geometry draft must remain open", afterGeometryRefusal.draft)
+                assertTrue(afterGeometryRefusal.draft!!.changed)
+                assertEquals(0f, afterGeometryRefusal.edits.geometry.straightenDegrees, 0f)
+                assertEquals(missingFilmId, afterGeometryRefusal.edits.film)
+                assertEquals(0f, EditStore(editsDir).load(identity)!!.geometry.straightenDegrees, 0f)
+
+                harness.onMain { model.discardDraft() }
+                harness.awaitState(model) { it.draft == null && !it.rendering }
+
+                // 2. Dirty Exposure draft must NOT be auto-committed or wiped by switchToNeutralLook()
+                harness.onMain {
+                    model.beginDraft(AdjustmentGroup.EXPOSURE)
+                    model.changeDraft(model.state.value.visibleEdits.copy(exposure = 2.25f), interactive = false)
+                }
+                harness.awaitState(model) { it.draft != null && it.draft.changed && !it.rendering }
+                assertFalse(harness.onMain { model.switchToNeutralLook() })
+                val afterExposureRefusal = harness.onMain { model.state.value }
+                assertNotNull("Dirty Exposure draft must remain open", afterExposureRefusal.draft)
+                assertTrue(afterExposureRefusal.draft!!.changed)
+                assertEquals(0.75f, afterExposureRefusal.edits.exposure, 0f)
+                assertEquals(missingFilmId, afterExposureRefusal.edits.film)
+                assertEquals(0.75f, EditStore(editsDir).load(identity)!!.exposure, 0f)
+
+                harness.onMain { model.discardDraft() }
+                harness.awaitState(model) { it.draft == null && !it.rendering }
+
+                // 3. Unchanged non-look draft can be cleanly cleared without projecting, committing Neutral look
+                harness.onMain { model.beginDraft(AdjustmentGroup.EXPOSURE) }
+                assertFalse(harness.onMain { model.state.value.draft!!.changed })
+                assertTrue(harness.onMain { model.switchToNeutralLook() })
+                harness.awaitState(model) {
+                    it.draft == null && !it.rendering && !it.committingAdjustments && it.edits.film == "neutral"
+                }
+                val afterCleanSwitch = harness.onMain { model.state.value }
+                assertEquals("neutral", afterCleanSwitch.edits.film)
+                assertEquals(0.75f, afterCleanSwitch.edits.exposure, 0f)
+            } finally {
+                harness.onMain {
+                    EditorViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(model)
+                }
+            }
+        }
+    }
 }

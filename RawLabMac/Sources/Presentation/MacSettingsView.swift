@@ -29,6 +29,7 @@ struct MacSettingsView: View {
     @State private var showingAILicenses = false
     @State private var confirmingRemoveAIModel = false
     @State private var editedThumbnailCacheBytes: Int64 = 0
+    @State private var clearingCache = false
     @State private var cacheClearedFeedbackVisible = false
 
     var body: some View {
@@ -65,6 +66,7 @@ struct MacSettingsView: View {
                 .tag(MacSettingsTab.smartAssistant)
         }
         .frame(width: 580, height: 470)
+        .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingAILicenses) {
             MacAIModelLicenseSheet(installedDirectory: activeAIModelManager.store.installedPackageURL())
@@ -428,7 +430,7 @@ struct MacSettingsView: View {
     private func refreshCacheBytes() async {
         let dir = activeCacheDirectory
         let bytes = await Task.detached(priority: .utility) {
-            EditorModel.directoryByteCount(at: dir)
+            EditorModel.editedThumbnailCacheBytesOnDisk(at: dir)
         }.value
         editedThumbnailCacheBytes = bytes
     }
@@ -449,14 +451,28 @@ struct MacSettingsView: View {
                             }
                             Spacer(minLength: 0)
                             Button(L10n.text("清理缓存")) {
-                                if let model = runtime.model {
-                                    model.clearEditedThumbnailCache()
-                                } else {
-                                    EditorModel.clearEditedThumbnailCacheFiles(at: activeCacheDirectory)
+                                let model = runtime.model
+                                let dir = activeCacheDirectory
+                                clearingCache = true
+                                Task {
+                                    if let model {
+                                        await model.clearEditedThumbnailCacheAsync()
+                                    } else {
+                                        await Task.detached(priority: .utility) {
+                                            EditorModel.purgeEditedThumbnailCacheDiskFiles(at: dir)
+                                        }.value
+                                        PhotoThumbnails.shared.clearEditedThumbnails()
+                                        NotificationCenter.default.post(
+                                            name: EditorModel.didClearEditedThumbnailCacheNotification,
+                                            object: dir
+                                        )
+                                    }
+                                    await refreshCacheBytes()
+                                    clearingCache = false
+                                    cacheClearedFeedbackVisible = true
                                 }
-                                cacheClearedFeedbackVisible = true
-                                Task { await refreshCacheBytes() }
                             }
+                            .disabled(clearingCache)
                             .accessibilityIdentifier("settings.cache.editedThumbnails.clear")
                         }
 

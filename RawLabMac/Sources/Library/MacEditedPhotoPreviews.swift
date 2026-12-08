@@ -522,6 +522,11 @@ private struct MacAcceptedPhotoPreview {
 
         NotificationCenter.default.publisher(for: EditorModel.didClearEditedThumbnailCacheNotification)
             .sink { [weak self] _ in
+                if let cache = self?.cache {
+                    Task.detached(priority: .utility) {
+                        cache.clear()
+                    }
+                }
                 let clearAction = { @MainActor [weak self] in
                     guard let self else { return }
                     self.accepted = nil
@@ -1174,10 +1179,13 @@ private actor MacPhotoPreviewWorker {
     }
     private func reusableEngine() throws -> RenderEngine {
         let desiredModelDirectory = aiModelDirectory ?? RenderEngine.resolvedAIModelDirectory
-        if let existing = cachedEngine, existing.currentAIModelDirectory == desiredModelDirectory {
+        let desiredGPUMode = MacGPUModePreference.current().coreMode
+        if let existing = cachedEngine,
+           existing.currentAIModelDirectory == desiredModelDirectory,
+           existing.currentGPUMode == desiredGPUMode {
             return existing
         }
-        let created = try RenderEngine(aiModelDirectory: desiredModelDirectory)
+        let created = try RenderEngine(gpuMode: desiredGPUMode, aiModelDirectory: desiredModelDirectory)
         engineBuilds += 1
         cachedEngine = created
         return created

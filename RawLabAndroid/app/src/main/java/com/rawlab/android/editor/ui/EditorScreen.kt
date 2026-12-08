@@ -187,7 +187,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     var pendingLeave by remember(state.photo?.identity, state.photo?.file?.absolutePath) { mutableStateOf<(() -> Unit)?>(null) }
     var pendingSystemPhoto by remember { mutableStateOf<SystemPhotoOpenRequest?>(null) }
     var adjusting by remember { mutableStateOf(false) }
-    LaunchedEffect(tool) { if (tool == 9) tool = 8 }
+    LaunchedEffect(tool, state.edits.isHDREditing) {
+        val normalized = EditorAdjustmentRules.normalizeTool(if (tool == 9) 8 else tool, state.edits.isHDREditing)
+        if (normalized != tool) tool = normalized
+    }
     LaunchedEffect(state.edits.isHDREditing) { if (quickPresetsVisible) onClosePresets(); tool = if (state.edits.isHDREditing) 2 else EditorAdjustmentRules.normalizeTool(tool, false) }
     val surroundingAlpha by animateFloatAsState(if (adjusting) .32f else 1f, tween(160), label = "adjustment-context")
     val context = LocalContext.current
@@ -246,8 +249,10 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     }
     fun openQuickPresets() { onCancelAdjustment(); expanded = true; onPresets() }
     val selectGroup: (EditorAdjustmentGroup) -> Unit = { group ->
-        if (quickPresetsVisible) onClosePresets()
-        leave { tool = EditorAdjustmentRules.defaultTool(group); expanded = true }
+        if (EditorAdjustmentRules.isGroupAvailable(group, state.edits.isHDREditing)) {
+            if (quickPresetsVisible) onClosePresets()
+            leave { tool = EditorAdjustmentRules.defaultTool(group); expanded = true }
+        }
     }
 
     fun finishAll() { pendingAll = false; prepareAllWhenReady = false }

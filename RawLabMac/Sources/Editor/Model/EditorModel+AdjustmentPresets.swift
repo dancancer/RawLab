@@ -12,6 +12,10 @@ extension EditorModel {
         file != nil && canApplyPresetToPhotos
     }
 
+    var canCapturePresetPhoto: Bool {
+        canUsePresetPhoto && !missingFilm && !missingMasterRecipe
+    }
+
     var canApplyPresetToPhotos: Bool {
         !exporting && !lookLibraryBusy && !aiState.isRunning && !geometryDraftDeparturePending
     }
@@ -144,6 +148,9 @@ extension EditorModel {
     }
 
     func capturePresetAdjustments(scope: AdjustmentTransferScope) throws -> AdjustmentTransferPayload {
+        guard !missingFilm && !missingMasterRecipe else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier)
+        }
         guard canUsePresetPhoto, let file, geometryDraft == nil else { throw AdjustmentTransferError.draftRequiresPreflight }
         if scheduler.interacting { setInteracting(false) }
         guard saveEdits() else { throw AdjustmentTransferError.draftRequiresPreflight }
@@ -156,6 +163,9 @@ extension EditorModel {
     }
 
     func previewAdjustmentPayload(scope: AdjustmentTransferScope) throws -> AdjustmentTransferPayload {
+        guard !missingFilm && !missingMasterRecipe else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier)
+        }
         guard canUsePresetPhoto, let file, let committedEdit,
               committedEdit.identity.path == file.resolvingSymlinksInPath().standardizedFileURL.path,
               !dirty, !hasPendingEditCommits, geometryDraft == nil, !scheduler.interacting,

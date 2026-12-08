@@ -739,7 +739,7 @@ extension EditorModel {
         let x3fResolver = editStore.map {
             MacBatchExportJob.x3fModeResolver(store: $0, defaultMode: RenderEngine.x3fDefaultMode(for:))
         } ?? MacBatchExportJob.x3fModeResolver(directory: editDirectory, defaultMode: RenderEngine.x3fDefaultMode(for:))
-        let model = BatchExportModel(job: job, journal: batchJournal,hdrPreparation:preparer,probeHDRSource:probeHDRSource,resolveX3fMode:x3fResolver,aiModelAccessTracker: aiModelAccessTracker,onUsage: onUsage)
+        let model = BatchExportModel(job: job, journal: batchJournal, hdrPreparation: preparer, gpuMode: desiredEngineGPUMode, probeHDRSource: probeHDRSource, resolveX3fMode: x3fResolver, aiModelAccessTracker: aiModelAccessTracker, onUsage: onUsage)
         model.sourceEditingGeometry = geometryDraft != nil
         model.onActivity = { [weak self] active in self?.exporting = active }
         model.onDiscard = { [weak self] in self?.batch = nil }
@@ -854,10 +854,11 @@ extension EditorModel {
                                                                hdrFingerprint: info?.fingerprint) }
             let storedLook=restoredRecord.state?.filmID ?? ""
             let look=snapshot.masterRecipe?.lutURL() ?? films.first(where:{ $0.id==storedLook || "builtin:\($0.url.lastPathComponent)"==storedLook })?.url
+            let gpuMode = desiredEngineGPUMode
             queue.async { [weak self] in
                 guard let self else { return }
                 do {
-                    let engine=try RenderEngine()
+                    let engine=try RenderEngine(gpuMode: gpuMode)
                     let neutralSettings = snapshot.neutralGeometrySettings
                     let neutral=try engine.render(url,settings:neutralSettings,lut:nil,edge:hdrEdge ?? 2000)
                     var preview = snapshot
@@ -1031,9 +1032,10 @@ extension EditorModel {
         guard let file, result != nil, !importing, !autoExposing, !exporting, geometryDraft == nil else { return }
         let snapshot = settings, revision = editRevision
         let source = sourceRevision, opening = pendingOpenID
+        let gpuMode = desiredEngineGPUMode
         autoExposing = true
         queue.async { [weak self] in
-            let result = Result { try RenderEngine().autoExposure(file, settings: snapshot) }
+            let result = Result { try RenderEngine(gpuMode: gpuMode).autoExposure(file, settings: snapshot) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.autoExposing = false

@@ -59,6 +59,7 @@ struct IOSPhotoEffectsControls: View {
     var isHDREditing: Bool = false
     var grainToneCurve: Binding<GrainToneCurve> = .constant(.legacy)
     var grainFormatPreset: Binding<GrainFormatPreset> = .constant(.custom)
+    var scopeIdentity: AnyHashable = ""
     @State private var advancedExpanded = false
 
     private var parameters: [PhotoEffectParameter] {
@@ -74,10 +75,6 @@ struct IOSPhotoEffectsControls: View {
     var body: some View {
         let _ = localizationLocale
         let isGrain = effect == .grain
-        let disclosureBinding = Binding<Bool>(
-            get: { isGrain ? (advancedExpanded || grainFineModified) : advancedExpanded },
-            set: { advancedExpanded = $0 }
-        )
         VStack(alignment: .leading, spacing: 12) {
             if isGrain && !isHDREditing {
                 HStack {
@@ -96,7 +93,7 @@ struct IOSPhotoEffectsControls: View {
                 }
             }
             parameterControl(effect == .vignette ? .vignetteAmount : .grainAmount)
-            DisclosureGroup(isExpanded: disclosureBinding) {
+            DisclosureGroup(isExpanded: $advancedExpanded) {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(parameters.dropFirst()) { parameter in
                         parameterControl(parameter)
@@ -139,6 +136,21 @@ struct IOSPhotoEffectsControls: View {
             }
         }
         .id(effect.rawValue)
+        .onAppear {
+            if isGrain {
+                advancedExpanded = grainFineModified
+            }
+        }
+        .onChange(of: scopeIdentity) { _, _ in
+            if isGrain {
+                advancedExpanded = grainFineModified
+            }
+        }
+        .onChange(of: grainFineModified) { oldVal, newVal in
+            if isGrain && !oldVal && newVal {
+                advancedExpanded = true
+            }
+        }
     }
 
     private func parameterControl(_ parameter: PhotoEffectParameter) -> some View {

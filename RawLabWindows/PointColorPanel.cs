@@ -11,6 +11,8 @@ public sealed class PointColorPanel : StackPanel
 {
     private PointColorSettings settings = new();
     private int selectedIndex;
+    private int? lastSeededSwatchIndex;
+    private bool wasFineModified;
     private object? source;
     private bool syncing;
 
@@ -41,6 +43,7 @@ public sealed class PointColorPanel : StackPanel
     private readonly ParameterRow lumRange = new();
 
     internal Expander FineAdjustmentsExpander => fineAdjustments;
+    internal ParameterRow HueShiftRow => hueShift;
 
     public static bool HasNonDefaultFineAdjustments(PointColorSwatch swatch) =>
         swatch.Variance != 0 ||
@@ -163,6 +166,7 @@ public sealed class PointColorPanel : StackPanel
         list.RemoveAt(idx);
         settings = new PointColorSettings(list);
         selectedIndex = Math.Clamp(idx, 0, Math.Max(0, list.Count - 1));
+        lastSeededSwatchIndex = null;
         Refresh(settings, source, eyedropper.IsChecked == true, eyedropper.IsEnabled, probeStatus.Visibility == Visibility.Visible ? probeStatus.Text : null);
         Changed?.Invoke(settings, false);
     }
@@ -216,13 +220,33 @@ public sealed class PointColorPanel : StackPanel
             {
                 CancelInputs();
                 selectedIndex = 0;
-                fineAdjustments.IsExpanded = next.Swatches.Count > 0 && HasNonDefaultFineAdjustments(next.Swatches[0]);
+                lastSeededSwatchIndex = null;
             }
             source = identity;
             settings = next;
             selectedIndex = next.Swatches.Count == 0 ? 0 : Math.Clamp(selectedIndex, 0, next.Swatches.Count - 1);
-            if (next.Swatches.Count > 0 && HasNonDefaultFineAdjustments(next.Swatches[selectedIndex]) && !fineAdjustments.IsExpanded)
-                fineAdjustments.IsExpanded = true;
+            if (next.Swatches.Count == 0)
+            {
+                lastSeededSwatchIndex = null;
+                wasFineModified = false;
+                fineAdjustments.IsExpanded = false;
+            }
+            else
+            {
+                var fineModified = HasNonDefaultFineAdjustments(next.Swatches[selectedIndex]);
+                if (lastSeededSwatchIndex != selectedIndex)
+                {
+                    lastSeededSwatchIndex = selectedIndex;
+                    wasFineModified = fineModified;
+                    fineAdjustments.IsExpanded = fineModified;
+                }
+                else if (fineModified != wasFineModified)
+                {
+                    wasFineModified = fineModified;
+                    if (fineModified && !fineAdjustments.IsExpanded)
+                        fineAdjustments.IsExpanded = true;
+                }
+            }
 
             eyedropper.IsChecked = eyedropperEnabled;
             eyedropper.IsEnabled = eyedropperAvailable && next.Swatches.Count < AdjustmentFieldSpec.SubFields.PointColor.MaxSwatches;

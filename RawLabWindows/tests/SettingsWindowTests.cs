@@ -113,6 +113,9 @@ public sealed class SettingsWindowTests
                     dispatch: action => Dispatcher.CurrentDispatcher.Invoke(action));
 
                 var confirmPrompts = 0;
+                var beforeRemoveCalls = 0;
+                var liveAiBusy = false;
+                var becomeBusyDuringNextConfirm = false;
                 var paths = AppPaths.CreateIsolated(Path.Combine(root, "app-paths"));
                 Directory.CreateDirectory(paths.Root);
                 var diagSession = new DiagnosticSessionStore(paths.DiagnosticsDirectory);
@@ -134,7 +137,18 @@ public sealed class SettingsWindowTests
                     onClearEditedPreviews: () => clearCallbackCount++,
                     usageAnalytics: TestWindowState.CreateDisabledAnalytics(paths),
                     appPaths: paths,
-                    confirmRemoveAiModel: _ => { confirmPrompts++; return true; });
+                    beforeRemoveAiModel: () => beforeRemoveCalls++,
+                    confirmRemoveAiModel: _ =>
+                    {
+                        confirmPrompts++;
+                        if (becomeBusyDuringNextConfirm)
+                        {
+                            liveAiBusy = true;
+                            becomeBusyDuringNextConfirm = false;
+                        }
+                        return true;
+                    },
+                    isAiBusyGetter: () => liveAiBusy);
 
                 try
                 {
@@ -160,8 +174,13 @@ public sealed class SettingsWindowTests
                             el => AutomationProperties.GetAutomationId(el) == requiredId);
                     }
 
-                    // Storage & Cache category cleanup
+                    // Storage & Cache category cleanup (async size computation & single-pass off-UI-thread clear)
                     settings.SelectedCategoryIndex = 2;
+                    var cacheSize = LogicalDescendants(settings).OfType<TextBlock>()
+                        .Single(tb => AutomationProperties.GetAutomationId(tb) == "settings.cacheSize");
+                    var expectedInitialSize = SettingsWindow.FormatCacheMegabytes(128 * 1024L);
+                    WpfTestHost.PumpUntil(() => cacheSize.Text == expectedInitialSize);
+
                     var clearBtn = LogicalDescendants(settings).OfType<Button>()
                         .Single(b => AutomationProperties.GetAutomationId(b) == "settings.clearCache");
                     var cacheFeedback = LogicalDescendants(settings).OfType<TextBlock>()
@@ -169,13 +188,18 @@ public sealed class SettingsWindowTests
                     Assert.Equal(Visibility.Collapsed, cacheFeedback.Visibility);
 
                     clearBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WpfTestHost.PumpUntil(() => clearCallbackCount == 1 && cacheFeedback.Visibility == Visibility.Visible && clearBtn.IsEnabled);
                     Assert.False(File.Exists(cachedFile));
                     Assert.Equal(1, clearCallbackCount);
+                    Assert.Equal(SettingsWindow.FormatCacheMegabytes(0L), cacheSize.Text);
                     Assert.Equal(Visibility.Visible, cacheFeedback.Visibility);
                     Assert.Equal(Loc.Text("已清理缓存。"), cacheFeedback.Text);
 
-                    // Performance & AI category: download & remove AI model without any open photo
+                    // Performance & AI category: download & remove AI model without any open photo,
+                    // including post-confirmation TOCTOU re-check when background AI becomes busy during dialog
                     settings.SelectedCategoryIndex = 1;
+                    var aiGpuBox = LogicalDescendants(settings).OfType<ComboBox>()
+                        .Single(cb => AutomationProperties.GetAutomationId(cb) == "settings.aiGpu");
                     var downloadBtn = LogicalDescendants(settings).OfType<Button>()
                         .Single(b => AutomationProperties.GetAutomationId(b) == "settings.aiModel.download");
                     var removeBtn = LogicalDescendants(settings).OfType<Button>()
@@ -186,9 +210,26 @@ public sealed class SettingsWindowTests
                     downloadBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     WpfTestHost.PumpUntil(() => manager.State.Status == AIModelPackageStatus.Installed);
                     Assert.Equal(Visibility.Visible, removeBtn.Visibility);
+                    Assert.True(removeBtn.IsEnabled);
+                    Assert.True(aiGpuBox.IsEnabled);
 
+                    // Simulate background AI task starting while the modal confirmation dialog is open: removal must abort!
+                    becomeBusyDuringNextConfirm = true;
                     removeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal(1, confirmPrompts);
+                    Assert.Equal(0, beforeRemoveCalls);
+                    Assert.Equal(AIModelPackageStatus.Installed, manager.State.Status);
+                    Assert.False(aiGpuBox.IsEnabled);
+                    Assert.False(removeBtn.IsEnabled);
+
+                    // Once background AI completes and window reactivates, controls re-enable and removal succeeds
+                    liveAiBusy = false;
+                    settings.SimulateActivatedForTests();
+                    WpfTestHost.PumpUntil(() => aiGpuBox.IsEnabled && removeBtn.IsEnabled);
+
+                    removeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.Equal(2, confirmPrompts);
+                    Assert.Equal(1, beforeRemoveCalls);
                     Assert.Equal(AIModelPackageStatus.NotInstalled, manager.State.Status);
                     Assert.False(updatesOpened);
                 }

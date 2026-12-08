@@ -114,7 +114,8 @@ extension ContentView {
                 grainFormatPreset: Binding(
                     get: { workingSettings.effectSettings.grainFormatPreset },
                     set: { workingSettings.applyGrainFormatPreset($0) }
-                )
+                ),
+                scopeIdentity: viewModel.sourceRevision
             )
                 .padding(.horizontal, 16)
                 .disabled(!viewModel.hasImage || editingLocked)

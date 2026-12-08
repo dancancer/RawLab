@@ -201,13 +201,15 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         ?: if (edits.film == "neutral") stringResource(R.string.neutral_look)
         else state.looks.firstOrNull { it.id == edits.film }?.name ?: edits.film
     @Composable fun groupStrip() {
-        EditorGroupStrip(state, expanded, if (quickPresetsVisible) 0 else tool, sideDock, groupList, navigationEnabled, true, select = selectGroup)
+        EditorGroupStrip(state, expanded, if (quickPresetsVisible) 0 else tool, sideDock, groupList, navigationEnabled, true,
+            onUnavailableClick = onToolUnavailable, select = selectGroup)
     }
     Column(modifier.background(MaterialTheme.colorScheme.surface).testTag("adjustment-dock")) {
         if (!toolOpen && !quickPresetsVisible) {
             val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             val columns = com.rawlab.android.editor.controls.editorGridColumns(fontScale)
-            val group = EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS
+            val group = (EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS)
+                .let { if (EditorAdjustmentRules.isGroupAvailable(it, edits.isHDREditing)) it else EditorAdjustmentGroup.LIGHT }
             val gridItems = mobileEditorTools(group) + if (group == EditorAdjustmentGroup.LOOKS) listOf(-2) else emptyList()
             val gridHeight by animateDpAsState(
                 com.rawlab.android.editor.controls.editorAdaptiveGridHeight(gridItems.size, fontScale).dp,
@@ -453,6 +455,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 vignette = false,
                 enabled = parameterEnabled,
                 isHDREditing = edits.isHDREditing,
+                sessionKey = state.photo?.identity?.value,
                 onChange = { value, dragging -> editParameter(edits.withEditingEffects(value), dragging) },
             )
             35 -> com.rawlab.android.editor.panels.HalationControls(

@@ -1,5 +1,6 @@
 package com.rawlab.android.editor.panels
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -51,6 +53,7 @@ internal fun PhotoEffectsControls(
     vignette: Boolean,
     enabled: Boolean,
     isHDREditing: Boolean = false,
+    sessionKey: String? = null,
     onChange: (PhotoEffectsSettings, Boolean) -> Unit,
 ) {
     if (vignette) {
@@ -94,9 +97,11 @@ internal fun PhotoEffectsControls(
     }
 
     val fineModified = hasNonDefaultGrainFineAdjustments(value, isHDREditing)
-    var fineExpanded by rememberSaveable { mutableStateOf(fineModified) }
+    var fineExpanded by rememberSaveable(sessionKey) { mutableStateOf(fineModified) }
+    var wasFineModified by rememberSaveable(sessionKey) { mutableStateOf(fineModified) }
     LaunchedEffect(fineModified) {
-        if (fineModified) fineExpanded = true
+        if (fineModified && !wasFineModified) fineExpanded = true
+        wasFineModified = fineModified
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (!isHDREditing) {
@@ -131,8 +136,16 @@ internal fun PhotoEffectsControls(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                val suffix = if (fineModified) " ·" else ""
-                Text("${stringResource(R.string.fine_adjustments)}$suffix")
+                Text(stringResource(R.string.fine_adjustments))
+                if (!fineExpanded && fineModified) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .size(4.dp)
+                            .testTag("effects.grain.fineAdjustments.modifiedDot")
+                            .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    )
+                }
             }
         }
         if (fineExpanded) {

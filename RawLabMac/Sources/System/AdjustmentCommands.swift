@@ -32,7 +32,7 @@ struct AdjustmentCommands: Commands {
         CommandGroup(after: .pasteboard) {
             Divider()
             Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
-                .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!textUndo.photoWindowActive || model.file == nil || model.exporting)
+                .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!textUndo.photoWindowActive || model.file == nil || model.exporting || model.missingFilm || model.missingMasterRecipe)
             Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }
                 .keyboardShortcut("v", modifiers: [.command, .shift]).disabled(!textUndo.photoWindowActive || model.adjustmentClipboard == nil || model.exporting)
             Divider()

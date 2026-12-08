@@ -270,13 +270,20 @@ internal class EditorLookStateHolder(
             Log.w(LOOK_TAG, "edit-dropped method=switchToNeutralLook reason=controlsDisabled op=${initial.operation}")
             return false
         }
-        val base = if (initial.draft != null) {
-            val projected = initial.draft.project(initial.edits)
-            runCatching { session.draftStore.clear(photo.identity) }
-            session.actions.incrementDraftRevision()
-            mutable.value = initial.copy(draft = null)
-            projected
-        } else initial.edits
+        val draft = initial.draft
+        val base = when {
+            draft == null -> initial.edits
+            draft.group == AdjustmentGroup.LOOK || draft.group == AdjustmentGroup.RECIPE -> initial.visibleEdits
+            !draft.changed -> {
+                if (draft.group == AdjustmentGroup.HSL || draft.group == AdjustmentGroup.CURVE) session.actions.clearHslTarget(true)
+                if (draft.group == AdjustmentGroup.WHITE_BALANCE) session.actions.clearWbProbe(true)
+                runCatching { session.draftStore.clear(photo.identity) }
+                session.actions.incrementDraftRevision()
+                mutable.value = initial.copy(draft = null)
+                initial.edits
+            }
+            else -> return false
+        }
         val current = mutable.value
         val candidate = runCatching {
             base.selectFilm("neutral", current.preview?.tint, current.preview?.temperature, photo.inputKind)

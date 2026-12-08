@@ -8,9 +8,15 @@ enum AdjustmentSheetKind: String, Identifiable {
 }
 
 extension EditorModel {
+    var missingLookTransferIdentifier: String {
+        if let recipeID = settings.masterRecipeID { return "recipe:\(recipeID)" }
+        return selectedFilmID.isEmpty ? "look" : selectedFilmID
+    }
+
     func requestAdjustmentSheet(_ kind: AdjustmentSheetKind, preset: AdjustmentPreset? = nil, savingPreset: Bool = false) {
         if kind == .presets {
-            guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending else { return }
+            guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending,
+                  !savingPreset || (!missingFilm && !missingMasterRecipe) else { return }
             if quickPresetState.isPreparing { cancelQuickPreset() }
             adjustmentSheetPayload = nil; adjustmentSheetTargets = nil; adjustmentSheetPreset = nil
             adjustmentSheetStartsPresetSave = savingPreset
@@ -20,7 +26,8 @@ extension EditorModel {
         }
         guard !exporting, !lookLibraryBusy, adjustmentSheet == nil, !geometryDraftDeparturePending,
               kind == .history || !aiState.isRunning,
-              kind == .history || file != nil else { return }
+              kind == .history || file != nil,
+              kind != .copy || (!missingFilm && !missingMasterRecipe) else { return }
         if quickPresetState.isPreparing { cancelQuickPreset() }
         guard ParameterValueField.resolvePendingInputs() else { return }
         if scheduler.interacting { setInteracting(false) }
@@ -54,7 +61,7 @@ extension EditorModel {
     }
 
     var canExportAdjustmentTransfer: Bool {
-        file != nil && !exporting && !aiState.isRunning && geometryDraft == nil
+        file != nil && !exporting && !aiState.isRunning && !missingFilm && !missingMasterRecipe && geometryDraft == nil
     }
 
     var canImportAdjustmentTransfer: Bool {
@@ -63,6 +70,9 @@ extension EditorModel {
 
     func exportAdjustmentTransferData(scope: AdjustmentTransferScope? = nil) throws -> Data {
         guard !aiState.isRunning else { throw RenderError.failed(L10n.text("当前照片的设置尚不可用。")) }
+        guard !missingFilm && !missingMasterRecipe else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier)
+        }
         guard let file, geometryDraft == nil else { throw AdjustmentTransferError.draftRequiresPreflight }
         if scheduler.interacting { setInteracting(false) }
         guard saveEdits() else { throw AdjustmentTransferError.draftRequiresPreflight }
@@ -133,6 +143,9 @@ extension EditorModel {
 
     @discardableResult func copyAdjustments(scope: AdjustmentTransferScope) throws -> AdjustmentTransferPayload {
         guard !aiState.isRunning else { throw RenderError.failed(L10n.text("当前照片的设置尚不可用。")) }
+        guard !missingFilm && !missingMasterRecipe else {
+            throw AdjustmentTransferError.missingLook(missingLookTransferIdentifier)
+        }
         guard let file, geometryDraft == nil else { throw AdjustmentTransferError.draftRequiresPreflight }
         if scheduler.interacting { setInteracting(false) }
         guard saveEdits() else { throw AdjustmentTransferError.draftRequiresPreflight }
@@ -171,6 +184,7 @@ extension EditorModel {
         let activeDraft = geometryDraft != nil || dirty || hasPendingEditCommits
         let looks = availableAdjustmentLooks, photos = batchSelectionPhotos
         let store = editStore, probeHDRSource = probeHDRSource, tracker = aiModelAccessTracker
+        let gpuMode = desiredEngineGPUMode
         // 主线程只冻结模型状态；逐张 RAW 探测随 prepare 在后台执行。
         return { [weak self] shouldCancel in
             var targets = [AdjustmentTransferTarget]()
@@ -194,7 +208,7 @@ extension EditorModel {
                             throw AdjustmentTransferError.incompatible("hdr.camera_development")
                         }
                         _ = try tracker.withReader {
-                            try RenderEngine().render(url, settings: candidate, lut: nil, edge: 256)
+                            try RenderEngine(gpuMode: gpuMode).render(url, settings: candidate, lut: nil, edge: 256)
                         }
                     }
                 }
@@ -204,7 +218,7 @@ extension EditorModel {
                     var request = try store?.state(for: url)?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get())
                     request.lensCorrection = lens
                     let frame = try tracker.withReader {
-                        try RenderEngine().render(url, settings: request, lut: nil, edge: 256)
+                        try RenderEngine(gpuMode: gpuMode).render(url, settings: request, lut: nil, edge: 256)
                     }
                     guard let info = frame?.lensInfo,
                           !lens.distortion || info.appliedDistortion,
@@ -233,7 +247,7 @@ extension EditorModel {
                         guard !RenderEngine.isRasterInput(url) else { return state }
                         guard payload.source.recipe != nil || state.settings.masterRecipeID != nil ||
                               (payload[.rawDenoise]?.number ?? 0) > 0 else { return state }
-                        let frame = try RenderEngine().render(url, settings: state.settings.neutralSettings, lut: nil, edge: 256)
+                        let frame = try RenderEngine(gpuMode: gpuMode).render(url, settings: state.settings.neutralSettings, lut: nil, edge: 256)
                         guard let frame else { throw AdjustmentTransferError.incompatible("target metadata") }
                         var hydrated = state
                         hydrated.settings.resolveWhiteBalance(frame.asShotWhiteBalance)

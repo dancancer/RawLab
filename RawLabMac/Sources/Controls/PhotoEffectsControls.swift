@@ -10,9 +10,12 @@ struct PhotoEffectsControls: View {
     var onPreferredHeight: (CGFloat) -> Void = { _ in }
     var onReset: () -> Void = {}
     @State private var advanced = false
-    @State private var showGrainFine = false
+    @State private var showFineAdjustments = false
 
     private var isVignette: Bool { tool == .vignetteAmount }
+    private var fineScopeIdentity: String {
+        "\(model.sourceRevision.uuidString)|\(tool.rawValue)|\(model.settings.isHDREditing)"
+    }
     private var vignetteParameters: [PhotoEffectParameter] {
         PhotoEffectParameter.allCases.filter { parameter in
             parameter.isVignette && (advanced || parameter == .vignetteAmount)
@@ -30,7 +33,7 @@ struct PhotoEffectsControls: View {
 
     var body: some View {
         let _ = localizationLocale
-        let grainFineOpen = showGrainFine || grainFineModified
+        let fineOpen = showFineAdjustments
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if isVignette {
@@ -64,10 +67,10 @@ struct PhotoEffectsControls: View {
                 effectParameterRow(.grainAmount)
                 Button {
                     ParameterValueField.cancelPendingInputs()
-                    showGrainFine = !grainFineOpen
+                    showFineAdjustments.toggle()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: grainFineOpen ? "chevron.down" : "chevron.right")
+                        Image(systemName: fineOpen ? "chevron.down" : "chevron.right")
                             .font(.system(size: 8, weight: .bold))
                             .foregroundStyle(.secondary)
                             .frame(width: 10)
@@ -87,8 +90,8 @@ struct PhotoEffectsControls: View {
                 .buttonStyle(.plain)
                 .padding(.top, 4)
                 .accessibilityIdentifier("effects.grain.fineAdjustments")
-                .accessibilityValue(L10n.text(grainFineOpen ? "已展开" : "已收起"))
-                if grainFineOpen {
+                .accessibilityValue(L10n.text(fineOpen ? "已展开" : "已收起"))
+                if fineOpen {
                     VStack(alignment: .leading, spacing: 4) {
                         effectParameterRow(.grainSize)
                         effectParameterRow(.grainRoughness)
@@ -104,7 +107,24 @@ struct PhotoEffectsControls: View {
                     .multilineTextAlignment(.center).padding(.top, 4)
                     .accessibilityIdentifier("effects.disabledReason.\(tool.rawValue)")
             }
-        }.frame(maxWidth: 720).padding(.horizontal, horizontalPadding)
+        }
+        .frame(maxWidth: 720)
+        .padding(.horizontal, horizontalPadding)
+        .onAppear {
+            if !isVignette {
+                showFineAdjustments = grainFineModified
+            }
+        }
+        .onChange(of: fineScopeIdentity) { _, _ in
+            if !isVignette {
+                showFineAdjustments = grainFineModified
+            }
+        }
+        .onChange(of: grainFineModified) { oldVal, newVal in
+            if !isVignette && !oldVal && newVal {
+                showFineAdjustments = true
+            }
+        }
     }
 
     private func effectParameterRow(_ parameter: PhotoEffectParameter) -> some View {

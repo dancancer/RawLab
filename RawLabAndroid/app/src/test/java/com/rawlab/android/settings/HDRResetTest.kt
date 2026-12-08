@@ -110,6 +110,12 @@ class HDRResetTest {
             assertEquals(2, EditorAdjustmentRules.normalizeTool(tool, isHDREditing = false))
             assertNotEquals(EditorAdjustmentGroup.HDR_RENDITION, EditorAdjustmentRules.groupFor(EditorAdjustmentRules.normalizeTool(tool, isHDREditing = false)))
         }
+        assertTrue(EditorAdjustmentRules.isGroupAvailable(EditorAdjustmentGroup.LOCAL, isHDREditing = false))
+        assertFalse(EditorAdjustmentRules.isGroupAvailable(EditorAdjustmentGroup.LOCAL, isHDREditing = true))
+        for (localTool in EditorAdjustmentRules.tools(EditorAdjustmentGroup.LOCAL)) {
+            assertEquals(localTool, EditorAdjustmentRules.normalizeTool(localTool, isHDREditing = false))
+            assertEquals(2, EditorAdjustmentRules.normalizeTool(localTool, isHDREditing = true))
+        }
 
         val sdrBase = EditSettings(film = "velvia", exposure = -.5f, contrast = 1.25f)
         var renditionHdr = sdrBase.withHDRMode(true, false, cameraRaw = true, proRAW = false)

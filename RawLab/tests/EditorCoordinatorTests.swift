@@ -90,6 +90,9 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var consumedPersisted = false
     var activeInteractionOriginal: RawSettings?
     var retrySaveCalls: [RawSettings] = []
+    var lookAvailable = true
+
+    func isLookAvailable(for settings: RawSettings) -> Bool { lookAvailable }
 
     func saveCurrentSettings(_ settings: RawSettings) -> Bool {
         guard saveShouldSucceed else { return false }
@@ -1077,5 +1080,24 @@ struct EditorCoordinatorTests {
         check(coordinator.settings.filmOpticsSettings.halationAmount == 35 &&
               coordinator.settings.filmOpticsSettings.bloomAmount == 0,
               "Cancelling .bloom draft preserves committed .halation without cross-clobbering")
+
+        // 7. Missing-look degradation blocks Copy Adjustments and Preset Save while allowing History
+        backend.lookAvailable = false
+        coordinator.adjustmentSheet = nil
+        coordinator.requestAdjustmentAction(.copy)
+        check(coordinator.adjustmentSheet == nil,
+              "Missing look blocks coordinator.requestAdjustmentAction(.copy)")
+        coordinator.requestAdjustmentAction(.presetSave)
+        check(coordinator.adjustmentSheet == nil,
+              "Missing look blocks coordinator.requestAdjustmentAction(.presetSave)")
+        coordinator.requestAdjustmentAction(.history)
+        check(coordinator.adjustmentSheet == .history,
+              "Missing look still allows opening Session History")
+        coordinator.adjustmentSheet = nil
+        backend.lookAvailable = true
+        coordinator.requestAdjustmentAction(.copy)
+        check(coordinator.adjustmentSheet == .copy,
+              "Restoring look availability re-enables coordinator.requestAdjustmentAction(.copy)")
+        coordinator.adjustmentSheet = nil
     }
 }

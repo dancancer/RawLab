@@ -34,11 +34,18 @@ public partial class MainWindow
         workspaceController.SoftwareUpdateWindow?.IsVisible != true &&
         !OwnedWindows.OfType<Window>().Any(w => w.IsVisible && w is not AboutWindow);
 
+    private bool IsSettingsAiBusy =>
+        workspaceController.AiJob.State.IsRunning ||
+        !workspaceController.AiJob.Completion.IsCompleted ||
+        (workspaceController.PhotoPreviewsInstance?.IsPreparingAI == true) ||
+        documentController.Exporting ||
+        documentController.AutoExposing;
+
     internal SettingsWindow CreateSettingsWindow() => new(
         GpuMode.SelectedIndex,
         workspaceController.AiPreference,
         RenderEngine.GetAIDevices(true),
-        workspaceController.AiJob.State.IsRunning || documentController.Exporting || documentController.AutoExposing,
+        IsSettingsAiBusy,
         owner => ExportAIDiagnostics(owner, null),
         workspaceController.AiDiagnostics.Latest() != null,
         () => ShowSoftwareUpdates(true),
@@ -47,7 +54,7 @@ public partial class MainWindow
         inspectorController.ExpansionMode,
         aiPackageManager: workspaceController.AiModelManager,
         editedPreviewsDirectory: workspaceController.PhotoPreviewCacheDirectory ?? documentController.Paths.EditedPhotoPreviewCacheDirectory,
-        onClearEditedPreviews: ClearEditedPreviewCache,
+        onClearEditedPreviews: NotifyEditedPreviewCacheCleared,
         usageAnalytics: documentController.UsageAnalytics,
         appPaths: documentController.Paths,
         canRemoveAiModel: () => CanRemoveDownloadedAIModel,
@@ -55,15 +62,12 @@ public partial class MainWindow
         {
             if (!previewController.Scheduler.Busy && !documentController.Exporting && previewController.Engine != null)
                 previewController.DisposeEngine();
-        })
+        },
+        isAiBusyGetter: () => IsSettingsAiBusy)
     { Owner = this };
 
-    private void ClearEditedPreviewCache()
-    {
-        SettingsWindow.ClearCacheDirectoryFiles(
-            workspaceController.PhotoPreviewCacheDirectory ?? documentController.Paths.EditedPhotoPreviewCacheDirectory);
+    private void NotifyEditedPreviewCacheCleared() =>
         workspaceController.PhotoPreviewsInstance?.RefreshAll();
-    }
 
     internal void OpenSettings()
     {

@@ -7,6 +7,7 @@ struct IOSQuickPresetView: View {
     let manage: () -> Void
     let undo: () -> Void
     let libraryRevision: UUID
+    var canSavePreset: Bool = true
     @State private var presets: [AdjustmentPreset] = []
     @State private var libraryError: String?
 
@@ -40,7 +41,7 @@ struct IOSQuickPresetView: View {
         actionButton("管理预设", id: "preset.quick.manage", action: manage)
             .disabled(model.quickPresetState.isPreparing)
         actionButton("保存当前调整为预设…", id: "preset.quick.create") { requestAction(.presetSave) }
-            .disabled(model.quickPresetState.isPreparing || libraryError != nil)
+            .disabled(!canSavePreset || model.quickPresetState.isPreparing || libraryError != nil)
     }
 
     private func row(_ preset: AdjustmentPreset) -> some View {

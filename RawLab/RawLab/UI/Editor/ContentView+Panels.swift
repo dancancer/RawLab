@@ -609,7 +609,9 @@ extension ContentView {
                             .padding(.horizontal, 16).id(revision).disabled(editorBusy || editingLocked || isEditorDraftActive)
                     }
                     IOSQuickPresetView(model: viewModel, requestAction: requestAdjustmentAction,
-                        manage: { adjustmentSheet = .presets }, undo: undoQuickPreset, libraryRevision: coordinator.presetLibraryRevision)
+                        manage: { adjustmentSheet = .presets }, undo: undoQuickPreset,
+                        libraryRevision: coordinator.presetLibraryRevision,
+                        canSavePreset: viewModel.isLookAvailable(for: settings))
                 }
             } else { valuePanel }
         }.disabled(settings.isHDREditing && !viewModel.quickPresetsVisible && !supportsHDR(currentEditorTool))

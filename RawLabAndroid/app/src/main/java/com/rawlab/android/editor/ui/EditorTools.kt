@@ -190,12 +190,15 @@ internal fun groupTitle(group: EditorAdjustmentGroup): Int = when (group) {
 @Composable
 internal fun EditorGroupStrip(state: EditorState, expanded: Boolean, tool: Int,
     compact: Boolean = false, list: LazyListState = rememberLazyListState(),
-    navigationEnabled: Boolean = true, inlineLabels: Boolean = false, modifier: Modifier = Modifier, select: (EditorAdjustmentGroup) -> Unit) {
+    navigationEnabled: Boolean = true, inlineLabels: Boolean = false,
+    onUnavailableClick: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier, select: (EditorAdjustmentGroup) -> Unit) {
     LazyRow(modifier.fillMaxWidth().testTag("editor-groups"), state = list, contentPadding = PaddingValues(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(0.dp)) {
         items(mobileEditorGroups(state.visibleEdits.isHDREditing), key = { it.id }) { group ->
             EditorGroupButton(state, group, expanded && EditorAdjustmentRules.groupFor(tool) == group,
-                Modifier.widthIn(min = 48.dp), compact = true, navigationEnabled = navigationEnabled, inlineLabels = true) { select(group) }
+                Modifier.widthIn(min = 48.dp), compact = true, navigationEnabled = navigationEnabled,
+                inlineLabels = true, onUnavailableClick = onUnavailableClick) { select(group) }
         }
     }
 
@@ -203,20 +206,35 @@ internal fun EditorGroupStrip(state: EditorState, expanded: Boolean, tool: Int,
 
 @Composable
 private fun EditorGroupButton(state: EditorState, group: EditorAdjustmentGroup, active: Boolean,
-    modifier: Modifier, compact: Boolean, navigationEnabled: Boolean, inlineLabels: Boolean = false, onClick: () -> Unit) {
+    modifier: Modifier, compact: Boolean, navigationEnabled: Boolean, inlineLabels: Boolean = false,
+    onUnavailableClick: ((String) -> Unit)? = null, onClick: () -> Unit) {
     val title = stringResource(groupTitle(group))
     val changed = EditorAdjustmentRules.isModified(EditorResetScope.Group(group), state.visibleEdits, state.resetContext())
     val status = stringResource(if (changed) R.string.hsl_adjusted else R.string.hsl_unadjusted)
+    val groupAvailable = !state.edits.isHDREditing || EditorAdjustmentRules.tools(group).any(EditorAdjustmentRules::supportsHDR)
+    val unavailableReason = if (!groupAvailable) stringResource(R.string.tool_unavailable_hdr) else null
+    val dimAlpha = if (navigationEnabled && state.controlsEnabled && !groupAvailable) 0.38f else 1f
+    val showUnavailableOverlay = !groupAvailable && navigationEnabled && state.controlsEnabled &&
+        unavailableReason != null && onUnavailableClick != null
     val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    val selectable = modifier.selectable(active, enabled = state.controlsEnabled && navigationEnabled, role = Role.Tab, onClick = onClick)
+    val selectable = modifier.selectable(active, enabled = state.controlsEnabled && navigationEnabled && groupAvailable, role = Role.Tab, onClick = onClick)
         .testTag("editor-group-${group.id}").semantics(mergeDescendants = true) {
-            contentDescription = title; stateDescription = status
+            contentDescription = title
+            stateDescription = listOfNotNull(unavailableReason, status).joinToString(" · ")
         }
-    Box(selectable.heightIn(min = 48.dp)
-        .padding(horizontal = 8.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, Modifier.testTag("editor-group-label-${group.id}"), style = MaterialTheme.typography.labelMedium, color = tint)
-            Box(Modifier.size(3.dp).background(if (changed) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape))
+    Box {
+        Box(selectable.alpha(dimAlpha).heightIn(min = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, Modifier.testTag("editor-group-label-${group.id}"), style = MaterialTheme.typography.labelMedium, color = tint)
+                Box(Modifier.size(3.dp).background(if (changed) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape))
+            }
+        }
+        if (showUnavailableOverlay) {
+            Box(Modifier.matchParentSize().clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onUnavailableClick!!(unavailableReason!!) }.clearAndSetSemantics { })
         }
     }
 }

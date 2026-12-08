@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -125,15 +126,32 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Equal("+0.70 EV", window.GetToolSummaryText(EditorAdjustmentTool.Exposure));
                 Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Highlights));
 
-                // 3. Secondary "精细调整" progressive disclosures auto-expand when secondary params are non-default
+                // 3. Secondary "精细调整" progressive disclosures auto-expand when secondary params are non-default,
+                //    and manually collapsing them stays collapsed when dragging/adjusting primary sliders.
+                static void DragPrimarySlider(ParameterRow row, double normalizedPosition)
+                {
+                    row.Slider.RaiseEvent(new DragStartedEventArgs(0, 0));
+                    row.Slider.Value = normalizedPosition;
+                    row.Slider.RaiseEvent(new DragCompletedEventArgs(0, 0, canceled: false));
+                }
+
                 window.SelectToolForTests(EditorAdjustmentTool.PointColor);
                 Assert.True(window.PointColorEditor.FineAdjustmentsExpander.IsExpanded);
+                window.PointColorEditor.FineAdjustmentsExpander.IsExpanded = false;
+                DragPrimarySlider(window.PointColorEditor.HueShiftRow, 0.65);
+                Assert.False(window.PointColorEditor.FineAdjustmentsExpander.IsExpanded);
 
                 window.SelectToolForTests(EditorAdjustmentTool.Sharpening);
                 Assert.True(window.SharpenFineExpander.IsExpanded);
+                window.SharpenFineExpander.IsExpanded = false;
+                DragPrimarySlider(window.OrdinaryParameter, 0.30);
+                Assert.False(window.SharpenFineExpander.IsExpanded);
 
                 window.SelectToolForTests(EditorAdjustmentTool.Grain);
                 Assert.True(window.PhotoEffectsEditor.GrainDetails.IsExpanded);
+                window.PhotoEffectsEditor.GrainDetails.IsExpanded = false;
+                DragPrimarySlider(window.PhotoEffectsEditor.Rows[PhotoEffectParameter.GrainAmount], 0.50);
+                Assert.False(window.PhotoEffectsEditor.GrainDetails.IsExpanded);
 
                 // 4. Top-bar InspectorExpansionModeButton toggles MultiByType and co-expands Grain + Halation + Bloom independently
                 Assert.Equal(InspectorExpansionMode.Exclusive, window.InspectorExpansionMode);

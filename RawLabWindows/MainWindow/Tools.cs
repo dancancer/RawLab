@@ -18,6 +18,7 @@ public partial class MainWindow
     private StackPanel? exposureInlineStack;
     private WrapPanel? autoExposureInlineWrap;
     private StackPanel? sharpeningInlineStack;
+    private bool wasSharpenFineModified;
 
     private static bool IsScalarParameterTool(EditorAdjustmentTool tool) =>
         EditorToolModeRules.ModeFor(tool) == EditorToolMode.Parameter &&
@@ -853,6 +854,8 @@ public partial class MainWindow
             var exporting = documentController.Exporting;
             var dragFastPath = documentController.Interacting;
             var rowSource = (file, openRevision);
+            var sharpenFineModified = !documentController.Settings.IsHDREditing &&
+                HasNonDefaultSharpenFineAdjustments(documentController.Settings.SharpenV2);
             if (inspectorController.ParameterRowSourceIdentity != rowSource)
             {
                 inspectorController.ParameterRowSourceIdentity = rowSource;
@@ -864,8 +867,14 @@ public partial class MainWindow
                 {
                     foreach (var row in ParameterRows(editor)) row.SourceIdentity = rowSource;
                 }
-                SharpenFineExpander.IsExpanded = !documentController.Settings.IsHDREditing &&
-                    HasNonDefaultSharpenFineAdjustments(documentController.Settings.SharpenV2);
+                wasSharpenFineModified = sharpenFineModified;
+                SharpenFineExpander.IsExpanded = sharpenFineModified;
+            }
+            else if (sharpenFineModified != wasSharpenFineModified)
+            {
+                wasSharpenFineModified = sharpenFineModified;
+                if (sharpenFineModified && !SharpenFineExpander.IsExpanded)
+                    SharpenFineExpander.IsExpanded = true;
             }
             var raster = file != null && LibraryEntry.IsRaster(file);
             var hdrEditing = documentController.Settings.IsHDREditing;
@@ -962,8 +971,6 @@ public partial class MainWindow
             if (showSharpenV2 && (!dragFastPath || SharpenV2Panel.Visibility == Visibility.Visible))
             {
                 var v2 = settings.SharpenV2;
-                if (HasNonDefaultSharpenFineAdjustments(v2) && !SharpenFineExpander.IsExpanded)
-                    SharpenFineExpander.IsExpanded = true;
                 SharpenLuminanceV2Check.IsChecked = v2.LuminanceV2;
                 SharpenV2Panel.IsEnabled = file != null && !exporting;
                 SharpenRadiusRow.Refresh(Loc.Text("锐化半径"), new NumericRange(

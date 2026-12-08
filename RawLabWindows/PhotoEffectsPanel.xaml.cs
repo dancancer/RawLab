@@ -12,6 +12,7 @@ public partial class PhotoEffectsPanel : UserControl
     private bool hdrEditing;
     private bool syncing;
     private object? sourceIdentity;
+    private bool wasGrainFineModified;
     private readonly Dictionary<PhotoEffectParameter,ParameterRow> rows=[];
     private readonly ParameterRow[] halationRows=[new(),new(),new(),new()];
     private readonly ParameterRow[] bloomRows=[new(),new(),new()];
@@ -100,10 +101,18 @@ public partial class PhotoEffectsPanel : UserControl
     public void Refresh(PhotoEffectsSettings settings,PhotoEffectTool selected,FilmOpticsSettings? optics=null,bool isHdrEditing=false,object? identity=null)
     {
         syncing=true;
+        var fineModified=HasNonDefaultGrainFineAdjustments(settings,isHdrEditing);
         if(identity!=null && !Equals(sourceIdentity,identity))
         {
             sourceIdentity=identity;
-            GrainDetails.IsExpanded=HasNonDefaultGrainFineAdjustments(settings,isHdrEditing);
+            wasGrainFineModified=fineModified;
+            GrainDetails.IsExpanded=fineModified;
+        }
+        else if(fineModified!=wasGrainFineModified)
+        {
+            wasGrainFineModified=fineModified;
+            if(fineModified && !GrainDetails.IsExpanded)
+                GrainDetails.IsExpanded=true;
         }
         value=settings;tool=selected;hdrEditing=isHdrEditing;
         if(optics!=null) filmOptics=optics;
@@ -112,8 +121,6 @@ public partial class PhotoEffectsPanel : UserControl
         GrainFormatPanel.Visibility=GrainCurvePanel.Visibility=(selected==PhotoEffectTool.Grain && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
         HalationParameters.Visibility=(selected==PhotoEffectTool.Halation && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
         BloomParameters.Visibility=(selected==PhotoEffectTool.Bloom && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
-        if(HasNonDefaultGrainFineAdjustments(value,hdrEditing) && !GrainDetails.IsExpanded)
-            GrainDetails.IsExpanded=true;
         GrainToneCurveBox.SelectedIndex=value.GrainToneCurve==GrainToneCurve.NegativeAsymmetric ? 1 : 0;
         GrainFormatPresetBox.SelectedIndex=(int)value.GrainFormatPreset;
         RefreshResetVisibility();
@@ -158,7 +165,12 @@ public partial class PhotoEffectsPanel : UserControl
     {
         if(syncing || !IsEnabled || hdrEditing || GrainFormatPresetBox.SelectedIndex is < 0 or > 2)return;
         var preset=(GrainFormatPreset)GrainFormatPresetBox.SelectedIndex;
-        if(preset!=value.GrainFormatPreset) Publish(value.ApplyGrainFormatPreset(preset));
+        if(preset!=value.GrainFormatPreset)
+        {
+            var next=value.ApplyGrainFormatPreset(preset);
+            wasGrainFineModified=HasNonDefaultGrainFineAdjustments(next,hdrEditing);
+            Publish(next);
+        }
     }
     private void RefreshResetVisibility()
     {

@@ -166,13 +166,17 @@ struct EditorView: View {
                                 .font(.callout)
                                 .foregroundStyle(.primary)
                                 .lineLimit(2)
-                            Button(L10n.text("改用中性外观"), action: model.switchToNeutralLook)
-                                .buttonStyle(.borderedProminent)
-                                .tint(.yellow)
-                                .foregroundStyle(.black)
-                                .controlSize(.small)
-                                .disabled(model.exporting || model.importing || model.lookLibraryBusy)
-                                .accessibilityIdentifier("lookDegradation.switchNeutral")
+                            Button(action: model.switchToNeutralLook) {
+                                Text(L10n.text("改用中性外观"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.yellow, in: RoundedRectangle(cornerRadius: 5))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.exporting || model.importing || model.lookLibraryBusy)
+                            .accessibilityIdentifier("lookDegradation.switchNeutral")
                             Button(L10n.text("导入外观…"), action: model.chooseLookImport)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -709,13 +713,14 @@ struct EditorView: View {
         }
         ToolbarItemGroup {
             Menu {
-                Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }.disabled(model.file == nil)
+                Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
+                    .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe)
                 Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil)
                 Divider()
                 Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
                     .disabled(!model.canImportAdjustmentTransfer)
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
-                    .disabled(!model.canExportAdjustmentTransfer)
+                    .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()
                 Button(L10n.text("撤销"), action: model.undoAdjustment).disabled(!model.canUndoAdjustment)
                 Button(L10n.text("重做"), action: model.redoAdjustment).disabled(!model.canRedoAdjustment)

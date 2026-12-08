@@ -637,6 +637,10 @@ struct IOSSettingsView: View {
         Locale(identifier: AppLanguage.resolve(preference: languagePreference, preferredLanguages: Locale.preferredLanguages).rawValue)
     }
 
+    private var shouldCleanExtraStaging: Bool {
+        cleanExtraStagingAllowed && protectedIdentityKeys.isEmpty && !isEditorBusy
+    }
+
     private var photoMarginBinding: Binding<Bool> {
         Binding(
             get: { externalPhotoMargin?.wrappedValue ?? storedPhotoMargin },
@@ -819,7 +823,7 @@ struct IOSSettingsView: View {
                                 await photoPreviews.clearLocalCopiesCache(
                                     preservingIdentityKeys: protectedIdentityKeys,
                                     extraStagingDirectory: PhotoImportFile.directory,
-                                    cleanExtraStaging: cleanExtraStagingAllowed && protectedIdentityKeys.isEmpty && !isEditorBusy,
+                                    cleanExtraStaging: shouldCleanExtraStaging,
                                     editDirectory: editDirectory
                                 )
                                 await refreshAllCacheSizes()
@@ -959,7 +963,11 @@ struct IOSSettingsView: View {
 
     private func refreshAllCacheSizes() async {
         async let edited = photoPreviews.editedPreviewCacheBytes()
-        async let local = photoPreviews.localCopiesCacheBytes(extraStagingDirectory: PhotoImportFile.directory)
+        async let local = photoPreviews.localCopiesCacheBytes(
+            preservingIdentityKeys: protectedIdentityKeys,
+            extraStagingDirectory: PhotoImportFile.directory,
+            cleanExtraStaging: shouldCleanExtraStaging
+        )
         async let camera = Task.detached(priority: .utility) { () -> Int64 in
             guard let dir = try? CameraOriginalStore.stagingDirectory() else { return 0 }
             return IOSPhotoPreviewLibrary.directoryByteCount(at: dir)
@@ -1040,12 +1048,22 @@ struct IOSAboutView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
     }
 
-    private var xiaohongshuTitle: String {
-        switch L10n.language {
-        case .zhHans: return "小红书"
-        case .ja: return "小紅書 (RED)"
-        default: return "Xiaohongshu (RED)"
+    private static func resolveBundleIcon(bundle: Bundle = .main) -> UIImage? {
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            if let icons = bundle.infoDictionary?[key] as? [String: Any],
+               let primary = icons["CFBundlePrimaryIcon"] as? [String: Any] {
+                if let files = primary["CFBundleIconFiles"] as? [String],
+                   let iconName = files.last,
+                   let image = UIImage(named: iconName, in: bundle, compatibleWith: nil) {
+                    return image
+                }
+                if let iconName = primary["CFBundleIconName"] as? String,
+                   let image = UIImage(named: iconName, in: bundle, compatibleWith: nil) {
+                    return image
+                }
+            }
         }
+        return UIImage(named: "AppIcon", in: bundle, compatibleWith: nil)
     }
 
     var body: some View {
@@ -1053,12 +1071,29 @@ struct IOSAboutView: View {
         Form {
             Section {
                 HStack(spacing: 14) {
-                    Image(systemName: "camera.aperture")
-                        .font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(.yellow)
-                        .frame(width: 48, height: 48)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityHidden(true)
+                    if let icon = Self.resolveBundleIcon() {
+                        Image(uiImage: icon)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                            }
+                            .accessibilityHidden(true)
+                    } else {
+                        Text("R")
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundStyle(.yellow)
+                            .frame(width: 48, height: 48)
+                            .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                            }
+                            .accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("RawLab")
                             .font(.headline)
@@ -1073,7 +1108,7 @@ struct IOSAboutView: View {
             Section {
                 Link(destination: URL(string: "https://github.com/dancancer/RawLab")!) {
                     HStack {
-                        Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                        Label(L10n.text("GitHub 仓库"), systemImage: "chevron.left.forwardslash.chevron.right")
                         Spacer()
                         Image(systemName: "arrow.up.right")
                             .font(.footnote)
@@ -1084,7 +1119,7 @@ struct IOSAboutView: View {
 
                 Link(destination: URL(string: "https://www.xiaohongshu.com/user/profile/6474b1560000000010037c8e")!) {
                     HStack {
-                        Label(xiaohongshuTitle, systemImage: "person.crop.circle")
+                        Label(L10n.text("作者的小红书主页"), systemImage: "person.crop.circle")
                         Spacer()
                         Image(systemName: "arrow.up.right")
                             .font(.footnote)

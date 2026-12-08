@@ -1209,8 +1209,35 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         }
         try check(model.selectedFilmID == lookID && model.missingFilm,
                   "Removing active look preserves selectedFilmID and marks missingFilm")
-        try check(model.previewOutdated && !model.canExport,
-                  "Degraded missing-look state keeps previewOutdated == true and locks export")
+        try check(model.previewOutdated && !model.canExport &&
+                  !model.canExportAdjustmentTransfer && !model.canCapturePresetPhoto,
+                  "Degraded missing-look state keeps previewOutdated == true and locks export, transfer JSON export, and preset capture")
+        model.requestAdjustmentSheet(.copy)
+        try check(model.adjustmentSheet == nil,
+                  "Degraded missing-look state blocks opening the Copy Adjustments sheet")
+        model.requestAdjustmentSheet(.presets, savingPreset: true)
+        try check(model.adjustmentSheet == nil,
+                  "Degraded missing-look state blocks opening the Save Preset sheet")
+        var copyBlockedByMissingLook = false
+        do { _ = try model.copyAdjustments(scope: .custom([.exposure])) }
+        catch AdjustmentTransferError.missingLook { copyBlockedByMissingLook = true }
+        try check(copyBlockedByMissingLook,
+                  "copyAdjustments throws AdjustmentTransferError.missingLook while missingFilm is active")
+        var exportTransferBlockedByMissingLook = false
+        do { _ = try model.exportAdjustmentTransferData() }
+        catch AdjustmentTransferError.missingLook { exportTransferBlockedByMissingLook = true }
+        try check(exportTransferBlockedByMissingLook,
+                  "exportAdjustmentTransferData throws AdjustmentTransferError.missingLook while missingFilm is active")
+        var presetCaptureBlockedByMissingLook = false
+        do { _ = try model.capturePresetAdjustments(scope: .custom([.exposure])) }
+        catch AdjustmentTransferError.missingLook { presetCaptureBlockedByMissingLook = true }
+        try check(presetCaptureBlockedByMissingLook,
+                  "capturePresetAdjustments throws AdjustmentTransferError.missingLook while missingFilm is active")
+        var presetPreviewBlockedByMissingLook = false
+        do { _ = try model.previewAdjustmentPayload(scope: .custom([.exposure])) }
+        catch AdjustmentTransferError.missingLook { presetPreviewBlockedByMissingLook = true }
+        try check(presetPreviewBlockedByMissingLook,
+                  "previewAdjustmentPayload throws AdjustmentTransferError.missingLook while missingFilm is active")
         try check(model.lookDegradationNotice == L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"),
                   "lookDegradationNotice surfaces localized graceful degradation notice")
         try check(model.exactPreviewCache.totalBytes == 0,
@@ -1241,9 +1268,14 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         let switchedPixels = model.result!.image.dataProvider!.data! as Data
         try check(model.selectedFilmID.isEmpty && !model.missingFilm && model.lookDegradationNotice == nil,
                   "switchToNeutralLook clears missing look to Neutral")
-        try check(!model.previewOutdated && model.canExport && model.settings.exposure == 1.8 &&
+        try check(!model.previewOutdated && model.canExport &&
+                  model.canExportAdjustmentTransfer && model.canCapturePresetPhoto &&
+                  model.settings.exposure == 1.8 &&
                   switchedPixels == updatedDegradedPixels,
-                  "switchToNeutralLook unlocks export and preserves all other adjustments seamlessly")
+                  "switchToNeutralLook unlocks export, transfer, and preset capture while preserving all other adjustments seamlessly")
+        let recoveredCopy = try model.copyAdjustments(scope: .custom([.exposure]))
+        try check(recoveredCopy[.exposure]?.number == 1.8,
+                  "switchToNeutralLook restores programmatic copyAdjustments")
         model.undoAdjustment()
         let undoDeadline = Date().addingTimeInterval(10)
         while model.busy && Date() < undoDeadline {
@@ -1303,6 +1335,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   cpuEngineMode == SONY2FUJI_GPU_OFF &&
                   cpuBackend == SONY2FUJI_BACKEND_CPU,
                   "Switching GPU mode to .cpuOnly persists to UserDefaults, recreates RenderEngine with SONY2FUJI_GPU_OFF, and renders on CPU")
+        try check(model.prepareBatch() && model.batch?.currentGPUMode == SONY2FUJI_GPU_OFF,
+                  "BatchExportModel inherits EditorModel's SONY2FUJI_GPU_OFF GPU mode")
 
         // Force GPU on SDR runs on Metal when hardware is present (never falling back to CPU), and rejects CPU-only HDR honestly
         model.setGPUModePreference(.forceGPU, persist: true, defaults: suiteDefaults)
@@ -1315,8 +1349,9 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         }
         try check(MacGPUModePreference.current(defaults: suiteDefaults) == .forceGPU &&
                   forcedEngineMode == SONY2FUJI_GPU_FORCE &&
+                  model.batch?.currentGPUMode == SONY2FUJI_GPU_FORCE &&
                   ((model.error == nil && forcedBackend == SONY2FUJI_BACKEND_METAL) || (model.previewOutdated && model.error != nil)),
-                  "Force GPU recreates RenderEngine with SONY2FUJI_GPU_FORCE and never silently executes on CPU")
+                  "Force GPU recreates RenderEngine and updates attached BatchExportModel with SONY2FUJI_GPU_FORCE without silent CPU fallback")
 
         model.settings.hdr = HDRSettings()
         let forceHDRDeadline = Date().addingTimeInterval(15)

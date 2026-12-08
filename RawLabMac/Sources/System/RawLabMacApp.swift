@@ -63,6 +63,7 @@ struct RawLabMacApp: App {
         #if RAWLAB_RUM
         UsageRUM.configure()
         #endif
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         NSApplication.shared.setActivationPolicy(.regular)
     }
     var body: some Scene {

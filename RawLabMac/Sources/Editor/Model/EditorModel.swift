@@ -298,6 +298,7 @@ final class EditorModel {
         guard current != next || currentCore != next.coreMode else { return }
         settingsState.gpuModePreference = next
         setDesiredEngineGPUMode(next.coreMode)
+        batch?.setGPUMode(next.coreMode)
         viewportTileEngine.setGPUMode(next.coreMode)
         exactPreviewCache.useScope(nil)
         clearDetailTiles(evictCache: true)
@@ -914,7 +915,7 @@ final class EditorModel {
     @ObservationIgnored private var managedEngineID: ObjectIdentifier?
     @ObservationIgnored private let engineConfigLock = NSLock()
     @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
-    private var desiredEngineGPUMode: sony2fuji_gpu_mode {
+    var desiredEngineGPUMode: sony2fuji_gpu_mode {
         engineConfigLock.withLock { _desiredEngineGPUMode }
     }
     private func setDesiredEngineGPUMode(_ mode: sony2fuji_gpu_mode) {
@@ -1271,23 +1272,37 @@ extension EditorModel {
         return total
     }
 
+    nonisolated static func editedThumbnailCacheBytesOnDisk(at directory: URL) -> Int64 {
+        EditedPhotoPreviewCache(directory: directory).sizeBytes()
+    }
+
+    nonisolated static func purgeEditedThumbnailCacheDiskFiles(at directory: URL) {
+        EditedPhotoPreviewCache(directory: directory).clear()
+    }
+
     static func clearEditedThumbnailCacheFiles(at directory: URL) {
-        if let entries = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            for entry in entries {
-                try? FileManager.default.removeItem(at: entry)
-            }
-        }
+        purgeEditedThumbnailCacheDiskFiles(at: directory)
         PhotoThumbnails.shared.clearEditedThumbnails()
         NotificationCenter.default.post(name: didClearEditedThumbnailCacheNotification, object: directory)
     }
 
     func editedThumbnailCacheBytes() -> Int64 {
-        Self.directoryByteCount(at: editedThumbnailCacheDirectory)
+        Self.editedThumbnailCacheBytesOnDisk(at: editedThumbnailCacheDirectory)
     }
 
     func clearEditedThumbnailCache() {
         completedEditPreview = nil
         Self.clearEditedThumbnailCacheFiles(at: editedThumbnailCacheDirectory)
+    }
+
+    func clearEditedThumbnailCacheAsync() async {
+        completedEditPreview = nil
+        let directory = editedThumbnailCacheDirectory
+        await Task.detached(priority: .utility) {
+            Self.purgeEditedThumbnailCacheDiskFiles(at: directory)
+        }.value
+        PhotoThumbnails.shared.clearEditedThumbnails()
+        NotificationCenter.default.post(name: Self.didClearEditedThumbnailCacheNotification, object: directory)
     }
 
     func invalidateManagedEngine() {

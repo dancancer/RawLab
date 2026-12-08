@@ -17,7 +17,7 @@ struct AdjustmentDock: View {
     let resetVersion: Int
     @State private var showsExposure = true
     @State private var showsTones = true
-    @State private var showSharpenFine = false
+    @State private var showFineAdjustments = false
     private var navigation: EditorAdjustmentNavigation {
         model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing)
     }
@@ -623,10 +623,14 @@ struct AdjustmentDock: View {
         .disabled(model.result == nil)
     }
 
+    private var sharpenFineScopeIdentity: String {
+        "\(model.sourceRevision.uuidString)|\(resetVersion)|\(model.settings.isHDREditing)"
+    }
+
     private var sharpeningV2Controls: some View {
         let v2 = model.settings.sharpenV2Settings
-        let fineOpen = showSharpenFine || !v2.isDefault
-        let fineModified = v2.radius != 1.0 || v2.detail != 25 || v2.masking != 0
+        let sharpenFineModified = v2.radius != 1.0 || v2.detail != 25.0 || v2.masking != 0.0
+        let fineOpen = showFineAdjustments
         let maskingSpec = ParameterRow(
             title: L10n.text("锐化蒙版"),
             value: Binding(
@@ -658,7 +662,7 @@ struct AdjustmentDock: View {
             .disabled(model.result == nil)
             Button {
                 ParameterValueField.cancelPendingInputs()
-                showSharpenFine = !fineOpen
+                showFineAdjustments.toggle()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: fineOpen ? "chevron.down" : "chevron.right")
@@ -669,7 +673,7 @@ struct AdjustmentDock: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    if fineModified {
+                    if sharpenFineModified {
                         Circle().fill(.yellow).frame(width: 4, height: 4).accessibilityHidden(true)
                     }
                 }
@@ -742,6 +746,18 @@ struct AdjustmentDock: View {
                         .accessibilityIdentifier("sharpening.maskPreview")
                     Spacer(minLength: 0)
                 }
+            }
+        }
+        .onAppear {
+            showFineAdjustments = sharpenFineModified
+        }
+        .onChange(of: sharpenFineScopeIdentity) { _, _ in
+            let current = model.settings.sharpenV2Settings
+            showFineAdjustments = current.radius != 1.0 || current.detail != 25.0 || current.masking != 0.0
+        }
+        .onChange(of: sharpenFineModified) { oldVal, newVal in
+            if !oldVal && newVal {
+                showFineAdjustments = true
             }
         }
     }

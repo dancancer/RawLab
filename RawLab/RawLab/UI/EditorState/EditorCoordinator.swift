@@ -183,6 +183,11 @@ protocol EditorCoordinatorBackend: AnyObject {
     func appendCurrentBatchSelectionPhoto()
     func renameLook(id: String, name: String)
     func removeLook(id: String)
+    func isLookAvailable(for settings: RawSettings) -> Bool
+}
+
+extension EditorCoordinatorBackend {
+    func isLookAvailable(for settings: RawSettings) -> Bool { true }
 }
 
 @MainActor
@@ -1895,8 +1900,9 @@ final class EditorCoordinator {
     }
 
     func requestAdjustmentAction(_ action: IOSAdjustmentAction) {
-        guard !editorBusy, backend?.hasImage == true else { return }
-        if backend?.quickPresetStateIsPreparing == true { return }
+        guard !editorBusy, let backend, backend.hasImage else { return }
+        if backend.quickPresetStateIsPreparing { return }
+        if (action == .copy || action == .presetSave) && !backend.isLookAvailable(for: settings) { return }
         cancelHSLTarget()
         cancelCurveTarget()
         cancelSliderInteraction()
@@ -1917,10 +1923,12 @@ final class EditorCoordinator {
         backend.hasAdjustmentDraft = false
         switch action {
         case .copy:
+            guard backend.isLookAvailable(for: settings) else { return }
             adjustmentSheet = .copy
         case .paste:
             adjustmentSheet = .paste
         case .presetSave:
+            guard backend.isLookAvailable(for: settings) else { return }
             adjustmentSheet = .presetSave
         case .presetApply(let preset):
             showQuickPresets()

@@ -38,10 +38,11 @@ extension EditorModel {
         let opening = pendingOpenID
         let previous = editState(settings: settings)
         let edge = renderPreviewLongEdge
+        let gpuMode = desiredEngineGPUMode
         importing = true
         queue.async { [weak self] in
             let validation = Result {
-                let engine = try RenderEngine()
+                let engine = try RenderEngine(gpuMode: gpuMode)
                 var development = snapshot.settings
                 development.hdrCameraAIEnabled = false
                 _ = try engine.render(url, settings: development, lut: nil, edge: edge)

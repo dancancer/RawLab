@@ -195,6 +195,7 @@ private struct MacPointColorSwatchStrip: View {
 }
 
 private struct MacPointColorSwatchDetail: View {
+    @Environment(\.parameterInputScope) private var parameterInputScope
     @Binding var swatch: PointColorSwatch
     let swatchIndex: Int
     let resetVersion: Int
@@ -202,6 +203,10 @@ private struct MacPointColorSwatchDetail: View {
     @State private var showFineAdjustments = false
 
     private static let spec = AdjustmentFieldSpec.SubFields.PointColor.self
+
+    private var fineScopeIdentity: String {
+        "\(parameterInputScope)|\(swatchIndex)|\(resetVersion)"
+    }
 
     private static func swatchHasNonDefaultRanges(_ swatch: PointColorSwatch) -> Bool {
         let def = spec.rangeControlDefault
@@ -211,7 +216,7 @@ private struct MacPointColorSwatchDetail: View {
 
     var body: some View {
         let nonDefaultRanges = Self.swatchHasNonDefaultRanges(swatch)
-        let fineOpen = showFineAdjustments || nonDefaultRanges
+        let fineOpen = showFineAdjustments
         VStack(alignment: .leading, spacing: 6) {
             previewHeader
             VStack(alignment: .leading, spacing: 6) {
@@ -229,7 +234,7 @@ private struct MacPointColorSwatchDetail: View {
                     .id("pointColor.\(swatchIndex).lumShift.\(resetVersion)")
                 Button {
                     ParameterValueField.cancelPendingInputs()
-                    showFineAdjustments = !fineOpen
+                    showFineAdjustments.toggle()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: fineOpen ? "chevron.down" : "chevron.right")
@@ -276,6 +281,17 @@ private struct MacPointColorSwatchDetail: View {
                 }
             }
             .disabled(!swatch.enabled)
+        }
+        .onAppear {
+            showFineAdjustments = Self.swatchHasNonDefaultRanges(swatch)
+        }
+        .onChange(of: fineScopeIdentity) { _, _ in
+            showFineAdjustments = Self.swatchHasNonDefaultRanges(swatch)
+        }
+        .onChange(of: nonDefaultRanges) { oldVal, newVal in
+            if !oldVal && newVal {
+                showFineAdjustments = true
+            }
         }
     }
 

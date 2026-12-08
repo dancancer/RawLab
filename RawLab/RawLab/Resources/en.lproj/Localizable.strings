@@ -35,6 +35,7 @@
 "Failed to load the selected photo." = "Failed to Load the Selected Photo.";
 "Fit %@" = "Fit %@";
 "Fuji" = "Fuji";
+"GitHub 仓库" = "GitHub repository";
 "HDR HEIF 需要启用 HDR 编辑。" = "Enable HDR Editing to export HDR HEIF.";
 "HDR JPEG" = "HDR JPEG";
 "HDR JPEG 需要启用 HDR 编辑。" = "Enable HDR Editing to export HDR JPEG.";
@@ -165,6 +166,7 @@
 "低" = "Low";
 "低饱和保护" = "Low-Sat Protect";
 "低饱和阈值" = "Low-Sat Threshold";
+"作者的小红书主页" = "Author on Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Uses RawLab neutral rendering as the base. This does not reproduce the camera’s Standard style.";
 "使用当前调整批量导出…" = "Batch Export with Current Adjustments…";
 "使用旧版显影重试" = "Retry with legacy rendering";
@@ -487,6 +489,7 @@
 "开始新的增量导入" = "Start a new incremental import";
 "开始新的联机" = "Start new tethering";
 "强度" = "Intensity";
+"强度为 0，其他参数会保留。" = "Intensity is 0. Other settings are retained.";
 "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Strong light-dark contrast, deep cool-cyan shadows, restrained blacks and warm accent light";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.";
 "当前为手动对焦（MF），无法选择对焦点。" = "Manual focus (MF) is active; tap to focus is unavailable.";

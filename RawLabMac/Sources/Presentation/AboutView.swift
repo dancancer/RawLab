@@ -35,6 +35,7 @@ struct AboutView: View {
         .padding(24)
         .frame(width: 380)
         .fixedSize(horizontal: false, vertical: true)
+        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(L10n.text("关于 RawLab"))
     }
 }

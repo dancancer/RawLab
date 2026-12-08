@@ -87,14 +87,22 @@ object EditorAdjustmentRules {
     )
     fun isGroupVisible(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         group != EditorAdjustmentGroup.HDR_RENDITION || isHDREditing
+    fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
+        !isHDREditing || tools(group).any(::supportsHDR)
     fun visibleGroups(isHDREditing: Boolean): List<EditorAdjustmentGroup> =
         EditorAdjustmentGroup.entries.filter { isGroupVisible(it, isHDREditing) }
     fun defaultTool(group: EditorAdjustmentGroup): Int = tools(group).first()
     fun tools(group: EditorAdjustmentGroup): List<Int> = toolGroups.getValue(group)
     fun groupFor(tool: Int): EditorAdjustmentGroup? = if (tool == 9) EditorAdjustmentGroup.COLOR
         else toolGroups.entries.firstOrNull { tool in it.value }?.key
-    fun normalizeTool(tool: Int, isHDREditing: Boolean): Int =
-        if (!isHDREditing && groupFor(tool) == EditorAdjustmentGroup.HDR_RENDITION) 2 else tool
+    fun normalizeTool(tool: Int, isHDREditing: Boolean): Int {
+        val group = groupFor(tool)
+        return when {
+            !isHDREditing && group == EditorAdjustmentGroup.HDR_RENDITION -> 2
+            isHDREditing && (group == null || !isGroupAvailable(group, true)) -> 2
+            else -> tool
+        }
+    }
     fun supportsHDR(tool: Int) = tool == 0 || tool in 2..14 || tool in 17..27
 
     fun isModified(scope: EditorResetScope, snapshot: EditSettings, context: EditorResetContext): Boolean =

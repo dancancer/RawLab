@@ -71,6 +71,7 @@ public sealed class SettingsWindow : Window
     private readonly AIGpuPreference initialAiPreference;
     private readonly AIDeviceInventory aiInventory;
     private readonly bool aiBusy;
+    private readonly Func<bool>? isAiBusyGetter;
     private readonly AIModelPackageManager aiModelManager;
     private readonly Func<bool>? canRemoveAiModel;
     private readonly Action? beforeRemoveAiModel;
@@ -82,6 +83,9 @@ public sealed class SettingsWindow : Window
     private bool syncingAiGpu;
     private bool refreshingUsage;
     private bool cacheCleared;
+    private bool clearingCache;
+    private long? cachedCacheSizeBytes;
+    private int cacheOperationRevision;
     private bool exportSucceeded;
     private bool unsubscribed;
 
@@ -180,13 +184,15 @@ public sealed class SettingsWindow : Window
         AppPaths? appPaths = null,
         Func<bool>? canRemoveAiModel = null,
         Action? beforeRemoveAiModel = null,
-        Func<AIModelPackageState, bool>? confirmRemoveAiModel = null)
+        Func<AIModelPackageState, bool>? confirmRemoveAiModel = null,
+        Func<bool>? isAiBusyGetter = null)
     {
         var resolvedPaths = appPaths ?? AppPaths.Default;
         this.languagePreferencePath = languagePreferencePath;
         initialAiPreference = preference;
         aiInventory = inventory;
         this.aiBusy = aiBusy;
+        this.isAiBusyGetter = isAiBusyGetter;
         this.canRemoveAiModel = canRemoveAiModel;
         this.beforeRemoveAiModel = beforeRemoveAiModel;
         this.confirmRemoveAiModel = confirmRemoveAiModel;
@@ -248,7 +254,7 @@ public sealed class SettingsWindow : Window
         backendHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         performancePanel.Children.Add(backendHint);
 
-        aiGpu.IsEnabled = !aiBusy;
+        aiGpu.IsEnabled = !IsAiBusyNow();
         aiGpu.ItemContainerStyle = new Style(typeof(ComboBoxItem), (Style)FindResource(typeof(ComboBoxItem)));
         aiGpu.ItemContainerStyle.Setters.Add(new Setter(IsEnabledProperty, new Binding("Available")));
         AutomationProperties.SetAutomationId(aiGpu, "settings.aiGpu");
@@ -271,8 +277,16 @@ public sealed class SettingsWindow : Window
         AutomationProperties.SetAutomationId(aiModelLicense, "settings.aiModel.license");
         AutomationProperties.SetAutomationId(aiModelRemove, "settings.aiModel.remove");
 
-        aiModelDownload.Click += (_, _) => aiModelManager.StartDownload();
-        aiModelRetry.Click += (_, _) => aiModelManager.StartDownload();
+        aiModelDownload.Click += (_, _) =>
+        {
+            if (IsAiBusyNow()) { RefreshAiModelSection(aiModelManager.State); return; }
+            aiModelManager.StartDownload();
+        };
+        aiModelRetry.Click += (_, _) =>
+        {
+            if (IsAiBusyNow()) { RefreshAiModelSection(aiModelManager.State); return; }
+            aiModelManager.StartDownload();
+        };
         aiModelCancel.Click += (_, _) => aiModelManager.CancelDownload();
         aiModelLicense.Click += (_, _) =>
         {
@@ -300,13 +314,7 @@ public sealed class SettingsWindow : Window
         storagePanel.Children.Add(cacheSizeText);
 
         AutomationProperties.SetAutomationId(clearCacheButton, "settings.clearCache");
-        clearCacheButton.Click += (_, _) =>
-        {
-            ClearCacheDirectoryFiles(cacheDirectory);
-            onClearEditedPreviews?.Invoke();
-            cacheCleared = true;
-            RefreshCacheSection();
-        };
+        clearCacheButton.Click += async (_, _) => await ClearCacheAsync();
         storagePanel.Children.Add(clearCacheButton);
 
         AutomationProperties.SetAutomationId(cacheFeedbackText, "settings.cacheFeedback");
@@ -502,15 +510,24 @@ public sealed class SettingsWindow : Window
             selectedAiDeviceId: initialAiPreference.DeviceID);
         RefreshAllLocalizedText();
         RefreshCacheSection();
+        RefreshCacheSizeAsync();
         RefreshUsageSection();
         RefreshAiModelSection(aiModelManager.State);
 
         Loc.Changed += OnLanguageChanged;
         analytics.PropertyChanged += OnUsageChanged;
         aiModelManager.StateChanged += OnAiModelStateChanged;
+        Activated += OnWindowActivated;
         Closed += (_, _) => DetachSubscriptions();
         Loaded += (_, _) => language.Focus();
     }
+
+    private bool IsAiBusyNow() => isAiBusyGetter?.Invoke() ?? aiBusy;
+
+    private void OnWindowActivated(object? sender, EventArgs e) =>
+        RefreshAiModelSection(aiModelManager.State);
+
+    internal void SimulateActivatedForTests() => OnActivated(EventArgs.Empty);
 
     internal void DetachSubscriptions()
     {
@@ -519,6 +536,7 @@ public sealed class SettingsWindow : Window
         Loc.Changed -= OnLanguageChanged;
         analytics.PropertyChanged -= OnUsageChanged;
         aiModelManager.StateChanged -= OnAiModelStateChanged;
+        Activated -= OnWindowActivated;
     }
 
     private void OnLanguageChanged()
@@ -639,7 +657,7 @@ public sealed class SettingsWindow : Window
     private void RefreshAiGpuHint()
     {
         var selected = aiInventory.Selected(AIPreference.DeviceID);
-        aiGpuHint.Text = aiBusy
+        aiGpuHint.Text = IsAiBusyNow()
             ? Loc.Text("AI 任务正在运行，完成后可更换显卡。")
             : !aiInventory.IsAvailable(AIPreference.DeviceID)
                 ? Loc.Text("所选 AI 显卡不可用，请在设置中重新选择。")
@@ -665,8 +683,11 @@ public sealed class SettingsWindow : Window
         aiModelRemove.Visibility = Visibility.Collapsed;
         aiModelStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
 
-        var canDownload = !aiBusy;
-        var canRemove = !aiBusy && (canRemoveAiModel?.Invoke() ?? true);
+        var busy = IsAiBusyNow();
+        aiGpu.IsEnabled = !busy;
+        RefreshAiGpuHint();
+        var canDownload = !busy;
+        var canRemove = !busy && (canRemoveAiModel?.Invoke() ?? true);
 
         switch (modelState.Status)
         {
@@ -765,7 +786,11 @@ public sealed class SettingsWindow : Window
 
     private void ConfirmAndRemoveAiModel()
     {
-        if (aiBusy || !(canRemoveAiModel?.Invoke() ?? true)) return;
+        if (IsAiBusyNow() || !(canRemoveAiModel?.Invoke() ?? true))
+        {
+            RefreshAiModelSection(aiModelManager.State);
+            return;
+        }
         var state = aiModelManager.State;
         if (!state.IsDownloadedInstalled) return;
         var confirmed = confirmRemoveAiModel != null
@@ -778,18 +803,68 @@ public sealed class SettingsWindow : Window
                 MessageBoxImage.Warning,
                 MessageBoxResult.No) == MessageBoxResult.Yes;
         if (!confirmed) return;
+        if (IsAiBusyNow() || !(canRemoveAiModel?.Invoke() ?? true) || !aiModelManager.State.IsDownloadedInstalled)
+        {
+            RefreshAiModelSection(aiModelManager.State);
+            return;
+        }
         beforeRemoveAiModel?.Invoke();
         aiModelManager.RemoveDownloadedModel();
     }
 
     private void RefreshCacheSection()
     {
-        var bytes = ComputeCacheSizeBytes(cacheDirectory);
-        cacheSizeText.Text = FormatCacheMegabytes(bytes);
+        cacheSizeText.Text = FormatCacheMegabytes(cachedCacheSizeBytes ?? 0L);
+        clearCacheButton.IsEnabled = !clearingCache;
         if (cacheCleared)
         {
             cacheFeedbackText.Text = Loc.Text("已清理缓存。");
             cacheFeedbackText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void RefreshCacheSizeAsync()
+    {
+        var revision = ++cacheOperationRevision;
+        var directory = cacheDirectory;
+        _ = Task.Run(() => ComputeCacheSizeBytes(directory)).ContinueWith(task =>
+        {
+            if (task.IsFaulted || task.IsCanceled || unsubscribed || Dispatcher.HasShutdownStarted) return;
+            var bytes = task.Result;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (unsubscribed || Dispatcher.HasShutdownStarted || revision != cacheOperationRevision) return;
+                cachedCacheSizeBytes = bytes;
+                RefreshCacheSection();
+            });
+        }, TaskScheduler.Default);
+    }
+
+    internal async Task ClearCacheAsync()
+    {
+        if (clearingCache) return;
+        clearingCache = true;
+        var revision = ++cacheOperationRevision;
+        RefreshCacheSection();
+        var directory = cacheDirectory;
+        try
+        {
+            var remainingBytes = await Task.Run(() =>
+            {
+                ClearCacheDirectoryFiles(directory);
+                return ComputeCacheSizeBytes(directory);
+            });
+            if (unsubscribed || Dispatcher.HasShutdownStarted) return;
+            onClearEditedPreviews?.Invoke();
+            if (revision == cacheOperationRevision)
+                cachedCacheSizeBytes = remainingBytes;
+            cacheCleared = true;
+        }
+        finally
+        {
+            clearingCache = false;
+            if (!unsubscribed && !Dispatcher.HasShutdownStarted)
+                RefreshCacheSection();
         }
     }
 
