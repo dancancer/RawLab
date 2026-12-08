@@ -14,6 +14,7 @@ public sealed class Viewport
     private double focusX=.5,focusY=.5;
     private double lastActualToFitRatio=1;
     private Size lastProjection;
+    private Size lastArea;
     public Vector Pan=>new(Math.Round((.5-focusX)*lastProjection.Width,8),Math.Round((.5-focusY)*lastProjection.Height,8));
     public Size SourceSize { get; private set; }
     public void SetSourceSize(int width,int height) { SourceSize=width>0 && height>0 ? new(width,height) : default;Changed?.Invoke(); }
@@ -118,7 +119,22 @@ public sealed class Viewport
     }
     public void Move(Vector delta)=>Move(delta,lastProjection);
     internal void Move(Vector delta,Size photo)
-    {if(photo.Width<=0 || photo.Height<=0)return;focusX-=delta.X/photo.Width;focusY-=delta.Y/photo.Height;Changed?.Invoke();}
+    {
+        if(photo.Width<=0 || photo.Height<=0)return;
+        var nextX=focusX-delta.X/photo.Width;
+        var nextY=focusY-delta.Y/photo.Height;
+        if(lastArea.Width>0 && lastArea.Height>0)
+        {
+            focusX=PhotoViewProjection.ClampFocus(nextX,lastArea.Width,photo.Width);
+            focusY=PhotoViewProjection.ClampFocus(nextY,lastArea.Height,photo.Height);
+        }
+        else
+        {
+            focusX=Math.Clamp(nextX,0,1);
+            focusY=Math.Clamp(nextY,0,1);
+        }
+        Changed?.Invoke();
+    }
     internal Rect Project(Size area,Size source,DpiScale dpi,double margin)
     {
         var value=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,Zoom,focusX,focusY,margin,
@@ -129,7 +145,15 @@ public sealed class Viewport
             var actual=PhotoViewProjection.Project(area.Width,area.Height,source.Width,source.Height,1,.5,.5,margin,1/dpi.DpiScaleX,1/dpi.DpiScaleY);
             if(fit.Width>0 && actual.Width>0)lastActualToFitRatio=actual.Width/fit.Width;
         }
-        lastProjection=new(value.Width,value.Height);return new(value.X,value.Y,value.Width,value.Height);
+        lastArea=area;
+        lastProjection=new(value.Width,value.Height);
+        if(area.Width>0 && area.Height>0 && value.Width>0 && value.Height>0)
+        {
+            focusX=PhotoViewProjection.ClampFocus(focusX,area.Width,value.Width);
+            focusY=PhotoViewProjection.ClampFocus(focusY,area.Height,value.Height);
+            return new(area.Width/2-focusX*value.Width,area.Height/2-focusY*value.Height,value.Width,value.Height);
+        }
+        return new(value.X,value.Y,value.Width,value.Height);
     }
     internal int PreviewLongEdge(Size area,DpiScale dpi,Size fallback)
     {

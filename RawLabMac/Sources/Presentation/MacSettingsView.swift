@@ -22,7 +22,7 @@ struct MacSettingsView: View {
 
     @AppStorage(L10n.preferenceKey) private var languagePreference = AppLanguage.system.rawValue
     @AppStorage(InspectorExpansionMode.preferenceKey) private var inspectorExpansionModeRaw = InspectorExpansionMode.exclusive.rawValue
-    @AppStorage(MacViewingState.defaultMarginsPreferenceKey) private var defaultPhotoMargins = true
+    @AppStorage(MacViewingState.defaultMarginsPreferenceKey) private var defaultPhotoMargins = false
     @AppStorage(MacGPUModePreference.preferenceKey) private var gpuModePreferenceRaw = MacGPUModePreference.auto.rawValue
     @ObservedObject private var fallbackAIModelManager = EditorModel.sharedAIModelManager
 

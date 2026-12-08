@@ -225,7 +225,7 @@ public partial class MainWindow : Window
         BuildResetMenu();
         WireSubEditors();
 
-        SetPhotoMargin(true);
+        SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
         documentController.Ready = true;
         RefreshControls();
         RefreshRenderLabels();

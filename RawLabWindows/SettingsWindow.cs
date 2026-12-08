@@ -94,6 +94,7 @@ public sealed class SettingsWindow : Window
     private readonly TextBlock languageLabel = new() { Margin = new Thickness(0, 8, 0, 6) };
     private readonly TextBlock expansionLabel = new() { Margin = new Thickness(0, 16, 0, 6) };
     private readonly TextBlock expansionHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly CheckBox photoMarginsCheck = new() { Margin = new Thickness(0, 16, 0, 0) };
 
     private readonly TextBlock backendLabel = new() { Margin = new Thickness(0, 8, 0, 6) };
     private readonly TextBlock backendHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
@@ -142,6 +143,7 @@ public sealed class SettingsWindow : Window
         2 => InspectorExpansionMode.MultiByType,
         _ => InspectorExpansionMode.Exclusive
     };
+    internal bool PhotoMargins => photoMarginsCheck.IsChecked == true;
     public int Backend => backend.SelectedIndex;
 
     internal int SelectedCategoryIndex
@@ -169,7 +171,8 @@ public sealed class SettingsWindow : Window
             editedPreviewsDirectory: appPaths.EditedPhotoPreviewCacheDirectory,
             onClearEditedPreviews: null,
             usageAnalytics: new UsageAnalytics(appPaths.UsageSettingsPath),
-            appPaths: appPaths) { }
+            appPaths: appPaths,
+            currentPhotoMargins: new InspectorPreferenceStore(appPaths.InspectorPreferencesPath).ReadPhotoMargins()) { }
 
     internal SettingsWindow(
         int currentBackend,
@@ -190,7 +193,8 @@ public sealed class SettingsWindow : Window
         Func<bool>? canRemoveAiModel = null,
         Action? beforeRemoveAiModel = null,
         Func<AIModelPackageState, bool>? confirmRemoveAiModel = null,
-        Func<bool>? isAiBusyGetter = null)
+        Func<bool>? isAiBusyGetter = null,
+        bool currentPhotoMargins = false)
     {
         var resolvedPaths = appPaths ?? AppPaths.Default;
         this.languagePreferencePath = languagePreferencePath;
@@ -250,6 +254,10 @@ public sealed class SettingsWindow : Window
         generalPanel.Children.Add(expansionMode);
         expansionHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         generalPanel.Children.Add(expansionHint);
+
+        AutomationProperties.SetAutomationId(photoMarginsCheck, "settings.photoMargins");
+        photoMarginsCheck.IsChecked = currentPhotoMargins;
+        generalPanel.Children.Add(photoMarginsCheck);
 
         // 2. Performance & AI (性能与 AI)
         var performancePanel = categoryPanels[1];
@@ -625,6 +633,9 @@ public sealed class SettingsWindow : Window
         expansionLabel.Text = Loc.Text("面板展开模式");
         AutomationProperties.SetName(expansionMode, Loc.Text("面板展开模式"));
         expansionHint.Text = Loc.Text("常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。");
+
+        photoMarginsCheck.Content = Loc.Text("照片四周留白");
+        AutomationProperties.SetName(photoMarginsCheck, Loc.Text("照片四周留白"));
 
         backendLabel.Text = Loc.Text("渲染加速");
         AutomationProperties.SetName(backend, Loc.Text("渲染加速"));

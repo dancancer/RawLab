@@ -9,7 +9,7 @@ import Foundation
     }
     static func main() throws {
         var view = MacViewingState()
-        check(!view.enabled && view.preferredMode == .sideBySide && view.split == 0.5 && view.margins, "comparison starts disabled with side-by-side, midpoint and margins")
+        check(!view.enabled && view.preferredMode == .sideBySide && view.split == 0.5 && !view.margins, "comparison starts disabled with side-by-side, midpoint and no margins by default")
         view.select(.wipe); view.close(); view.toggle()
         check(view.enabled && view.preferredMode == .wipe, "closing and reopening restores the preferred comparison mode")
         view.hold(true, allowed: true)
@@ -87,6 +87,26 @@ import Foundation
         lr.zoomClampedToFit(by: 0.4, fitRatio: 2.5)
         check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
               "zooming out past Fit snaps cleanly to Fit and recenters focus")
+
+        // Edge-clicked zoom clamps pan/focus so zoomed photos fill the canvas without empty edge bands
+        var edgeZoom = PhotoViewport()
+        let edgeCanvas = CGSize(width: 1200, height: 800)
+        let edgeDisplayed = CGSize(width: 2400, height: 1600)
+        edgeZoom.actualPixels(anchor: CGPoint(x: 0.02, y: 0.98))
+        let clampedEdgePan = edgeZoom.clampedPan(displayed: edgeDisplayed, canvas: edgeCanvas)
+        let leftEdge = edgeCanvas.width / 2 + clampedEdgePan.width - edgeDisplayed.width / 2
+        let rightEdge = leftEdge + edgeDisplayed.width
+        let topEdge = edgeCanvas.height / 2 + clampedEdgePan.height - edgeDisplayed.height / 2
+        let bottomEdge = topEdge + edgeDisplayed.height
+        check(abs(leftEdge) < 1e-6 && rightEdge >= edgeCanvas.width - 1e-6 &&
+              topEdge <= 1e-6 && abs(bottomEdge - edgeCanvas.height) < 1e-6,
+              "clicking near photo corner to zoom fills canvas flush to edges without empty space")
+        let startEdgeFocus = edgeZoom.clampedFocus(displayed: edgeDisplayed, canvas: edgeCanvas)
+        check(abs(startEdgeFocus.x - 0.25) < 1e-6 && abs(startEdgeFocus.y - 0.75) < 1e-6,
+              "clampedFocus aligns extreme edge anchor to exact edge-flush focus")
+        edgeZoom.moveFocus(from: startEdgeFocus, translation: CGSize(width: -120, height: 80), displayed: edgeDisplayed, canvas: edgeCanvas)
+        check(abs(edgeZoom.focus.x - 0.30) < 1e-6 && abs(edgeZoom.focus.y - 0.70) < 1e-6,
+              "panning inward right after edge-clicked zoom responds immediately with zero dead zone")
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-reference-key-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

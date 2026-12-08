@@ -191,7 +191,7 @@ RenderStatus Pipeline::loadRawImage(
             fieldCaches_->lastSourceIdentityKey = 0;
         }
         if (viewportCache_) {
-            viewportCache_->roiGuideCache = {};
+            viewportCache_->clearRoiCaches();
         }
         if (runtime_) {
             runtime_->releaseGpuSourceCaches();

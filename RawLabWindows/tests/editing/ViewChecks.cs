@@ -5,6 +5,7 @@ internal static class ViewChecks
     internal static void Run(Action<bool,string> check)
     {
         var view=new EditorViewState();
+        check(!view.PhotoMargin,"Photo margins default to false (no border inset)");
         view.Toggle();check(view.Enabled && view.PreferredMode==ComparisonMode.SideBySide,"First comparison toggle opens side-by-side");
         view.Select(ComparisonMode.Wipe);view.Toggle();view.Toggle();
         check(view.Enabled && view.PreferredMode==ComparisonMode.Wipe,"Closing comparison and reopening restores the selected mode");
@@ -65,6 +66,17 @@ internal static class ViewChecks
         var zoomedTwice = PhotoViewProjection.ZoomFocus(zoomedFocusX, 0.75, 2.0, 4.0);
         var backToTwo = PhotoViewProjection.ZoomOutFocus(zoomedTwice, 4.0, 2.0);
         check(Math.Abs(backToTwo - zoomedFocusX) < 1e-9, "Center-directed zoom out retraces cursor-anchored zoom in back to centered fit");
+        check(Math.Abs(PhotoViewProjection.ClampFocus(0.02, 1200, 2400) - 0.25) < 1e-9 &&
+              Math.Abs(PhotoViewProjection.ClampFocus(0.98, 1200, 2400) - 0.75) < 1e-9 &&
+              Math.Abs(PhotoViewProjection.ClampFocus(0.20, 1200, 800) - 0.5) < 1e-9,
+              "ClampFocus aligns zoomed photo edges flush with canvas bounds without empty edge gaps");
+        var edgeVp = new Viewport();
+        var fitBounds = edgeVp.Project(new System.Windows.Size(200, 100), new System.Windows.Size(800, 400), new System.Windows.DpiScale(1, 1), 0);
+        edgeVp.ActualAt(new System.Windows.Point(fitBounds.X + 4, fitBounds.Y + 96), fitBounds);
+        var zoomedEdgeRect = edgeVp.Project(new System.Windows.Size(200, 100), new System.Windows.Size(800, 400), new System.Windows.DpiScale(1, 1), 0);
+        check(Math.Abs(zoomedEdgeRect.Left) < 1e-6 && zoomedEdgeRect.Right >= 200 - 1e-6 &&
+              zoomedEdgeRect.Top <= 1e-6 && Math.Abs(zoomedEdgeRect.Bottom - 100) < 1e-6,
+              "Clicking near photo corner to zoom fills canvas edge-to-edge without blank border");
         Console.WriteLine("PASS: view preference, hold/source cancellation, normalized projection, margins and neutral composition");
     }
 }

@@ -196,6 +196,7 @@ public partial class MainWindow
         workspaceController.AiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
         workspaceController.InspectorPreferenceStore = new InspectorPreferenceStore(isolatedPaths.InspectorPreferencesPath);
         SetInspectorExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), persist: false);
+        SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
         workspaceController.AiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
         RebindAIModelManagerForTests(isolatedPaths);
         workspaceController.AiPreference = new AIGpuPreference();

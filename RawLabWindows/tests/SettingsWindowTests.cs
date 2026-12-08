@@ -157,6 +157,7 @@ public sealed class SettingsWindowTests
                         "settings.categories",
                         "settings.language",
                         "settings.inspectorExpansionMode",
+                        "settings.photoMargins",
                         "settings.backend",
                         "settings.aiGpu",
                         "settings.clearCache",

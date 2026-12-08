@@ -23,7 +23,7 @@ struct EditorView: View {
     @StateObject private var browser = MacWorkspaceBrowserState()
     @AppStorage("workspace.files.width") private var savedLibraryWidth = Double(MacWorkspaceLayout.defaultLibraryWidth)
     @AppStorage("workspace.adjustments.width") private var savedInspectorWidth = Double(MacWorkspaceLayout.defaultInspectorWidth)
-    @AppStorage(MacViewingState.defaultMarginsPreferenceKey) private var savedPhotoMargins = true
+    @AppStorage(MacViewingState.defaultMarginsPreferenceKey) private var savedPhotoMargins = false
     @State private var libraryResizeWidth: CGFloat?
     @State private var inspectorResizeWidth: CGFloat?
     @State private var viewing = MacViewingState()
@@ -847,8 +847,6 @@ struct EditorView: View {
                 Divider()
                 Button(L10n.text("放大")) { zoom(1.25) }
                 Button(L10n.text("缩小")) { zoom(1 / 1.25) }
-                Divider()
-                Toggle(L10n.text("照片四周留白"), isOn: $viewing.margins)
             } label: { Image(systemName: "magnifyingglass") }
                 .help(L10n.text("缩放与显示")).accessibilityLabel(L10n.text("缩放与显示"))
                 .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)

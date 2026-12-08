@@ -337,14 +337,13 @@ public partial class MainWindow
         return menu;
     }
 
-    private void PhotoMarginClicked(object sender, RoutedEventArgs e) => SetPhotoMargin(!previewController.View.PhotoMargin);
-
-    private void SetPhotoMargin(bool enabled)
+    internal void SetPhotoMargin(bool enabled, bool persist = true)
     {
         CancelViewingInput();
         previewController.View.PhotoMargin = enabled;
         NeutralCanvas.PhotoMargin = ResultCanvas.PhotoMargin = enabled;
-        MenuPhotoMargin.IsChecked = ZoomPhotoMargin.IsChecked = enabled;
+        if (persist)
+            workspaceController.InspectorPreferenceStore.SavePhotoMargins(enabled);
         RefreshPhotoLabels();
     }
 

@@ -120,7 +120,7 @@ final class MacViewCommandState: ObservableObject {
     @Published var canToggleInspector = true
     @Published var canOpenHistogram = false
     @Published var canZoom = false
-    @Published var margins = (UserDefaults.standard.object(forKey: MacViewingState.defaultMarginsPreferenceKey) as? Bool) ?? true
+    @Published var margins = (UserDefaults.standard.object(forKey: MacViewingState.defaultMarginsPreferenceKey) as? Bool) ?? false
     @Published var canCompare = false
     @Published var compareEnabled = false
     @Published var compareMode: MacCompareMode = .sideBySide
@@ -263,13 +263,6 @@ struct ViewCommands: Commands {
                 commands.performIfActive(commands.canZoom, action: commands.zoomOut)
             }
                 .keyboardShortcut("-")
-                .disabled(!active || !commands.canZoom)
-            Toggle(L10n.text("照片四周留白"), isOn: Binding(
-                get: { commands.margins },
-                set: { value in
-                    commands.performIfActive(commands.canZoom) { commands.setMargins(value) }
-                }
-            ))
                 .disabled(!active || !commands.canZoom)
             Divider()
             Toggle(L10n.text("对比"), isOn: Binding(

@@ -63,7 +63,8 @@ public partial class MainWindow
             if (!previewController.Scheduler.Busy && !documentController.Exporting && previewController.Engine != null)
                 previewController.DisposeEngine();
         },
-        isAiBusyGetter: () => IsSettingsAiBusy)
+        isAiBusyGetter: () => IsSettingsAiBusy,
+        currentPhotoMargins: previewController.View.PhotoMargin)
     { Owner = this };
 
     private void NotifyEditedPreviewCacheCleared() =>
@@ -97,6 +98,8 @@ public partial class MainWindow
             }
             if (inspectorController.ExpansionMode != dialog.ExpansionMode)
                 SetInspectorExpansionMode(dialog.ExpansionMode);
+            if (previewController.View.PhotoMargin != dialog.PhotoMargins)
+                SetPhotoMargin(dialog.PhotoMargins);
             if (GpuMode.SelectedIndex != dialog.Backend) GpuMode.SelectedIndex = dialog.Backend;
         }
         catch (Exception error) { Report(error); }

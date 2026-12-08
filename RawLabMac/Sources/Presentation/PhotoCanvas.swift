@@ -7,7 +7,7 @@ struct PhotoCanvas: View {
     @Binding var viewport: PhotoViewport
     let sourceWidth: Int
     let clipping: Bool
-    var margins = true
+    var margins = false
     var beforeFrame: RenderedImage? = nil
     var split: Binding<Double>? = nil
     var comparisonLabel: String? = nil
@@ -75,7 +75,15 @@ struct PhotoCanvas: View {
                 source: CGSize(width: CGFloat(sourceWidth), height: sourceHeight.map(CGFloat.init) ??
                     CGFloat(sourceWidth) * CGFloat(frame.pixelHeight) / CGFloat(max(1, frame.pixelWidth))), margin: margin)
             let displayedSize = CGSize(width: safeRendered.width * factor, height: safeRendered.height * factor)
-            let pan = viewport.pan(displayed: displayedSize)
+            let visibleDisplayedSize = CGSize(
+                width: (selection?.width ?? safeRendered.width) * factor,
+                height: (selection?.height ?? safeRendered.height) * factor
+            )
+            let pan = viewport.clampedPan(
+                displayed: displayedSize,
+                visibleDisplayed: visibleDisplayedSize,
+                canvas: geometry.size
+            )
             let displayPan = CGSize(width: pan.width + (safeRendered.width / 2 - (selection?.midX ?? safeRendered.width / 2)) * factor,
                                     height: pan.height + (safeRendered.height / 2 - (selection?.midY ?? safeRendered.height / 2)) * factor)
             let imageBounds = MacCropInteraction.imageBounds(canvasSize: geometry.size,
@@ -152,8 +160,9 @@ struct PhotoCanvas: View {
                         let zoomed = viewport.isZoomed(fitRatio: actualToFitRatio)
                         let panHandler: (CGSize) -> Void = { translation in
                             guard viewport.isZoomed(fitRatio: actualToFitRatio) else { return }
-                            if dragOrigin == nil { dragOrigin = viewport.focus }
-                            viewport.moveFocus(from: dragOrigin ?? viewport.focus, translation: translation, displayed: displayedSize)
+                            let startFocus = dragOrigin ?? viewport.clampedFocus(displayed: displayedSize, canvas: geometry.size)
+                            if dragOrigin == nil { dragOrigin = startFocus }
+                            viewport.moveFocus(from: startFocus, translation: translation, displayed: displayedSize, canvas: geometry.size)
                         }
                         let panEndHandler: () -> Void = { dragOrigin = nil }
                         let magnifyHandler: (CGFloat, CGPoint) -> Void = { multiplier, location in
@@ -166,11 +175,18 @@ struct PhotoCanvas: View {
                             } else {
                                 anchor = CGPoint(x: 0.5, y: 0.5)
                             }
+                            let oldEffective = max(0.001, viewport.effectiveZoom(fitRatio: actualToFitRatio))
+                            viewport.focus = viewport.clampedFocus(displayed: displayedSize, canvas: geometry.size)
                             viewport.zoomClampedToFit(by: multiplier, anchor: anchor, fitRatio: actualToFitRatio)
+                            if viewport.isZoomed(fitRatio: actualToFitRatio) {
+                                let ratio = viewport.effectiveZoom(fitRatio: actualToFitRatio) / oldEffective
+                                let nextDisplayed = CGSize(width: displayedSize.width * ratio, height: displayedSize.height * ratio)
+                                viewport.focus = viewport.clampedFocus(displayed: nextDisplayed, canvas: geometry.size)
+                            }
                         }
                         let scrollPanHandler: (CGSize) -> Void = { delta in
                             if viewport.isZoomed(fitRatio: actualToFitRatio) {
-                                viewport.panBy(delta: delta, displayed: displayedSize)
+                                viewport.panBy(delta: delta, displayed: displayedSize, canvas: geometry.size)
                             }
                         }
                         if let localEditOverlay, hslTarget == nil, !inspectionPinMode {
