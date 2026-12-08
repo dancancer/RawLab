@@ -189,6 +189,22 @@ void errorSemantics(const char* path) {
     float ev = 0; request.version = 0;
     require(sony2fuji_session_estimate_auto_exposure(s.get(), &request, &ev) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "invalid meter request");
     require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0, "meter failure does not reuse a previous X3F error");
+
+    request.version = SONY2FUJI_REQUEST_VERSION;
+    require(sony2fuji_process(s.get(), &request, &buffer) == SONY2FUJI_STATUS_UNSUPPORTED, "normal lens rejection before process invalid-arg check");
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) > 0, "normal lens error recorded");
+    request.version = 0;
+    require(sony2fuji_process(s.get(), &request, &buffer) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "invalid process request");
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0, "process validation failure does not reuse a previous X3F error");
+
+    request.version = SONY2FUJI_REQUEST_VERSION;
+    require(sony2fuji_process(s.get(), &request, &buffer) == SONY2FUJI_STATUS_UNSUPPORTED, "normal lens rejection before session_render invalid-arg check");
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) > 0, "normal lens error recorded again");
+    sony2fuji_render_options_v1 invalidOptions{};
+    require(sony2fuji_session_render(s.get(), &invalidOptions, "{}", &buffer, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "invalid session_render options");
+    require(std::strlen(sony2fuji_session_x3f_error(s.get())) == 0,
+            "session_render validation failure does not reuse a previous X3F error");
 }
 }
 

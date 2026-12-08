@@ -38,7 +38,8 @@ The local changes preserve the existing output for neutral Merrill controls:
   `librawlab_x3f.a` and LibRaw's `libraw_r.a` (`x3f_utils_patched.cpp`) do not
   collide on unmangled global symbols.
 - `src/classic_highlight.rs`, `src/meta.rs`, `src/process.rs`: for Classic
-  non-TRUE `prepare_scene_linear` conversions (when highlight recovery is off),
+  TRUE (pre-Merrill, without `ImageDepth`) `prepare_scene_linear` conversions
+  (when highlight recovery is off),
   rescale dark-subtracted counts uniformly by `mean(RawSaturationLevel - DarkLevel)`
   after 14-bit intermediate denoising and spatial gain so NLM u16 headroom is
   preserved, and extend clipped sensor layers along the `camera_to_rgb^{-1}[1, 1, 1]`

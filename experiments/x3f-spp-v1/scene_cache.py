@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+import math
 from pathlib import Path
 import subprocess
 import numpy as np
+
+from saved_settings import read_capture_iso
 
 DECODER_REVISION = "00f9ef206a2d629bca35ceead4b3951833b85d3d"
 
@@ -34,6 +37,21 @@ def validate_metadata(meta, source, settings, expected_block=None):
     size = ((settings.width + block - 1) // block, (settings.height + block - 1) // block)
     if (meta.get("width"), meta.get("height")) != size:
         raise ValueError("Scene dimensions do not match the reduction grid")
+    if "capture_iso" in meta and meta["capture_iso"] is not None:
+        iso = meta["capture_iso"]
+        if isinstance(iso, bool) or not isinstance(iso, (int, float)) or not math.isfinite(iso) or iso <= 0:
+            raise ValueError("Invalid scene capture ISO")
+
+
+def resolve_capture_iso(source, meta=None):
+    if meta is not None and "capture_iso" in meta:
+        iso = meta["capture_iso"]
+        if iso is None:
+            return None
+        if isinstance(iso, bool) or not isinstance(iso, (int, float)) or not math.isfinite(iso) or iso <= 0:
+            raise ValueError("Invalid scene capture ISO")
+        return float(iso)
+    return read_capture_iso(source)
 
 
 def load_scene(source, prefix, settings, expected_block=None):

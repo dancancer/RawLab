@@ -2,6 +2,84 @@
 use std::{fs::{self, File}, io::{BufWriter, Read, Write}, path::Path, sync::atomic::AtomicBool, time::Instant};
 use x3f_core::{prepare_scene_linear, SceneLinearOptions};
 
+fn read_capture_iso(path: &Path) -> Result<Option<f64>, Box<dyn std::error::Error>> {
+    struct Handle {
+        file: *mut libc::FILE,
+        raw: *mut x3f_sys::x3f_t,
+    }
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.raw.is_null() {
+                    x3f_sys::x3f_delete(self.raw);
+                }
+                if !self.file.is_null() {
+                    libc::fclose(self.file);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let file = {
+        #[cfg(unix)]
+        use std::os::unix::ffi::OsStrExt;
+        let cpath = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        unsafe { libc::fopen(cpath.as_ptr(), c"rb".as_ptr()) }
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::ffi::OsStrExt;
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err("Path contains NUL".into());
+        }
+        wide.push(0);
+        unsafe extern "C" {
+            fn _wfopen(path: *const u16, mode: *const u16) -> *mut libc::FILE;
+        }
+        unsafe { _wfopen(wide.as_ptr(), [b'r' as u16, b'b' as u16, 0].as_ptr()) }
+    };
+    if file.is_null() {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let mut handle = Handle { file, raw: std::ptr::null_mut() };
+    let control = x3f_sys::Control::none();
+    handle.raw = unsafe { x3f_sys::new_from_file(file.cast(), control) }?;
+    if handle.raw.is_null() {
+        return Err("Missing X3F reader".into());
+    }
+    unsafe {
+        let camf = x3f_sys::x3f_get_camf(handle.raw);
+        if !camf.is_null() {
+            x3f_sys::load_data(handle.raw, camf, control)?;
+            let mut capture = 0.0_f64;
+            if x3f_sys::x3f_get_camf_float(handle.raw, c"CaptureISO".as_ptr().cast_mut(), &mut capture) != 0
+                && capture.is_finite()
+                && capture > 0.0
+            {
+                return Ok(Some(capture));
+            }
+        }
+        let prop = x3f_sys::x3f_get_prop(handle.raw);
+        if !prop.is_null() {
+            x3f_sys::load_data(handle.raw, prop, control)?;
+            let mut value = std::ptr::null_mut();
+            if x3f_sys::x3f_get_prop_entry(handle.raw, c"ISO".as_ptr().cast_mut(), &mut value) != 0
+                && !value.is_null()
+            {
+                if let Ok(text) = std::ffi::CStr::from_ptr(value).to_str() {
+                    if let Ok(parsed) = text.trim().parse::<f64>() {
+                        if parsed.is_finite() && parsed > 0.0 {
+                            return Ok(Some(parsed));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 6 { return Err("decode_scene BLOCK_SIZE DENOISE RECOVERY OUTPUT_DIRECTORY INPUT.X3F...".into()); }
@@ -32,6 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         };
         let image = prepare_scene_linear(path, &options, &AtomicBool::new(false), |_| {})?;
+        let capture_iso = read_capture_iso(path)?;
         let elapsed = start.elapsed().as_secs_f64() * 1000.;
         if image.data.iter().any(|v| !v.is_finite()) { return Err("Nonfinite scene pixels".into()); }
         let width = image.width.div_ceil(block);
@@ -64,7 +143,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "has_native_color_mode": image.color_mode_calibration.is_some(),
             "denoise_intensity": denoise,
             "denoise_backend": "cpu",
-            "highlight_recovery": recovery != 0
+            "highlight_recovery": recovery != 0,
+            "capture_iso": capture_iso
         });
         fs::write(output.join(format!("{stem}.json")), serde_json::to_string_pretty(&report)?)?;
         println!("{stem}: {}x{}, {:.1} ms", image.width, image.height, elapsed);

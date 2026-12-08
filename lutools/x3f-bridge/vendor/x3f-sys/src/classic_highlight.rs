@@ -6,7 +6,7 @@
 use crate::sysabi::c_char;
 use crate::{
     x3f_area16_t, x3f_get_camf_float, x3f_get_camf_signed_vector, x3f_get_camf_unsigned,
-    x3f_get_max_raw, x3f_image_area_qtop, x3f_t, Control,
+    x3f_get_max_raw, x3f_get_prop_entry, x3f_image_area_qtop, x3f_t, Control,
 };
 use rayon::prelude::*;
 
@@ -58,6 +58,52 @@ impl ClassicPredarkCalib {
         };
         (0.5 * k1 * k2).clamp(0.1, 0.98)
     }
+}
+
+#[inline]
+fn is_valid_predark_levels(
+    max_raw: [u32; 3],
+    dark_level: [i32; 3],
+    black_level: [f64; 3],
+) -> bool {
+    (0..3).all(|c| {
+        let dl = i64::from(dark_level[c]);
+        let mr = i64::from(max_raw[c]);
+        dl > 100
+            && mr > dl + 100
+            && mr <= i64::from(u16::MAX)
+            && black_level[c].is_finite()
+            && black_level[c] < 0.25 * (dl as f64)
+    })
+}
+
+unsafe fn read_loaded_capture_iso(x3f: *mut x3f_t) -> Option<f64> {
+    let mut capture = 0.0f64;
+    if unsafe {
+        x3f_get_camf_float(
+            x3f,
+            c"CaptureISO".as_ptr() as *mut c_char,
+            &mut capture,
+        )
+    } != 0
+        && capture.is_finite()
+        && capture > 0.0
+    {
+        return Some(capture);
+    }
+    let mut value: *mut c_char = std::ptr::null_mut();
+    if unsafe { x3f_get_prop_entry(x3f, c"ISO".as_ptr() as *mut c_char, &mut value) } != 0
+        && !value.is_null()
+    {
+        if let Ok(text) = unsafe { std::ffi::CStr::from_ptr(value) }.to_str() {
+            if let Ok(parsed) = text.trim().parse::<f64>() {
+                if parsed.is_finite() && parsed > 0.0 {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Detect Classic TRUE RAWs whose decoded stream already has `DarkLevel` subtracted
@@ -123,26 +169,24 @@ pub(crate) unsafe fn probe_classic_predark(
     {
         return None;
     }
-    let predark = (0..3).all(|c| {
-        dark_level[c] > 100
-            && (max_raw[c] as i32) > dark_level[c] + 100
-            && black_level[c].is_finite()
-            && black_level[c] < 0.25 * (dark_level[c] as f64)
-    });
-    if !predark {
+    if !is_valid_predark_levels(max_raw, dark_level, black_level) {
         return None;
     }
-    let mut capture_iso = 100.0f64;
-    let mut sensor_iso = 100.0f64;
-    let _ = unsafe {
+    let capture_iso = unsafe { read_loaded_capture_iso(x3f) }.unwrap_or(100.0);
+    let mut raw_sensor_iso = 0.0f64;
+    let sensor_iso = if unsafe {
         x3f_get_camf_float(
             x3f,
-            c"CaptureISO".as_ptr() as *mut c_char,
-            &mut capture_iso,
+            c"SensorISO".as_ptr() as *mut c_char,
+            &mut raw_sensor_iso,
         )
-    };
-    let _ = unsafe {
-        x3f_get_camf_float(x3f, c"SensorISO".as_ptr() as *mut c_char, &mut sensor_iso)
+    } != 0
+        && raw_sensor_iso.is_finite()
+        && raw_sensor_iso > 0.0
+    {
+        raw_sensor_iso
+    } else {
+        100.0
     };
     Some(ClassicPredarkCalib {
         max_raw,
@@ -584,6 +628,81 @@ mod tests {
                     "thread-count divergence at index {i} for {threads} threads: {a} vs {b}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn predark_level_check_rejects_extreme_dark_levels_without_overflow() {
+        assert!(is_valid_predark_levels(
+            [2983, 3058, 3066],
+            [1127, 1245, 1229],
+            [1.0, 1.0, 1.0]
+        ));
+        for (max_raw, dark_level) in [
+            ([3000, 3000, 3000], [i32::MAX, 1200, 1200]),
+            ([3000, 3000, 3000], [i32::MAX - 99, i32::MAX - 50, i32::MAX]),
+            ([u32::MAX, u32::MAX, u32::MAX], [i32::MAX, i32::MAX, i32::MAX]),
+            ([u32::MAX, 3000, 3000], [1200, 1200, 1200]),
+            ([3000, 3000, 3000], [i32::MIN, 0, 100]),
+            ([1250, 3000, 3000], [1200, 1200, 1200]),
+        ] {
+            assert!(
+                !is_valid_predark_levels(max_raw, dark_level, [1.0, 1.0, 1.0]),
+                "unexpectedly accepted max_raw={max_raw:?} dark_level={dark_level:?}"
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn capture_iso_reader_falls_back_to_loaded_prop_iso() {
+        let mut pool = Vec::new();
+        let k_off = 0u32;
+        for u in "ISO".encode_utf16().chain(std::iter::once(0)) {
+            pool.extend_from_slice(&u.to_le_bytes());
+        }
+        let v_off = (pool.len() / 2) as u32;
+        for u in "50".encode_utf16().chain(std::iter::once(0)) {
+            pool.extend_from_slice(&u.to_le_bytes());
+        }
+        let mut secp = Vec::new();
+        secp.extend_from_slice(b"SECp");
+        for word in [0x0002_0000u32, 1, 0, 0, (pool.len() / 2) as u32, k_off, v_off] {
+            secp.extend_from_slice(&word.to_le_bytes());
+        }
+        secp.extend_from_slice(&pool);
+
+        let mut container = Vec::new();
+        container.extend_from_slice(b"FOVb");
+        container.extend_from_slice(&0x0004_0000u32.to_le_bytes());
+        container.extend_from_slice(&[0u8; 16]);
+        let prop_offset = container.len() as u32;
+        container.extend_from_slice(&secp);
+        let dir_offset = container.len() as u32;
+        container.extend_from_slice(b"SECd");
+        container.extend_from_slice(&0x0002_0000u32.to_le_bytes());
+        container.extend_from_slice(&1u32.to_le_bytes());
+        container.extend_from_slice(&prop_offset.to_le_bytes());
+        container.extend_from_slice(&(secp.len() as u32).to_le_bytes());
+        container.extend_from_slice(b"PROP");
+        container.extend_from_slice(&dir_offset.to_le_bytes());
+
+        unsafe {
+            let file = crate::sysabi::tmpfile();
+            assert!(!file.is_null());
+            assert_eq!(
+                crate::sysabi::fwrite(container.as_ptr().cast(), 1, container.len(), file),
+                container.len()
+            );
+            let x3f = crate::new_from_file(file.cast(), Control::none()).unwrap();
+            let prop = crate::x3f_get_prop(x3f);
+            assert!(!prop.is_null());
+            crate::load_data(x3f, prop, Control::none()).unwrap();
+            let iso = read_loaded_capture_iso(x3f);
+            assert_eq!(iso, Some(50.0));
+            assert!((dp1s_calib(iso.unwrap()).fix_ratio() - 0.8).abs() < 1e-12);
+            crate::x3f_delete(x3f);
+            crate::sysabi::fclose(file);
         }
     }
 }
