@@ -1100,8 +1100,12 @@ sony2fuji_status sony2fuji_session_get_geometry_size(const sony2fuji_session* ha
 
 sony2fuji_status sony2fuji_session_estimate_auto_exposure(sony2fuji_session* handle, const sony2fuji_request* request, float* exposure_ev) {
     SessionLease lease;
+    if (!SessionLease::acquire(handle, lease)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    lease.raw()->pipeline.clearX3fError();
     sony2fuji::RenderParams params;
-    if (!SessionLease::acquire(handle, lease) || !exposure_ev || !toCoreRenderParams(request, params)) {
+    if (!exposure_ev || !toCoreRenderParams(request, params)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
     if (request->input_type == SONY2FUJI_INPUT_BUFFER &&
@@ -1420,8 +1424,12 @@ sony2fuji_status sony2fuji_session_estimate_auto_exposure_json(
     float* exposure_ev
 ) {
     SessionLease lease;
+    if (!SessionLease::acquire(handle, lease)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    lease.raw()->pipeline.clearX3fError();
     sony2fuji::Pipeline::RenderExecutionOptions execOpts;
-    if (!SessionLease::acquire(handle, lease) || !exposure_ev || !toCoreRenderExecutionOptions(options, execOpts)) {
+    if (!exposure_ev || !toCoreRenderExecutionOptions(options, execOpts)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
     if (options->input_type == SONY2FUJI_INPUT_BUFFER &&

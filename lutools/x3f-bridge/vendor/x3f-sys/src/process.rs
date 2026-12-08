@@ -5577,6 +5577,7 @@ pub unsafe extern "C" fn apply_highlight_clip_dng(
             None,
             None,
             true,
+            None,
         )
     };
     DNG_HIGHLIGHT_SCALE.with(|c| c.set(info.highlight_scale));
@@ -5618,6 +5619,7 @@ unsafe fn apply_highlight_clip_dng_impl(
     linear: Option<&mut SceneLinearData>,
     mut merge: Option<&mut MergeFrame>,
     apply_sgain: bool,
+    classic_predark: Option<crate::classic_highlight::ClassicPredarkCalib>,
 ) -> crate::Result<()> {
     if control.check().is_err() {
         return Ok(());
@@ -5848,6 +5850,7 @@ unsafe fn apply_highlight_clip_dng_impl(
                 mat3x1_mul_native(&conv_matrix, output));
         }
     }
+    let mut linear_error: Option<crate::Error> = None;
     let mut maximum = 1.0_f64;
     use rayon::prelude::*;
     if let Some(linear) = linear {
@@ -5856,32 +5859,59 @@ unsafe fn apply_highlight_clip_dng_impl(
         let length = rows.checked_mul(cols).and_then(|n| n.checked_mul(3));
         if let Some(length) = length.filter(|&n| linear.data.try_reserve_exact(n).is_ok()) {
             linear.data.resize(length, 0.0);
-            linear
-                .data
-                .par_chunks_mut(cols * 3)
-                .enumerate()
-                .for_each(|(row, out)| {
-                    if control.check().is_err() {
-                        return;
-                    }
-                    for (col, pixel) in out.chunks_exact_mut(3).enumerate() {
+            if let Some(calib) = classic_predark.as_ref().filter(|_| !recovery) {
+                let ctx_ref = &ctx;
+                if let Err(err) = crate::classic_highlight::render_classic_scene_linear(
+                    rows,
+                    cols,
+                    &conv_matrix,
+                    calib,
+                    control,
+                    |row, col| {
+                        let _ = ctx_ref;
                         let off = row * stride + col * channels;
-                        let samples = unsafe {
-                            dng_evaluate_pixel(
-                                &ctx,
-                                local.as_ref(),
-                                row,
-                                col,
-                                &data[off..off + 3],
-                                ptr::null_mut(),
-                            )
-                        };
-                        pixel.copy_from_slice(&linear_rgb(&conv_matrix, samples));
-                    }
-                });
-            linear.width = cols as u32;
-            linear.height = rows as u32;
-            linear.camera_to_rgb = conv_matrix;
+                        let norm: [f64; 3] = std::array::from_fn(|c| {
+                            (data[off + c] as f64 - ctx_ref.black[c])
+                                / (ctx_ref.white[c] as f64 - ctx_ref.black[c])
+                        });
+                        let sg = unsafe { merge_pixel_gain(ctx_ref, row, col) };
+                        (norm, sg)
+                    },
+                    &mut linear.data,
+                ) {
+                    linear.data.clear();
+                    linear_error = Some(err);
+                }
+            } else {
+                linear
+                    .data
+                    .par_chunks_mut(cols * 3)
+                    .enumerate()
+                    .for_each(|(row, out)| {
+                        if control.check().is_err() {
+                            return;
+                        }
+                        for (col, pixel) in out.chunks_exact_mut(3).enumerate() {
+                            let off = row * stride + col * channels;
+                            let samples = unsafe {
+                                dng_evaluate_pixel(
+                                    &ctx,
+                                    local.as_ref(),
+                                    row,
+                                    col,
+                                    &data[off..off + 3],
+                                    ptr::null_mut(),
+                                )
+                            };
+                            pixel.copy_from_slice(&linear_rgb(&conv_matrix, samples));
+                        }
+                    });
+            }
+            if linear_error.is_none() {
+                linear.width = cols as u32;
+                linear.height = rows as u32;
+                linear.camera_to_rgb = conv_matrix;
+            }
         }
     } else if let Some(merge) = merge {
         merge
@@ -5995,6 +6025,9 @@ unsafe fn apply_highlight_clip_dng_impl(
     unsafe { x3f_cleanup_spatial_gain(sgain.as_mut_ptr(), sgain_num) };
     if !sat_map.is_null() {
         unsafe { libc::free(sat_map as *mut libc::c_void) };
+    }
+    if let Some(err) = linear_error {
+        return Err(err);
     }
     if trace {
         if local.is_none() {
@@ -6564,6 +6597,11 @@ unsafe fn get_image_impl(
             Err(error) => eprintln!("X3F float front: error {error:?}"),
         }
     }
+    let classic_predark = if linear.is_some() && !dng_recovery {
+        unsafe { crate::classic_highlight::probe_classic_predark(x3f, &mut original_image) }
+    } else {
+        None
+    };
     let capture = dng_recovery && encoding == x3f_color_encoding_e_NONE && !cineon;
     if unsafe {
         preprocess_data_impl(
@@ -6640,6 +6678,7 @@ unsafe fn get_image_impl(
                 linear,
                 merge,
                 spatial_gain,
+                classic_predark,
             )
         }?;
     }

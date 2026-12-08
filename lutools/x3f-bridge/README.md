@@ -24,11 +24,11 @@ not photographs or proprietary library code. No source RAW is included.
 
 | Asset | Origin | SHA-256 |
 | --- | --- | --- |
-| `profiles/dp1s-v1.json` | DP1S empirical v2 response, stripped of experiment paths and per-body diagnostic rules | `bdf95f25f3769c94b34378b87438d9929d7f87e4cb021d3bc7348f9658913d61` |
+| `profiles/dp1s-v1.json` | DP1S empirical v2 response on dark-subtracted Classic scene calibration with Classic highlight shoulder, stripped of experiment paths and per-body diagnostic rules | `58e8a18434fb62173948df987f9c6d164604fb73fb2156a9e10b5aa6c3341fbb` |
 | `profiles/quattro-neutral-v1.json` | Observed neutral SPPA parameter tables from the Quattro reference | `0d92e29df3752a7a73788f8e5c5b9bee9a9d91d01b4204779f420fb23ef2c986` |
 
 The DP1S source parameter artifact had SHA-256
-`dab740870e82c7fd275510dcf870f1ba02438b34712d02882c21c2f2bd60fe53`.
+`4342d2dd6623b98349a8ceec5e7a128c2e2bf4a553ace6458a12dceb632c12ee`.
 Its independent Python implementation is retained under
 `experiments/x3f-spp-v1/`. `tests/fixtures/dp1s-response.json` contains synthetic
 scene samples, controls and expected output from that implementation.

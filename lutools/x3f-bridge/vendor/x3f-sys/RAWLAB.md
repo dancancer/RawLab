@@ -37,6 +37,13 @@ The local changes preserve the existing output for neutral Merrill controls:
   `crate::*` items in `src/entropy.rs`) so static links combining
   `librawlab_x3f.a` and LibRaw's `libraw_r.a` (`x3f_utils_patched.cpp`) do not
   collide on unmangled global symbols.
+- `src/classic_highlight.rs`, `src/meta.rs`, `src/process.rs`: for Classic
+  non-TRUE `prepare_scene_linear` conversions (when highlight recovery is off),
+  rescale dark-subtracted counts uniformly by `mean(RawSaturationLevel - DarkLevel)`
+  after 14-bit intermediate denoising and spatial gain so NLM u16 headroom is
+  preserved, and extend clipped sensor layers along the `camera_to_rgb^{-1}[1, 1, 1]`
+  neutral vector with halo-free 1-ring/2-ring neighbor chroma damping before
+  applying `camera_to_rgb`. Merrill and Quattro paths are unchanged.
 
 The original stage and kernel
 regressions remain available from the bridge's locked dependency graph:

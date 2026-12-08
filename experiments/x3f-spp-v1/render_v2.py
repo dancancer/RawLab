@@ -8,7 +8,7 @@ import numpy as np
 
 from bounded_lut import compress_scene, interpolate
 from calibration import rotate_saved
-from saved_controls import apply_curve, apply_fill, apply_saturation
+from saved_controls import apply_curve, apply_fill, apply_highlight_shoulder, apply_saturation
 from saved_settings import read_saved_settings
 from scene_cache import decode_fresh
 
@@ -27,7 +27,7 @@ def validate_settings(settings):
         raise ValueError("Saved Fill Light is outside the experimental range")
 
 
-def render_scene(scene, settings, base, controls, fill, chunk_rows=128):
+def render_scene(scene, settings, base, controls, fill, chunk_rows=128, capture_iso=None):
     validate_settings(settings)
     if scene.ndim != 3 or scene.shape[-1] != 3 or chunk_rows < 1 or not np.all(np.isfinite(scene)):
         raise ValueError("Invalid scene data")
@@ -39,9 +39,19 @@ def render_scene(scene, settings, base, controls, fill, chunk_rows=128):
     for y in range(0, scene.shape[0], chunk_rows):
         block = scene[y:y + chunk_rows]
         image[y:y + chunk_rows] = interpolate(compress_scene(block * gain), axis, nodes).reshape(block.shape)
+    shoulder = controls.get("highlight_shoulder")
     for name in controls["tone_order"]:
         amount = getattr(settings, name)
-        if amount:
+        if name == "highlight" and shoulder is not None:
+            iso_offset = (
+                shoulder["iso50_offset"]
+                if (capture_iso is not None and np.isfinite(capture_iso) and 0.0 < capture_iso <= 50.0)
+                else 0.0
+            )
+            eff = amount + iso_offset
+            if eff != 0.0:
+                image = apply_highlight_shoulder(image, eff, shoulder)
+        elif amount:
             image = apply_curve(image, amount, controls["tone_curves"][name])
     image = apply_saturation(image, settings.saturation)
     # Fill 模型在可显示颜色域上校准；局部均值在整图计算，分块只控制运算内存。

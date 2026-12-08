@@ -201,6 +201,14 @@ int main(int argc, char** argv) {
                 "unknown mode rejected");
         formatIdentity();
         familyDispatchCapabilities();
+        {
+            TemporaryDirectory synthetic;
+            const auto fovb = synthetic.path / "synthetic.X3F";
+            std::ofstream out(fovb, std::ios::binary);
+            out.write("FOVb\0\0\0\0", 8);
+            out.close();
+            errorSemantics(fovb.u8string().c_str());
+        }
         if (argc == 1) {
             std::cout << "PASS X3F mode validation; real RAW coverage requires explicit fixture arguments\n";
             return 0;

@@ -426,7 +426,7 @@ pub unsafe extern "C" fn x3f_get_camf_matrix_for_wb(
     }
 }
 
-unsafe fn is_true_engine(x3f: *mut x3f_t) -> bool {
+pub(crate) unsafe fn is_true_engine(x3f: *mut x3f_t) -> bool {
     let mut names: *mut *mut c_char = ptr::null_mut();
     let mut values: *mut *mut c_char = ptr::null_mut();
     let mut num: c_uint = 0;
