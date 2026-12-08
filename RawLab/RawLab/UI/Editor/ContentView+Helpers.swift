@@ -101,34 +101,19 @@ extension ContentView {
     }
 
     func switchToNeutralLook() {
-        guard viewModel.hasImage, !editorBusy else { return }
+        guard viewModel.hasImage, !editorBusy, !isEditorDraftActive else { return }
         if viewModel.statusMessage == L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。") {
             viewModel.statusMessage = nil
         }
-        func clearLookFields(_ target: inout RawSettings) {
-            if target.masterRecipeID != nil {
-                if target.clearMasterRecipe(context: resetContext) != nil {
-                    target.masterRecipeID = nil
-                    target.masterRecipeSettingsVersion = 3
-                }
+        var next = settings
+        if next.masterRecipeID != nil {
+            if next.clearMasterRecipe(context: resetContext) != nil {
+                next.masterRecipeID = nil
+                next.masterRecipeSettingsVersion = 3
             }
-            target.lutID = nil
         }
-        if isEditorDraftActive {
-            if currentEditorTool == .film || currentEditorTool == .recipe {
-                var next = workingSettings
-                clearLookFields(&next)
-                applySettingsChange(next)
-            } else {
-                var base = settings
-                clearLookFields(&base)
-                settings = base
-            }
-        } else {
-            var next = settings
-            clearLookFields(&next)
-            settings = next
-        }
+        next.lutID = nil
+        settings = next
     }
 
     var currentPreviewImage: UIImage? { viewModel.previewImage ?? viewModel.basePreviewImage }

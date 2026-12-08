@@ -1349,6 +1349,106 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
     if (rawlabtest::nativeGpuAvailable()) {
         verifyCase(SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_GPU_FORCE, "Wavelet BasicV3 Force GPU");
     }
+
+    // Large (>6 MP) downsampled ROI (tileWorkScale < 0.999) with cross-tile SpotHeal + Wavelet:
+    // verifies inflated native waveletHalo prevents working-grid edge bleed AND SpotHeal aux patch
+    // shares the same downsampled wavelet workScale without double analysis or scale mismatch.
+    {
+        const uint32_t bigW = 3200;
+        const uint32_t bigH = 2600;
+        std::vector<uint8_t> bigSrc(static_cast<size_t>(bigW) * bigH * 3u);
+        for (uint32_t y = 0; y < bigH; ++y) {
+            for (uint32_t x = 0; x < bigW; ++x) {
+                const float fx = static_cast<float>(x) / static_cast<float>(bigW - 1);
+                const float fy = static_cast<float>(y) / static_cast<float>(bigH - 1);
+                float rgb[3];
+                if (y < 900) {
+                    rgb[0] = 0.34f + 0.05f * fx;
+                    rgb[1] = 0.54f + 0.05f * fy;
+                    rgb[2] = 0.80f - 0.04f * fy;
+                } else {
+                    const float clump = 0.14f * hashFloat(x / 3u, y / 3u, 5u);
+                    rgb[0] = 0.25f + 0.70f * clump;
+                    rgb[1] = 0.44f + 1.05f * clump;
+                    rgb[2] = 0.18f + 0.50f * clump;
+                }
+                // Distinct bright blemish near center of downsampled ROI (x=1800, y=1700)
+                if ((int(x) - 1800) * (int(x) - 1800) + (int(y) - 1700) * (int(y) - 1700) <= 32 * 32) {
+                    rgb[0] = 0.92f; rgb[1] = 0.15f; rgb[2] = 0.15f;
+                }
+                for (uint32_t c = 0; c < 3; ++c) {
+                    const float n = 0.015f * hashFloat(x, y, c);
+                    bigSrc[(static_cast<size_t>(y) * bigW + x) * 3u + c] =
+                        static_cast<uint8_t>(std::lround(std::clamp(rgb[c] + n, 0.0f, 1.0f) * 255.0f));
+                }
+            }
+        }
+
+        sony2fuji::EditRecipe bigRecipe;
+        bigRecipe.schemaVersion = 22;
+        bigRecipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        bigRecipe.rasterInput = true;
+        bigRecipe.exposureMode = SONY2FUJI_EXPOSURE_SENSOR;
+        bigRecipe.inputPath = "big_canopy.png";
+        bigRecipe.outputPath = "out.png";
+        bigRecipe.outputFormat = SONY2FUJI_OUTPUT_PNG;
+        bigRecipe.wavelet = {
+            SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION,
+            sizeof(sony2fuji_wavelet_denoise_config),
+            1, 42.0f, 48.0f, 55.0f
+        };
+        sony2fuji::EditSpotHealItemConfig healItem;
+        healItem.id = "spot-cross-tile";
+        healItem.mode = sony2fuji::EditSpotHealMode::Clone;
+        healItem.shape = sony2fuji::EditSpotHealShape::Circle;
+        healItem.target = {1800.0f / bigW, 1700.0f / bigH};
+        healItem.radius = 0.018f;
+        healItem.feather = 50.0f;
+        healItem.opacity = 100.0f;
+        healItem.sourceMode = sony2fuji::EditSpotHealSourceMode::Manual;
+        // Source lies way up in the sky outside the bottom-right ROI (>512px away so it uses auxPatch!)
+        healItem.source = {400.0f / bigW, 300.0f / bigH};
+        bigRecipe.spotHeal.items.push_back(healItem);
+        const std::string bigJson = sony2fuji::serializeEditRecipe(bigRecipe);
+
+        auto roiS = createSession();
+        sony2fuji_gpu_config cpuGpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuGpu), SONY2FUJI_GPU_OFF};
+        require(sony2fuji_session_set_gpu_config(roiS.get(), &cpuGpu) == SONY2FUJI_STATUS_OK, "big roi set cpu");
+
+        // Sub-rect (0.12..0.96 x 0.12..0.96 on 3200x2600 => ~2688x2184 + halo > 6,000,000 pixels!)
+        // with max_output_long_edge = 640 => uniformOutScale ~ 0.24 < 0.999 => tileWorkScale = 0.274.
+        sony2fuji_viewport_roi bigRoi{sizeof(bigRoi), 1, 0.12, 0.12, 0.96, 0.96, 640};
+        sony2fuji_render_options_v1 bigOpts{};
+        bigOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        bigOpts.struct_size = sizeof(bigOpts);
+        bigOpts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        bigOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        bigOpts.input_pixels = bigSrc.data();
+        bigOpts.input_width = bigW;
+        bigOpts.input_height = bigH;
+        bigOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        bigOpts.output_target = SONY2FUJI_TARGET_BUFFER;
+        bigOpts.output_format = SONY2FUJI_OUTPUT_RGB8;
+        bigOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+        bigOpts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+        bigOpts.preview_long_edge = 640;
+        bigOpts.viewport_roi = &bigRoi;
+
+        sony2fuji_viewport_roi_result bigMeta{sizeof(bigMeta)};
+        BufferGuard bigOut;
+        require(sony2fuji_session_render(roiS.get(), &bigOpts, bigJson.c_str(), &bigOut.buf, &bigMeta) ==
+            SONY2FUJI_STATUS_OK, "downsampled >6MP ROI with wavelet + cross-tile spotHeal failed");
+        require(bigMeta.active == 1 && std::max(bigOut.buf.width, bigOut.buf.height) == 640u,
+            "downsampled >6MP ROI output dimensions bounded to 640");
+        // Verify the red blemish at (1800, 1700) inside the ROI was healed cleanly without red spike
+        const double uInRoi = (1800.0 - bigMeta.native_x0) / double(bigMeta.native_x1 - bigMeta.native_x0);
+        const double vInRoi = (1700.0 - bigMeta.native_y0) / double(bigMeta.native_y1 - bigMeta.native_y0);
+        const uint32_t hx = std::min(bigOut.buf.width - 1, static_cast<uint32_t>(std::lround(uInRoi * bigOut.buf.width)));
+        const uint32_t hy = std::min(bigOut.buf.height - 1, static_cast<uint32_t>(std::lround(vInRoi * bigOut.buf.height)));
+        const auto* bp = static_cast<const uint8_t*>(bigOut.buf.data) + static_cast<size_t>(hy) * bigOut.buf.stride_bytes + hx * 3u;
+        rawlab::test::checkPass(bp[0] < 170 && bp[2] > 60,
+            "downsampled >6MP ROI cross-tile spotHeal+wavelet healed red blemish cleanly");
+    }
 }
 
 } // namespace

@@ -351,16 +351,17 @@ final class PhotoThumbnails: @unchecked Sendable {
         return cache.object(forKey: EntryKey(key))
     }
 
-    func cachedCGImage(for url: URL) -> CGImage? {
+    func cachedPreview(for url: URL, allowUnedited: Bool = true) -> (image: CGImage, isEdited: Bool)? {
         guard let probe = PhotoThumbnailCacheKey(uneditedFileAt: url) else { return nil }
         let path = probe.path
         let identity = probe.fileIdentity
-        let image: NSImage? = {
+        let matched: (image: NSImage, isEdited: Bool)? = {
             lock.lock(); defer { lock.unlock() }
             guard let keys = keysByPath[path] else { return nil }
             var bestImage: NSImage?
             var bestScore = (edited: -1, pixels: -1)
             for key in keys where key.fileIdentity == identity {
+                if !allowUnedited && !key.appliesAdjustments { continue }
                 guard let candidate = cache.object(forKey: EntryKey(key)) else { continue }
                 let score = (edited: key.appliesAdjustments ? 1 : 0, pixels: key.maxPixelSize)
                 if score > bestScore {
@@ -368,9 +369,18 @@ final class PhotoThumbnails: @unchecked Sendable {
                     bestImage = candidate
                 }
             }
-            return bestImage
+            guard let bestImage else { return nil }
+            return (bestImage, bestScore.edited == 1)
         }()
-        return image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        guard let matched,
+              let cg = matched.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        return (cg, matched.isEdited)
+    }
+
+    func cachedCGImage(for url: URL) -> CGImage? {
+        cachedPreview(for: url, allowUnedited: true)?.image
     }
 
     func editGeneration(forPath path: String) -> UInt64 {
@@ -756,6 +766,59 @@ final class PhotoThumbnails: @unchecked Sendable {
             }
             lock.unlock()
             cancelledContinuation?.resume(returning: nil)
+        }
+    }
+}
+
+enum MacEditedPreviewCacheStore {
+    static let didClearDiskAlreadyUserInfoKey = "diskAlreadyCleared"
+    private static let lock = NSLock()
+    private final class WeakCacheBox {
+        weak var value: EditedPhotoPreviewCache?
+        init(_ value: EditedPhotoPreviewCache) { self.value = value }
+    }
+    private static var cachesByPath: [String: WeakCacheBox] = [:]
+
+    static var defaultDirectory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
+    }
+
+    static func canonicalDirectoryPath(_ directory: URL) -> String {
+        directory.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    static func sharedCache(for directory: URL) -> EditedPhotoPreviewCache {
+        let key = canonicalDirectoryPath(directory)
+        return lock.withLock {
+            if let existing = cachesByPath[key]?.value {
+                return existing
+            }
+            let created = EditedPhotoPreviewCache(directory: directory)
+            cachesByPath[key] = WeakCacheBox(created)
+            if cachesByPath.count > 16 {
+                cachesByPath = cachesByPath.filter { $0.value.value != nil }
+            }
+            return created
+        }
+    }
+
+    static func sizeBytes(at directory: URL) -> Int64 {
+        let key = canonicalDirectoryPath(directory)
+        let active: EditedPhotoPreviewCache? = lock.withLock { cachesByPath[key]?.value }
+        if let active {
+            return active.sizeBytes()
+        }
+        return EditedPhotoPreviewCache(directory: directory).sizeBytes()
+    }
+
+    static func clearDiskCache(at directory: URL) {
+        let key = canonicalDirectoryPath(directory)
+        let active: EditedPhotoPreviewCache? = lock.withLock { cachesByPath[key]?.value }
+        if let active {
+            active.clear()
+        } else {
+            EditedPhotoPreviewCache(directory: directory).clear()
         }
     }
 }

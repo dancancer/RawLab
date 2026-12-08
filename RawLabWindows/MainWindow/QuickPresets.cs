@@ -116,12 +116,33 @@ public partial class MainWindow
             inspectorController.QuickPreset,
             AdjustmentSummaryLookName,
             () => ShowPresetsClicked(this, new()),
-            () => { if (PrepareQuickPresetCommand()) ShowPresetSaveEditor(); RefreshQuickPresets(true); },
+            () =>
+            {
+                if (!CanCaptureCurrentLook)
+                {
+                    SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+                    RefreshQuickPresets();
+                    return;
+                }
+                if (PrepareQuickPresetCommand()) ShowPresetSaveEditor();
+                RefreshQuickPresets(true);
+            },
             () => RefreshQuickPresets(true),
             async preset => await ApplyPresetToCurrentPhoto(preset),
             async preset => await ApplyPresetToPhotos(preset),
             UndoQuickPreset,
-            CancelQuickPreset);
+            CancelQuickPreset,
+            canSave: CanCapturePresetPhoto);
+    }
+
+    private void RefreshQuickPresetAvailability()
+    {
+        if (!inspectorController.QuickPresetsVisible) return;
+        QuickPresetView.UpdateSaveEnabled(
+            QuickPresetSurface.Content,
+            CanCapturePresetPhoto,
+            inspectorController.QuickPresetLibraryError,
+            inspectorController.QuickPreset);
     }
 
     private async Task ApplyPresetToPhotos(AdjustmentPreset preset)

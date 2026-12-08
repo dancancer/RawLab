@@ -1376,6 +1376,8 @@ public partial class MainWindow
             if (!dragFastPath || HdrLookPanel.Visibility == Visibility.Visible)
                 RefreshInlineHDRLook();
             if (!dragFastPath)
+                RefreshQuickPresetAvailability();
+            if (!dragFastPath)
             {
                 RefreshComparisonLayout();
                 RefreshViewingFrames();

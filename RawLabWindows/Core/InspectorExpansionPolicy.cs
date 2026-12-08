@@ -377,25 +377,52 @@ public sealed class InspectorExpansionState
         return (primaryGroup, groupTool);
     }
 
-    public bool ToggleTool(EditorAdjustmentTool tool, bool isHdrEditing)
+    public bool ToggleTool(EditorAdjustmentTool tool, bool isHdrEditing) =>
+        ToggleTool(tool, tool, isHdrEditing).Expanded;
+
+    public (bool Expanded, EditorAdjustmentGroup? PrimaryGroup, EditorAdjustmentTool ActiveTool) ToggleTool(
+        EditorAdjustmentTool tool,
+        EditorAdjustmentTool currentTool,
+        bool isHdrEditing)
     {
         if (!InspectorExpansionRules.AllowsToolCoExpansion(mode) || tool == EditorAdjustmentTool.Strength)
-            return false;
+            return (false, primaryGroup, currentTool);
         var group = EditorAdjustmentRules.GroupFor(tool);
         if (!InspectorExpansionRules.IsCoExpandable(group))
-            return false;
+            return (false, primaryGroup, currentTool);
 
         if (expandedGroups.Contains(group) && expandedTools.Contains(tool))
         {
             expandedTools.Remove(tool);
-            primaryGroup = expandedGroups.Contains(group) ? group : FirstCanonicalGroup(expandedGroups);
-            return false;
+            var nextTool = currentTool;
+            if (currentTool == tool)
+            {
+                if (FirstCanonicalToolInGroup(group, expandedTools) is { } sibling)
+                {
+                    primaryGroup = group;
+                    nextTool = sibling;
+                }
+                else if (mode == InspectorExpansionMode.MultiByType && FindFirstExpandedGroupAndTool() is { } other)
+                {
+                    primaryGroup = other.Group;
+                    nextTool = other.Tool;
+                }
+                else
+                {
+                    primaryGroup = expandedGroups.Contains(group) ? group : FirstCanonicalGroup(expandedGroups);
+                }
+            }
+            else if (primaryGroup == null || !expandedGroups.Contains(primaryGroup.Value))
+            {
+                primaryGroup = expandedGroups.Contains(group) ? group : FirstCanonicalGroup(expandedGroups);
+            }
+            return (false, primaryGroup, nextTool);
         }
 
         if (!EditorAdjustmentRules.IsGroupVisible(group, isHdrEditing) ||
             (isHdrEditing && !InspectorExpansionRules.IsToolAvailableInHdr(tool)))
         {
-            return false;
+            return (false, primaryGroup, currentTool);
         }
 
         if (mode == InspectorExpansionMode.GroupExclusive)
@@ -403,7 +430,7 @@ public sealed class InspectorExpansionState
         expandedGroups.Add(group);
         expandedTools.Add(tool);
         primaryGroup = group;
-        return true;
+        return (true, primaryGroup, tool);
     }
 
     public bool EnsureToolExpanded(EditorAdjustmentTool tool, bool isHdrEditing)
@@ -567,10 +594,15 @@ public sealed class InspectorExpansionState
         if (preferredGroup is { } pg && expandedGroups.Contains(pg) &&
             FirstCanonicalToolInGroup(pg, expandedTools) is { } preferredTool)
             return preferredTool;
+        return FindFirstExpandedGroupAndTool()?.Tool;
+    }
+
+    private (EditorAdjustmentGroup Group, EditorAdjustmentTool Tool)? FindFirstExpandedGroupAndTool()
+    {
         foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
         {
             if (expandedGroups.Contains(group) && FirstCanonicalToolInGroup(group, expandedTools) is { } tool)
-                return tool;
+                return (group, tool);
         }
         return null;
     }

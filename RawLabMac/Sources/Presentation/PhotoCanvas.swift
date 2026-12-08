@@ -50,6 +50,7 @@ struct PhotoCanvas: View {
     @State private var dragOrigin: CGPoint?
     @State private var labelRects: [CGRect] = []
     @State private var hoveringWipe = false
+    @FocusState private var wipeSplitFocused: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -192,10 +193,18 @@ struct PhotoCanvas: View {
                         if let localEditOverlay, hslTarget == nil, !inspectionPinMode {
                             localEditOverlay(sourceBounds, panHandler, panEndHandler, magnifyHandler, scrollPanHandler)
                         } else {
+                            let wipeExcludedRects: [CGRect] = if beforeFrame != nil, let splitValue = split?.wrappedValue {
+                                [CGRect(
+                                    x: sourceBounds.minX + sourceBounds.width * splitValue - 14,
+                                    y: sourceBounds.minY,
+                                    width: 28,
+                                    height: sourceBounds.height
+                                )]
+                            } else {
+                                []
+                            }
                             MacCanvasInput(imageRect: sourceBounds,
-                                excludedRects: labelRects + (beforeFrame != nil && split != nil ?
-                                    [CGRect(x: sourceBounds.minX, y: sourceBounds.minY,
-                                        width: sourceBounds.width * (split?.wrappedValue ?? 0) + 12, height: sourceBounds.height)] : []),
+                                excludedRects: labelRects + wipeExcludedRects,
                                 target: hslTarget, pinMode: inspectionPinMode,
                                 isZoomed: zoomed, spacePanActive: spacePanActive,
                                 canHold: canHold, onHold: onHold,
@@ -253,8 +262,14 @@ struct PhotoCanvas: View {
                                 }
                             }
                             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("photoCanvas"))
-                                .onChanged { hslTarget?.cancel(); split.wrappedValue = min(1, max(0, ($0.location.x - sourceBounds.minX) / max(1, sourceBounds.width))) })
-                            .focusable().onKeyPress { key in
+                                .onChanged {
+                                    wipeSplitFocused = true
+                                    hslTarget?.cancel()
+                                    split.wrappedValue = min(1, max(0, ($0.location.x - sourceBounds.minX) / max(1, sourceBounds.width)))
+                                })
+                            .focusable()
+                            .focused($wipeSplitFocused)
+                            .onKeyPress { key in
                                 if key.key == .leftArrow { split.wrappedValue = max(0, split.wrappedValue - 0.01); return .handled }
                                 if key.key == .rightArrow { split.wrappedValue = min(1, split.wrappedValue + 0.01); return .handled }
                                 if key.key == .home { split.wrappedValue = 0.5; return .handled }

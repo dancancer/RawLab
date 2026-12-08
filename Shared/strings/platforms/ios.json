@@ -45,6 +45,18 @@
       ],
       "source": "{0} 处"
     },
+    "%d 色板": {
+      "formats": [
+        "%d"
+      ],
+      "source": "{0} 色板"
+    },
+    "%d 通道": {
+      "formats": [
+        "%d"
+      ],
+      "source": "{0} 通道"
+    },
     "1. 复制下方密码，前往系统「设置 → 无线局域网」加入该网络。": {
       "formats": [],
       "source": "1. 复制下方密码，前往系统「设置 → 无线局域网」加入该网络。"
@@ -5976,14 +5988,6 @@
       "fr": "Copier le mot de passe",
       "ja": "パスワードをコピー",
       "zh-Hans": "复制密码"
-    },
-    "外观不可用": {
-      "de": "Look nicht verfügbar",
-      "en": "Look unavailable",
-      "es": "Aspecto no disponible",
-      "fr": "Look indisponible",
-      "ja": "ルックを利用できません",
-      "zh-Hans": "外观不可用"
     },
     "完整原件保存在 RawLab 的持久存储中，结束联机或清理编辑缓存不会删除它们。": {
       "de": "Vollständige Originale werden in RawLab gespeichert. Das Beenden der Tether-Aufnahme oder Löschen des Bearbeitungscaches entfernt sie nicht.",

@@ -10,6 +10,7 @@ import com.rawlab.android.settings.StructuredSettingsCodec
 import com.rawlab.android.settings.sourceDefaultSettings
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.security.MessageDigest
 
 internal enum class PhotoEditFilter {
@@ -154,14 +155,35 @@ internal class EditedPhotoPreviewCache(
 
     @Synchronized fun clear(): Long {
         ensureLoaded()
-        val freed = totalBytes
-        for (file in directory.listFiles().orEmpty()) {
-            if (file.isFile && (file.extension == "preview" || file.extension == "tmp")) {
-                fileSystem.delete(file)
+        var freed = 0L
+        val deletedNames = HashSet<String>()
+        val root = runCatching {
+            if (!directory.exists() || !directory.isDirectory || Files.isSymbolicLink(directory.toPath())) null
+            else directory.canonicalFile.toPath()
+        }.getOrNull()
+        if (root != null) {
+            for (file in directory.listFiles().orEmpty()) {
+                val ownedRegularFile = runCatching {
+                    file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+                        file.canonicalFile.toPath().parent == root
+                }.getOrDefault(false)
+                if (!ownedRegularFile) continue
+                if (file.extension.equals("preview", ignoreCase = true) ||
+                    file.extension.equals("tmp", ignoreCase = true)
+                ) {
+                    val len = file.length()
+                    if (fileSystem.delete(file)) {
+                        freed += len
+                        deletedNames += file.name
+                    }
+                }
             }
         }
-        for (key in index.keys.toList()) {
-            fileSystem.delete(location(key))
+        for ((key, size) in index.entries.toList()) {
+            val target = location(key)
+            if (target.name !in deletedNames && fileSystem.delete(target)) {
+                freed += size
+            }
         }
         index.clear()
         totalBytes = 0L

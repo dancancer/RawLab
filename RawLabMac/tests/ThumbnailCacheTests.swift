@@ -1911,5 +1911,33 @@ struct ThumbnailCacheTests {
         let decodedX3fThumb = await PhotoThumbnails().image(for: x3fFile, maxPixelSize: 256)
         check(decodedX3fThumb != nil && Int(decodedX3fThumb!.size.width) == 8 && Int(decodedX3fThumb!.size.height) == 12,
               "PhotoThumbnails falls back to X3FEmbeddedPreview and applies FOVb 90° rotation for .x3f files")
+
+        // H7-macOS: MacEditedPhotoPreviews shares the exact EditedPhotoPreviewCache instance (and NSLock) with MacEditedPreviewCacheStore,
+        // and awaited clearing purges disk + in-memory edited entries atomically before sizeBytes() is queried.
+        let sharedCacheDir = dir.appendingPathComponent("shared-lock-cache")
+        let sharedThumbs = PhotoThumbnails()
+        let sharedPreviews = MacEditedPhotoPreviews(
+            editDirectory: editsDir,
+            cacheDirectory: sharedCacheDir,
+            thumbnails: sharedThumbs,
+            renderThumbnail: { _, _, _ in sample }
+        )
+        check(sharedPreviews.diskCache === MacEditedPreviewCacheStore.sharedCache(for: sharedCacheDir),
+              "MacEditedPhotoPreviews and MacEditedPreviewCacheStore share one thread-safe EditedPhotoPreviewCache instance")
+        var plainEdited = Adjustments()
+        plainEdited.exposure = 0.75
+        try store.save(photo, state: MacPhotoEditState(settings: plainEdited, filmID: ""))
+        let plainRecord = try await sharedPreviews.record(for: photo)
+        _ = try await sharedPreviews.image(for: plainRecord)
+        let uneditedKey = PhotoThumbnailCacheKey(uneditedFileAt: photo)!
+        sharedThumbs.store(NSImage(cgImage: sample, size: NSSize(width: 64, height: 64)), for: uneditedKey)
+        check(MacEditedPreviewCacheStore.sizeBytes(at: sharedCacheDir) > 0 &&
+              sharedPreviews.cachedThumbnail(for: photo) != nil,
+              "Shared EditedPhotoPreviewCache records written thumbnail bytes before clear")
+        await sharedPreviews.clearCache()
+        check(MacEditedPreviewCacheStore.sizeBytes(at: sharedCacheDir) == 0 &&
+              sharedPreviews.cachedThumbnail(for: photo) == nil &&
+              sharedThumbs.cachedImage(for: uneditedKey) != nil,
+              "Awaited clearCache() purges shared disk cache under its NSLock, reports 0 bytes immediately, and preserves unedited thumbnails")
     }
 }

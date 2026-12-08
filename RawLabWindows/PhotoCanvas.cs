@@ -308,7 +308,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
         // 照片只接收查看快捷键，避免输入法组合在焦点往返后吞掉原始按键；文本控件仍保留输入法。
         InputMethod.SetIsInputMethodEnabled(this,false);
         holdTimer.Interval=TimeSpan.FromMilliseconds(350);
-        holdTimer.Tick+=(_,_)=>{holdTimer.Stop();if(drag!=null && !panning && !spacePanning && !GeometryEditing && !ComparisonEnabled && Mouse.LeftButton==MouseButtonState.Pressed){heldBeforeDuringPress=true;pendingZoomClick=false;HoldStarted?.Invoke();}};
+        holdTimer.Tick+=(_,_)=>{holdTimer.Stop();if(drag!=null && !panning && !spacePanning && !GeometryEditing && !ComparisonEnabled && localEditMode==LocalCanvasEditMode.None && Mouse.LeftButton==MouseButtonState.Pressed){heldBeforeDuringPress=true;pendingZoomClick=false;HoldStarted?.Invoke();}};
         MouseWheel+=(_,e)=> { CancelHslPointer();CancelHold();if(!GeometryEditing && image!=null)Viewport?.MagnifyAtClampedToFit(e.Delta>0 ? 1.2 : 1/1.2,e.GetPosition(this),ImageBounds);UpdateCanvasCursor(e.GetPosition(this));e.Handled=image!=null; };
         MouseLeftButtonDown+=(_,e)=> {
             Focus();var point=e.GetPosition(this);CancelHold();
@@ -341,7 +341,7 @@ public sealed partial class PhotoCanvas : FrameworkElement
             if(!draggingDivider)
             {
                 drag=point;
-                pendingZoomClick=!pendingInspectionPin && image!=null && ImageBounds.Contains(point);
+                pendingZoomClick=localEditMode==LocalCanvasEditMode.None && !pendingInspectionPin && image!=null && ImageBounds.Contains(point);
                 if(pendingZoomClick && !ComparisonEnabled)holdTimer.Start();
             }
             CaptureMouse();e.Handled=true;

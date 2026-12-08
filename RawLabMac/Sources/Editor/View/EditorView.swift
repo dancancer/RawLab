@@ -385,7 +385,13 @@ struct EditorView: View {
         }
         .onExitCommand {
             exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
-            model.cancelMaskRangeEyedropper(); model.endMaskBrushStroke(); model.endSpotHealGesture()
+            model.cancelMaskRangeEyedropper()
+            if model.isMaskBrushStrokeActive {
+                model.cancelMaskBrushStroke()
+            } else {
+                model.endMaskBrushStroke()
+            }
+            model.endSpotHealGesture()
             model.cancelAdjustmentInteraction()
         }
         .background(MacViewingKeyboard(
@@ -413,7 +419,16 @@ struct EditorView: View {
                 }
             },
             onZoomIn: {
-                guard model.result != nil && model.geometryDraft == nil && showsPhotoWorkspace else { return false }
+                guard model.adjustmentSheet == nil,
+                      !model.geometryDraftDeparturePending,
+                      model.resetConfirmation == nil,
+                      model.resetBlockedMessage == nil,
+                      model.lookImportReport == nil,
+                      !showsProcessingSettings,
+                      !showsHistogram,
+                      model.result != nil,
+                      model.geometryDraft == nil,
+                      showsPhotoWorkspace else { return false }
                 zoom(1.25)
                 return true
             },
@@ -421,6 +436,10 @@ struct EditorView: View {
             onEscape: {
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
+                if model.isMaskBrushStrokeActive {
+                    model.cancelMaskBrushStroke()
+                    return true
+                }
                 if model.maskRangeEyedropperActive {
                     model.cancelMaskRangeEyedropper()
                     return true
@@ -939,26 +958,45 @@ struct EditorView: View {
 
     private var resetMenu: some View {
         Menu {
+            let isLocalActive = (model.localGroupExpanded || model.localEditMode != .none) &&
+                model.geometryDraft == nil && !model.quickPresetsVisible && !model.settings.isHDREditing
             let tool = model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing).tool
-            if tool == .colorGrading {
-                resetButton(model.adjustmentNavigation.currentGradingResetScope, title: L10n.text("重置当前分区"))
-                resetButton(.allGrading, title: L10n.text("重置颜色分级"))
-            } else if tool == .hsl {
-                resetButton(.hslColor(model.adjustmentNavigation.selectedHSLChannel),
-                    title: L10n.format("重置当前颜色（%@）", L10n.text(HSLSettings.channelNames[model.adjustmentNavigation.selectedHSLChannel])))
-                resetButton(.hslAll, title: L10n.text("重置全部 HSL…"))
-            } else if tool.group == .light && tool != .toneCurve {
-                let lightTools: [EditorAdjustmentTool] = [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
-                let modifiedLightTools = lightTools.filter { model.isAdjustmentModified(.tool($0)) }
-                let items = modifiedLightTools.isEmpty ? [tool] : modifiedLightTools
-                ForEach(items, id: \.self) { lightTool in
-                    resetButton(.tool(lightTool), title: L10n.format("重置%@", lightTool.title))
+            if isLocalActive {
+                if model.localEditMode == .spotHeal {
+                    Button(L10n.text("重置全部污点")) { model.resetAllSpotHeal(); resetVersion += 1 }
+                        .disabled(model.settings.spotHealSettings.isEmpty)
+                    Button(L10n.text("重置全部蒙版")) { model.resetAllLocalMasks(); resetVersion += 1 }
+                        .disabled(model.settings.localMaskSettings.isEmpty)
+                } else {
+                    Button(L10n.text("重置全部蒙版")) { model.resetAllLocalMasks(); resetVersion += 1 }
+                        .disabled(model.settings.localMaskSettings.isEmpty)
+                    Button(L10n.text("重置全部污点")) { model.resetAllSpotHeal(); resetVersion += 1 }
+                        .disabled(model.settings.spotHealSettings.isEmpty)
                 }
+                Button(L10n.text("重置局部调整")) { model.resetAllLocalAdjustments(); resetVersion += 1 }
+                    .disabled(model.settings.localMaskSettings.isEmpty && model.settings.spotHealSettings.isEmpty)
+                resetButton(.all, title: L10n.text("重置全部调整…"))
             } else {
-                resetButton(.tool(tool), title: L10n.format("重置%@", tool.title))
+                if tool == .colorGrading {
+                    resetButton(model.adjustmentNavigation.currentGradingResetScope, title: L10n.text("重置当前分区"))
+                    resetButton(.allGrading, title: L10n.text("重置颜色分级"))
+                } else if tool == .hsl {
+                    resetButton(.hslColor(model.adjustmentNavigation.selectedHSLChannel),
+                        title: L10n.format("重置当前颜色（%@）", L10n.text(HSLSettings.channelNames[model.adjustmentNavigation.selectedHSLChannel])))
+                    resetButton(.hslAll, title: L10n.text("重置全部 HSL…"))
+                } else if tool.group == .light && tool != .toneCurve {
+                    let lightTools: [EditorAdjustmentTool] = [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
+                    let modifiedLightTools = lightTools.filter { model.isAdjustmentModified(.tool($0)) }
+                    let items = modifiedLightTools.isEmpty ? [tool] : modifiedLightTools
+                    ForEach(items, id: \.self) { lightTool in
+                        resetButton(.tool(lightTool), title: L10n.format("重置%@", lightTool.title))
+                    }
+                } else {
+                    resetButton(.tool(tool), title: L10n.format("重置%@", tool.title))
+                }
+                resetButton(.group(tool.group), title: L10n.format("重置%@组…", tool.group.title))
+                resetButton(.all, title: L10n.text("重置全部调整…"))
             }
-            resetButton(.group(tool.group), title: L10n.format("重置%@组…", tool.group.title))
-            resetButton(.all, title: L10n.text("重置全部调整…"))
         } label: { Image(systemName: "arrow.counterclockwise") }
             .menuStyle(.borderlessButton).fixedSize().help(L10n.text("重置调整"))
             .accessibilityLabel(L10n.text("重置调整")).accessibilityIdentifier("editor.reset.menu")
@@ -1308,7 +1346,13 @@ struct EditorView: View {
     }
 
     private func handleCommandShortcut(_ event: NSEvent) -> Bool {
-        guard model.adjustmentSheet == nil else { return false }
+        guard model.adjustmentSheet == nil,
+              !model.geometryDraftDeparturePending,
+              model.resetConfirmation == nil,
+              model.resetBlockedMessage == nil,
+              model.lookImportReport == nil,
+              !showsProcessingSettings,
+              !showsHistogram else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods == .command {
@@ -1378,7 +1422,8 @@ struct EditorView: View {
             return true
         }
         if !shift && (event.keyCode == 123 || event.keyCode == 124) {
-            guard showsPhotoWorkspace, model.geometryDraft == nil, !anyTargetActive,
+            guard !MacViewingKeyboard.isInteractiveControlResponder(event.window?.firstResponder ?? NSApp?.keyWindow?.firstResponder),
+                  showsPhotoWorkspace, model.geometryDraft == nil, !anyTargetActive,
                   !model.exporting, !model.importing else { return false }
             return stepAdjacentPhoto(delta: event.keyCode == 123 ? -1 : 1)
         }
@@ -1542,10 +1587,12 @@ struct EditorView: View {
         menu.autoenablesItems = false
         let zoomed = viewport.isZoomed(fitRatio: actualToFitRatio)
         let is100 = viewport.pixelMode && abs(viewport.magnification - 1) < 0.001
+        let isFit = !viewport.pixelMode && abs(viewport.magnification - 1) <= 0.005
+        let canZoomOut = zoomed || (viewport.pixelMode && viewport.magnification > 1.005)
 
         menu.addItem(MacContextMenuActionItem(
             title: L10n.text("适合窗口"),
-            state: !zoomed ? .on : .off
+            state: isFit ? .on : .off
         ) { fit() })
         menu.addItem(MacContextMenuActionItem(
             title: L10n.text("实际像素 · 100%"),
@@ -1556,7 +1603,7 @@ struct EditorView: View {
         ) { zoom(1.25, anchor: normalizedPoint) })
         menu.addItem(MacContextMenuActionItem(
             title: L10n.text("缩小"),
-            enabled: zoomed
+            enabled: canZoomOut
         ) { zoom(1 / 1.25) })
 
         menu.addItem(.separator())

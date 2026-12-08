@@ -898,12 +898,16 @@ struct EditorCoordinatorTests {
               "detached coordinator without backend disables WB probe")
     }
 
+    private final class FlagBox: @unchecked Sendable {
+        var count = 0
+    }
+
     static func testObservableSliceIsolationAndLifetime() {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-obs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        var settingsInvalidated = 0
-        var canvasInvalidated = 0
+        let settingsInvalidated = FlagBox()
+        let canvasInvalidated = FlagBox()
         weak var weakCoordinator: EditorCoordinator?
 
         autoreleasepool {
@@ -914,29 +918,29 @@ struct EditorCoordinatorTests {
             withObservationTracking {
                 _ = coordinator.settingsState.settings
             } onChange: {
-                settingsInvalidated += 1
+                settingsInvalidated.count += 1
             }
             withObservationTracking {
                 _ = coordinator.canvasState.photoViewport
             } onChange: {
-                canvasInvalidated += 1
+                canvasInvalidated.count += 1
             }
 
             // Unrelated slice mutations (statusState, exportState, toolState) must not invalidate settingsState or canvasState.
             coordinator.showToolNotice("notice")
             coordinator.showingBatchExport = true
             coordinator.hslTargetEnabled = true
-            check(settingsInvalidated == 0, "unrelated slice mutations do not invalidate EditorCoordinator.settingsState")
-            check(canvasInvalidated == 0, "unrelated slice mutations do not invalidate EditorCoordinator.canvasState")
+            check(settingsInvalidated.count == 0, "unrelated slice mutations do not invalidate EditorCoordinator.settingsState")
+            check(canvasInvalidated.count == 0, "unrelated slice mutations do not invalidate EditorCoordinator.canvasState")
 
             // Mutate canvas slice only -> invalidates canvasState ONLY.
             coordinator.photoViewport.relativeScale = 2.0
-            check(canvasInvalidated == 1, "canvasState mutation notifies canvasState tracker")
-            check(settingsInvalidated == 0, "canvasState mutation does not spuriously invalidate settingsState")
+            check(canvasInvalidated.count == 1, "canvasState mutation notifies canvasState tracker")
+            check(settingsInvalidated.count == 0, "canvasState mutation does not spuriously invalidate settingsState")
 
             // Mutate settings slice -> invalidates settingsState ONLY.
             coordinator.settings.exposure = 0.35
-            check(settingsInvalidated == 1, "settingsState mutation notifies settingsState tracker")
+            check(settingsInvalidated.count == 1, "settingsState mutation notifies settingsState tracker")
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         check(weakCoordinator == nil, "EditorCoordinator deallocates cleanly without retain cycles")

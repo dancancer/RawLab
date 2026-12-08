@@ -398,6 +398,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         detailOverscanRing: Int = 0,
         saveNoticeFadeDelayMs: Long = 5_000L,
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
+        retainSystemPhoto: ((Uri) -> Uri)? = { it },
+        ioDispatcherOverride: CoroutineDispatcher = ioDispatcher,
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -448,7 +450,7 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 format = { id, args -> "fmt:$id:${args.joinToString(",")}" },
             ),
             scope = scope,
-            ioDispatcher = ioDispatcher,
+            ioDispatcher = ioDispatcherOverride,
             mainDelivery = { action -> mainExecutor.execute(action) },
             uptimeMillis = { uptime.get() },
             lookPreferencesFactory = { app.getSharedPreferences("look-browser", Context.MODE_PRIVATE) },
@@ -473,7 +475,7 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 val parsed = java.net.URI(raw)
                 TestUri.of(parsed.path ?: raw, scheme = parsed.scheme ?: "file", authority = parsed.authority ?: "")
             },
-            retainSystemPhoto = { it },
+            retainSystemPhoto = retainSystemPhoto,
             curveSampler = { settings, channel ->
                 val shape = settings.shape(channel)
                 if (shape.points.size >= 2) shape.points

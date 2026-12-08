@@ -174,7 +174,7 @@ final class EditorModel {
     let canvasState = CanvasState()
     let settingsState = SettingsState()
     let toolState = ToolState()
-    let activeBrushPreview = ActiveBrushPreviewState()
+    var activeBrushPreview = ActiveBrushPreviewState()
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
@@ -1051,6 +1051,8 @@ final class EditorModel {
         set { canvasState.maskOverlayImage = newValue }
     }
     @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
+    @ObservationIgnored var maskOverlayLoading = false
+    @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
     @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
     @ObservationIgnored var activeMaskBrushLastInteractiveRenderTime: CFAbsoluteTime = 0
     @ObservationIgnored var activeMaskBrushOtherPointsCount = 0
@@ -1138,6 +1140,9 @@ final class EditorModel {
             let base = hdrLook.name ?? "HDR LUT"
             guard abs(hdrLook.strength - 1.0) >= 0.005 else { return base }
             return "\(base) · \(String(format: "%.0f%%", locale: L10n.locale, hdrLook.strength * 100))"
+        }
+        if missingFilm || missingMasterRecipe {
+            return L10n.text("外观不可用")
         }
         guard let base = selectedMasterRecipe.map({ L10n.format("%@ · 大师配方", String(describing: $0.title)) })
                 ?? selectedFilm?.name else {
@@ -1329,17 +1334,35 @@ extension EditorModel {
     }
 
     nonisolated static func editedThumbnailCacheBytesOnDisk(at directory: URL) -> Int64 {
-        EditedPhotoPreviewCache(directory: directory).sizeBytes()
+        MacEditedPreviewCacheStore.sizeBytes(at: directory)
     }
 
     nonisolated static func purgeEditedThumbnailCacheDiskFiles(at directory: URL) {
-        EditedPhotoPreviewCache(directory: directory).clear()
+        MacEditedPreviewCacheStore.clearDiskCache(at: directory)
     }
 
     static func clearEditedThumbnailCacheFiles(at directory: URL) {
         purgeEditedThumbnailCacheDiskFiles(at: directory)
         PhotoThumbnails.shared.clearEditedThumbnails()
-        NotificationCenter.default.post(name: didClearEditedThumbnailCacheNotification, object: directory)
+        NotificationCenter.default.post(
+            name: didClearEditedThumbnailCacheNotification,
+            object: directory,
+            userInfo: [MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey: true]
+        )
+    }
+
+    static func clearEditedThumbnailCacheFilesAsync(at directory: URL) async {
+        await Task.detached(priority: .utility) {
+            purgeEditedThumbnailCacheDiskFiles(at: directory)
+        }.value
+        await MainActor.run {
+            PhotoThumbnails.shared.clearEditedThumbnails()
+            NotificationCenter.default.post(
+                name: didClearEditedThumbnailCacheNotification,
+                object: directory,
+                userInfo: [MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey: true]
+            )
+        }
     }
 
     func editedThumbnailCacheBytes() -> Int64 {
@@ -1353,12 +1376,7 @@ extension EditorModel {
 
     func clearEditedThumbnailCacheAsync() async {
         completedEditPreview = nil
-        let directory = editedThumbnailCacheDirectory
-        await Task.detached(priority: .utility) {
-            Self.purgeEditedThumbnailCacheDiskFiles(at: directory)
-        }.value
-        PhotoThumbnails.shared.clearEditedThumbnails()
-        NotificationCenter.default.post(name: Self.didClearEditedThumbnailCacheNotification, object: directory)
+        await Self.clearEditedThumbnailCacheFilesAsync(at: editedThumbnailCacheDirectory)
     }
 
     func invalidateManagedEngine() {

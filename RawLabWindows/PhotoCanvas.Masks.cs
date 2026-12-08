@@ -83,6 +83,7 @@ public sealed partial class PhotoCanvas
             if (maskRangeEyedropperEnabled == value) return;
             maskRangeEyedropperEnabled = value;
             if (value) CancelLocalDrag();
+            if (!GeometryEditing) UpdateCanvasCursor(lastHoverCanvasPoint);
             DrawLocalOverlay();
         }
     }
@@ -108,8 +109,19 @@ public sealed partial class PhotoCanvas
         double spotFeather,
         double spotOpacity)
     {
-        if (localEditMode != mode) CancelLocalDrag();
+        var modeChanged = localEditMode != mode;
+        if (modeChanged)
+        {
+            CancelLocalDrag();
+            if (mode != LocalCanvasEditMode.None)
+            {
+                pendingZoomClick = false;
+                CancelHold();
+            }
+        }
         localEditMode = mode;
+        if (modeChanged && !GeometryEditing)
+            UpdateCanvasCursor(lastHoverCanvasPoint);
         showMaskOverlay = overlayVisible;
         localMaskStack = masks.Copy();
         selectedMaskLayerIndex = layerIndex;

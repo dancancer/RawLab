@@ -25,15 +25,17 @@ final class AdjustmentTextUndoObserver: ObservableObject {
     }
     deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     var textEditor: NSTextView? { NSApp?.keyWindow?.firstResponder as? NSTextView }
-    var photoWindowActive: Bool { NSApp?.keyWindow != nil && !(NSApp?.keyWindow is NSPanel) && NSApp?.keyWindow?.attachedSheet == nil }
 }
 
 struct AdjustmentCommands: Commands {
     @Bindable var model: EditorModel
+    @ObservedObject var commands: MacViewCommandState
     @StateObject private var textUndo = AdjustmentTextUndoObserver()
     var body: some Commands {
         let _ = textUndo.revision
-        let active = textUndo.photoWindowActive
+        let active = commands.editorWindowActive
+        let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+        let canPaste = model.adjustmentClipboard != nil && !model.exporting
         CommandGroup(replacing: .undoRedo) {
             Button(L10n.text("撤销")) { perform(undo: true) }.keyboardShortcut("z")
                 .disabled(textUndo.textEditor == nil ? (!active || !model.canUndoAdjustment) : textUndo.textEditor?.undoManager?.canUndo != true)
@@ -42,32 +44,48 @@ struct AdjustmentCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button(L10n.text("自动调整曝光")) { model.autoExposure() }
+            Button(L10n.text("自动调整曝光")) {
+                commands.performIfActive(model.canAutoExposure) { model.autoExposure() }
+            }
                 .keyboardShortcut("u", modifiers: [.command])
                 .disabled(!active || !model.canAutoExposure)
-            Button(L10n.text("重置全部调整…")) { model.requestAdjustmentReset(.all) }
+            Button(L10n.text("重置全部调整…")) {
+                commands.performIfActive(model.canResetAllAdjustments) { model.requestAdjustmentReset(.all) }
+            }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!active || !model.canResetAllAdjustments)
             Divider()
-            Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
-                .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!active || model.file == nil || model.exporting || model.missingFilm || model.missingMasterRecipe)
-            Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }
-                .keyboardShortcut("v", modifiers: [.command, .shift]).disabled(!active || model.adjustmentClipboard == nil || model.exporting)
+            Button(L10n.text("复制调整…")) {
+                commands.performIfActive(canCopy) { model.requestAdjustmentSheet(.copy) }
+            }
+                .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!active || !canCopy)
+            Button(L10n.text("粘贴调整…")) {
+                commands.performIfActive(canPaste) { model.requestAdjustmentSheet(.paste) }
+            }
+                .keyboardShortcut("v", modifiers: [.command, .shift]).disabled(!active || !canPaste)
             Divider()
-            Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
+            Button(L10n.text("导入调整参数 JSON…")) {
+                commands.performIfActive(model.canImportAdjustmentTransfer) { model.importAdjustmentTransferPanel() }
+            }
                 .disabled(!active || !model.canImportAdjustmentTransfer)
-            Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
+            Button(L10n.text("导出调整参数 JSON…")) {
+                commands.performIfActive(model.canExportAdjustmentTransfer) { model.exportAdjustmentTransferPanel() }
+            }
                 .disabled(!active || !model.canExportAdjustmentTransfer)
             Divider()
-            Button(L10n.text("本次会话历史…")) { model.requestAdjustmentSheet(.history) }
+            Button(L10n.text("本次会话历史…")) {
+                commands.performIfActive(!model.exporting) { model.requestAdjustmentSheet(.history) }
+            }
                 .disabled(!active || model.exporting)
         }
     }
-    private func perform(undo: Bool) {
-        if let text = textUndo.textEditor {
+    func perform(undo: Bool, keyWindow: NSWindow? = NSApp?.keyWindow) {
+        if let text = keyWindow?.firstResponder as? NSTextView {
             if undo { text.undoManager?.undo() } else { text.undoManager?.redo() }
-        } else if textUndo.photoWindowActive {
-            if undo { model.undoAdjustment() } else { model.redoAdjustment() }
+        } else {
+            commands.performIfActive(undo ? model.canUndoAdjustment : model.canRedoAdjustment, keyWindow: keyWindow) {
+                if undo { model.undoAdjustment() } else { model.redoAdjustment() }
+            }
         }
     }
 }

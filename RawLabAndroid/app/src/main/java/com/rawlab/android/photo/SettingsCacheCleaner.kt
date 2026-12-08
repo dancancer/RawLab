@@ -27,23 +27,10 @@ internal object SettingsCacheCleaner {
     }
 
     fun clearEditedThumbnailCache(editedPreviewsDir: File): Long {
-        val before = inspectEditedThumbnailCacheBytes(editedPreviewsDir)
-        if (editedPreviewsDir.isDirectory && !Files.isSymbolicLink(editedPreviewsDir.toPath())) {
-            runCatching { EditedPhotoPreviewCache.shared(editedPreviewsDir).clear() }
-            val root = canonicalDirectoryPath(editedPreviewsDir)
-            if (root != null) {
-                for (entry in editedPreviewsDir.listFiles().orEmpty()) {
-                    if (!isOwnedRegularFile(entry, root)) continue
-                    if (entry.extension.equals("preview", ignoreCase = true) ||
-                        entry.extension.equals("tmp", ignoreCase = true)
-                    ) {
-                        entry.delete()
-                    }
-                }
-            }
+        if (!editedPreviewsDir.isDirectory || Files.isSymbolicLink(editedPreviewsDir.toPath())) {
+            return 0L
         }
-        val after = inspectEditedThumbnailCacheBytes(editedPreviewsDir)
-        return (before - after).coerceAtLeast(0L)
+        return runCatching { EditedPhotoPreviewCache.shared(editedPreviewsDir).clear() }.getOrDefault(0L)
     }
 
     fun inspectLocalImportedCopiesBytes(
@@ -120,28 +107,31 @@ internal object SettingsCacheCleaner {
     ): List<File> {
         val cacheRoot = canonicalDirectoryPath(cacheDir) ?: return emptyList()
         val protectedPaths = resolveProtectedPaths(journalRoot, protectedFiles) ?: return emptyList()
+        val activeStreams = WorkingCopy.activePaths()
+        val activePreviewDirs = EditedPhotoPreviews.activeWorkingDirectories()
         val candidates = ArrayList<File>()
 
         for (child in cacheDir.listFiles().orEmpty()) {
             if (!RAWLAB_WORKING_DIR.matches(child.name)) continue
             val subRoot = canonicalOwnedSubdirectory(child, cacheRoot) ?: continue
+            if (subRoot in activePreviewDirs) continue
             for (file in child.listFiles().orEmpty()) {
                 if (!IMPORTED_COPY_NAME.matches(file.name)) continue
                 val canonical = canonicalRegularFile(file, subRoot) ?: continue
-                if (canonical !in protectedPaths) {
+                if (canonical !in protectedPaths && canonical !in activeStreams) {
                     candidates += file
                 }
             }
         }
 
-        if (includeSystemPhotoImports) {
+        if (includeSystemPhotoImports && !SystemPhotoStore.isRetaining()) {
             val importsDir = File(cacheDir, "system-photo-imports")
             val subRoot = canonicalOwnedSubdirectory(importsDir, cacheRoot)
             if (subRoot != null) {
                 for (file in importsDir.listFiles().orEmpty()) {
                     if (!file.name.startsWith("raw-")) continue
                     val canonical = canonicalRegularFile(file, subRoot) ?: continue
-                    if (canonical !in protectedPaths) {
+                    if (canonical !in protectedPaths && canonical !in activeStreams) {
                         candidates += file
                     }
                 }

@@ -156,15 +156,21 @@ RenderStatus Pipeline::processPreviewRoi(
         state_->atmosphere.clarity != 0.0f || state_->filmOptics.active() ||
         spotHealHasAuto || localMasksNeedGuide;
 
+    const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
+    const double outScaleY = double(plan.outputHeight) / double(plan.nativeHeight());
+    const double uniformOutScale = std::min(1.0, std::max(outScaleX, outScaleY));
+    const double candidateDownsampledScale = uniformOutScale < 0.999
+        ? std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0)
+        : 1.0;
+
     const int waveletHalo = c5Wavelet ? 140
         : ((state_->waveletDenoise.chroma > 0.0f && state_->waveletDenoise.coarse > 0.0f) ? 268 : 108);
-    int halo = state_->geometry.active() ? 4 : 2;
-    if (state_->defringe.active()) halo += 4;
-    if (waveletActive) halo += waveletHalo;
-    if (chromaMode != 0) halo += 32;
-    if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) halo += 16;
-    if (state_->atmosphere.texture != 0.0f) halo += 14;
-    if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) halo += 12;
+    int nonWaveletHalo = state_->geometry.active() ? 4 : 2;
+    if (state_->defringe.active()) nonWaveletHalo += 4;
+    if (chromaMode != 0) nonWaveletHalo += 32;
+    if (local.noiseReduction > 0.0f || local.sharpening > 0.0f) nonWaveletHalo += 16;
+    if (state_->atmosphere.texture != 0.0f) nonWaveletHalo += 14;
+    if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) nonWaveletHalo += 12;
     if (spotHealActive) {
         const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
         int spotHalo = 0;
@@ -174,13 +180,28 @@ RenderStatus Pipeline::processPreviewRoi(
             const int rBg = static_cast<int>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
             spotHalo = std::max(spotHalo, rBg + 4);
         }
-        halo += spotHalo;
+        nonWaveletHalo += spotHalo;
     }
-    halo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
+    nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
 
+    int halo = nonWaveletHalo + (waveletActive ? waveletHalo : 0);
     auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
         plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
     if (srcRect.empty()) return RenderStatus::InvalidArgument;
+    // When a large (>6 MP) ROI will be downsampled by candidateDownsampledScale before running
+    // working-space wavelet and spatial filters, inflate the source-pixel halo by 1/workScale so
+    // the post-resize working patch retains the full wavelet support radius without edge bleed.
+    if (waveletActive && candidateDownsampledScale < 0.999 &&
+        uint64_t(srcRect.width()) * uint64_t(srcRect.height()) > 6000000ULL) {
+        const int scaledHalo = static_cast<int>(std::ceil(
+            static_cast<double>(nonWaveletHalo + waveletHalo) / candidateDownsampledScale));
+        if (scaledHalo > halo) {
+            halo = scaledHalo;
+            srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
+                plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
+            if (srcRect.empty()) return RenderStatus::InvalidArgument;
+        }
+    }
 
     const bool needsFullDisplayLens = local.inputType == RenderInputType::DisplayBuffer &&
         state_->hasDisplayLensMetadata && state_->lensCorrection.active();
@@ -395,12 +416,9 @@ RenderStatus Pipeline::processPreviewRoi(
         }
     }
 
-    const double outScaleX = double(plan.outputWidth) / double(plan.nativeWidth());
-    const double outScaleY = double(plan.outputHeight) / double(plan.nativeHeight());
-    const double uniformOutScale = std::min(1.0, std::max(outScaleX, outScaleY));
     auto computeWorkScale = [&](const RoiSubRect& rect) -> double {
-        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && uniformOutScale < 0.999) {
-            return std::clamp(std::max(uniformOutScale * 1.15, 0.25), 0.25, 1.0);
+        if (uint64_t(rect.width()) * uint64_t(rect.height()) > 6000000ULL && candidateDownsampledScale < 0.999) {
+            return candidateDownsampledScale;
         }
         return 1.0;
     };
@@ -578,12 +596,17 @@ RenderStatus Pipeline::processPreviewRoi(
         const double finalWorkScale = computeWorkScale(srcRect);
         WaveletDenoiseAnalysisCache* spotWaveletAnalysis = nullptr;
         if (waveletActive) {
-            status = ensureRoiWaveletAnalysis(1.0, spotWaveletAnalysis);
+            status = ensureRoiWaveletAnalysis(finalWorkScale, spotWaveletAnalysis);
             if (status != RenderStatus::Ok) return status;
         }
 
         auto extractPreparedPatch = [&](const RoiSubRect& patchRect, ImageData& outPatch) -> RenderStatus {
-            const int wavePad = waveletActive ? waveletHalo : 0;
+            const bool scaledPatch = finalWorkScale < 0.999;
+            const int wavePad = waveletActive
+                ? (scaledPatch
+                    ? static_cast<int>(std::ceil(static_cast<double>(waveletHalo) / std::max(finalWorkScale, 0.25)))
+                    : waveletHalo)
+                : 0;
             const RoiSubRect paddedRect{
                 std::max(0, patchRect.x0 - wavePad),
                 std::max(0, patchRect.y0 - wavePad),
@@ -610,6 +633,31 @@ RenderStatus Pipeline::processPreviewRoi(
             ColorConverter converter;
             converter.convertImage(outPatch, patchSpace, ColorSpace::sRGB);
 
+            const int targetW = scaledPatch
+                ? std::max(1, static_cast<int>(std::lround(patchRect.width() * finalWorkScale)))
+                : patchRect.width();
+            const int targetH = scaledPatch
+                ? std::max(1, static_cast<int>(std::lround(patchRect.height() * finalWorkScale)))
+                : patchRect.height();
+            const int padL = scaledPatch
+                ? static_cast<int>(std::lround((patchRect.x0 - paddedRect.x0) * finalWorkScale))
+                : (patchRect.x0 - paddedRect.x0);
+            const int padT = scaledPatch
+                ? static_cast<int>(std::lround((patchRect.y0 - paddedRect.y0) * finalWorkScale))
+                : (patchRect.y0 - paddedRect.y0);
+            const int padR = scaledPatch
+                ? static_cast<int>(std::lround((paddedRect.x1 - patchRect.x1) * finalWorkScale))
+                : (paddedRect.x1 - patchRect.x1);
+            const int padB = scaledPatch
+                ? static_cast<int>(std::lround((paddedRect.y1 - patchRect.y1) * finalWorkScale))
+                : (paddedRect.y1 - patchRect.y1);
+
+            if (scaledPatch) {
+                const uint32_t pw = static_cast<uint32_t>(std::max(1, padL + targetW + padR));
+                const uint32_t ph = static_cast<uint32_t>(std::max(1, padT + targetH + padB));
+                outPatch = resizeBilinear(outPatch, pw, ph);
+            }
+
             if (waveletActive) {
                 WaveletDenoiseDiagnostics diagnostics;
                 const auto wMode = gpuPipeline ? GpuMode::Force : GpuMode::Off;
@@ -620,13 +668,12 @@ RenderStatus Pipeline::processPreviewRoi(
                         &diagnostics, GpuMode::Off);
                 }
                 if (wRes != ErrorCode::Success) return mapErrorCode(wRes);
-                if (paddedRect.x0 != patchRect.x0 || paddedRect.y0 != patchRect.y0 ||
-                    paddedRect.x1 != patchRect.x1 || paddedRect.y1 != patchRect.y1) {
+                if (padL > 0 || padT > 0 || padR > 0 || padB > 0) {
                     const RoiSubRect localCrop{
-                        patchRect.x0 - paddedRect.x0,
-                        patchRect.y0 - paddedRect.y0,
-                        patchRect.x1 - paddedRect.x0,
-                        patchRect.y1 - paddedRect.y0
+                        padL,
+                        padT,
+                        padL + targetW,
+                        padT + targetH
                     };
                     outPatch = extractImageSubRect(outPatch, localCrop);
                 }
@@ -637,11 +684,6 @@ RenderStatus Pipeline::processPreviewRoi(
                 px.r *= expWB.r;
                 px.g *= expWB.g;
                 px.b *= expWB.b;
-            }
-            if (finalWorkScale < 0.999) {
-                const uint32_t pw = std::max(1u, static_cast<uint32_t>(std::lround(outPatch.width * finalWorkScale)));
-                const uint32_t ph = std::max(1u, static_cast<uint32_t>(std::lround(outPatch.height * finalWorkScale)));
-                outPatch = resizeBilinear(outPatch, pw, ph);
             }
             return RenderStatus::Ok;
         };

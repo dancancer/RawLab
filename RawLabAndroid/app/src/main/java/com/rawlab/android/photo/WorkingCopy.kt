@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 internal class WorkingCopyTooLarge : IOException()
 internal class WorkingCopyStorageFull : IOException()
@@ -14,6 +16,9 @@ object WorkingCopy {
     // 分块循环里的余量抽查间隔：statvfs 在入口查一次，之后每写入 8MB 抽查一次；
     // 真正写满由 output.write 抛 ENOSPC 异常兜底，不再每 64KB 分块 statvfs 一次。
     private const val SPACE_CHECK_BYTES = 8L * 1024 * 1024
+    private val activeCopyPaths = ConcurrentHashMap.newKeySet<Path>()
+
+    internal fun activePaths(): Set<Path> = activeCopyPaths.toSet()
 
     fun declaredBytes(resolver: ContentResolver, uri: Uri): Long {
         if (uri.scheme == "file") {
@@ -84,6 +89,8 @@ object WorkingCopy {
         expectedBytes: Long,
         requireNonEmpty: Boolean,
     ) {
+        val trackedPath = runCatching { destination.canonicalFile.toPath() }.getOrNull()
+        if (trackedPath != null) activeCopyPaths.add(trackedPath)
         try {
             var total = 0L
             var nextSpaceCheck = SPACE_CHECK_BYTES
@@ -114,6 +121,8 @@ object WorkingCopy {
         } catch (error: Throwable) {
             destination.delete()
             throw error
+        } finally {
+            if (trackedPath != null) activeCopyPaths.remove(trackedPath)
         }
     }
 }

@@ -234,7 +234,11 @@ extension EditorModel {
               !settings.localMaskSettings.isEmpty || !settings.spotHealSettings.isEmpty else { return }
         ParameterValueField.cancelPendingInputs()
         cancelMaskRangeEyedropper()
-        endMaskBrushStroke()
+        if isMaskBrushStrokeActive {
+            cancelMaskBrushStroke()
+        }
+        activeBrushPreview.stroke = nil
+        activeBrushPreview = ActiveBrushPreviewState()
         endSpotHealGesture()
         var next = settings
         next.localMasks = nil
@@ -306,9 +310,12 @@ extension EditorModel {
         maskRangeEyedropperSampling = false
         maskRangeEyedropperNotice = nil
         activeBrushPreview.stroke = nil
+        activeBrushPreview = ActiveBrushPreviewState()
+        activeMaskBrushEntrySelection = nil
         activeMaskBrushLayerHasAdjustments = false
         activeMaskBrushLastInteractiveRenderTime = 0
         activeMaskBrushOtherPointsCount = 0
+        maskOverlayLoading = false
         activeSpotHealStrokeID = nil
         activeSpotHealStrokeRawPoints = []
         if settings.isHDREditing {
@@ -524,6 +531,11 @@ extension EditorModel {
         guard !settings.isHDREditing, !settings.localMaskSettings.isEmpty else { return }
         ParameterValueField.cancelPendingInputs()
         cancelMaskRangeEyedropper()
+        if isMaskBrushStrokeActive {
+            cancelMaskBrushStroke()
+        }
+        activeBrushPreview.stroke = nil
+        activeBrushPreview = ActiveBrushPreviewState()
         settings.localMaskSettings = LocalMaskStackSettings()
         reconcileLocalEditSelections()
         clearMaskOverlayCache()
@@ -622,6 +634,46 @@ extension EditorModel {
         return result
     }
 
+    var isMaskBrushStrokeActive: Bool {
+        if let live = activeBrushPreview.stroke, live.awaitingOverlayEpoch == nil {
+            return true
+        }
+        return false
+    }
+
+    static func brushStrokePreviewBehavior(
+        erase: Bool,
+        op: LocalMaskBooleanOp,
+        componentInverted: Bool,
+        layerInverted: Bool,
+        isFirstEnabledComponent: Bool
+    ) -> (isNoOp: Bool, erases: Bool) {
+        if isFirstEnabledComponent && op == .subtract {
+            return (isNoOp: true, erases: true)
+        }
+        let increasesRaw = !erase
+        let increasesComponentWeight = componentInverted ? !increasesRaw : increasesRaw
+        let increasesLayerAlpha = (op == .subtract) ? !increasesComponentWeight : increasesComponentWeight
+        let increasesFinalMask = layerInverted ? !increasesLayerAlpha : increasesLayerAlpha
+        return (isNoOp: false, erases: !increasesFinalMask)
+    }
+
+    private func canPrepareActiveBrushTarget() -> Bool {
+        let stack = settings.localMaskSettings
+        guard stack.totalBrushPoints < LocalMaskLimits.maxTotalBrushPoints else { return false }
+        if let lIdx = selectedMaskLayerIndex {
+            let layer = stack.layers[lIdx]
+            if let cIdx = selectedMaskComponentIndex, case .brush(let brush) = layer.components[cIdx].payload {
+                return brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush
+            }
+            if let brushComp = layer.components.first(where: { $0.kind == .brush }) {
+                return brushComp.brush.strokes.count < LocalMaskLimits.maxStrokesPerBrush
+            }
+            return layer.components.count < LocalMaskLimits.maxComponentsPerLayer
+        }
+        return stack.layers.count < LocalMaskLimits.maxLayers
+    }
+
     private func ensureActiveBrushTarget() -> (layerIndex: Int, componentIndex: Int)? {
         if let lIdx = selectedMaskLayerIndex {
             let layer = settings.localMaskSettings.layers[lIdx]
@@ -648,19 +700,38 @@ extension EditorModel {
     @discardableResult
     func beginMaskBrushStroke(at sourcePoint: LocalMaskPoint) -> Bool {
         guard canUseLocalMaskCanvasTools, ParameterValueField.commitPendingInputs() else { return false }
-        if activeBrushPreview.stroke != nil && activeBrushPreview.stroke?.awaitingOverlayEpoch == nil {
+        if isMaskBrushStrokeActive {
             endMaskBrushStroke()
         }
+        guard canPrepareActiveBrushTarget() else { return false }
         let clampedPoint = sourcePoint.clamped(to: LocalMaskLimits.brushCoordRange)
-        guard let target = ensureActiveBrushTarget() else { return false }
+
+        let entrySelection = (layerID: selectedMaskLayerID, componentID: selectedMaskComponentID)
+        beginAdjustmentInteraction()
+        scheduler.setInteracting(true)
+
+        guard let target = ensureActiveBrushTarget() else {
+            cancelAdjustmentInteraction()
+            selectedMaskLayerID = entrySelection.layerID
+            selectedMaskComponentID = entrySelection.componentID
+            reconcileLocalEditSelections()
+            return false
+        }
         let stack = settings.localMaskSettings
         let layer = stack.layers[target.layerIndex]
         let component = layer.components[target.componentIndex]
         let currentBrush = component.brush
         let stackPoints = stack.totalBrushPoints
         guard currentBrush.strokes.count < LocalMaskLimits.maxStrokesPerBrush,
-              stackPoints < LocalMaskLimits.maxTotalBrushPoints else { return false }
+              stackPoints < LocalMaskLimits.maxTotalBrushPoints else {
+            cancelAdjustmentInteraction()
+            selectedMaskLayerID = entrySelection.layerID
+            selectedMaskComponentID = entrySelection.componentID
+            reconcileLocalEditSelections()
+            return false
+        }
 
+        activeMaskBrushEntrySelection = entrySelection
         activeMaskBrushOtherPointsCount = stackPoints
         activeMaskBrushLayerHasAdjustments = layer.enabled && layer.amount > 0 && layer.adjustments.isActive
         activeMaskBrushLastInteractiveRenderTime = 0
@@ -677,8 +748,6 @@ extension EditorModel {
             awaitingOverlayEpoch: nil
         )
         if activeMaskBrushLayerHasAdjustments {
-            beginAdjustmentInteraction()
-            scheduler.setInteracting(true)
             submitInteractiveBrushPreviewIfNeeded(force: true)
         }
         return true
@@ -745,7 +814,6 @@ extension EditorModel {
         let hadInteractive = scheduler.interacting
         if hadInteractive {
             scheduler.setInteracting(false)
-            finishAdjustmentInteraction()
         }
 
         var stack = settings.localMaskSettings
@@ -773,30 +841,68 @@ extension EditorModel {
             }
         }
 
+        activeMaskBrushEntrySelection = nil
         activeMaskBrushLayerHasAdjustments = false
         activeMaskBrushLastInteractiveRenderTime = 0
         activeMaskBrushOtherPointsCount = 0
 
         if committed {
-            // Keep live stroke rendered until refreshMaskOverlayIfNeeded() delivers the matching maskOverlayImage.
-            var waiting = live
-            waiting.awaitingOverlayEpoch = maskOverlayRequestEpoch &+ 1
-            activeBrushPreview.stroke = maskOverlayEnabled && localEditMode == .localMasks ? waiting : nil
-            settings.localMaskSettings = stack
             if maskOverlayEnabled && localEditMode == .localMasks {
-                if activeBrushPreview.stroke?.awaitingOverlayEpoch != maskOverlayRequestEpoch {
-                    var aligned = live
-                    aligned.awaitingOverlayEpoch = maskOverlayRequestEpoch
-                    activeBrushPreview.stroke = aligned
-                }
+                var waiting = live
+                waiting.awaitingOverlayEpoch = maskOverlayRequestEpoch &+ 1
+                activeBrushPreview.stroke = waiting
             } else {
                 activeBrushPreview.stroke = nil
             }
+            let settingsChanged = settings.localMaskSettings != stack
+            settings.localMaskSettings = stack
+            finishAdjustmentInteraction()
+            if maskOverlayEnabled && localEditMode == .localMasks,
+               activeBrushPreview.stroke != nil,
+               maskOverlayLoading {
+                activeBrushPreview.stroke?.awaitingOverlayEpoch = maskOverlayRequestEpoch
+            } else {
+                activeBrushPreview.stroke = nil
+            }
+            if hadInteractive && !settingsChanged {
+                schedule(forceExact: true)
+            }
         } else {
             activeBrushPreview.stroke = nil
+            finishAdjustmentInteraction()
             if hadInteractive {
                 schedule(forceExact: true)
             }
+        }
+    }
+
+    func cancelMaskBrushStroke() {
+        guard let live = activeBrushPreview.stroke, live.awaitingOverlayEpoch == nil else { return }
+        _ = live
+        let entrySelection = activeMaskBrushEntrySelection
+        activeBrushPreview.stroke = nil
+        activeBrushPreview = ActiveBrushPreviewState()
+        activeMaskBrushEntrySelection = nil
+        activeMaskBrushLayerHasAdjustments = false
+        activeMaskBrushLastInteractiveRenderTime = 0
+        activeMaskBrushOtherPointsCount = 0
+
+        if interactionEntry != nil {
+            cancelAdjustmentInteraction()
+            if let entrySelection {
+                selectedMaskLayerID = entrySelection.layerID
+                selectedMaskComponentID = entrySelection.componentID
+                reconcileLocalEditSelections()
+            }
+        } else {
+            saveWork?.cancel()
+            scheduler.setInteracting(false)
+            schedule(forceExact: true)
+        }
+        if maskOverlayEnabled && localEditMode == .localMasks {
+            refreshMaskOverlayIfNeeded()
+        } else {
+            clearMaskOverlayCache()
         }
     }
 
@@ -995,6 +1101,7 @@ extension EditorModel {
 
     func clearMaskOverlayCache() {
         maskOverlayRequestEpoch &+= 1
+        maskOverlayLoading = false
         maskOverlayImage = nil
         if activeBrushPreview.stroke?.awaitingOverlayEpoch != nil {
             activeBrushPreview.stroke = nil
@@ -1026,6 +1133,7 @@ extension EditorModel {
         let source = sourceRevision
         maskOverlayRequestEpoch &+= 1
         let epoch = maskOverlayRequestEpoch
+        maskOverlayLoading = true
         let readerLease = aiModelAccessTracker.beginReader()
         queue.async { [weak self] in
             defer { readerLease.end() }
@@ -1050,6 +1158,7 @@ extension EditorModel {
                 guard let self,
                       self.sourceRevision == source,
                       self.maskOverlayRequestEpoch == epoch else { return }
+                self.maskOverlayLoading = false
                 if self.activeBrushPreview.stroke?.awaitingOverlayEpoch != nil {
                     self.activeBrushPreview.stroke = nil
                 }

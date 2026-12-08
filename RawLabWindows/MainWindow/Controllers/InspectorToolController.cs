@@ -421,18 +421,18 @@ internal sealed class InspectorToolController
 
     internal void ToggleToolMulti(EditorAdjustmentTool tool, bool isHdrEditing)
     {
-        if (expansion.ToggleTool(tool, isHdrEditing))
+        var (expanded, nextGroup, nextTool) = expansion.ToggleTool(tool, CurrentTool, isHdrEditing);
+        if (expanded)
         {
-            ApplyToolSelection(tool);
-            expandedGroup = EditorAdjustmentRules.GroupFor(tool);
+            ApplyToolSelection(nextTool);
+            expandedGroup = nextGroup;
             return;
         }
 
-        if (CurrentTool == tool && expansion.FindExpandedTool(EditorAdjustmentRules.GroupFor(tool)) is { } fallback)
-        {
-            ApplyToolSelection(fallback);
-            expandedGroup = EditorAdjustmentRules.GroupFor(fallback);
-        }
+        if (CurrentTool != nextTool)
+            ApplyToolSelection(nextTool);
+        if (nextGroup != null)
+            expandedGroup = nextGroup;
     }
 
     internal void EnsureToolExpandedMulti(EditorAdjustmentTool tool, bool isHdrEditing)

@@ -296,6 +296,225 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 try { Directory.Delete(root, recursive: true); } catch { }
             }
         });
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void MissingLook_BlocksPresetSaveAndCaptureWhileLocalCanvasModesSuppressZoomAndBeforeHold() =>
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-preset-local-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            MainWindow? window = null;
+            AdjustmentPresetLibraryDialog? libraryDialog = null;
+            try
+            {
+                var photo = WriteTestPng(Path.Combine(root, "photos"), "degraded-preset.png");
+                var missingLutPath = Path.Combine(root, "looks", "deleted-look.cube");
+                window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "win-state"), width: 1200, height: 800);
+                window.GpuMode.SelectedIndex = 1;
+                window.Show();
+
+                var store = new EditStore(window.Paths.EditsDirectory);
+                var identity = OriginalIdentity.Read(photo);
+                var seeded = new Adjustments { ExposureMode = 2 };
+                seeded.Set(Parameter.Exposure, 0.55);
+                store.SaveState(identity, new SavedEdit(identity, seeded.Capture(), missingLutPath));
+
+                window.OpenFile(photo);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(30));
+
+                // H8-Windows: Missing look disables preset save/create UI and guards CapturePresetAdjustments / PreviewAdjustmentPayload.
+                Assert.False(window.CanCaptureCurrentLook);
+                Assert.False(window.CanCapturePresetPhoto);
+
+                var captureAllErr = Assert.Throws<AdjustmentTransferException>(() =>
+                    window.CapturePresetAdjustments(AdjustmentScope.All));
+                Assert.Equal(AdjustmentFailure.MissingLook, captureAllErr.Failure);
+
+                var captureCustomErr = Assert.Throws<AdjustmentTransferException>(() =>
+                    window.CapturePresetAdjustments(AdjustmentScope.Custom(new System.Collections.Generic.HashSet<AdjustmentField> { AdjustmentField.Exposure })));
+                Assert.Equal(AdjustmentFailure.MissingLook, captureCustomErr.Failure);
+
+                var previewErr = Assert.Throws<AdjustmentTransferException>(() =>
+                    window.PreviewAdjustmentPayload(AdjustmentScope.Custom(new System.Collections.Generic.HashSet<AdjustmentField> { AdjustmentField.Exposure })));
+                Assert.Equal(AdjustmentFailure.MissingLook, previewErr.Failure);
+
+                window.ShowQuickPresets();
+                var quickRoot = Assert.IsType<StackPanel>(window.QuickPresetSurface.Content);
+                var quickActions = Assert.IsAssignableFrom<Panel>(quickRoot.Children[0]);
+                var quickCreateBtn = quickActions.Children.OfType<Button>()
+                    .Single(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "preset.quick.create");
+                Assert.False(quickCreateBtn.IsEnabled);
+
+                window.ShowPresetSaveEditor();
+                Assert.Empty(window.PresetStoreInstance.List());
+                Assert.Equal(Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), window.Status.Text);
+
+                libraryDialog = new AdjustmentPresetLibraryDialog(
+                    window,
+                    window.PresetStoreInstance,
+                    canUsePhoto: true,
+                    window.AdjustmentSummaryLookName,
+                    canSavePhoto: window.CanCaptureCurrentLook);
+                Assert.False(libraryDialog.CreateButtonForTests.IsEnabled);
+                libraryDialog.Close();
+                libraryDialog = null;
+
+                // Switching to Neutral look re-enables quick-preset create button and allows CapturePresetAdjustments.
+                window.SwitchToNeutralLookButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.CurrentLut == null, TimeSpan.FromSeconds(30));
+                Assert.True(window.SaveEditsForTests());
+                Assert.True(window.CanCaptureCurrentLook);
+                Assert.True(window.CanCapturePresetPhoto);
+                Assert.True(quickCreateBtn.IsEnabled);
+                var captured = window.CapturePresetAdjustments(AdjustmentScope.Custom(new System.Collections.Generic.HashSet<AdjustmentField> { AdjustmentField.Exposure }));
+                Assert.Contains(AdjustmentField.Exposure, captured.Fields);
+                window.CloseQuickPresets();
+
+                // H5 + Polish 5(1): PhotoCanvas cursor restoration and LocalMasks / SpotHeal suppressing zoom click & Before hold timer.
+                var canvas = window.ResultCanvas;
+                WpfTestHost.ArrangeLayout(window, new Size(1200, 800));
+                canvas.Viewport!.Fit();
+                Assert.False(canvas.Viewport.IsZoomed);
+
+                // Eyedropper / InspectionPinMode off restores Fit Arrow cursor (not hardcoded Hand).
+                canvas.InspectionPinMode = true;
+                Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
+                canvas.InspectionPinMode = false;
+                Assert.Equal(System.Windows.Input.Cursors.Arrow, canvas.Cursor);
+
+                canvas.WbProbeEnabled = true;
+                Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
+                canvas.WbProbeEnabled = false;
+                Assert.Equal(System.Windows.Input.Cursors.Arrow, canvas.Cursor);
+
+                // Activate RadialGradient local mask and click inside ImageBounds outside the 14-DIP handles.
+                window.ActivateLocalMaskShortcut(LocalMaskComponentKind.RadialGradient);
+                Assert.Equal(EditorToolMode.LocalMasks, window.ToolMode);
+                Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
+
+                // Toggling InspectionPinMode on and off while in LocalMasks preserves Cross cursor.
+                canvas.InspectionPinMode = true;
+                canvas.InspectionPinMode = false;
+                Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
+
+                var bounds = canvas.ImageBounds;
+                Assert.False(bounds.IsEmpty);
+                var outsideHandleClick = new Point(bounds.Left + 6, bounds.Top + 6);
+
+                var downArgs = new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice,
+                    Environment.TickCount,
+                    System.Windows.Input.MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.MouseLeftButtonDownEvent,
+                    Source = canvas
+                };
+                // Position MouseLeftButtonDown via SetLocalOverlayState test on standalone PhotoCanvas for exact coordinate control:
+                var standaloneVp = new Viewport();
+                standaloneVp.SetSourceSize(400, 300);
+                var standaloneCanvas = new PhotoCanvas { Viewport = standaloneVp, Width = 400, Height = 300 };
+                var testBmp = BitmapSource.Create(400, 300, 96, 96, PixelFormats.Pbgra32, null, new byte[400 * 300 * 4], 400 * 4);
+                testBmp.Freeze();
+                standaloneCanvas.SetImage(testBmp, null);
+                standaloneCanvas.Measure(new Size(400, 300));
+                standaloneCanvas.Arrange(new Rect(0, 0, 400, 300));
+
+                var radialMask = new LocalMaskStackSettings(
+                [
+                    new LocalMaskLayer(
+                        id: "layer1",
+                        name: "Radial",
+                        enabled: true,
+                        components:
+                        [
+                            new LocalMaskComponent(
+                                kind: LocalMaskComponentKind.RadialGradient,
+                                id: "comp1",
+                                radial: new LocalMaskRadialParams(
+                                    Center: new LocalMaskPoint(0.5, 0.5),
+                                    RadiusX: 0.15,
+                                    RadiusY: 0.15,
+                                    RotationDeg: 0,
+                                    Feather: 50))
+                        ],
+                        adjustments: new LocalMaskAdjustments())
+                ]);
+                standaloneCanvas.SetLocalOverlayState(
+                    LocalCanvasEditMode.LocalMasks,
+                    overlayVisible: false,
+                    masks: radialMask,
+                    layerIndex: 0,
+                    componentIndex: 0,
+                    spotHeal: new SpotHealSettings(),
+                    spotIndex: -1,
+                    geometry: new GeometrySettings(),
+                    brushRadius: 0.05,
+                    brushFeather: 50,
+                    brushFlow: 100,
+                    brushDensity: 100,
+                    brushErase: false,
+                    brushAutoMask: false,
+                    spotMode: SpotHealMode.Heal,
+                    spotSourceMode: SpotHealSourceMode.Auto,
+                    spotRadius: 0.02,
+                    spotFeather: 50,
+                    spotOpacity: 100);
+                Assert.Equal(System.Windows.Input.Cursors.Cross, standaloneCanvas.Cursor);
+
+                // Mouse origin (0,0) in 400x300 canvas with 400x300 image is inside ImageBounds (0,0,400,300) and far from radial center (200,150).
+                standaloneCanvas.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+                Assert.False(standaloneCanvas.HoldTimer.IsEnabled);
+                standaloneCanvas.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                Assert.False(standaloneVp.ActualPixels);
+                Assert.False(standaloneVp.IsZoomed);
+                _ = downArgs;
+                _ = outsideHandleClick;
+
+                // Returning to LocalCanvasEditMode.None restores Fit Arrow cursor and re-enables click-to-zoom & HoldTimer arming.
+                standaloneCanvas.SetLocalOverlayState(
+                    LocalCanvasEditMode.None,
+                    overlayVisible: false,
+                    masks: radialMask,
+                    layerIndex: -1,
+                    componentIndex: -1,
+                    spotHeal: new SpotHealSettings(),
+                    spotIndex: -1,
+                    geometry: new GeometrySettings(),
+                    brushRadius: 0.05,
+                    brushFeather: 50,
+                    brushFlow: 100,
+                    brushDensity: 100,
+                    brushErase: false,
+                    brushAutoMask: false,
+                    spotMode: SpotHealMode.Heal,
+                    spotSourceMode: SpotHealSourceMode.Auto,
+                    spotRadius: 0.02,
+                    spotFeather: 50,
+                    spotOpacity: 100);
+                Assert.Equal(System.Windows.Input.Cursors.Arrow, standaloneCanvas.Cursor);
+                standaloneCanvas.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+                Assert.True(standaloneCanvas.HoldTimer.IsEnabled);
+                standaloneCanvas.CancelPointer();
+            }
+            finally
+            {
+                libraryDialog?.Close();
+                if (window != null)
+                {
+                    window.UpdateQuitApproved = true;
+                    window.Close();
+                }
+                try { Directory.Delete(root, recursive: true); } catch { }
+            }
+        });
 }
 
 internal static class WaveBTestExtensions

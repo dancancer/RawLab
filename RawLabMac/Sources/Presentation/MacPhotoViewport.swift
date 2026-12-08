@@ -24,7 +24,10 @@ struct PhotoViewport: Equatable {
         return magnification * scale
     }
     func isZoomed(fitRatio: CGFloat = 1) -> Bool {
-        pixelMode || effectiveZoom(fitRatio: fitRatio) > 1.005
+        if fitRatio.isFinite && fitRatio > 0 {
+            return effectiveZoom(fitRatio: fitRatio) > 1.005
+        }
+        return pixelMode || magnification > 1.005
     }
     mutating func zoomClampedToFit(by multiplier: CGFloat, anchor: CGPoint? = nil, fitRatio: CGFloat = 1) {
         guard multiplier.isFinite, multiplier > 0 else { return }
@@ -33,6 +36,17 @@ struct PhotoViewport: Equatable {
         let maxEffective = max(16, scale * 16)
         let rawEffective = oldEffective * multiplier
         if multiplier < 1 {
+            if pixelMode && scale < 1 {
+                if rawEffective <= scale * 1.005 {
+                    magnification = 1
+                    focus = CGPoint(x: 0.5, y: 0.5)
+                    return
+                }
+                let nextEffective = min(maxEffective, rawEffective)
+                focus = Self.zoomOutFocus(from: focus, oldEffectiveZoom: oldEffective, newEffectiveZoom: nextEffective)
+                magnification = nextEffective / scale
+                return
+            }
             if rawEffective <= 1.005 {
                 fit()
                 return

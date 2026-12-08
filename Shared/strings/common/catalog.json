@@ -2831,6 +2831,14 @@
     "ja": "ルック",
     "zh-Hans": "外观"
   },
+  "外观不可用": {
+    "de": "Look nicht verfügbar",
+    "en": "Look unavailable",
+    "es": "Aspecto no disponible",
+    "fr": "Look indisponible",
+    "ja": "ルックを利用できません",
+    "zh-Hans": "外观不可用"
+  },
   "外观不可用。": {
     "de": "Der Look ist nicht verfügbar.",
     "en": "The look is unavailable.",

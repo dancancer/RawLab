@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 internal class EditorAdjustmentTransferStateHolder(
     application: Application,
@@ -46,10 +47,11 @@ internal class EditorAdjustmentTransferStateHolder(
     var clipboardSourceName: String? = null
         private set
     private var quickPresetGeneration = UUID.randomUUID()
-    internal var ownedFiles = emptyMap<String, File>()
+    @Volatile internal var ownedFiles = emptyMap<String, File>()
         private set
+    private val handoffFiles = ConcurrentHashMap.newKeySet<File>()
     @Volatile private var preparationGeneration = UUID.randomUUID()
-    private var preparations = 0
+    @Volatile private var preparations = 0
     private var closeRequested = false
 
     private val defaultPreparation = EditorAdjustmentPreparation(application, storage, editStore, session.dependencies.masterRecipesLoader)
@@ -58,6 +60,12 @@ internal class EditorAdjustmentTransferStateHolder(
     val preparationQueue = SerialWorkQueue(session.storageRelease.releaserFor("adjustmentPreparationQueue"))
 
     fun hasActivePreparations(): Boolean = preparations > 0
+
+    fun protectedStagingFiles(): Set<File> = buildSet {
+        addAll(ownedFiles.values)
+        addAll(handoffFiles)
+        addAll(defaultPreparation.activeOwnedFiles())
+    }
 
     fun close() = preparationQueue.close()
 
@@ -303,32 +311,45 @@ internal class EditorAdjustmentTransferStateHolder(
         )
         preparations += 1
         val prepare = prepareAdjustmentOperation
-        preparationQueue.submit({ prepare(work) { generation != preparationGeneration } }) { result ->
-            if (session.disposed) result.getOrNull()?.ownedFiles?.values?.forEach(File::delete)
-            else scope.launch {
-                preparations -= 1
-                result.fold({ value ->
-                    if (!session.disposed && value.generation == preparationGeneration) {
-                        ownedFiles = value.ownedFiles
-                        mutableTransfer.value = mutableTransfer.value.copy(
-                            preparing = false,
-                            prepared = value.operation,
-                            results = emptyList(),
-                            error = null,
-                        )
-                        completed(Result.success(value.operation))
-                    } else {
-                        value.ownedFiles.values.forEach(File::delete)
-                    }
-                }, { error ->
-                    if (!session.disposed && generation == preparationGeneration) {
-                        mutableTransfer.value = mutableTransfer.value.copy(
-                            preparing = false,
-                            error = adjustmentErrorMessage(error, strings),
-                        )
-                        completed(Result.failure(error))
-                    }
-                })
+        preparationQueue.submit({
+            prepare(work) { generation != preparationGeneration }.also { prepared ->
+                handoffFiles.addAll(prepared.ownedFiles.values)
+            }
+        }) { result ->
+            val producedFiles = result.getOrNull()?.ownedFiles?.values.orEmpty()
+            if (session.disposed) {
+                producedFiles.forEach {
+                    it.delete()
+                    handoffFiles.remove(it)
+                }
+            } else scope.launch {
+                try {
+                    preparations -= 1
+                    result.fold({ value ->
+                        if (!session.disposed && value.generation == preparationGeneration) {
+                            ownedFiles = value.ownedFiles
+                            mutableTransfer.value = mutableTransfer.value.copy(
+                                preparing = false,
+                                prepared = value.operation,
+                                results = emptyList(),
+                                error = null,
+                            )
+                            completed(Result.success(value.operation))
+                        } else {
+                            value.ownedFiles.values.forEach(File::delete)
+                        }
+                    }, { error ->
+                        if (!session.disposed && generation == preparationGeneration) {
+                            mutableTransfer.value = mutableTransfer.value.copy(
+                                preparing = false,
+                                error = adjustmentErrorMessage(error, strings),
+                            )
+                            completed(Result.failure(error))
+                        }
+                    })
+                } finally {
+                    producedFiles.forEach(handoffFiles::remove)
+                }
                 session.actions.releaseDeferredCollections()
             }
         }

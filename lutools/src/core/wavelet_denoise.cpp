@@ -1067,19 +1067,21 @@ ErrorCode prepareWaveletRoiAnalysis(
             ? std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasHeight) * workScale)))
             : canvasHeight;
         const bool c5 = usesC5Denoise(options.processingVersion);
-        const bool reused = analysis.state && analysis.state->ready && !analysisKey.empty() &&
+        const bool needChromaCoarse = !c5 && options.chroma > 0.0f && options.coarse > 0.0f;
+        const bool baseMatches = analysis.state && analysis.state->ready && !analysisKey.empty() &&
             analysis.state->key == analysisKey &&
             analysis.state->processingVersion == options.processingVersion &&
-            analysis.state->width == workWidth && analysis.state->height == workHeight &&
+            analysis.state->width == workWidth && analysis.state->height == workHeight;
+        const bool reused = baseMatches &&
             (c5 ? (analysis.state->fitSampleCount < 8 || analysis.state->samples.empty() ||
                    eaw::noiseScale(analysis.state->model) == 0.0f || analysis.state->eawReady)
                 : (analysis.state->fitSampleCount < 8 || analysis.state->samples.empty() ||
-                   analysis.state->coarseReady));
+                   !needChromaCoarse || analysis.state->coarseReady));
         if (reused) {
             if (diagnostics) {
                 diagnostics->flatTiles = analysis.state->fitSampleCount;
                 diagnostics->analysisReused = true;
-                diagnostics->coarseAnalysisReused = true;
+                diagnostics->coarseAnalysisReused = c5 || !needChromaCoarse || analysis.state->coarseReady;
                 diagnostics->estimate = analysis.state->estimate;
                 for (int c = 0; c < 3; ++c) {
                     diagnostics->a[c] = analysis.state->model.a[c];
@@ -1370,123 +1372,125 @@ ErrorCode prepareWaveletRoiAnalysis(
                             std::max(1e-6f, quantile(std::move(measurements[c][scale][direction])));
             finePatches.clear();
 
-            constexpr int extraLevels = coarseLevels - levels;
-            using CoarseCoefficients = std::array<std::array<std::array<std::vector<float>, 3>, extraLevels>, 2>;
-            CoarseCoefficients coarseMeasurements;
-            std::array<std::array<std::vector<float>, 3>, extraLevels> sharedNoise;
-            const int coarseCount = std::min(16, static_cast<int>(next->samples.size()));
-            for (auto& channel : coarseMeasurements)
-                for (auto& scale : channel)
+            if (needChromaCoarse) {
+                constexpr int extraLevels = coarseLevels - levels;
+                using CoarseCoefficients = std::array<std::array<std::array<std::vector<float>, 3>, extraLevels>, 2>;
+                CoarseCoefficients coarseMeasurements;
+                std::array<std::array<std::vector<float>, 3>, extraLevels> sharedNoise;
+                const int coarseCount = std::min(16, static_cast<int>(next->samples.size()));
+                for (auto& channel : coarseMeasurements)
+                    for (auto& scale : channel)
+                        for (auto& direction : scale)
+                            direction.resize(static_cast<size_t>(coarseCount));
+                for (auto& scale : sharedNoise)
                     for (auto& direction : scale)
                         direction.resize(static_cast<size_t>(coarseCount));
-            for (auto& scale : sharedNoise)
-                for (auto& direction : scale)
-                    direction.resize(static_cast<size_t>(coarseCount));
-            const int cWidth = std::min(128, workWidth / 64 * 64);
-            const int cHeight = std::min(128, workHeight / 64 * 64);
-            struct CoarseWindow {
-                int bx0 = 0, by0 = 0, x = 0, y = 0;
-                ImageData img;
-            };
-            std::vector<CoarseWindow> coarseWindows(static_cast<size_t>(coarseCount));
-            const int planeW = cWidth + 2 * coarseHalo;
-            const int planeH = cHeight + 2 * coarseHalo;
-            for (int i = 0; i < coarseCount; ++i) {
-                checkProcessingCancellation();
-                const auto& sample = next->samples[coarseCount == 1 ? 0
-                    : static_cast<size_t>(double(i) * (next->samples.size() - 1) / (coarseCount - 1))];
-                const int x = std::clamp(sample.x + 32 - cWidth / 2, 0, workWidth - cWidth);
-                const int y = std::clamp(sample.y + 32 - cHeight / 2, 0, workHeight - cHeight);
-                int minX = workWidth - 1, maxX = 0, minY = workHeight - 1, maxY = 0;
-                for (int px = 0; px < planeW; ++px) {
-                    const int sx = cv::borderInterpolate(x - coarseHalo + px, workWidth, cv::BORDER_REFLECT_101);
-                    minX = std::min(minX, sx);
-                    maxX = std::max(maxX, sx);
-                }
-                for (int py = 0; py < planeH; ++py) {
-                    const int sy = cv::borderInterpolate(y - coarseHalo + py, workHeight, cv::BORDER_REFLECT_101);
-                    minY = std::min(minY, sy);
-                    maxY = std::max(maxY, sy);
-                }
-                auto& cw = coarseWindows[static_cast<size_t>(i)];
-                cw.bx0 = minX;
-                cw.by0 = minY;
-                cw.x = x;
-                cw.y = y;
-                const ErrorCode ec = loadWorkLinearSrgbRect(minX, minY, maxX + 1, maxY + 1, cw.img);
-                if (ec != ErrorCode::Success) {
-                    return finish(WaveletDenoiseOutcome::ProcessingFailure, ec);
-                }
-            }
-            runParallelTiles(coarseCount, 4, [&](int i) {
-                auto& cw = coarseWindows[static_cast<size_t>(i)];
-                cv::Mat subRgb(cw.img.height, cw.img.width, CV_32FC3, cw.img.pixels.data());
-                cv::Mat subNorm, subOpp;
-                normalizeInto(subRgb, next->model, subNorm, false);
-                transformOpponent(subNorm, subOpp, opponent());
-                std::vector<int> cols(static_cast<size_t>(planeW));
-                for (int px = 0; px < planeW; ++px) {
-                    cols[static_cast<size_t>(px)] =
-                        cv::borderInterpolate(cw.x - coarseHalo + px, workWidth, cv::BORDER_REFLECT_101) - cw.bx0;
-                }
-                CoarseCoefficients coefficients;
-                for (int c = 1; c < 3; ++c) {
-                    cv::Mat plane(planeH, planeW, CV_32F);
+                const int cWidth = std::min(128, workWidth / 64 * 64);
+                const int cHeight = std::min(128, workHeight / 64 * 64);
+                struct CoarseWindow {
+                    int bx0 = 0, by0 = 0, x = 0, y = 0;
+                    ImageData img;
+                };
+                std::vector<CoarseWindow> coarseWindows(static_cast<size_t>(coarseCount));
+                const int planeW = cWidth + 2 * coarseHalo;
+                const int planeH = cHeight + 2 * coarseHalo;
+                for (int i = 0; i < coarseCount; ++i) {
+                    checkProcessingCancellation();
+                    const auto& sample = next->samples[coarseCount == 1 ? 0
+                        : static_cast<size_t>(double(i) * (next->samples.size() - 1) / (coarseCount - 1))];
+                    const int x = std::clamp(sample.x + 32 - cWidth / 2, 0, workWidth - cWidth);
+                    const int y = std::clamp(sample.y + 32 - cHeight / 2, 0, workHeight - cHeight);
+                    int minX = workWidth - 1, maxX = 0, minY = workHeight - 1, maxY = 0;
+                    for (int px = 0; px < planeW; ++px) {
+                        const int sx = cv::borderInterpolate(x - coarseHalo + px, workWidth, cv::BORDER_REFLECT_101);
+                        minX = std::min(minX, sx);
+                        maxX = std::max(maxX, sx);
+                    }
                     for (int py = 0; py < planeH; ++py) {
-                        const int sy = cv::borderInterpolate(cw.y - coarseHalo + py, workHeight, cv::BORDER_REFLECT_101) - cw.by0;
-                        const auto* srcRow = subOpp.ptr<cv::Vec3f>(sy);
-                        auto* dstRow = plane.ptr<float>(py);
-                        for (int px = 0; px < planeW; ++px) {
-                            dstRow[px] = srcRow[cols[static_cast<size_t>(px)]][c];
+                        const int sy = cv::borderInterpolate(y - coarseHalo + py, workHeight, cv::BORDER_REFLECT_101);
+                        minY = std::min(minY, sy);
+                        maxY = std::max(maxY, sy);
+                    }
+                    auto& cw = coarseWindows[static_cast<size_t>(i)];
+                    cw.bx0 = minX;
+                    cw.by0 = minY;
+                    cw.x = x;
+                    cw.y = y;
+                    const ErrorCode ec = loadWorkLinearSrgbRect(minX, minY, maxX + 1, maxY + 1, cw.img);
+                    if (ec != ErrorCode::Success) {
+                        return finish(WaveletDenoiseOutcome::ProcessingFailure, ec);
+                    }
+                }
+                runParallelTiles(coarseCount, 4, [&](int i) {
+                    auto& cw = coarseWindows[static_cast<size_t>(i)];
+                    cv::Mat subRgb(cw.img.height, cw.img.width, CV_32FC3, cw.img.pixels.data());
+                    cv::Mat subNorm, subOpp;
+                    normalizeInto(subRgb, next->model, subNorm, false);
+                    transformOpponent(subNorm, subOpp, opponent());
+                    std::vector<int> cols(static_cast<size_t>(planeW));
+                    for (int px = 0; px < planeW; ++px) {
+                        cols[static_cast<size_t>(px)] =
+                            cv::borderInterpolate(cw.x - coarseHalo + px, workWidth, cv::BORDER_REFLECT_101) - cw.bx0;
+                    }
+                    CoarseCoefficients coefficients;
+                    for (int c = 1; c < 3; ++c) {
+                        cv::Mat plane(planeH, planeW, CV_32F);
+                        for (int py = 0; py < planeH; ++py) {
+                            const int sy = cv::borderInterpolate(cw.y - coarseHalo + py, workHeight, cv::BORDER_REFLECT_101) - cw.by0;
+                            const auto* srcRow = subOpp.ptr<cv::Vec3f>(sy);
+                            auto* dstRow = plane.ptr<float>(py);
+                            for (int px = 0; px < planeW; ++px) {
+                                dstRow[px] = srcRow[cols[static_cast<size_t>(px)]][c];
+                            }
+                        }
+                        StationaryWavelet transform(plane, coarseLevels);
+                        for (int scale = 0; scale < extraLevels; ++scale) {
+                            for (int direction = 0; direction < 3; ++direction) {
+                                const auto band = transform.band(scale, direction);
+                                std::vector<float> values;
+                                values.reserve(static_cast<size_t>(cWidth) * static_cast<size_t>(cHeight));
+                                for (int py = coarseHalo; py < coarseHalo + cHeight; ++py)
+                                    for (int px = coarseHalo; px < coarseHalo + cWidth; ++px)
+                                        values.push_back(band.at<float>(py, px));
+                                coarseMeasurements[c - 1][scale][direction][static_cast<size_t>(i)] = mad(values);
+                                coefficients[c - 1][scale][direction] = std::move(values);
+                            }
                         }
                     }
-                    StationaryWavelet transform(plane, coarseLevels);
                     for (int scale = 0; scale < extraLevels; ++scale) {
                         for (int direction = 0; direction < 3; ++direction) {
-                            const auto band = transform.band(scale, direction);
-                            std::vector<float> values;
-                            values.reserve(static_cast<size_t>(cWidth) * static_cast<size_t>(cHeight));
-                            for (int py = coarseHalo; py < coarseHalo + cHeight; ++py)
-                                for (int px = coarseHalo; px < coarseHalo + cWidth; ++px)
-                                    values.push_back(band.at<float>(py, px));
-                            coarseMeasurements[c - 1][scale][direction][static_cast<size_t>(i)] = mad(values);
-                            coefficients[c - 1][scale][direction] = std::move(values);
+                            const auto& u = coefficients[0][scale][direction];
+                            const auto& v = coefficients[1][scale][direction];
+                            double su = 0, sv = 0, suu = 0, svv = 0, suv = 0;
+                            for (size_t j = 0; j < u.size(); ++j) {
+                                su += u[j]; sv += v[j]; suu += double(u[j]) * u[j];
+                                svv += double(v[j]) * v[j]; suv += double(u[j]) * v[j];
+                            }
+                            const double n = static_cast<double>(u.size());
+                            const double vu = (suu - su * su / n) / (n - 1.0);
+                            const double vv = (svv - sv * sv / n) / (n - 1.0);
+                            const double covariance = (suv - su * sv / n) / (n - 1.0);
+                            const double variance = 0.5 * (vu + vv - std::hypot(vu - vv, 2.0 * covariance));
+                            sharedNoise[scale][direction][static_cast<size_t>(i)] =
+                                static_cast<float>(std::sqrt(std::max(0.0, variance)));
+                        }
+                    }
+                });
+                for (int c = 1; c < 3; ++c) {
+                    for (int scale = 0; scale < extraLevels; ++scale) {
+                        for (int direction = 0; direction < 3; ++direction) {
+                            const float anchor = next->model.sigma[c][0][direction];
+                            const float correlation = std::clamp(anchor / next->model.sigma[c][1][direction], 1.f, 2.f);
+                            const float limit = std::max(
+                                anchor * correlation / std::sqrt(static_cast<float>(1 << (extraLevels - scale))),
+                                quantile(sharedNoise[scale][direction]));
+                            next->model.coarseSigma[c - 1][scale][direction] = std::max(1e-6f,
+                                std::min(limit, quantile(std::move(coarseMeasurements[c - 1][scale][direction]))));
                         }
                     }
                 }
-                for (int scale = 0; scale < extraLevels; ++scale) {
-                    for (int direction = 0; direction < 3; ++direction) {
-                        const auto& u = coefficients[0][scale][direction];
-                        const auto& v = coefficients[1][scale][direction];
-                        double su = 0, sv = 0, suu = 0, svv = 0, suv = 0;
-                        for (size_t j = 0; j < u.size(); ++j) {
-                            su += u[j]; sv += v[j]; suu += double(u[j]) * u[j];
-                            svv += double(v[j]) * v[j]; suv += double(u[j]) * v[j];
-                        }
-                        const double n = static_cast<double>(u.size());
-                        const double vu = (suu - su * su / n) / (n - 1.0);
-                        const double vv = (svv - sv * sv / n) / (n - 1.0);
-                        const double covariance = (suv - su * sv / n) / (n - 1.0);
-                        const double variance = 0.5 * (vu + vv - std::hypot(vu - vv, 2.0 * covariance));
-                        sharedNoise[scale][direction][static_cast<size_t>(i)] =
-                            static_cast<float>(std::sqrt(std::max(0.0, variance)));
-                    }
-                }
-            });
-            for (int c = 1; c < 3; ++c) {
-                for (int scale = 0; scale < extraLevels; ++scale) {
-                    for (int direction = 0; direction < 3; ++direction) {
-                        const float anchor = next->model.sigma[c][0][direction];
-                        const float correlation = std::clamp(anchor / next->model.sigma[c][1][direction], 1.f, 2.f);
-                        const float limit = std::max(
-                            anchor * correlation / std::sqrt(static_cast<float>(1 << (extraLevels - scale))),
-                            quantile(sharedNoise[scale][direction]));
-                        next->model.coarseSigma[c - 1][scale][direction] = std::max(1e-6f,
-                            std::min(limit, quantile(std::move(coarseMeasurements[c - 1][scale][direction]))));
-                    }
-                }
+                next->coarseReady = true;
             }
-            next->coarseReady = true;
         }
 
         next->ready = true;
@@ -1610,6 +1614,9 @@ ErrorCode applyWaveletDenoiseRoi(
             return finish(WaveletDenoiseOutcome::Applied, ErrorCode::Success);
         }
 
+        if (options.chroma > 0.0f && options.coarse > 0.0f && !state.coarseReady) {
+            return finish(WaveletDenoiseOutcome::ProcessingFailure, ErrorCode::ProcessingError);
+        }
         cv::Mat transformed;
         const cv::Mat normalized = normalize(rgb, state.model);
         transformOpponent(normalized, transformed, opponent());

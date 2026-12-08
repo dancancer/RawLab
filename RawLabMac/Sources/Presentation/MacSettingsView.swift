@@ -458,14 +458,7 @@ struct MacSettingsView: View {
                                     if let model {
                                         await model.clearEditedThumbnailCacheAsync()
                                     } else {
-                                        await Task.detached(priority: .utility) {
-                                            EditorModel.purgeEditedThumbnailCacheDiskFiles(at: dir)
-                                        }.value
-                                        PhotoThumbnails.shared.clearEditedThumbnails()
-                                        NotificationCenter.default.post(
-                                            name: EditorModel.didClearEditedThumbnailCacheNotification,
-                                            object: dir
-                                        )
+                                        await EditorModel.clearEditedThumbnailCacheFilesAsync(at: dir)
                                     }
                                     await refreshCacheBytes()
                                     clearingCache = false

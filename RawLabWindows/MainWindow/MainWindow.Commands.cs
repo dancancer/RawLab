@@ -73,7 +73,7 @@ public partial class MainWindow
     internal void OpenSettings()
     {
         if (!CanOpenSettings) return;
-        PreserveUpdateNavigation();
+        CancelViewingInput();
         var focus = Keyboard.FocusedElement;
         var dialog = CreateSettingsWindow();
         if (dialog.ShowDialog() == true)

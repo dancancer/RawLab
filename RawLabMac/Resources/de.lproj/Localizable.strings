@@ -357,6 +357,7 @@
 "复制调整" = "Anpassungen kopieren";
 "复制调整…" = "Anpassungen kopieren…";
 "外观" = "Looks";
+"外观不可用" = "Look nicht verfügbar";
 "外观不可用。" = "Der Look ist nicht verfügbar.";
 "外观不可用，当前以中性外观预览其余调整（导出已锁定）。" = "Look nicht verfügbar. Übrige Anpassungen werden mit neutralem Look angezeigt (Export gesperrt).";
 "外观分类" = "Look-Kategorie";

@@ -254,32 +254,12 @@ struct IOSPhotoPreviewPlan {
         extraStagingDirectory: URL? = nil,
         cleanExtraStaging: Bool = false
     ) async -> Int64 {
-        let store = recentStore
-        return await Task.detached(priority: .utility) {
-            var total: Int64 = 0
-            if let store {
-                let photos = (try? store.records()) ?? []
-                let keptOriginals = Set(photos.filter { preservingIdentityKeys.contains($0.id) }.map(\.originalFile))
-                let originalsDir = store.directory.appendingPathComponent("Originals", isDirectory: true)
-                let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
-                if let urls = try? FileManager.default.contentsOfDirectory(
-                    at: originalsDir,
-                    includingPropertiesForKeys: Array(keys),
-                    options: [.skipsHiddenFiles]
-                ) {
-                    for url in urls where !keptOriginals.contains(url.lastPathComponent) {
-                        if let values = try? url.resourceValues(forKeys: keys),
-                           values.isRegularFile == true {
-                            total += Int64(values.fileSize ?? 0)
-                        }
-                    }
-                }
-            }
-            if cleanExtraStaging, let extraStagingDirectory {
-                total += Self.directoryByteCount(at: extraStagingDirectory)
-            }
-            return total
-        }.value
+        await worker.localCopiesCacheBytes(
+            store: recentStore,
+            preservingIdentityKeys: preservingIdentityKeys,
+            extraStagingDirectory: extraStagingDirectory,
+            cleanExtraStaging: cleanExtraStaging
+        )
     }
 
     func clearLocalCopiesCache(
@@ -288,34 +268,12 @@ struct IOSPhotoPreviewPlan {
         cleanExtraStaging: Bool = false,
         editDirectory: URL?
     ) async {
-        let store = recentStore
-        await Task.detached(priority: .utility) {
-            if let store {
-                if let photos = try? store.records() {
-                    for photo in photos where !preservingIdentityKeys.contains(photo.id) {
-                        try? store.remove(photo.id)
-                    }
-                }
-                let keptOriginals = Set(((try? store.records()) ?? []).map(\.originalFile))
-                let originalsDir = store.directory.appendingPathComponent("Originals", isDirectory: true)
-                if let urls = try? FileManager.default.contentsOfDirectory(
-                    at: originalsDir,
-                    includingPropertiesForKeys: [.isSymbolicLinkKey],
-                    options: [.skipsHiddenFiles]
-                ) {
-                    for url in urls where !keptOriginals.contains(url.lastPathComponent) {
-                        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
-                        try? FileManager.default.removeItem(at: url)
-                    }
-                }
-            }
-            if cleanExtraStaging, let extraStagingDirectory,
-               let entries = try? FileManager.default.contentsOfDirectory(at: extraStagingDirectory, includingPropertiesForKeys: nil) {
-                for entry in entries {
-                    try? FileManager.default.removeItem(at: entry)
-                }
-            }
-        }.value
+        await worker.clearLocalCopiesCache(
+            store: recentStore,
+            preservingIdentityKeys: preservingIdentityKeys,
+            extraStagingDirectory: extraStagingDirectory,
+            cleanExtraStaging: cleanExtraStaging
+        )
         await reload(editDirectory: editDirectory)
         revision &+= 1
     }
@@ -427,7 +385,11 @@ private actor IOSPhotoPreviewWorker {
         cache.clear()
         if let recentDir = recentStoreDirectory,
            FileManager.default.fileExists(atPath: recentDir.path) {
-            let removeRecentPreviews = {
+            _ = try? EditStoreFileLock.withExclusiveLock(
+                directory: recentDir,
+                lockFileName: ".recent.lock",
+                createDirectory: false
+            ) {
                 let previewsDir = recentDir.appendingPathComponent("Previews", isDirectory: true)
                 guard let urls = try? FileManager.default.contentsOfDirectory(
                     at: previewsDir,
@@ -441,13 +403,82 @@ private actor IOSPhotoPreviewWorker {
                     try? FileManager.default.removeItem(at: url)
                 }
             }
-            if (try? EditStoreFileLock.withExclusiveLock(
-                directory: recentDir,
+        }
+    }
+
+    func localCopiesCacheBytes(
+        store: RecentPhotoStore?,
+        preservingIdentityKeys: Set<String>,
+        extraStagingDirectory: URL?,
+        cleanExtraStaging: Bool
+    ) -> Int64 {
+        var total: Int64 = 0
+        if let store, FileManager.default.fileExists(atPath: store.directory.path) {
+            let storeBytes = try? EditStoreFileLock.withExclusiveLock(
+                directory: store.directory,
                 lockFileName: ".recent.lock",
-                createDirectory: false,
-                body: removeRecentPreviews
-            )) == nil {
-                removeRecentPreviews()
+                createDirectory: false
+            ) { () -> Int64 in
+                let photos = try store.records()
+                let keptOriginals = Set(photos.filter { preservingIdentityKeys.contains($0.id) }.map(\.originalFile))
+                let originalsDir = store.directory.appendingPathComponent("Originals", isDirectory: true)
+                let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+                guard let urls = try? FileManager.default.contentsOfDirectory(
+                    at: originalsDir,
+                    includingPropertiesForKeys: Array(keys),
+                    options: [.skipsHiddenFiles]
+                ) else { return 0 }
+                var sum: Int64 = 0
+                for url in urls where !keptOriginals.contains(url.lastPathComponent) {
+                    if let values = try? url.resourceValues(forKeys: keys),
+                       values.isRegularFile == true {
+                        sum += Int64(values.fileSize ?? 0)
+                    }
+                }
+                return sum
+            }
+            total += storeBytes ?? 0
+        }
+        if cleanExtraStaging, let extraStagingDirectory {
+            total += IOSPhotoPreviewLibrary.directoryByteCount(at: extraStagingDirectory)
+        }
+        return total
+    }
+
+    func clearLocalCopiesCache(
+        store: RecentPhotoStore?,
+        preservingIdentityKeys: Set<String>,
+        extraStagingDirectory: URL?,
+        cleanExtraStaging: Bool
+    ) {
+        if let store, FileManager.default.fileExists(atPath: store.directory.path) {
+            if let photos = try? store.records() {
+                for photo in photos where !preservingIdentityKeys.contains(photo.id) {
+                    try? store.remove(photo.id)
+                }
+            }
+            _ = try? EditStoreFileLock.withExclusiveLock(
+                directory: store.directory,
+                lockFileName: ".recent.lock",
+                createDirectory: false
+            ) {
+                let keptOriginals = Set(try store.records().map(\.originalFile))
+                let originalsDir = store.directory.appendingPathComponent("Originals", isDirectory: true)
+                guard let urls = try? FileManager.default.contentsOfDirectory(
+                    at: originalsDir,
+                    includingPropertiesForKeys: [.isSymbolicLinkKey],
+                    options: [.skipsHiddenFiles]
+                ) else { return }
+                for url in urls where !keptOriginals.contains(url.lastPathComponent) {
+                    if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+        if cleanExtraStaging, let extraStagingDirectory,
+           let entries = try? FileManager.default.contentsOfDirectory(at: extraStagingDirectory, includingPropertiesForKeys: nil) {
+            for entry in entries {
+                try? FileManager.default.removeItem(at: entry)
             }
         }
     }

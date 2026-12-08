@@ -1047,9 +1047,18 @@ extension EditorModel {
             clearOpeningPreview()
             return
         }
-        openingPreview = PhotoThumbnails.shared.cachedCGImage(for: url)
-        let expectedRevision = sourceRevision
+        let hasVisualAdjustments = MacEditorAdjustmentRules.isModified(
+            scope: .all,
+            snapshot: editState(settings: candidate),
+            context: adjustmentContext
+        )
+        let seeded = PhotoThumbnails.shared.cachedPreview(for: url, allowUnedited: !hasVisualAdjustments)
+        openingPreview = seeded?.image
         openingPreviewTask?.cancel()
+        openingPreviewTask = nil
+        guard !hasVisualAdjustments, seeded?.isEdited != true else { return }
+
+        let expectedRevision = sourceRevision
         openingPreviewTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard !Task.isCancelled,
                   let image = EditorModel.extractOpeningPreview(for: url),

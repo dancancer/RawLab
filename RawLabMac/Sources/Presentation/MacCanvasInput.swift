@@ -23,6 +23,8 @@ final class MacContextMenuActionItem: NSMenuItem {
     }
 }
 
+protocol MacPhotoCanvasResponder: AnyObject {}
+
 // Native press recognition keeps the system movement/press thresholds. Crop overlays
 // retain their own input path; this view exists only outside geometry editing.
 struct MacCanvasInput: NSViewRepresentable {
@@ -50,7 +52,7 @@ struct MacCanvasInput: NSViewRepresentable {
         view.configure(self)
     }
     static func dismantleNSView(_ view: InputView, coordinator: ()) { view.cancelInput() }
-    final class InputView: NSView {
+    final class InputView: NSView, MacPhotoCanvasResponder {
         var owner: MacCanvasInput?
         private var observers: [NSObjectProtocol] = []
         private var trackingArea: NSTrackingArea?
@@ -254,7 +256,7 @@ struct MacCanvasInput: NSViewRepresentable {
             } else {
                 window?.makeFirstResponder(self)
                 if owner?.onSingleClickPoint != nil {
-                    if let clickPoint = normalizedImagePoint(for: event) {
+                    if event.clickCount == 1, let clickPoint = normalizedImagePoint(for: event) {
                         pendingClickPoint = clickPoint
                         pendingClickViewLocation = convert(event.locationInWindow, from: nil)
                     }
@@ -395,7 +397,55 @@ struct MacViewingKeyboard: NSViewRepresentable {
     }
 
     static func isEditingTextResponder(_ responder: NSResponder?) -> Bool {
-        responder is NSTextView || responder is NSTextField
+        var current = responder
+        while let r = current, !(r is NSWindow) {
+            if r is NSTextView || r is NSTextField { return true }
+            current = r.nextResponder
+        }
+        return false
+    }
+
+    static func isInteractiveControlResponder(_ responder: NSResponder?) -> Bool {
+        guard let responder else { return false }
+        if responder is NSWindow || responder is MacPhotoCanvasResponder {
+            return false
+        }
+        var current: NSResponder? = responder
+        while let r = current, !(r is NSWindow) {
+            if r is NSTextView || r is NSControl || r is NSTableView {
+                return true
+            }
+            if NSStringFromClass(type(of: r)).contains("KeyViewProxy") {
+                return true
+            }
+            current = r.nextResponder
+        }
+        if let view = responder as? NSView {
+            let className = NSStringFromClass(type(of: view))
+            if !className.contains("NSHostingView") && !(view is KeyboardView) && view.acceptsFirstResponder {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func hasActiveModalOrPopover(
+        in window: NSWindow?,
+        modalWindow: NSWindow? = NSApp?.modalWindow,
+        keyWindow: NSWindow? = NSApp?.keyWindow
+    ) -> Bool {
+        guard let window else { return true }
+        if window.attachedSheet != nil { return true }
+        if modalWindow != nil { return true }
+        if let keyWindow, keyWindow !== window { return true }
+        if keyWindow is NSPanel { return true }
+        if let children = window.childWindows,
+           children.contains(where: { child in
+               child.isVisible && (child is NSPanel || NSStringFromClass(type(of: child)).contains("Popover"))
+           }) {
+            return true
+        }
+        return false
     }
 
     func makeNSView(context: Context) -> KeyboardView { KeyboardView() }
@@ -408,62 +458,94 @@ struct MacViewingKeyboard: NSViewRepresentable {
         private var menuActive = false
         private var heldKeyCode: UInt16?
         private var spaceKeyDown = false
+
+        func routeKeyEvent(
+            _ event: NSEvent,
+            in targetWindow: NSWindow?,
+            isAppActive: Bool = NSApp.isActive,
+            isTargetKeyWindow: Bool? = nil,
+            modalWindow: NSWindow? = NSApp?.modalWindow,
+            keyWindow: NSWindow? = NSApp?.keyWindow,
+            firstResponderOverride: NSResponder? = nil
+        ) -> NSEvent? {
+            guard let owner else { return event }
+            if event.type == .keyUp {
+                if event.keyCode == heldKeyCode {
+                    heldKeyCode = nil
+                    owner.onHold(false)
+                    return event
+                }
+                if event.keyCode == 49 && spaceKeyDown {
+                    spaceKeyDown = false
+                    owner.onSpaceHoldChanged?(false, false)
+                    return nil
+                }
+                return event
+            }
+            guard event.type == .keyDown else { return event }
+            guard let targetWindow,
+                  event.window === targetWindow,
+                  isTargetKeyWindow ?? targetWindow.isKeyWindow,
+                  isAppActive,
+                  !menuActive,
+                  !MacViewingKeyboard.hasActiveModalOrPopover(
+                    in: targetWindow,
+                    modalWindow: modalWindow,
+                    keyWindow: keyWindow
+                  ) else { return event }
+            let responder = firstResponderOverride ?? targetWindow.firstResponder
+            let editingText = MacViewingKeyboard.isEditingTextResponder(responder)
+            guard !editingText else { return event }
+
+            if MacViewingKeyboard.isCommandEqualsZoomShortcut(
+                modifiers: event.modifierFlags,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers
+            ), let onZoomIn = owner.onZoomIn, onZoomIn() {
+                return nil
+            }
+            if !event.modifierFlags.intersection(.command).isEmpty {
+                if let onCommandKeyDown = owner.onCommandKeyDown, onCommandKeyDown(event) {
+                    return nil
+                }
+                return event
+            }
+            guard event.modifierFlags.intersection([.command, .control]).isEmpty else { return event }
+            if event.keyCode == 53, event.modifierFlags.intersection([.option, .shift]).isEmpty,
+               !event.isARepeat, owner.onEscape() { return nil }
+
+            let interactiveControl = MacViewingKeyboard.isInteractiveControlResponder(responder)
+            if !interactiveControl,
+               event.keyCode == 49,
+               event.modifierFlags.intersection([.option, .shift]).isEmpty,
+               owner.canSpacePan {
+                if !spaceKeyDown {
+                    spaceKeyDown = true
+                    owner.onSpaceHoldChanged?(true, false)
+                }
+                return nil
+            }
+            if interactiveControl && [UInt16(123), 124, 125, 126, 115, 119].contains(event.keyCode) {
+                return event
+            }
+            if event.characters == "\\", owner.canHold { heldKeyCode = event.keyCode; owner.onHold(true); return nil }
+            if event.modifierFlags.intersection(.option).isEmpty, event.charactersIgnoringModifiers?.lowercased() == "i", !event.isARepeat { owner.onInformation(); return nil }
+            if event.modifierFlags.intersection([.option, .shift]) == .shift,
+               event.charactersIgnoringModifiers?.lowercased() == "g",
+               !event.isARepeat,
+               let toggle = owner.onToggleGray50 {
+                toggle()
+                return nil
+            }
+            if let onKeyDown = owner.onKeyDown, onKeyDown(event) { return nil }
+            return event
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow(); stop()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-                guard let self, let owner = self.owner else { return event }
-                if event.type == .keyUp {
-                    if event.keyCode == self.heldKeyCode {
-                        self.heldKeyCode = nil
-                        owner.onHold(false)
-                        return event
-                    }
-                    if event.keyCode == 49 && self.spaceKeyDown {
-                        self.spaceKeyDown = false
-                        owner.onSpaceHoldChanged?(false, false)
-                        return nil
-                    }
-                    return event
-                }
-                guard event.type == .keyDown else { return event }
-                guard event.window === self.window, self.window?.isKeyWindow == true, NSApp.isActive,
-                      self.window?.attachedSheet == nil, !self.menuActive else { return event }
-                if MacViewingKeyboard.isCommandEqualsZoomShortcut(
-                    modifiers: event.modifierFlags,
-                    charactersIgnoringModifiers: event.charactersIgnoringModifiers
-                ), let onZoomIn = owner.onZoomIn, onZoomIn() {
-                    return nil
-                }
-                let editingText = MacViewingKeyboard.isEditingTextResponder(self.window?.firstResponder)
-                if !editingText && !event.modifierFlags.intersection(.command).isEmpty {
-                    if let onCommandKeyDown = owner.onCommandKeyDown, onCommandKeyDown(event) {
-                        return nil
-                    }
-                    return event
-                }
-                guard !editingText,
-                      event.modifierFlags.intersection([.command, .control]).isEmpty else { return event }
-                if event.keyCode == 53, event.modifierFlags.intersection([.option, .shift]).isEmpty,
-                   !event.isARepeat, owner.onEscape() { return nil }
-                if event.keyCode == 49, event.modifierFlags.intersection([.option, .shift]).isEmpty, owner.canSpacePan {
-                    if !self.spaceKeyDown {
-                        self.spaceKeyDown = true
-                        owner.onSpaceHoldChanged?(true, false)
-                    }
-                    return nil
-                }
-                if event.characters == "\\", owner.canHold { self.heldKeyCode = event.keyCode; owner.onHold(true); return nil }
-                if event.modifierFlags.intersection(.option).isEmpty, event.charactersIgnoringModifiers?.lowercased() == "i", !event.isARepeat { owner.onInformation(); return nil }
-                if event.modifierFlags.intersection([.option, .shift]) == .shift,
-                   event.charactersIgnoringModifiers?.lowercased() == "g",
-                   !event.isARepeat,
-                   let toggle = owner.onToggleGray50 {
-                    toggle()
-                    return nil
-                }
-                if let onKeyDown = owner.onKeyDown, onKeyDown(event) { return nil }
-                return event
+                guard let self else { return event }
+                return self.routeKeyEvent(event, in: self.window)
             }
             for name in [NSApplication.willResignActiveNotification, NSWindow.didResignKeyNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

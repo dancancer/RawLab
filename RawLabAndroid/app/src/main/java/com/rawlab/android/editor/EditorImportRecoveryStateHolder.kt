@@ -20,11 +20,16 @@ internal class EditorImportRecoveryStateHolder(
     private val strings get() = session.strings
 
     private val pendingPhotoImport = PendingPhotoImport()
-    private var failedX3fImport: Work.Import? = null
-    private var failedUnusableImport: Pair<Work.Import, PhotoIdentity>? = null
+    @Volatile private var failedX3fImport: Work.Import? = null
+    @Volatile private var failedUnusableImport: Pair<Work.Import, PhotoIdentity>? = null
 
     fun ownsFailedRecovery(file: File): Boolean =
         failedX3fImport?.retained?.file == file || failedUnusableImport?.first?.retained?.file == file
+
+    fun ownedFiles(): Set<File> = buildSet {
+        failedX3fImport?.retained?.file?.let(::add)
+        failedUnusableImport?.first?.retained?.file?.let(::add)
+    }
 
     fun completePendingImport(identity: PhotoIdentity): Boolean = pendingPhotoImport.complete(identity)
 

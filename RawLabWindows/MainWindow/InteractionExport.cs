@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace RawLab.Windows;
@@ -112,11 +113,92 @@ public partial class MainWindow
     private void ZoomInClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.MagnifyClampedToFit(1.25); }
     private void ZoomOutClicked(object sender, RoutedEventArgs e) { CancelViewingInput(); if (!canvasController.Transform.Active) viewport.MagnifyClampedToFit(.8); }
 
+    internal static bool AnyFocusAncestor(DependencyObject? focused, Func<DependencyObject, bool> predicate)
+    {
+        if (focused == null) return false;
+        var queue = new Queue<DependencyObject>();
+        var visited = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance);
+        queue.Enqueue(focused);
+        visited.Add(focused);
+        while (queue.Count > 0 && visited.Count <= 256)
+        {
+            var current = queue.Dequeue();
+            if (predicate(current)) return true;
+            if (current is MainWindow) continue;
+
+            void Enqueue(DependencyObject? parent)
+            {
+                if (parent != null && visited.Add(parent))
+                    queue.Enqueue(parent);
+            }
+
+            if (current is Visual or System.Windows.Media.Media3D.Visual3D)
+                Enqueue(VisualTreeHelper.GetParent(current));
+            Enqueue(LogicalTreeHelper.GetParent(current));
+            if (current is FrameworkElement fe)
+                Enqueue(fe.TemplatedParent);
+            else if (current is FrameworkContentElement fce)
+                Enqueue(fce.TemplatedParent);
+        }
+        return false;
+    }
+
+    internal static bool IsInteractivePopupOrTextFocus(DependencyObject? focused) =>
+        AnyFocusAncestor(focused, static node =>
+            node is TextBoxBase or PasswordBox or ComboBoxItem or MenuItem or MenuBase ||
+            node is ComboBox { IsDropDownOpen: true } ||
+            node is Popup { IsOpen: true } ||
+            string.Equals(node.GetType().Name, "PopupRoot", StringComparison.Ordinal));
+
+    internal static bool IsInteractiveSpaceConsumer(DependencyObject? focused) =>
+        IsInteractivePopupOrTextFocus(focused) ||
+        AnyFocusAncestor(focused, static node =>
+            node is ButtonBase or ComboBox or Selector or ListBoxItem or TreeView or TreeViewItem or
+                    RangeBase or Thumb or Expander or TabItem or System.Windows.Documents.Hyperlink or
+                    ColorGradingWheelControl or ToneCurveCanvas);
+
+    internal static bool ConsumesHorizontalArrowKey(DependencyObject? focused) =>
+        IsInteractivePopupOrTextFocus(focused) ||
+        AnyFocusAncestor(focused, static node =>
+            node is TreeView or TreeViewItem or Slider or ScrollBar or ComboBox or ComboBoxItem or
+                    MenuBase or MenuItem or TextBoxBase or PasswordBox or GridSplitter or
+                    ColorGradingWheelControl or ToneCurveCanvas or HslPanel);
+
+    private bool IsCanvasOrWindowTabTarget(DependencyObject? target) =>
+        target == null || ReferenceEquals(target, this) || target is PhotoCanvas;
+
+    internal bool CanToggleSidebarsOnTab(DependencyObject? focused, DependencyObject? source) =>
+        !IsInteractivePopupOrTextFocus(focused) &&
+        !IsInteractivePopupOrTextFocus(source) &&
+        IsCanvasOrWindowTabTarget(focused) &&
+        IsCanvasOrWindowTabTarget(source);
+
+    private bool CanUseSpaceForCanvas(DependencyObject? focused, DependencyObject? source)
+    {
+        if (IsInteractivePopupOrTextFocus(focused) || IsInteractivePopupOrTextFocus(source))
+            return false;
+        if (ResultCanvas.IsMouseCaptured || NeutralCanvas.IsMouseCaptured ||
+            (Mouse.LeftButton == MouseButtonState.Pressed && (ResultCanvas.IsMouseOver || NeutralCanvas.IsMouseOver)))
+            return true;
+        return !IsInteractiveSpaceConsumer(focused) && !IsInteractiveSpaceConsumer(source);
+    }
+
     private void KeyPressed(object sender, KeyEventArgs e)
     {
         // 编辑区已禁用；让横幅和菜单继续收到 Tab、Enter、空格等标准导航键。
         if (UpdateInstallationActive) return;
-        if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control)
+        var focused = Keyboard.FocusedElement as DependencyObject;
+        var source = e.OriginalSource as DependencyObject;
+        var inNestedDropdownOrMenuOrText =
+            AnyFocusAncestor(focused, static n => n is TextBoxBase or PasswordBox or ComboBoxItem or MenuItem or MenuBase || n is ComboBox { IsDropDownOpen: true }) ||
+            AnyFocusAncestor(source, static n => n is TextBoxBase or PasswordBox or ComboBoxItem or MenuItem or MenuBase || n is ComboBox { IsDropDownOpen: true });
+        if (e.Key == Key.Escape && (ProcessingPopup.IsOpen || HistogramPopup.IsOpen) && !inNestedDropdownOrMenuOrText)
+        {
+            ProcessingPopup.IsOpen = HistogramPopup.IsOpen = false;
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control && !inNestedDropdownOrMenuOrText)
         {
             if (CanOpenSettings)
             {
@@ -125,10 +207,11 @@ public partial class MainWindow
             }
             return;
         }
+        if (IsInteractivePopupOrTextFocus(focused) || IsInteractivePopupOrTextFocus(source)) return;
         var viewingKey = ViewingKey(e);
         var startsBeforeKey = viewingKey == Key.Oem5 && !previewController.BeforeKeyDown;
-        if (viewingKey == Key.Oem5) previewController.BeforeKeyDown = true;
-        if (e.OriginalSource is TextBoxBase or ComboBox || Keyboard.FocusedElement is TextBoxBase or ComboBox) return;
+        if (viewingKey == Key.Oem5 && !AnyFocusAncestor(focused, static n => n is ComboBox) && !AnyFocusAncestor(source, static n => n is ComboBox))
+            previewController.BeforeKeyDown = true;
         if (e.Key == Key.Escape)
         {
             if (ProcessingPopup.IsOpen || HistogramPopup.IsOpen) { ProcessingPopup.IsOpen = HistogramPopup.IsOpen = false; e.Handled = true; return; }
@@ -159,13 +242,16 @@ public partial class MainWindow
             if ((e.Key is Key.Subtract or Key.OemMinus) && mods == ModifierKeys.Control) { ZoomOutClicked(sender, e); e.Handled = true; return; }
         }
 
-        if (ViewInputBlocked || ProcessingPopup.IsOpen || HistogramPopup.IsOpen) return;
+        if (ViewInputBlocked || ProcessingPopup.IsOpen || HistogramPopup.IsOpen ||
+            AnyFocusAncestor(focused, static n => n is ComboBox) ||
+            AnyFocusAncestor(source, static n => n is ComboBox)) return;
         if (mods is not ModifierKeys.None and not ModifierKeys.Shift) return;
         var shift = mods == ModifierKeys.Shift;
 
         if (viewingKey == Key.Tab)
         {
-            if (!e.IsRepeat && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview)
+            if (!e.IsRepeat && workspaceController.WorkspaceLayout.Mode != WorkspaceMode.Preview &&
+                CanToggleSidebarsOnTab(focused, source))
             {
                 ToggleBothSidebars();
                 e.Handled = true;
@@ -201,7 +287,8 @@ public partial class MainWindow
 
         if (viewingKey == Key.Space && !shift)
         {
-            if (previewController.Result != null && !canvasController.Transform.Active)
+            if (previewController.Result != null && !canvasController.Transform.Active &&
+                (spaceKeyDown || CanUseSpaceForCanvas(focused, source)))
             {
                 BeginSpacePanState();
                 e.Handled = true;
@@ -212,7 +299,7 @@ public partial class MainWindow
             !canvasController.Transform.Active && !ResultCanvas.ComparisonEnabled &&
             !ResultCanvas.HslTargetEnabled && !ResultCanvas.WbProbeEnabled &&
             !ResultCanvas.PointColorProbeEnabled && !ResultCanvas.MaskRangeEyedropperEnabled &&
-            Keyboard.FocusedElement is not Slider)
+            !ConsumesHorizontalArrowKey(focused) && !ConsumesHorizontalArrowKey(source))
         {
             if (StepAdjacentPhoto(viewingKey == Key.Left ? -1 : 1))
                 e.Handled = true;

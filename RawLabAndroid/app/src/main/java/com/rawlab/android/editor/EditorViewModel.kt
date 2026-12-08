@@ -773,6 +773,8 @@ class EditorViewModel internal constructor(
         val result = LinkedHashSet<File>()
         state.value.photo?.file?.let(result::add)
         result.addAll(collectionHolder.ownedFiles())
+        result.addAll(importRecoveryHolder.ownedFiles())
+        result.addAll(adjustmentTransferHolder.protectedStagingFiles())
         batch.value?.state?.value?.job?.let { job ->
             result.add(job.source.sourceFile)
             job.source.lookFile?.let(result::add)
@@ -797,17 +799,22 @@ class EditorViewModel internal constructor(
             cacheDir = appContext.cacheDir,
             journalRoot = File(appContext.filesDir, "RawLab/BatchJobs"),
             protectedFiles = protectedWorkingCopyFiles(),
-            includeSystemPhotoImports = systemPhotoRequests.value.isEmpty() && state.value.operation == Operation.NONE,
+            includeSystemPhotoImports = !systemPhotoHolder.hasActiveOrPendingImports && state.value.operation == Operation.NONE,
         )
     }
 
     suspend fun clearLocalImportedCopiesCache(): Long = withContext(dependencies.ioDispatcher) {
-        if (state.value.operation != Operation.NONE || collection.value.busy || batch.value != null) 0L
+        if (state.value.operation != Operation.NONE ||
+            state.value.committingAdjustments ||
+            adjustmentTransferHolder.hasActivePreparations() ||
+            collection.value.busy ||
+            batch.value != null
+        ) 0L
         else com.rawlab.android.photo.SettingsCacheCleaner.clearLocalImportedCopies(
             cacheDir = appContext.cacheDir,
             journalRoot = File(appContext.filesDir, "RawLab/BatchJobs"),
             protectedFiles = protectedWorkingCopyFiles(),
-            includeSystemPhotoImports = systemPhotoRequests.value.isEmpty(),
+            includeSystemPhotoImports = !systemPhotoHolder.hasActiveOrPendingImports,
         )
     }
 

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SystemPhotoOpenRequest(
     val uris: List<Uri>,
@@ -51,8 +52,11 @@ internal class EditorSystemPhotoStateHolder(
         if (storage.isRetainedSystemPhoto(uri)) uri else storage.retainSystemPhoto(uri)
     }
     private val importLock = Mutex()
+    private val activeImports = AtomicInteger(0)
     private val mutableRequests = MutableStateFlow<List<SystemPhotoOpenRequest>>(emptyList())
     val requests = mutableRequests.asStateFlow()
+    val hasActiveOrPendingImports: Boolean
+        get() = activeImports.get() > 0 || mutableRequests.value.isNotEmpty()
     private val queueLock = Any()
     private val preferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED, session.dependencies.systemPhotoPreferencesFactory)
     private val queue by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { loadSystemPhotoRequestQueue(preferences) }
@@ -71,39 +75,49 @@ internal class EditorSystemPhotoStateHolder(
     }
 
     fun restorePending() {
+        activeImports.incrementAndGet()
         scope.launch {
-            val pending = withContext(ioDispatcher) { synchronized(queueLock) { queue.ids() } }
-            pending.forEach(::importRequest)
+            try {
+                val pending = withContext(ioDispatcher) { synchronized(queueLock) { queue.ids() } }
+                pending.forEach(::importRequest)
+            } finally {
+                activeImports.decrementAndGet()
+            }
         }
     }
 
     private fun importRequest(requestID: String) {
+        activeImports.incrementAndGet()
         scope.launch {
-            importLock.withLock {
-                val uris = synchronized(queueLock) {
-                    queue.uris(requestID).map(parseUri)
-                }
-                if (uris.isEmpty()) return@withLock
-                val (retained, errors) = withContext(ioDispatcher) {
-                    val results = uris.distinct().map { uri ->
-                        runCatching { retainUri(uri) }
+            try {
+                importLock.withLock {
+                    val uris = synchronized(queueLock) {
+                        queue.uris(requestID).map(parseUri)
                     }
-                    results.mapNotNull { it.getOrNull() }.distinct() to results.mapNotNull { it.exceptionOrNull() }
+                    if (uris.isEmpty()) return@withLock
+                    val (retained, errors) = withContext(ioDispatcher) {
+                        val results = uris.distinct().map { uri ->
+                            runCatching { retainUri(uri) }
+                        }
+                        results.mapNotNull { it.getOrNull() }.distinct() to results.mapNotNull { it.exceptionOrNull() }
+                    }
+                    synchronized(queueLock) {
+                        queue.replace(requestID, retained.map(Uri::toString))
+                        saveQueueLocked()
+                    }
+                    if (retained.isNotEmpty()) {
+                        mutableRequests.value += SystemPhotoOpenRequest(
+                            retained,
+                            externalRequestID = requestID,
+                            openAsCollection = uris.size > 1,
+                        )
+                    }
+                    if (errors.isNotEmpty()) {
+                        session.mutable.value = session.mutable.value.copy(error = session.failure(errors.first()))
+                    }
                 }
-                synchronized(queueLock) {
-                    queue.replace(requestID, retained.map(Uri::toString))
-                    saveQueueLocked()
-                }
-                if (retained.isNotEmpty()) {
-                    mutableRequests.value += SystemPhotoOpenRequest(
-                        retained,
-                        externalRequestID = requestID,
-                        openAsCollection = uris.size > 1,
-                    )
-                }
-                if (errors.isNotEmpty()) {
-                    session.mutable.value = session.mutable.value.copy(error = session.failure(errors.first()))
-                }
+            } finally {
+                activeImports.decrementAndGet()
             }
         }
     }

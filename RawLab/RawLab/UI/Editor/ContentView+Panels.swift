@@ -339,7 +339,7 @@ extension ContentView {
                             }
                             .buttonStyle(.plain)
                             .frame(minHeight: 44)
-                            .disabled(editorBusy)
+                            .disabled(editorBusy || isEditorDraftActive)
                             .accessibilityIdentifier("editor.lookDegradation.switchNeutral")
                         }
                         .padding(.horizontal, 12)

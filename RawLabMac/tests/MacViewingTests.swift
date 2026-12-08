@@ -88,6 +88,29 @@ import Foundation
         check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
               "zooming out past Fit snaps cleanly to Fit and recenters focus")
 
+        // Small image (actualToFitRatio < 1) in 100% pixelMode: not panned/zoomed past canvas, and Zoom Out never enlarges to Fit
+        var smallImg = PhotoViewport()
+        smallImg.actualPixels(anchor: CGPoint(x: 0.8, y: 0.2))
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Small image at 100% native pixels (fitRatio < 1) reports isZoomed == false so canvas never shows a dead Hand cursor")
+        smallImg.zoomClampedToFit(by: 0.8, fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.magnification - 1.0) < 1e-6 &&
+              abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming out on a small image already at 100% pixelMode stays at 100% instead of enlarging to Fit")
+        smallImg.zoomClampedToFit(by: 1.5, anchor: CGPoint(x: 0.75, y: 0.25), fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.75) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming in to 0.75x Fit on a small image stays below canvas size so isZoomed remains false")
+        smallImg.zoomClampedToFit(by: 2.0, anchor: CGPoint(x: 0.75, y: 0.25), fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 1.5) < 1e-6 && smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming a small image past Fit (1.5x Fit) enables panning (isZoomed == true)")
+        smallImg.zoomClampedToFit(by: 0.5, fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.75) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming out on a small image steps smoothly below Fit toward 100% native floor")
+        smallImg.zoomClampedToFit(by: 0.5, fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.magnification - 1.0) < 1e-6 &&
+              abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6,
+              "Zooming out further clamps at 100% native pixels without snapping up to Fit")
+
         // Edge-clicked zoom clamps pan/focus so zoomed photos fill the canvas without empty edge bands
         var edgeZoom = PhotoViewport()
         let edgeCanvas = CGSize(width: 1200, height: 800)

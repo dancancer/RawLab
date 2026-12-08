@@ -1116,6 +1116,65 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try rendered(model)
         try check(model.result != nil && model.openingPreview == nil,
                   "Non-identity geometry completes full render cleanly")
+
+        // H6: Visually edited photo seeds ONLY an edited thumbnail and NEVER overwrites it with the unedited 320px/1600px JPEG
+        let switchEdited = dir.appendingPathComponent("switch-edited.jpg")
+        _ = try writeJPEG(switchEdited, width: 320, height: 240, luma: 150)
+        defer { PhotoThumbnails.shared.invalidate(for: switchEdited) }
+        var bwEdited = Adjustments()
+        bwEdited.exposure = 1.2
+        bwEdited.bwMixerSettings.enabled = true
+        try model.editStore?.save(switchEdited, state: MacPhotoEditState(settings: bwEdited, filmID: ""))
+
+        // (a) Only unedited 120px thumbnail in cache -> must NOT flash unedited 120px thumb or async 320px unedited JPEG
+        let uneditedThumbKey = PhotoThumbnailCacheKey(uneditedFileAt: switchEdited)!
+        PhotoThumbnails.shared.store(NSImage(cgImage: smallCG, size: NSSize(width: 120, height: 90)), for: uneditedThumbKey)
+        let holdEditedUnseeded = DispatchSemaphore(value: 0)
+        let editedUnseededEntered = DispatchSemaphore(value: 0)
+        model.queue.async {
+            editedUnseededEntered.signal()
+            _ = holdEditedUnseeded.wait(timeout: .now() + 10)
+        }
+        _ = editedUnseededEntered.wait(timeout: .now() + 5)
+        model.open(switchEdited)
+        try check(model.openingPreview == nil && model.openingPreviewTask == nil,
+                  "Visually edited photo without an edited thumbnail never flashes unedited cached thumbnail")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        try check(model.openingPreview == nil,
+                  "Visually edited photo does not launch async unedited 1600px JPEG openingPreviewTask")
+        holdEditedUnseeded.signal()
+        try rendered(model)
+
+        // (b) Edited 120px thumbnail IS cached -> switching to switchEdited seeds 120px edited thumbnail and NEVER overwrites with 320px unedited JPEG
+        model.open(switchA)
+        try rendered(model)
+        let editedThumbKey = PhotoThumbnailCacheKey(
+            path: uneditedThumbKey.path,
+            fileSize: uneditedThumbKey.fileSize,
+            modified: uneditedThumbKey.modified,
+            fileNumber: uneditedThumbKey.fileNumber,
+            maxPixelSize: 256,
+            appliesAdjustments: true,
+            adjustmentRevision: "edited-bw-rev"
+        )
+        PhotoThumbnails.shared.store(NSImage(cgImage: smallCG, size: NSSize(width: 120, height: 90)), for: editedThumbKey)
+        let holdEditedSeeded = DispatchSemaphore(value: 0)
+        let editedSeededEntered = DispatchSemaphore(value: 0)
+        model.queue.async {
+            editedSeededEntered.signal()
+            _ = holdEditedSeeded.wait(timeout: .now() + 10)
+        }
+        _ = editedSeededEntered.wait(timeout: .now() + 5)
+        model.open(switchEdited)
+        try check(model.openingPreview?.width == 120 && model.openingPreviewTask == nil,
+                  "Visually edited photo seeds cached edited thumbnail in 0ms without launching unedited JPEG extractor")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        try check(model.openingPreview?.width == 120 && model.result == nil,
+                  "Seeded edited thumbnail is never overwritten by larger unedited embedded JPEG preview")
+        holdEditedSeeded.signal()
+        try rendered(model)
+        try check(model.result != nil && model.openingPreview == nil,
+                  "Finishing edited full render clears seeded edited openingPreview")
     }
 
     static func waveBChecks(root: URL, first: URL) throws {
@@ -1242,6 +1301,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   "previewAdjustmentPayload throws AdjustmentTransferError.missingLook while missingFilm is active")
         try check(model.lookDegradationNotice == L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"),
                   "lookDegradationNotice surfaces localized graceful degradation notice")
+        try check(model.activeLookName == L10n.text("外观不可用"),
+                  "Degraded missingFilm activeLookName reports localized unavailable look instead of Neutral")
         try check(model.exactPreviewCache.totalBytes == 0,
                   "Degraded neutral fallback frame is never stored in exactPreviewCache")
         let completedIDAfterRemove = model.completedEditPreview.map { ObjectIdentifier($0.image) }
@@ -1268,7 +1329,8 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         _ = model.saveEdits()
         try rendered(model)
         let switchedPixels = model.result!.image.dataProvider!.data! as Data
-        try check(model.selectedFilmID.isEmpty && !model.missingFilm && model.lookDegradationNotice == nil,
+        try check(model.selectedFilmID.isEmpty && !model.missingFilm && model.lookDegradationNotice == nil &&
+                  model.activeLookName == L10n.text("中性"),
                   "switchToNeutralLook clears missing look to Neutral")
         try check(!model.previewOutdated && model.canExport &&
                   model.canExportAdjustmentTransfer && model.canCapturePresetPhoto &&
@@ -1593,5 +1655,109 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.activateLocalMaskTool(kind: .radialGradient)
         try check(model.localEditMode == .none,
                   "Pressing active mask shortcut again exits Local Masks back to global editing")
+
+        // 8. H4 & Mask Brush fixes: single atomic Undo for auto-created first layer + >0.4s stroke, Esc rollback, stale preview clear, and boolean preview truth table
+        let photoMaskAtomic = root.appendingPathComponent("mask-atomic-undo.png")
+        try FileManager.default.copyItem(at: first, to: photoMaskAtomic)
+        model.open(photoMaskAtomic)
+        try rendered(model)
+        model.selectLocalEditMode(.localMasks)
+        try check(model.settings.localMaskSettings.isEmpty && !model.canUndoAdjustment,
+                  "Fresh photo starts with empty localMaskSettings and no undo history")
+
+        // (a) Esc (cancelMaskBrushStroke) rolls back auto-created first layer without pushing any history entry
+        try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.25, y: 0.25)),
+                  "beginMaskBrushStroke auto-creates layer 1 on empty stack")
+        try check(model.settings.localMaskSettings.layers.count == 1 && model.isMaskBrushStrokeActive,
+                  "Auto-created layer 1 is present while brush stroke is active")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.45, y: 0.45))
+        model.cancelMaskBrushStroke()
+        try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty &&
+                  model.selectedMaskLayerID == nil &&
+                  model.selectedMaskComponentID == nil &&
+                  model.activeBrushPreview.stroke == nil &&
+                  !model.canUndoAdjustment,
+                  "cancelMaskBrushStroke rolls back auto-created layer 1, clears live preview, and records zero Undo entries")
+
+        // (b) Long brush stroke (>0.4s across RunLoop turns) with auto-created first layer records ONE atomic Undo step
+        try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.3)),
+                  "beginMaskBrushStroke starts long auto-created layer stroke")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.5, y: 0.5))
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.75, y: 0.65))
+        model.endMaskBrushStroke()
+        try rendered(model)
+        try check(model.settings.localMaskSettings.layers.count == 1 &&
+                  model.settings.localMaskSettings.layers[0].components.first?.brush.strokes.count == 1 &&
+                  model.canUndoAdjustment,
+                  "Long brush stroke commits auto-created layer and stroke together")
+        model.undoAdjustment()
+        try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty && !model.canUndoAdjustment && model.canRedoAdjustment,
+                  "Single Cmd+Z undoes BOTH the brush stroke AND the auto-created first mask layer in one atomic step")
+        model.redoAdjustment()
+        try rendered(model)
+        try check(model.settings.localMaskSettings.layers.count == 1 &&
+                  model.settings.localMaskSettings.layers[0].components.first?.brush.strokes.count == 1,
+                  "Single Redo restores both auto-created mask layer and committed brush stroke")
+
+        // (c) Esc on an existing committed layer preserves the existing layer without committing the aborted stroke
+        try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.1, y: 0.1)),
+                  "beginMaskBrushStroke on existing brush layer")
+        model.appendMaskBrushPoint(LocalMaskPoint(x: 0.8, y: 0.8))
+        model.cancelMaskBrushStroke()
+        try rendered(model)
+        try check(model.settings.localMaskSettings.layers.count == 1 &&
+                  model.settings.localMaskSettings.layers[0].components.first?.brush.strokes.count == 1 &&
+                  model.activeBrushPreview.stroke == nil,
+                  "cancelMaskBrushStroke on existing layer preserves prior strokes and discards aborted stroke")
+
+        // (d) resetAllLocalMasks clears activeBrushPreview, and endMaskBrushStroke without an active overlay request never resurrects stroke
+        model.activeBrushPreview.stroke = .init(
+            layerID: model.settings.localMaskSettings.layers[0].id,
+            componentID: model.settings.localMaskSettings.layers[0].components[0].id,
+            radius: 0.03, feather: 50, flow: 100, density: 100, autoMask: false, erase: false,
+            points: [LocalMaskPoint(x: 0.3, y: 0.3)], awaitingOverlayEpoch: 99
+        )
+        model.resetAllLocalMasks()
+        try check(model.activeBrushPreview.stroke == nil && model.settings.localMaskSettings.isEmpty,
+                  "resetAllLocalMasks clears stale activeBrushPreview stroke")
+
+        // Simulate file == nil when refreshMaskOverlayIfNeeded hits clearMaskOverlayCache() synchronously inside endMaskBrushStroke
+        let detachedModel = EditorModel(
+            lookDirectory: dir.appendingPathComponent("detached-looks"),
+            editDirectory: dir.appendingPathComponent("detached-edits"),
+            batchDirectory: dir.appendingPathComponent("detached-batch"),
+            presetDirectory: dir.appendingPathComponent("detached-presets")
+        )
+        detachedModel.localEditMode = .localMasks
+        detachedModel.maskOverlayEnabled = true
+        let detachedLayer = detachedModel.createMaskLayer(kind: .brush)!
+        detachedModel.activeBrushPreview.stroke = .init(
+            layerID: detachedLayer.id,
+            componentID: detachedLayer.components[0].id,
+            radius: 0.03, feather: 50, flow: 100, density: 100, autoMask: false, erase: false,
+            points: [LocalMaskPoint(x: 0.4, y: 0.4)], awaitingOverlayEpoch: nil
+        )
+        detachedModel.endMaskBrushStroke()
+        try check(detachedModel.activeBrushPreview.stroke == nil && !detachedModel.maskOverlayLoading,
+                  "endMaskBrushStroke never resurrects activeBrushPreview.stroke when refreshMaskOverlayIfNeeded cleared cache synchronously")
+
+        // (e) Boolean subtract / invert live preview truth table
+        let addNormal = EditorModel.brushStrokePreviewBehavior(erase: false, op: .add, componentInverted: false, layerInverted: false, isFirstEnabledComponent: true)
+        let addErase = EditorModel.brushStrokePreviewBehavior(erase: true, op: .add, componentInverted: false, layerInverted: false, isFirstEnabledComponent: true)
+        let subSecond = EditorModel.brushStrokePreviewBehavior(erase: false, op: .subtract, componentInverted: false, layerInverted: false, isFirstEnabledComponent: false)
+        let subFirst = EditorModel.brushStrokePreviewBehavior(erase: false, op: .subtract, componentInverted: false, layerInverted: false, isFirstEnabledComponent: true)
+        let addCompInv = EditorModel.brushStrokePreviewBehavior(erase: false, op: .add, componentInverted: true, layerInverted: false, isFirstEnabledComponent: true)
+        let addLayerInv = EditorModel.brushStrokePreviewBehavior(erase: false, op: .add, componentInverted: false, layerInverted: true, isFirstEnabledComponent: true)
+        try check(!addNormal.isNoOp && !addNormal.erases &&
+                  !addErase.isNoOp && addErase.erases &&
+                  !subSecond.isNoOp && subSecond.erases &&
+                  subFirst.isNoOp &&
+                  !addCompInv.isNoOp && addCompInv.erases &&
+                  !addLayerInv.isNoOp && addLayerInv.erases,
+                  "Boolean brush live preview accounts for op (.subtract vs .add/.intersect), component.inverted, layer.inverted, and first-component subtract no-op")
     }
 }

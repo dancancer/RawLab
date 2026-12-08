@@ -137,7 +137,7 @@ struct RawLabMacApp: App {
                         openBatchSelection: { openWindow(id: "batch-selection") },
                         openBatchExport: { openWindow(id: "batch-export") }
                     )
-                    AdjustmentCommands(model: model)
+                    AdjustmentCommands(model: model, commands: viewCommands)
                     ViewCommands(model: model, commands: viewCommands)
                 } else {
                     CommandGroup(replacing: .newItem) {}

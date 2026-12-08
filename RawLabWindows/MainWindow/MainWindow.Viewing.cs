@@ -127,7 +127,10 @@ public partial class MainWindow
             documentController.Interacting);
 
     private bool ViewInputBlocked =>
-        Keyboard.FocusedElement is TextBoxBase or ComboBox ||
+        IsInteractivePopupOrTextFocus(Keyboard.FocusedElement as DependencyObject) ||
+        AnyFocusAncestor(Keyboard.FocusedElement as DependencyObject, static n => n is ComboBox) ||
+        ProcessingPopup.IsOpen ||
+        HistogramPopup.IsOpen ||
         OwnedWindows.Cast<Window>().Any(window => window.IsVisible) ||
         MainMenu.Items.OfType<MenuItem>().Any(item => item.IsSubmenuOpen) ||
         viewingMenus.Count > 0;
@@ -181,7 +184,7 @@ public partial class MainWindow
     private void ViewKeyReleased(object sender, KeyEventArgs e)
     {
         var key = ViewingKey(e);
-        if (key == Key.Oem5)
+        if (key == Key.Oem5 && (previewController.BeforeKeyDown || previewController.View.HoldingBefore))
         {
             previewController.BeforeKeyDown = false;
             EndHoldingBefore();

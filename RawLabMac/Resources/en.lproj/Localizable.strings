@@ -357,6 +357,7 @@
 "复制调整" = "Copy Adjustments";
 "复制调整…" = "Copy Adjustments…";
 "外观" = "Looks";
+"外观不可用" = "Look unavailable";
 "外观不可用。" = "The look is unavailable.";
 "外观不可用，当前以中性外观预览其余调整（导出已锁定）。" = "Look unavailable. Previewing other adjustments with Neutral look (export locked).";
 "外观分类" = "Look category";

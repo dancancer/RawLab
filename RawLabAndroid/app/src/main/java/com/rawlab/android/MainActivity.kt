@@ -170,6 +170,8 @@ private fun RawLabApp(
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var cameraTaskRequested by remember { mutableStateOf(false) }
     val cameraState by camera.state.collectAsStateWithLifecycle()
+    val tetherState by camera.tether.state.collectAsStateWithLifecycle()
+    val transferState by model.adjustmentTransfer.collectAsStateWithLifecycle()
     var album by rememberSaveable { mutableStateOf(false) }
     var albumFromCamera by rememberSaveable { mutableStateOf(false) }
     var albumPhotoFocus by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -491,10 +493,10 @@ private fun RawLabApp(
                 editorPreferences.edit().putBoolean("haptics", next).apply()
             },
             canClearLocalImportedCopies = state.operation == com.rawlab.android.editor.Operation.NONE &&
-                !collection.busy && batch == null,
+                !state.committingAdjustments && !transferState.preparing && !collection.busy && batch == null,
             inspectLocalImportedCopies = model::inspectLocalImportedCopiesBytes,
             clearLocalImportedCopies = model::clearLocalImportedCopiesCache,
-            cameraTransferring = cameraState.transferring || cameraState.preparing || cameraState.closing,
+            cameraTransferring = cameraState.transferring || cameraState.preparing || cameraState.closing || tetherState.active,
             inspectCameraTransferCache = camera::inspectTransferCacheBytes,
             clearCameraTransferCache = camera::clearTransferCache,
             canManageRetainedStorage = state.operation == com.rawlab.android.editor.Operation.NONE &&
