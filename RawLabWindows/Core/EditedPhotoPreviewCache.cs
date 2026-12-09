@@ -13,6 +13,8 @@ internal static class EditedPhotoPreviewKey
         X3fModeReset.RepairLegacyNormalX3f(state).State;
     internal static PhotoEditState ReadState(EditStore store, string path) =>
         PrepareState(store.ReadState(path));
+    internal static PhotoEditState ReadState(EditStore store, OriginalIdentity identity) =>
+        PrepareState(store.ReadState(identity));
     internal static bool IsEdited(PhotoEditState state) => state.Edit is {} edit &&
         EditorAdjustmentRules.IsModified(new(EditorResetKind.All), edit);
 

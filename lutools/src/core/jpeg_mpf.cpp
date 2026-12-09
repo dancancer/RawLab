@@ -25,28 +25,27 @@ constexpr size_t kMaxMpfImages = 64;
 
 class JpegReader {
 public:
-    explicit JpegReader(const std::filesystem::path& path) : file_(path, std::ios::binary | std::ios::ate) {
+    static constexpr size_t kChunkSize = 64u * 1024u;
+
+    explicit JpegReader(const std::filesystem::path& path)
+        : file_(path, std::ios::binary | std::ios::ate), buffer_(kChunkSize) {
         const auto size = file_.tellg();
         if (size >= 0) {
             limit_ = static_cast<uint64_t>(size);
+            fileLimit_ = limit_;
             seek(0);
         }
     }
 
     JpegReader(const void* data, size_t size)
-        : memory_(static_cast<const uint8_t*>(data)), limit_(data ? size : 0) {}
+        : memory_(static_cast<const uint8_t*>(data)), limit_(data ? size : 0), fileLimit_(limit_) {}
 
     uint64_t limit() const { return limit_; }
-    void setLimit(uint64_t limit) { limit_ = limit; }
+    void setLimit(uint64_t limit) { limit_ = std::min(limit, fileLimit_); }
     uint64_t position() const { return position_; }
 
     bool seek(uint64_t position) {
         if (position > limit_) return false;
-        if (memory_) {
-            position_ = position;
-            return true;
-        }
-        if (!file_.seekg(static_cast<std::streamoff>(position))) return false;
         position_ = position;
         return true;
     }
@@ -58,9 +57,33 @@ public:
     int byte() {
         if (position_ >= limit_) return -1;
         if (memory_) return memory_[position_++];
-        const int value = file_.rdbuf()->sbumpc();
-        if (value >= 0) ++position_;
-        return value;
+        if (!ensureBuffered()) return -1;
+        return buffer_[static_cast<size_t>(position_++ - bufStart_)];
+    }
+
+    bool advanceToFF() {
+        while (position_ < limit_) {
+            if (memory_) {
+                const size_t avail = static_cast<size_t>(limit_ - position_);
+                const auto* found = static_cast<const uint8_t*>(std::memchr(memory_ + position_, 0xff, avail));
+                if (!found) {
+                    position_ = limit_;
+                    return false;
+                }
+                position_ = static_cast<uint64_t>(found - memory_) + 1;
+                return true;
+            }
+            if (!ensureBuffered()) return false;
+            const size_t offset = static_cast<size_t>(position_ - bufStart_);
+            const size_t avail = static_cast<size_t>(std::min(bufEnd_, limit_) - position_);
+            const auto* found = static_cast<const uint8_t*>(std::memchr(buffer_.data() + offset, 0xff, avail));
+            if (found) {
+                position_ = bufStart_ + static_cast<uint64_t>(found - buffer_.data()) + 1;
+                return true;
+            }
+            position_ += avail;
+        }
+        return false;
     }
 
     int word() {
@@ -76,25 +99,52 @@ public:
             position_ += size;
             return true;
         }
-        if (!file_.read(reinterpret_cast<char*>(bytes), static_cast<std::streamsize>(size))) return false;
-        position_ += size;
+        size_t copied = 0;
+        while (copied < size) {
+            if (!ensureBuffered()) return false;
+            const size_t offset = static_cast<size_t>(position_ - bufStart_);
+            const size_t avail = static_cast<size_t>(std::min(bufEnd_, limit_) - position_);
+            const size_t take = std::min(size - copied, avail);
+            std::memcpy(bytes + copied, buffer_.data() + offset, take);
+            position_ += take;
+            copied += take;
+        }
         return true;
     }
 
 private:
+    bool ensureBuffered() {
+        if (position_ >= limit_) return false;
+        if (position_ >= bufStart_ && position_ < bufEnd_) return true;
+        file_.clear();
+        if (!file_.seekg(static_cast<std::streamoff>(position_))) return false;
+        const size_t toRead = static_cast<size_t>(std::min<uint64_t>(buffer_.size(), fileLimit_ - position_));
+        if (toRead == 0) return false;
+        file_.read(reinterpret_cast<char*>(buffer_.data()), static_cast<std::streamsize>(toRead));
+        const auto got = file_.gcount();
+        if (got <= 0) return false;
+        bufStart_ = position_;
+        bufEnd_ = position_ + static_cast<uint64_t>(got);
+        return true;
+    }
+
     std::ifstream file_;
+    std::vector<uint8_t> buffer_;
+    uint64_t bufStart_ = 0;
+    uint64_t bufEnd_ = 0;
     const uint8_t* memory_ = nullptr;
     uint64_t position_ = 0;
     uint64_t limit_ = 0;
+    uint64_t fileLimit_ = 0;
 };
 
 int nextMarker(JpegReader& reader, bool scan = false) {
     for (;;) {
-        const int prefix = reader.byte();
-        if (prefix < 0) return -1;
-        if (prefix != 0xff) {
-            if (!scan) return -1;
-            continue;
+        if (scan) {
+            if (!reader.advanceToFF()) return -1;
+        } else {
+            const int prefix = reader.byte();
+            if (prefix != 0xff) return -1;
         }
         int marker = reader.byte();
         while (marker == 0xff) marker = reader.byte();
@@ -300,20 +350,7 @@ PrimaryStreamState classifyPrimaryStream(JpegReader& reader) {
     return next == 0xd8 ? PrimaryStreamState::HasSecondaryStream : PrimaryStreamState::SingleStream;
 }
 
-} // namespace
-
-bool isCompleteSingleStreamJpeg(const void* data, size_t size) {
-    JpegReader reader(data, size);
-    return classifyPrimaryStream(reader) == PrimaryStreamState::SingleStream;
-}
-
-bool jpegHasSecondaryStream(const std::filesystem::path& path) {
-    JpegReader reader(path);
-    return classifyPrimaryStream(reader) == PrimaryStreamState::HasSecondaryStream;
-}
-
-int inspectSdrJpegMpf(const std::filesystem::path& path) {
-    JpegReader reader(path);
+int inspectSdrJpegMpfImpl(JpegReader& reader) {
     if (reader.word() != 0xffd8) return 0;
     const auto fileSize = reader.limit();
     MpfIndex index;
@@ -388,6 +425,33 @@ int inspectSdrJpegMpf(const std::filesystem::path& path) {
         if (!validAuxiliaryJpeg(reader, range)) return -1;
     }
     return static_cast<int>(index.ranges.size());
+}
+
+} // namespace
+
+bool isCompleteSingleStreamJpeg(const void* data, size_t size) {
+    JpegReader reader(data, size);
+    return classifyPrimaryStream(reader) == PrimaryStreamState::SingleStream;
+}
+
+bool jpegHasSecondaryStream(const std::filesystem::path& path) {
+    JpegReader reader(path);
+    return classifyPrimaryStream(reader) == PrimaryStreamState::HasSecondaryStream;
+}
+
+bool jpegHasSecondaryStream(const void* data, size_t size) {
+    JpegReader reader(data, size);
+    return classifyPrimaryStream(reader) == PrimaryStreamState::HasSecondaryStream;
+}
+
+int inspectSdrJpegMpf(const std::filesystem::path& path) {
+    JpegReader reader(path);
+    return inspectSdrJpegMpfImpl(reader);
+}
+
+int inspectSdrJpegMpf(const void* data, size_t size) {
+    JpegReader reader(data, size);
+    return inspectSdrJpegMpfImpl(reader);
 }
 
 } // namespace sony2fuji

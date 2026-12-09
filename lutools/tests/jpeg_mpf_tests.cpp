@@ -110,6 +110,11 @@ public:
             throw std::runtime_error(std::string(description) + " expected " +
                 std::to_string(expected) + " got " + std::to_string(actual));
         }
+        const int actualMemory = sony2fuji::inspectSdrJpegMpf(bytes.data(), bytes.size());
+        if (actualMemory != expected) {
+            throw std::runtime_error(std::string(description) + " (memory) expected " +
+                std::to_string(expected) + " got " + std::to_string(actualMemory));
+        }
     }
 
 private:
@@ -274,6 +279,25 @@ int main(int argc, char** argv) {
             auto twoAux = makeMpf(0xa0030000, {0x010002, 0x010001});
             put(twoAux.bytes, 76 + 16 + 8, static_cast<uint32_t>(twoAux.thumbnailStarts[0] - 10), 4);
             test.expect(twoAux.bytes, -1, "overlapping auxiliary JPEG ranges must still be rejected");
+
+            // Chunk-boundary regression (>192 KiB primary scan with 0xFF 0x00 and EOI 0xFF 0xD9 straddling 64 KiB boundaries).
+            auto chunked = makeMpf(0xa0030000, {0x010002});
+            const size_t eoiPos = chunked.primaryEnd - 2;
+            const size_t targetFirstBoundary = 65535;
+            const size_t padBeforeFirstBoundary = targetFirstBoundary - eoiPos;
+            Bytes scanPad(padBeforeFirstBoundary, 0x55);
+            scanPad.push_back(0xff); // sits at file offset 65535 (end of first 64 KiB chunk)
+            scanPad.push_back(0x00); // sits at file offset 65536 (start of second 64 KiB chunk)
+            scanPad.insert(scanPad.end(), 65534, 0x77);
+            scanPad.push_back(0xff); // sits at file offset 131071 (end of second 64 KiB chunk)
+            scanPad.push_back(0xd0); // RST0 at file offset 131072
+            scanPad.insert(scanPad.end(), 65534, 0x33); // places primary EOI 0xFF at 196607 and 0xD9 at 196608
+            chunked.bytes.insert(chunked.bytes.begin() + static_cast<std::ptrdiff_t>(eoiPos), scanPad.begin(), scanPad.end());
+            const uint32_t newPrimaryEnd = static_cast<uint32_t>(chunked.primaryEnd + scanPad.size());
+            const uint32_t newAuxOffset = static_cast<uint32_t>(chunked.thumbnailStarts[0] + scanPad.size() - 10);
+            put(chunked.bytes, 64, newPrimaryEnd, 4);
+            put(chunked.bytes, 84, newAuxOffset, 4);
+            test.expect(chunked.bytes, 2, "multi-chunk MPF scan with stuffed 0xFF00, RST0, and EOI straddling 64 KiB boundaries");
         }
 
         if (argc > 1 && sony2fuji::inspectSdrJpegMpf(fs::u8path(argv[1])) != 2) {

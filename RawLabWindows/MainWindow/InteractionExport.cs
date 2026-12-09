@@ -640,8 +640,11 @@ public partial class MainWindow
         }
         RefreshViewingFrames();
         thumbnailRefresh.Stop();
+        foreach (var entry in workspaceController.ActiveThumbnails) entry.ReleaseThumbnail();
         foreach (var entry in workspaceController.VisibleThumbnails) entry.ReleaseThumbnail();
+        workspaceController.ActiveThumbnails.Clear();
         workspaceController.VisibleThumbnails.Clear();
+        LibraryEntry.SharedThumbnailCache.Clear();
         if (previewController.Scheduler.Busy || documentController.Exporting || !workspaceController.AiJob.Completion.IsCompleted)
         {
             e.Cancel = true;

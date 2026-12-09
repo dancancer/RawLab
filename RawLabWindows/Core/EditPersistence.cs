@@ -248,6 +248,32 @@ public sealed class EditStore : IDisposable
         public Dictionary<string, JsonElement>? UnknownProperties { get; init; }
     }
     private sealed record CachedRegistry(PathStatStamp Stamp, long Epoch, OriginalIdentity Identity, Registry Registry);
+    private sealed record NativeStoreStamp(
+        PathStatStamp Notify,
+        PathStatStamp Db,
+        PathStatStamp Wal,
+        PathStatStamp LegacyJson,
+        PathStatStamp LegacyProps,
+        long Epoch)
+    {
+        internal bool Reliable =>
+            Notify.StatReliable && Db.StatReliable && Wal.StatReliable &&
+            LegacyJson.StatReliable && LegacyProps.StatReliable;
+    }
+    private sealed class CachedNativeIndex(NativeStoreStamp stamp, HashSet<string> activeKeys)
+    {
+        private readonly Dictionary<string, string?> entries = new(StringComparer.Ordinal);
+        internal NativeStoreStamp Stamp { get; } = stamp;
+        internal HashSet<string> ActiveKeys { get; } = activeKeys;
+        internal bool TryGetEntry(string lookupKey, out string? json)
+        {
+            lock (entries) return entries.TryGetValue(lookupKey, out json);
+        }
+        internal void SetEntry(string lookupKey, string? json)
+        {
+            lock (entries) entries[lookupKey] = json;
+        }
+    }
     private static readonly ConcurrentDictionary<string, long> PathEpochs = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, object> NativeProcessGates = new(StringComparer.OrdinalIgnoreCase);
     public static string DefaultDirectory => AppPaths.Default.EditsDirectory;
@@ -267,8 +293,11 @@ public sealed class EditStore : IDisposable
     private PathStatStamp? lastWriteStamp;
     private ulong lastNotifySequence;
     private CachedRegistry? cachedRegistry;
+    private CachedNativeIndex? cachedNativeIndex;
     private long diskReadCount;
+    private long nativeStoreOpenCount;
     internal long DiskReadCount => Interlocked.Read(ref diskReadCount);
+    internal long NativeStoreOpenCount => Interlocked.Read(ref nativeStoreOpenCount);
     internal PathStatStamp? LastWriteStamp { get { lock (writeStampGate) return lastWriteStamp; } }
     internal ulong LastNotifySequence { get { lock (writeStampGate) return lastNotifySequence; } }
     internal bool IsNativeSqliteBacked => nativeDataDir != null;
@@ -322,9 +351,68 @@ public sealed class EditStore : IDisposable
 
     private SafeStoreHandle OpenNativeHandle()
     {
+        Interlocked.Increment(ref nativeStoreOpenCount);
         if (TryOpenNativeStore(nativeDataDir!, out var handle, out var errorMessage))
             return handle;
         throw new IOException(string.IsNullOrWhiteSpace(errorMessage) ? Loc.Text("本地记录损坏。") : errorMessage);
+    }
+
+    private void InvalidateNativeCache()
+    {
+        lock (cacheGate) cachedNativeIndex = null;
+    }
+
+    private NativeStoreStamp CaptureNativeStoreStamp()
+    {
+        var dbFile = Path.Combine(directory, "edits.db");
+        return new(
+            Notify: notifyPath != null ? captureStamp(Path.GetFullPath(notifyPath)) : default,
+            Db: captureStamp(Path.GetFullPath(dbFile)),
+            Wal: captureStamp(Path.GetFullPath(dbFile + "-wal")),
+            LegacyJson: captureStamp(canonicalPath),
+            LegacyProps: captureStamp(Path.GetFullPath(Path.Combine(directory, "edits.properties"))),
+            Epoch: CurrentPathEpoch(canonicalPath));
+    }
+
+    private static string AsciiLower(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            if ((uint)(value[i] - 'A') <= ('Z' - 'A'))
+            {
+                return string.Create(value.Length, value, static (span, src) =>
+                {
+                    for (var j = 0; j < src.Length; j++)
+                    {
+                        var c = src[j];
+                        span[j] = (uint)(c - 'A') <= ('Z' - 'A') ? (char)(c + 32) : c;
+                    }
+                });
+            }
+        }
+        return value;
+    }
+
+    private HashSet<string> ReadNativeActiveKeysLocked(SafeStoreHandle handle)
+    {
+        Native.DcpBlob blob = default;
+        var st = Native.sony2fuji_edits_list(handle.DangerousGetHandle(), ref blob);
+        var json = Native.ConsumeBlobUtf8(ref blob);
+        if (st != 0) throw new IOException(NativeStoreError(handle));
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(json)) return keys;
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        foreach (var bucket in new[] { "keys", "unusable" })
+        {
+            if (!root.TryGetProperty(bucket, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } key)
+                    keys.Add(AsciiLower(key));
+            }
+        }
+        return keys;
     }
 
     private static bool ShouldUseNativeStore(
@@ -494,12 +582,15 @@ public sealed class EditStore : IDisposable
         }
         if (nativeDataDir != null && File.Exists(Path.Combine(directory, "edits.db")))
         {
-            using var handle = OpenNativeHandle();
-            if (Native.sony2fuji_store_notify_sequence(handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seq) == 0)
+            lock (nativeProcessGate!)
             {
-                lock (writeStampGate)
+                using var handle = OpenNativeHandle();
+                if (Native.sony2fuji_store_notify_sequence(handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seq) == 0)
                 {
-                    if (seq != lastNotifySequence) return true;
+                    lock (writeStampGate)
+                    {
+                        if (seq != lastNotifySequence) return true;
+                    }
                 }
             }
         }
@@ -792,15 +883,109 @@ public sealed class EditStore : IDisposable
         return ReadState(input).Edit;
     }
 
-    public PhotoEditState ReadState(string input)
+    public PhotoEditState ReadState(string input) => ReadState(OriginalIdentity.Read(input));
+
+    public PhotoEditState ReadState(OriginalIdentity identity)
     {
-        var identity = OriginalIdentity.Read(input);
+        ArgumentNullException.ThrowIfNull(identity);
         if (nativeDataDir != null)
-        {
-            using var handle = OpenNativeHandle();
-            return ReadNativeState(handle, identity);
-        }
+            return ReadNativeStateCached(identity);
         return ReadRecord(ReadRegistry(), identity);
+    }
+
+    private PhotoEditState ParseNativeState(OriginalIdentity identity, string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return new(identity, null);
+        var edit = ParseNativeEntryToSavedEdit(json);
+        return new(identity, edit != null && edit.Identity.SameFile(identity) ? edit.Copy() : null);
+    }
+
+    private string? ReadNativeEntryJson(SafeStoreHandle handle, string photoPath)
+    {
+        Native.DcpBlob blob = default;
+        var st = Native.sony2fuji_edits_get(handle.DangerousGetHandle(), photoPath, 0, out var found, ref blob);
+        var json = Native.ConsumeBlobUtf8(ref blob);
+        if (st != 0) throw new IOException(NativeStoreError(handle));
+        return found == 0 || string.IsNullOrWhiteSpace(json) ? null : json;
+    }
+
+    private PhotoEditState ReadNativeStateCached(OriginalIdentity identity)
+    {
+        var lookupKey = AsciiLower(identity.Path);
+        var stamp = CaptureNativeStoreStamp();
+        if (stamp.Reliable)
+        {
+            CachedNativeIndex? snapshot;
+            lock (cacheGate) snapshot = cachedNativeIndex;
+            if (snapshot != null && snapshot.Stamp == stamp)
+            {
+                if (!snapshot.ActiveKeys.Contains(lookupKey))
+                    return new(identity, null);
+                if (snapshot.TryGetEntry(lookupKey, out var cachedJson))
+                    return ParseNativeState(identity, cachedJson);
+            }
+        }
+
+        string? fetchedJson = null;
+        var hasMatchingKey = true;
+        lock (nativeProcessGate!)
+        {
+            var beforeOpenStamp = CaptureNativeStoreStamp();
+            CachedNativeIndex? activeIndex = null;
+            if (beforeOpenStamp.Reliable)
+            {
+                lock (cacheGate)
+                {
+                    if (cachedNativeIndex != null && cachedNativeIndex.Stamp == beforeOpenStamp)
+                        activeIndex = cachedNativeIndex;
+                }
+                if (activeIndex != null)
+                {
+                    if (!activeIndex.ActiveKeys.Contains(lookupKey))
+                        return new(identity, null);
+                    if (activeIndex.TryGetEntry(lookupKey, out var cachedJson))
+                        return ParseNativeState(identity, cachedJson);
+                }
+            }
+
+            HashSet<string>? loadedKeys = null;
+            using (var handle = OpenNativeHandle())
+            {
+                if (activeIndex == null)
+                {
+                    loadedKeys = ReadNativeActiveKeysLocked(handle);
+                    hasMatchingKey = loadedKeys.Contains(lookupKey);
+                }
+                if (hasMatchingKey)
+                    fetchedJson = ReadNativeEntryJson(handle, identity.Path);
+            }
+
+            var afterCloseStamp = CaptureNativeStoreStamp();
+            if (beforeOpenStamp.Reliable && afterCloseStamp.Reliable && beforeOpenStamp == afterCloseStamp)
+            {
+                if (activeIndex == null && loadedKeys != null)
+                {
+                    activeIndex = new CachedNativeIndex(afterCloseStamp, loadedKeys);
+                    if (hasMatchingKey)
+                        activeIndex.SetEntry(lookupKey, fetchedJson);
+                    lock (cacheGate) cachedNativeIndex = activeIndex;
+                }
+                else if (activeIndex != null && afterCloseStamp == activeIndex.Stamp)
+                {
+                    activeIndex.SetEntry(lookupKey, fetchedJson);
+                }
+                else
+                {
+                    InvalidateNativeCache();
+                }
+            }
+            else
+            {
+                InvalidateNativeCache();
+            }
+        }
+        return hasMatchingKey ? ParseNativeState(identity, fetchedJson) : new(identity, null);
     }
 
     public IReadOnlyList<PhotoEditState> ReadStates(IEnumerable<string> inputs)
@@ -808,32 +993,25 @@ public sealed class EditStore : IDisposable
         ArgumentNullException.ThrowIfNull(inputs);
         var paths = inputs as IReadOnlyList<string> ?? inputs.ToArray();
         if (paths.Count == 0) return [];
+        var identities = new OriginalIdentity[paths.Count];
+        for (var i = 0; i < paths.Count; i++)
+            identities[i] = OriginalIdentity.Read(paths[i]);
         if (nativeDataDir != null)
         {
-            using var handle = OpenNativeHandle();
-            var nativeStates = new PhotoEditState[paths.Count];
-            for (var i = 0; i < paths.Count; i++)
-                nativeStates[i] = ReadNativeState(handle, OriginalIdentity.Read(paths[i]));
+            var nativeStates = new PhotoEditState[identities.Length];
+            for (var i = 0; i < identities.Length; i++)
+                nativeStates[i] = ReadNativeStateCached(identities[i]);
             return nativeStates;
         }
         var registry = ReadRegistry();
-        var states = new PhotoEditState[paths.Count];
-        for (var i = 0; i < paths.Count; i++)
-            states[i] = ReadRecord(registry, OriginalIdentity.Read(paths[i]));
+        var states = new PhotoEditState[identities.Length];
+        for (var i = 0; i < identities.Length; i++)
+            states[i] = ReadRecord(registry, identities[i]);
         return states;
     }
 
-    private PhotoEditState ReadNativeState(SafeStoreHandle handle, OriginalIdentity identity)
-    {
-        Native.DcpBlob blob = default;
-        var st = Native.sony2fuji_edits_get(handle.DangerousGetHandle(), identity.Path, 0, out var found, ref blob);
-        var json = Native.ConsumeBlobUtf8(ref blob);
-        if (st != 0) throw new IOException(NativeStoreError(handle));
-        if (found == 0 || string.IsNullOrWhiteSpace(json))
-            return new(identity, null);
-        var edit = ParseNativeEntryToSavedEdit(json);
-        return new(identity, edit != null && edit.Identity.SameFile(identity) ? edit.Copy() : null);
-    }
+    private PhotoEditState ReadNativeState(SafeStoreHandle handle, OriginalIdentity identity) =>
+        ParseNativeState(identity, ReadNativeEntryJson(handle, identity.Path));
 
     private static SavedEdit? ParseNativeEntryToSavedEdit(string entryJson)
     {
@@ -1166,6 +1344,7 @@ public sealed class EditStore : IDisposable
                 var st = Native.sony2fuji_edits_upsert(handle, identity.Path, recordJson);
                 if (st != 0) throw new IOException(NativeStoreError(storeHandle));
             }
+            InvalidateNativeCache();
             BumpPathEpoch(canonicalPath);
             UpdateWriteMarkersFromNative(storeHandle);
             saved = new(identity, edit?.Copy());
@@ -1193,6 +1372,7 @@ public sealed class EditStore : IDisposable
                     InvokeCustomWriteHook(identity.Path);
                     var st = Native.sony2fuji_edits_delete(storeHandle.DangerousGetHandle(), identity.Path, 0, 1);
                     if (st != 0) throw new IOException(NativeStoreError(storeHandle));
+                    InvalidateNativeCache();
                     BumpPathEpoch(canonicalPath);
                     UpdateWriteMarkersFromNative(storeHandle);
                 }
@@ -1226,8 +1406,11 @@ public sealed class EditStore : IDisposable
         var identity = OriginalIdentity.Read(input);
         if (nativeDataDir != null)
         {
-            using var handle = OpenNativeHandle();
-            return ReadProcessingMigrationNative(handle, identity);
+            lock (nativeProcessGate!)
+            {
+                using var handle = OpenNativeHandle();
+                return ReadProcessingMigrationNative(handle, identity);
+            }
         }
         var registry = ReadRegistry();
         return registry.MigrationReceipts != null && registry.MigrationReceipts.TryGetValue(identity.Path,out var raw)
@@ -1281,6 +1464,7 @@ public sealed class EditStore : IDisposable
                 if (upEdit != 0) throw new IOException(NativeStoreError(storeHandle));
                 var upMig = Native.sony2fuji_edits_upsert_migration(handle, expectedIdentity.Path, JsonSerializer.Serialize(receipt));
                 if (upMig != 0) throw new IOException(NativeStoreError(storeHandle));
+                InvalidateNativeCache();
                 BumpPathEpoch(canonicalPath);
                 UpdateWriteMarkersFromNative(storeHandle);
                 savedNative = new(expectedIdentity, candidate.Copy());
@@ -1336,6 +1520,7 @@ public sealed class EditStore : IDisposable
                 if (upEdit != 0) throw new IOException(NativeStoreError(storeHandle));
                 var upMig = Native.sony2fuji_edits_upsert_migration(handle, identity.Path, JsonSerializer.Serialize(rolled));
                 if (upMig != 0) throw new IOException(NativeStoreError(storeHandle));
+                InvalidateNativeCache();
                 BumpPathEpoch(canonicalPath);
                 UpdateWriteMarkersFromNative(storeHandle);
                 savedNative = new(identity, receipt.Before.Copy());
@@ -1410,6 +1595,7 @@ public sealed class EditStore : IDisposable
                         if (st != 0) throw new IOException(NativeStoreError(storeHandle));
                         changed.Add(new(identity, edit));
                     }
+                    InvalidateNativeCache();
                     BumpPathEpoch(canonicalPath);
                     UpdateWriteMarkersFromNative(storeHandle);
                 }

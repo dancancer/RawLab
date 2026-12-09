@@ -66,10 +66,22 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (documentController.Closing) return;
+            LibraryEntry.SharedThumbnailCache.InvalidateAdjusted(path.Length == 0 ? null : path);
+            if (workspaceController.BrowsedFolder is { } folder)
+            {
+                foreach (var photo in folder.Photos)
+                {
+                    if (path.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(photo.Path, path))
+                        photo.MarkEditStateDirty();
+                }
+            }
             var previews = PhotoPreviews();
+            var generation = ++workspaceController.ThumbnailRefreshGeneration;
+            var order = 0;
             foreach (var entry in workspaceController.VisibleThumbnails.Where(entry =>
                 path.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(entry.Path, path)))
-                _ = entry.LoadThumbnail(previews, ResolveLook, RequestedAIBackend, workspaceController.AiPreference.DeviceID, refresh: true);
+                _ = entry.LoadThumbnail(previews, ResolveLook, RequestedAIBackend, workspaceController.AiPreference.DeviceID,
+                    refresh: true, priority: ThumbnailPriority.Visible, generation: generation, orderInBatch: order++);
         }));
     }
 
@@ -372,8 +384,7 @@ public partial class MainWindow
     private void QueueThumbnailRefresh()
     {
         if (documentController.Closing) return;
-        thumbnailRefresh.Stop();
-        thumbnailRefresh.Start();
+        if (!thumbnailRefresh.IsEnabled) thumbnailRefresh.Start();
     }
 
     private void ThumbnailLoaded(object sender, RoutedEventArgs e) => QueueThumbnailRefresh();
@@ -381,25 +392,92 @@ public partial class MainWindow
 
     internal void RefreshVisibleThumbnails()
     {
+        var visibleOrdered = new List<(LibraryEntry Entry, double Top, double Left)>();
         var visible = new HashSet<LibraryEntry>();
+        var prefetchOrdered = new List<LibraryEntry>();
+        var active = new HashSet<LibraryEntry>();
+
         foreach (var gallery in galleries)
         {
             if (!gallery.View.IsVisible || Descendant<ScrollContentPresenter>(gallery.View) is not { } viewport) continue;
+            var galleryStart = visibleOrdered.Count;
             var clip = new Rect(viewport.RenderSize);
             Visit(viewport, viewport, clip);
+            visibleOrdered.Sort(galleryStart, visibleOrdered.Count - galleryStart,
+                Comparer<(LibraryEntry Entry, double Top, double Left)>.Create(static (a, b) =>
+                {
+                    var top = a.Top.CompareTo(b.Top);
+                    return top != 0 ? top : a.Left.CompareTo(b.Left);
+                }));
+
+            if (gallery.Photos.Count > 0 && gallery.Columns > 0 && gallery.RowHeight > 0 &&
+                Descendant<ScrollViewer>(gallery.View) is { } scroll)
+            {
+                var viewportHeight = scroll.ViewportHeight > 0 ? scroll.ViewportHeight : viewport.RenderSize.Height;
+                if (viewportHeight > 0)
+                {
+                    var totalRows = (gallery.Photos.Count + gallery.Columns - 1) / gallery.Columns;
+                    var firstRow = Math.Clamp((int)Math.Floor(scroll.VerticalOffset / gallery.RowHeight), 0, Math.Max(0, totalRows - 1));
+                    var lastRow = Math.Clamp((int)Math.Floor(Math.Max(0, scroll.VerticalOffset + viewportHeight - 1) / gallery.RowHeight), firstRow, Math.Max(0, totalRows - 1));
+                    var visibleSpan = Math.Max(1, lastRow - firstRow + 1);
+                    var columns = Math.Max(1, gallery.Columns);
+                    var aheadRows = Math.Clamp(visibleSpan * 2, Math.Max(2, 12 / columns), Math.Max(2, 32 / columns));
+                    var behindRows = Math.Clamp(visibleSpan, Math.Max(1, 8 / columns), Math.Max(1, 16 / columns));
+
+                    void AddPrefetchRow(int row)
+                    {
+                        var start = row * gallery.Columns;
+                        var end = Math.Min(gallery.Photos.Count, start + gallery.Columns);
+                        for (var idx = start; idx < end; idx++)
+                        {
+                            var photo = gallery.Photos[idx];
+                            if (active.Add(photo)) prefetchOrdered.Add(photo);
+                        }
+                    }
+
+                    for (var row = firstRow; row <= lastRow; row++) AddPrefetchRow(row);
+                    for (var step = 1; step <= aheadRows && lastRow + step < totalRows; step++) AddPrefetchRow(lastRow + step);
+                    for (var step = 1; step <= behindRows && firstRow - step >= 0; step++) AddPrefetchRow(firstRow - step);
+                }
+            }
         }
-        foreach (var entry in workspaceController.VisibleThumbnails.Except(visible)) entry.ReleaseThumbnail();
-        foreach (var entry in visible.Except(workspaceController.VisibleThumbnails))
-            _ = entry.LoadThumbnail(PhotoPreviews(), ResolveLook, RequestedAIBackend, workspaceController.AiPreference.DeviceID);
+
+        foreach (var entry in workspaceController.ActiveThumbnails)
+        {
+            if (!active.Contains(entry)) entry.DeactivateThumbnail();
+        }
+
+        var generation = ++workspaceController.ThumbnailRefreshGeneration;
+        var previews = PhotoPreviews();
+        var order = 0;
+        foreach (var (entry, _, _) in visibleOrdered)
+        {
+            _ = entry.LoadThumbnail(previews, ResolveLook, RequestedAIBackend, workspaceController.AiPreference.DeviceID,
+                priority: ThumbnailPriority.Visible, generation: generation, orderInBatch: order++);
+        }
+        foreach (var entry in prefetchOrdered)
+        {
+            _ = entry.LoadThumbnail(previews, ResolveLook, RequestedAIBackend, workspaceController.AiPreference.DeviceID,
+                priority: ThumbnailPriority.Prefetch, generation: generation, orderInBatch: order++);
+        }
+
         workspaceController.VisibleThumbnails.Clear();
         workspaceController.VisibleThumbnails.UnionWith(visible);
+        workspaceController.ActiveThumbnails.Clear();
+        workspaceController.ActiveThumbnails.UnionWith(active);
 
         void Visit(DependencyObject node, FrameworkElement viewport, Rect clip)
         {
             if (node is Image { DataContext: LibraryEntry entry } image &&
-                VisualTreeHelper.GetParent(image) is FrameworkElement tile && tile.RenderSize.Width > 0 &&
-                clip.IntersectsWith(tile.TransformToAncestor(viewport).TransformBounds(new Rect(tile.RenderSize))))
-                visible.Add(entry);
+                VisualTreeHelper.GetParent(image) is FrameworkElement tile && tile.RenderSize.Width > 0)
+            {
+                var bounds = tile.TransformToAncestor(viewport).TransformBounds(new Rect(tile.RenderSize));
+                if (clip.IntersectsWith(bounds) && visible.Add(entry))
+                {
+                    active.Add(entry);
+                    visibleOrdered.Add((entry, bounds.Top, bounds.Left));
+                }
+            }
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
                 Visit(VisualTreeHelper.GetChild(node, i), viewport, clip);
         }
