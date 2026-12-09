@@ -2082,18 +2082,6 @@ bool renderPhotoMetalImpl(
                     }
                     if (session) session->spotHealGpuKey = packedSpot.hash;
 
-                    auto dispatchShCopy = [&](uint32_t passKind, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, size_t count) -> bool {
-                        if (count == 0) return true;
-                        sony2fuji::SpatialGpuParams sp{};
-                        sp.width = processingWidth;
-                        sp.height = processingHeight;
-                        sp.flags[0] = passKind;
-                        sp.bandDims[0] = x0;
-                        sp.bandDims[1] = y0;
-                        sp.bandDims[2] = x1;
-                        sp.bandDims[3] = y1;
-                        return dispatch1D(activeEnc, context.spotHealCopyPipeline, sp, {current, next}, count);
-                    };
                     auto dispatchShApply = [&](uint32_t passKind, uint32_t itemIdx, const sony2fuji::SpotHealGpuItem& gi, size_t count) -> bool {
                         if (count == 0) return true;
                         sony2fuji::SpatialGpuParams sp{};
@@ -2106,56 +2094,25 @@ bool renderPhotoMetalImpl(
                         sp.bandDims[1] = gi.bboxY0;
                         sp.bandDims[2] = gi.bboxX1;
                         sp.bandDims[3] = gi.bboxY1;
-                        return dispatch1D(activeEnc, context.spotHealApplyPipeline, sp,
-                            {current, next, descBuf, auxPatchBuf}, count);
+                        const NSUInteger maxT = context.spotHealApplyPipeline
+                            ? context.spotHealApplyPipeline.maxTotalThreadsPerThreadgroup : 0u;
+                        const NSUInteger tg = std::min<NSUInteger>(256u, maxT);
+                        if (tg == 0u) return false;
+                        const NSUInteger groups = (static_cast<NSUInteger>(count) + tg - 1u) / tg;
+                        return dispatchGroups(activeEnc, context.spotHealApplyPipeline, sp,
+                            {current, next, descBuf, auxPatchBuf}, groups, tg);
                     };
 
-                    if (packedSpot.items.size() == 1u) {
-                        if (!dispatchShApply(3u, 0u, packedSpot.items[0], processingCount)) {
+                    // Run full-buffer ping-pong passes with uniform threadgroups so every
+                    // Metal GPU (including x86_64 paravirtual drivers) writes a clean output
+                    // buffer per item without partial-write aliasing or non-uniform tail groups.
+                    for (size_t k = 0; k < packedSpot.items.size(); ++k) {
+                        if (!dispatchShApply(3u, static_cast<uint32_t>(k), packedSpot.items[k], processingCount)) {
                             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                 sony2fuji::GpuBackendFault::DeviceError,
                                 "Failed to encode Metal Spot Heal pass");
                         }
                         std::swap(current, next);
-                    } else {
-                        auto splitSpotHealComputePass = [&]() -> bool {
-                            [activeEnc endEncoding];
-                            activeEnc = [activeCmd computeCommandEncoder];
-                            if (!activeEnc) {
-                                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                                    sony2fuji::GpuBackendFault::DeviceError,
-                                    "Failed to recreate Metal compute encoder for Spot Heal pass");
-                            }
-                            return true;
-                        };
-                        if (!dispatchShCopy(0u, 0u, 0u, processingWidth, processingHeight, processingCount)) {
-                            return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                                sony2fuji::GpuBackendFault::DeviceError,
-                                "Failed to encode Metal Spot Heal initial copy pass");
-                        }
-                        if (!splitSpotHealComputePass()) {
-                            return false;
-                        }
-                        for (size_t k = 0; k < packedSpot.items.size(); ++k) {
-                            const auto& gi = packedSpot.items[k];
-                            const size_t bboxCount = static_cast<size_t>(gi.bboxX1 - gi.bboxX0) * static_cast<size_t>(gi.bboxY1 - gi.bboxY0);
-                            if (!dispatchShApply(2u, static_cast<uint32_t>(k), gi, bboxCount)) {
-                                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                                    sony2fuji::GpuBackendFault::DeviceError,
-                                    "Failed to encode Metal Spot Heal item pass");
-                            }
-                            std::swap(current, next);
-                            if (k + 1u < packedSpot.items.size()) {
-                                if (!dispatchShCopy(1u, gi.bboxX0, gi.bboxY0, gi.bboxX1, gi.bboxY1, bboxCount)) {
-                                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                                        sony2fuji::GpuBackendFault::DeviceError,
-                                        "Failed to encode Metal Spot Heal bbox sync pass");
-                                }
-                                if (!splitSpotHealComputePass()) {
-                                    return false;
-                                }
-                            }
-                        }
                     }
                 }
             }

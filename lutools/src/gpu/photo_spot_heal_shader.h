@@ -271,13 +271,23 @@ inline std::string spotHealShaderBody(SpotHealShaderDialect dialect) {
     std::string s;
     if (isMetal) {
         s += R"metal(
-#define SH_FN inline
+#define SH_FN static
 #define SH_F(word) as_type<float>(word)
 #define SH_DESC_ARGS , device const uint* shDesc, device const float* shAux, uint shHasAux
 #define SH_PASS_DESC , shDesc, shAux, shHasAux
-#define SH_SRC_ARGS , device const float* shSrc
+#define SH_SRC_ARGS , device const packed_float3* shSrc
 #define SH_PASS_SRC , shSrc
-#define SH_READ_MAIN_RGB(pixIdx) float3(shSrc[(pixIdx) * 3u], shSrc[(pixIdx) * 3u + 1u], shSrc[(pixIdx) * 3u + 2u])
+#define SH_READ_MAIN_RGB(pixIdx) float3(shSrc[(pixIdx)])
+constant float kShRingCos8[8] = {
+    1.0f, 0.7071067811865475f, 0.0f, -0.7071067811865475f,
+    -1.0f, -0.7071067811865475f, 0.0f, 0.7071067811865475f
+};
+constant float kShRingSin8[8] = {
+    0.0f, 0.7071067811865475f, 1.0f, 0.7071067811865475f,
+    0.0f, -0.7071067811865475f, -1.0f, -0.7071067811865475f
+};
+#define SH_RING_COS(k) kShRingCos8[(k)]
+#define SH_RING_SIN(k) kShRingSin8[(k)]
 )metal";
     } else if (isHlsl) {
         s += R"hlsl(
@@ -288,6 +298,8 @@ inline std::string spotHealShaderBody(SpotHealShaderDialect dialect) {
 #define SH_SRC_ARGS
 #define SH_PASS_SRC
 #define SH_READ_MAIN_RGB(pixIdx) shSrc[(pixIdx)]
+#define SH_RING_COS(k) cos(float(k) * 0.7853981633974483f)
+#define SH_RING_SIN(k) sin(float(k) * 0.7853981633974483f)
 )hlsl";
     } else {
         s += R"glsl(
@@ -298,6 +310,8 @@ inline std::string spotHealShaderBody(SpotHealShaderDialect dialect) {
 #define SH_SRC_ARGS
 #define SH_PASS_SRC
 #define SH_READ_MAIN_RGB(pixIdx) vec3(shSrc[(pixIdx) * 3u], shSrc[(pixIdx) * 3u + 1u], shSrc[(pixIdx) * 3u + 2u])
+#define SH_RING_COS(k) cos(float(k) * 0.7853981633974483f)
+#define SH_RING_SIN(k) sin(float(k) * 0.7853981633974483f)
 )glsl";
     }
 
@@ -544,9 +558,8 @@ SH_FN SH_V3 shComputePixel(uint px, uint py, uint activeItemIdx SH_DESC_ARGS SH_
         float wSum = 0.0f;
         float invOpacity = 1.0f / max(opacityNorm, 1e-4f);
         for (int k = 0; k < 8; ++k) {
-            float ang = float(k) * 0.7853981633974483f;
-            float pkU = uFull + rBgU * cos(ang);
-            float pkV = vFull + rBgV * sin(ang);
+            float pkU = uFull + rBgU * SH_RING_COS(k);
+            float pkV = vFull + rBgV * SH_RING_SIN(k);
             float alphaTap = shEvalAlpha(
                 shape, pointOffset, pointCount, radius, inner, opacityNorm,
                 targetX, targetY, pointsWordOffset,
