@@ -2118,10 +2118,23 @@ bool renderPhotoMetalImpl(
                         }
                         std::swap(current, next);
                     } else {
+                        auto splitSpotHealComputePass = [&]() -> bool {
+                            [activeEnc endEncoding];
+                            activeEnc = [activeCmd computeCommandEncoder];
+                            if (!activeEnc) {
+                                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                                    sony2fuji::GpuBackendFault::DeviceError,
+                                    "Failed to recreate Metal compute encoder for Spot Heal pass");
+                            }
+                            return true;
+                        };
                         if (!dispatchShCopy(0u, 0u, 0u, processingWidth, processingHeight, processingCount)) {
                             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                 sony2fuji::GpuBackendFault::DeviceError,
                                 "Failed to encode Metal Spot Heal initial copy pass");
+                        }
+                        if (!splitSpotHealComputePass()) {
+                            return false;
                         }
                         for (size_t k = 0; k < packedSpot.items.size(); ++k) {
                             const auto& gi = packedSpot.items[k];
@@ -2137,6 +2150,9 @@ bool renderPhotoMetalImpl(
                                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                                         sony2fuji::GpuBackendFault::DeviceError,
                                         "Failed to encode Metal Spot Heal bbox sync pass");
+                                }
+                                if (!splitSpotHealComputePass()) {
+                                    return false;
                                 }
                             }
                         }

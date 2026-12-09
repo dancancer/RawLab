@@ -250,8 +250,34 @@ void testMetalParityIfAvailable() {
 
     const auto cpuBuffer = runPipeline(sony2fuji::GpuMode::Off, false, true, false);
     const auto metalBuffer = runPipeline(sony2fuji::GpuMode::Force, false, true, true);
-    require(maxRgb8Diff(cpuBuffer, metalBuffer) <= 2,
-        "Buffer SpotHeal+Calib+BasicToneV3+Defringe+Dehaze CPU vs Metal <= 2 DN", __FILE__, __LINE__);
+    const int bufDiff = maxRgb8Diff(cpuBuffer, metalBuffer);
+    if (bufDiff > 2) {
+        int worstX = 0, worstY = 0;
+        int worstDiff = -1;
+        auto q = [](float v) -> int {
+            return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+        };
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const auto& a = cpuBuffer.at(x, y);
+                const auto& b = metalBuffer.at(x, y);
+                const int d = std::max({std::abs(q(a.r) - q(b.r)), std::abs(q(a.g) - q(b.g)), std::abs(q(a.b) - q(b.b))});
+                if (d > worstDiff) {
+                    worstDiff = d;
+                    worstX = x;
+                    worstY = y;
+                }
+            }
+        }
+        const auto& ca = cpuBuffer.at(worstX, worstY);
+        const auto& mb = metalBuffer.at(worstX, worstY);
+        require(false,
+            "Buffer SpotHeal+Calib+BasicToneV3+Defringe+Dehaze CPU vs Metal <= 2 DN (got " +
+            std::to_string(bufDiff) + " at (" + std::to_string(worstX) + "," + std::to_string(worstY) +
+            ") cpu=[" + std::to_string(q(ca.r)) + "," + std::to_string(q(ca.g)) + "," + std::to_string(q(ca.b)) +
+            "] metal=[" + std::to_string(q(mb.r)) + "," + std::to_string(q(mb.g)) + "," + std::to_string(q(mb.b)) + "])",
+            __FILE__, __LINE__);
+    }
 
     const auto cpuDisplay = runPipeline(sony2fuji::GpuMode::Off, true, true, false);
     const auto metalDisplay = runPipeline(sony2fuji::GpuMode::Force, true, true, false);
