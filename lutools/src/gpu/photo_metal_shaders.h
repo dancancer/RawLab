@@ -2426,16 +2426,14 @@ kernel void spotHealApply(
     uint px = 0u;
     uint py = 0u;
     uint idx = 0u;
+    bool runHeal = true;
     if (passKind == 3u) {
         uint count = sp.width * sp.height;
         if (gid >= count) return;
         px = gid % sp.width;
         py = gid / sp.width;
         idx = gid;
-        if (px < x0 || px >= x1 || py < y0 || py >= y1) {
-            dst[idx] = shSrc[idx];
-            return;
-        }
+        runHeal = (px >= x0 && px < x1 && py >= y0 && py < y1);
     } else {
         uint bw = (x1 > x0) ? (x1 - x0) : 0u;
         uint bh = (y1 > y0) ? (y1 - y0) : 0u;
@@ -2444,7 +2442,9 @@ kernel void spotHealApply(
         py = y0 + (gid / bw);
         idx = py * sp.width + px;
     }
-    float3 res = shComputePixel(px, py, activeItemIdx, shDesc, shAux, hasAux, shSrc);
+    float3 res = runHeal
+        ? shComputePixel(px, py, activeItemIdx, shDesc, shAux, hasAux, shSrc)
+        : float3(shSrc[idx]);
     dst[idx] = packed_float3(res);
 }
 

@@ -273,15 +273,15 @@ void testMetalParityIfAvailable() {
                 }
             }
         }
-        auto runSpotOnlyDiff = [&](bool singleItem) {
+        auto runSpotOnlyDiag = [&](bool singleItem) {
             sony2fuji::CanonicalEditState s;
             s.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
             s.spotHeal = sh;
             if (singleItem) s.spotHeal.items.resize(1);
-            auto eval = [&](sony2fuji::GpuMode mode) {
+            auto eval = [&](sony2fuji::GpuMode mode, sony2fuji::ImageData& out) {
                 sony2fuji::Pipeline p;
                 p.setGpuConfig(mode);
-                p.applyEditState(s);
+                if (p.applyEditState(s) != sony2fuji::RenderStatus::Ok) return false;
                 sony2fuji::RenderParams rp = s.toRenderParams();
                 rp.inputType = sony2fuji::RenderInputType::Buffer;
                 rp.inputPixels = rgb8.data();
@@ -293,22 +293,34 @@ void testMetalParityIfAvailable() {
                 rp.intent = sony2fuji::RenderIntent::Final;
                 rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
                 rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
-                sony2fuji::ImageData out;
-                p.processToImageData(rp, out);
-                return out;
+                return p.processToImageData(rp, out) == sony2fuji::RenderStatus::Ok;
             };
-            return maxRgb8Diff(eval(sony2fuji::GpuMode::Off), eval(sony2fuji::GpuMode::Force));
+            sony2fuji::ImageData cImg, mImg;
+            if (!eval(sony2fuji::GpuMode::Off, cImg) || !eval(sony2fuji::GpuMode::Force, mImg)) {
+                return std::string("err");
+            }
+            int wx = 0, wy = 0, wd = -1;
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    const auto& a = cImg.at(x, y);
+                    const auto& b = mImg.at(x, y);
+                    const int d = std::max({std::abs(q(a.r) - q(b.r)), std::abs(q(a.g) - q(b.g)), std::abs(q(a.b) - q(b.b))});
+                    if (d > wd) { wd = d; wx = x; wy = y; }
+                }
+            }
+            return std::to_string(wd) + "@(" + std::to_string(wx) + "," + std::to_string(wy) + ")";
         };
         require(false,
             "Buffer SpotHeal+Calib+BasicToneV3+Defringe+Dehaze CPU vs Metal <= 2 DN (got " +
             std::to_string(bufDiff) + " at (" + std::to_string(worstX) + "," + std::to_string(worstY) +
             ") cpu=" + fmtPx(cpuBuffer, worstX, worstY) + " metal=" + fmtPx(metalBuffer, worstX, worstY) +
-            " spotOnly1=" + std::to_string(runSpotOnlyDiff(true)) +
-            " spotOnly3=" + std::to_string(runSpotOnlyDiff(false)) +
+            " spotOnly1=" + runSpotOnlyDiag(true) +
+            " spotOnly3=" + runSpotOnlyDiag(false) +
+            " p124_103=" + fmtPx(cpuBuffer, 124, 103) + "/" + fmtPx(metalBuffer, 124, 103) +
+            " p126_106=" + fmtPx(cpuBuffer, 126, 106) + "/" + fmtPx(metalBuffer, 126, 106) +
+            " p127_106=" + fmtPx(cpuBuffer, 127, 106) + "/" + fmtPx(metalBuffer, 127, 106) +
             " p128_96=" + fmtPx(cpuBuffer, 128, 96) + "/" + fmtPx(metalBuffer, 128, 96) +
-            " p132_96=" + fmtPx(cpuBuffer, 132, 96) + "/" + fmtPx(metalBuffer, 132, 96) +
-            " p180_140=" + fmtPx(cpuBuffer, 180, 140) + "/" + fmtPx(metalBuffer, 180, 140) +
-            " p90_134=" + fmtPx(cpuBuffer, 90, 134) + "/" + fmtPx(metalBuffer, 90, 134) + ")",
+            " p132_96=" + fmtPx(cpuBuffer, 132, 96) + "/" + fmtPx(metalBuffer, 132, 96) + ")",
             __FILE__, __LINE__);
     }
 
