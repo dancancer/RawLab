@@ -15,6 +15,8 @@ internal sealed class WorkspaceLibraryController : IDisposable
     private readonly WorkspacePhotoSelection workspaceSelection = new();
     private readonly BatchSelectionSession collection = new();
     private readonly HashSet<LibraryEntry> visibleThumbnails = [];
+    private readonly HashSet<LibraryEntry> activeThumbnails = [];
+    private long thumbnailRefreshGeneration;
 
     private string workspaceWidthsPath;
     private (EditorAdjustmentTool Tool, bool Perspective)? suspendedTransform;
@@ -77,6 +79,8 @@ internal sealed class WorkspaceLibraryController : IDisposable
     internal WorkspacePhotoSelection WorkspaceSelection => workspaceSelection;
     internal BatchSelectionSession Collection => collection;
     internal HashSet<LibraryEntry> VisibleThumbnails => visibleThumbnails;
+    internal HashSet<LibraryEntry> ActiveThumbnails => activeThumbnails;
+    internal long ThumbnailRefreshGeneration { get => thumbnailRefreshGeneration; set => thumbnailRefreshGeneration = value; }
 
     internal string WorkspaceWidthsPath { get => workspaceWidthsPath; set => workspaceWidthsPath = value; }
     internal (EditorAdjustmentTool Tool, bool Perspective)? SuspendedTransform { get => suspendedTransform; set => suspendedTransform = value; }

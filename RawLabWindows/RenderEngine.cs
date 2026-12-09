@@ -1412,17 +1412,18 @@ internal sealed partial class RenderEngine : IDisposable
         Native.Buffer buffer = default;
         return ReadEmbeddedPreviewCore(() =>
         {
-            if (PhotoInput.IsHDRContainer(path) && PhotoInput.ProbeHDR(path, out _) == HDRProbeState.Supported)
-            {
-                using var decoded = HDRNative.Decode(path, HDRIntent.Preview, checked((uint)Math.Clamp(edge, 1, 65535)),
-                    temporaryRoot: paths.HdrCacheDirectory, cameraProfileDirectory: paths.HdrCameraProfilesDirectory);
-                var pair = HDRDisplay.CopySDROnly(decoded.Pair);
-                return new(pair.SDRBitmap, pair.SDR.Width, pair.SDR.Height);
-            }
             if(LibraryEntry.IsRaster(path))
             {
-                if(Native.sony2fuji_load_display_preview(path,(uint)edge,ref buffer,out var sourceWidth,out var sourceHeight)!=0)return new(null,0,0);
-                return new(Bitmap(buffer),checked((int)sourceWidth),checked((int)sourceHeight));
+                if(Native.sony2fuji_load_display_preview(path,(uint)edge,ref buffer,out var sourceWidth,out var sourceHeight)==0)
+                    return new(Bitmap(buffer),checked((int)sourceWidth),checked((int)sourceHeight));
+                if (PhotoInput.IsHDRContainer(path) && PhotoInput.ProbeHDR(path, out _) == HDRProbeState.Supported)
+                {
+                    using var decoded = HDRNative.Decode(path, HDRIntent.Preview, checked((uint)Math.Clamp(edge, 1, 65535)),
+                        temporaryRoot: paths.HdrCacheDirectory, cameraProfileDirectory: paths.HdrCameraProfilesDirectory);
+                    var pair = HDRDisplay.CopySDROnly(decoded.Pair);
+                    return new(pair.SDRBitmap, pair.SDR.Width, pair.SDR.Height);
+                }
+                return new(null,0,0);
             }
             if (Native.rawlab_preview(path,out buffer,out var kind,out var flip,out var width,out var height) != 0) return new(null,width,height);
             var bytes = new byte[checked((int)buffer.Size)]; Marshal.Copy(buffer.Data,bytes,0,bytes.Length);
