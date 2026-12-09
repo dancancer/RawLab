@@ -1112,8 +1112,12 @@ void computeScaledDimensions(UINT sourceWidth, UINT sourceHeight, uint32_t edge,
     }
 }
 
-PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* originalPath) {
-    auto decoded = sony2fuji::hdr::decodeSDRHEIFFile(originalPath);
+PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* originalPath,
+                               std::vector<uint8_t>* preloadedBytes = nullptr) {
+    auto decoded = preloadedBytes
+        ? sony2fuji::hdr::decodeSDRHEIFBytes(preloadedBytes->data(), preloadedBytes->size())
+        : sony2fuji::hdr::decodeSDRHEIFFile(originalPath);
+    if (preloadedBytes) std::vector<uint8_t>().swap(*preloadedBytes);
     if (!decoded.width || !decoded.height ||
         decoded.width > UINT32_MAX / 4u ||
         static_cast<uint64_t>(decoded.width) > kMaxDisplayPixels / decoded.height)
@@ -1157,8 +1161,7 @@ PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path
         kind = containerKind(kindReader);
     }
     if (kind == ContainerKind::Heif) {
-        std::vector<uint8_t>().swap(memoryBytes);
-        return prepareHeifImage(factory, originalPath);
+        return prepareHeifImage(factory, originalPath, hasMemoryBytes ? &memoryBytes : nullptr);
     }
     MetadataInfo metadata;
     if (kind == ContainerKind::Png) {
@@ -1236,7 +1239,7 @@ PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path
     if (previewEdge > 0 && kind == ContainerKind::Jpeg && !description.sixteenBit &&
         std::min(description.width, description.height) >= 512 &&
         description.format != SourceFormat::Rgba32 && description.format != SourceFormat::Rgba64 &&
-        previewEdge * 2u <= std::max(fullOrientedWidth, fullOrientedHeight)) {
+        static_cast<uint64_t>(previewEdge) * 2ull <= static_cast<uint64_t>(std::max(fullOrientedWidth, fullOrientedHeight))) {
         UINT scaledOrientedW = 0, scaledOrientedH = 0;
         computeScaledDimensions(fullOrientedWidth, fullOrientedHeight, previewEdge, &scaledOrientedW, &scaledOrientedH);
         const UINT preRotateW = swapAxes ? scaledOrientedH : scaledOrientedW;

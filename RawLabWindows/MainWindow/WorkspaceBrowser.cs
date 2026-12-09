@@ -67,9 +67,17 @@ public partial class MainWindow
         {
             if (documentController.Closing) return;
             LibraryEntry.SharedThumbnailCache.InvalidateAdjusted(path.Length == 0 ? null : path);
-            if (workspaceController.BrowsedFolder is { } folder)
+            foreach (var folder in FolderNodes(workspaceController.Library.Roots))
             {
                 foreach (var photo in folder.Photos)
+                {
+                    if (path.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(photo.Path, path))
+                        photo.MarkEditStateDirty();
+                }
+            }
+            if (workspaceController.BrowsedFolder is { } browsed)
+            {
+                foreach (var photo in browsed.Photos)
                 {
                     if (path.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(photo.Path, path))
                         photo.MarkEditStateDirty();

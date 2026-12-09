@@ -32,6 +32,8 @@ internal sealed class ThumbnailWorkQueue
 {
     private abstract class QueuedWork
     {
+        private CancellationTokenRegistration registration;
+        private bool hasRegistration;
         internal ThumbnailPriority Priority;
         internal long Generation;
         internal int OrderInBatch;
@@ -39,7 +41,22 @@ internal sealed class ThumbnailWorkQueue
         internal bool Started;
         internal bool Removed;
         internal abstract void Execute();
-        internal abstract void Cancel();
+        internal abstract void CancelCompletion();
+
+        internal void SetRegistrationLocked(CancellationTokenRegistration value)
+        {
+            registration = value;
+            hasRegistration = true;
+        }
+
+        internal CancellationTokenRegistration TakeRegistrationLocked()
+        {
+            if (!hasRegistration) return default;
+            var taken = registration;
+            registration = default;
+            hasRegistration = false;
+            return taken;
+        }
     }
 
     private sealed class QueuedWork<T> : QueuedWork
@@ -47,7 +64,6 @@ internal sealed class ThumbnailWorkQueue
         private readonly Func<CancellationToken, T> work;
         private readonly CancellationToken token;
         internal readonly TaskCompletionSource<T> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal CancellationTokenRegistration Registration;
 
         internal QueuedWork(
             Func<CancellationToken, T> work,
@@ -67,7 +83,6 @@ internal sealed class ThumbnailWorkQueue
 
         internal override void Execute()
         {
-            Registration.Dispose();
             if (token.IsCancellationRequested)
             {
                 Completion.TrySetCanceled(token);
@@ -88,9 +103,8 @@ internal sealed class ThumbnailWorkQueue
             }
         }
 
-        internal override void Cancel()
+        internal override void CancelCompletion()
         {
-            Registration.Dispose();
             Completion.TrySetCanceled(token.IsCancellationRequested ? token : new CancellationToken(true));
         }
     }
@@ -140,8 +154,9 @@ internal sealed class ThumbnailWorkQueue
 
         if (cancellation.CanBeCanceled)
         {
-            item.Registration = cancellation.Register(() =>
+            var reg = cancellation.Register(() =>
             {
+                CancellationTokenRegistration toDispose = default;
                 var shouldCancel = false;
                 lock (gate)
                 {
@@ -149,12 +164,25 @@ internal sealed class ThumbnailWorkQueue
                     {
                         item.Removed = true;
                         pending.Remove(item);
+                        toDispose = item.TakeRegistrationLocked();
                         shouldCancel = true;
                     }
                 }
+                toDispose.Dispose();
                 if (shouldCancel)
-                    item.Cancel();
+                    item.CancelCompletion();
             });
+
+            var disposeNow = false;
+            lock (gate)
+            {
+                if (item.Started || item.Removed)
+                    disposeNow = true;
+                else
+                    item.SetRegistrationLocked(reg);
+            }
+            if (disposeNow)
+                reg.Dispose();
         }
 
         handle = new ThumbnailWorkHandle((newPriority, newGeneration, newOrder) =>
@@ -182,6 +210,7 @@ internal sealed class ThumbnailWorkQueue
         while (true)
         {
             QueuedWork? next = null;
+            CancellationTokenRegistration regToDispose = default;
             lock (gate)
             {
                 if (pending.Count == 0)
@@ -202,8 +231,10 @@ internal sealed class ThumbnailWorkQueue
                 }
                 pending.RemoveAt(bestIndex);
                 best.Started = true;
+                regToDispose = best.TakeRegistrationLocked();
                 next = best;
             }
+            regToDispose.Dispose();
             next.Execute();
         }
     }
@@ -404,20 +435,35 @@ internal sealed class PhotoThumbnailCache<TImage> where TImage : class
         NotifyEvicted(evicted);
     }
 
-    internal void SetOwnerActive(string path, IThumbnailCacheOwner owner, bool active)
+    internal bool IsOwnerRetained(string path, IThumbnailCacheOwner owner)
+    {
+        var key = NormalizeKey(path);
+        lock (gate)
+        {
+            return nodes.TryGetValue(key, out var node) &&
+                (node.UneditedImage != null || node.AdjustedImage != null) &&
+                node.RetainedOwners.Contains(owner);
+        }
+    }
+
+    internal bool SetOwnerActive(string path, IThumbnailCacheOwner owner, bool active)
     {
         var key = NormalizeKey(path);
         List<IThumbnailCacheOwner>? evicted = null;
         var pressure = !active && isUnderMemoryPressure();
+        bool retained;
         lock (gate)
         {
             if (nodes.TryGetValue(key, out var node))
             {
                 if (active)
                 {
-                    node.RetainedOwners.Add(owner);
-                    node.ActiveOwners.Add(owner);
-                    TouchLocked(node);
+                    if (node.UneditedImage != null || node.AdjustedImage != null)
+                    {
+                        node.RetainedOwners.Add(owner);
+                        node.ActiveOwners.Add(owner);
+                        TouchLocked(node);
+                    }
                 }
                 else
                 {
@@ -428,8 +474,13 @@ internal sealed class PhotoThumbnailCache<TImage> where TImage : class
                 TrimInactiveLocked(ref evicted);
             else if (!active)
                 EvictIfNeededLocked(ref evicted);
+
+            retained = nodes.TryGetValue(key, out var current) &&
+                (current.UneditedImage != null || current.AdjustedImage != null) &&
+                current.RetainedOwners.Contains(owner);
         }
         NotifyEvicted(evicted);
+        return retained;
     }
 
     internal void DetachOwner(string path, IThumbnailCacheOwner owner)
@@ -447,26 +498,46 @@ internal sealed class PhotoThumbnailCache<TImage> where TImage : class
 
     internal void InvalidateAdjusted(string? path = null)
     {
+        List<IThumbnailCacheOwner>? evicted = null;
         lock (gate)
         {
             if (string.IsNullOrEmpty(path))
             {
-                foreach (var node in nodes.Values)
-                {
-                    totalBytes -= node.AdjustedBytes;
-                    node.AdjustedImage = null;
-                    node.AdjustedRevision = null;
-                    node.AdjustedBytes = 0;
-                }
-                return;
+                foreach (var node in nodes.Values.ToArray())
+                    InvalidateNodeAdjustedLocked(node, ref evicted);
             }
-            var key = NormalizeKey(path);
-            if (nodes.TryGetValue(key, out var target))
+            else
             {
-                totalBytes -= target.AdjustedBytes;
-                target.AdjustedImage = null;
-                target.AdjustedRevision = null;
-                target.AdjustedBytes = 0;
+                var key = NormalizeKey(path);
+                if (nodes.TryGetValue(key, out var target))
+                    InvalidateNodeAdjustedLocked(target, ref evicted);
+            }
+        }
+        NotifyEvicted(evicted);
+    }
+
+    private void InvalidateNodeAdjustedLocked(CacheNode node, ref List<IThumbnailCacheOwner>? evicted)
+    {
+        var hadAdjusted = node.AdjustedImage != null || node.AdjustedBytes != 0;
+        totalBytes = Math.Max(0, totalBytes - node.AdjustedBytes);
+        node.AdjustedImage = null;
+        node.AdjustedRevision = null;
+        node.AdjustedBytes = 0;
+
+        if (node.UneditedImage == null)
+        {
+            RemoveNodeLocked(node, ref evicted, excludeOwner: null);
+            return;
+        }
+
+        if (!hadAdjusted) return;
+        foreach (var owner in node.RetainedOwners.ToArray())
+        {
+            if (!node.ActiveOwners.Contains(owner))
+            {
+                node.RetainedOwners.Remove(owner);
+                evicted ??= [];
+                evicted.Add(owner);
             }
         }
     }

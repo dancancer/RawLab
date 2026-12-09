@@ -321,6 +321,13 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
 
 HDRSourceInfo probeHEIF(const void* data,size_t size) { return open(data,size).info; }
 std::vector<uint8_t> heifExif(const void* data,size_t size) { return open(data,size).exif; }
+DecodedSDRImage decodeSDRHEIFBytes(const void* data, size_t size) {
+    if (!data || !size || size > 512ull * 1024 * 1024)
+        throw Error(RenderStatus::IoError, kHdrReasonInputIo,
+            kHdrFieldPath, "HEIF compressed input exceeds the file budget");
+    admitMemory(static_cast<uint64_t>(size) * 2);
+    return decodeSDR(data, size);
+}
 DecodedSDRImage decodeSDRHEIFFile(const char* path) {
     if (!path || !*path)
         throw Error(RenderStatus::InvalidArgument,kHdrReasonInputIo,

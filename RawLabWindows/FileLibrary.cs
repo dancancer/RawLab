@@ -33,7 +33,9 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
     private bool thumbnailVisible;
     private bool thumbnailLoading;
     private bool upgradeToVisible;
-    private bool editStateDirty = true;
+    private long editStateEpoch = 1;
+    private long syncedEditStateEpoch;
+    private bool adjustedUpgradePending;
     private ThumbnailWorkHandle? thumbnailWorkHandle;
     private int thumbnailRequest;
     private CancellationTokenSource? thumbnailCancellation;
@@ -41,6 +43,9 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
     private bool adjustedThumbnail;
     private string? adjustedRevisionKey;
     private string? previewNotice;
+    private bool IsEditStateDirty => Volatile.Read(ref editStateEpoch) != syncedEditStateEpoch;
+    private bool NeedsVisibleUpgrade(ThumbnailPriority priority, EditedPhotoPreviews? previews) =>
+        priority == ThumbnailPriority.Visible && previews != null && IsEdited && (!adjustedThumbnail || adjustedUpgradePending);
     public bool IsEdited { get=>isEdited; private set {if(isEdited==value)return;isEdited=value;OnPropertyChanged();OnPropertyChanged(nameof(PhotoStatus));} }
     public string? PreviewNotice { get=>previewNotice is {} key ? Loc.Text(key) : null; private set {previewNotice=value;OnPropertyChanged();OnPropertyChanged(nameof(PhotoStatus));} }
     internal void RefreshPhotoStatus() {OnPropertyChanged(nameof(PreviewNotice));OnPropertyChanged(nameof(PhotoStatus));}
@@ -162,17 +167,12 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 if (priority == ThumbnailPriority.Visible) upgradeToVisible = true;
                 return;
             }
-            var needsUpgrade = priority == ThumbnailPriority.Visible && IsEdited && !adjustedThumbnail && previews != null;
-            if (Thumbnail != null && !editStateDirty && !needsUpgrade)
+            if (Thumbnail != null && !IsEditStateDirty && !NeedsVisibleUpgrade(priority, previews))
                 return;
         }
 
-        if (!refresh && Thumbnail != null && thumbnailIdentity != null && !editStateDirty)
-        {
-            var needsUpgrade = priority == ThumbnailPriority.Visible && IsEdited && !adjustedThumbnail && previews != null;
-            if (!needsUpgrade)
-                return;
-        }
+        if (!refresh && Thumbnail != null && thumbnailIdentity != null && !IsEditStateDirty && !NeedsVisibleUpgrade(priority, previews))
+            return;
 
         thumbnailCancellation?.Cancel();
         thumbnailCancellation?.Dispose();
@@ -193,6 +193,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 token =>
                 {
                     token.ThrowIfCancellationRequested();
+                    var sampledEditEpoch = Volatile.Read(ref editStateEpoch);
                     var identity = knownIdentity ?? ReadThumbnailIdentity(Path);
                     PhotoEditState? state = null;
                     Exception? stateError = null;
@@ -218,7 +219,8 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
 
                     if (mustLoadUnedited)
                     {
-                        if (identity != null && SharedThumbnailCache.TryGetUnedited(Path, identity, out var cachedUnedited))
+                        if (identity != null &&
+                            SharedThumbnailCache.TryGetUnedited(Path, identity, out var cachedUnedited, this, active: !token.IsCancellationRequested))
                         {
                             baseImage = cachedUnedited;
                             fromCache = true;
@@ -228,12 +230,12 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                             token.ThrowIfCancellationRequested();
                             baseImage = RenderEngine.Thumbnail(Path);
                             if (identity != null && baseImage != null)
-                                SharedThumbnailCache.StoreUnedited(Path, identity, baseImage);
+                                SharedThumbnailCache.StoreUnedited(Path, identity, baseImage, this, active: !token.IsCancellationRequested);
                         }
                     }
 
                     return (Identity: identity, State: state, StateError: stateError, Edited: edited,
-                        MustLoadUnedited: mustLoadUnedited, BaseImage: baseImage, FromCache: fromCache);
+                        MustLoadUnedited: mustLoadUnedited, BaseImage: baseImage, FromCache: fromCache, SampledEditEpoch: sampledEditEpoch);
                 },
                 priority,
                 generation,
@@ -251,6 +253,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 Thumbnail = null;
                 adjustedThumbnail = false;
                 adjustedRevisionKey = null;
+                adjustedUpgradePending = false;
             }
 
             if (workerResult.MustLoadUnedited)
@@ -259,6 +262,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 Thumbnail = workerResult.BaseImage;
                 adjustedThumbnail = false;
                 adjustedRevisionKey = null;
+                adjustedUpgradePending = false;
             }
 
             if (identity != null && Thumbnail != null)
@@ -270,12 +274,15 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 return;
             }
 
-            editStateDirty = false;
+            if (Volatile.Read(ref editStateEpoch) == workerResult.SampledEditEpoch)
+                syncedEditStateEpoch = workerResult.SampledEditEpoch;
+
             if (previews != null && workerResult.State is { } record)
             {
                 IsEdited = workerResult.Edited;
                 if (!IsEdited)
                 {
+                    adjustedUpgradePending = false;
                     PreviewNotice = null;
                     return;
                 }
@@ -284,6 +291,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 var previewKey = previews.TryCreatePreviewKey(record, look, aiBackend, aiDevice);
                 if (adjustedThumbnail && previewKey != null && string.Equals(adjustedRevisionKey, previewKey, StringComparison.Ordinal))
                 {
+                    adjustedUpgradePending = false;
                     PreviewNotice = null;
                     return;
                 }
@@ -296,10 +304,12 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                     Thumbnail = cachedAdjusted;
                     adjustedThumbnail = true;
                     adjustedRevisionKey = previewKey;
+                    adjustedUpgradePending = false;
                     PreviewNotice = null;
                     return;
                 }
 
+                adjustedUpgradePending = true;
                 PreviewNotice = adjustedThumbnail ? "预览待更新" : "原始预览";
                 if (!upgradeToVisible)
                     return;
@@ -310,6 +320,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 Thumbnail = image;
                 adjustedThumbnail = true;
                 adjustedRevisionKey = previewKey;
+                adjustedUpgradePending = false;
                 PreviewNotice = null;
                 if (previewKey != null)
                     SharedThumbnailCache.StoreAdjusted(Path, record.Identity, previewKey, image, this, active: thumbnailVisible);
@@ -327,10 +338,22 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
                 thumbnailLoading = false;
                 thumbnailWorkHandle = null;
             }
+            if (!thumbnailVisible && !SharedThumbnailCache.SetOwnerActive(Path, this, active: false))
+                ClearCachedThumbnailState();
         }
     }
 
-    internal void MarkEditStateDirty() => editStateDirty = true;
+    internal void MarkEditStateDirty() => Interlocked.Increment(ref editStateEpoch);
+
+    private void ClearCachedThumbnailState()
+    {
+        thumbnailIdentity = null;
+        adjustedThumbnail = false;
+        adjustedRevisionKey = null;
+        adjustedUpgradePending = false;
+        Interlocked.Increment(ref editStateEpoch);
+        Thumbnail = null;
+    }
 
     internal void DeactivateThumbnail()
     {
@@ -343,19 +366,16 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
         thumbnailCancellation?.Cancel();
         thumbnailCancellation?.Dispose();
         thumbnailCancellation = null;
-        SharedThumbnailCache.SetOwnerActive(Path, this, active: false);
+        if (!SharedThumbnailCache.SetOwnerActive(Path, this, active: false))
+            ClearCachedThumbnailState();
     }
 
     void IThumbnailCacheOwner.EvictCachedThumbnail()
     {
         void ClearIfInactive()
         {
-            if (thumbnailVisible) return;
-            thumbnailIdentity = null;
-            adjustedThumbnail = false;
-            adjustedRevisionKey = null;
-            editStateDirty = true;
-            Thumbnail = null;
+            if (thumbnailVisible || SharedThumbnailCache.IsOwnerRetained(Path, this)) return;
+            ClearCachedThumbnailState();
         }
         if (uiContext is { } ctx && SynchronizationContext.Current != ctx)
             ctx.Post(_ => ClearIfInactive(), null);
@@ -374,11 +394,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
         thumbnailCancellation?.Dispose();
         thumbnailCancellation = null;
         SharedThumbnailCache.DetachOwner(Path, this);
-        thumbnailIdentity = null;
-        Thumbnail = null;
-        adjustedThumbnail = false;
-        adjustedRevisionKey = null;
-        editStateDirty = true;
+        ClearCachedThumbnailState();
     }
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName]string? name=null)=>PropertyChanged?.Invoke(this,new(name));
