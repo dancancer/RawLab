@@ -6,6 +6,7 @@
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace sony2fuji {
 
@@ -91,6 +92,161 @@ enum class EditGrainFormatPreset : uint32_t {
     Custom = 0,
     Film135 = 1,
     Film120 = 2
+};
+
+// v22 (reserves v21 for rawlab-analog): normalized uncropped oriented source coords ([0, 1]^2 canvas).
+enum class EditMaskBooleanOp : uint32_t {
+    Add = 0,
+    Subtract = 1,
+    Intersect = 2
+};
+
+enum class EditMaskComponentKind : uint32_t {
+    LinearGradient = 0,
+    RadialGradient = 1,
+    Brush = 2,
+    LuminanceRange = 3,
+    ColorRange = 4,
+    LowSatProtect = 5
+};
+
+struct EditMaskPointConfig {
+    float x = 0.5f;
+    float y = 0.5f;
+};
+
+struct EditLinearGradientMaskConfig {
+    EditMaskPointConfig start{0.5f, 0.0f};
+    EditMaskPointConfig end{0.5f, 1.0f};
+    float feather = 100.0f;
+};
+
+struct EditRadialGradientMaskConfig {
+    EditMaskPointConfig center{0.5f, 0.5f};
+    float radiusX = 0.25f;
+    float radiusY = 0.25f;
+    float rotationDeg = 0.0f;
+    float feather = 50.0f;
+    float midpoint = 50.0f;
+};
+
+struct EditBrushStrokeConfig {
+    float radius = 0.03f;
+    float feather = 50.0f;
+    float flow = 100.0f;
+    float density = 100.0f;
+    bool autoMask = false;
+    bool erase = false;
+    std::vector<EditMaskPointConfig> points;
+};
+
+struct EditBrushMaskConfig {
+    std::vector<EditBrushStrokeConfig> strokes;
+};
+
+struct EditLuminanceRangeMaskConfig {
+    float low = 0.0f;
+    float high = 1.0f;
+    float lowFeather = 0.1f;
+    float highFeather = 0.1f;
+};
+
+struct EditColorRangeMaskConfig {
+    float srcHue = 0.0f;
+    float srcSaturation = 0.5f;
+    float srcLuminance = 0.5f;
+    float range = 50.0f;
+    float hueRange = 50.0f;
+    float satRange = 50.0f;
+    float lumRange = 50.0f;
+};
+
+struct EditLowSatProtectMaskConfig {
+    float threshold = 0.35f;
+    float feather = 0.25f;
+    float strength = 100.0f;
+};
+
+struct EditMaskComponentConfig {
+    std::string id;
+    EditMaskComponentKind kind = EditMaskComponentKind::LinearGradient;
+    EditMaskBooleanOp op = EditMaskBooleanOp::Add;
+    bool enabled = true;
+    bool inverted = false;
+    float opacity = 100.0f;
+    EditLinearGradientMaskConfig linear{};
+    EditRadialGradientMaskConfig radial{};
+    EditBrushMaskConfig brush{};
+    EditLuminanceRangeMaskConfig luminanceRange{};
+    EditColorRangeMaskConfig colorRange{};
+    EditLowSatProtectMaskConfig lowSatProtect{};
+};
+
+struct EditLocalMaskAdjustmentsConfig {
+    float exposureEv = 0.0f;
+    float contrast = 0.0f;
+    float highlights = 0.0f;
+    float shadows = 0.0f;
+    float blackPoint = 0.0f;
+    float whitePoint = 0.0f;
+    float temperature = 0.0f;
+    float tint = 0.0f;
+    sony2fuji_tone_curve_config toneCurve{SONY2FUJI_TONE_CURVE_CONFIG_VERSION,
+        sizeof(sony2fuji_tone_curve_config), SONY2FUJI_CURVE_LEGACY, 0, {}};
+    float saturation = 0.0f;
+    float hueShift = 0.0f;
+    float texture = 0.0f;
+    float clarity = 0.0f;
+    float dehaze = 0.0f;
+    float sharpening = 0.0f;
+    float denoise = 0.0f;
+};
+
+struct EditLocalMaskLayerConfig {
+    std::string id;
+    std::string name;
+    bool enabled = true;
+    bool inverted = false;
+    float amount = 100.0f;
+    std::vector<EditMaskComponentConfig> components;
+    EditLocalMaskAdjustmentsConfig adjustments{};
+};
+
+struct EditLocalMaskStackConfig {
+    std::vector<EditLocalMaskLayerConfig> layers;
+};
+
+enum class EditSpotHealMode : uint32_t {
+    Heal = 0,
+    Clone = 1
+};
+
+enum class EditSpotHealShape : uint32_t {
+    Circle = 0,
+    Stroke = 1
+};
+
+enum class EditSpotHealSourceMode : uint32_t {
+    Auto = 0,
+    Manual = 1
+};
+
+struct EditSpotHealItemConfig {
+    std::string id;
+    EditSpotHealMode mode = EditSpotHealMode::Heal;
+    EditSpotHealShape shape = EditSpotHealShape::Circle;
+    EditSpotHealSourceMode sourceMode = EditSpotHealSourceMode::Auto;
+    bool enabled = true;
+    float radius = 0.01f;
+    float feather = 50.0f;
+    float opacity = 100.0f;
+    EditMaskPointConfig target{0.5f, 0.5f};
+    EditMaskPointConfig source{0.5f, 0.5f};
+    std::vector<EditMaskPointConfig> points;
+};
+
+struct EditSpotHealConfig {
+    std::vector<EditSpotHealItemConfig> items;
 };
 
 struct HDRRecipeSettings {
@@ -199,6 +355,9 @@ struct EditRecipe {
     FilmOpticsConfig filmOptics{};
     EditGrainToneCurve grainToneCurve = EditGrainToneCurve::Legacy;
     EditGrainFormatPreset grainFormatPreset = EditGrainFormatPreset::Custom;
+    // v22 (reserves v21 for rawlab-analog): v0.16.0 SDR Mask Stack v1 & Spot Heal v1.
+    EditLocalMaskStackConfig localMasks{};
+    EditSpotHealConfig spotHeal{};
 
     // String pointers borrow this recipe; keep it alive and unchanged while used.
     sony2fuji_request toRequest() const;

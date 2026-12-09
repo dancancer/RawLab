@@ -9,7 +9,7 @@ import Foundation
     }
     static func main() throws {
         var view = MacViewingState()
-        check(!view.enabled && view.preferredMode == .sideBySide && view.split == 0.5 && view.margins, "comparison starts disabled with side-by-side, midpoint and margins")
+        check(!view.enabled && view.preferredMode == .sideBySide && view.split == 0.5 && !view.margins, "comparison starts disabled with side-by-side, midpoint and no margins by default")
         view.select(.wipe); view.close(); view.toggle()
         check(view.enabled && view.preferredMode == .wipe, "closing and reopening restores the preferred comparison mode")
         view.hold(true, allowed: true)
@@ -71,6 +71,65 @@ import Foundation
         let source = CGSize(width: 6000, height: 4000), canvas = CGSize(width: 424, height: 624)
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source, margin: 0) >= viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source), "removing margin changes only viewport demand and keeps a complete fit")
         viewport.fit(); check(viewport.focus == CGPoint(x: 0.5, y: 0.5), "fit resets photo focus")
+
+        // Lightroom zoom floor & Space/Tab helpers
+        var lr = PhotoViewport()
+        check(!lr.isZoomed(fitRatio: 2.5), "Fit viewport reports isZoomed == false")
+        lr.zoomClampedToFit(by: 0.5, fitRatio: 2.5)
+        check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
+              "zoomClampedToFit never shrinks below Fit")
+        lr.actualPixels(anchor: CGPoint(x: 0.8, y: 0.2))
+        check(lr.pixelMode && lr.focus == CGPoint(x: 0.8, y: 0.2) && lr.isZoomed(fitRatio: 2.5),
+              "actualPixels(anchor:) zooms to 100% centered on anchor")
+        lr.zoomClampedToFit(by: 0.8, fitRatio: 2.5)
+        check(!lr.pixelMode && abs(lr.magnification - 2.0) < 1e-6 && lr.isZoomed(fitRatio: 2.5),
+              "zooming out below 1:1 transitions smoothly to interpolated magnification above Fit")
+        lr.zoomClampedToFit(by: 0.4, fitRatio: 2.5)
+        check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
+              "zooming out past Fit snaps cleanly to Fit and recenters focus")
+
+        // Small image (actualToFitRatio < 1) in 100% pixelMode: not panned/zoomed past canvas, and Zoom Out never enlarges to Fit
+        var smallImg = PhotoViewport()
+        smallImg.actualPixels(anchor: CGPoint(x: 0.8, y: 0.2))
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Small image at 100% native pixels (fitRatio < 1) reports isZoomed == false so canvas never shows a dead Hand cursor")
+        smallImg.zoomClampedToFit(by: 0.8, fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.magnification - 1.0) < 1e-6 &&
+              abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming out on a small image already at 100% pixelMode stays at 100% instead of enlarging to Fit")
+        smallImg.zoomClampedToFit(by: 1.5, anchor: CGPoint(x: 0.75, y: 0.25), fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.75) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming in to 0.75x Fit on a small image stays below canvas size so isZoomed remains false")
+        smallImg.zoomClampedToFit(by: 2.0, anchor: CGPoint(x: 0.75, y: 0.25), fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 1.5) < 1e-6 && smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming a small image past Fit (1.5x Fit) enables panning (isZoomed == true)")
+        smallImg.zoomClampedToFit(by: 0.5, fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.75) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
+              "Zooming out on a small image steps smoothly below Fit toward 100% native floor")
+        smallImg.zoomClampedToFit(by: 0.5, fitRatio: 0.5)
+        check(smallImg.pixelMode && abs(smallImg.magnification - 1.0) < 1e-6 &&
+              abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6,
+              "Zooming out further clamps at 100% native pixels without snapping up to Fit")
+
+        // Edge-clicked zoom clamps pan/focus so zoomed photos fill the canvas without empty edge bands
+        var edgeZoom = PhotoViewport()
+        let edgeCanvas = CGSize(width: 1200, height: 800)
+        let edgeDisplayed = CGSize(width: 2400, height: 1600)
+        edgeZoom.actualPixels(anchor: CGPoint(x: 0.02, y: 0.98))
+        let clampedEdgePan = edgeZoom.clampedPan(displayed: edgeDisplayed, canvas: edgeCanvas)
+        let leftEdge = edgeCanvas.width / 2 + clampedEdgePan.width - edgeDisplayed.width / 2
+        let rightEdge = leftEdge + edgeDisplayed.width
+        let topEdge = edgeCanvas.height / 2 + clampedEdgePan.height - edgeDisplayed.height / 2
+        let bottomEdge = topEdge + edgeDisplayed.height
+        check(abs(leftEdge) < 1e-6 && rightEdge >= edgeCanvas.width - 1e-6 &&
+              topEdge <= 1e-6 && abs(bottomEdge - edgeCanvas.height) < 1e-6,
+              "clicking near photo corner to zoom fills canvas flush to edges without empty space")
+        let startEdgeFocus = edgeZoom.clampedFocus(displayed: edgeDisplayed, canvas: edgeCanvas)
+        check(abs(startEdgeFocus.x - 0.25) < 1e-6 && abs(startEdgeFocus.y - 0.75) < 1e-6,
+              "clampedFocus aligns extreme edge anchor to exact edge-flush focus")
+        edgeZoom.moveFocus(from: startEdgeFocus, translation: CGSize(width: -120, height: 80), displayed: edgeDisplayed, canvas: edgeCanvas)
+        check(abs(edgeZoom.focus.x - 0.30) < 1e-6 && abs(edgeZoom.focus.y - 0.70) < 1e-6,
+              "panning inward right after edge-clicked zoom responds immediately with zero dead zone")
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-reference-key-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

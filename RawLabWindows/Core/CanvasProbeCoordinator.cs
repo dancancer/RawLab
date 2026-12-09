@@ -6,7 +6,9 @@ internal enum CanvasProbeMode
     HslTarget,
     CurveTarget,
     WhiteBalance,
-    PointColor
+    PointColor,
+    MaskLuminanceRange,
+    MaskColorRange
 }
 
 internal readonly record struct CanvasProbeTransition(
@@ -26,6 +28,9 @@ internal sealed class CanvasProbeCoordinator
     internal bool IsCurveTarget => activeMode == CanvasProbeMode.CurveTarget;
     internal bool IsWhiteBalance => activeMode == CanvasProbeMode.WhiteBalance;
     internal bool IsPointColor => activeMode == CanvasProbeMode.PointColor;
+    internal bool IsMaskLuminanceRange => activeMode == CanvasProbeMode.MaskLuminanceRange;
+    internal bool IsMaskColorRange => activeMode == CanvasProbeMode.MaskColorRange;
+    internal bool IsMaskRange => activeMode is CanvasProbeMode.MaskLuminanceRange or CanvasProbeMode.MaskColorRange;
     internal bool AnyActive => activeMode != CanvasProbeMode.None;
 
     // 任意画布取色或目标拖动模式激活时，均阻止按住“查看调整前”，与 macOS 客户端一致。
@@ -33,13 +38,17 @@ internal sealed class CanvasProbeCoordinator
         CanvasProbeMode.HslTarget or
         CanvasProbeMode.CurveTarget or
         CanvasProbeMode.WhiteBalance or
-        CanvasProbeMode.PointColor;
+        CanvasProbeMode.PointColor or
+        CanvasProbeMode.MaskLuminanceRange or
+        CanvasProbeMode.MaskColorRange;
 
-    // 白平衡与点颜色吸管是一次性取色模式，在窗口失活、切图、缩放或取消参数输入时直接退出；
+    // 白平衡与点颜色/蒙版范围吸管是一次性取色模式，在窗口失活、切图、缩放或取消参数输入时直接退出；
     // HSL 与曲线目标调整是持久拖动模式，这些场景仅取消在途拖动/采样，保持模式开启。
     internal bool ExitsOnInputCancel => activeMode is
         CanvasProbeMode.WhiteBalance or
-        CanvasProbeMode.PointColor;
+        CanvasProbeMode.PointColor or
+        CanvasProbeMode.MaskLuminanceRange or
+        CanvasProbeMode.MaskColorRange;
 
     internal static CanvasProbeMode ModeForTool(EditorAdjustmentTool tool) => tool switch
     {

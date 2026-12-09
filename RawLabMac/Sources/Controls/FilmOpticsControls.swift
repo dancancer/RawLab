@@ -11,6 +11,11 @@ struct MacFilmOpticsControls: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
     let kind: Kind
+    var onReset: (() -> Void)? = nil
+
+    private var tool: EditorAdjustmentTool {
+        kind.isHalation ? .halation : .bloom
+    }
 
     private var parameters: [FilmOpticsParameter] {
         FilmOpticsParameter.allCases.filter { $0.isHalation == kind.isHalation }
@@ -31,8 +36,13 @@ struct MacFilmOpticsControls: View {
                 Spacer(minLength: 0)
                 Button {
                     ParameterValueField.cancelPendingInputs()
-                    if kind.isHalation { model.settings.filmOpticsSettings.resetHalation() }
-                    else { model.settings.filmOpticsSettings.resetBloom() }
+                    if let onReset {
+                        onReset()
+                    } else if kind.isHalation {
+                        model.settings.filmOpticsSettings.resetHalation()
+                    } else {
+                        model.settings.filmOpticsSettings.resetBloom()
+                    }
                 } label: {
                     Image(systemName: "arrow.counterclockwise").frame(width: 28, height: 28)
                 }.buttonStyle(.borderless)
@@ -44,7 +54,10 @@ struct MacFilmOpticsControls: View {
             ForEach(parameters) { parameter in
                 ParameterRow(title: parameter.title, value: Binding(
                     get: { model.settings.filmOpticsSettings[keyPath: parameter.keyPath] },
-                    set: { model.settings.setFilmOptics(parameter, to: $0) }
+                    set: {
+                        model.promoteActiveAdjustmentTool(tool)
+                        model.settings.setFilmOptics(parameter, to: $0)
+                    }
                 ), range: parameter.range, defaultValue: parameter.defaultValue,
                 identifier: "effects.value.\(parameter.rawValue)",
                 onEditingChanged: model.setInteracting, compact: true)

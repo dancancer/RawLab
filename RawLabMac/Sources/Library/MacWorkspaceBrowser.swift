@@ -11,6 +11,12 @@ struct MacWorkspaceLibrary: View {
     let open: (URL) -> Void
     let canApplySettings: Bool
     let applySettings: (URL, Bool) -> Void
+    var canCopySettings = false
+    var copySettings: () -> Void = {}
+    var canPasteSettings = false
+    var pasteSettings: ([URL]) -> Void = { _ in }
+    var canAddToCollection = false
+    var addToCollection: ([URL]) -> Void = { _ in }
     @State private var dropTarget = false
 
     var body: some View {
@@ -60,7 +66,10 @@ struct MacWorkspaceLibrary: View {
     @ViewBuilder private var photoContent: some View {
         if let folder = navigation.folder, let location = navigation.location {
             WorkspacePhotoGrid(library: library, folder: folder, location: location, navigation: navigation, selected: selected, grid: false,
-                open: open, canApplySettings: canApplySettings, applySettings: applySettings)
+                open: open, canApplySettings: canApplySettings, applySettings: applySettings,
+                canCopySettings: canCopySettings, copySettings: copySettings,
+                canPasteSettings: canPasteSettings, pasteSettings: pasteSettings,
+                canAddToCollection: canAddToCollection, addToCollection: addToCollection)
                 .id(location)
         } else {
             Spacer(minLength: 0)
@@ -156,6 +165,12 @@ struct MacWorkspaceSelection: View {
     let canAdd: Bool
     let onAdd: ([URL]) -> Void
     let showTree: () -> Void
+    var canApplySettings = false
+    var applySettingsToTargets: ([URL]) -> Void = { _ in }
+    var canCopySettings = false
+    var copySettings: () -> Void = {}
+    var canPasteSettings = false
+    var pasteSettings: ([URL]) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -163,7 +178,12 @@ struct MacWorkspaceSelection: View {
                 WorkspacePhotoHeader(library: library, navigation: navigation, selected: selected, showTree: showTree)
                 Divider()
                 WorkspacePhotoGrid(library: library, folder: folder, location: location, navigation: navigation, selected: selected,
-                    grid: true, open: open).id(location)
+                    grid: true, open: open,
+                    canApplySettings: canApplySettings,
+                    applySettingsToTargets: applySettingsToTargets,
+                    canCopySettings: canCopySettings, copySettings: copySettings,
+                    canPasteSettings: canPasteSettings, pasteSettings: pasteSettings,
+                    canAddToCollection: canAdd, addToCollection: onAdd).id(location)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "square.grid.2x2").font(.largeTitle).foregroundStyle(.secondary)
@@ -266,6 +286,13 @@ private struct WorkspacePhotoGrid: View {
     let open: (URL) -> Void
     var canApplySettings = false
     var applySettings: (URL, Bool) -> Void = { _, _ in }
+    var applySettingsToTargets: (([URL]) -> Void)? = nil
+    var canCopySettings = false
+    var copySettings: () -> Void = {}
+    var canPasteSettings = false
+    var pasteSettings: ([URL]) -> Void = { _ in }
+    var canAddToCollection = false
+    var addToCollection: ([URL]) -> Void = { _ in }
     @State private var firstVisible: URL?
 
     var body: some View {
@@ -353,11 +380,29 @@ private struct WorkspacePhotoGrid: View {
             .accessibilityAddTraits(checked || active ? .isSelected : [])
             .accessibilityIdentifier("workspace.photo.\(url.lastPathComponent)")
             .contextMenu {
-                if grid { Button(L10n.text("单张微调")) { open(url) } }
-                Button(L10n.text("在 Finder 中打开")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                if !grid {
-                    Button(L10n.text("应用当前设置")) { applySettings(url, false) }.disabled(!canApplySettings)
+                let batchTargets = (grid && checked && navigation.selection.count > 1) ? navigation.selection : [url]
+                if grid {
+                    Button(L10n.text("单张微调")) { open(url) }
+                } else {
+                    Button(L10n.text("打开照片")) { open(url) }.disabled(active)
                 }
+                Divider()
+                Button(L10n.text("复制调整…"), action: copySettings)
+                    .disabled(!active || !canCopySettings)
+                Button(L10n.text("粘贴调整…")) { pasteSettings(batchTargets) }
+                    .disabled(!canPasteSettings)
+                if let applySettingsToTargets {
+                    let hasOtherTargets = batchTargets.contains { $0.standardizedFileURL != selected?.standardizedFileURL }
+                    Button(L10n.text("应用当前设置")) { applySettingsToTargets(batchTargets) }
+                        .disabled(!canApplySettings || !hasOtherTargets)
+                } else {
+                    Button(L10n.text("应用当前设置")) { applySettings(url, false) }
+                        .disabled(!canApplySettings || active)
+                }
+                Divider()
+                Button(L10n.text("加入选片集合")) { addToCollection(batchTargets) }
+                    .disabled(!canAddToCollection)
+                Button(L10n.text("在 Finder 中打开")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
     }
 }

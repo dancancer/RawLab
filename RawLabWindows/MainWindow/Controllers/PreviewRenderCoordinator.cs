@@ -26,7 +26,8 @@ internal sealed record RenderWork(
     HslProbeWork? Probe = null,
     long SourceGeneration = 0,
     long LookGeneration = 0,
-    WbProbeWork? WbProbe = null);
+    WbProbeWork? WbProbe = null,
+    bool LookDegraded = false);
 
 internal sealed record EmbeddedWork(string Path, long Revision);
 
@@ -86,7 +87,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         Action<RenderWork?, AdjustmentSnapshot?, HslTargetRevision?> SetHslAccepted,
         Action<(int Width, int Height)> SetSourceNativeSize,
         Action<string> CacheCurrentPhotoPreview,
-        Action<string> SetAcceptedPhotoPreviewResources,
+        Action<string?> SetAcceptedPhotoPreviewResources,
         Func<int> GetViewportSourceWidth,
         Action<int, int> SetViewportSourceSize,
         Func<int> GetCanvasPreviewLongEdge,
@@ -134,6 +135,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     private BitmapSource? openingPreview;
     private int previewLongEdge = 2000, requestedPreviewLongEdge = 2000;
     private bool previewDeferred;
+    private bool lookDegraded;
     private long quietViewportRevision = -1;
     private bool clipping;
     private (BitmapSource Source, BitmapSource Mask)? clippingOverlay;
@@ -175,6 +177,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
     internal int PreviewLongEdge { get => previewLongEdge; set => previewLongEdge = value; }
     internal int RequestedPreviewLongEdge { get => requestedPreviewLongEdge; set => requestedPreviewLongEdge = value; }
     internal bool PreviewDeferred { get => previewDeferred; set => previewDeferred = value; }
+    internal bool LookDegraded => lookDegraded;
+    internal void ClearLookDegraded() => lookDegraded = false;
     internal long QuietViewportRevision { get => quietViewportRevision; set => quietViewportRevision = value; }
     internal bool Compare => view.Enabled;
     internal bool Swipe => view.Enabled && view.PreferredMode == ComparisonMode.Wipe;
@@ -454,6 +458,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         neutralResult = null;
         previewLongEdge = requestedPreviewLongEdge = 2000;
         previewDeferred = false;
+        lookDegraded = false;
         openingPreview = placeholder;
         result = null;
         clippingOverlay = null;
@@ -568,15 +573,9 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         }
         var lut = host.GetLut();
         EnsureLookWatch(settings.IsHDREditing ? null : lut, host.IsClosing, host.DispatchUi, host.RefreshControls);
-        if (!lookAvailability.IsAvailable(settings.IsHDREditing, lut))
-        {
-            host.SetExactReady(false);
-            host.SetRenderFailed(true);
-            host.RefreshRenderLabels();
-            host.SetStatus(() => Loc.Text("上次使用的外观不可用，请重新选择或导入外观。"), true);
-            host.UpdateBusy();
-            return;
-        }
+        var lookAvailable = lookAvailability.IsAvailable(settings.IsHDREditing, lut);
+        var degradeMissingSdrLook = !settings.IsHDREditing && !lookAvailable;
+        lookDegraded = degradeMissingSdrLook;
         var lookGeneration = lookAvailability.Generation;
         host.SetRenderFailed(false);
         var proxy = host.IsInteracting() || initialPreview;
@@ -617,7 +616,8 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             source,
             settings.ActiveAIDenoise ? host.GetAiJob().Identity : null,
             SourceGeneration: sourceGeneration,
-            LookGeneration: lookGeneration));
+            LookGeneration: lookGeneration,
+            LookDegraded: degradeMissingSdrLook));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
         if (!quiet) host.SetStatus(() => host.IsInteracting() ? Loc.Text("正在生成交互预览…") : Loc.Text("正在显影…"), false);
@@ -663,38 +663,55 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                 if (w.Probe is { } probe)
                 {
                     var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
-                    hslSample = activeEngine.SampleHsl(w.File, w.Settings, w.Lut, w.Edge, w.Interactive, probe.Revision, probe.Point.X, probe.Point.Y);
+                    var probeLut = (!w.Settings.IsHDREditing && (w.LookDegraded || !LookAvailabilityTracker.ProbeExists(false, w.Lut))) ? null : w.Lut;
+                    hslSample = activeEngine.SampleHsl(w.File, w.Settings, probeLut, w.Edge, w.Interactive, probe.Revision, probe.Point.X, probe.Point.Y);
                     return ((RenderedImage?)null, (RenderedImage?)null);
                 }
                 if (w.WbProbe is { } wbProbe)
                 {
                     var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
-                    wbSample = activeEngine.SampleWhiteBalance(w.File, w.Settings, w.Lut, w.Edge, wbProbe.Point.X, wbProbe.Point.Y);
+                    var probeLut = (!w.Settings.IsHDREditing && (w.LookDegraded || !LookAvailabilityTracker.ProbeExists(false, w.Lut))) ? null : w.Lut;
+                    wbSample = activeEngine.SampleWhiteBalance(w.File, w.Settings, probeLut, w.Edge, wbProbe.Point.X, wbProbe.Point.Y);
                     return ((RenderedImage?)null, (RenderedImage?)null);
                 }
                 beforeRenderSource = ViewSourceState.TryReadIdentity(w.File);
                 workerLookAvailable = LookAvailabilityTracker.ProbeExists(w.Settings.IsHDREditing, w.Lut);
+                var effectiveDegraded = !w.Settings.IsHDREditing && (w.LookDegraded || !workerLookAvailable);
+                var effectiveLut = effectiveDegraded ? null : w.Lut;
                 try
                 {
+                    if (!effectiveDegraded)
+                    {
+                        try
+                        {
+                            thumbnailResources = EditedPhotoPreviewKey.ResourceFingerprint(
+                                w.Settings.Capture(),
+                                w.Lut,
+                                thumbnailAIBackend,
+                                thumbnailAIDevice,
+                                appPaths.HdrLooksDirectory,
+                                appPaths.HdrCameraProfilesDirectory,
+                                modelDirectory);
+                        }
+                        catch { }
+                    }
+                    PreviewFrame RenderWithLut(string? lutToRender)
+                    {
+                        if (RenderPreviewHook != null)
+                            return RenderPreviewHook(w.File, w.Settings, lutToRender, w.Edge, w.Interactive, w.Compare, renderStarted);
+                        var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
+                        return activeEngine.RenderPreview(w.File, w.Settings, lutToRender, w.Edge, w.Interactive, w.Compare, clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel);
+                    }
+                    PreviewFrame frame;
                     try
                     {
-                        thumbnailResources = EditedPhotoPreviewKey.ResourceFingerprint(
-                            w.Settings.Capture(),
-                            w.Lut,
-                            thumbnailAIBackend,
-                            thumbnailAIDevice,
-                            appPaths.HdrLooksDirectory,
-                            appPaths.HdrCameraProfilesDirectory,
-                            modelDirectory);
+                        frame = RenderWithLut(effectiveLut);
                     }
-                    catch { }
-                    PreviewFrame frame;
-                    if (RenderPreviewHook != null)
-                        frame = RenderPreviewHook(w.File, w.Settings, w.Lut, w.Edge, w.Interactive, w.Compare, renderStarted);
-                    else
+                    catch (FileNotFoundException) when (!w.Settings.IsHDREditing && effectiveLut != null && !File.Exists(effectiveLut))
                     {
-                        var activeEngine = EnsureRenderEngine(appPaths, modelDirectory, aiDiagnostics, w.GpuMode, w.AIIdentity?.DeviceID ?? "");
-                        frame = activeEngine.RenderPreview(w.File, w.Settings, w.Lut, w.Edge, w.Interactive, w.Compare, clipping: false, renderStarted: renderStarted, shouldCancel: shouldCancel);
+                        workerLookAvailable = false;
+                        thumbnailResources = null;
+                        frame = RenderWithLut(null);
                     }
                     return (frame.Neutral, frame.Result);
                 }
@@ -755,8 +772,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     }
                 }
             }
-            if (sameOpenFile && !work.Settings.IsHDREditing && !workerLookAvailable && work.Lut == currentLut && failure == null)
-                failure = new FileNotFoundException(Loc.Text("上次使用的外观不可用，请重新选择或导入外观。"), work.Lut);
             var effectiveSource = ViewSourceState.ResolveWorkerFrameSource(
                 work.Source, beforeRenderSource, afterRenderSource,
                 sameOpenFile ? CurrentViewSource(currentFile, currentOpenRevision) : null, sameOpenFile);
@@ -863,9 +878,16 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         renderedGpuMode = previousGpuMode;
                         throw;
                     }
+                    var frameDegraded = !work.Settings.IsHDREditing &&
+                        (work.LookDegraded || !workerLookAvailable || !lookAvailability.IsAvailable(false, currentLut));
+                    lookDegraded = frameDegraded;
                     var exact = current && !work.Interactive && !host.IsTransformActive();
                     host.SetExactReady(exact);
-                    if (exact && thumbnailResources != null)
+                    if (frameDegraded)
+                    {
+                        host.SetAcceptedPhotoPreviewResources(null);
+                    }
+                    else if (exact && thumbnailResources != null)
                     {
                         host.SetAcceptedPhotoPreviewResources(thumbnailResources);
                         host.CacheCurrentPhotoPreview(thumbnailResources);
@@ -883,9 +905,16 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         work, current, failure, currentFile, host.IsInteracting(),
                         host.IsPreviewResizeEnabled(), host.IsSyncing(), host.IsClosing(),
                         host.IsExporting(), host.GetCanvasPreviewLongEdge());
-                    Func<string> cleanPreviewStatus = () => $"{(work.Interactive ? Loc.Text("交互预览") : work.Edge == 0 ? Loc.Text("原尺寸") : Loc.Text("预览"))} {rendered.PixelWidth} × {rendered.PixelHeight} · {Path.GetFileName(work.File)}";
-                    var status = host.DeliverRenderNotices(work.OpenRevision, host.GetEditRevision(), isSettledFrame, cleanPreviewStatus);
-                    host.SetStatus(status, false);
+                    if (frameDegraded)
+                    {
+                        host.SetStatus(() => Loc.Text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"), true);
+                    }
+                    else
+                    {
+                        Func<string> cleanPreviewStatus = () => $"{(work.Interactive ? Loc.Text("交互预览") : work.Edge == 0 ? Loc.Text("原尺寸") : Loc.Text("预览"))} {rendered.PixelWidth} × {rendered.PixelHeight} · {Path.GetFileName(work.File)}";
+                        var status = host.DeliverRenderNotices(work.OpenRevision, host.GetEditRevision(), isSettledFrame, cleanPreviewStatus);
+                        host.SetStatus(status, false);
+                    }
                     if (current) host.RecordPhotoImport(work.File);
                     if (exact) host.RecordExactPreviewBreadcrumb(rendered);
                     host.RefreshControls();

@@ -3,7 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Automation;
 
 namespace RawLab.Windows;
-public enum PhotoEffectTool { Vignette, Grain }
+
 public partial class PhotoEffectsPanel : UserControl
 {
     private PhotoEffectsSettings value=new();
@@ -11,10 +11,17 @@ public partial class PhotoEffectsPanel : UserControl
     private PhotoEffectTool tool;
     private bool hdrEditing;
     private bool syncing;
+    private object? sourceIdentity;
+    private bool wasGrainFineModified;
     private readonly Dictionary<PhotoEffectParameter,ParameterRow> rows=[];
     private readonly ParameterRow[] halationRows=[new(),new(),new(),new()];
     private readonly ParameterRow[] bloomRows=[new(),new(),new()];
     internal IReadOnlyDictionary<PhotoEffectParameter,ParameterRow> Rows => rows;
+    public static bool HasNonDefaultGrainFineAdjustments(PhotoEffectsSettings settings, bool isHdrEditing) =>
+        settings.GrainSize != 25 ||
+        settings.GrainRoughness != 50 ||
+        (!isHdrEditing && settings.GrainToneCurve != GrainToneCurve.Legacy);
+
     // ┌─ 每个参数行的完整翻译键，按 PhotoEffectParameter 顺序：行标题、读屏名、重置按钮、数值框 ─┐
     // └─ 键全部是字面量，目录检查能逐个核对；不在运行时拼接 ──────────────────────────────────┘
     private sealed record RowKeys(string Title,string Name,string Reset,string Number);
@@ -47,7 +54,14 @@ public partial class PhotoEffectsPanel : UserControl
         {
             var row=new ParameterRow();rows[spec.Id]=row;
             AutomationProperties.SetAutomationId(row.Slider,spec.Id.ToString());
-            (spec.Id==PhotoEffectParameter.VignetteAmount ? VignetteParameters : spec.IsVignette ? VignetteFineParameters : GrainRows).Children.Add(row);
+            var container = spec.Id == PhotoEffectParameter.VignetteAmount
+                ? VignetteParameters
+                : spec.IsVignette
+                    ? VignetteFineParameters
+                    : spec.Id == PhotoEffectParameter.GrainAmount
+                        ? GrainRows
+                        : GrainFineRows;
+            container.Children.Add(row);
             row.Changed+=(number,dragging)=>{
                 if(syncing || !IsEnabled)return;
                 var next=new Adjustments{Effects=value};
@@ -59,6 +73,7 @@ public partial class PhotoEffectsPanel : UserControl
         for(var i=0;i<halationSpecs.Length;++i)
         {
             var idx=i;var row=halationRows[idx];
+            AutomationProperties.SetAutomationId(row.Slider, $"Halation.{idx}");
             HalationParameters.Children.Add(row);
             row.Changed+=(number,dragging)=>{
                 if(syncing || !IsEnabled || hdrEditing)return;
@@ -70,6 +85,7 @@ public partial class PhotoEffectsPanel : UserControl
         for(var i=0;i<bloomSpecs.Length;++i)
         {
             var idx=i;var row=bloomRows[idx];
+            AutomationProperties.SetAutomationId(row.Slider, $"Bloom.{idx}");
             BloomParameters.Children.Add(row);
             row.Changed+=(number,dragging)=>{
                 if(syncing || !IsEnabled || hdrEditing)return;
@@ -80,19 +96,31 @@ public partial class PhotoEffectsPanel : UserControl
         }
         VignetteDetails.Expanded+=(_,_)=>RefreshResetVisibility();
         VignetteDetails.Collapsed+=(_,_)=>RefreshResetVisibility();
-        HalationExpander.Expanded+=(_,_)=>RefreshResetVisibility();
-        HalationExpander.Collapsed+=(_,_)=>RefreshResetVisibility();
-        BloomExpander.Expanded+=(_,_)=>RefreshResetVisibility();
-        BloomExpander.Collapsed+=(_,_)=>RefreshResetVisibility();
         Refresh(value,tool,filmOptics,hdrEditing);
     }
-    public void Refresh(PhotoEffectsSettings settings,PhotoEffectTool selected,FilmOpticsSettings? optics=null,bool isHdrEditing=false)
+    public void Refresh(PhotoEffectsSettings settings,PhotoEffectTool selected,FilmOpticsSettings? optics=null,bool isHdrEditing=false,object? identity=null)
     {
-        syncing=true;value=settings;tool=selected;hdrEditing=isHdrEditing;
+        syncing=true;
+        var fineModified=HasNonDefaultGrainFineAdjustments(settings,isHdrEditing);
+        if(identity!=null && !Equals(sourceIdentity,identity))
+        {
+            sourceIdentity=identity;
+            wasGrainFineModified=fineModified;
+            GrainDetails.IsExpanded=fineModified;
+        }
+        else if(fineModified!=wasGrainFineModified)
+        {
+            wasGrainFineModified=fineModified;
+            if(fineModified && !GrainDetails.IsExpanded)
+                GrainDetails.IsExpanded=true;
+        }
+        value=settings;tool=selected;hdrEditing=isHdrEditing;
         if(optics!=null) filmOptics=optics;
         VignetteParameters.Visibility=VignetteDetails.Visibility=selected==PhotoEffectTool.Vignette ? Visibility.Visible : Visibility.Collapsed;
         GrainParameters.Visibility=selected==PhotoEffectTool.Grain ? Visibility.Visible : Visibility.Collapsed;
-        GrainOptions.Visibility=FilmOpticsSurface.Visibility=(selected==PhotoEffectTool.Grain && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
+        GrainFormatPanel.Visibility=GrainCurvePanel.Visibility=(selected==PhotoEffectTool.Grain && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
+        HalationParameters.Visibility=(selected==PhotoEffectTool.Halation && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
+        BloomParameters.Visibility=(selected==PhotoEffectTool.Bloom && !hdrEditing) ? Visibility.Visible : Visibility.Collapsed;
         GrainToneCurveBox.SelectedIndex=value.GrainToneCurve==GrainToneCurve.NegativeAsymmetric ? 1 : 0;
         GrainFormatPresetBox.SelectedIndex=(int)value.GrainFormatPreset;
         RefreshResetVisibility();
@@ -120,8 +148,6 @@ public partial class PhotoEffectsPanel : UserControl
             bloomRows[i].Refresh(Loc.Text(spec.Title),new(spec.Min,spec.Max),spec.Get(filmOptics),spec.DefaultValue,"",i==0 || filmOptics.BloomAmount>0);
             AutomationProperties.SetName(bloomRows[i].Slider,Loc.Text(spec.Name));
         }
-        ResetHalationButton.IsEnabled=!filmOptics.IsHalationDefault;
-        ResetBloomButton.IsEnabled=!filmOptics.IsBloomDefault;
         syncing=false;
     }
     // The row names come from Loc.Text inside Refresh and the panel refresh is gated on tool selection,
@@ -139,27 +165,20 @@ public partial class PhotoEffectsPanel : UserControl
     {
         if(syncing || !IsEnabled || hdrEditing || GrainFormatPresetBox.SelectedIndex is < 0 or > 2)return;
         var preset=(GrainFormatPreset)GrainFormatPresetBox.SelectedIndex;
-        if(preset!=value.GrainFormatPreset) Publish(value.ApplyGrainFormatPreset(preset));
+        if(preset!=value.GrainFormatPreset)
+        {
+            var next=value.ApplyGrainFormatPreset(preset);
+            wasGrainFineModified=HasNonDefaultGrainFineAdjustments(next,hdrEditing);
+            Publish(next);
+        }
     }
     private void RefreshResetVisibility()
     {
-        var showVignetteResets=tool==PhotoEffectTool.Grain || VignetteDetails.IsExpanded;
-        ResetGroupButton.Visibility=showVignetteResets ? Visibility.Visible : Visibility.Collapsed;
-        HalationParameters.Visibility=HalationExpander.IsExpanded ? Visibility.Visible : Visibility.Collapsed;
-        BloomParameters.Visibility=BloomExpander.IsExpanded ? Visibility.Visible : Visibility.Collapsed;
-        ResetHalationButton.Visibility=HalationExpander.IsExpanded ? Visibility.Visible : Visibility.Collapsed;
-        ResetBloomButton.Visibility=BloomExpander.IsExpanded ? Visibility.Visible : Visibility.Collapsed;
+        var showReset=tool!=PhotoEffectTool.Vignette || VignetteDetails.IsExpanded;
+        ResetGroupButton.Visibility=showReset ? Visibility.Visible : Visibility.Collapsed;
     }
     private void ResetGroupClicked(object sender,RoutedEventArgs e)
     {
         if(!syncing && IsEnabled)ResetRequested?.Invoke();
-    }
-    private void ResetHalationClicked(object sender,RoutedEventArgs e)
-    {
-        if(!syncing && IsEnabled && !hdrEditing) PublishOptics(filmOptics.ResetHalation());
-    }
-    private void ResetBloomClicked(object sender,RoutedEventArgs e)
-    {
-        if(!syncing && IsEnabled && !hdrEditing) PublishOptics(filmOptics.ResetBloom());
     }
 }

@@ -126,6 +126,8 @@ set(CORE_SOURCES
     src/core/photo_sharpen_v2.cpp
     src/core/photo_defringe.cpp
     src/core/photo_film_optics.cpp
+    src/core/photo_local_masks.cpp
+    src/core/photo_spot_heal.cpp
     src/core/photo_tone_curve.cpp
     src/core/white_balance.cpp
     src/core/preview_exposure.cpp
@@ -234,6 +236,8 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/dump_metal_shaders.cpp"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_metal_shaders.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_spatial_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_spot_heal_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_local_masks_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_film_optics_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
@@ -1548,7 +1552,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
-            src/core/photo_film_optics.cpp src/core/photo_geometry.cpp)
+            src/core/photo_film_optics.cpp src/core/photo_local_masks.cpp src/core/photo_spot_heal.cpp
+            src/core/photo_geometry.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
@@ -2334,6 +2339,47 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core hdr recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME local_masks_contract
+        SOURCES tests/local_masks_contract_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME spot_heal_engine
+        SOURCES tests/spot_heal_engine_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME local_masks_engine
+        SOURCES tests/local_masks_engine_tests.cpp
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME spot_heal_gpu
+        SOURCES tests/spot_heal_gpu_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS gpu spot_heal ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME local_masks_gpu
+        SOURCES tests/local_masks_gpu_tests.cpp
+        INCLUDES src tests third_party
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME f16_core_consolidation

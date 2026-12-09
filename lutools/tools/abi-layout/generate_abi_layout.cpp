@@ -918,6 +918,22 @@ int main() {
             },
         },
         {
+            "sony2fuji_mask_overlay_options_v1",
+            sizeof(sony2fuji_mask_overlay_options_v1),
+            {
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, version),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, struct_size),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, layer_index),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, layer_id),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, opacity),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, tint_r),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, tint_g),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, tint_b),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, apply_geometry),
+                ABI_FIELD(sony2fuji_mask_overlay_options_v1, reserved0),
+            },
+        },
+        {
             "sony2fuji_gpu_surface_desc_v1",
             sizeof(sony2fuji_gpu_surface_desc_v1),
             {

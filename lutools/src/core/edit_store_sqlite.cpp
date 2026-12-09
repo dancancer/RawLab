@@ -864,6 +864,16 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         s["masterRecipeSettingsVersion"] = hasMasterRecipe ? 2 : 3;
     }
 
+    if (s.contains("localMasks") && s.at("localMasks").is_null()) {
+        s.erase("localMasks");
+    }
+    if (s.contains("spotHeal") && s.at("spotHeal").is_null()) {
+        s.erase("spotHeal");
+    }
+    if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
+        s.erase("schemaVersion");
+    }
+
     static const std::unordered_set<std::string> kKnownAppleSettings = {
         "settingsVersion", "processing", "x3fMode", "exposureMode", "exposure",
         "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
@@ -873,7 +883,8 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         "hdrCameraAI", "hdr", "proRAWDecodeVersion", "toneControls", "atmosphere",
         "toneCurveConfig", "colorGrading", "hsl", "photoEffects", "lensCorrection",
         "geometry", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
-        "sharpenV2", "filmOptics", "supportsRawNoiseReduction", "masterRecipeID",
+        "sharpenV2", "filmOptics", "localMasks", "spotHeal", "schemaVersion",
+        "supportsRawNoiseReduction", "masterRecipeID",
         "masterRecipeSettingsVersion", "lutID", "lutStrength",
     };
     for (const auto& kv : inSettings.items()) {
@@ -1077,6 +1088,15 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("BwMixer")) s["bwMixer"] = inSettings.at("BwMixer");
     if (inSettings.contains("SharpenV2")) s["sharpenV2"] = inSettings.at("SharpenV2");
     if (inSettings.contains("FilmOptics")) s["filmOptics"] = inSettings.at("FilmOptics");
+    if (inSettings.contains("LocalMasks") && !inSettings.at("LocalMasks").is_null()) {
+        s["localMasks"] = inSettings.at("LocalMasks");
+    }
+    if (inSettings.contains("SpotHeal") && !inSettings.at("SpotHeal").is_null()) {
+        s["spotHeal"] = inSettings.at("SpotHeal");
+    }
+    if (inSettings.contains("SchemaVersion") && !inSettings.at("SchemaVersion").is_null()) {
+        s["schemaVersion"] = inSettings.at("SchemaVersion");
+    }
     if (inSettings.contains("HDR")) s["hdr"] = inSettings.at("HDR");
 
     static const std::unordered_set<std::string> kKnownWinSettings = {
@@ -1086,6 +1106,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
         "Processing", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
+        "LocalMasks", "SpotHeal", "SchemaVersion",
         "ProRAWDecodeVersion",
     };
     for (const auto& kv : inSettings.items()) {
@@ -1202,6 +1223,9 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("bwMixer")) s["bwMixer"] = sIn.at("bwMixer");
         if (sIn.contains("sharpenV2")) s["sharpenV2"] = sIn.at("sharpenV2");
         if (sIn.contains("filmOptics")) s["filmOptics"] = sIn.at("filmOptics");
+        if (sIn.contains("localMasks") && !sIn.at("localMasks").is_null()) s["localMasks"] = sIn.at("localMasks");
+        if (sIn.contains("spotHeal") && !sIn.at("spotHeal").is_null()) s["spotHeal"] = sIn.at("spotHeal");
+        if (sIn.contains("schemaVersion") && !sIn.at("schemaVersion").is_null()) s["schemaVersion"] = sIn.at("schemaVersion");
         if (sIn.contains("hdr")) s["hdr"] = sIn.at("hdr");
         if (sIn.contains("proRAWDecodeVersion")) s["proRAWDecodeVersion"] = sIn.at("proRAWDecodeVersion");
         if (sIn.contains("sdrSnapshot")) s["sdrSnapshot"] = sIn.at("sdrSnapshot");
@@ -1214,6 +1238,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
             "hdr", "sdrSnapshot", "proRAWDecodeVersion", "atmosphere", "cameraCalibration",
             "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+            "localMasks", "spotHeal", "schemaVersion",
         };
         for (const auto& kv : sIn.items()) {
             if (kKnownAndroid.find(kv.key()) == kKnownAndroid.end()) {
@@ -1646,6 +1671,15 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         if (inSettings.contains("bwMixer")) winSettings["BwMixer"] = inSettings.at("bwMixer");
         if (inSettings.contains("sharpenV2")) winSettings["SharpenV2"] = inSettings.at("sharpenV2");
         if (inSettings.contains("filmOptics")) winSettings["FilmOptics"] = inSettings.at("filmOptics");
+        if (inSettings.contains("localMasks") && !inSettings.at("localMasks").is_null()) {
+            winSettings["LocalMasks"] = inSettings.at("localMasks");
+        }
+        if (inSettings.contains("spotHeal") && !inSettings.at("spotHeal").is_null()) {
+            winSettings["SpotHeal"] = inSettings.at("spotHeal");
+        }
+        if (inSettings.contains("schemaVersion") && !inSettings.at("schemaVersion").is_null()) {
+            winSettings["SchemaVersion"] = inSettings.at("schemaVersion");
+        }
         if (inSettings.contains("hdr")) winSettings["HDR"] = inSettings.at("hdr");
     }
 
@@ -1654,6 +1688,43 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         {"Settings", std::move(winSettings)},
         {"Look", std::move(lookVal)},
     };
+}
+
+void stripKnownWave2UnknownSettings(Json& unknownSlices, bool isWindows) {
+    if (!unknownSlices.is_object() || !unknownSlices.contains("settings") ||
+        !unknownSlices.at("settings").is_object()) {
+        return;
+    }
+    Json& unkSettings = unknownSlices.at("settings");
+    if (isWindows) {
+        unkSettings.erase("LocalMasks");
+        unkSettings.erase("SpotHeal");
+        unkSettings.erase("SchemaVersion");
+    } else {
+        unkSettings.erase("localMasks");
+        unkSettings.erase("spotHeal");
+        unkSettings.erase("schemaVersion");
+    }
+    if (unkSettings.empty()) {
+        unknownSlices.erase("settings");
+    }
+}
+
+void mergeUnknownSlices(Json& dst, const Json& src) {
+    if (!src.is_object()) return;
+    for (const auto& kv : src.items()) {
+        if ((kv.key() == "settings" || kv.key() == "record") &&
+            kv.value().is_object() &&
+            dst.contains(kv.key()) &&
+            dst.at(kv.key()).is_object()) {
+            Json& dstSub = dst.at(kv.key());
+            for (const auto& subKv : kv.value().items()) {
+                dstSub[subKv.key()] = subKv.value();
+            }
+        } else {
+            dst[kv.key()] = kv.value();
+        }
+    }
 }
 
 } // namespace
@@ -3920,7 +3991,8 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
     if (input.contains("Settings") && input.at("Settings").is_object()) {
         auto [canon, unk] = canonicalizeWindowsRecord(input);
         canonicalState = std::move(canon);
-        if (unknownSlices.empty()) unknownSlices = std::move(unk);
+        stripKnownWave2UnknownSettings(unknownSlices, true);
+        mergeUnknownSlices(unknownSlices, unk);
         platKind = "windows";
     } else if (input.contains("state") && input.at("state").is_object()) {
         auto [canon, unk] = canonicalizeAppleState(input.at("state"), platform_ == StorePlatform::IOS);
@@ -3930,20 +4002,19 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
                 unk["record_" + kv.key()] = kv.value();
             }
         }
-        if (!unk.empty()) {
-            for (const auto& kv : unk.items()) unknownSlices[kv.key()] = kv.value();
-        }
+        stripKnownWave2UnknownSettings(unknownSlices, false);
+        mergeUnknownSlices(unknownSlices, unk);
         platKind = (platform_ == StorePlatform::IOS) ? "ios" : "macos";
         if (auto u = parseUpdatedAtMs(input.at("state")); u.has_value()) updatedAtMs = *u;
     } else if (input.contains("settings") && input.at("settings").is_object()) {
         auto [canon, unk] = canonicalizeAppleState(input, platform_ == StorePlatform::IOS);
         canonicalState = std::move(canon);
-        if (!unk.empty()) {
-            for (const auto& kv : unk.items()) unknownSlices[kv.key()] = kv.value();
-        }
+        stripKnownWave2UnknownSettings(unknownSlices, false);
+        mergeUnknownSlices(unknownSlices, unk);
         if (auto u = parseUpdatedAtMs(input); u.has_value()) updatedAtMs = *u;
     } else {
         canonicalState = input;
+        stripKnownWave2UnknownSettings(unknownSlices, platform_ == StorePlatform::Windows);
     }
 
     const std::string lookupKey = makeLookupKey(photoKey, platform_);

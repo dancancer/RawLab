@@ -6,13 +6,76 @@ struct PhotoViewport: Equatable {
     private(set) var pixelMode = false
     var focus = CGPoint(x: 0.5, y: 0.5)
     mutating func fit() { self = PhotoViewport() }
-    mutating func actualPixels() { magnification = 1; pixelMode = true }
+    mutating func actualPixels(anchor: CGPoint? = nil) {
+        magnification = 1
+        pixelMode = true
+        if let anchor, anchor.x.isFinite, anchor.y.isFinite {
+            focus = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
+        }
+    }
     mutating func toggleActualPixels(anchor: CGPoint? = nil) {
         if pixelMode || magnification != 1 { fit() }
         else {
-            actualPixels()
-            if let anchor, anchor.x.isFinite, anchor.y.isFinite {
-                focus = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
+            actualPixels(anchor: anchor)
+        }
+    }
+    func effectiveZoom(fitRatio: CGFloat = 1) -> CGFloat {
+        let scale = pixelMode && fitRatio.isFinite && fitRatio > 0 ? fitRatio : 1
+        return magnification * scale
+    }
+    func isZoomed(fitRatio: CGFloat = 1) -> Bool {
+        if fitRatio.isFinite && fitRatio > 0 {
+            return effectiveZoom(fitRatio: fitRatio) > 1.005
+        }
+        return pixelMode || magnification > 1.005
+    }
+    mutating func zoomClampedToFit(by multiplier: CGFloat, anchor: CGPoint? = nil, fitRatio: CGFloat = 1) {
+        guard multiplier.isFinite, multiplier > 0 else { return }
+        let scale = pixelMode && fitRatio.isFinite && fitRatio > 0 ? fitRatio : 1
+        let oldEffective = magnification * scale
+        let maxEffective = max(16, scale * 16)
+        let rawEffective = oldEffective * multiplier
+        if multiplier < 1 {
+            if pixelMode && scale < 1 {
+                if rawEffective <= scale * 1.005 {
+                    magnification = 1
+                    focus = CGPoint(x: 0.5, y: 0.5)
+                    return
+                }
+                let nextEffective = min(maxEffective, rawEffective)
+                focus = Self.zoomOutFocus(from: focus, oldEffectiveZoom: oldEffective, newEffectiveZoom: nextEffective)
+                magnification = nextEffective / scale
+                return
+            }
+            if rawEffective <= 1.005 {
+                fit()
+                return
+            }
+            let nextEffective = min(maxEffective, rawEffective)
+            focus = Self.zoomOutFocus(from: focus, oldEffectiveZoom: oldEffective, newEffectiveZoom: nextEffective)
+            if pixelMode && scale > 1 && nextEffective < scale * 0.999 {
+                pixelMode = false
+                magnification = nextEffective
+            } else if pixelMode {
+                magnification = nextEffective / scale
+            } else {
+                magnification = nextEffective
+            }
+        } else if multiplier > 1 {
+            let floorEffective: CGFloat = pixelMode && scale < 1 ? scale : 1
+            let nextEffective = min(maxEffective, max(floorEffective, rawEffective))
+            if nextEffective > oldEffective, let anchor, anchor.x.isFinite, anchor.y.isFinite {
+                let clamped = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
+                let ratio = oldEffective / nextEffective
+                focus = CGPoint(
+                    x: min(1, max(0, clamped.x - (clamped.x - focus.x) * ratio)),
+                    y: min(1, max(0, clamped.y - (clamped.y - focus.y) * ratio))
+                )
+            }
+            if pixelMode {
+                magnification = nextEffective / scale
+            } else {
+                magnification = nextEffective
             }
         }
     }
@@ -57,15 +120,58 @@ struct PhotoViewport: Equatable {
         let pixelFactor = sourceWidth / max(1, renderedWidth) / max(1, displayScale)
         return (pixelMode ? pixelFactor : fit) * magnification
     }
+    static func clampedFocus(_ focus: CGPoint, displayed: CGSize, canvas: CGSize) -> CGPoint {
+        let clampAxis = { (value: CGFloat, disp: CGFloat, canv: CGFloat) -> CGFloat in
+            guard value.isFinite else { return 0.5 }
+            guard disp.isFinite, canv.isFinite, disp > 0, canv > 0 else {
+                return min(1, max(0, value))
+            }
+            guard disp > canv else { return 0.5 }
+            let minFocus = canv / (2 * disp)
+            return min(1 - minFocus, max(minFocus, value))
+        }
+        return CGPoint(
+            x: clampAxis(focus.x, displayed.width, canvas.width),
+            y: clampAxis(focus.y, displayed.height, canvas.height)
+        )
+    }
+    func clampedFocus(displayed: CGSize, canvas: CGSize) -> CGPoint {
+        Self.clampedFocus(focus, displayed: displayed, canvas: canvas)
+    }
     func pan(displayed: CGSize) -> CGSize {
         CGSize(width: (0.5 - focus.x) * displayed.width, height: (0.5 - focus.y) * displayed.height)
     }
-    mutating func moveFocus(from origin: CGPoint, translation: CGSize, displayed: CGSize) {
-        focus = CGPoint(x: min(1, max(0, origin.x - translation.width / max(1, displayed.width))),
-                        y: min(1, max(0, origin.y - translation.height / max(1, displayed.height))))
+    func clampedPan(displayed: CGSize, visibleDisplayed: CGSize? = nil, canvas: CGSize) -> CGSize {
+        let raw = pan(displayed: displayed)
+        guard canvas.width.isFinite, canvas.height.isFinite, canvas.width > 0, canvas.height > 0 else {
+            return raw
+        }
+        let visible = visibleDisplayed ?? displayed
+        let maxX = max(0, (visible.width - canvas.width) / 2)
+        let maxY = max(0, (visible.height - canvas.height) / 2)
+        return CGSize(
+            width: min(maxX, max(-maxX, raw.width)),
+            height: min(maxY, max(-maxY, raw.height))
+        )
     }
-    mutating func panBy(delta: CGSize, displayed: CGSize) {
-        moveFocus(from: focus, translation: delta, displayed: displayed)
+    mutating func moveFocus(from origin: CGPoint, translation: CGSize, displayed: CGSize, canvas: CGSize? = nil) {
+        let raw = CGPoint(
+            x: min(1, max(0, origin.x - translation.width / max(1, displayed.width))),
+            y: min(1, max(0, origin.y - translation.height / max(1, displayed.height)))
+        )
+        if let canvas, canvas.width > 0, canvas.height > 0 {
+            focus = Self.clampedFocus(raw, displayed: displayed, canvas: canvas)
+        } else {
+            focus = raw
+        }
+    }
+    mutating func panBy(delta: CGSize, displayed: CGSize, canvas: CGSize? = nil) {
+        let start = if let canvas, canvas.width > 0, canvas.height > 0 {
+            clampedFocus(displayed: displayed, canvas: canvas)
+        } else {
+            focus
+        }
+        moveFocus(from: start, translation: delta, displayed: displayed, canvas: canvas)
     }
     func previewLongEdge(canvas: CGSize, displayScale: CGFloat, source: CGSize, margin: CGFloat = 12) -> Int {
         let width = max(1, canvas.width - 2 * margin), height = max(1, canvas.height - 2 * margin)

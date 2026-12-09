@@ -62,7 +62,7 @@ struct IOSAdjustmentPresetView: View {
             reload()
             guard !started else { return }
             started = true
-            if initialSave && libraryError == nil {
+            if initialSave && libraryError == nil && model.isLookAvailable(for: settings) {
                 fields=settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
                 name = L10n.text("新预设"); editing = true; nameFocused = true
             }
@@ -86,7 +86,7 @@ struct IOSAdjustmentPresetView: View {
     @ViewBuilder private var libraryContent: some View {
         Section {
             Button(L10n.text("保存当前调整为预设…")) { requestPhotoAction(.presetSave) }
-                .disabled(!model.hasImage || model.isBusy || libraryError != nil).accessibilityIdentifier("preset.create")
+                .disabled(!model.hasImage || model.isBusy || libraryError != nil || !model.isLookAvailable(for: settings)).accessibilityIdentifier("preset.create")
         }
         if let libraryError {
             Section {
@@ -151,7 +151,8 @@ struct IOSAdjustmentPresetView: View {
         if renaming == nil {
             IOSAdjustmentScopeEditor(scope: $scope, fields: $fields, preview: scopePreview,
                 lookName: model.adjustmentSummaryLookName, errorMessage: { model.adjustmentErrorMessage($0) }, identifier: "preset.save",
-                fieldIdentifier:"preset",titleKey:"调整范围",allowed:model.adjustmentTransferFields(for: settings))
+                fieldIdentifier:"preset",titleKey:"调整范围",allowed:model.adjustmentTransferFields(for: settings),
+                allowMasksAndHeal: false)
         }
         Section {
             Button(L10n.text("保存预设"), action: save)

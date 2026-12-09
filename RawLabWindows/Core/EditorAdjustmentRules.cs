@@ -1,8 +1,10 @@
+using System.Globalization;
+
 namespace RawLab.Windows;
 
 public enum EditorAdjustmentGroup { Looks, Light, Color, Effects, Detail, Geometry, HdrRendition }
-public enum EditorAdjustmentTool { Film, MasterRecipe, Strength, Exposure, Highlights, Shadows, Contrast, ToneCurve, WhiteBalance, Saturation, Hsl, Vignette, Grain, Denoise, Sharpening, Geometry, Lens, BlackPoint, WhitePoint, Vibrance, ColorGrading, Clarity, Dehaze, Texture, HdrPeakLimit, HdrSdrExposure, HdrSdrContrast, HdrSdrSaturation, PointColor, SelectiveColor, BwMixer, CameraCalibration }
-public enum EditorResetKind { Group, HslChannel, AllHsl, All, Tool, GradingZone, GradingGlobal, AllGrading }
+public enum EditorAdjustmentTool { Film, MasterRecipe, Strength, Exposure, Highlights, Shadows, Contrast, ToneCurve, WhiteBalance, Saturation, Hsl, Vignette, Grain, Denoise, Sharpening, Geometry, Lens, BlackPoint, WhitePoint, Vibrance, ColorGrading, Clarity, Dehaze, Texture, HdrPeakLimit, HdrSdrExposure, HdrSdrContrast, HdrSdrSaturation, PointColor, SelectiveColor, BwMixer, CameraCalibration, Halation, Bloom }
+public enum EditorResetKind { Group, HslChannel, AllHsl, All, Tool, GradingZone, GradingGlobal, AllGrading, LocalMasks, SpotHeal }
 public sealed record EditorResetScope(EditorResetKind Kind, EditorAdjustmentGroup Group = EditorAdjustmentGroup.Looks, int Channel = 0, EditorAdjustmentTool Tool = EditorAdjustmentTool.Film, ColorGradingZone Zone = ColorGradingZone.Shadows);
 public enum EditorResetStatus { Ready, NoChange, Invalid, Blocked }
 public sealed record EditorResetCandidate(EditorResetStatus Status, SavedEdit? Candidate = null,
@@ -15,7 +17,7 @@ public static class EditorAdjustmentRules
         Array.AsReadOnly(new[] { EditorAdjustmentTool.Film, EditorAdjustmentTool.MasterRecipe, EditorAdjustmentTool.Strength }),
         Array.AsReadOnly(new[] { EditorAdjustmentTool.Exposure, EditorAdjustmentTool.Highlights, EditorAdjustmentTool.Shadows, EditorAdjustmentTool.BlackPoint, EditorAdjustmentTool.WhitePoint, EditorAdjustmentTool.Contrast, EditorAdjustmentTool.ToneCurve }),
         Array.AsReadOnly(new[] { EditorAdjustmentTool.WhiteBalance, EditorAdjustmentTool.Saturation, EditorAdjustmentTool.Vibrance, EditorAdjustmentTool.Hsl, EditorAdjustmentTool.PointColor, EditorAdjustmentTool.SelectiveColor, EditorAdjustmentTool.BwMixer, EditorAdjustmentTool.ColorGrading, EditorAdjustmentTool.CameraCalibration }),
-        Array.AsReadOnly(new[] { EditorAdjustmentTool.Clarity, EditorAdjustmentTool.Dehaze, EditorAdjustmentTool.Texture, EditorAdjustmentTool.Vignette, EditorAdjustmentTool.Grain }),
+        Array.AsReadOnly(new[] { EditorAdjustmentTool.Clarity, EditorAdjustmentTool.Dehaze, EditorAdjustmentTool.Texture, EditorAdjustmentTool.Vignette, EditorAdjustmentTool.Grain, EditorAdjustmentTool.Halation, EditorAdjustmentTool.Bloom }),
         Array.AsReadOnly(new[] { EditorAdjustmentTool.Denoise, EditorAdjustmentTool.Sharpening }),
         Array.AsReadOnly(new[] { EditorAdjustmentTool.Geometry, EditorAdjustmentTool.Lens }),
         Array.AsReadOnly(new[] { EditorAdjustmentTool.HdrPeakLimit, EditorAdjustmentTool.HdrSdrExposure, EditorAdjustmentTool.HdrSdrContrast, EditorAdjustmentTool.HdrSdrSaturation })
@@ -58,6 +60,7 @@ public static class EditorAdjustmentRules
         EditorAdjustmentTool.PointColor => "点颜色", EditorAdjustmentTool.SelectiveColor => "可选颜色",
         EditorAdjustmentTool.BwMixer => "黑白", EditorAdjustmentTool.CameraCalibration => "相机校准",
         EditorAdjustmentTool.Vignette => "暗角", EditorAdjustmentTool.Grain => "颗粒",
+        EditorAdjustmentTool.Halation => "光晕", EditorAdjustmentTool.Bloom => "柔光",
         EditorAdjustmentTool.Denoise => "降噪", EditorAdjustmentTool.Geometry => "几何",
         EditorAdjustmentTool.BlackPoint => "黑场", EditorAdjustmentTool.WhitePoint => "白场", EditorAdjustmentTool.Vibrance => "鲜艳度",
         EditorAdjustmentTool.HdrPeakLimit => "HDR 亮度上限", EditorAdjustmentTool.HdrSdrExposure => "SDR 底图曝光",
@@ -137,6 +140,8 @@ public static class EditorAdjustmentRules
         var detached = false;
         if (scope.Kind == EditorResetKind.All) { candidate = defaults.Settings.Copy(); look = null; }
         else if (scope.Kind == EditorResetKind.AllGrading) candidate = candidate with { ColorGrading = null };
+        else if (scope.Kind == EditorResetKind.LocalMasks) candidate = candidate with { LocalMasks = null };
+        else if (scope.Kind == EditorResetKind.SpotHeal) candidate = candidate with { SpotHeal = null };
         else if (scope.Kind == EditorResetKind.GradingGlobal) candidate = candidate with { ColorGrading = (candidate.ColorGrading ?? new()) with { Global = new() } };
         else if (scope.Kind == EditorResetKind.GradingZone) candidate = candidate with { ColorGrading = (candidate.ColorGrading ?? new()).With(scope.Zone, new()) };
         else if (scope.Kind == EditorResetKind.AllHsl) candidate = candidate with { Hsl = new() };
@@ -254,6 +259,12 @@ public static class EditorAdjustmentRules
                 if (tool == EditorAdjustmentTool.Grain)
                     effects = effects with { GrainToneCurve = GrainToneCurve.Legacy, GrainFormatPreset = GrainFormatPreset.Custom };
                 return value with { Effects = effects };
+            case EditorAdjustmentTool.Halation:
+                var resetHalation = (value.FilmOptics ?? new()).ResetHalation();
+                return value with { FilmOptics = resetHalation.IsDefault ? null : resetHalation };
+            case EditorAdjustmentTool.Bloom:
+                var resetBloom = (value.FilmOptics ?? new()).ResetBloom();
+                return value with { FilmOptics = resetBloom.IsDefault ? null : resetBloom };
             case EditorAdjustmentTool.Denoise: return value with { Denoise = defaults.Denoise, DisplayChromaDenoise = defaults.DisplayChromaDenoise, AIDenoiseEnabled = false, AIDenoiseBlend = null };
             case EditorAdjustmentTool.Sharpening:
                 value.Values[(int)Parameter.Sharpening] = defaults.Values[(int)Parameter.Sharpening];
@@ -296,6 +307,8 @@ public static class EditorAdjustmentRules
             value = value with { Settings = comparable };
         }
         if (scope.Kind == EditorResetKind.All) return value.Look == null && value.Settings.SameAs(defaults.Settings);
+        if (scope.Kind == EditorResetKind.LocalMasks) return value.Settings.LocalMasks?.NormalizedOrNull() == null;
+        if (scope.Kind == EditorResetKind.SpotHeal) return value.Settings.SpotHeal?.NormalizedOrNull() == null;
         if (scope.Kind == EditorResetKind.AllGrading) return (value.Settings.ColorGrading ?? new()).IsDefault;
         if (scope.Kind == EditorResetKind.GradingGlobal) return (value.Settings.ColorGrading ?? new()).Global.IsDefault;
         if (scope.Kind == EditorResetKind.GradingZone) return (value.Settings.ColorGrading ?? new())[scope.Zone].IsDefault;
@@ -413,5 +426,148 @@ public static class EditorAdjustmentRules
             a.RenderHsl.Values.Select(v => (float)v).SequenceEqual(b.RenderHsl.Values.Select(v => (float)v)) &&
             a.RenderToneControls == b.RenderToneControls && a.RenderAtmosphere == b.RenderAtmosphere && a.RenderGrading == b.RenderGrading && a.RenderCurve == b.RenderCurve && a.AIDenoiseEnabled == b.AIDenoiseEnabled && a.AIDenoiseStrength == b.AIDenoiseStrength && a.Effects == b.Effects && a.Denoise == b.Denoise && a.DisplayChromaDenoise == b.DisplayChromaDenoise && a.Geometry == b.Geometry && a.Lens == b.Lens &&
             a.Calibration == b.Calibration && a.PointColor == b.PointColor && a.SelectiveColor == b.SelectiveColor && a.BwMixer == b.BwMixer && a.SharpenV2 == b.SharpenV2 && a.FilmOptics == b.FilmOptics;
+    }
+
+    public static string? CollapsedSummary(EditorAdjustmentTool tool, Adjustments settings, string? lookSummary = null)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        static string SignedInt(double v, string suffix = "")
+        {
+            var r = (int)Math.Round(v, MidpointRounding.AwayFromZero);
+            return string.Create(CultureInfo.InvariantCulture, $"{(r >= 0 ? "+" : "")}{r}{suffix}");
+        }
+
+        switch (tool)
+        {
+            case EditorAdjustmentTool.Film:
+                return string.IsNullOrWhiteSpace(lookSummary) ? null : lookSummary;
+            case EditorAdjustmentTool.MasterRecipe:
+                return settings.Recipe is { } recipe ? Loc.Text(recipe.Name) : null;
+            case EditorAdjustmentTool.Strength:
+                return string.Format(inv, "{0:0}%", ParameterSpec.All[(int)Parameter.Strength].ToDisplay(settings[Parameter.Strength]));
+            case EditorAdjustmentTool.Exposure:
+            {
+                var ev = ParameterSpec.All[(int)Parameter.Exposure].ToDisplay(settings[Parameter.Exposure]);
+                return string.Format(inv, "{0:+0.00;-0.00;+0.00} EV", ev);
+            }
+            case EditorAdjustmentTool.Highlights:
+                return SignedInt(ParameterSpec.All[(int)Parameter.Highlights].ToDisplay(settings[Parameter.Highlights]), "%");
+            case EditorAdjustmentTool.Shadows:
+                return SignedInt(ParameterSpec.All[(int)Parameter.Shadows].ToDisplay(settings[Parameter.Shadows]), "%");
+            case EditorAdjustmentTool.Contrast:
+                return SignedInt(ParameterSpec.All[(int)Parameter.Contrast].ToDisplay(settings[Parameter.Contrast]), "%");
+            case EditorAdjustmentTool.BlackPoint:
+                return SignedInt(settings.EditingToneValue(ToneControlParameter.BlackPoint), "%");
+            case EditorAdjustmentTool.WhitePoint:
+                return SignedInt(settings.EditingToneValue(ToneControlParameter.WhitePoint), "%");
+            case EditorAdjustmentTool.ToneCurve:
+                return !settings.EditingCurve.IsDefault
+                    ? Loc.Text("自定义")
+                    : SignedInt(ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), "%");
+            case EditorAdjustmentTool.WhiteBalance:
+            {
+                var temp = (int)Math.Round(settings[Parameter.Temperature], MidpointRounding.AwayFromZero);
+                var tint = settings[Parameter.Tint];
+                return Math.Abs(tint) >= 0.5
+                    ? string.Format(inv, "{0} K · {1}", temp, SignedInt(tint))
+                    : string.Format(inv, "{0} K", temp);
+            }
+            case EditorAdjustmentTool.Saturation:
+                return SignedInt(ParameterSpec.All[(int)Parameter.Saturation].ToDisplay(settings[Parameter.Saturation]), "%");
+            case EditorAdjustmentTool.Vibrance:
+                return SignedInt(settings.EditingToneValue(ToneControlParameter.Vibrance), "%");
+            case EditorAdjustmentTool.Hsl:
+            {
+                var hsl = settings.EditingHsl;
+                var channels = 0;
+                for (var ch = 0; ch < 8; ch++)
+                {
+                    if (hsl.Value(0, ch) != 0 || hsl.Value(1, ch) != 0 || hsl.Value(2, ch) != 0)
+                        channels++;
+                }
+                return Loc.Format("{0} 通道", Math.Max(1, channels));
+            }
+            case EditorAdjustmentTool.PointColor:
+                return settings.PointColor.Swatches.Count > 0
+                    ? Loc.Format("{0} 色板", settings.PointColor.Swatches.Count)
+                    : Loc.Text("自定义");
+            case EditorAdjustmentTool.SelectiveColor:
+            {
+                var bands = settings.SelectiveColor.Bands;
+                var count = new[]
+                {
+                    bands.Reds, bands.Yellows, bands.Greens, bands.Cyans, bands.Blues, bands.Magentas,
+                    bands.Whites, bands.Neutrals, bands.Blacks
+                }.Count(b => !b.IsDefault);
+                return count > 0 ? Loc.Format("{0} 通道", count) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.BwMixer:
+                return settings.BwMixer.Enabled ? Loc.Text("已开启") : Loc.Text("自定义");
+            case EditorAdjustmentTool.ColorGrading:
+            {
+                var grading = settings.EditingGrading;
+                var active = new[] { ColorGradingZone.Shadows, ColorGradingZone.Midtones, ColorGradingZone.Highlights }
+                    .Count(z => !grading[z].IsDefault) + (grading.Global.IsDefault ? 0 : 1);
+                return active > 0 ? Loc.Format("{0} 通道", active) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.CameraCalibration:
+                return Loc.Text("自定义");
+            case EditorAdjustmentTool.Clarity:
+                return SignedInt(settings.EditingAtmosphereValue(AtmosphereParameter.Clarity), "%");
+            case EditorAdjustmentTool.Dehaze:
+                return SignedInt(settings.EditingAtmosphereValue(AtmosphereParameter.Dehaze), "%");
+            case EditorAdjustmentTool.Texture:
+                return SignedInt(settings.EditingAtmosphereValue(AtmosphereParameter.Texture), "%");
+            case EditorAdjustmentTool.Vignette:
+            {
+                var amt = settings.EditingEffects.VignetteAmount;
+                return amt != 0 ? SignedInt(amt) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.Grain:
+            {
+                var amt = settings.EditingEffects.GrainAmount;
+                return amt > 0 ? SignedInt(amt) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.Halation:
+            {
+                var amt = settings.FilmOptics.HalationAmount;
+                return amt > 0 ? SignedInt(amt) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.Bloom:
+            {
+                var amt = settings.FilmOptics.BloomAmount;
+                return amt > 0 ? SignedInt(amt) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.Denoise:
+                if (!settings.IsHDREditing && settings.AIDenoiseEnabled)
+                    return string.Format(inv, "AI {0:0}%", Math.Round(settings.AIDenoiseStrength, MidpointRounding.AwayFromZero));
+                if (settings.IsHDREditing && settings.HDR is { } hdr)
+                    return string.Format(inv, "{0:0}%", Math.Round(hdr.DetailSettings.Denoise * 100, MidpointRounding.AwayFromZero));
+                return settings.Denoise.Enabled ? Loc.Text("已开启") : Loc.Text("自定义");
+            case EditorAdjustmentTool.Sharpening:
+            {
+                var amount = (int)Math.Round(ParameterSpec.All[(int)Parameter.Sharpening].ToDisplay(settings[Parameter.Sharpening]), MidpointRounding.AwayFromZero);
+                return amount != 0 ? string.Format(inv, "{0}%", amount) : Loc.Text("自定义");
+            }
+            case EditorAdjustmentTool.Geometry:
+            {
+                var deg = settings.Geometry.StraightenDegrees;
+                return Math.Abs(deg) >= 0.05
+                    ? string.Format(inv, "{0:+0.0;-0.0;+0.0}°", deg)
+                    : Loc.Text("已开启");
+            }
+            case EditorAdjustmentTool.Lens:
+                return settings.Lens.Enabled ? Loc.Text("已开启") : Loc.Text("自定义");
+            case EditorAdjustmentTool.HdrPeakLimit:
+                return string.Format(inv, "{0:0.0} EV", settings.EditingHDRRenditionValue(HDRRenditionParameter.PeakLimitEV));
+            case EditorAdjustmentTool.HdrSdrExposure:
+                return string.Format(inv, "{0:+0.0;-0.0;+0.0} EV", settings.EditingHDRRenditionValue(HDRRenditionParameter.SdrExposureEV));
+            case EditorAdjustmentTool.HdrSdrContrast:
+                return SignedInt(settings.EditingHDRRenditionValue(HDRRenditionParameter.SdrContrast), "%");
+            case EditorAdjustmentTool.HdrSdrSaturation:
+                return SignedInt(settings.EditingHDRRenditionValue(HDRRenditionParameter.SdrSaturation), "%");
+            default:
+                return null;
+        }
     }
 }

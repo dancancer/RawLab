@@ -10,9 +10,15 @@ import com.rawlab.android.settings.GrainFormatPreset
 import com.rawlab.android.settings.GrainToneCurve
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRSettings
+import com.rawlab.android.settings.LocalMaskConstants
+import com.rawlab.android.settings.LocalMaskStackSettings
+import com.rawlab.android.settings.MaskComponentKind
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.SelectiveColorMethod
 import com.rawlab.android.settings.SelectiveColorSettings
+import com.rawlab.android.settings.SpotHealShape
+import com.rawlab.android.settings.SpotHealSourceMode
+import com.rawlab.android.settings.SpotHealSettings
 import com.rawlab.android.settings.ToneCurveParametric
 import com.rawlab.android.settings.ToneCurveShape
 import com.rawlab.android.settings.canonicalZero
@@ -194,6 +200,9 @@ internal object TlvTag {
     const val HDR_CAMDEV_USE_AI = 0x080D
     const val HDR_CAMDEV_PROCESSING_VERSION = 0x080E
 
+    const val LOCAL_MASKS = 0x0A00
+    const val SPOT_HEAL = 0x0A01
+
     fun isSdrOnlyTag(tag: Int): Boolean =
         tag == PROCESSING_VERSION ||
             tag == X3F_MODE ||
@@ -205,9 +214,10 @@ internal object TlvTag {
             tag in 0x0330..0x033B ||
             tag in 0x0408..0x0416 ||
             tag in 0x0500..0x0508 ||
-            tag in 0x0610..0x0618
+            tag in 0x0610..0x0618 ||
+            tag in 0x0A00..0x0A1F
 
-    fun isHdrOnlyTag(tag: Int): Boolean = tag >= 0x0700
+    fun isHdrOnlyTag(tag: Int): Boolean = tag in 0x0700..0x08FF
 }
 
 internal class TlvRecord(
@@ -281,7 +291,7 @@ internal class TlvFrameBuilder(
     }
 
     fun addRawRecord(tag: Int, valueType: TlvValueType, isNull: Boolean, data: ByteArray) {
-        require(tag in 0..0x08FF) { "Unknown RFB1 tag 0x${tag.toString(16)}" }
+        require(tag in 0..0x08FF || tag in 0x0A00..0x0A1F) { "Unknown RFB1 tag 0x${tag.toString(16)}" }
         require(seenTags.add(tag)) { "Duplicate RFB1 tag 0x${tag.toString(16)}" }
         if (mode == TlvMode.SDR) {
             require(!TlvTag.isHdrOnlyTag(tag)) { "HDR-only tag 0x${tag.toString(16)} rejected in SDR frame" }
@@ -433,12 +443,14 @@ internal class ParamsCanonicalState private constructor(
                 for (i in arr.indices) arr[i] = arr[i].canonicalZero()
             }
 
+            val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !settings.calibration.isDefault || !settings.pointColor.isDefault ||
                 !settings.selectiveColor.isDefault || !settings.bwMixer.isDefault || settings.texture != 0f ||
                 !settings.sharpenV2.isDefault || settings.lens.hasDefringe || !settings.filmOptics.isDefault ||
                 settings.effects.grainToneCurve != GrainToneCurve.LEGACY ||
                 settings.effects.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
+                activeV22 -> 22L
                 activeV14 -> 20L
                 renderCurve.hasFreeEndpointX -> 18L
                 else -> 17L
@@ -552,6 +564,12 @@ internal class ParamsCanonicalState private constructor(
             rec.f32(TlvTag.DEFRINGE_PURPLE_HUE, settings.lens.defringePurpleHue)
             rec.f32(TlvTag.DEFRINGE_GREEN_AMOUNT, settings.lens.defringeGreenAmount)
             rec.f32(TlvTag.DEFRINGE_GREEN_HUE, settings.lens.defringeGreenHue)
+            if (!settings.localMasks.isDefault) {
+                rec.blob(TlvTag.LOCAL_MASKS, ParamsBinaryTlv.encodeLocalMasksBlob(settings.localMasks))
+            }
+            if (!settings.spotHeal.isDefault) {
+                rec.blob(TlvTag.SPOT_HEAL, ParamsBinaryTlv.encodeSpotHealBlob(settings.spotHeal))
+            }
 
             return ParamsCanonicalState(TlvMode.SDR, rec.map, hslArr, hdrCamDevPresent = false)
         }
@@ -816,6 +834,10 @@ private class RecordAssembler {
         map[tag] = TlvRecord(tag, TlvValueType.UTF8, true, ByteArray(0))
     }
 
+    fun blob(tag: Int, data: ByteArray) {
+        map[tag] = TlvRecord(tag, TlvValueType.BLOB, false, data)
+    }
+
     fun toneCurve(tag: Int, shape: ToneCurveShape) {
         val buf = ByteBuffer.allocate(8 + shape.points.size * 16).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(shape.mode.nativeValue)
@@ -964,6 +986,11 @@ internal object ParamsBinaryTlv {
                 fb.addRecord(nextRecord)
             }
         }
+        for ((tag, prevRecord) in previous.records) {
+            if (tag !in next.records && (tag == TlvTag.LOCAL_MASKS || tag == TlvTag.SPOT_HEAL)) {
+                fb.addNull(tag, prevRecord.valueType)
+            }
+        }
 
         // 2. Emit HSL changes using individual tags for sparse edits (<= 6), or HSL_ALL for bulk edits.
         val changedHsl = ArrayList<Int>(24)
@@ -995,6 +1022,176 @@ internal object ParamsBinaryTlv {
         val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
         for (v in hsl) buf.putFloat(v.canonicalZero())
         return buf.array()
+    }
+
+    fun encodeLocalMasksBlob(stack: LocalMaskStackSettings): ByteArray {
+        val clean = stack.canonicalZeros()
+        val out = ByteArrayOutputStream(256)
+        val scratch = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        fun u8(v: Int) = out.write(v and 0xFF)
+        fun u32(v: Int) {
+            scratch.clear(); scratch.putInt(v); out.write(scratch.array(), 0, 4)
+        }
+        fun f32(v: Float) {
+            require(v.isFinite())
+            scratch.clear(); scratch.putFloat(v.canonicalZero()); out.write(scratch.array(), 0, 4)
+        }
+        fun f64(v: Double) {
+            require(v.isFinite())
+            scratch.clear(); scratch.putDouble(v.canonicalZero()); out.write(scratch.array(), 0, 8)
+        }
+        fun label(s: String, maxBytes: Int) {
+            val bytes = s.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= maxBytes) { "Label exceeds $maxBytes bytes" }
+            u32(bytes.size)
+            out.write(bytes)
+        }
+
+        u32(1) // kLocalMasksBlobVersion = 1u
+        u32(clean.layers.size)
+        for (layer in clean.layers) {
+            label(layer.id, LocalMaskConstants.MAX_ID_BYTES)
+            label(layer.name, LocalMaskConstants.MAX_NAME_BYTES)
+            u8((if (layer.enabled) 0x01 else 0) or (if (layer.inverted) 0x02 else 0))
+            f32(layer.amount)
+            u32(layer.components.size)
+            for (comp in layer.components) {
+                label(comp.id, LocalMaskConstants.MAX_ID_BYTES)
+                u32(comp.kind.tlvCode)
+                u32(comp.op.tlvCode)
+                u8((if (comp.enabled) 0x01 else 0) or (if (comp.inverted) 0x02 else 0))
+                f32(comp.opacity)
+                when (comp.kind) {
+                    MaskComponentKind.LINEAR_GRADIENT -> {
+                        f32(comp.linear.start.x)
+                        f32(comp.linear.start.y)
+                        f32(comp.linear.end.x)
+                        f32(comp.linear.end.y)
+                        f32(comp.linear.feather)
+                    }
+                    MaskComponentKind.RADIAL_GRADIENT -> {
+                        f32(comp.radial.center.x)
+                        f32(comp.radial.center.y)
+                        f32(comp.radial.radiusX)
+                        f32(comp.radial.radiusY)
+                        f32(comp.radial.rotationDeg)
+                        f32(comp.radial.feather)
+                        f32(comp.radial.midpoint)
+                    }
+                    MaskComponentKind.BRUSH -> {
+                        u32(comp.brush.strokes.size)
+                        for (stroke in comp.brush.strokes) {
+                            f32(stroke.radius)
+                            f32(stroke.feather)
+                            f32(stroke.flow)
+                            f32(stroke.density)
+                            u8((if (stroke.autoMask) 0x01 else 0) or (if (stroke.erase) 0x02 else 0))
+                            u32(stroke.points.size)
+                            for (pt in stroke.points) {
+                                f32(pt.x)
+                                f32(pt.y)
+                            }
+                        }
+                    }
+                    MaskComponentKind.LUMINANCE_RANGE -> {
+                        f32(comp.luminanceRange.low)
+                        f32(comp.luminanceRange.high)
+                        f32(comp.luminanceRange.lowFeather)
+                        f32(comp.luminanceRange.highFeather)
+                    }
+                    MaskComponentKind.COLOR_RANGE -> {
+                        f32(comp.colorRange.srcHue)
+                        f32(comp.colorRange.srcSaturation)
+                        f32(comp.colorRange.srcLuminance)
+                        f32(comp.colorRange.range)
+                        f32(comp.colorRange.hueRange)
+                        f32(comp.colorRange.satRange)
+                        f32(comp.colorRange.lumRange)
+                    }
+                    MaskComponentKind.LOW_SAT_PROTECT -> {
+                        f32(comp.lowSatProtect.threshold)
+                        f32(comp.lowSatProtect.feather)
+                        f32(comp.lowSatProtect.strength)
+                    }
+                }
+            }
+            val adj = layer.adjustments
+            f32(adj.exposureEv)
+            f32(adj.contrast)
+            f32(adj.highlights)
+            f32(adj.shadows)
+            f32(adj.blackPoint)
+            f32(adj.whitePoint)
+            f32(adj.temperature)
+            f32(adj.tint)
+            f32(adj.saturation)
+            f32(adj.hueShift)
+            f32(adj.texture)
+            f32(adj.clarity)
+            f32(adj.dehaze)
+            f32(adj.sharpening)
+            f32(adj.denoise)
+            u32(adj.toneCurve.mode.nativeValue)
+            val curvePts = adj.toneCurve.cleanPoints
+            u32(curvePts.size)
+            for (pt in curvePts) {
+                f64(pt.x)
+                f64(pt.y)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    fun encodeSpotHealBlob(spotHeal: SpotHealSettings): ByteArray {
+        val clean = spotHeal.canonicalZeros()
+        val out = ByteArrayOutputStream(128)
+        val scratch = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        fun u8(v: Int) = out.write(v and 0xFF)
+        fun u32(v: Int) {
+            scratch.clear(); scratch.putInt(v); out.write(scratch.array(), 0, 4)
+        }
+        fun f32(v: Float) {
+            require(v.isFinite())
+            scratch.clear(); scratch.putFloat(v.canonicalZero()); out.write(scratch.array(), 0, 4)
+        }
+        fun label(s: String, maxBytes: Int) {
+            val bytes = s.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= maxBytes) { "Label exceeds $maxBytes bytes" }
+            u32(bytes.size)
+            out.write(bytes)
+        }
+
+        u32(1) // kSpotHealBlobVersion = 1u
+        u32(clean.items.size)
+        for (item in clean.items) {
+            label(item.id, LocalMaskConstants.MAX_ID_BYTES)
+            u8(item.mode.tlvCode)
+            u8(item.shape.tlvCode)
+            u8(item.sourceMode.tlvCode)
+            u8(if (item.enabled) 1 else 0)
+            f32(item.radius)
+            f32(item.feather)
+            f32(item.opacity)
+            f32(item.target.x)
+            f32(item.target.y)
+            if (item.sourceMode == SpotHealSourceMode.MANUAL && item.source != null) {
+                f32(item.source.x)
+                f32(item.source.y)
+            } else {
+                f32(0.5f)
+                f32(0.5f)
+            }
+            if (item.shape == SpotHealShape.STROKE) {
+                u32(item.points.size)
+                for (pt in item.points) {
+                    f32(pt.x)
+                    f32(pt.y)
+                }
+            } else {
+                u32(0)
+            }
+        }
+        return out.toByteArray()
     }
 }
 

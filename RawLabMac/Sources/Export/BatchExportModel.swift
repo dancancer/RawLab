@@ -185,7 +185,19 @@ final class BatchExportModel {
         case failed(String)
     }
 
+    private final class GPUModeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: sony2fuji_gpu_mode
+        init(_ initial: sony2fuji_gpu_mode) { self.value = initial }
+        var mode: sony2fuji_gpu_mode {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
+
     @ObservationIgnored private let prepareAIOperation: (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void
+    @ObservationIgnored private let gpuModeBox: GPUModeBox
+    @ObservationIgnored private let usesDefaultMakeEngine: Bool
     @ObservationIgnored private let makeEngine: () throws -> RenderEngine
     @ObservationIgnored private let aiModelAccessTracker: AIModelAccessTracker
     @ObservationIgnored private let onUsage: (UsageEvent) -> Void
@@ -196,8 +208,10 @@ final class BatchExportModel {
     private(set) var x3fProbeStates: [UUID: X3fProbeState] = [:]
     @ObservationIgnored private var activeProbeToken: ProbeToken?
     var isProbingX3fNotices: Bool { x3fProbeStates.values.contains(.pending) }
+    var currentGPUMode: sony2fuji_gpu_mode { gpuModeBox.mode }
 
-    init(job: MacBatchExportJob, journal: MacBatchJournal,hdrPreparation: MacHDRBatchPreparation? = nil,
+    init(job: MacBatchExportJob, journal: MacBatchJournal, hdrPreparation: MacHDRBatchPreparation? = nil,
+         gpuMode: sony2fuji_gpu_mode = SONY2FUJI_GPU_AUTO,
          probeHDRSource: @escaping HDRSourceInfo.Probe = { try HDRSourceInfo.probe($0, onSDRFallback: $1) },
          resolveX3fMode: @escaping MacBatchExportJob.X3fModeResolver = {
              try MacBatchExportJob.x3fModeResolver(defaultMode: RenderEngine.x3fDefaultMode(for:))($0)
@@ -205,20 +219,32 @@ final class BatchExportModel {
          prepareAI: @escaping (RenderEngine, URL, Adjustments, AIPreparation) throws -> Void = {
              try $0.prepareAI($1, settings: $2, progress: $3)
          },
-         makeEngine: @escaping () throws -> RenderEngine = { try RenderEngine() },
+         makeEngine: (() throws -> RenderEngine)? = nil,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
+        let box = GPUModeBox(gpuMode)
         self.job = job
         self.journal = journal
+        self.gpuModeBox = box
         self.aiModelAccessTracker = aiModelAccessTracker
         self.onUsage = onUsage
         self.hdrPreparation=hdrPreparation
         self.probeHDRSource = probeHDRSource
         self.resolveX3fMode = resolveX3fMode
         self.prepareAIOperation = prepareAI
-        self.makeEngine = makeEngine
+        if let makeEngine {
+            self.makeEngine = makeEngine
+            self.usesDefaultMakeEngine = false
+        } else {
+            self.makeEngine = { try RenderEngine(gpuMode: box.mode) }
+            self.usesDefaultMakeEngine = true
+        }
         error = job.failure
         probePendingX3fNotices()
+    }
+
+    func setGPUMode(_ mode: sony2fuji_gpu_mode) {
+        gpuModeBox.mode = mode
     }
 
     deinit {
@@ -382,7 +408,9 @@ final class BatchExportModel {
                     if snapshot.settings.activeAIDenoise {
                         try RenderEngine.validateAIInput(item.input, settings: snapshot.settings)
                     } else {
-                        if engine == nil || engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory {
+                        if engine == nil
+                            || engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory
+                            || (usesDefaultMakeEngine && engine?.currentGPUMode != gpuModeBox.mode) {
                             engine = try makeEngine()
                         }
                         _ = try engine!.render(item.input, settings: snapshot.settings, lut: snapshot.look, edge: 180, interactive: true, includeStatistics: false)
@@ -743,8 +771,10 @@ final class BatchExportModel {
                     try snapshot.verifyLook()
                 }
                 if cancellation.cancelled { throw RenderError.aiCancelled }
-                if engine == nil || engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory {
-                    engine = try RenderEngine()
+                if engine == nil
+                    || engine?.currentAIModelDirectory != RenderEngine.resolvedAIModelDirectory
+                    || (usesDefaultMakeEngine && engine?.currentGPUMode != gpuModeBox.mode) {
+                    engine = try makeEngine()
                 }
                 if snapshot.settings.activeAIDenoise {
                     let progress = AIPreparation { _, _, _ in }

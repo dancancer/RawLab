@@ -44,6 +44,9 @@ public enum HDRAdjustmentTransfer {
 
     public static func capture(settings: HDRSettings, identifier: String, processingVersion: Int,
                                scope: AdjustmentTransferScope, cameraRAW: Bool = false) throws -> AdjustmentTransferPayload {
+        if scope.includeMasks || scope.includeHeal {
+            throw AdjustmentTransferError.incompatible(scope.includeMasks ? "local_masks" : "spot_heal")
+        }
         guard settings.mode == .hdr, settings.isValid else { throw AdjustmentTransferError.invalidPayload("hdr.settings") }
         let allowed = Field.hdrTransferFields(cameraRAW: cameraRAW)
         var original = values(settings), neutral = values(HDRSettings())
@@ -52,7 +55,7 @@ public enum HDRAdjustmentTransfer {
             neutral[Field.hdrCameraDevelopment.rawValue] = cameraValue(HDRCameraDevelopmentSettings())
         }
         let selected: Set<Field>
-        switch scope {
+        switch scope.kind {
         case .all:
             let base = Field.hdrSupported(version: settings.processingVersion)
             selected = original[Field.hdrCameraDevelopment.rawValue] != neutral[Field.hdrCameraDevelopment.rawValue]
@@ -87,6 +90,9 @@ public enum HDRAdjustmentTransfer {
 
     public static func prepare(payload: AdjustmentTransferPayload, target: HDRSettings, cameraRAW: Bool = false) throws -> HDRSettings {
         try payload.validate()
+        if payload.localMasks != nil || payload.spotHeal != nil {
+            throw AdjustmentTransferError.incompatible("HDR mode does not support SDR local masks or spot heal")
+        }
         guard target.mode == .hdr, target.isValid else { throw AdjustmentTransferError.invalidPayload("hdr.target") }
         let allowed = Field.hdrTransferFields(cameraRAW: cameraRAW)
         guard payload.fields.isSubset(of: allowed) else {

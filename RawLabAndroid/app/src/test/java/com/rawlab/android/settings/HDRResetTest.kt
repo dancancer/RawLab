@@ -103,12 +103,18 @@ class HDRResetTest {
         assertEquals(listOf(24, 25, 26, 27), EditorAdjustmentRules.tools(EditorAdjustmentGroup.HDR_RENDITION))
         assertEquals(24, EditorAdjustmentRules.defaultTool(EditorAdjustmentGroup.HDR_RENDITION))
         assertFalse(EditorAdjustmentRules.visibleGroups(false).contains(EditorAdjustmentGroup.HDR_RENDITION))
-        assertEquals(listOf(0, 2, 8, 22, 11, 17), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
         assertTrue(EditorAdjustmentRules.visibleGroups(true).contains(EditorAdjustmentGroup.HDR_RENDITION))
         for (tool in listOf(24, 25, 26, 27)) {
             assertEquals(tool, EditorAdjustmentRules.normalizeTool(tool, isHDREditing = true))
             assertEquals(2, EditorAdjustmentRules.normalizeTool(tool, isHDREditing = false))
             assertNotEquals(EditorAdjustmentGroup.HDR_RENDITION, EditorAdjustmentRules.groupFor(EditorAdjustmentRules.normalizeTool(tool, isHDREditing = false)))
+        }
+        assertTrue(EditorAdjustmentRules.isGroupAvailable(EditorAdjustmentGroup.LOCAL, isHDREditing = false))
+        assertFalse(EditorAdjustmentRules.isGroupAvailable(EditorAdjustmentGroup.LOCAL, isHDREditing = true))
+        for (localTool in EditorAdjustmentRules.tools(EditorAdjustmentGroup.LOCAL)) {
+            assertEquals(localTool, EditorAdjustmentRules.normalizeTool(localTool, isHDREditing = false))
+            assertEquals(2, EditorAdjustmentRules.normalizeTool(localTool, isHDREditing = true))
         }
 
         val sdrBase = EditSettings(film = "velvia", exposure = -.5f, contrast = 1.25f)

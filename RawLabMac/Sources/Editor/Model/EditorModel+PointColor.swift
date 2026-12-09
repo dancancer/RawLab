@@ -4,8 +4,8 @@ import RawLabNative
 
 extension EditorModel {
     var pointColorEyedropperActive: Bool {
-        pointColorEyedropperEnabled && adjustmentNavigation.tool == .pointColor &&
-            adjustmentNavigation.expandedGroup != nil && geometryDraft == nil &&
+        pointColorEyedropperEnabled && isAdjustmentToolExpanded(.pointColor) &&
+            geometryDraft == nil &&
             pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil &&
             !settings.isHDREditing
     }

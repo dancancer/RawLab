@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
-  <a href="docs/releases/v0.15/v0.15.1.md">What's new in 0.15</a> ·
+  <a href="docs/releases/v0.16/v0.16.0.md">What's new in 0.16</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -54,26 +54,21 @@
   account, no cloud upload and no subscription — every edit runs on your device,
   with optional on-demand hardware-GPU AI denoise models on desktop.
 
-## What's new in 0.15
+## What's new in 0.16
 
 | | |
 | --- | --- |
-| ⚡ **Full-residency GPU, HDR & 1:1 ROI** | Session-owned full-residency SDR pipelines across **Metal, D3D11, and GLES 3.1**, precompiled `.metallib` blobs, zero-copy uploads, GPU admission for raster photos & 1:1 zoomed ROI tiles, HDR GPU acceleration, and batched Core ML / DirectML DualDn inference. |
-| 🚀 **Highway SIMD, strip-mining & 3-stage batch** | Strip-mined CPU spatial filters (cutting ~733 MiB temp planes @ 24 MP), dynamic-dispatch **Google Highway** SIMD, unified `CpuExecutor` + parallel LibRaw/VNG decode, faster 16-bit lossless PNG export, native GPU display surfaces, and **3-stage concurrent batch export** on macOS & Windows. |
-| 🗄️ **SQLite WAL storage & persistent CLI/MCP** | Vendored **SQLite 3.54.1** WAL persistence (`edits.db` / `presets.db`) with one-time lossless migration from legacy JSON stores, `RFB1` binary TLV C ABI, and a persistent CLI/MCP worker retaining caches across exact renders. |
-| 📱 **Phone HDR & MPF JPEG compatibility** | Relaxed EXIF/TIFF gates for Xiaomi 15 Ultra & WeChat LivePhoto HDR JPEGs, supported `<rdf:Seq><rdf:li>` 3-channel dual-metadata XMP (iOS 18/26), imported single-stream orphan-GainMap JPEGs as SDR, and anchored SDR MPF primary bounds to actual JPEG EOI. |
-| 📷 **Sony SSH lockout protection & GPU parity** | Capped Android Sony SSH auth to a single credential attempt per connect (preventing `pam_tally2` lockout on α7 V), and fixed iOS banded Metal `BasicToneV3` truncation, cross-backend `applyHsl` precision, and Metal/GLES shader barriers. |
+| 🎭 **Mask Stack v1 (Local Lighting)** | Non-destructive local adjustments (up to `16` layers × `16` sub-components: linear/radial gradients, edge-aware brush, luminance/color range, low-saturation protect) with boolean `add`/`subtract`/`intersect`/`invert`, **16 local operators** (including free-endpoint tone curve), view-only magenta overlay, and **Metal / D3D11 / GLES 3.1** GPU parity (`<= 2` RGB8 DN). |
+| 🩹 **Spot Heal / Clone v1** | Lightweight non-destructive blemish removal (up to `128` circle/stroke items) at Stage `[3]` with `Heal` background color transfer, `Clone`, deterministic `Auto` texture-similarity search, manual anchor dragging, distant `ViewportROI` source patches, and 3-backend GPU compute parity. |
+| 🖥️ **UX Consolidation & Lightroom Desktop Flow** | Unified four-platform global **Settings**, slim **About**, 3 configurable desktop inspector expansion modes (`exclusive`, `category-exclusive`, `parallel`), inline single-parameter rows, degraded missing-LUT editing, `.x3f` thumbnail previews, 120 fps GPU brush previews, single-click `Fit ↔ 100%` edge-clamped zoom, `Spacebar` Hand pan, single-key shortcuts, and right-click menus. |
+| ⚡ **Windows Thumbnail Cache & Fast SMB Reads** | Bounded LRU `PhotoThumbnailCache` (`512` entries / `64 MiB`), priority `ThumbnailWorkQueue`, overscan prefetch, stamp-validated SQLite index cache, buffered `64 KiB` MPF scanning, single-pass sequential preload, and pre-rotation WIC JPEG DCT scaling. |
+| 📷 **Classic X3F Highlights & ROI Wavelet Parity** | Neutralized pink clipped highlights on Classic TRUE Sigma Foveon X3F files with net full-well rescaling and an ISO 50 highlight shoulder (`dp1s-v1.json` re-fit); cached global wavelet noise/EAW models for zoomed `ViewportROI` tiles to eliminate blotchy texture artifacts. |
 
-SDR edit JSON schema stays at `20` (active `0.14.0+` fields are rejected by
-`0.13.x` and earlier; edits leaving those fields at defaults still emit schema
-`<= 18`), while upgraded clients migrate edit and preset stores into SQLite
-WAL databases (`edits.db` / `presets.db`, not read back by `0.14.x` or
-earlier). Recent `0.14` releases also introduced **Camera Calibration**,
-**Point Color**, **Selective Color**, **Classic B&W 8-Channel Mixer**,
-**Halation / Bloom / Negative Asymmetric Grain**, **GPU spatial detail &
-Defringe**, **on-demand desktop AI denoise model downloads**, and **Sony QR
-Wi-Fi connect**. See the
-[0.15.1 release notes](docs/releases/v0.15/v0.15.1.md) (and [0.15.0 baseline](docs/releases/v0.15/v0.15.0.md)) for full details,
+SDR edit JSON schema advances to `22` when `local_masks` or `spot_heal` is
+non-empty (reserving `21` for open PR `#767`; empty recipes continue emitting
+schema `<= 20`), persisted in SQLite 3.54.1 WAL databases (`edits.db` /
+`presets.db`). See the
+[0.16.0 release notes](docs/releases/v0.16/v0.16.0.md) (and prior [0.15.1](docs/releases/v0.15/v0.15.1.md) / [0.15.0](docs/releases/v0.15/v0.15.0.md)) for full details,
 compatibility boundaries and known limits.
 
 ## Screenshots
@@ -281,9 +276,9 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 ## Documentation
 
 - [Documentation index](docs/README.md): guides, references and design documents
-- [Release notes (v0.15.1)](docs/releases/v0.15/v0.15.1.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.16.0)](docs/releases/v0.16/v0.16.0.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
-- Product roadmap (Chinese) (`docs/architecture/roadmap.md` in git history `079a60a7b`)
+- [Product roadmap (Chinese)](docs/architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`)
 
 ## Contributing
 

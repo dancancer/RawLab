@@ -432,7 +432,9 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
     pass.stopBeforeHsl = preHsl_ != nullptr;
     pass.dehaze = &caches.dehazeAnalysis;
     pass.clarity = &caches.clarityField;
-    if (features_.basicTone && local_.computeBasicToneFieldOnGpu && !local_.basicToneField) {
+    pass.resolvedSpotHeal = local_.resolvedSpotHeal.get();
+    pass.spotHealAuxPatches = local_.spotHealAuxPatches.get();
+    if (features_.basicTone && local_.computeBasicToneFieldOnGpu && !local_.basicToneField && !features_.spotHeal) {
         // Auto GPU path skipped precomputing the CPU BasicToneV3Field; populate and reuse
         // the session cache on CPU fallback so exposure sweeps do not rebuild every frame.
         ensureCpuBasicToneField();

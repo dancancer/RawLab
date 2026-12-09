@@ -136,6 +136,7 @@ extension RawEditorViewModel {
         // V-UIIOS P1-05：源切换先退役上一张照片的缺资源警告缓存。成功交付站点仍会记录本帧警告；
         // 出帧前因缺外观或解码错误早退时缓存已作废，下一张照片的相同警告不再被 `.keep` 压制。
         hdrResourceNotice = hdrResourceNotice.afterUndeliveredFrame
+        sdrDegradedLookNoticeKey = nil
         isBusy = true
         let importRevision = UUID()
         if activeImportRevision==nil { importPreviousRevision=sourceRevision }
@@ -350,7 +351,10 @@ extension RawEditorViewModel {
                                     self.importedPhotoRevision = UUID()
                                     onImported?()
                                 }
-                                if missingLook { self.statusMessage = L10n.text("上次使用的外观不可用，请重新选择或导入外观。") }
+                                if missingLook {
+                                    self.sdrDegradedLookNoticeKey = "\(self.sourceRevision):\(restoredSettings.masterRecipeID ?? ""):\(restoredSettings.lutID ?? "")"
+                                    self.statusMessage = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+                                }
                                 if adjustedImage == nil {
                                     self.reportError(EditorError.renderFailed, operation: .photoImport, stage: "renderPreview",
                                                      attemptID: importRevision, context: importContext, message: L10n.text("无法生成预览"))
@@ -415,7 +419,10 @@ extension RawEditorViewModel {
                                     self.importedPhotoRevision = UUID()
                                     onImported?()
                                 }
-                                if missingLook { self.statusMessage = L10n.text("上次使用的外观不可用，请重新选择或导入外观。") }
+                                if missingLook {
+                                    self.sdrDegradedLookNoticeKey = "\(self.sourceRevision):\(restoredSettings.masterRecipeID ?? ""):\(restoredSettings.lutID ?? "")"
+                                    self.statusMessage = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+                                }
                                 if adjustedImage == nil {
                                     self.reportError(EditorError.renderFailed, operation: .photoImport, stage: "renderPreview",
                                                      attemptID: importRevision, context: importContext, message: L10n.text("无法生成预览"))

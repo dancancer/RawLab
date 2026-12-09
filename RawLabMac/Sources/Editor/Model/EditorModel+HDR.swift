@@ -38,10 +38,11 @@ extension EditorModel {
         let opening = pendingOpenID
         let previous = editState(settings: settings)
         let edge = renderPreviewLongEdge
+        let gpuMode = desiredEngineGPUMode
         importing = true
         queue.async { [weak self] in
             let validation = Result {
-                let engine = try RenderEngine()
+                let engine = try RenderEngine(gpuMode: gpuMode)
                 var development = snapshot.settings
                 development.hdrCameraAIEnabled = false
                 _ = try engine.render(url, settings: development, lut: nil, edge: edge)
@@ -64,7 +65,18 @@ extension EditorModel {
         restoreAdjustmentState(snapshot)
         dirty = false
         editRevision = UUID()
-        adjustmentNavigation.selectTool(.exposure)
+        normalizeAdjustmentNavigation()
+        if inspectorExpansionMode.allowsToolCoExpansion {
+            var nav = adjustmentNavigation
+            var expansion = inspectorExpansion
+            expansion.ensureToolExpanded(.exposure, navigation: &nav, isHDREditing: settings.isHDREditing)
+            expansion.normalize(navigation: &nav, isHDREditing: settings.isHDREditing)
+            inspectorExpansion = expansion
+            adjustmentNavigation = nav
+        } else {
+            adjustmentNavigation.selectTool(.exposure)
+        }
+        cancelInactiveCanvasProbes()
         schedule(forceExact: true)
     }
 }

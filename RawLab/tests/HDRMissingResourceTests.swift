@@ -102,6 +102,33 @@ import UIKit
         wait { !rasterModel.isBusy }
         check(rasterModel.hdrResourceNotice.message == nil && !rasterModel.currentPreviewSettings.isHDREditing,
               "Raster SDR import delivery resets the HDR resource notice cache")
+
+        // Wave B: SDR missing external LUT renders live neutral fallback preview without previewFailed, keeps export locked, and preserves persisted settings.
+        let sdrMissingIdentity = PhotoIdentity(resourceIdentifier: "sdr-missing-lut")
+        var sdrMissing = RawSettings.default
+        sdrMissing.lutID = "deleted-external-lut-id"
+        sdrMissing.exposure = 0.6
+        try store.save(sdrMissingIdentity, state: PhotoEditState(settings: sdrMissing))
+        let sdrMissingBefore = try store.readState(for: sdrMissingIdentity, isX3f: false)
+        let sdrMissingModel = RawEditorViewModel(editPersistence: store)
+        check(!sdrMissingModel.isLookAvailable(for: sdrMissing), "Missing SDR LUT must keep export locked")
+        sdrMissingModel.importImage(from: .raster(input), identity: sdrMissingIdentity)
+        wait { !sdrMissingModel.isBusy }
+        check(sdrMissingModel.hasImage && sdrMissingModel.previewImage != nil &&
+              !sdrMissingModel.previewFailed && sdrMissingModel.currentPreviewSettings == sdrMissing,
+              "Missing SDR LUT renders neutral fallback preview without rewriting saved settings")
+        check(sdrMissingModel.statusMessage == L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"),
+              "Missing SDR LUT surfaces neutral fallback preview notice")
+        sdrMissingModel.statusMessage = nil
+        var sdrMissingEdited = sdrMissing
+        sdrMissingEdited.exposure = 1.2
+        sdrMissingModel.updatePreview(settings: sdrMissingEdited)
+        wait { !sdrMissingModel.previewRendering }
+        check(!sdrMissingModel.previewFailed && sdrMissingModel.previewImage != nil && sdrMissingModel.statusMessage == nil,
+              "Dragging SDR sliders during missing-LUT fallback updates neutral preview without repeating alert")
+        let sdrMissingAfter = try store.readState(for: sdrMissingIdentity, isX3f: false)
+        check(sdrMissingAfter == sdrMissingBefore,
+              "Missing SDR LUT fallback preview does not overwrite persisted edit record")
         print("PASS iOS HDR import preserves missing resource references and allows clearing")
     }
 }

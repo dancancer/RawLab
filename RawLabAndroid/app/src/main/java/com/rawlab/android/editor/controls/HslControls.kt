@@ -16,15 +16,37 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.settings.HslSettings
+import com.rawlab.android.ui.AppIcons
 
 @Composable
 fun HslControls(settings: HslSettings, enabled: Boolean, channel: Int, onChannelChange: (Int) -> Unit,
-    onReset: (Boolean) -> Unit, onEdit: (HslSettings, Boolean) -> Unit) {
+    onReset: (Boolean) -> Unit, hslTarget: HslTargetActions? = null, onEdit: (HslSettings, Boolean) -> Unit) {
     val names = listOf(R.string.hsl_red, R.string.hsl_orange, R.string.hsl_yellow, R.string.hsl_green,
         R.string.hsl_aqua, R.string.hsl_blue, R.string.hsl_purple, R.string.hsl_magenta)
     val colors = listOf(Color(0xffe65c5a), Color(0xffe8a04f), Color(0xffdfce51), Color(0xff7bba64), Color(0xff68c8c7),
         Color(0xff5c89df), Color(0xffa075d2), Color(0xffcb6eaf))
     Column(Modifier.fillMaxWidth()) {
+        if (hslTarget != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = hslTarget.state.enabled,
+                    onClick = { hslTarget.enabled(!hslTarget.state.enabled) },
+                    enabled = enabled,
+                    label = { Text(stringResource(R.string.hsl_target), style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            AppIcons.Outlined.Colorize,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier.testTag("hsl-target-toggle"),
+                )
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp)) {
         val cellWidth = (maxWidth / 8).coerceAtLeast(44.dp)
         LazyRow(Modifier.testTag("hsl-channels")) {

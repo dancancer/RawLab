@@ -4,6 +4,8 @@ import SwiftUI
 struct IOSAdjustmentScopeEditor: View {
     @Binding var scope: String
     @Binding var fields: Set<AdjustmentTransferField>
+    @Binding var includeMasks: Bool
+    @Binding var includeHeal: Bool
     let preview: Result<AdjustmentTransferPayload, Error>
     let lookName: (String, String) -> String?
     let errorMessage: (Error) -> String
@@ -12,6 +14,37 @@ struct IOSAdjustmentScopeEditor: View {
     var titleKey = "复制范围"
     var sourceName: String?
     var allowed = AdjustmentTransferField.legacyFields
+    var allowMasksAndHeal = false
+
+    init(
+        scope: Binding<String>,
+        fields: Binding<Set<AdjustmentTransferField>>,
+        includeMasks: Binding<Bool> = .constant(false),
+        includeHeal: Binding<Bool> = .constant(false),
+        preview: Result<AdjustmentTransferPayload, Error>,
+        lookName: @escaping (String, String) -> String?,
+        errorMessage: @escaping (Error) -> String,
+        identifier: String = "adjustment.copy",
+        fieldIdentifier: String = "adjustment",
+        titleKey: String = "复制范围",
+        sourceName: String? = nil,
+        allowed: Set<AdjustmentTransferField> = AdjustmentTransferField.legacyFields,
+        allowMasksAndHeal: Bool = false
+    ) {
+        _scope = scope
+        _fields = fields
+        _includeMasks = includeMasks
+        _includeHeal = includeHeal
+        self.preview = preview
+        self.lookName = lookName
+        self.errorMessage = errorMessage
+        self.identifier = identifier
+        self.fieldIdentifier = fieldIdentifier
+        self.titleKey = titleKey
+        self.sourceName = sourceName
+        self.allowed = allowed
+        self.allowMasksAndHeal = allowMasksAndHeal
+    }
 
     var body: some View {
         Section {
@@ -23,10 +56,39 @@ struct IOSAdjustmentScopeEditor: View {
             }.accessibilityIdentifier("\(identifier).scope")
             IOSAdjustmentScopeSummaryView(preview: preview, modified: scope == "modified", lookName: lookName,
                 errorMessage: errorMessage, identifier: identifier + ".summary", showsGroups: scope != "custom")
+            if allowMasksAndHeal {
+                Toggle(isOn: $includeMasks) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("局部蒙版"))
+                        if let payload = try? preview.get(),
+                           let text = AdjustmentTransferSummary(payload: payload).localMasksText {
+                            Text(text)
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                .accessibilityIdentifier("\(fieldIdentifier).field.local_masks")
+
+                Toggle(isOn: $includeHeal) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("污点修复"))
+                        if let payload = try? preview.get(),
+                           let text = AdjustmentTransferSummary(payload: payload).spotHealText {
+                            Text(text)
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                .accessibilityIdentifier("\(fieldIdentifier).field.spot_heal")
+            }
         }
         if scope == "custom" {
             Section {
-                Button(L10n.text("清空选择")) { fields.removeAll() }.accessibilityIdentifier("\(identifier).clear")
+                Button(L10n.text("清空选择")) {
+                    fields.removeAll()
+                    includeMasks = false
+                    includeHeal = false
+                }.accessibilityIdentifier("\(identifier).clear")
                 ForEach(["looks", "light", "color", "effects", "detail", "geometry"].filter { group in allowed.contains { $0.group==group } }, id: \.self) { group in
                     DisclosureGroup {
                         let members = AdjustmentTransferField.allCases.filter { $0.group == group && allowed.contains($0) }

@@ -26,6 +26,40 @@ extension ContentView {
             IOSLensControls(settings: lensDraftBinding, info: viewModel.lensInfo)
             .padding(.horizontal, 16)
             .disabled(!viewModel.hasImage || editingLocked || usesNormalX3f)
+        } else if localMasksSelected && !workingSettings.isHDREditing {
+            IOSLocalMasksWorkspaceView(
+                settings: workingSettingsBinding,
+                selectedLayerID: $coordinator.selectedMaskLayerID,
+                selectedComponentID: $coordinator.selectedMaskComponentID,
+                maskOverlayVisible: $coordinator.maskOverlayVisible,
+                maskOverlaySelectedLayerOnly: $coordinator.maskOverlaySelectedLayerOnly,
+                brushRadius: $coordinator.maskBrushRadius,
+                brushFeather: $coordinator.maskBrushFeather,
+                brushFlow: $coordinator.maskBrushFlow,
+                brushDensity: $coordinator.maskBrushDensity,
+                brushAutoMask: $coordinator.maskBrushAutoMask,
+                brushErase: $coordinator.maskBrushErase,
+                rangeEyedropperActive: $coordinator.maskRangeEyedropperActive,
+                rangeSampleNotice: coordinator.maskRangeSampleNotice,
+                onEditingChanged: setSliderEditing,
+                onAddLayer: { addLocalMaskLayer(kind: $0) },
+                onAddComponent: { addComponentToSelectedLayer(kind: $0, op: $1) },
+                onOverlayStateChanged: { refreshMaskOverlayIfNeeded(interactive: false) }
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
+        } else if spotHealSelected && !workingSettings.isHDREditing {
+            IOSSpotHealWorkspaceView(
+                settings: workingSettingsBinding,
+                selectedSpotID: $coordinator.selectedSpotHealID,
+                activeMode: $coordinator.spotHealMode,
+                activeSourceMode: $coordinator.spotHealSourceMode,
+                activeRadius: $coordinator.spotHealRadius,
+                activeFeather: $coordinator.spotHealFeather,
+                activeOpacity: $coordinator.spotHealOpacity,
+                onEditingChanged: setSliderEditing,
+                onResetAll: { requestLocalReset(.spotHeal) }
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if choosingMasterRecipe {
             masterRecipePanel
         } else if selectedAdjustment == .toneCurve {
@@ -43,16 +77,21 @@ extension ContentView {
                 onEditingChanged: setSliderEditing, onCancelled: cancelSliderInteraction)
                 .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .hsl {
-            VStack(spacing: 8) {
-                if coordinator.hslTargetEnabled { HSLTargetControls(enabled: $coordinator.hslTargetEnabled, axis: $coordinator.hslTargetAxis,
-                    sample: coordinator.hslTargetInteraction.selection, waiting: coordinator.hslTargetInteraction.isWaiting,
-                    notice: coordinator.hslTargetNotice, onCancel: cancelHSLTarget).padding(.horizontal, 16) }
-                IOSHSLMixer(settings: Binding(get: { workingSettings.editingHSLSettings }, set: { workingSettings.editingHSLSettings = $0 }),
-                    onEditingChanged: { editing in
-                        if editing { cancelHSLTarget() }
-                        setSliderEditing(editing)
-                    }, channel: $coordinator.hslChannel)
-            }.disabled(!viewModel.hasImage || editingLocked)
+            IOSHSLMixer(
+                settings: Binding(get: { workingSettings.editingHSLSettings }, set: { workingSettings.editingHSLSettings = $0 }),
+                onEditingChanged: { editing in
+                    if editing { cancelHSLTarget() }
+                    setSliderEditing(editing)
+                },
+                channel: $coordinator.hslChannel,
+                targetEnabled: $coordinator.hslTargetEnabled,
+                targetAxis: $coordinator.hslTargetAxis,
+                targetSample: coordinator.hslTargetInteraction.selection,
+                targetWaiting: coordinator.hslTargetInteraction.isWaiting,
+                targetNotice: coordinator.hslTargetNotice,
+                onCancelTarget: cancelHSLTarget
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .vignette || selectedAdjustment == .grain {
             let isGrain = selectedAdjustment == .grain
             IOSPhotoEffectsControls(
@@ -76,13 +115,21 @@ extension ContentView {
                     get: { workingSettings.effectSettings.grainFormatPreset },
                     set: { workingSettings.applyGrainFormatPreset($0) }
                 ),
-                filmOptics: Binding(
-                    get: { workingSettings.filmOpticsSettings },
-                    set: { workingSettings.filmOpticsSettings = $0 }
-                )
+                scopeIdentity: viewModel.sourceRevision
             )
                 .padding(.horizontal, 16)
                 .disabled(!viewModel.hasImage || editingLocked)
+        } else if (coordinator.selectedColorScienceTool == .halation || coordinator.selectedColorScienceTool == .bloom) && !workingSettings.isHDREditing {
+            IOSFilmOpticsPanel(
+                isHalation: coordinator.selectedColorScienceTool == .halation,
+                filmOptics: Binding(
+                    get: { workingSettings.filmOpticsSettings },
+                    set: { workingSettings.filmOpticsSettings = $0 }
+                ),
+                onEditingChanged: setSliderEditing
+            )
+            .padding(.horizontal, 16)
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .noiseReduction && !workingSettings.isHDREditing {
             IOSDenoiseControls(settings: Binding(
                 get: { workingSettings.denoise },
@@ -150,7 +197,12 @@ extension ContentView {
 
     var editorDraftActions: some View {
         let changed = isEditorDraftChanged
-        let title = settings.isHDREditing && currentEditorTool == .film ? L10n.text("外观") : currentEditorTool.title
+        let title: String = {
+            if localMasksSelected { return L10n.text("局部蒙版") }
+            if spotHealSelected { return L10n.text("污点修复") }
+            if settings.isHDREditing && currentEditorTool == .film { return L10n.text("外观") }
+            return currentEditorTool.title
+        }()
         return HStack(spacing: 8) {
             Button(action: cancelEditorDraft) {
                 Image(systemName: "xmark")

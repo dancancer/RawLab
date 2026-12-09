@@ -375,13 +375,18 @@ struct BatchPhotoThumbnail: View {
             .task(id: sourceFile) {
                 image = await Task.detached(priority: .utility) {
                     sourceFile.withReadAccess { url in
-                        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                                kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
-                                kCGImageSourceCreateThumbnailWithTransform: true,
-                                kCGImageSourceThumbnailMaxPixelSize: 240
-                              ] as CFDictionary) else { return nil as UIImage? }
-                        return UIImage(cgImage: thumbnail)
+                        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                            kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceThumbnailMaxPixelSize: 240
+                           ] as CFDictionary) {
+                            return UIImage(cgImage: thumbnail)
+                        }
+                        if let x3fThumb = X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: 240) {
+                            return UIImage(cgImage: x3fThumb)
+                        }
+                        return nil as UIImage?
                     }
                 }.value
             }

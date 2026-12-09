@@ -8,8 +8,11 @@ import Combine
 struct RawLabMacApp: App {
     @NSApplicationDelegateAdaptor(RawLabMacDelegate.self) private var appDelegate
     @AppStorage(L10n.preferenceKey) private var languagePreference = AppLanguage.system.rawValue
+    @AppStorage(InspectorExpansionMode.preferenceKey) private var inspectorExpansionModeRaw = InspectorExpansionMode.exclusive.rawValue
+    @AppStorage(MacGPUModePreference.preferenceKey) private var gpuModePreferenceRaw = MacGPUModePreference.auto.rawValue
     @StateObject private var runtime = MacUpdateRuntime()
     @StateObject private var viewCommands = MacViewCommandState()
+    @State private var settingsTab: MacSettingsTab = .general
     @Environment(\.openWindow) private var openWindow
     init() {
         RawLabNativeBootstrap.registerAll()
@@ -60,6 +63,7 @@ struct RawLabMacApp: App {
         #if RAWLAB_RUM
         UsageRUM.configure()
         #endif
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         NSApplication.shared.setActivationPolicy(.regular)
     }
     var body: some Scene {
@@ -117,6 +121,12 @@ struct RawLabMacApp: App {
                     UsageAnalytics.shared.endSession()
                 }
                 .onChange(of: languagePreference) { _, preference in SystemMenuLanguage.apply(preference) }
+                .onChange(of: inspectorExpansionModeRaw) { _, raw in
+                    runtime.model?.setInspectorExpansionMode(InspectorExpansionMode.parse(raw), persist: false)
+                }
+                .onChange(of: gpuModePreferenceRaw) { _, raw in
+                    runtime.model?.setGPUModePreference(MacGPUModePreference.parse(raw), persist: false)
+                }
                 .environment(\.locale, selectedLocale)
                 .preferredColorScheme(.dark)
         }.defaultSize(width: 1320, height: 850)
@@ -127,26 +137,36 @@ struct RawLabMacApp: App {
                         openBatchSelection: { openWindow(id: "batch-selection") },
                         openBatchExport: { openWindow(id: "batch-export") }
                     )
-                    AdjustmentCommands(model: model)
+                    AdjustmentCommands(model: model, commands: viewCommands)
                     ViewCommands(model: model, commands: viewCommands)
                 } else {
                     CommandGroup(replacing: .newItem) {}
                 }
-                CommandGroup(replacing: .appSettings) {
-                    Button(L10n.text("软件更新…")) { showUpdateWindow("software-update") }.disabled(runtime.controller == nil)
-                    Picker(L10n.text("语言"), selection: $languagePreference) {
-                        ForEach(AppLanguage.allCases) { Text($0.nativeName).tag($0.rawValue) }
-                    }.id(languagePreference)
-                }
-                CommandGroup(replacing: .appInfo) {
-                    Button(L10n.text("关于 RawLab…")) { openWindow(id: "about") }
-                    Button(L10n.text("故障诊断…")) { openWindow(id: "about") }
-                    Button(L10n.text("检查更新…")) {
+                MacAppMenuCommands(
+                    hasUpdateController: runtime.controller != nil,
+                    openAbout: { openWindow(id: "about") },
+                    openDiagnosticsSettings: { settingsTab = .privacyAndUpdates },
+                    openSoftwareUpdate: { showUpdateWindow("software-update") },
+                    checkForUpdates: {
                         showUpdateWindow("update-prompt")
                         runtime.controller?.check(manual: true)
-                    }.disabled(runtime.controller == nil)
-                }
+                    }
+                )
             }
+        Settings {
+            MacSettingsView(
+                runtime: runtime,
+                viewCommands: viewCommands,
+                selectedTab: $settingsTab,
+                openSoftwareUpdateWindow: { showUpdateWindow("software-update") },
+                checkForUpdates: {
+                    showUpdateWindow("update-prompt")
+                    runtime.controller?.check(manual: true)
+                }
+            )
+            .environment(\.locale, selectedLocale)
+            .preferredColorScheme(.dark)
+        }
         Window(L10n.text("关于 RawLab"), id: "about") {
             AboutView(currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown")
                 .environment(\.locale, selectedLocale)
@@ -201,6 +221,35 @@ struct RawLabMacApp: App {
 
     private var selectedLocale: Locale {
         Locale(identifier: AppLanguage.resolve(preference: languagePreference, preferredLanguages: Locale.preferredLanguages).rawValue)
+    }
+}
+
+private struct MacAppMenuCommands: Commands {
+    @Environment(\.openSettings) private var openSettings
+    let hasUpdateController: Bool
+    let openAbout: () -> Void
+    let openDiagnosticsSettings: () -> Void
+    let openSoftwareUpdate: () -> Void
+    let checkForUpdates: () -> Void
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            SettingsLink {
+                Text(L10n.text("设置…"))
+            }
+            .keyboardShortcut(",", modifiers: .command)
+            Button(L10n.text("软件更新…"), action: openSoftwareUpdate)
+                .disabled(!hasUpdateController)
+        }
+        CommandGroup(replacing: .appInfo) {
+            Button(L10n.text("关于 RawLab…"), action: openAbout)
+            Button(L10n.text("故障诊断…")) {
+                openDiagnosticsSettings()
+                openSettings()
+            }
+            Button(L10n.text("检查更新…"), action: checkForUpdates)
+                .disabled(!hasUpdateController)
+        }
     }
 }
 

@@ -111,6 +111,7 @@ struct IOSPhotoPreviewPlan {
         }
     }
     let recentStore: RecentPhotoStore?
+    let editedPreviewCacheDirectory: URL
     private let worker: IOSPhotoPreviewWorker
     private var memoryWarningObserver: NSObjectProtocol?
 
@@ -121,9 +122,11 @@ struct IOSPhotoPreviewPlan {
         do { if store == nil { store = try RecentPhotoStore.appStore() } }
         catch { self.error = error.localizedDescription }
         self.recentStore = store
+        let resolvedCacheDirectory = cacheDirectory ??
+            FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
+        self.editedPreviewCacheDirectory = resolvedCacheDirectory
         worker = IOSPhotoPreviewWorker(
-            cacheDirectory: cacheDirectory ??
-                FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RawLab/EditedPhotoPreviews"),
+            cacheDirectory: resolvedCacheDirectory,
             digestCache: digestCache)
         let workerRef = worker
         memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -218,6 +221,62 @@ struct IOSPhotoPreviewPlan {
             revision &+= 1
         } catch { /* 可重建缓存的失败不改变编辑保存状态。 */ }
     }
+
+    nonisolated static func directoryByteCount(at directory: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    func editedPreviewCacheBytes() async -> Int64 {
+        await worker.editedPreviewCacheBytes(recentStoreDirectory: recentStore?.directory)
+    }
+
+    func clearEditedPreviewCache() async {
+        await worker.clearEditedPreviewCache(recentStoreDirectory: recentStore?.directory)
+        revision &+= 1
+    }
+
+    func localCopiesCacheBytes(
+        preservingIdentityKeys: Set<String> = [],
+        extraStagingDirectory: URL? = nil,
+        cleanExtraStaging: Bool = false
+    ) async -> Int64 {
+        await worker.localCopiesCacheBytes(
+            store: recentStore,
+            preservingIdentityKeys: preservingIdentityKeys,
+            extraStagingDirectory: extraStagingDirectory,
+            cleanExtraStaging: cleanExtraStaging
+        )
+    }
+
+    func clearLocalCopiesCache(
+        preservingIdentityKeys: Set<String> = [],
+        extraStagingDirectory: URL? = nil,
+        cleanExtraStaging: Bool = false,
+        editDirectory: URL?
+    ) async {
+        await worker.clearLocalCopiesCache(
+            store: recentStore,
+            preservingIdentityKeys: preservingIdentityKeys,
+            extraStagingDirectory: extraStagingDirectory,
+            cleanExtraStaging: cleanExtraStaging
+        )
+        await reload(editDirectory: editDirectory)
+        revision &+= 1
+    }
 }
 
 private final class IOSPreviewWorkerQueueState: @unchecked Sendable {
@@ -304,6 +363,126 @@ private actor IOSPhotoPreviewWorker {
         }
     }
 
+    func editedPreviewCacheBytes(recentStoreDirectory: URL?) -> Int64 {
+        var total = cache.sizeBytes()
+        if let previewsDir = recentStoreDirectory?.appendingPathComponent("Previews", isDirectory: true),
+           let urls = try? FileManager.default.contentsOfDirectory(
+               at: previewsDir,
+               includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+               options: [.skipsHiddenFiles]
+           ) {
+            for url in urls where url.pathExtension.lowercased() == "preview" {
+                if let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                   values.isRegularFile == true {
+                    total += Int64(values.fileSize ?? 0)
+                }
+            }
+        }
+        return total
+    }
+
+    func clearEditedPreviewCache(recentStoreDirectory: URL?) {
+        cache.clear()
+        if let recentDir = recentStoreDirectory,
+           FileManager.default.fileExists(atPath: recentDir.path) {
+            _ = try? EditStoreFileLock.withExclusiveLock(
+                directory: recentDir,
+                lockFileName: ".recent.lock",
+                createDirectory: false
+            ) {
+                let previewsDir = recentDir.appendingPathComponent("Previews", isDirectory: true)
+                guard let urls = try? FileManager.default.contentsOfDirectory(
+                    at: previewsDir,
+                    includingPropertiesForKeys: [.isSymbolicLinkKey],
+                    options: [.skipsHiddenFiles]
+                ) else { return }
+                for url in urls {
+                    let ext = url.pathExtension.lowercased()
+                    guard ext == "preview" || ext == "tmp" else { continue }
+                    if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+    }
+
+    func localCopiesCacheBytes(
+        store: RecentPhotoStore?,
+        preservingIdentityKeys: Set<String>,
+        extraStagingDirectory: URL?,
+        cleanExtraStaging: Bool
+    ) -> Int64 {
+        var total: Int64 = 0
+        if let store, FileManager.default.fileExists(atPath: store.directory.path) {
+            let storeBytes = try? EditStoreFileLock.withExclusiveLock(
+                directory: store.directory,
+                lockFileName: ".recent.lock",
+                createDirectory: false
+            ) { () -> Int64 in
+                let photos = try store.records()
+                let keptOriginals = Set(photos.filter { preservingIdentityKeys.contains($0.id) }.map(\.originalFile))
+                let originalsDir = store.directory.appendingPathComponent("Originals", isDirectory: true)
+                let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+                guard let urls = try? FileManager.default.contentsOfDirectory(
+                    at: originalsDir,
+                    includingPropertiesForKeys: Array(keys),
+                    options: [.skipsHiddenFiles]
+                ) else { return 0 }
+                var sum: Int64 = 0
+                for url in urls where !keptOriginals.contains(url.lastPathComponent) {
+                    if let values = try? url.resourceValues(forKeys: keys),
+                       values.isRegularFile == true {
+                        sum += Int64(values.fileSize ?? 0)
+                    }
+                }
+                return sum
+            }
+            total += storeBytes ?? 0
+        }
+        if cleanExtraStaging, let extraStagingDirectory {
+            total += IOSPhotoPreviewLibrary.directoryByteCount(at: extraStagingDirectory)
+        }
+        return total
+    }
+
+    func clearLocalCopiesCache(
+        store: RecentPhotoStore?,
+        preservingIdentityKeys: Set<String>,
+        extraStagingDirectory: URL?,
+        cleanExtraStaging: Bool
+    ) {
+        if let store, FileManager.default.fileExists(atPath: store.directory.path) {
+            if let photos = try? store.records() {
+                for photo in photos where !preservingIdentityKeys.contains(photo.id) {
+                    try? store.remove(photo.id)
+                }
+            }
+            _ = try? EditStoreFileLock.withExclusiveLock(
+                directory: store.directory,
+                lockFileName: ".recent.lock",
+                createDirectory: false
+            ) {
+                let keptOriginals = Set(try store.records().map(\.originalFile))
+                let originalsDir = store.directory.appendingPathComponent("Originals", isDirectory: true)
+                guard let urls = try? FileManager.default.contentsOfDirectory(
+                    at: originalsDir,
+                    includingPropertiesForKeys: [.isSymbolicLinkKey],
+                    options: [.skipsHiddenFiles]
+                ) else { return }
+                for url in urls where !keptOriginals.contains(url.lastPathComponent) {
+                    if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { continue }
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+        if cleanExtraStaging, let extraStagingDirectory,
+           let entries = try? FileManager.default.contentsOfDirectory(at: extraStagingDirectory, includingPropertiesForKeys: nil) {
+            for entry in entries {
+                try? FileManager.default.removeItem(at: entry)
+            }
+        }
+    }
+
     func recentStates(store: RecentPhotoStore, editDirectory: URL?) throws -> ([RecentPhoto], [String: Bool], String?) {
         let photos = try store.records()
         guard let editDirectory else {
@@ -352,13 +531,20 @@ private actor IOSPhotoPreviewWorker {
     func original(_ source: IOSPhotoPreviewSource) -> UIImage? {
         guard !Task.isCancelled else { return nil }
         return source.file.withReadAccess { url in
-            guard let image = CGImageSourceCreateWithURL(url as CFURL, nil), let small = CGImageSourceCreateThumbnailAtIndex(image, 0, [
+            if let image = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let small = CGImageSourceCreateThumbnailAtIndex(image, 0, [
                 kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
                 kCGImageSourceCreateThumbnailFromImageAlways: !source.isRaw,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: IOSPhotoPreviewPlan.edge
-            ] as CFDictionary) else { return nil }
-            return UIImage(cgImage: small)
+               ] as CFDictionary) {
+                return UIImage(cgImage: small)
+            }
+            if source.isRaw,
+               let x3fThumb = X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: IOSPhotoPreviewPlan.edge) {
+                return UIImage(cgImage: x3fThumb)
+            }
+            return nil
         }
     }
     func image(_ source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?, editDirectory: URL,

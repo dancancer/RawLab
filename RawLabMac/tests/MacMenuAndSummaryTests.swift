@@ -59,10 +59,12 @@ struct MacMenuAndSummaryTests {
         check(changeNotifications > countAfterEnable && FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing) == .jpeg,
               "Disabling HDR notifies FileMenuCommands observer to restore SDR export menu items")
 
-        // 2. ViewCommands scoping strictly to the active editor window without attached sheets
+        // 2. ViewCommands & AdjustmentCommands scoping strictly to the active editor window without attached sheets
         let viewState = MacViewCommandState()
         _ = ViewCommands(model: model, commands: viewState).body
-        check(!viewState.editorWindowActive, "View commands start inactive before editor window attaches")
+        let adjustmentCommands = AdjustmentCommands(model: model, commands: viewState)
+        _ = adjustmentCommands.body
+        check(!viewState.editorWindowActive, "View and Adjustment commands start inactive before editor window attaches")
 
         let editorWindow = NSWindow(
             contentRect: NSRect(x: -1000, y: -1000, width: 640, height: 480),
@@ -111,8 +113,9 @@ struct MacMenuAndSummaryTests {
         check(invoked == 1, "View commands execute when editor NSWindow is key")
 
         viewState.performIfActive(viewState.canZoom, keyWindow: batchWindow, action: viewState.zoomIn)
+        adjustmentCommands.perform(undo: true, keyWindow: batchWindow)
         check(invoked == 1 && !viewState.editorWindowActive,
-              "Secondary NSWindow (Batch Selection/Export) deactivates and blocks editor view commands")
+              "Secondary NSWindow (Settings/About/Batch Selection/Export) deactivates and blocks editor view and adjustment commands")
         check(!MacViewCommandState.isEditorWindowActive(editorWindow: editorWindow, keyWindow: batchWindow),
               "Window identity check rejects non-panel secondary windows")
 
@@ -162,6 +165,88 @@ struct MacMenuAndSummaryTests {
         check(!MacBatchSettingsSummaryView.showsSDRBaselineHeaders(for: hdr, omitTopSummaryFields: true) &&
               MacBatchSettingsSummaryView.summaryParameters(for: hdr, omitTopSummaryFields: true).contains(.exposure),
               "HDR summary retains HDR exposure parameter regardless of omitTopSummaryFields")
+
+        // 4. Local Mask / Spot Heal Transfer defaults & summary
+        var localSource = Adjustments()
+        localSource.exposure = 0.5
+        localSource.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "l1", name: "Layer 1", components: [
+                LocalMaskComponent(id: "c1", payload: .linear(LocalMaskLinear(start: .init(x: 0.2, y: 0.2), end: .init(x: 0.8, y: 0.8), feather: 50)))
+            ], adjustments: LocalMaskAdjustments(exposureEv: 0.5))
+        ])
+        localSource.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "s1", radius: 0.02, target: .init(x: 0.4, y: 0.4))
+        ])
+        check(!AdjustmentTransferScope.all().includeMasks && !AdjustmentTransferScope.all().includeHeal &&
+              !AdjustmentTransferScope.modified().includeMasks && !AdjustmentTransferScope.modified().includeHeal &&
+              !AdjustmentTransferScope.custom([.exposure]).includeMasks && !AdjustmentTransferScope.custom([.exposure]).includeHeal,
+              "AdjustmentTransferScope defaults keep includeMasks and includeHeal unchecked across all/modified/custom")
+        let transferSnapshot = PhotoEditState(settings: localSource, filmID: "")
+        let transferContext = AdjustmentTransferContext(identifier: "a.png", isRaw: false).withMacCapabilities()
+        let defaultPayload = try! AdjustmentTransfer.capture(
+            scope: .all(),
+            snapshot: transferSnapshot,
+            context: transferContext
+        )
+        check(defaultPayload.localMasks == nil && defaultPayload.spotHeal == nil,
+              "Default .all scope excludes localMasks and spotHeal")
+        let explicitPayload = try! AdjustmentTransfer.capture(
+            scope: .custom([AdjustmentTransferField.exposure], includeMasks: true, includeHeal: true),
+            snapshot: transferSnapshot,
+            context: transferContext
+        )
+        let explicitSummary = AdjustmentTransferSummary(payload: explicitPayload)
+        check(explicitSummary.includesLocalMasks && explicitSummary.includesSpotHeal && explicitSummary.count == 3,
+              "Explicit includeMasks/includeHeal updates AdjustmentTransferSummary counts and descriptions")
+
+        // 5. MaskCanvasGeometry delegates projection through GeometryCoordinateMapper (crop + rotation round-trip)
+        let geom = GeometrySettings(cropX: 0.1, cropY: 0.1, cropWidth: 0.75, cropHeight: 0.8, straightenDegrees: 7.5)
+        let srcSize = CGSize(width: 4000, height: 3000)
+        let imageRect = CGRect(x: 50, y: 40, width: 750, height: 600)
+        let srcPt = CGPoint(x: 0.45, y: 0.52)
+        if let viewPt = MaskCanvasGeometry.sourcePointToView(srcPt, sourceSize: srcSize, geometry: geom, imageRect: imageRect),
+           let roundTrip = MaskCanvasGeometry.viewPointToSource(viewPt, sourceSize: srcSize, geometry: geom, imageRect: imageRect) {
+            check(hypot(roundTrip.x - srcPt.x, roundTrip.y - srcPt.y) < 1e-3,
+                  "MaskCanvasGeometry source<->view round-trips accurately under crop + straighten")
+        } else {
+            check(false, "MaskCanvasGeometry source<->view round-trip returned nil")
+        }
+        let rOut = MaskCanvasGeometry.displayRadiusPoints(
+            sourceLongEdgeRadius: 0.05,
+            atSourcePoint: srcPt,
+            sourceSize: srcSize,
+            geometry: geom,
+            imageRect: imageRect
+        )
+        check((rOut ?? 0) > 0,
+              "MaskCanvasGeometry displayRadiusPoints projects non-zero brush/spot radius through GeometryCoordinateMapper")
+        let radialProj = MaskCanvasGeometry.projectRadialToView(
+            LocalMaskRadial(center: .init(x: 0.45, y: 0.52), radiusX: 0.2, radiusY: 0.15, rotationDeg: 15, feather: 50, midpoint: 50),
+            sourceSize: srcSize,
+            geometry: geom,
+            imageRect: imageRect
+        )
+        check(radialProj.center != nil && radialProj.positiveX != nil && radialProj.outerContour.count == 64 && !radialProj.midpointContour.isEmpty,
+              "MaskCanvasGeometry projectRadialToView projects handles and contours")
+
+        // 6. LocalMaskInspector / SpotHealInspector / AdjustmentScopeEditor instantiate cleanly
+        var scopeStr = "custom"
+        var fields = AdjustmentTransferField.common
+        var incM = false
+        var incH = false
+        _ = AdjustmentScopeEditor(
+            scope: Binding(get: { scopeStr }, set: { scopeStr = $0 }),
+            fields: Binding(get: { fields }, set: { fields = $0 }),
+            preview: .success(explicitPayload),
+            lookName: { _, _ in nil },
+            errorMessage: { $0.localizedDescription },
+            includeMasks: Binding(get: { incM }, set: { incM = $0 }),
+            includeHeal: Binding(get: { incH }, set: { incH = $0 }),
+            allowsLocalEdits: true
+        ).body
+        _ = AdjustmentSummaryView(payload: explicitPayload, lookName: { _, _ in nil }).body
+        _ = LocalMaskInspector(model: model, resetVersion: 0).body
+        _ = SpotHealInspector(model: model, resetVersion: 0).body
 
         print("PASS: \(count) Mac menu command and summary checks")
     }

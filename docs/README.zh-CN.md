@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
-  <a href="releases/v0.15/v0.15.1.md">0.15.1 发布说明</a> ·
+  <a href="releases/v0.16/v0.16.0.md">0.16.0 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -37,17 +37,17 @@
 - **拍完无线直传，量化检视与全端同核同色。** Android 端**正式支持**（iOS 端为**预览**状态）通过二维码扫码 Wi-Fi、SSH 访问认证、双卡槽与增量导图以及实时联机取景直连 Sony 相机；内置量化 RGB/HSB 采样与 5 种非破坏视觉检视层，macOS、iOS/iPadOS、Android、Windows、CLI 与 MCP 共用同一套 C++17 核心。
 - **本机离线运行，自由开源。** 项目源码采用 `GPL-3.0-only` 许可，无账号体系、无云端上传、无订阅门槛，所有显影、调色与导出均在本机完成；桌面端可选按需下载仅硬件 GPU 运行的 AI 降噪模型。
 
-## 0.15 新特性
+## 0.16 新特性
 
 | | |
 | --- | --- |
-| ⚡ **全驻留 GPU 管线、HDR 与 1:1 视口加速** | **Metal、D3D11 与 GLES 3.1** 上线会话级全驻留 SDR 管线、预编译 `.metallib` 着色器库与物理设备零拷贝上传；普通光栅图（`DisplayBuffer`）与 1:1 缩放瓦片（`ViewportROI`）全面准入 GPU，同步提升 HDR GPU 管线与 Core ML / DirectML DualDn 批处理推理性能。 |
-| 🚀 **Highway SIMD、分条滤波与三阶段批导** | CPU 空间滤波改用 64 行滚动环形缓冲（24 MP 消除约 733 MiB 临时浮点平面），引入 **Google Highway** 动态派发 SIMD、统一 `CpuExecutor` 线程池、并行 LibRaw / VNG 解码、更快 16 位无损 PNG 导出、三端 GPU Surface 显示路径及 macOS / Windows **三阶段并发批导流水线**。 |
-| 🗄️ **SQLite WAL 持久化与常驻 CLI / MCP** | 内置 **SQLite 3.54.1**（公有领域）WAL 统一存储（`edits.db` / `presets.db`），支持旧版 JSON 编辑/预设库的首次自动无损迁移与增量写入；新增 `RFB1` 二进制 TLV C ABI 与常驻 CLI / MCP Worker（跨精确渲染保持缓存）。 |
-| 📱 **手机 HDR 与 MPF JPEG 兼容性** | 放宽小米 15 Ultra、微信实况图与去元数据 HDR JPEG 的 EXIF/TIFF 校验，支持 iOS 18/26 双元数据 `<rdf:Seq><rdf:li>` 三通道 XMP，单流孤儿增益图 JPEG 降级为普通 SDR 导入，并将 SDR MPF 主图边界锚定至真实 JPEG EOI。 |
-| 📷 **Sony SSH 防锁与 GPU 同色修复** | Android 端 Sony SSH 连接限制为单次凭据尝试，防止 α7 V 等机型触发 `pam_tally2` 锁定；修复 iOS 分带 Metal `BasicToneV3` 高度截断、跨后端 `applyHsl` 浮点精度与 Metal/GLES 着色器屏障同步问题。 |
+| 🎭 **Mask Stack v1 非破坏性局部蒙版** | 支持最多 `16` 层 × `16` 子组件（线性渐变、径向渐变、边缘感知画笔、亮度范围、颜色范围、低饱和保护），提供 `加/减/交/反转` 布尔合成、**16 项局部算子**（含自由端点色调曲线）、洋红遮罩检视层及 **Metal / D3D11 / GLES 3.1** 三端 GPU 加速（误差 `<= 2` RGB8 DN）。 |
+| 🩹 **Spot Heal / Clone v1 轻量污点修复** | 在 Stage `[3]` 提供最多 `128` 个圆形/胶囊涂抹修复点，支持 `Heal` 局部背景色彩迁移与 `Clone` 仿制、确定性 `Auto` 纹理相似寻源、手动源点拖拽、跨边界 `ViewportROI` 远距源块采样与三端 GPU 同色。 |
+| 🖥️ **全局设置整合与 Lightroom 桌面工作流** | 四端统一**设置**分类与精简**关于**页，桌面端新增 3 种调整栏展开模式（`全部互斥` / `仅大类互斥` / `并行`）、单参数内联项、缺失外部 LUT 降级编辑、`.x3f` 内嵌缩略图、120fps 解耦 GPU 画笔预览、单击 `适合窗口 ↔ 100%` 贴边缩放、`Space` 抓手平移、单键快捷键与右键菜单。 |
+| ⚡ **Windows 缩略图缓存与 SMB 快速解码** | 引入有界 LRU `PhotoThumbnailCache`（`512` 条 / `64 MiB`）、优先级 `ThumbnailWorkQueue`、超扫预取、戳记校验 SQLite 索引缓存、`64 KiB` 分块 MPF 扫描、单遍顺序预读与旋转前 WIC JPEG DCT 降采样缩放。 |
+| 📷 **经典 X3F 高光中和与 ROI 小波降噪一致** | 修复 Sigma Classic TRUE（DP1/DP1S/SD14/SD15 等）X3F 过曝粉红高光并引入 ISO 50 高光肩部（重拟合 `dp1s-v1.json`）；在 `ViewportROI` 缓存全局小波噪声/EAW 模型，消除放大纯纹理区域时的水彩斑块伪影。 |
 
-SDR Edit JSON Schema 维持 `20`（启用 `0.14.0+` 参数的记录仍由 `0.13.x` 及更早版本按版本号拒读，未启用时继续输出 Schema `<= 18`）；升级后首次启动会自动将旧版 JSON 存储无损迁移至 SQLite WAL 数据库（`edits.db` / `presets.db`，降级回 `0.14.x` 及更早版本时不会回读新写入的 SQLite 记录）。近期 `0.14` 版本亦已上线**相机校准**、**点颜色**、**可选颜色**、**经典 8 通道黑白**、**光晕 / 柔光 / 负片非对称颗粒**、**GPU 空间细节与去边**、**桌面端按需下载 AI 降噪模型**与 **Sony 扫码连 Wi-Fi**。完整条目、兼容边界与已知限制请参阅 [v0.15.1 发布说明](releases/v0.15/v0.15.1.md)（基线特性见 [v0.15.0](releases/v0.15/v0.15.0.md)）。
+SDR Edit JSON Schema 在启用 `local_masks` 或 `spot_heal` 时升至 `22`（为在途 PR `#767` 预留 `21`；未启用时继续输出最低兼容 Schema `<= 20`），并继续由 SQLite 3.54.1 WAL 数据库（`edits.db` / `presets.db`）持久化。完整条目、兼容边界与已知限制请参阅 [v0.16.0 发布说明](releases/v0.16/v0.16.0.md)（历史基线见 [v0.15.1](releases/v0.15/v0.15.1.md) / [v0.15.0](releases/v0.15/v0.15.0.md)）。
 
 ## 界面预览
 
@@ -205,9 +205,9 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.15.1 发布说明（构建 29）](releases/v0.15/v0.15.1.md) · [更新日志](../CHANGELOG.md)
+- [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.16.0 发布说明（构建 30）](releases/v0.16/v0.16.0.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
-- 产品路线图 (`docs/architecture/roadmap.md` in git history `079a60a7b`) · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
+- [产品路线图](architecture/roadmap.md)（0.15 之前历史路线图见 `079a60a7b`） · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
 - 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
 - 已编辑预览设计 (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`) · HDR 照片技术方案 (`docs/design/hdr-photos/technical-design.md` in git history `079a60a7b`) · Android/Windows HDR 范围 (`docs/design/hdr-photos/android-windows.md` in git history `079a60a7b`)
 - 过往发布与集成历史归档 (`docs/archive/README.md` in git history `079a60a7b`)

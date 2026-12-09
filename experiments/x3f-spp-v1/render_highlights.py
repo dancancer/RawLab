@@ -14,7 +14,7 @@ from evaluation_contract import payload_hash, source_hashes
 from highlight_contract import validate as validate_contract
 from render_v2 import render_scene, validate_settings
 from saved_settings import read_saved_settings
-from scene_cache import DECODER_REVISION, decode_fresh, digest
+from scene_cache import DECODER_REVISION, decode_fresh, digest, resolve_capture_iso
 from sensor_highlights import neutralize_highlights, validate_camera
 
 
@@ -101,9 +101,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rawlab-x3f-highlight-") as work:
         scene, sensor, metadata = decode_pair(args.decoder, args.sensor_decoder, args.raw,
                                               settings, profile, work)
+        capture_iso = resolve_capture_iso(args.raw, metadata)
         corrected, confidence = neutralize_highlights(scene, sensor, profile)
         rendered = render_scene(rotate_saved(corrected, settings.rotation), settings,
-                                model["base"], model["controls"], model["fill"])
+                                model["base"], model["controls"], model["fill"],
+                                capture_iso=capture_iso)
         if 'detail_response' in profile:
             rendered = apply_detail(np.clip(rendered, 0, 1), profile['detail_response'])
     from PIL import ImageCms

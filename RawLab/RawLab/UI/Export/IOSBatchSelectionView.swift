@@ -185,6 +185,8 @@ private struct IOSCollectionSyncView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scope = "custom"
     @State private var fields: Set<AdjustmentTransferField>
+    @State private var includeMasks = false
+    @State private var includeHeal = false
     @State private var synchronization: IOSCollectionSynchronization?
     @State private var message: String?
     private var sourceSettings: Result<RawSettings, Error> {
@@ -212,10 +214,21 @@ private struct IOSCollectionSyncView: View {
                 NavigationStack {
                     Form {
                         if case .success(let sourceSettings) = source {
+                        let syncScope: AdjustmentTransferScope = {
+                            let masks = !sourceSettings.isHDREditing && includeMasks
+                            let heal = !sourceSettings.isHDREditing && includeHeal
+                            switch scope {
+                            case "all": return .all(includeMasks: masks, includeHeal: heal)
+                            case "modified": return .modified(includeMasks: masks, includeHeal: heal)
+                            default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+                            }
+                        }()
                         IOSAdjustmentScopeEditor(scope: $scope, fields: $fields,
-                            preview: Result { try model.previewAdjustmentPayload(scope: scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields), settings: sourceSettings) },
+                            includeMasks: $includeMasks, includeHeal: $includeHeal,
+                            preview: Result { try model.previewAdjustmentPayload(scope: syncScope, settings: sourceSettings) },
                             lookName: model.adjustmentSummaryLookName, errorMessage: { model.adjustmentErrorMessage($0) }, titleKey: "同步范围", sourceName: model.sourceDisplayName,
-                                                 allowed: model.adjustmentTransferFields(for: sourceSettings))
+                                                 allowed: model.adjustmentTransferFields(for: sourceSettings),
+                                                 allowMasksAndHeal: !sourceSettings.isHDREditing)
                         Section {
                             Text(L10n.format("目标：%@ 张照片", String(collection.selection.targets(excluding: model.sourceIdentity?.key).count)))
                             Text(L10n.text("来源照片不参与同步。"))
@@ -227,9 +240,9 @@ private struct IOSCollectionSyncView: View {
                             Button(L10n.text("检查目标")) {
                                 do {
                                     synchronization = try model.captureCollectionSynchronization(
-                                        scope: scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields), settings: sourceSettings)
+                                        scope: syncScope, settings: sourceSettings)
                                 } catch { message = model.adjustmentErrorMessage(error) }
-                            }.disabled((try? model.previewAdjustmentPayload(scope: scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields), settings: sourceSettings)) == nil || collection.selection.targets(excluding: model.sourceIdentity?.key).isEmpty
+                            }.disabled((try? model.previewAdjustmentPayload(scope: syncScope, settings: sourceSettings)) == nil || collection.selection.targets(excluding: model.sourceIdentity?.key).isEmpty
                                 || model.sourceIdentity.map { !model.adjustmentTargetIsCurrent($0.key) } != false)
                                 .accessibilityIdentifier("collection.sync.prepare")
                         }
@@ -244,7 +257,9 @@ private struct IOSCollectionSyncView: View {
             }
         }.onChange(of:(try? source.get())?.isHDREditing) { _, isHDR in
             guard let isHDR else { return }
-            fields=isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+            fields = isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+            includeMasks = false
+            includeHeal = false
         }
     }
     private func resolveSource(_ key: String, _ apply: Bool) {

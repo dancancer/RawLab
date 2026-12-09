@@ -4,7 +4,7 @@ import AppKit
 
 extension EditorModel {
     var hslTargetActive: Bool {
-        hslTargetEnabled && adjustmentNavigation.tool == .hsl && adjustmentNavigation.expandedGroup != nil &&
+        hslTargetEnabled && isAdjustmentToolExpanded(.hsl) &&
         geometryDraft == nil && pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil
     }
     var hslTargetRevision: HSLTargetRevision? {
@@ -76,7 +76,7 @@ extension EditorModel {
     func rejectHSLTarget() { cancelHSLTarget(); hslTargetNotice = .outside }
 
     var curveTargetActive: Bool {
-        curveTargetEnabled && adjustmentNavigation.tool == .toneCurve && adjustmentNavigation.expandedGroup != nil &&
+        curveTargetEnabled && isAdjustmentToolExpanded(.toneCurve) &&
         geometryDraft == nil && pendingGeometryPresentation == nil && !exporting && adjustmentSheet == nil
     }
 

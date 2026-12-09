@@ -92,6 +92,57 @@ internal enum EditRecordCodec {
         return encoder
     }
 
+    private static let knownRecordKeys: Set<String> = ["identity", "state"]
+    private static let knownStateKeys: Set<String> = ["settings", "filmID", "masterRecipeID", "updatedAt"]
+    private static let knownAdjustmentKeys: Set<String> = [
+        "settingsVersion", "schemaVersion", "toneCurveConfig", "colorGrading", "atmosphere", "toneControls",
+        "processing", "x3fMode", "hdr", "proRAWDecodeVersion", "exposureMode", "exposure",
+        "temperature", "tint", "whiteBalanceMode", "asShotWhiteBalance", "strength",
+        "contrast", "highlights", "shadows", "toneCurve", "saturation", "sharpening",
+        "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",
+        "aiDenoiseEnabled", "aiDenoiseBlend", "hdrCameraAI", "photoEffects", "hsl",
+        "lensCorrection", "geometry", "localMasks", "spotHeal",
+        "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion",
+        "lutID", "lutStrength", "denoise", "displayChromaDenoise",
+        "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"
+    ]
+
+    static func mergingUnknownFields(from existingData: Data?, into encodedData: Data, hasIdentityWrapper: Bool) -> Data {
+        guard let existingData,
+              let existingRoot = (try? JSONSerialization.jsonObject(with: existingData)) as? [String: Any],
+              var encodedRoot = (try? JSONSerialization.jsonObject(with: encodedData)) as? [String: Any] else {
+            return encodedData
+        }
+
+        func mergeUnknown(from src: [String: Any], into dst: inout [String: Any], known: Set<String>) {
+            for (k, v) in src where !known.contains(k) && dst[k] == nil {
+                dst[k] = v
+            }
+        }
+
+        func mergeState(from srcState: [String: Any], into dstState: inout [String: Any]) {
+            mergeUnknown(from: srcState, into: &dstState, known: knownStateKeys)
+            if let srcSettings = srcState["settings"] as? [String: Any],
+               var dstSettings = dstState["settings"] as? [String: Any] {
+                mergeUnknown(from: srcSettings, into: &dstSettings, known: knownAdjustmentKeys)
+                dstState["settings"] = dstSettings
+            }
+        }
+
+        if hasIdentityWrapper {
+            mergeUnknown(from: existingRoot, into: &encodedRoot, known: knownRecordKeys)
+            if let srcState = existingRoot["state"] as? [String: Any],
+               var dstState = encodedRoot["state"] as? [String: Any] {
+                mergeState(from: srcState, into: &dstState)
+                encodedRoot["state"] = dstState
+            }
+        } else {
+            mergeState(from: existingRoot, into: &encodedRoot)
+        }
+
+        return (try? JSONSerialization.data(withJSONObject: encodedRoot, options: [.sortedKeys])) ?? encodedData
+    }
+
     static func validateState(_ state: PhotoEditState, isMac: Bool, rawData: Data? = nil) throws {
         guard state.updatedAt.timeIntervalSince1970.isFinite else {
             throw isMac ? EditorResetBlockedReason.invalidSnapshot("updatedAt") : EditPersistenceError.corruptStore
@@ -644,7 +695,12 @@ public final class EditPersistence: @unchecked Sendable {
             store.processingMigrations = receipts
         }
         if let encodedState {
-            store.records[identity.editKey] = encodedState; Self.onSaveRecord?(identity, state); store.deleted?.remove(identity.editKey)
+            store.records[identity.editKey] = EditRecordCodec.mergingUnknownFields(
+                from: store.records[identity.editKey],
+                into: encodedState,
+                hasIdentityWrapper: false
+            )
+            Self.onSaveRecord?(identity, state); store.deleted?.remove(identity.editKey)
         } else {
             store.records.removeValue(forKey: identity.editKey); store.deleted = (store.deleted ?? []).union([identity.editKey])
         }
@@ -1256,7 +1312,14 @@ public final class MacEditPersistence: @unchecked Sendable {
             stateChanged = rawCurrent.state != state
             let clearsMigration = clearsProcessingMigration && updated.processingMigrations?[identity.path] != nil
             guard stateChanged || clearsMigration else { return current }
-            if let state { updated.records[identity.path] = try Self.encodeRecord(identity, state: state) }
+            if let state {
+                let encoded = try Self.encodeRecord(identity, state: state)
+                updated.records[identity.path] = EditRecordCodec.mergingUnknownFields(
+                    from: updated.records[identity.path],
+                    into: encoded,
+                    hasIdentityWrapper: true
+                )
+            }
             else { updated.records.removeValue(forKey: identity.path) }
             if clearsMigration {
                 updated.processingMigrations?.removeValue(forKey: identity.path)

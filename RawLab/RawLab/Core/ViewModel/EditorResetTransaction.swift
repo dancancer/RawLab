@@ -14,6 +14,10 @@ struct EditorDraftSnapshot: Equatable {
     var destination: EditorToolSelection? = nil
     var workspace: EditorToolDraft? = nil
 
+    var workspaceTool: IOSEditorWorkspaceTool {
+        workspace?.workspaceTool ?? .standard(tool)
+    }
+
     var isActive: Bool { workspace != nil || tool == .geometry || tool == .lens }
 
     func projecting(on settings: RawSettings) -> RawSettings {
@@ -164,6 +168,7 @@ extension RawEditorViewModel {
         default: geometryScope = false
         }
         if draft.isActive {
+            guard !draft.workspaceTool.isLocalWorkspace else { return .blocked(.draftConflict) }
             let belongs: Bool
             switch scope {
             case .tool(let tool): belongs = tool == draft.tool

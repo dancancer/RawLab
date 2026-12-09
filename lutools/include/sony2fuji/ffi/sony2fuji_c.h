@@ -2150,6 +2150,29 @@ sony2fuji_status sony2fuji_render_sharpen_mask_preview(
     sony2fuji_buffer* out_mask
 );
 
+#define SONY2FUJI_MASK_OVERLAY_OPTIONS_VERSION 1
+
+typedef struct sony2fuji_mask_overlay_options_v1 {
+    uint32_t version;           // SONY2FUJI_MASK_OVERLAY_OPTIONS_VERSION
+    uint32_t struct_size;       // sizeof(sony2fuji_mask_overlay_options_v1)
+    int32_t layer_index;        // 0-based index into edit_state local_masks.layers, or -1 for union of all active layers
+    const char* layer_id;       // optional UTF-8 layer id; takes precedence over layer_index when non-null & non-empty
+    float opacity;              // finite in [0.0f, 1.0f] (0.0f yields zero overlay tint)
+    float tint_r;               // finite in [0.0f, 1.0f]; (0,0,0) selects default RawLab magenta (1.0f, 0.15f, 0.75f)
+    float tint_g;               // finite in [0.0f, 1.0f]
+    float tint_b;               // finite in [0.0f, 1.0f]
+    uint32_t apply_geometry;    // 0 = uncropped oriented source coords, 1 = project through active geometry + resize
+    uint32_t reserved0;         // must be 0
+} sony2fuji_mask_overlay_options_v1;
+
+sony2fuji_status sony2fuji_session_render_mask_overlay(
+    sony2fuji_session* session,
+    const sony2fuji_render_options_v1* render_options,
+    const sony2fuji_mask_overlay_options_v1* overlay_options,
+    const sony2fuji_buffer* base_image,
+    sony2fuji_buffer* out_overlay
+);
+
 sony2fuji_status sony2fuji_point_color_preview_swatch(
     float src_hue,
     float src_saturation,

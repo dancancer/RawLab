@@ -11,6 +11,8 @@ public sealed class PointColorPanel : StackPanel
 {
     private PointColorSettings settings = new();
     private int selectedIndex;
+    private int? lastSeededSwatchIndex;
+    private bool wasFineModified;
     private object? source;
     private bool syncing;
 
@@ -32,11 +34,23 @@ public sealed class PointColorPanel : StackPanel
     private readonly ParameterRow hueShift = new();
     private readonly ParameterRow saturationShift = new();
     private readonly ParameterRow luminanceShift = new();
+    private readonly Expander fineAdjustments = new() { Margin = new Thickness(0, 4, 0, 0) };
+    private readonly StackPanel fineBody = new();
     private readonly ParameterRow variance = new();
     private readonly ParameterRow range = new();
     private readonly ParameterRow hueRange = new();
     private readonly ParameterRow satRange = new();
     private readonly ParameterRow lumRange = new();
+
+    internal Expander FineAdjustmentsExpander => fineAdjustments;
+    internal ParameterRow HueShiftRow => hueShift;
+
+    public static bool HasNonDefaultFineAdjustments(PointColorSwatch swatch) =>
+        swatch.Variance != 0 ||
+        swatch.Range != 50 ||
+        swatch.HueRange != 50 ||
+        swatch.SatRange != 50 ||
+        swatch.LumRange != 50;
 
     public event Action<PointColorSettings, bool>? Changed;
     public event Action? ResetRequested;
@@ -96,8 +110,14 @@ public sealed class PointColorPanel : StackPanel
         swatchEnabled.Click += (_, _) => UpdateSelected(sw => sw with { Enabled = swatchEnabled.IsChecked == true }, false);
         editorBody.Children.Add(swatchEnabled);
 
-        foreach (var row in AllRows())
+        foreach (var row in new[] { hueShift, saturationShift, luminanceShift })
             editorBody.Children.Add(row);
+
+        foreach (var row in new[] { variance, range, hueRange, satRange, lumRange })
+            fineBody.Children.Add(row);
+        fineAdjustments.Content = fineBody;
+        AutomationProperties.SetAutomationId(fineAdjustments, "pointColor.fineAdjustments");
+        editorBody.Children.Add(fineAdjustments);
 
         hueShift.Changed += (v, d) => UpdateSelected(sw => sw with { HueShift = v }, d);
         saturationShift.Changed += (v, d) => UpdateSelected(sw => sw with { SaturationShift = v }, d);
@@ -146,6 +166,7 @@ public sealed class PointColorPanel : StackPanel
         list.RemoveAt(idx);
         settings = new PointColorSettings(list);
         selectedIndex = Math.Clamp(idx, 0, Math.Max(0, list.Count - 1));
+        lastSeededSwatchIndex = null;
         Refresh(settings, source, eyedropper.IsChecked == true, eyedropper.IsEnabled, probeStatus.Visibility == Visibility.Visible ? probeStatus.Text : null);
         Changed?.Invoke(settings, false);
     }
@@ -180,6 +201,8 @@ public sealed class PointColorPanel : StackPanel
         afterLabel.Text = Loc.Text("调整后");
         swatchEnabled.Content = Loc.Text("已启用");
         AutomationProperties.SetName(swatchEnabled, Loc.Text("已启用"));
+        fineAdjustments.Header = Loc.Text("精细调整");
+        AutomationProperties.SetName(fineAdjustments, Loc.Text("精细调整"));
         Refresh(settings, source, eyedropper.IsChecked == true, eyedropper.IsEnabled, probeStatus.Visibility == Visibility.Visible ? probeStatus.Text : null);
     }
 
@@ -193,10 +216,37 @@ public sealed class PointColorPanel : StackPanel
         syncing = true;
         try
         {
-            if (!Equals(source, identity)) { CancelInputs(); selectedIndex = 0; }
+            if (!Equals(source, identity))
+            {
+                CancelInputs();
+                selectedIndex = 0;
+                lastSeededSwatchIndex = null;
+            }
             source = identity;
             settings = next;
             selectedIndex = next.Swatches.Count == 0 ? 0 : Math.Clamp(selectedIndex, 0, next.Swatches.Count - 1);
+            if (next.Swatches.Count == 0)
+            {
+                lastSeededSwatchIndex = null;
+                wasFineModified = false;
+                fineAdjustments.IsExpanded = false;
+            }
+            else
+            {
+                var fineModified = HasNonDefaultFineAdjustments(next.Swatches[selectedIndex]);
+                if (lastSeededSwatchIndex != selectedIndex)
+                {
+                    lastSeededSwatchIndex = selectedIndex;
+                    wasFineModified = fineModified;
+                    fineAdjustments.IsExpanded = fineModified;
+                }
+                else if (fineModified != wasFineModified)
+                {
+                    wasFineModified = fineModified;
+                    if (fineModified && !fineAdjustments.IsExpanded)
+                        fineAdjustments.IsExpanded = true;
+                }
+            }
 
             eyedropper.IsChecked = eyedropperEnabled;
             eyedropper.IsEnabled = eyedropperAvailable && next.Swatches.Count < AdjustmentFieldSpec.SubFields.PointColor.MaxSwatches;

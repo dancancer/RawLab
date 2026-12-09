@@ -60,7 +60,7 @@ public sealed partial class PhotoCanvas
     private void UpdateInspectionCursor()
     {
         if (!GeometryEditing)
-            Cursor = WbProbeEnabled || PointColorProbeEnabled || HslTargetEnabled || inspectionPinMode ? Cursors.Cross : Cursors.Hand;
+            UpdateCanvasCursor(lastHoverCanvasPoint);
     }
 
     private bool HandleInspectionMove(Point point)

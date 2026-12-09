@@ -49,7 +49,7 @@ internal sealed class EditedPhotoPreviews : IAsyncDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
 
-    private static bool IsSystemMemoryUnderPressure()
+    internal static bool IsSystemMemoryUnderPressure()
     {
         var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         if (GlobalMemoryStatusEx(ref status))
@@ -220,6 +220,18 @@ internal sealed class EditedPhotoPreviews : IAsyncDisposable
 
     internal Task<PhotoEditState> ReadStateAsync(string path,CancellationToken cancellation) =>
         Task.Run(()=>EditedPhotoPreviewKey.ReadState(Store,path),cancellation);
+    internal PhotoEditState ReadState(OriginalIdentity identity) =>
+        EditedPhotoPreviewKey.ReadState(Store,identity);
+    internal string? TryCreatePreviewKey(PhotoEditState record,string? look,int aiBackend,string aiDevice)
+    {
+        record=EditedPhotoPreviewKey.PrepareState(record);
+        if(!EditedPhotoPreviewKey.IsEdited(record) || record.Edit==null)return null;
+        try {
+            return EditedPhotoPreviewKey.Create(record,look,aiBackend:aiBackend,aiDevice:aiDevice,
+                hdrLookDirectory:resolvedPaths.HdrLooksDirectory,hdrCameraProfileDirectory:resolvedPaths.HdrCameraProfilesDirectory,
+                aiModelDirectory:RenderEngine.ResolveAIModelDirectory(resolvedPaths));
+        } catch {return null;}
+    }
 
     internal Task<BitmapSource> ImageAsync(PhotoEditState record,string? look,int aiBackend,string aiDevice,CancellationToken cancellation)
     {

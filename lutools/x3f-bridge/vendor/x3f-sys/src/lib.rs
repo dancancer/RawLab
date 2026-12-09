@@ -199,6 +199,7 @@ pub(crate) mod spp_denoise;
 // bad-pixel interpolation; M6e4 (in highlight.rs) the highlight
 // recovery family. preprocess_data / convert_data / convert entry
 // points remain C until later phases.
+mod classic_highlight;
 mod color_modes;
 mod merge_frame;
 pub use merge_frame::MergeFrame;

@@ -118,7 +118,7 @@ struct TextFitTests {
             ("无法删除已下载的模型文件，请重试。", []),
             ("AI 降噪需要 Apple Silicon GPU 和 macOS 14.4 或更新版本。", []),
         ]
-        let buttonKeys = ["下载模型", "查看许可", "删除已下载模型", "重试", "取消"]
+        let buttonKeys = ["下载模型", "查看许可", "重试", "取消"]
         let oneLineHeight = fittingHeight("A", size: 11, width: panelWidth)
         var failures: [String] = []
 
@@ -148,18 +148,17 @@ struct TextFitTests {
                     failures.append("\(language): button '\(title)' width \(width) exceeds narrow panel width \(panelWidth)")
                 }
             }
-            // 验证“查看许可 + 删除已下载模型”通过 ViewThatFits 在 260 pt 下不溢出（如法语长文案自动折成两行）
+            // 验证“下载模型 + 查看许可”通过 ViewThatFits 在 260 pt 下不溢出
+            let downloadTitle = strings["下载模型"] ?? "下载模型"
             let licenseTitle = strings["查看许可"] ?? "查看许可"
-            let removeTitle = strings["删除已下载模型"] ?? "删除已下载模型"
             let adaptiveRow = ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
+                    Button(downloadTitle) {}.controlSize(.small).fixedSize()
                     Button(licenseTitle) {}.buttonStyle(.link).fixedSize()
-                    Spacer(minLength: 0)
-                    Button(removeTitle) {}.buttonStyle(.borderless).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 4) {
+                    Button(downloadTitle) {}.controlSize(.small)
                     Button(licenseTitle) {}.buttonStyle(.link)
-                    Button(removeTitle) {}.buttonStyle(.borderless)
                 }
             }
             .font(.system(size: 11))

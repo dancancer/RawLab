@@ -306,6 +306,325 @@ bool hasV14Features(const EditRecipe& recipe) {
            recipe.grainFormatPreset != EditGrainFormatPreset::Custom;
 }
 
+bool hasV16Features(const EditRecipe& recipe) {
+    return !recipe.localMasks.layers.empty() || !recipe.spotHeal.items.empty();
+}
+
+const char* maskOpName(EditMaskBooleanOp op) {
+    switch (op) {
+        case EditMaskBooleanOp::Add: return "add";
+        case EditMaskBooleanOp::Subtract: return "subtract";
+        case EditMaskBooleanOp::Intersect: return "intersect";
+    }
+    throw std::invalid_argument("Invalid local mask boolean op");
+}
+
+const char* maskKindName(EditMaskComponentKind kind) {
+    switch (kind) {
+        case EditMaskComponentKind::LinearGradient: return "linear_gradient";
+        case EditMaskComponentKind::RadialGradient: return "radial_gradient";
+        case EditMaskComponentKind::Brush: return "brush";
+        case EditMaskComponentKind::LuminanceRange: return "luminance_range";
+        case EditMaskComponentKind::ColorRange: return "color_range";
+        case EditMaskComponentKind::LowSatProtect: return "low_sat_protect";
+    }
+    throw std::invalid_argument("Invalid local mask component kind");
+}
+
+LocalMaskStackOptions toCoreLocalMasks(const EditLocalMaskStackConfig& src) {
+    LocalMaskStackOptions out{};
+    out.layers.reserve(src.layers.size());
+    for (const auto& l : src.layers) {
+        LocalMaskLayer layer{};
+        layer.id = l.id;
+        layer.name = l.name;
+        layer.enabled = l.enabled;
+        layer.inverted = l.inverted;
+        layer.amount = l.amount;
+        layer.components.reserve(l.components.size());
+        for (const auto& c : l.components) {
+            MaskComponent comp{};
+            comp.id = c.id;
+            comp.kind = static_cast<MaskComponentKind>(c.kind);
+            comp.op = static_cast<MaskBooleanOp>(c.op);
+            comp.enabled = c.enabled;
+            comp.inverted = c.inverted;
+            comp.opacity = c.opacity;
+            comp.linear = {{c.linear.start.x, c.linear.start.y}, {c.linear.end.x, c.linear.end.y}, c.linear.feather};
+            comp.radial = {{c.radial.center.x, c.radial.center.y}, c.radial.radiusX, c.radial.radiusY,
+                           c.radial.rotationDeg, c.radial.feather, c.radial.midpoint};
+            if (comp.kind == MaskComponentKind::Brush) {
+                comp.brush.strokes.reserve(c.brush.strokes.size());
+                for (const auto& s : c.brush.strokes) {
+                    BrushStroke bs{};
+                    bs.radius = s.radius;
+                    bs.feather = s.feather;
+                    bs.flow = s.flow;
+                    bs.density = s.density;
+                    bs.autoMask = s.autoMask;
+                    bs.erase = s.erase;
+                    bs.points.reserve(s.points.size());
+                    for (const auto& p : s.points) bs.points.push_back({p.x, p.y});
+                    comp.brush.strokes.push_back(std::move(bs));
+                }
+            }
+            comp.luminanceRange = {c.luminanceRange.low, c.luminanceRange.high,
+                                   c.luminanceRange.lowFeather, c.luminanceRange.highFeather};
+            comp.colorRange = {c.colorRange.srcHue, c.colorRange.srcSaturation, c.colorRange.srcLuminance,
+                               c.colorRange.range, c.colorRange.hueRange, c.colorRange.satRange, c.colorRange.lumRange};
+            comp.lowSatProtect = {c.lowSatProtect.threshold, c.lowSatProtect.feather, c.lowSatProtect.strength};
+            layer.components.push_back(std::move(comp));
+        }
+        const auto& a = l.adjustments;
+        if (!validAbiToneCurve(a.toneCurve, ToneCurveEndpoints::Free)) {
+            throw std::invalid_argument("Invalid local mask tone curve configuration");
+        }
+        layer.adjustments = {
+            a.exposureEv, a.contrast, a.highlights, a.shadows, a.blackPoint, a.whitePoint,
+            a.temperature, a.tint, toCoreToneCurve(a.toneCurve),
+            a.saturation, a.hueShift, a.texture, a.clarity, a.dehaze, a.sharpening, a.denoise
+        };
+        out.layers.push_back(std::move(layer));
+    }
+    return out;
+}
+
+EditLocalMaskStackConfig fromCoreLocalMasks(const LocalMaskStackOptions& src) {
+    EditLocalMaskStackConfig out{};
+    out.layers.reserve(src.layers.size());
+    for (const auto& l : src.layers) {
+        EditLocalMaskLayerConfig layer{};
+        layer.id = l.id;
+        layer.name = l.name;
+        layer.enabled = l.enabled;
+        layer.inverted = l.inverted;
+        layer.amount = l.amount;
+        layer.components.reserve(l.components.size());
+        for (const auto& c : l.components) {
+            EditMaskComponentConfig comp{};
+            comp.id = c.id;
+            comp.kind = static_cast<EditMaskComponentKind>(c.kind);
+            comp.op = static_cast<EditMaskBooleanOp>(c.op);
+            comp.enabled = c.enabled;
+            comp.inverted = c.inverted;
+            comp.opacity = c.opacity;
+            comp.linear = {{c.linear.start.x, c.linear.start.y}, {c.linear.end.x, c.linear.end.y}, c.linear.feather};
+            comp.radial = {{c.radial.center.x, c.radial.center.y}, c.radial.radiusX, c.radial.radiusY,
+                           c.radial.rotationDeg, c.radial.feather, c.radial.midpoint};
+            if (c.kind == MaskComponentKind::Brush) {
+                comp.brush.strokes.reserve(c.brush.strokes.size());
+                for (const auto& s : c.brush.strokes) {
+                    EditBrushStrokeConfig bs{};
+                    bs.radius = s.radius;
+                    bs.feather = s.feather;
+                    bs.flow = s.flow;
+                    bs.density = s.density;
+                    bs.autoMask = s.autoMask;
+                    bs.erase = s.erase;
+                    bs.points.reserve(s.points.size());
+                    for (const auto& p : s.points) bs.points.push_back({p.x, p.y});
+                    comp.brush.strokes.push_back(std::move(bs));
+                }
+            }
+            comp.luminanceRange = {c.luminanceRange.low, c.luminanceRange.high,
+                                   c.luminanceRange.lowFeather, c.luminanceRange.highFeather};
+            comp.colorRange = {c.colorRange.srcHue, c.colorRange.srcSaturation, c.colorRange.srcLuminance,
+                               c.colorRange.range, c.colorRange.hueRange, c.colorRange.satRange, c.colorRange.lumRange};
+            comp.lowSatProtect = {c.lowSatProtect.threshold, c.lowSatProtect.feather, c.lowSatProtect.strength};
+            layer.components.push_back(std::move(comp));
+        }
+        const auto& a = l.adjustments;
+        layer.adjustments = {
+            a.exposureEv, a.contrast, a.highlights, a.shadows, a.blackPoint, a.whitePoint,
+            a.temperature, a.tint, toAbiToneCurve(a.toneCurve),
+            a.saturation, a.hueShift, a.texture, a.clarity, a.dehaze, a.sharpening, a.denoise
+        };
+        out.layers.push_back(std::move(layer));
+    }
+    return out;
+}
+
+SpotHealOptions toCoreSpotHeal(const EditSpotHealConfig& src) {
+    SpotHealOptions out{};
+    out.items.reserve(src.items.size());
+    for (const auto& it : src.items) {
+        SpotHealItem item{};
+        item.id = it.id;
+        item.mode = static_cast<SpotHealMode>(it.mode);
+        item.shape = static_cast<SpotHealShape>(it.shape);
+        item.sourceMode = static_cast<SpotHealSourceMode>(it.sourceMode);
+        item.enabled = it.enabled;
+        item.radius = it.radius;
+        item.feather = it.feather;
+        item.opacity = it.opacity;
+        item.target = {it.target.x, it.target.y};
+        item.source = item.sourceMode == SpotHealSourceMode::Manual
+            ? SpotHealPoint{it.source.x, it.source.y}
+            : SpotHealPoint{0.5f, 0.5f};
+        item.points.reserve(it.points.size());
+        for (const auto& p : it.points) item.points.push_back({p.x, p.y});
+        out.items.push_back(std::move(item));
+    }
+    return out;
+}
+
+EditSpotHealConfig fromCoreSpotHeal(const SpotHealOptions& src) {
+    EditSpotHealConfig out{};
+    out.items.reserve(src.items.size());
+    for (const auto& it : src.items) {
+        EditSpotHealItemConfig item{};
+        item.id = it.id;
+        item.mode = static_cast<EditSpotHealMode>(it.mode);
+        item.shape = static_cast<EditSpotHealShape>(it.shape);
+        item.sourceMode = static_cast<EditSpotHealSourceMode>(it.sourceMode);
+        item.enabled = it.enabled;
+        item.radius = it.radius;
+        item.feather = it.feather;
+        item.opacity = it.opacity;
+        item.target = {it.target.x, it.target.y};
+        item.source = {it.source.x, it.source.y};
+        item.points.reserve(it.points.size());
+        for (const auto& p : it.points) item.points.push_back({p.x, p.y});
+        out.items.push_back(std::move(item));
+    }
+    return out;
+}
+
+Json writeLocalMasks(const EditLocalMaskStackConfig& stack) {
+    Json layers = Json::array();
+    for (const auto& l : stack.layers) {
+        Json lj = Json::object();
+        if (!l.id.empty()) lj["id"] = l.id;
+        if (!l.name.empty()) lj["name"] = l.name;
+        lj["enabled"] = l.enabled;
+        if (l.inverted) lj["inverted"] = true;
+        if (l.amount != 100.0f) lj["amount"] = l.amount;
+        Json comps = Json::array();
+        for (const auto& c : l.components) {
+            Json cj = Json::object();
+            if (!c.id.empty()) cj["id"] = c.id;
+            cj["kind"] = maskKindName(c.kind);
+            if (c.op != EditMaskBooleanOp::Add) cj["op"] = maskOpName(c.op);
+            cj["enabled"] = c.enabled;
+            if (c.inverted) cj["inverted"] = true;
+            if (c.opacity != 100.0f) cj["opacity"] = c.opacity;
+            switch (c.kind) {
+                case EditMaskComponentKind::LinearGradient:
+                    cj["linear"] = {
+                        {"start", {{"x", c.linear.start.x}, {"y", c.linear.start.y}}},
+                        {"end", {{"x", c.linear.end.x}, {"y", c.linear.end.y}}},
+                        {"feather", c.linear.feather}
+                    };
+                    break;
+                case EditMaskComponentKind::RadialGradient:
+                    cj["radial"] = {
+                        {"center", {{"x", c.radial.center.x}, {"y", c.radial.center.y}}},
+                        {"radius_x", c.radial.radiusX == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusX)},
+                        {"radius_y", c.radial.radiusY == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusY)},
+                        {"rotation_deg", c.radial.rotationDeg},
+                        {"feather", c.radial.feather},
+                        {"midpoint", c.radial.midpoint}
+                    };
+                    break;
+                case EditMaskComponentKind::Brush: {
+                    Json strokes = Json::array();
+                    for (const auto& s : c.brush.strokes) {
+                        Json pts = Json::array();
+                        for (const auto& p : s.points) pts.push_back({{"x", p.x}, {"y", p.y}});
+                        Json sj = {
+                            {"radius", s.radius},
+                            {"feather", s.feather},
+                            {"flow", s.flow},
+                            {"density", s.density},
+                            {"points", std::move(pts)}
+                        };
+                        if (s.autoMask) sj["auto_mask"] = true;
+                        if (s.erase) sj["erase"] = true;
+                        strokes.push_back(std::move(sj));
+                    }
+                    cj["brush"] = {{"strokes", std::move(strokes)}};
+                    break;
+                }
+                case EditMaskComponentKind::LuminanceRange:
+                    cj["luminance_range"] = {
+                        {"low", c.luminanceRange.low},
+                        {"high", c.luminanceRange.high},
+                        {"low_feather", c.luminanceRange.lowFeather},
+                        {"high_feather", c.luminanceRange.highFeather}
+                    };
+                    break;
+                case EditMaskComponentKind::ColorRange:
+                    cj["color_range"] = {
+                        {"src_hue", c.colorRange.srcHue},
+                        {"src_saturation", c.colorRange.srcSaturation},
+                        {"src_luminance", c.colorRange.srcLuminance},
+                        {"range", c.colorRange.range},
+                        {"hue_range", c.colorRange.hueRange},
+                        {"sat_range", c.colorRange.satRange},
+                        {"lum_range", c.colorRange.lumRange}
+                    };
+                    break;
+                case EditMaskComponentKind::LowSatProtect:
+                    cj["low_sat_protect"] = {
+                        {"threshold", c.lowSatProtect.threshold},
+                        {"feather", c.lowSatProtect.feather},
+                        {"strength", c.lowSatProtect.strength}
+                    };
+                    break;
+            }
+            comps.push_back(std::move(cj));
+        }
+        lj["components"] = std::move(comps);
+        Json aj = Json::object();
+        const auto& a = l.adjustments;
+        if (a.exposureEv != 0.0f) aj["exposure_ev"] = a.exposureEv;
+        if (a.contrast != 0.0f) aj["contrast"] = a.contrast;
+        if (a.highlights != 0.0f) aj["highlights"] = a.highlights;
+        if (a.shadows != 0.0f) aj["shadows"] = a.shadows;
+        if (a.blackPoint != 0.0f) aj["black_point"] = a.blackPoint;
+        if (a.whitePoint != 0.0f) aj["white_point"] = a.whitePoint;
+        if (a.temperature != 0.0f) aj["temperature"] = a.temperature;
+        if (a.tint != 0.0f) aj["tint"] = a.tint;
+        if (a.toneCurve.mode == SONY2FUJI_CURVE_CUSTOM) aj["tone_curve"] = writeToneCurve(a.toneCurve);
+        if (a.saturation != 0.0f) aj["saturation"] = a.saturation;
+        if (a.hueShift != 0.0f) aj["hue_shift"] = a.hueShift;
+        if (a.texture != 0.0f) aj["texture"] = a.texture;
+        if (a.clarity != 0.0f) aj["clarity"] = a.clarity;
+        if (a.dehaze != 0.0f) aj["dehaze"] = a.dehaze;
+        if (a.sharpening != 0.0f) aj["sharpening"] = a.sharpening;
+        if (a.denoise != 0.0f) aj["denoise"] = a.denoise;
+        lj["adjustments"] = std::move(aj);
+        layers.push_back(std::move(lj));
+    }
+    return {{"layers", std::move(layers)}};
+}
+
+Json writeSpotHeal(const EditSpotHealConfig& heal) {
+    Json items = Json::array();
+    for (const auto& it : heal.items) {
+        Json ij = Json::object();
+        if (!it.id.empty()) ij["id"] = it.id;
+        ij["mode"] = it.mode == EditSpotHealMode::Clone ? "clone" : "heal";
+        ij["shape"] = it.shape == EditSpotHealShape::Stroke ? "stroke" : "circle";
+        ij["source_mode"] = it.sourceMode == EditSpotHealSourceMode::Manual ? "manual" : "auto";
+        ij["enabled"] = it.enabled;
+        ij["radius"] = it.radius;
+        if (it.feather != 50.0f) ij["feather"] = it.feather;
+        if (it.opacity != 100.0f) ij["opacity"] = it.opacity;
+        ij["target"] = {{"x", it.target.x}, {"y", it.target.y}};
+        if (it.sourceMode == EditSpotHealSourceMode::Manual) {
+            ij["source"] = {{"x", it.source.x}, {"y", it.source.y}};
+        }
+        if (it.shape == EditSpotHealShape::Stroke) {
+            Json pts = Json::array();
+            for (const auto& p : it.points) pts.push_back({{"x", p.x}, {"y", p.y}});
+            ij["points"] = std::move(pts);
+        }
+        items.push_back(std::move(ij));
+    }
+    return {{"items", std::move(items)}};
+}
+
 constexpr std::array<const char*, 9> kSelectiveBandKeys = {
     "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"
 };
@@ -552,6 +871,8 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
         recipe.geometry.quarter_turns, recipe.geometry.flip_horizontal != 0, recipe.geometry.flip_vertical != 0,
         recipe.geometry.straighten_degrees, recipe.perspective.horizontal, recipe.perspective.vertical
     };
+    core.localMasks = toCoreLocalMasks(recipe.localMasks);
+    core.spotHeal = toCoreSpotHeal(recipe.spotHeal);
     return core;
 }
 
@@ -658,6 +979,8 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.jpegQuality = core.jpegQuality;
     parsed.outputLongEdge = core.outputLongEdge;
     parsed.outputSharpening = static_cast<sony2fuji_output_sharpening>(core.outputSharpening);
+    parsed.localMasks = fromCoreLocalMasks(core.localMasks);
+    parsed.spotHeal = fromCoreSpotHeal(core.spotHeal);
     parsed.geometry = {SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(sony2fuji_geometry_config),
         core.geometry.crop_x, core.geometry.crop_y, core.geometry.crop_width, core.geometry.crop_height,
         core.geometry.quarter_turns, core.geometry.flip_horizontal ? 1 : 0, core.geometry.flip_vertical ? 1 : 0,
@@ -739,7 +1062,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         throw std::invalid_argument("Custom tone curve requires schema_version 5 and zero s_curve");
     if (hasChannelCurves(recipe) && recipe.schemaVersion < 5)
         throw std::invalid_argument("Channel curves require schema_version 5");
-    if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 && recipe.schemaVersion != 20 &&
+    if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
+        recipe.schemaVersion != 20 && recipe.schemaVersion != 22 &&
         (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
@@ -750,12 +1074,22 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
         !v14Check.effects.valid()) {
         throw std::invalid_argument("Invalid SDR v0.14 configuration");
     }
+    if (!v14Check.localMasks.valid() || !v14Check.spotHeal.valid()) {
+        throw std::invalid_argument("Invalid SDR v0.16 local_masks or spot_heal configuration");
+    }
     const bool activeV14 = hasV14Features(recipe);
+    const bool activeV16 = hasV16Features(recipe);
     if (recipe.schemaVersion < 20 && activeV14)
         throw std::invalid_argument("SDR v0.14 fields require schema_version 20");
-    const uint32_t emittedSchema = activeV14
-        ? 20u
-        : (recipe.schemaVersion == 20 ? (anyFreeEndpointX(recipe) ? 18u : 17u) : recipe.schemaVersion);
+    if (recipe.schemaVersion < 22 && activeV16)
+        throw std::invalid_argument("SDR v0.16 local_masks/spot_heal fields require schema_version 22");
+    const uint32_t emittedSchema = activeV16
+        ? 22u
+        : (activeV14
+            ? 20u
+            : ((recipe.schemaVersion == 20 || recipe.schemaVersion == 22)
+                ? (anyFreeEndpointX(recipe) ? 18u : 17u)
+                : recipe.schemaVersion));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
         throw std::invalid_argument("Unsupported x3f_mode");
     if (recipe.schemaVersion < 7 && recipe.x3fMode != SONY2FUJI_X3F_LEGACY)
@@ -1009,6 +1343,14 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
                 edits["lens_correction"]["defringe_green_amount"] = recipe.defringe.greenAmount;
             if (recipe.defringe.greenHue != 50.0f)
                 edits["lens_correction"]["defringe_green_hue"] = recipe.defringe.greenHue;
+        }
+        if (emittedSchema >= 22) {
+            if (!recipe.localMasks.layers.empty()) {
+                edits["local_masks"] = writeLocalMasks(recipe.localMasks);
+            }
+            if (!recipe.spotHeal.items.empty()) {
+                edits["spot_heal"] = writeSpotHeal(recipe.spotHeal);
+            }
         }
     }
     return document.dump(2) + "\n";

@@ -252,6 +252,15 @@ final class CameraOriginalStore {
         try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
             appropriateFor: nil, create: true).appendingPathComponent("RawLab/CameraOriginals", isDirectory: true)
     }
+    static func stagingDirectory() throws -> URL {
+        try applicationDirectory().appendingPathComponent("partial", isDirectory: true)
+    }
+    static func clearIdleStagingCache() {
+        guard let root = try? applicationDirectory(),
+              FileManager.default.fileExists(atPath: root.path) else { return }
+        // Acquires non-blocking flock only when camera transfer is idle; init's recover() cleans partial files safely.
+        _ = try? CameraOriginalStore(directory: root)
+    }
     init(directory: URL, onManifestWrite: (() -> Void)? = nil) throws {
         self.directory = directory
         self.onManifestWrite = onManifestWrite

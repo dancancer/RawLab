@@ -38,6 +38,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.rawlab.android.about.AboutDialog
+import com.rawlab.android.about.SettingsDialog
 import com.rawlab.android.about.UpdateViewModel
 import com.rawlab.android.album.AlbumScreen
 import com.rawlab.android.analytics.UsageAnalytics
@@ -142,6 +143,8 @@ private fun RawLabApp(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val sharpenMaskOverlay by model.sharpenMaskOverlay.collectAsStateWithLifecycle()
+    val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
+    val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
     val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
     var presetLibraryRevision by remember { mutableIntStateOf(0) }
     val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
@@ -152,6 +155,7 @@ private fun RawLabApp(
     val updateState by updates.state.collectAsStateWithLifecycle()
     val usageState by usage.state.collectAsStateWithLifecycle()
     var about by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(updates) { updates.check(manual = false) }
     var adjustmentSheet by rememberSaveable(stateSaver = AdjustmentSheetSaver) { mutableStateOf<AdjustmentSheet?>(null) }
     var presetLibrary by rememberSaveable { mutableStateOf(false) }
@@ -166,6 +170,8 @@ private fun RawLabApp(
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var cameraTaskRequested by remember { mutableStateOf(false) }
     val cameraState by camera.state.collectAsStateWithLifecycle()
+    val tetherState by camera.tether.state.collectAsStateWithLifecycle()
+    val transferState by model.adjustmentTransfer.collectAsStateWithLifecycle()
     var album by rememberSaveable { mutableStateOf(false) }
     var albumFromCamera by rememberSaveable { mutableStateOf(false) }
     var albumPhotoFocus by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -304,6 +310,11 @@ private fun RawLabApp(
             sharpenMaskOverlay = sharpenMaskOverlay,
             onSharpenMaskPreviewChange = { active, radius, masking -> model.setSharpenMaskPreview(active, radius, masking) },
             onSharpenMaskSettingsChange = { radius, masking -> model.updateSharpenMaskSettings(radius, masking) },
+            localMaskOverlay = localMaskOverlay,
+            maskColorEyedropperEnabled = maskColorEyedropper,
+            onToggleMaskColorEyedropper = model::setMaskColorEyedropperEnabled,
+            onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
+            onPickMaskColorRange = model::sampleMaskColorRange,
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,
@@ -317,6 +328,7 @@ private fun RawLabApp(
             selectedSelectiveColorBand = selectedSelectiveColorBand,
             onSelectedSelectiveColorBandChange = model::setSelectedSelectiveColorBand,
             onEdit = model::edit, onRetry = model::retry, onSelectFilm = model::selectFilm,
+            onSwitchToNeutralLook = { model.switchToNeutralLook() },
             onPrepareReset = model::prepareReset, onCommitReset = model::commitReset,
             onResetUnusableRecord = model::resetUnusableImportRecord,
             onDismissUnusableRecord = model::dismissUnusableImportRecovery,
@@ -371,6 +383,7 @@ private fun RawLabApp(
             onDeleteUnreadableLook = model::deleteUnreadableLook,
             onDeleteLook = model::deleteLook, onLookImportReportDismiss = model::dismissLookImportReport,
             onAbout = { about = true }, updateVersion = updateState.available?.version,
+            onSettings = { settingsOpen = true },
             onPreviewSizeChange = model::updatePreviewSize,
             onDetailRequest = model::updateDetailRequest,
             onDetailNeedsBeforeChange = model::setDetailNeedsBefore,
@@ -451,14 +464,46 @@ private fun RawLabApp(
     }
     if (licenses) LicenseDialog { licenses = false }
     if (about) {
-        val context = LocalContext.current
-        val diagnosticState by diagnostics.state.collectAsStateWithLifecycle()
-        LaunchedEffect(Unit) { diagnostics.refresh() }
         AboutDialog(
-            updateState,
-            updates::setAutomatic,
-            { updates.check(manual = true) },
-            { about = false },
+            state = updateState,
+            onClose = { about = false },
+            onOpenSettings = { settingsOpen = true },
+        )
+    }
+    if (settingsOpen) {
+        val diagnosticState by diagnostics.state.collectAsStateWithLifecycle()
+        val editorPreferences = remember(context) {
+            context.getSharedPreferences("editor", android.content.Context.MODE_PRIVATE)
+        }
+        var hapticsEnabled by rememberSaveable {
+            mutableStateOf(editorPreferences.getBoolean("haptics", true))
+        }
+        LaunchedEffect(Unit) { diagnostics.refresh() }
+        SettingsDialog(
+            updateState = updateState,
+            onAutomaticUpdate = updates::setAutomatic,
+            onCheckUpdates = { updates.check(manual = true) },
+            onClose = { settingsOpen = false },
+            gpuEnabled = state.gpuEnabled,
+            canChangeGpu = state.operation == com.rawlab.android.editor.Operation.NONE,
+            onGpuChange = model::setGpuEnabled,
+            hapticsEnabled = hapticsEnabled,
+            onHapticsChange = { next ->
+                hapticsEnabled = next
+                editorPreferences.edit().putBoolean("haptics", next).apply()
+            },
+            canClearLocalImportedCopies = state.operation == com.rawlab.android.editor.Operation.NONE &&
+                !state.committingAdjustments && !transferState.preparing && !collection.busy && batch == null,
+            inspectLocalImportedCopies = model::inspectLocalImportedCopiesBytes,
+            clearLocalImportedCopies = model::clearLocalImportedCopiesCache,
+            cameraTransferring = cameraState.transferring || cameraState.preparing || cameraState.closing || tetherState.active,
+            inspectCameraTransferCache = camera::inspectTransferCacheBytes,
+            clearCameraTransferCache = camera::clearTransferCache,
+            canManageRetainedStorage = state.operation == com.rawlab.android.editor.Operation.NONE &&
+                systemPhotoRequests.isEmpty(),
+            cameraOriginalsInspect = camera::inspectOriginals,
+            cameraOriginalsPending = camera::pendingOriginalsCleanup,
+            cameraOriginalsPrune = camera::pruneOriginals,
             usageState = usageState,
             onUsage = usage::setEnabled,
             diagnosticState = diagnosticState,

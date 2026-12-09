@@ -114,7 +114,7 @@ bool Pipeline::buildRawCacheWbKeys(
     if (aiEnabled()) outFileKey += ":ai-source:" + ai::sourceIdentityKey(params.inputPath.c_str());
 #endif
     const std::string processingKey = ":processing:" + std::to_string(static_cast<int>(state_->processingVersion)) +
-        ":x3f-v1:" + std::to_string(static_cast<int>(state_->x3fMode));
+        ":x3f-v2:" + std::to_string(static_cast<int>(state_->x3fMode));
     std::string lensKey;
     if (state_->lensCorrection.active()) {
         ensureLensDatabase();
@@ -185,7 +185,18 @@ RenderStatus Pipeline::loadRawImage(
         // 失效的整图缓存必须在下一次解码之前释放，WB/照片切换不能叠加两张 RAW。
         rawCache_->resetDecodedRawCache();
         clearViewportRawCache();
-        if (runtime_) runtime_->releaseGpuSourceCaches();
+        if (fieldCaches_) {
+            fieldCaches_->spotHealCache.reset();
+            fieldCaches_->localMaskCache.reset();
+            fieldCaches_->lastSourceIdentityKey = 0;
+        }
+        if (viewportCache_) {
+            viewportCache_->clearRoiCaches();
+        }
+        if (runtime_) {
+            runtime_->releaseGpuSourceCaches();
+            runtime_->releaseGpuWorkspaces();
+        }
         if (!rawCache_->rawProcessor || rawCache_->processorKey != fileKey) {
             rawCache_->rawProcessor.reset();
             rawCache_->processorKey.clear();

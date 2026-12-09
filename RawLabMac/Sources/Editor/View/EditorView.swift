@@ -16,12 +16,14 @@ struct EditorView: View {
         self.viewCommands = viewCommands
         _photoPreviews = StateObject(wrappedValue: MacEditedPhotoPreviews(
             editDirectory: model.editDirectory,
+            cacheDirectory: model.editedThumbnailCacheDirectory,
             aiModelAccessTracker: model.aiModelAccessTracker
         ))
     }
     @StateObject private var browser = MacWorkspaceBrowserState()
     @AppStorage("workspace.files.width") private var savedLibraryWidth = Double(MacWorkspaceLayout.defaultLibraryWidth)
     @AppStorage("workspace.adjustments.width") private var savedInspectorWidth = Double(MacWorkspaceLayout.defaultInspectorWidth)
+    @AppStorage(MacViewingState.defaultMarginsPreferenceKey) private var savedPhotoMargins = false
     @State private var libraryResizeWidth: CGFloat?
     @State private var inspectorResizeWidth: CGFloat?
     @State private var viewing = MacViewingState()
@@ -35,6 +37,8 @@ struct EditorView: View {
     @State private var showsHistogram = false
     @State private var viewport = PhotoViewport()
     @State private var actualToFitRatio: CGFloat = 1
+    @State private var spacePanHeld = false
+    @State private var spaceDidDrag = false
     @State private var dropTarget = false
     @State private var resetVersion = 0
     @State private var infoMode = PhotoInfoMode.hidden
@@ -104,20 +108,42 @@ struct EditorView: View {
         .onChange(of: clipping, initial: true) { _, enabled in
             model.setClippingOverlayEnabled(enabled)
         }
+        .onChange(of: savedPhotoMargins, initial: true) { _, margins in
+            if viewing.margins != margins {
+                viewing.margins = margins
+            }
+        }
+        .onChange(of: viewing.margins) { _, margins in
+            if savedPhotoMargins != margins {
+                savedPhotoMargins = margins
+            }
+        }
     }
 
     private var fileBrowser: some View {
-        MacWorkspaceLibrary(library: library, navigation: browser, selected: model.file,
+        let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+        let canPaste = model.adjustmentClipboard != nil && !model.exporting
+        let canAdd = !model.exporting && !model.importing
+        return MacWorkspaceLibrary(library: library, navigation: browser, selected: model.file,
             foldersOnly: workspaceLayout.mode == .selection, open: openWorkspacePhoto,
-            canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings)
+            canApplySettings: model.canApplySettings, applySettings: model.confirmApplySettings,
+            canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+            canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) },
+            canAddToCollection: canAdd, addToCollection: addToCollection)
             .disabled(model.exporting)
     }
 
     @ViewBuilder private var centerPane: some View {
         if workspaceLayout.mode == .selection {
+            let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+            let canPaste = model.adjustmentClipboard != nil && !model.exporting
             MacWorkspaceSelection(library: library, navigation: browser, selected: model.file,
                 open: openWorkspacePhoto, canAdd: !model.exporting && !model.importing, onAdd: addToCollection,
-                showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } })
+                showTree: { if !showFiles { workspaceLayout.toggleLibrary(width: windowWidth) } },
+                canApplySettings: model.canApplySettings,
+                applySettingsToTargets: { model.confirmApplySettings(to: $0) },
+                canCopySettings: canCopy, copySettings: { model.requestAdjustmentSheet(.copy) },
+                canPasteSettings: canPaste, pasteSettings: { model.requestPasteAdjustments(to: $0) })
                 .disabled(model.exporting)
         } else {
             photoPane
@@ -141,9 +167,48 @@ struct EditorView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if model.busy || model.importing {
-                    if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
-                    else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
+                VStack(spacing: 8) {
+                    if model.busy || model.importing {
+                        if reduceMotion { Rectangle().fill(.yellow).frame(height: 2) }
+                        else { ProgressView().progressViewStyle(.linear).frame(height: 2).clipped() }
+                    }
+                    if let notice = model.lookDegradationNotice {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                            Text(notice)
+                                .font(.callout)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Button(action: model.switchToNeutralLook) {
+                                Text(L10n.text("改用中性外观"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Color.yellow, in: RoundedRectangle(cornerRadius: 5))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.exporting || model.importing || model.lookLibraryBusy)
+                            .accessibilityIdentifier("lookDegradation.switchNeutral")
+                            Button(L10n.text("导入外观…"), action: model.chooseLookImport)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(model.exporting || model.importing || model.lookLibraryBusy || model.geometryDraft != nil)
+                                .accessibilityIdentifier("lookDegradation.importLook")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(Color.yellow.opacity(0.45), lineWidth: 1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("lookDegradation.banner")
+                    }
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -174,6 +239,21 @@ struct EditorView: View {
                         WBProbeCanvasControls(onExit: exitWBProbe).padding(8)
                     } else if !showInspector && model.pointColorEyedropperActive {
                         PointColorEyedropperCanvasControls(onExit: exitPointColorEyedropper).padding(8)
+                    } else if model.maskRangeEyedropperActive {
+                        HStack(spacing: 10) {
+                            Image(systemName: "eyedropper")
+                            Text(model.maskRangeEyedropperNotice ?? L10n.text("点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。"))
+                                .font(.caption)
+                            Button(L10n.text("取消")) {
+                                model.cancelMaskRangeEyedropper()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(8)
                     }
                     if model.hasActiveExternalReloadBanner {
                         HStack(spacing: 10) {
@@ -190,7 +270,7 @@ struct EditorView: View {
                         .padding(8)
                         .accessibilityIdentifier("externalReload.banner")
                     }
-                    if model.previewOutdated {
+                    if model.previewOutdated && (model.lookDegradationNotice == nil || model.error != nil) {
                         HStack(spacing: 8) {
                             Label(L10n.text("预览未更新"), systemImage: "exclamationmark.triangle")
                             Button(L10n.text("重试"), action: model.schedule)
@@ -221,7 +301,7 @@ struct EditorView: View {
             .accessibilityValue(model.busy ? L10n.text("正在显影…") : model.previewOutdated ? L10n.text("预览未更新") : L10n.text("预览已更新"))
     }
 
-    private var observedEditor: some View {
+    private var observedPreviewEditor: some View {
         editorContent
         .environmentObject(photoPreviews)
         .onChange(of: model.films, initial: true) { _, films in
@@ -252,10 +332,20 @@ struct EditorView: View {
         .onChange(of: model.curveTargetEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.wbEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
         .onChange(of: model.pointColorEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
+        .onChange(of: model.maskRangeEyedropperEnabled) { _, _ in viewing.hold(false, allowed: false) }
+    }
+
+    private var observedEditor: some View {
+        observedPreviewEditor
         .onChange(of: model.quickPresetsVisible) { _, visible in
             if visible { workspaceLayout.setMode(.editing); workspaceLayout.showInspector() }
         }
         .onChange(of: model.geometryDraft != nil, initial: true) { _, editing in geometryEditingChanged(editing) }
+        .onChange(of: viewport.pixelMode) { _, pixel in
+            if model.geometryDraft == nil && model.fullResolution != pixel {
+                model.fullResolution = pixel
+            }
+        }
         .onChange(of: model.busy) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.pendingGeometryPresentation) { _, _ in model.resumeResetToolIfReady() }
         .onChange(of: model.settings.geometrySettings) { _, _ in viewport.focus = CGPoint(x: 0.5, y: 0.5) }
@@ -263,26 +353,15 @@ struct EditorView: View {
             await loadPhotoInformation()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
-            model.cancelHSLTarget()
-            model.cancelCurveTarget()
-            model.cancelWBProbe()
-            model.cancelPointColorEyedropper()
-            if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) { model.cancelAdjustmentInteraction() }
-            model.saveEdits()
+            cleanupAndSaveBeforeBackgroundOrTermination()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-            if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
-            model.cancelHSLTarget()
-            model.cancelCurveTarget()
-            model.cancelWBProbe()
-            model.cancelPointColorEyedropper()
-            if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) { model.cancelAdjustmentInteraction() }
-            model.saveEdits()
+            cleanupAndSaveBeforeBackgroundOrTermination()
         }
         .onDisappear {
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
+            model.clearMaskOverlayCache()
         }
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
@@ -305,9 +384,34 @@ struct EditorView: View {
             else { AdjustmentTransferView(model: model, kind: kind, preset: model.adjustmentSheetPreset) }
         }
         .onExitCommand {
-            exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper(); model.cancelAdjustmentInteraction()
+            exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
+            model.cancelMaskRangeEyedropper()
+            if model.isMaskBrushStrokeActive {
+                model.cancelMaskBrushStroke()
+            } else {
+                model.endMaskBrushStroke()
+            }
+            model.endSpotHealGesture()
+            model.cancelAdjustmentInteraction()
         }
-        .background(MacViewingKeyboard(canHold: canHoldBefore, onHold: { viewing.hold($0, allowed: canHoldBefore) },
+        .background(MacViewingKeyboard(
+            canHold: canHoldBefore,
+            canSpacePan: showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil && !showsProcessingSettings && !showsHistogram,
+            onHold: { viewing.hold($0, allowed: canHoldBefore) },
+            onSpaceHoldChanged: { held, cancelled in
+                if held {
+                    spacePanHeld = true
+                    spaceDidDrag = false
+                    viewing.hold(false, allowed: false)
+                } else {
+                    let didDrag = spaceDidDrag
+                    spacePanHeld = false
+                    spaceDidDrag = false
+                    if !cancelled && !didDrag && showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil {
+                        toggleActualPixels(at: model.inspection.liveOutputPoint)
+                    }
+                }
+            },
             onInformation: { if showsPhotoWorkspace { infoMode = infoMode.next } },
             onToggleGray50: {
                 if showsPhotoWorkspace && model.result != nil && model.geometryDraft == nil {
@@ -315,13 +419,31 @@ struct EditorView: View {
                 }
             },
             onZoomIn: {
-                guard model.result != nil && model.geometryDraft == nil && showsPhotoWorkspace else { return false }
+                guard model.adjustmentSheet == nil,
+                      !model.geometryDraftDeparturePending,
+                      model.resetConfirmation == nil,
+                      model.resetBlockedMessage == nil,
+                      model.lookImportReport == nil,
+                      !showsProcessingSettings,
+                      !showsHistogram,
+                      model.result != nil,
+                      model.geometryDraft == nil,
+                      showsPhotoWorkspace else { return false }
                 zoom(1.25)
                 return true
             },
+            onCommandKeyDown: handleCommandShortcut,
             onEscape: {
                 if workspaceLayout.dismissDrawer() { return true }
                 if model.quickPresetsVisible { model.closeQuickPresets(); return true }
+                if model.isMaskBrushStrokeActive {
+                    model.cancelMaskBrushStroke()
+                    return true
+                }
+                if model.maskRangeEyedropperActive {
+                    model.cancelMaskRangeEyedropper()
+                    return true
+                }
                 if model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive {
                     exitHSLTarget(); exitCurveTarget(); exitWBProbe(); exitPointColorEyedropper()
                     model.cancelAdjustmentInteraction()
@@ -335,7 +457,8 @@ struct EditorView: View {
                 if workspaceLayout.dismissTransient() { return true }
                 if viewing.enabled { viewing.close(); return true }
                 return false
-            }).frame(width: 0, height: 0))
+            },
+            onKeyDown: handleEditorShortcut).frame(width: 0, height: 0))
         .background(MacGeometryWindowGuard(model: model) { window in
             viewCommands?.attachEditorWindow(window)
         }.frame(width: 0, height: 0))
@@ -397,10 +520,7 @@ struct EditorView: View {
         }
     }
 
-    private var activeLookName: String {
-        model.selectedMasterRecipe.map { L10n.format("%@ · 大师配方", String(describing: $0.title)) }
-            ?? model.selectedFilm?.name ?? L10n.text("中性")
-    }
+    private var activeLookName: String { model.activeLookName }
 
     private var adjustmentInspector: some View {
         VStack(spacing: 0) {
@@ -425,11 +545,16 @@ struct EditorView: View {
             if model.geometryDraft == nil {
                 Divider()
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("当前外观")).foregroundStyle(.secondary)
-                        Text(activeLookName).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
-                    }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(action: model.revealLooksGroup) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("当前外观")).foregroundStyle(.secondary)
+                            Text(activeLookName).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .disabled(model.exporting || model.importing)
                         .help(activeLookName)
+                        .accessibilityIdentifier("inspector.activeLook")
                     Button { showsProcessingSettings.toggle() } label: {
                         Label(L10n.text("照片处理设置"), systemImage: "slider.horizontal.3")
                             .labelStyle(.iconOnly)
@@ -537,6 +662,15 @@ struct EditorView: View {
                     }
                 }.onChange(of: demand, initial: true) { _, value in model.updatePreviewLongEdge(value) }
             }
+        } else if let preview = model.openingPreview,
+                  model.error == nil,
+                  !aiNeedsRetry,
+                  !model.aiState.isRunning {
+            Image(decorative: preview, scale: 1)
+                .resizable()
+                .scaledToFit()
+                .padding(viewing.margins ? 12 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 16) {
                 if model.busy {
@@ -608,6 +742,9 @@ struct EditorView: View {
                 ProgressView().controlSize(.mini)
                 Text(model.exporting ? L10n.text("正在导出…") : L10n.text("正在显影…"))
             } else {
+                if model.detailLoading {
+                    ProgressView().controlSize(.mini)
+                }
                 Text(model.status).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }.font(.system(size: 11)).padding(.horizontal, 12).frame(height: 30).background(.bar)
@@ -630,13 +767,14 @@ struct EditorView: View {
         }
         ToolbarItemGroup {
             Menu {
-                Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }.disabled(model.file == nil)
+                Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
+                    .disabled(model.file == nil || model.missingFilm || model.missingMasterRecipe)
                 Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }.disabled(model.adjustmentClipboard == nil)
                 Divider()
                 Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
                     .disabled(!model.canImportAdjustmentTransfer)
                 Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
-                    .disabled(!model.canExportAdjustmentTransfer)
+                    .disabled(!model.canExportAdjustmentTransfer || model.missingFilm || model.missingMasterRecipe)
                 Divider()
                 Button(L10n.text("撤销"), action: model.undoAdjustment).disabled(!model.canUndoAdjustment)
                 Button(L10n.text("重做"), action: model.redoAdjustment).disabled(!model.canRedoAdjustment)
@@ -724,12 +862,10 @@ struct EditorView: View {
                 .disabled(model.file == nil || !showsPhotoWorkspace)
             Menu {
                 Button(L10n.text("适合窗口"), action: fit)
-                Button(L10n.text("实际像素 · 100%"), action: actualPixels)
+                Button(L10n.text("实际像素 · 100%")) { actualPixels() }
                 Divider()
                 Button(L10n.text("放大")) { zoom(1.25) }
                 Button(L10n.text("缩小")) { zoom(1 / 1.25) }
-                Divider()
-                Toggle(L10n.text("照片四周留白"), isOn: $viewing.margins)
             } label: { Image(systemName: "magnifyingglass") }
                 .help(L10n.text("缩放与显示")).accessibilityLabel(L10n.text("缩放与显示"))
                 .disabled(model.result == nil || model.geometryDraft != nil || !showsPhotoWorkspace)
@@ -781,13 +917,16 @@ struct EditorView: View {
     private func switchWorkspace(to mode: MacWorkspaceMode) {
         guard workspaceLayout.mode != mode else { return }
         let switchMode = {
-            if [.colorGrading, .toneCurve].contains(model.adjustmentNavigation.tool) {
+            if model.hasActiveInteractiveCurveOrGrading {
                 model.cancelAdjustmentInteraction()
             }
             exitHSLTarget()
             exitCurveTarget()
             exitWBProbe()
             exitPointColorEyedropper()
+            model.cancelMaskRangeEyedropper()
+            model.endMaskBrushStroke()
+            model.endSpotHealGesture()
             model.inspection.pinModeEnabled = false
             viewing.hold(false, allowed: false)
             workspaceLayout.setMode(mode)
@@ -819,26 +958,45 @@ struct EditorView: View {
 
     private var resetMenu: some View {
         Menu {
+            let isLocalActive = (model.localGroupExpanded || model.localEditMode != .none) &&
+                model.geometryDraft == nil && !model.quickPresetsVisible && !model.settings.isHDREditing
             let tool = model.adjustmentNavigation.normalized(isHDREditing: model.settings.isHDREditing).tool
-            if tool == .colorGrading {
-                resetButton(model.adjustmentNavigation.currentGradingResetScope, title: L10n.text("重置当前分区"))
-                resetButton(.allGrading, title: L10n.text("重置颜色分级"))
-            } else if tool == .hsl {
-                resetButton(.hslColor(model.adjustmentNavigation.selectedHSLChannel),
-                    title: L10n.format("重置当前颜色（%@）", L10n.text(HSLSettings.channelNames[model.adjustmentNavigation.selectedHSLChannel])))
-                resetButton(.hslAll, title: L10n.text("重置全部 HSL…"))
-            } else if tool.group == .light && tool != .toneCurve {
-                let lightTools: [EditorAdjustmentTool] = [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
-                let modifiedLightTools = lightTools.filter { model.isAdjustmentModified(.tool($0)) }
-                let items = modifiedLightTools.isEmpty ? [tool] : modifiedLightTools
-                ForEach(items, id: \.self) { lightTool in
-                    resetButton(.tool(lightTool), title: L10n.format("重置%@", lightTool.title))
+            if isLocalActive {
+                if model.localEditMode == .spotHeal {
+                    Button(L10n.text("重置全部污点")) { model.resetAllSpotHeal(); resetVersion += 1 }
+                        .disabled(model.settings.spotHealSettings.isEmpty)
+                    Button(L10n.text("重置全部蒙版")) { model.resetAllLocalMasks(); resetVersion += 1 }
+                        .disabled(model.settings.localMaskSettings.isEmpty)
+                } else {
+                    Button(L10n.text("重置全部蒙版")) { model.resetAllLocalMasks(); resetVersion += 1 }
+                        .disabled(model.settings.localMaskSettings.isEmpty)
+                    Button(L10n.text("重置全部污点")) { model.resetAllSpotHeal(); resetVersion += 1 }
+                        .disabled(model.settings.spotHealSettings.isEmpty)
                 }
+                Button(L10n.text("重置局部调整")) { model.resetAllLocalAdjustments(); resetVersion += 1 }
+                    .disabled(model.settings.localMaskSettings.isEmpty && model.settings.spotHealSettings.isEmpty)
+                resetButton(.all, title: L10n.text("重置全部调整…"))
             } else {
-                resetButton(.tool(tool), title: L10n.format("重置%@", tool.title))
+                if tool == .colorGrading {
+                    resetButton(model.adjustmentNavigation.currentGradingResetScope, title: L10n.text("重置当前分区"))
+                    resetButton(.allGrading, title: L10n.text("重置颜色分级"))
+                } else if tool == .hsl {
+                    resetButton(.hslColor(model.adjustmentNavigation.selectedHSLChannel),
+                        title: L10n.format("重置当前颜色（%@）", L10n.text(HSLSettings.channelNames[model.adjustmentNavigation.selectedHSLChannel])))
+                    resetButton(.hslAll, title: L10n.text("重置全部 HSL…"))
+                } else if tool.group == .light && tool != .toneCurve {
+                    let lightTools: [EditorAdjustmentTool] = [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
+                    let modifiedLightTools = lightTools.filter { model.isAdjustmentModified(.tool($0)) }
+                    let items = modifiedLightTools.isEmpty ? [tool] : modifiedLightTools
+                    ForEach(items, id: \.self) { lightTool in
+                        resetButton(.tool(lightTool), title: L10n.format("重置%@", lightTool.title))
+                    }
+                } else {
+                    resetButton(.tool(tool), title: L10n.format("重置%@", tool.title))
+                }
+                resetButton(.group(tool.group), title: L10n.format("重置%@组…", tool.group.title))
+                resetButton(.all, title: L10n.text("重置全部调整…"))
             }
-            resetButton(.group(tool.group), title: L10n.format("重置%@组…", tool.group.title))
-            resetButton(.all, title: L10n.text("重置全部调整…"))
         } label: { Image(systemName: "arrow.counterclockwise") }
             .menuStyle(.borderlessButton).fixedSize().help(L10n.text("重置调整"))
             .accessibilityLabel(L10n.text("重置调整")).accessibilityIdentifier("editor.reset.menu")
@@ -936,10 +1094,15 @@ struct EditorView: View {
         viewCommands.toggleInspector = toggleInspector
         viewCommands.openHistogram = openHistogram
         viewCommands.fit = fit
-        viewCommands.actualPixels = actualPixels
+        viewCommands.actualPixels = { actualPixels() }
         viewCommands.zoomIn = { zoom(1.25) }
         viewCommands.zoomOut = { zoom(1 / 1.25) }
-        viewCommands.setMargins = { viewing.margins = $0 }
+        viewCommands.setMargins = {
+            viewing.margins = $0
+            if savedPhotoMargins != $0 {
+                savedPhotoMargins = $0
+            }
+        }
         viewCommands.toggleCompare = { viewing.toggle() }
         viewCommands.selectCompareMode = { viewing.select($0) }
         viewCommands.closeCompare = { viewing.close() }
@@ -957,14 +1120,15 @@ struct EditorView: View {
         viewing.holdingBefore = false; viewport.fit()
         if model.fullResolution { model.fullResolution = false }
     }
-    private func actualPixels() {
+    private func actualPixels(at anchor: CGPoint? = nil) {
         viewing.holdingBefore = false
-        viewport.actualPixels()
-        viewport.focus = CGPoint(x: 0.5, y: 0.5)
+        viewport.actualPixels(anchor: anchor ?? CGPoint(x: 0.5, y: 0.5))
         if !model.fullResolution { model.fullResolution = true }
     }
-    private func zoom(_ multiplier: CGFloat) {
-        viewing.holdingBefore = false; viewport.zoom(by: multiplier, fitRatio: actualToFitRatio)
+    private func zoom(_ multiplier: CGFloat, anchor: CGPoint? = nil) {
+        viewing.holdingBefore = false
+        viewport.zoomClampedToFit(by: multiplier, anchor: anchor ?? model.inspection.liveOutputPoint, fitRatio: actualToFitRatio)
+        if model.fullResolution != viewport.pixelMode { model.fullResolution = viewport.pixelMode }
     }
     private func toggleActualPixels(at anchor: CGPoint? = nil) {
         viewing.holdingBefore = false
@@ -973,7 +1137,7 @@ struct EditorView: View {
         if model.fullResolution != viewport.pixelMode { model.fullResolution = viewport.pixelMode }
     }
     private var anyTargetActive: Bool {
-        model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive
+        model.hslTargetActive || model.curveTargetActive || model.wbProbeActive || model.pointColorEyedropperActive || model.maskRangeEyedropperActive
     }
     private var canHoldBefore: Bool { showsPhotoWorkspace && !anyTargetActive && model.result != nil && model.neutral != nil && model.canComparePreview && !viewing.enabled }
 
@@ -1031,17 +1195,38 @@ struct EditorView: View {
             return nil
         }()
         let activeTargetPoint = model.hslTargetActive ? model.hslTargetPoint : (model.curveTargetActive ? model.curveTargetPoint : nil)
+        let localEditSourceSize = model.effectiveInspectionSourceSize
+        let localEditOverlayActive = model.result?.storageIdentity === frame.storageIdentity &&
+            model.geometryDraft == nil &&
+            model.pendingGeometryPresentation == nil &&
+            !model.settings.isHDREditing &&
+            model.adjustmentSheet == nil &&
+            activeTargetInput == nil &&
+            !model.inspection.pinModeEnabled &&
+            (model.canUseLocalMaskCanvasTools || model.canUseSpotHealCanvasTools) &&
+            localEditSourceSize != nil
+        let localOverlayBuilder = localEditOverlayActive
+            ? makeLocalEditOverlayBuilder(sourceSize: localEditSourceSize ?? CGSize(width: frame.pixelWidth, height: frame.pixelHeight))
+            : nil
         return PhotoCanvas(frame: frame, viewport: $viewport, sourceWidth: model.result?.nativeWidth ?? frame.pixelWidth,
                     clipping: showMask && !anyTargetActive, margins: viewing.margins, beforeFrame: wipe ? model.neutral : nil,
                     split: wipe ? $viewing.split : nil,
                     comparisonLabel: (viewing.enabled && model.canComparePreview) || viewing.holdingBefore ? title : nil,
                     hslTarget: activeTargetInput,
                     hslTargetPoint: activeTargetPoint,
-                    canHold: canHoldBefore, onHold: { viewing.hold($0, allowed: canHoldBefore) }, onDoubleClick: {
+                    canHold: canHoldBefore, spacePanActive: spacePanHeld,
+                    onHold: { viewing.hold($0, allowed: canHoldBefore) },
+                    onSingleClickPoint: { point in
+                        if model.geometryDraft == nil { toggleActualPixels(at: point) }
+                    },
+                    onDoubleClick: {
                         if model.geometryDraft == nil { toggleActualPixels() }
                     }, onDoubleClickPoint: { point in
                         if model.geometryDraft == nil { toggleActualPixels(at: point) }
-                    }, sourceHeight: model.result?.nativeHeight,
+                    },
+                    onSpacePanActivity: { spaceDidDrag = true },
+                    contextMenuProvider: { point in buildCanvasContextMenu(at: point) },
+                    sourceHeight: model.result?.nativeHeight,
                     onActualToFitRatioChange: { actualToFitRatio = $0 },
                     cropSettings: model.geometryDraftPreviewReady ? model.geometryDraft?.geometry : nil,
                     pendingGeometry: model.geometryDraft == nil ? model.pendingGeometryPresentation : nil,
@@ -1058,7 +1243,9 @@ struct EditorView: View {
                     onInspectionPin: { point in _ = model.pinInspectionAnchor(atOutputPoint: point) },
                     sharpenMaskOverlay: model.geometryDraft == nil ? model.sharpenMaskOverlay : nil,
                     detailTiles: model.geometryDraft == nil ? model.detailTiles : [],
-                    onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil)
+                    onDetailRequest: model.geometryDraft == nil ? { model.updateDetailRequest($0) } : nil,
+                    maskOverlayImage: model.localEditMode == .localMasks && !localEditOverlayActive && model.result?.storageIdentity === frame.storageIdentity && model.geometryDraft == nil && !model.settings.isHDREditing && model.maskOverlayEnabled ? model.maskOverlayImage : nil,
+                    localEditOverlay: localOverlayBuilder)
             .accessibilityElement(children: .contain).accessibilityLabel(title)
             .accessibilityActions {
                 if canHoldBefore {
@@ -1071,6 +1258,42 @@ struct EditorView: View {
 
     private func exitHSLTarget() {
         model.cancelHSLTarget(); model.hslTargetEnabled = false
+    }
+
+    private func cleanupAndSaveBeforeBackgroundOrTermination() {
+        if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
+        model.cancelHSLTarget()
+        model.cancelCurveTarget()
+        model.cancelWBProbe()
+        model.cancelPointColorEyedropper()
+        model.cancelMaskRangeEyedropper()
+        model.endMaskBrushStroke()
+        model.endSpotHealGesture()
+        if model.hasActiveInteractiveCurveOrGrading {
+            model.cancelAdjustmentInteraction()
+        }
+        model.saveEdits()
+    }
+
+    private func makeLocalEditOverlayBuilder(sourceSize: CGSize) -> (CGRect, @escaping (CGSize) -> Void, @escaping () -> Void, @escaping (CGFloat, CGPoint) -> Void, @escaping (CGSize) -> Void) -> AnyView {
+        let model = model
+        let spaceActive = spacePanHeld
+        return { rect, onPan, onPanEnd, onMagnify, onScrollPan in
+            AnyView(MaskCanvasOverlay(
+                model: model,
+                imageRect: rect,
+                sourceSize: sourceSize,
+                geometry: model.settings.geometrySettings,
+                spacePanActive: spaceActive,
+                onPan: onPan,
+                onPanEnd: onPanEnd,
+                onSpacePanActivity: { spaceDidDrag = true },
+                onMagnify: onMagnify,
+                onScrollPan: onScrollPan,
+                onHover: { point in model.updateInspectionHover(point) },
+                contextMenuProvider: { point in buildCanvasContextMenu(at: point) }
+            ))
+        }
     }
 
     private func loadPhotoInformation() async {
@@ -1096,6 +1319,400 @@ struct EditorView: View {
         model.cancelPointColorEyedropper()
     }
 
+    private func toggleBothSidebars() {
+        guard workspaceLayout.mode != .preview else { return }
+        if workspaceLayout.mode == .selection {
+            workspaceLayout.toggleLibrary(width: windowWidth)
+            return
+        }
+        let willHideInspector = showInspector && (showFiles || showInspector)
+        if willHideInspector {
+            ParameterValueField.cancelPendingInputs()
+            model.requestLeavingGeometryDraft {
+                exitHSLTarget()
+                exitCurveTarget()
+                exitWBProbe()
+                exitPointColorEyedropper()
+                model.cancelMaskRangeEyedropper()
+                model.endMaskBrushStroke()
+                model.endSpotHealGesture()
+                model.inspection.pinModeEnabled = false
+                model.closeQuickPresets()
+                workspaceLayout.toggleBothPanels(width: windowWidth, hasPhoto: model.file != nil)
+            }
+        } else {
+            workspaceLayout.toggleBothPanels(width: windowWidth, hasPhoto: model.file != nil)
+        }
+    }
+
+    private func handleCommandShortcut(_ event: NSEvent) -> Bool {
+        guard model.adjustmentSheet == nil,
+              !model.geometryDraftDeparturePending,
+              model.resetConfirmation == nil,
+              model.resetBlockedMessage == nil,
+              model.lookImportReport == nil,
+              !showsProcessingSettings,
+              !showsHistogram else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if mods == .command {
+            switch key {
+            case "z":
+                guard model.canUndoAdjustment else { return false }
+                model.undoAdjustment()
+                return true
+            case "y":
+                guard model.canRedoAdjustment else { return false }
+                model.redoAdjustment()
+                return true
+            case "u":
+                guard !event.isARepeat, model.canAutoExposure else { return false }
+                model.autoExposure()
+                return true
+            case "0":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                fit()
+                return true
+            case "1":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                actualPixels()
+                return true
+            case "+", "=":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                zoom(1.25)
+                return true
+            case "-":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                zoom(1 / 1.25)
+                return true
+            default:
+                return false
+            }
+        }
+        if mods == [.command, .shift] {
+            switch key {
+            case "z":
+                guard model.canRedoAdjustment else { return false }
+                model.redoAdjustment()
+                return true
+            case "r":
+                guard !event.isARepeat, model.canResetAllAdjustments else { return false }
+                model.requestAdjustmentReset(.all)
+                return true
+            case "+", "=":
+                guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+                zoom(1.25)
+                return true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    private func handleEditorShortcut(_ event: NSEvent) -> Bool {
+        guard model.adjustmentSheet == nil, !showsProcessingSettings, !showsHistogram else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard mods.isSubset(of: [.shift]) else { return false }
+        let shift = mods.contains(.shift)
+
+        if event.keyCode == 48 {
+            guard !event.isARepeat, workspaceLayout.mode != .preview else { return false }
+            toggleBothSidebars()
+            return true
+        }
+        if !shift && (event.keyCode == 123 || event.keyCode == 124) {
+            guard !MacViewingKeyboard.isInteractiveControlResponder(event.window?.firstResponder ?? NSApp?.keyWindow?.firstResponder),
+                  showsPhotoWorkspace, model.geometryDraft == nil, !anyTargetActive,
+                  !model.exporting, !model.importing else { return false }
+            return stepAdjacentPhoto(delta: event.keyCode == 123 ? -1 : 1)
+        }
+        if showsPhotoWorkspace && model.handleLocalEditKeyDown(
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags
+        ) {
+            return true
+        }
+        guard !event.isARepeat, let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        switch key {
+        case "g" where !shift:
+            guard !model.exporting && !model.importing else { return false }
+            switchWorkspace(to: .selection)
+            return true
+        case "d" where !shift:
+            guard !model.exporting && !model.importing else { return false }
+            switchWorkspace(to: .editing)
+            return true
+        case "f" where !shift:
+            guard !model.exporting && !model.importing else { return false }
+            if workspaceLayout.mode == .preview {
+                switchWorkspace(to: .editing)
+                return true
+            }
+            guard model.result != nil else { return false }
+            switchWorkspace(to: .preview)
+            return true
+        case "z" where !shift:
+            guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+            toggleActualPixels(at: model.inspection.liveOutputPoint)
+            return true
+        case "j" where !shift:
+            guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }
+            clipping.toggle()
+            return true
+        case "y":
+            guard showsPhotoWorkspace, model.result != nil, model.canComparePreview, model.neutral != nil else { return false }
+            let targetMode: MacCompareMode = shift ? .wipe : .sideBySide
+            if viewing.enabled && viewing.preferredMode == targetMode {
+                viewing.close()
+            } else {
+                viewing.select(targetMode)
+            }
+            return true
+        case "r" where !shift:
+            return toggleCropShortcut()
+        case "w" where !shift:
+            return toggleWBProbeShortcut()
+        case "q" where !shift:
+            return toggleSpotHealShortcut()
+        case "k" where !shift:
+            return activateLocalMaskShortcut(kind: .brush)
+        case "m":
+            return activateLocalMaskShortcut(kind: shift ? .radialGradient : .linearGradient)
+        default:
+            return false
+        }
+    }
+
+    private func stepAdjacentPhoto(delta: Int) -> Bool {
+        guard let current = model.file else { return false }
+        let currentStd = current.standardizedFileURL
+        let folderPhotos: [URL]
+        if let browsed = browser.folder?.photos,
+           browsed.contains(where: { $0.standardizedFileURL == currentStd }) {
+            folderPhotos = browsed
+        } else {
+            folderPhotos = (try? DirectoryContents.read(current.deletingLastPathComponent()).photos) ?? []
+        }
+        guard let index = folderPhotos.firstIndex(where: { $0.standardizedFileURL == currentStd }) else { return false }
+        let targetIndex = index + delta
+        guard folderPhotos.indices.contains(targetIndex) else { return false }
+        openWorkspacePhoto(folderPhotos[targetIndex])
+        return true
+    }
+
+    @discardableResult
+    private func toggleCropShortcut() -> Bool {
+        guard model.file != nil, model.result != nil, !model.exporting, !model.importing else { return false }
+        if model.geometryDraft != nil {
+            if model.geometryDraftTab != .crop {
+                _ = model.selectGeometryDraftTab(.crop)
+            } else {
+                model.requestLeavingGeometryDraft { model.cancelGeometryDraft() }
+            }
+            return true
+        }
+        if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+        workspaceLayout.showInspector()
+        model.selectAdjustmentGeometryTab(.crop)
+        return true
+    }
+
+    @discardableResult
+    private func toggleWBProbeShortcut() -> Bool {
+        guard model.file != nil, model.result != nil, !model.exporting, !model.importing else { return false }
+        if model.wbEyedropperEnabled {
+            exitWBProbe()
+            return true
+        }
+        let enableWB = {
+            if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+            workspaceLayout.showInspector()
+            model.selectAdjustmentTool(.whiteBalance)
+            model.wbEyedropperEnabled = true
+        }
+        if model.geometryDraft != nil {
+            model.requestLeavingGeometryDraft(enableWB)
+        } else if ParameterValueField.resolvePendingInputs() {
+            enableWB()
+        }
+        return true
+    }
+
+    @discardableResult
+    private func toggleSpotHealShortcut() -> Bool {
+        guard model.file != nil, model.result != nil, !model.settings.isHDREditing,
+              !model.exporting, !model.importing else { return false }
+        if model.localEditMode == .spotHeal {
+            model.selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            return true
+        }
+        let enterSpot = {
+            if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+            workspaceLayout.showInspector()
+            model.selectLocalEditMode(.spotHeal, restoreExpansion: false, keepCategoryOpen: true)
+        }
+        if model.geometryDraft != nil {
+            model.requestLeavingGeometryDraft(enterSpot)
+        } else if ParameterValueField.resolvePendingInputs() {
+            enterSpot()
+        }
+        return true
+    }
+
+    @discardableResult
+    private func activateLocalMaskShortcut(kind: LocalMaskComponentKind) -> Bool {
+        guard model.file != nil, model.result != nil, !model.settings.isHDREditing,
+              !model.exporting, !model.importing else { return false }
+        if model.localEditMode == .localMasks && model.selectedMaskComponent?.kind == kind {
+            model.selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            return true
+        }
+        let enterMask = {
+            if workspaceLayout.mode != .editing { workspaceLayout.setMode(.editing) }
+            workspaceLayout.showInspector()
+            model.activateLocalMaskTool(kind: kind)
+        }
+        if model.geometryDraft != nil {
+            model.requestLeavingGeometryDraft(enterMask)
+        } else if ParameterValueField.resolvePendingInputs() {
+            enterMask()
+        }
+        return true
+    }
+
+    private func buildCanvasContextMenu(at normalizedPoint: CGPoint?) -> NSMenu? {
+        guard showsPhotoWorkspace, model.result != nil, !model.exporting, model.geometryDraft == nil else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let zoomed = viewport.isZoomed(fitRatio: actualToFitRatio)
+        let is100 = viewport.pixelMode && abs(viewport.magnification - 1) < 0.001
+        let isFit = !viewport.pixelMode && abs(viewport.magnification - 1) <= 0.005
+        let canZoomOut = zoomed || (viewport.pixelMode && viewport.magnification > 1.005)
+
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("适合窗口"),
+            state: isFit ? .on : .off
+        ) { fit() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("实际像素 · 100%"),
+            state: is100 ? .on : .off
+        ) { actualPixels(at: normalizedPoint) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("放大")
+        ) { zoom(1.25, anchor: normalizedPoint) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("缩小"),
+            enabled: canZoomOut
+        ) { zoom(1 / 1.25) })
+
+        menu.addItem(.separator())
+
+        let canCompare = model.canComparePreview && model.neutral != nil
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("并排"),
+            state: (viewing.enabled && viewing.preferredMode == .sideBySide) ? .on : .off,
+            enabled: canCompare
+        ) {
+            if viewing.enabled && viewing.preferredMode == .sideBySide { viewing.close() }
+            else { viewing.select(.sideBySide) }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("分割线"),
+            state: (viewing.enabled && viewing.preferredMode == .wipe) ? .on : .off,
+            enabled: canCompare
+        ) {
+            if viewing.enabled && viewing.preferredMode == .wipe { viewing.close() }
+            else { viewing.select(.wipe) }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("显示裁切提示"),
+            state: clipping ? .on : .off
+        ) { clipping.toggle() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("照片信息"),
+            state: infoMode != .hidden ? .on : .off,
+            enabled: model.file != nil
+        ) { infoMode = infoMode.next })
+
+        menu.addItem(.separator())
+
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("撤销"),
+            enabled: model.canUndoAdjustment
+        ) { model.undoAdjustment() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("重做"),
+            enabled: model.canRedoAdjustment
+        ) { model.redoAdjustment() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("自动调整曝光"),
+            enabled: model.canAutoExposure
+        ) { model.autoExposure() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("复制调整…"),
+            enabled: model.file != nil && !model.missingFilm && !model.missingMasterRecipe
+        ) { model.requestAdjustmentSheet(.copy) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("粘贴调整…"),
+            enabled: model.adjustmentClipboard != nil
+        ) { model.requestAdjustmentSheet(.paste) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("重置全部调整…"),
+            enabled: model.canResetAllAdjustments
+        ) { model.requestAdjustmentReset(.all) })
+
+        menu.addItem(.separator())
+
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("裁切")
+        ) { _ = toggleCropShortcut() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("白平衡吸管"),
+            state: model.wbProbeActive ? .on : .off
+        ) { _ = toggleWBProbeShortcut() })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("局部蒙版"),
+            state: model.localEditMode == .localMasks ? .on : .off,
+            enabled: !model.settings.isHDREditing
+        ) {
+            if model.localEditMode == .localMasks {
+                model.selectLocalEditMode(.none, restoreExpansion: true, keepCategoryOpen: false)
+            } else {
+                _ = activateLocalMaskShortcut(kind: .brush)
+            }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("污点修复"),
+            state: model.localEditMode == .spotHeal ? .on : .off,
+            enabled: !model.settings.isHDREditing
+        ) { _ = toggleSpotHealShortcut() })
+
+        menu.addItem(.separator())
+
+        let primaryFormat = FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing)
+        let exportTitle = primaryFormat == .hdrJPEG ? L10n.text("导出 HDR JPEG…") : L10n.text("导出 JPEG…")
+        menu.addItem(MacContextMenuActionItem(
+            title: exportTitle,
+            enabled: model.canExport
+        ) { model.export(format: primaryFormat) })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("使用当前调整批量导出…"),
+            enabled: model.canExport
+        ) {
+            if model.prepareBatch() { openWindow(id: "batch-export") }
+        })
+        menu.addItem(MacContextMenuActionItem(
+            title: L10n.text("在 Finder 中打开"),
+            enabled: model.file != nil
+        ) {
+            if let file = model.file {
+                NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
+        })
+        return menu
+    }
+
     private func toggleInspector() {
         if showInspector {
             ParameterValueField.cancelPendingInputs()
@@ -1104,6 +1721,9 @@ struct EditorView: View {
                 exitCurveTarget()
                 exitWBProbe()
                 exitPointColorEyedropper()
+                model.cancelMaskRangeEyedropper()
+                model.endMaskBrushStroke()
+                model.endSpotHealGesture()
                 model.inspection.pinModeEnabled = false
                 model.closeQuickPresets()
                 workspaceLayout.toggleInspector()

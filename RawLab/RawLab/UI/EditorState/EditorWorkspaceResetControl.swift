@@ -19,13 +19,33 @@ struct EditorWorkspaceResetItem: Identifiable, Equatable {
     let id: String
     let title: String
     let scope: EditorAdjustmentScope
+    let localScope: IOSAdjustmentResetScope?
     let isEnabled: Bool
     var isDestructive = false
+
+    init(id: String, title: String, scope: EditorAdjustmentScope, isEnabled: Bool, isDestructive: Bool = false) {
+        self.id = id
+        self.title = title
+        self.scope = scope
+        self.localScope = nil
+        self.isEnabled = isEnabled
+        self.isDestructive = isDestructive
+    }
+
+    init(id: String, title: String, localScope: IOSAdjustmentResetScope, isEnabled: Bool, isDestructive: Bool = false) {
+        self.id = id
+        self.title = title
+        self.scope = .all
+        self.localScope = localScope
+        self.isEnabled = isEnabled
+        self.isDestructive = isDestructive
+    }
 }
 
 struct EditorWorkspaceResetPresentation: Equatable {
     enum Style: Equatable {
         case button(scope: EditorAdjustmentScope, isEnabled: Bool)
+        case localButton(localScope: IOSAdjustmentResetScope, isEnabled: Bool)
         case menu(items: [EditorWorkspaceResetItem], isEnabled: Bool)
     }
 
@@ -35,7 +55,7 @@ struct EditorWorkspaceResetPresentation: Equatable {
 
     var isEnabled: Bool {
         switch style {
-        case .button(_, let enabled), .menu(_, let enabled): return enabled
+        case .button(_, let enabled), .localButton(_, let enabled), .menu(_, let enabled): return enabled
         }
     }
 
@@ -45,12 +65,43 @@ struct EditorWorkspaceResetPresentation: Equatable {
                      gradingZone: ColorGradingZone, gradingGlobalSelected: Bool = false,
                      isAvailable: Bool,
                      isModified: (EditorAdjustmentScope) -> Bool) -> Self? {
+        make(toolWorkspaceOpen: toolWorkspaceOpen, quickPresetsVisible: quickPresetsVisible,
+             selectedGroup: selectedGroup, currentTool: currentTool,
+             workspaceTool: .standard(currentTool),
+             hslChannel: hslChannel, gradingZone: gradingZone,
+             gradingGlobalSelected: gradingGlobalSelected, isAvailable: isAvailable,
+             isModified: isModified, isLocalModified: { _ in false })
+    }
+
+    static func make(toolWorkspaceOpen: Bool, quickPresetsVisible: Bool = false,
+                     selectedGroup: EditorAdjustmentGroup,
+                     localGroupSelected: Bool = false,
+                     currentTool: EditorToolSelection,
+                     workspaceTool: IOSEditorWorkspaceTool,
+                     hslChannel: Int,
+                     gradingZone: ColorGradingZone, gradingGlobalSelected: Bool = false,
+                     isAvailable: Bool,
+                     isModified: (EditorAdjustmentScope) -> Bool,
+                     isLocalModified: (IOSAdjustmentResetScope) -> Bool) -> Self? {
         let label = L10n.text("重置调整")
         if !toolWorkspaceOpen {
             guard !quickPresetsVisible else { return nil }
+            let allEnabled = isModified(.all)
+            if localGroupSelected {
+                let localEnabled = isLocalModified(.allLocal)
+                let items = [
+                    EditorWorkspaceResetItem(id: "editor.reset.group",
+                        title: L10n.format("重置%@组…", L10n.text("局部")),
+                        localScope: .allLocal, isEnabled: localEnabled),
+                    EditorWorkspaceResetItem(id: "editor.reset.all",
+                        title: L10n.text("重置全部调整…"),
+                        scope: .all, isEnabled: allEnabled, isDestructive: true),
+                ]
+                return Self(identifier: "editor.reset", label: label,
+                            style: .menu(items: items, isEnabled: isAvailable && (localEnabled || allEnabled)))
+            }
             let groupScope = EditorAdjustmentScope.group(selectedGroup)
             let groupEnabled = isModified(groupScope)
-            let allEnabled = isModified(.all)
             let items = [
                 EditorWorkspaceResetItem(id: "editor.reset.group",
                     title: L10n.format("重置%@组…", selectedGroup.title),
@@ -61,6 +112,16 @@ struct EditorWorkspaceResetPresentation: Equatable {
             ]
             return Self(identifier: "editor.reset", label: label,
                         style: .menu(items: items, isEnabled: isAvailable && (groupEnabled || allEnabled)))
+        }
+        switch workspaceTool {
+        case .localMasks:
+            return Self(identifier: "editor.draft.reset", label: label,
+                        style: .localButton(localScope: .localMasks, isEnabled: isAvailable && isLocalModified(.localMasks)))
+        case .spotHeal:
+            return Self(identifier: "editor.draft.reset", label: label,
+                        style: .localButton(localScope: .spotHeal, isEnabled: isAvailable && isLocalModified(.spotHeal)))
+        case .standard:
+            break
         }
         switch currentTool {
         case .adjustment(.hsl):
@@ -104,6 +165,7 @@ struct EditorWorkspaceResetPresentation: Equatable {
 struct EditorWorkspaceResetControl: View {
     let presentation: EditorWorkspaceResetPresentation?
     let onReset: (EditorAdjustmentScope) -> Void
+    var onLocalReset: ((IOSAdjustmentResetScope) -> Void)? = nil
 
     var body: some View {
         if let presentation {
@@ -120,11 +182,27 @@ struct EditorWorkspaceResetControl: View {
                 .disabled(!isEnabled)
                 .accessibilityLabel(presentation.label)
                 .accessibilityIdentifier(presentation.identifier)
+            case .localButton(let localScope, let isEnabled):
+                Button {
+                    if let onLocalReset { onLocalReset(localScope) }
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 20))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!isEnabled)
+                .accessibilityLabel(presentation.label)
+                .accessibilityIdentifier(presentation.identifier)
             case .menu(let items, let isEnabled):
                 Menu {
                     ForEach(items) { item in
                         Button(item.title, role: item.isDestructive ? .destructive : nil) {
-                            onReset(item.scope)
+                            if let localScope = item.localScope {
+                                onLocalReset?(localScope)
+                            } else {
+                                onReset(item.scope)
+                            }
                         }
                         .disabled(!item.isEnabled)
                         .accessibilityIdentifier(item.id)

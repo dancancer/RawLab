@@ -12,6 +12,7 @@
 2. **原生智能暗房助手桌面先行**：`v0.18.0` 由 **macOS + Windows 桌面端**首发，同步将编排协议、Schema 与四重安全护栏沉淀在共享层，移动端后续按需接入。
 3. **`v0.15.1` 单独发版**：Windows GPU 适配器加固与 `v0.14.0` 遗留已知问题独立走维护版发布，不与 `v0.16.0` 混包；在途 PR `#767`（`feature/rawlab-analog`）继续占用 **SDR Edit JSON schema `v21`**，`v0.16.0` 新特性从 **`v22`** 起步。
 4. **Android 同期开放 `16-bit TIFF`**：`v0.17.0` 广色域导出与 `16-bit` 无损压缩 TIFF 在 macOS / Windows / iOS / Android **四端同期开放**（Android 侧采用分条流式写盘与显式原生内存上限预检）。
+5. **RAW 对焦点显示纳入 `v0.17.0`（2026-12-07 增补）**：作为与 `v0.16.0` 正交的只读画布检视能力分阶段交付——首版基于 `lutools` 内置 **LibRaw 0.22.2** 支持主流品牌单点坐标与基础 `AFInfo` 解析，后续扩展多点合焦框与人脸/眼控框。
 
 ---
 
@@ -22,7 +23,7 @@ flowchart LR
     V150["v0.15.0 已发布\n全驻留 GPU + SQLite WAL\n+ v0.14 色彩光学 + HDR GPU"]
     V151["v0.15.1 维护版\nWindows GPU 加固\n+ 遗留缺陷清零"]
     V160["v0.16.0 局部光影\nMask Stack v1\n+ 污点修复 v1"]
-    V170["v0.17.0 交付与对照\n广色域 / 16-bit TIFF\n+ 快照与样片对照"]
+    V170["v0.17.0 交付与对照\n广色域 / 16-bit TIFF\n+ 快照对照与对焦点显示"]
     V180["v0.18.0 智能暗房\nAgent Mode v1\n(Mac / Win 先行)"]
     V190["v0.19.0 AI 蒙版\n语义与人像五官\n+ 三维景深蒙版"]
     V100["v1.0.0 旗舰收官\nAI 2x 超分 + HDR 齐平\n+ 多相机定量校准"]
@@ -33,7 +34,7 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **`v0.15.1`** | 独立维护与 GPU 加固 | [#776](https://github.com/dancancer/RawLab/issues/776) | Windows DXGI/D3D11 适配器策略加固（关联 `#147`）、`v0.14.0` 遗留已知问题（[v0.14.0.md](../releases/v0.14/v0.14.0.md)）、`#768` 评估 |
 | **`v0.16.0`** | 局部二次布光与污点修复 | Epic [#781](https://github.com/dancancer/RawLab/issues/781)（W0 [#777](https://github.com/dancancer/RawLab/issues/777) · W1A [#778](https://github.com/dancancer/RawLab/issues/778) · W1B [#779](https://github.com/dancancer/RawLab/issues/779) · W2 [#780](https://github.com/dancancer/RawLab/issues/780)） | `Mask Stack v1`（线性/径向/边缘画笔 + 亮度/颜色/低饱和保护 + 布尔组合 + 三端 GPU 多 Pass）+ `Spot Heal / Clone v1` |
-| **`v0.17.0`** | 专业交付与对照工作流 | [#782](https://github.com/dancancer/RawLab/issues/782) · [#783](https://github.com/dancancer/RawLab/issues/783) | 广色域导出与 `16-bit` 无损压缩 TIFF（**四端同期含 Android**）+ SQLite 命名快照与同屏样片对照 *(与 `v0.16.0` 正交，可并行)* |
+| **`v0.17.0`** | 专业交付与对照工作流 | [#782](https://github.com/dancancer/RawLab/issues/782) · [#783](https://github.com/dancancer/RawLab/issues/783)（对焦点待建 Issue） | 广色域导出与 `16-bit` 无损压缩 TIFF（**四端同期含 Android**）+ SQLite 命名快照与同屏样片对照 + **RAW 对焦点显示**（首版主流品牌单点/`AFInfo`，后续补多点与人脸眼控框） *(与 `v0.16.0` 正交，可并行)* |
 | **`v0.18.0`** | 原生智能暗房助手 v1 | [#784](https://github.com/dancancer/RawLab/issues/784) | macOS / Windows 桌面端先行，BYOK 云端 + 本地离线 VLM，首版联动全局 + `Mask Stack v1` 渐变/范围蒙版与单步 Undo |
 | **`v0.19.0`** | 端侧 AI 语义与景深蒙版 | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 `Mask Stack v2`（5 类通用语义 + 6 类人像五官）+ 多摄原生/单目 `16-bit` 深度蒙版 + `catalog.json` v2 |
 | **`v1.0.0`** | 全平台旗舰收官 | [#786](https://github.com/dancancer/RawLab/issues/786) | AI 2× 分块超分（硬件 GPU 专用）+ HDR 算子齐平 + 多品牌相机同场景定量 `ΔE` 校准门禁 |
@@ -80,6 +81,9 @@ flowchart LR
 
 - **`v0.17.0` 广色域与 `16-bit` TIFF（[#782](https://github.com/dancancer/RawLab/issues/782)）**：复用仓内已链接的 `libtiff`、`libspng`（`spng_set_iccp`）、`rawlab_lcms`（非 Apple）/`ColorSync`（Apple）与 `ColorConverter` 矩阵（[common.h](../../lutools/include/sony2fuji/common.h)）。**前置必查**：审计线性 sRGB 管线各阶段 clamp 点，避免将 sRGB 截断数据套入广色域容器；Classic TIFF 强制 `< 4 GiB` 溢出预检；Android 端分条流式写盘并校验原生内存预算。
 - **`v0.17.0` 快照与同屏样片对照（[#783](https://github.com/dancancer/RawLab/issues/783)）**：在 `edits.db` 新增 `edit_snapshots` 表（SDR / HDR 独立），复用 `ScopedFileLock` + `.notify` / 纪元围栏；恢复快照走单步 Undo；参考样片严格只读不落库，切图/内存压力立即释放缓存。
+- **`v0.17.0` RAW 对焦点显示（只读叠加检视，分阶段交付，待建 Issue）**：元数据解析与坐标映射严格收敛在 `lutools`（复用固定版本 **LibRaw 0.22.2**，见 [libraw README](../../lutools/third_party/libraw/README.md)，零新增第三方依赖起步），通过只读查询接口同步供四端画布叠加与 `raw_info` CLI/MCP 使用；纯视图层叠加，不写入编辑参数与导出成片，切图与内存压力时释放缓存。
+  - **Phase 1（首版）**：读取 LibRaw 直接解出的坐标（Sony `FocusLocation` / `FlexibleSpotPosition`、Fujifilm `FocusPixel`、Olympus `AFPointSelected` / `AFAreas`、Pentax `AFPointSelected` / `AFPointsInFocus`），按版本解析 `makernotes.common.afdata` 中的 Canon（`0x0012`/`0x0026`/`0x003c`）与 Nikon（`0x0088`/`0x00b7`）基础 `AFInfo` 合焦点，并通过 `set_exifparser_handler` 兜底标准 EXIF `SubjectArea`（`0x9214`）及 Panasonic 等单点 tag；统一归一化至未裁切源图坐标系 `[0, 1]²`，复用 `lutools` 正逆几何映射以对齐 EXIF `Orientation`、机内画幅/APS-C 裁切及旋转/裁剪/拉直/镜头畸变校正；手动对焦、转接无触点镜头或缺失 MakerNotes 时诚实提示不可用（不伪造默认值）。
+  - **Phase 2（后续扩展）**：补齐各厂商多点合焦框、追焦框与人脸/眼控识别框解码，并按需扩展其余机型 MakerNotes 与 DNG `DNGPrivateData` 覆盖。
 - **`v0.18.0` 原生智能暗房助手 v1（[#784](https://github.com/dancancer/RawLab/issues/784)）**：默认离线；云端 BYOK 密钥存 Keychain / DPAPI（日志脱敏），首次外发图像须显式知情同意；本地 VLM 结合 `B→S→H` 遥测；2–3 步有界推演 + 最多 1 次自动收敛；四重护栏（Schema 钳位防 `NaN/Inf`、激进跃变二次确认、零落盘分屏试看、单步原子 Undo）。
 - **`v0.19.0` AI 语义与景深蒙版（[#785](https://github.com/dancancer/RawLab/issues/785)）**：仅硬件加速后端（Apple Vision/Core ML、Windows DirectML、Android GPU/NNAPI），**绝不静默回退 CPU 神经网络推理**；扩展 [catalog.json](../../Shared/ai-models/catalog.json) v2 前须完成权重许可证审计（优先系统原生 API 或商用友好许可，与 `GPL-3.0-only` 核心隔离）。
 - **`v1.0.0` 收官（[#786](https://github.com/dancancer/RawLab/issues/786)）**：AI 2× 超分复用 DualDn 分块调度与硬件专用边界；HDR 管线（[sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)、[hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)）择优补齐 `v0.14` 色彩/光学算子与 `Mask Stack`；主流相机同场景受控 `ΔE` 校准验证。

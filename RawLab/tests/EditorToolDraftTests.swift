@@ -1,12 +1,13 @@
 import RawLabKit
 import Foundation
+import SwiftUI
 
 @main struct EditorToolDraftTests {
     static func check(_ condition: Bool, _ message: String) throws {
         guard condition else { throw NSError(domain: message, code: 1) }
         print("PASS: \(message)")
     }
-    static func main() throws {
+    @MainActor static func main() throws {
         var original = RawSettings.default
         original.saturation = 1.2
         var draft = EditorToolDraft(tool: .adjustment(.exposure), original: original)
@@ -143,22 +144,229 @@ import Foundation
 
         var opticsBase = RawSettings.default
         opticsBase.setEffect(.vignetteAmount, to: -25)
+        opticsBase.setFilmOptics(.halationAmount, to: 22)
+        opticsBase.setFilmOptics(.bloomAmount, to: 14)
         var opticsDraft = EditorToolDraft(tool: .adjustment(.grain), original: opticsBase)
         var opticsEdit = opticsDraft.value
         opticsEdit.applyGrainToneCurve(.negativeAsymmetric)
         opticsEdit.applyGrainFormatPreset(.film135)
+        opticsEdit.setEditingEffect(.grainAmount, to: 34)
         opticsEdit.setFilmOptics(.halationAmount, to: 55)
         opticsEdit.setFilmOptics(.bloomAmount, to: 30)
+        opticsEdit.setEditingEffect(.vignetteAmount, to: -10)
         opticsDraft.update(opticsEdit)
-        try check(opticsDraft.changed, "Film optics and grain curve/preset changes mark Grain draft changed")
+        try check(opticsDraft.changed, "Grain curve/preset/amount changes mark Grain draft changed")
         let projectedOptics = opticsDraft.projecting(on: opticsBase)
         try check(projectedOptics.effectSettings.grainToneCurve == .negativeAsymmetric
             && projectedOptics.effectSettings.grainFormatPreset == .film135
             && projectedOptics.effectSettings.grainSize == 18
-            && projectedOptics.filmOpticsSettings.halationAmount == 55
-            && projectedOptics.filmOpticsSettings.bloomAmount == 30
+            && projectedOptics.effectSettings.grainAmount == 34
+            && projectedOptics.filmOpticsSettings.halationAmount == 22
+            && projectedOptics.filmOpticsSettings.bloomAmount == 14
             && projectedOptics.effectSettings.vignetteAmount == -25,
-            "Grain draft projection preserves vignette while keeping film optics and grain physics")
+            "Grain draft projection updates grain curve/size/amount while preserving pre-existing filmOptics and vignette")
+
+        var halationBase = RawSettings.default
+        halationBase.setEffect(.vignetteAmount, to: -25)
+        halationBase.setEffect(.grainAmount, to: 16)
+        halationBase.setEffect(.grainSize, to: 28)
+        halationBase.filmOptics = FilmOpticsSettings(bloomAmount: 30, bloomThreshold: 60, bloomRadius: 45)
+        var halationDraft = EditorToolDraft(tool: .halation, original: halationBase)
+        try check(!halationDraft.changed, "Unmodified Halation draft starts unchanged")
+        var halationEdit = halationDraft.value
+        halationEdit.setFilmOptics(.halationAmount, to: 55)
+        halationEdit.setFilmOptics(.halationThreshold, to: 68)
+        halationEdit.setFilmOptics(.halationRadius, to: 42)
+        halationEdit.setFilmOptics(.halationHue, to: 12)
+        halationEdit.setFilmOptics(.bloomAmount, to: 80)
+        halationEdit.setEditingEffect(.grainAmount, to: 60)
+        halationEdit.setEditingEffect(.vignetteAmount, to: 10)
+        halationDraft.update(halationEdit)
+        try check(halationDraft.changed, "Halation parameter changes mark Halation draft changed")
+        let projectedHalation = halationDraft.projecting(on: halationBase)
+        try check(projectedHalation.filmOpticsSettings.halationAmount == 55
+            && projectedHalation.filmOpticsSettings.halationThreshold == 68
+            && projectedHalation.filmOpticsSettings.halationRadius == 42
+            && projectedHalation.filmOpticsSettings.halationHue == 12
+            && projectedHalation.filmOpticsSettings.bloomAmount == 30
+            && projectedHalation.filmOpticsSettings.bloomThreshold == 60
+            && projectedHalation.filmOpticsSettings.bloomRadius == 45
+            && projectedHalation.effectSettings.grainAmount == 16
+            && projectedHalation.effectSettings.grainSize == 28
+            && projectedHalation.effectSettings.vignetteAmount == -25,
+            "Halation draft projection updates only halation parameters without disturbing bloom, grain, or vignette")
+
+        let bloomBase = projectedHalation
+        var bloomDraft = EditorToolDraft(tool: .bloom, original: bloomBase)
+        try check(!bloomDraft.changed, "Unmodified Bloom draft starts unchanged")
+        var bloomEdit = bloomDraft.value
+        bloomEdit.setFilmOptics(.bloomAmount, to: 48)
+        bloomEdit.setFilmOptics(.bloomThreshold, to: 62)
+        bloomEdit.setFilmOptics(.bloomRadius, to: 52)
+        bloomEdit.setFilmOptics(.halationAmount, to: 5)
+        bloomEdit.setEditingEffect(.grainAmount, to: 70)
+        bloomEdit.setEditingEffect(.vignetteAmount, to: 15)
+        bloomDraft.update(bloomEdit)
+        try check(bloomDraft.changed, "Bloom parameter changes mark Bloom draft changed")
+        let projectedBloom = bloomDraft.projecting(on: bloomBase)
+        try check(projectedBloom.filmOpticsSettings.bloomAmount == 48
+            && projectedBloom.filmOpticsSettings.bloomThreshold == 62
+            && projectedBloom.filmOpticsSettings.bloomRadius == 52
+            && projectedBloom.filmOpticsSettings.halationAmount == 55
+            && projectedBloom.filmOpticsSettings.halationThreshold == 68
+            && projectedBloom.filmOpticsSettings.halationRadius == 42
+            && projectedBloom.filmOpticsSettings.halationHue == 12
+            && projectedBloom.effectSettings.grainAmount == 16
+            && projectedBloom.effectSettings.grainSize == 28
+            && projectedBloom.effectSettings.vignetteAmount == -25,
+            "Bloom draft projection updates only bloom parameters without disturbing halation, grain, or vignette")
+
+        // M4: Local Masks & Spot Heal drafts
+        var localBase = RawSettings.default
+        localBase.exposure = 0.5
+        var maskDraft = EditorToolDraft.localMasks(original: localBase)
+        try check(!maskDraft.changed && maskDraft.workspaceTool == .localMasks,
+                  "Unmodified localMasks draft starts unchanged with .localMasks workspaceTool")
+        var maskEdit = maskDraft.value
+        let linearComp = LocalMaskComponent(id: "c-lin", op: .add, payload: .linear(.init(start: .init(x: 0.2, y: 0.2), end: .init(x: 0.8, y: 0.8), feather: 80)))
+        let radialComp = LocalMaskComponent(id: "c-rad", op: .subtract, payload: .radial(.init()))
+        let brushComp = LocalMaskComponent(id: "c-br", op: .add, payload: .brush(.init(strokes: [.init(points: [.init(x: 0.4, y: 0.4), .init(x: 0.6, y: 0.6)])])))
+        let lumComp = LocalMaskComponent(id: "c-lum", op: .intersect, payload: .luminanceRange(.init()))
+        let colorComp = LocalMaskComponent(id: "c-col", op: .add, payload: .colorRange(.init()))
+        let lowSatComp = LocalMaskComponent(id: "c-ls", op: .subtract, payload: .lowSatProtect(.init()))
+        let maskLayer = LocalMaskLayer(
+            id: "layer-1",
+            name: "Sky",
+            components: [linearComp, radialComp, brushComp, lumComp, colorComp, lowSatComp],
+            adjustments: LocalMaskAdjustments(
+                exposureEv: -0.75, contrast: 0.2, highlights: -0.3, shadows: 0.15,
+                blackPoint: -0.1, whitePoint: 0.1, temperature: 15, tint: -5,
+                toneCurve: .init(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.6), .init(x: 1, y: 1)]),
+                saturation: 0.25, hueShift: 10, texture: 0.2, clarity: 0.3, dehaze: 0.4, sharpening: 0.25, denoise: 0.15
+            )
+        )
+        maskEdit.localMaskSettings = LocalMaskStackSettings(layers: [maskLayer])
+        maskDraft.update(maskEdit)
+        maskEdit.localMaskSettings.layers[0].adjustments.exposureEv = -1.25
+        maskDraft.update(maskEdit)
+        try check(maskDraft.changed && maskDraft.canUndo, "Edited localMasks draft tracks undo steps")
+        maskDraft.undo()
+        try check(abs(maskDraft.value.localMaskSettings.layers[0].adjustments.exposureEv - (-0.75)) < 1e-6,
+                  "localMasks draft undo steps back to -0.75 EV")
+        maskDraft.redo()
+        try check(abs(maskDraft.value.localMaskSettings.layers[0].adjustments.exposureEv - (-1.25)) < 1e-6,
+                  "localMasks draft redo restores -1.25 EV")
+
+        let maskID = PhotoIdentity(resourceIdentifier: "local-mask-draft", contentIdentifier: "mask-bytes")
+        try store.save(identity: maskID, draft: maskDraft)
+        let loadedMask = try checkPresent(try store.load(identity: maskID, committed: localBase),
+                                          "localMasks draft reloads from store")
+        let projectedMask = loadedMask.projecting(on: localBase)
+        try check(loadedMask.workspaceTool == .localMasks
+            && projectedMask.exposure == 0.5
+            && projectedMask.localMaskSettings.layers.count == 1
+            && projectedMask.localMaskSettings.layers[0].components.count == 6
+            && abs(projectedMask.localMaskSettings.layers[0].adjustments.exposureEv - (-1.25)) < 1e-6,
+            "localMasks draft store round-trip and projection preserve global exposure and all 6 components/16 adjustments")
+
+        var spotDraft = EditorToolDraft.spotHeal(original: localBase)
+        var spotEdit = spotDraft.value
+        spotEdit.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "sp-1", mode: .heal, shape: .circle, sourceMode: .auto, radius: 0.02, target: .init(x: 0.5, y: 0.5)),
+            SpotHealItem(id: "sp-2", mode: .clone, shape: .stroke, sourceMode: .manual, radius: 0.015, target: .init(x: 0.2, y: 0.2), source: .init(x: 0.35, y: 0.25), points: [.init(x: 0.2, y: 0.2), .init(x: 0.25, y: 0.22)])
+        ])
+        spotDraft.update(spotEdit)
+        let spotID = PhotoIdentity(resourceIdentifier: "spot-heal-draft", contentIdentifier: "spot-bytes")
+        try store.save(identity: spotID, draft: spotDraft)
+        let loadedSpot = try checkPresent(try store.load(identity: spotID, committed: localBase),
+                                          "spotHeal draft reloads from store")
+        let projectedSpot = loadedSpot.projecting(on: localBase)
+        try check(loadedSpot.workspaceTool == .spotHeal
+            && projectedSpot.exposure == 0.5
+            && projectedSpot.spotHealSettings.items.count == 2
+            && projectedSpot.spotHealSettings.items[1].mode == .clone
+            && projectedSpot.spotHealSettings.items[1].sourceMode == .manual,
+            "spotHeal draft store round-trip and projection preserve global exposure and Heal/Clone items")
+
+        try check(!AdjustmentTransferScope.all.includeMasks && !AdjustmentTransferScope.all.includeHeal
+            && !AdjustmentTransferScope.modified.includeMasks && !AdjustmentTransferScope.modified.includeHeal
+            && !AdjustmentTransferScope.custom(AdjustmentTransferField.common).includeMasks
+            && !AdjustmentTransferScope.custom(AdjustmentTransferField.common).includeHeal,
+            "AdjustmentTransferScope leaves includeMasks and includeHeal unchecked by default across all modes")
+
+        let sourceMeta = AdjustmentTransferSource(identifier: "mask-only-src", isRaw: true, processingVersion: 3, recipe: nil)
+        let masksOnlyPayload = try AdjustmentTransferPayload(
+            source: sourceMeta,
+            values: [:],
+            localMasks: LocalMaskStackSettings(layers: [maskLayer])
+        )
+        try check(masksOnlyPayload.fields.isEmpty && AdjustmentTransferSummary(payload: masksOnlyPayload).count == 1,
+                  "AdjustmentTransferSummary counts masks-only payload as 1 adjustment")
+
+        let masksAndHealPayload = try AdjustmentTransferPayload(
+            source: sourceMeta,
+            values: [:],
+            localMasks: LocalMaskStackSettings(layers: [maskLayer]),
+            spotHeal: SpotHealSettings(items: [
+                SpotHealItem(id: "sp-only", mode: .heal, shape: .circle, sourceMode: .auto, radius: 0.02, target: .init(x: 0.5, y: 0.5))
+            ])
+        )
+        try check(AdjustmentTransferSummary(payload: masksAndHealPayload).count == 2,
+                  "AdjustmentTransferSummary counts masks + spot heal payload as 2 adjustments")
+
+        var scopeValue = "custom"
+        var fieldsValue = AdjustmentTransferField.common
+        var includeMasksValue = false
+        var includeHealValue = false
+        let scopeBinding = Binding(get: { scopeValue }, set: { scopeValue = $0 })
+        let fieldsBinding = Binding(get: { fieldsValue }, set: { fieldsValue = $0 })
+        let masksBinding = Binding(get: { includeMasksValue }, set: { includeMasksValue = $0 })
+        let healBinding = Binding(get: { includeHealValue }, set: { includeHealValue = $0 })
+
+        let presetScopeEditor = IOSAdjustmentScopeEditor(
+            scope: scopeBinding,
+            fields: fieldsBinding,
+            preview: .success(masksOnlyPayload),
+            lookName: { _, _ in nil },
+            errorMessage: { $0.localizedDescription },
+            identifier: "preset.save",
+            fieldIdentifier: "preset",
+            titleKey: "调整范围"
+        )
+        var presetDump = ""
+        dump(presetScopeEditor.body, to: &presetDump)
+        try check(!presetScopeEditor.allowMasksAndHeal && !presetDump.contains("local_masks") && !presetDump.contains("spot_heal"),
+                  "IOSAdjustmentScopeEditor defaults allowMasksAndHeal to false and omits masks/heal toggles")
+
+        let explicitOffEditor = IOSAdjustmentScopeEditor(
+            scope: scopeBinding,
+            fields: fieldsBinding,
+            includeMasks: masksBinding,
+            includeHeal: healBinding,
+            preview: .success(masksOnlyPayload),
+            lookName: { _, _ in nil },
+            errorMessage: { $0.localizedDescription },
+            allowMasksAndHeal: false
+        )
+        var explicitOffDump = ""
+        dump(explicitOffEditor.body, to: &explicitOffDump)
+        try check(!explicitOffDump.contains("local_masks") && !explicitOffDump.contains("spot_heal"),
+                  "IOSAdjustmentScopeEditor with allowMasksAndHeal: false omits masks/heal toggles")
+
+        let transferEditor = IOSAdjustmentScopeEditor(
+            scope: scopeBinding,
+            fields: fieldsBinding,
+            includeMasks: masksBinding,
+            includeHeal: healBinding,
+            preview: .success(masksOnlyPayload),
+            lookName: { _, _ in nil },
+            errorMessage: { $0.localizedDescription },
+            allowMasksAndHeal: true
+        )
+        var transferDump = ""
+        dump(transferEditor.body, to: &transferDump)
+        try check(transferDump.contains("local_masks") && transferDump.contains("spot_heal"),
+                  "IOSAdjustmentScopeEditor with allowMasksAndHeal: true renders masks/heal toggles")
     }
 
     static func checkPresent<T>(_ value: T?, _ message: String) throws -> T {

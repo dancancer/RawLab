@@ -168,8 +168,8 @@ android {
         applicationId = "com.rawlab.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.15.1"
+        versionCode = 30
+        versionName = "0.16.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_shared") } }
@@ -237,6 +237,8 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/core/photo_bw_mixer.cpp"),
         File(repoRoot, "lutools/src/core/photo_sharpen_v2.cpp"),
         File(repoRoot, "lutools/src/core/photo_defringe.cpp"),
+        File(repoRoot, "lutools/src/core/photo_local_masks.cpp"),
+        File(repoRoot, "lutools/src/core/photo_spot_heal.cpp"),
         File(repoRoot, "lutools/src/core/photo_geometry.cpp"),
         File(repoRoot, "lutools/src/core/photo_effects.cpp"),
         File(repoRoot, "lutools/src/core/photo_tone_curve.cpp"),

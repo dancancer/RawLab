@@ -44,12 +44,13 @@ extension EditorModel {
         processingMigrationCancellation = cancellation
         matchingProcessing = true
         let readerLease = aiModelAccessTracker.beginReader()
+        let gpuMode = desiredEngineGPUMode
         Self.processingMigrationQueue.async { [weak self] in
             defer { readerLease.end() }
             let outcome = Result {
                 try expected.identity.requireCurrent()
                 try lookIdentity?.requireCurrent()
-                let result = try RenderEngine().migrateProcessing(file, settings: snapshot, lut: look, cancellation: cancellation)
+                let result = try RenderEngine(gpuMode: gpuMode).migrateProcessing(file, settings: snapshot, lut: look, cancellation: cancellation)
                 try expected.identity.requireCurrent()
                 try lookIdentity?.requireCurrent()
                 return result

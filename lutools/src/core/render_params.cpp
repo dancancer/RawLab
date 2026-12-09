@@ -128,6 +128,7 @@ RenderStatus validateRenderParams(const RenderParams& params, bool hasOutputBuff
         !params.calibration.valid() || !params.pointColor.valid() ||
         !params.selectiveColor.valid() || !params.bw.valid() ||
         !params.sharpenV2.valid() || !params.defringe.valid() ||
+        !params.localMasks.valid() || !params.spotHeal.valid() ||
         params.outputSharpening < OutputSharpening::Off ||
         params.outputSharpening > OutputSharpening::High) {
         return RenderStatus::InvalidArgument;

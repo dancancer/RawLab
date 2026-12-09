@@ -1170,6 +1170,287 @@ void testSdrGpuDisplayAndRoiFullStackParity() {
     }
 }
 
+void testWaveletInhomogeneousRoiMatchesFullRender() {
+    auto probeSession = createSession();
+    sony2fuji_wavelet_denoise_config probeCfg{
+        SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION,
+        sizeof(sony2fuji_wavelet_denoise_config),
+        1, 35.0f, 46.0f, 50.0f
+    };
+    if (sony2fuji_session_set_wavelet_denoise(probeSession.get(), &probeCfg) != SONY2FUJI_STATUS_OK) {
+        return;
+    }
+
+    // Inhomogeneous scene: top half is smooth sky with low sensor noise; bottom-right quadrant is
+    // dense 3x3 canopy micro-texture with zero macro-gradient (high high-pass MAD, small blurred
+    // gradient). Per-tile noise/guide estimation on the bottom-right ROI alone would mistake canopy
+    // clumps for flat noise and smear them into blotchy flat patches.
+    const uint32_t width = 1024;
+    const uint32_t height = 768;
+    auto hashFloat = [](uint32_t x, uint32_t y, uint32_t ch) -> float {
+        uint32_t h = x * 374761393u + y * 668265263u + ch * 2246822519u + 0x9E3779B9u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        h ^= (h >> 16);
+        return (static_cast<float>(h & 0xFFFFu) / 32767.5f) - 1.0f;
+    };
+    std::vector<uint8_t> src(static_cast<size_t>(width) * height * 3u);
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const float fx = static_cast<float>(x) / static_cast<float>(width - 1);
+            const float fy = static_cast<float>(y) / static_cast<float>(height - 1);
+            float rgb[3];
+            if (y < height / 2) {
+                rgb[0] = 0.36f + 0.06f * fx - 0.04f * fy;
+                rgb[1] = 0.56f + 0.05f * fx - 0.03f * fy;
+                rgb[2] = 0.80f + 0.04f * fx - 0.05f * fy;
+            } else if (x < 384) {
+                // Dark cliff shadow on bottom-left
+                rgb[0] = 0.10f + 0.02f * fy;
+                rgb[1] = 0.11f + 0.02f * fx;
+                rgb[2] = 0.09f + 0.01f * fy;
+            } else {
+                // Dense sunlit foliage canopy micro-clumps (3x3 non-periodic leaves)
+                const float clump = 0.16f * hashFloat(x / 3u, y / 3u, 7u);
+                const float tint = 0.05f * hashFloat(x / 5u, y / 5u, 11u);
+                rgb[0] = 0.26f + 0.75f * clump + tint;
+                rgb[1] = 0.46f + 1.15f * clump - 0.5f * tint;
+                rgb[2] = 0.18f + 0.55f * clump + 0.4f * tint;
+            }
+            for (uint32_t c = 0; c < 3; ++c) {
+                const float sensorNoise = 0.016f * hashFloat(x, y, c);
+                const float v = std::clamp(rgb[c] + sensorNoise, 0.0f, 1.0f);
+                src[(static_cast<size_t>(y) * width + x) * 3u + c] =
+                    static_cast<uint8_t>(std::lround(v * 255.0f));
+            }
+        }
+    }
+
+    auto verifyCase = [&](sony2fuji_processing_version pv, sony2fuji_gpu_mode gpuMode, const std::string& label) {
+        auto fullSession = createSession();
+        auto roiSession = createSession();
+        sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), gpuMode};
+        require(sony2fuji_session_set_gpu_config(fullSession.get(), &gpu) == SONY2FUJI_STATUS_OK, label + " set full gpu");
+        require(sony2fuji_session_set_gpu_config(roiSession.get(), &gpu) == SONY2FUJI_STATUS_OK, label + " set roi gpu");
+
+        sony2fuji::EditRecipe recipe;
+        recipe.schemaVersion = 20;
+        recipe.processingVersion = pv;
+        recipe.rasterInput = true;
+        recipe.exposureMode = SONY2FUJI_EXPOSURE_SENSOR;
+        recipe.inputPath = "canopy.png";
+        recipe.outputPath = "out.png";
+        recipe.outputFormat = SONY2FUJI_OUTPUT_PNG;
+        recipe.exposureEv = 0.35f;
+        recipe.contrast = 1.08f;
+        recipe.wavelet = {
+            SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION,
+            sizeof(sony2fuji_wavelet_denoise_config),
+            1, 38.0f, 48.0f, 55.0f
+        };
+        const std::string denoisedJson = sony2fuji::serializeEditRecipe(recipe);
+
+        auto noWaveletRecipe = recipe;
+        noWaveletRecipe.wavelet.enabled = 0;
+        const std::string rawJson = sony2fuji::serializeEditRecipe(noWaveletRecipe);
+
+        sony2fuji_render_options_v1 fullOpts{};
+        fullOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        fullOpts.struct_size = sizeof(fullOpts);
+        fullOpts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        fullOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        fullOpts.input_pixels = src.data();
+        fullOpts.input_width = width;
+        fullOpts.input_height = height;
+        fullOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        fullOpts.output_target = SONY2FUJI_TARGET_BUFFER;
+        fullOpts.output_format = SONY2FUJI_OUTPUT_RGB8;
+        fullOpts.intent = SONY2FUJI_INTENT_FINAL;
+        fullOpts.size_mode = SONY2FUJI_SIZE_NATIVE;
+
+        BufferGuard fullNoWavelet, fullDenoised;
+        require(sony2fuji_session_render(fullSession.get(), &fullOpts, rawJson.c_str(), &fullNoWavelet.buf, nullptr) ==
+            SONY2FUJI_STATUS_OK, label + " full baseline render failed");
+        require(sony2fuji_session_render(fullSession.get(), &fullOpts, denoisedJson.c_str(), &fullDenoised.buf, nullptr) ==
+            SONY2FUJI_STATUS_OK, label + " full wavelet render failed");
+        if (gpuMode == SONY2FUJI_GPU_FORCE) {
+            require(sony2fuji_session_get_last_backend(fullSession.get()) == rawlabtest::nativeBackend,
+                label + " full Force GPU must execute on native backend");
+        }
+
+        // ROI covers purely the foliage canopy quadrant (zero flat sky patches inside ROI).
+        sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.48, 0.52, 0.96, 0.96, 1024};
+        auto roiOpts = fullOpts;
+        roiOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+        roiOpts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+        roiOpts.preview_long_edge = 1024;
+        roiOpts.viewport_roi = &roi;
+        sony2fuji_viewport_roi_result meta{sizeof(meta)};
+        BufferGuard roiDenoised;
+        require(sony2fuji_session_render(roiSession.get(), &roiOpts, denoisedJson.c_str(), &roiDenoised.buf, &meta) ==
+            SONY2FUJI_STATUS_OK, label + " foliage ROI wavelet render failed");
+        if (gpuMode == SONY2FUJI_GPU_FORCE) {
+            require(sony2fuji_session_get_last_backend(roiSession.get()) == rawlabtest::nativeBackend,
+                label + " ROI Force GPU must execute on native backend");
+        }
+        require(meta.active == 1 &&
+                roiDenoised.buf.width == meta.native_x1 - meta.native_x0 &&
+                roiDenoised.buf.height == meta.native_y1 - meta.native_y0,
+            label + " ROI dimensions must match native sub-rect");
+
+        // Second adjacent tile on the same roiSession exercises cached global wavelet analysis reuse.
+        sony2fuji_viewport_roi roiSky{sizeof(roiSky), 1, 0.04, 0.04, 0.52, 0.48, 1024};
+        roiOpts.viewport_roi = &roiSky;
+        sony2fuji_viewport_roi_result metaSky{sizeof(metaSky)};
+        BufferGuard roiSkyDenoised;
+        require(sony2fuji_session_render(roiSession.get(), &roiOpts, denoisedJson.c_str(), &roiSkyDenoised.buf, &metaSky) ==
+            SONY2FUJI_STATUS_OK, label + " sky ROI wavelet render failed");
+
+        const auto* rawBytes = static_cast<const uint8_t*>(fullNoWavelet.buf.data);
+        const auto* fullBytes = static_cast<const uint8_t*>(fullDenoised.buf.data);
+        int skyDenoiseEffect = 0;
+        for (uint32_t y = 32; y < 320; ++y) {
+            for (uint32_t x = 32; x < 480; ++x) {
+                const size_t idx = static_cast<size_t>(y) * fullDenoised.buf.stride_bytes + static_cast<size_t>(x) * 3u;
+                for (int c = 0; c < 3; ++c) {
+                    skyDenoiseEffect = std::max(skyDenoiseEffect, std::abs(int(fullBytes[idx + c]) - int(rawBytes[idx + c])));
+                }
+            }
+        }
+        require(skyDenoiseEffect >= 3, label + " wavelet denoise must measurably denoise noisy sky");
+
+        auto checkTileParity = [&](const sony2fuji_buffer& tileBuf, const sony2fuji_viewport_roi_result& tileMeta,
+                                   const std::string& subLabel) {
+            const auto* tileBytes = static_cast<const uint8_t*>(tileBuf.data);
+            int maxDiff = 0;
+            double sumDiff = 0.0;
+            for (uint32_t y = 0; y < tileBuf.height; ++y) {
+                for (uint32_t x = 0; x < tileBuf.width; ++x) {
+                    const size_t f = static_cast<size_t>(tileMeta.native_y0 + y) * fullDenoised.buf.stride_bytes +
+                        static_cast<size_t>(tileMeta.native_x0 + x) * 3u;
+                    const size_t t = static_cast<size_t>(y) * tileBuf.stride_bytes + static_cast<size_t>(x) * 3u;
+                    for (int c = 0; c < 3; ++c) {
+                        const int d = std::abs(int(fullBytes[f + c]) - int(tileBytes[t + c]));
+                        maxDiff = std::max(maxDiff, d);
+                        sumDiff += static_cast<double>(d);
+                    }
+                }
+            }
+            const double meanDiff = sumDiff / (static_cast<double>(tileBuf.width) * tileBuf.height * 3.0);
+            rawlab::test::checkPass(maxDiff <= 3 && meanDiff <= 0.35,
+                subLabel + " matches full-frame wavelet render (max=" + std::to_string(maxDiff) +
+                " mean=" + std::to_string(meanDiff) + ")");
+        };
+        checkTileParity(roiDenoised.buf, meta, label + " [foliage-only ROI]");
+        checkTileParity(roiSkyDenoised.buf, metaSky, label + " [sky ROI]");
+    };
+
+    verifyCase(SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_GPU_OFF, "Wavelet BasicV3 CPU");
+    verifyCase(SONY2FUJI_PROCESSING_LEGACY, SONY2FUJI_GPU_OFF, "Wavelet Legacy CPU");
+    if (rawlabtest::nativeGpuAvailable()) {
+        verifyCase(SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_GPU_FORCE, "Wavelet BasicV3 Force GPU");
+    }
+
+    // Large (>6 MP) downsampled ROI (tileWorkScale < 0.999) with cross-tile SpotHeal + Wavelet:
+    // verifies inflated native waveletHalo prevents working-grid edge bleed AND SpotHeal aux patch
+    // shares the same downsampled wavelet workScale without double analysis or scale mismatch.
+    {
+        const uint32_t bigW = 3200;
+        const uint32_t bigH = 2600;
+        std::vector<uint8_t> bigSrc(static_cast<size_t>(bigW) * bigH * 3u);
+        for (uint32_t y = 0; y < bigH; ++y) {
+            for (uint32_t x = 0; x < bigW; ++x) {
+                const float fx = static_cast<float>(x) / static_cast<float>(bigW - 1);
+                const float fy = static_cast<float>(y) / static_cast<float>(bigH - 1);
+                float rgb[3];
+                if (y < 900) {
+                    rgb[0] = 0.34f + 0.05f * fx;
+                    rgb[1] = 0.54f + 0.05f * fy;
+                    rgb[2] = 0.80f - 0.04f * fy;
+                } else {
+                    const float clump = 0.14f * hashFloat(x / 3u, y / 3u, 5u);
+                    rgb[0] = 0.25f + 0.70f * clump;
+                    rgb[1] = 0.44f + 1.05f * clump;
+                    rgb[2] = 0.18f + 0.50f * clump;
+                }
+                // Distinct bright blemish near center of downsampled ROI (x=1800, y=1700)
+                if ((int(x) - 1800) * (int(x) - 1800) + (int(y) - 1700) * (int(y) - 1700) <= 32 * 32) {
+                    rgb[0] = 0.92f; rgb[1] = 0.15f; rgb[2] = 0.15f;
+                }
+                for (uint32_t c = 0; c < 3; ++c) {
+                    const float n = 0.015f * hashFloat(x, y, c);
+                    bigSrc[(static_cast<size_t>(y) * bigW + x) * 3u + c] =
+                        static_cast<uint8_t>(std::lround(std::clamp(rgb[c] + n, 0.0f, 1.0f) * 255.0f));
+                }
+            }
+        }
+
+        sony2fuji::EditRecipe bigRecipe;
+        bigRecipe.schemaVersion = 22;
+        bigRecipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        bigRecipe.rasterInput = true;
+        bigRecipe.exposureMode = SONY2FUJI_EXPOSURE_SENSOR;
+        bigRecipe.inputPath = "big_canopy.png";
+        bigRecipe.outputPath = "out.png";
+        bigRecipe.outputFormat = SONY2FUJI_OUTPUT_PNG;
+        bigRecipe.wavelet = {
+            SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION,
+            sizeof(sony2fuji_wavelet_denoise_config),
+            1, 42.0f, 48.0f, 55.0f
+        };
+        sony2fuji::EditSpotHealItemConfig healItem;
+        healItem.id = "spot-cross-tile";
+        healItem.mode = sony2fuji::EditSpotHealMode::Clone;
+        healItem.shape = sony2fuji::EditSpotHealShape::Circle;
+        healItem.target = {1800.0f / bigW, 1700.0f / bigH};
+        healItem.radius = 0.018f;
+        healItem.feather = 50.0f;
+        healItem.opacity = 100.0f;
+        healItem.sourceMode = sony2fuji::EditSpotHealSourceMode::Manual;
+        // Source lies way up in the sky outside the bottom-right ROI (>512px away so it uses auxPatch!)
+        healItem.source = {400.0f / bigW, 300.0f / bigH};
+        bigRecipe.spotHeal.items.push_back(healItem);
+        const std::string bigJson = sony2fuji::serializeEditRecipe(bigRecipe);
+
+        auto roiS = createSession();
+        sony2fuji_gpu_config cpuGpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuGpu), SONY2FUJI_GPU_OFF};
+        require(sony2fuji_session_set_gpu_config(roiS.get(), &cpuGpu) == SONY2FUJI_STATUS_OK, "big roi set cpu");
+
+        // Sub-rect (0.12..0.96 x 0.12..0.96 on 3200x2600 => ~2688x2184 + halo > 6,000,000 pixels!)
+        // with max_output_long_edge = 640 => uniformOutScale ~ 0.24 < 0.999 => tileWorkScale = 0.274.
+        sony2fuji_viewport_roi bigRoi{sizeof(bigRoi), 1, 0.12, 0.12, 0.96, 0.96, 640};
+        sony2fuji_render_options_v1 bigOpts{};
+        bigOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+        bigOpts.struct_size = sizeof(bigOpts);
+        bigOpts.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        bigOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+        bigOpts.input_pixels = bigSrc.data();
+        bigOpts.input_width = bigW;
+        bigOpts.input_height = bigH;
+        bigOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+        bigOpts.output_target = SONY2FUJI_TARGET_BUFFER;
+        bigOpts.output_format = SONY2FUJI_OUTPUT_RGB8;
+        bigOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+        bigOpts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
+        bigOpts.preview_long_edge = 640;
+        bigOpts.viewport_roi = &bigRoi;
+
+        sony2fuji_viewport_roi_result bigMeta{sizeof(bigMeta)};
+        BufferGuard bigOut;
+        require(sony2fuji_session_render(roiS.get(), &bigOpts, bigJson.c_str(), &bigOut.buf, &bigMeta) ==
+            SONY2FUJI_STATUS_OK, "downsampled >6MP ROI with wavelet + cross-tile spotHeal failed");
+        require(bigMeta.active == 1 && std::max(bigOut.buf.width, bigOut.buf.height) == 640u,
+            "downsampled >6MP ROI output dimensions bounded to 640");
+        // Verify the red blemish at (1800, 1700) inside the ROI was healed cleanly without red spike
+        const double uInRoi = (1800.0 - bigMeta.native_x0) / double(bigMeta.native_x1 - bigMeta.native_x0);
+        const double vInRoi = (1700.0 - bigMeta.native_y0) / double(bigMeta.native_y1 - bigMeta.native_y0);
+        const uint32_t hx = std::min(bigOut.buf.width - 1, static_cast<uint32_t>(std::lround(uInRoi * bigOut.buf.width)));
+        const uint32_t hy = std::min(bigOut.buf.height - 1, static_cast<uint32_t>(std::lround(vInRoi * bigOut.buf.height)));
+        const auto* bp = static_cast<const uint8_t*>(bigOut.buf.data) + static_cast<size_t>(hy) * bigOut.buf.stride_bytes + hx * 3u;
+        rawlab::test::checkPass(bp[0] < 170 && bp[2] > 60,
+            "downsampled >6MP ROI cross-tile spotHeal+wavelet healed red blemish cleanly");
+    }
+}
+
 } // namespace
 
 RAWLAB_TEST_MAIN(
@@ -1181,6 +1462,7 @@ RAWLAB_TEST_MAIN(
     testSdrBufferRoiParity(240, 160, 3, 2);
     testSdrGpuPolicyAndValidation();
     testSdrGpuDisplayAndRoiFullStackParity();
+    testWaveletInhomogeneousRoiMatchesFullRender();
     testSdrRawUpgradeFromInteractivePreview();
     testHdrRoiParityHeadroomAndSubRect();
 )

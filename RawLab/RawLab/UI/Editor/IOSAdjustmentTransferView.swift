@@ -13,6 +13,8 @@ struct IOSAdjustmentTransferView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scope = "custom"
     @State private var fields = AdjustmentTransferField.common
+    @State private var includeMasks = false
+    @State private var includeHeal = false
     @State private var photos: [IOSAdjustmentPhoto] = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showingPhotos = false
@@ -39,8 +41,18 @@ struct IOSAdjustmentTransferView: View {
         pasteResults.isEmpty && ((prepared == nil && message != nil) || prepared?.targets.contains { $0.error != nil } == true)
     }
 
+    private var transferScope: AdjustmentTransferScope {
+        let masks = !settings.isHDREditing && includeMasks
+        let heal = !settings.isHDREditing && includeHeal
+        switch scope {
+        case "all": return .all(includeMasks: masks, includeHeal: heal)
+        case "modified": return .modified(includeMasks: masks, includeHeal: heal)
+        default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+        }
+    }
+
     private var scopePreview: Result<AdjustmentTransferPayload, Error> {
-        Result { try model.previewAdjustmentPayload(scope: scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields), settings: settings) }
+        Result { try model.previewAdjustmentPayload(scope: transferScope, settings: settings) }
     }
 
     var body: some View {
@@ -77,7 +89,11 @@ struct IOSAdjustmentTransferView: View {
         .onAppear {
             guard !initialized else { return }
             initialized = true
-            if kind == .copy { fields=settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common }
+            if kind == .copy {
+                fields = settings.isHDREditing ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+                includeMasks = false
+                includeHeal = false
+            }
             if kind == .paste {
                 payload = synchronization?.payload ?? preset?.payload ?? model.adjustmentSession?.clipboard
                 sourceName = synchronization?.sourceName ?? preset?.name ?? model.adjustmentClipboardSourceName ?? payload?.source.identifier ?? ""
@@ -99,12 +115,22 @@ struct IOSAdjustmentTransferView: View {
     }
 
     @ViewBuilder private var copyContent: some View {
-        IOSAdjustmentScopeEditor(scope:$scope,fields:$fields,preview:scopePreview,lookName:model.adjustmentSummaryLookName,errorMessage: { model.adjustmentErrorMessage($0) },sourceName:model.sourceDisplayName ?? "",allowed:model.adjustmentTransferFields(for: settings))
+        IOSAdjustmentScopeEditor(
+            scope: $scope,
+            fields: $fields,
+            includeMasks: $includeMasks,
+            includeHeal: $includeHeal,
+            preview: scopePreview,
+            lookName: model.adjustmentSummaryLookName,
+            errorMessage: { model.adjustmentErrorMessage($0) },
+            sourceName: model.sourceDisplayName ?? "",
+            allowed: model.adjustmentTransferFields(for: settings),
+            allowMasksAndHeal: !settings.isHDREditing
+        )
         Section {
             Button(L10n.text("复制调整")) {
                 do {
-                    let selection: AdjustmentTransferScope = scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields)
-                    try model.copyAdjustments(scope: selection, settings: settings)
+                    try model.copyAdjustments(scope: transferScope, settings: settings)
                     dismiss()
                 } catch { message = model.adjustmentErrorMessage(error) }
             }.disabled((try? scopePreview.get()) == nil).accessibilityIdentifier("adjustment.copy.confirm")
@@ -114,7 +140,7 @@ struct IOSAdjustmentTransferView: View {
     @ViewBuilder private var pasteContent: some View {
         if let payload {
             Section {
-                Text(L10n.format("来源：%@ · %@ 项调整", sourceName, String(payload.fields.count))).font(.headline)
+                Text(L10n.format("来源：%@ · %@ 项调整", sourceName, String(AdjustmentTransferSummary(payload: payload).count))).font(.headline)
                 DisclosureGroup(L10n.text("查看调整范围")) {
                     IOSAdjustmentSummaryView(payload: payload, lookName: model.adjustmentSummaryLookName)
                 }

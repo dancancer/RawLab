@@ -13,7 +13,7 @@ extension ContentView {
 
     func recordRecentPhoto() {
         guard let source = currentPhotoPreviewSource, viewModel.hasImage, viewModel.activeImportRevision == nil else { return }
-        let image = viewModel.previewImage
+        let image = viewModel.isLookAvailable(for: viewModel.currentPreviewSettings) ? viewModel.previewImage : viewModel.basePreviewImage
         let directory = viewModel.editPersistence?.directory
         Task { await photoPreviews.recordOpened(source, preview: image, editDirectory: directory) }
     }
@@ -22,6 +22,7 @@ extension ContentView {
         guard !isEditorDraftActive, !viewModel.previewFailed, let source = currentPhotoPreviewSource,
               let record = viewModel.loadedEditRecord, let saved = record.state,
               let request = viewModel.acceptedPreviewRequest, request.quality == .final,
+              viewModel.isLookAvailable(for: request.settings),
               saved.hasSameAdjustments(as: viewModel.currentEditState(settings: request.settings)),
               let image = viewModel.previewImage, let directory = viewModel.editPersistence?.directory,
               let completed = viewModel.completedPreviewCache.last(where: { $0.previewImage === image && $0.key.settings == request.settings }),

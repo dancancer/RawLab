@@ -49,10 +49,11 @@ public partial class MainWindow
     private void RefreshPointColorPanel()
     {
         var active = canvasController.CanvasProbes.IsPointColor;
-        ResultCanvas.PointColorProbeEnabled = ShowsInspector && active &&
-            inspectorController.ToolMode == EditorToolMode.PointColor && inspectorController.ExpandedGroup != null &&
-            !canvasController.Transform.Active && CanUsePointColorProbe;
-        if (inspectorController.ToolMode == EditorToolMode.PointColor)
+        var pointColorExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.PointColor) &&
+            !inspectorController.IsModalMode &&
+            !canvasController.Transform.Active;
+        ResultCanvas.PointColorProbeEnabled = ShowsInspector && active && pointColorExpanded && CanUsePointColorProbe;
+        if (pointColorExpanded)
         {
             PointColorEditor.Refresh(
                 documentController.Settings.PointColor,

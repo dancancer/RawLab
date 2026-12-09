@@ -183,6 +183,11 @@ protocol EditorCoordinatorBackend: AnyObject {
     func appendCurrentBatchSelectionPhoto()
     func renameLook(id: String, name: String)
     func removeLook(id: String)
+    func isLookAvailable(for settings: RawSettings) -> Bool
+}
+
+extension EditorCoordinatorBackend {
+    func isLookAvailable(for settings: RawSettings) -> Bool { true }
 }
 
 @MainActor
@@ -225,12 +230,16 @@ final class EditorCoordinator {
         var workspaceDraftID = UUID()
         var inspection = InspectionSessionState()
         var selectedGroup = EditorAdjustmentGroup.looks
+        var localGroupSelected = false
         var selectedAdjustment: AdjustmentKind? = nil
         var selectedHDRRenditionTool: EditorToolSelection? = nil
         var selectedColorScienceTool: EditorToolSelection? = nil
         var lensSelected = false
         var geometrySelected = false
+        var localMasksSelected = false
+        var spotHealSelected = false
         var pendingToolSelection: EditorToolSelection?
+        var pendingWorkspaceTool: IOSEditorWorkspaceTool?
         var draftExitPresented = false
         var isAdjustingSlider = false
         var rulerFocusPhase = RulerFocusPhase.idle
@@ -250,6 +259,29 @@ final class EditorCoordinator {
         var wbProbeSampling = false
         var wbProbeNotice: WBProbeNotice?
         var pointColorEyedropperEnabled = false
+        var selectedMaskLayerID: String? = nil
+        var selectedMaskComponentID: String? = nil
+        var maskOverlayVisible = false
+        var maskOverlaySelectedLayerOnly = false
+        var maskBrushRadius: Double = 0.03
+        var maskBrushFeather: Double = 50.0
+        var maskBrushFlow: Double = 100.0
+        var maskBrushDensity: Double = 100.0
+        var maskBrushAutoMask = false
+        var maskBrushErase = false
+        var maskRangeEyedropperActive = false
+        var maskRangeSampleNotice: String? = nil
+        var selectedSpotHealID: String? = nil
+        var spotHealMode: SpotHealMode = .heal
+        var spotHealSourceMode: SpotHealSourceMode = .auto
+        var spotHealRadius: Double = 0.015
+        var spotHealFeather: Double = 50.0
+        var spotHealOpacity: Double = 100.0
+        var preparedLocalResetCandidate: PhotoEditState? = nil
+        var preparedLocalResetScope: IOSAdjustmentResetScope? = nil
+        var maskActiveBrushPoint: CGPoint? = nil
+        var maskActiveSpotPoint: CGPoint? = nil
+        @ObservationIgnored var maskCanvasSession: AnyObject? = nil
     }
 
     @Observable
@@ -304,6 +336,7 @@ final class EditorCoordinator {
         var batchExportHandle: (any EditorBatchExportHandle)?
         var showingExportSize = false
         var showingPrivacy = false
+        var showingAbout = false
         var exportLongEdge: Int?
         var exportOutputSharpening: OutputSharpening = .off
         var singleExportFormat: BatchOutputFormat = .jpeg
@@ -412,6 +445,10 @@ final class EditorCoordinator {
         get { toolState.selectedGroup }
         set { toolState.selectedGroup = newValue }
     }
+    var localGroupSelected: Bool {
+        get { toolState.localGroupSelected }
+        set { toolState.localGroupSelected = newValue }
+    }
     var selectedAdjustment: AdjustmentKind? {
         get { toolState.selectedAdjustment }
         set { toolState.selectedAdjustment = newValue }
@@ -432,6 +469,14 @@ final class EditorCoordinator {
         get { toolState.geometrySelected }
         set { toolState.geometrySelected = newValue }
     }
+    var localMasksSelected: Bool {
+        get { toolState.localMasksSelected }
+        set { toolState.localMasksSelected = newValue }
+    }
+    var spotHealSelected: Bool {
+        get { toolState.spotHealSelected }
+        set { toolState.spotHealSelected = newValue }
+    }
     var choosingMasterRecipe: Bool {
         get { settingsState.choosingMasterRecipe }
         set { settingsState.choosingMasterRecipe = newValue }
@@ -443,6 +488,10 @@ final class EditorCoordinator {
     var pendingToolSelection: EditorToolSelection? {
         get { toolState.pendingToolSelection }
         set { toolState.pendingToolSelection = newValue }
+    }
+    var pendingWorkspaceTool: IOSEditorWorkspaceTool? {
+        get { toolState.pendingWorkspaceTool }
+        set { toolState.pendingWorkspaceTool = newValue }
     }
     var draftExitPresented: Bool {
         get { toolState.draftExitPresented }
@@ -571,6 +620,86 @@ final class EditorCoordinator {
     var pointColorEyedropperEnabled: Bool {
         get { toolState.pointColorEyedropperEnabled }
         set { toolState.pointColorEyedropperEnabled = newValue }
+    }
+    var selectedMaskLayerID: String? {
+        get { toolState.selectedMaskLayerID }
+        set { toolState.selectedMaskLayerID = newValue }
+    }
+    var selectedMaskComponentID: String? {
+        get { toolState.selectedMaskComponentID }
+        set { toolState.selectedMaskComponentID = newValue }
+    }
+    var maskOverlayVisible: Bool {
+        get { toolState.maskOverlayVisible }
+        set { toolState.maskOverlayVisible = newValue }
+    }
+    var maskOverlaySelectedLayerOnly: Bool {
+        get { toolState.maskOverlaySelectedLayerOnly }
+        set { toolState.maskOverlaySelectedLayerOnly = newValue }
+    }
+    var maskBrushRadius: Double {
+        get { toolState.maskBrushRadius }
+        set { toolState.maskBrushRadius = newValue }
+    }
+    var maskBrushFeather: Double {
+        get { toolState.maskBrushFeather }
+        set { toolState.maskBrushFeather = newValue }
+    }
+    var maskBrushFlow: Double {
+        get { toolState.maskBrushFlow }
+        set { toolState.maskBrushFlow = newValue }
+    }
+    var maskBrushDensity: Double {
+        get { toolState.maskBrushDensity }
+        set { toolState.maskBrushDensity = newValue }
+    }
+    var maskBrushAutoMask: Bool {
+        get { toolState.maskBrushAutoMask }
+        set { toolState.maskBrushAutoMask = newValue }
+    }
+    var maskBrushErase: Bool {
+        get { toolState.maskBrushErase }
+        set { toolState.maskBrushErase = newValue }
+    }
+    var maskRangeEyedropperActive: Bool {
+        get { toolState.maskRangeEyedropperActive }
+        set { toolState.maskRangeEyedropperActive = newValue }
+    }
+    var maskRangeSampleNotice: String? {
+        get { toolState.maskRangeSampleNotice }
+        set { toolState.maskRangeSampleNotice = newValue }
+    }
+    var selectedSpotHealID: String? {
+        get { toolState.selectedSpotHealID }
+        set { toolState.selectedSpotHealID = newValue }
+    }
+    var spotHealMode: SpotHealMode {
+        get { toolState.spotHealMode }
+        set { toolState.spotHealMode = newValue }
+    }
+    var spotHealSourceMode: SpotHealSourceMode {
+        get { toolState.spotHealSourceMode }
+        set { toolState.spotHealSourceMode = newValue }
+    }
+    var spotHealRadius: Double {
+        get { toolState.spotHealRadius }
+        set { toolState.spotHealRadius = newValue }
+    }
+    var spotHealFeather: Double {
+        get { toolState.spotHealFeather }
+        set { toolState.spotHealFeather = newValue }
+    }
+    var spotHealOpacity: Double {
+        get { toolState.spotHealOpacity }
+        set { toolState.spotHealOpacity = newValue }
+    }
+    var maskActiveBrushPoint: CGPoint? {
+        get { toolState.maskActiveBrushPoint }
+        set { toolState.maskActiveBrushPoint = newValue }
+    }
+    var maskActiveSpotPoint: CGPoint? {
+        get { toolState.maskActiveSpotPoint }
+        set { toolState.maskActiveSpotPoint = newValue }
     }
     var selectedPointColorSwatchIndex: Int {
         get { settingsState.selectedPointColorSwatchIndex }
@@ -772,9 +901,15 @@ final class EditorCoordinator {
         get { exportState.showingExportSize }
         set { exportState.showingExportSize = newValue }
     }
+    static let defaultPhotoMarginPreferenceKey = "rawlab.photoMargin.enabled"
+
     var showingPrivacy: Bool {
         get { exportState.showingPrivacy }
         set { exportState.showingPrivacy = newValue }
+    }
+    var showingAbout: Bool {
+        get { exportState.showingAbout }
+        set { exportState.showingAbout = newValue }
     }
     var exportLongEdge: Int? {
         get { exportState.exportLongEdge }
@@ -893,6 +1028,24 @@ final class EditorCoordinator {
         return selectedAdjustment.map(EditorToolSelection.adjustment) ?? .film
     }
 
+    var currentWorkspaceTool: IOSEditorWorkspaceTool {
+        if localMasksSelected { return .localMasks }
+        if spotHealSelected { return .spotHeal }
+        return .standard(currentEditorTool)
+    }
+
+    var localMaskToolActive: Bool {
+        localMasksSelected && isEditorDraftActive && !editorBusy &&
+            adjustmentSheet == nil && !draftExitPresented && !resetConfirmationPresented &&
+            !settings.isHDREditing
+    }
+
+    var spotHealToolActive: Bool {
+        spotHealSelected && isEditorDraftActive && !editorBusy &&
+            adjustmentSheet == nil && !draftExitPresented && !resetConfirmationPresented &&
+            !settings.isHDREditing
+    }
+
     var pointColorEyedropperActive: Bool {
         pointColorEyedropperEnabled && isEditorDraftActive &&
             currentEditorTool == .pointColor && !editorBusy &&
@@ -981,6 +1134,7 @@ final class EditorCoordinator {
         geometryLockedRatio = draft.step.geometry.lockedRatio
         geometryAspectSwapped = draft.step.geometry.swapped
         geometryGrid = draft.step.geometry.grid
+        syncLocalWorkspaceSelectionFromSettings()
     }
 
     func preserveEditorDraft() {
@@ -999,12 +1153,38 @@ final class EditorCoordinator {
         guard workspaceDraft == nil, let identity = backend?.sourceIdentity, !editorBusy else { return }
         do {
             guard let draft = try draftStoreProvider().load(identity: identity, committed: settings) else { return }
-            activateEditorTool(draft.tool)
+            if draft.workspaceTool.isLocalWorkspace && settings.isHDREditing {
+                clearRecoverableDraft()
+                return
+            }
+            activateWorkspaceTool(draft.workspaceTool)
             workspaceDraft = draft
             restoreDraftControls()
+            syncLocalWorkspaceSelectionFromSettings()
             previewEditorDraft()
         } catch {
             backend?.statusMessage = L10n.text("无法恢复编辑草稿，已保留已应用的调整。")
+        }
+    }
+
+    func syncLocalWorkspaceSelectionFromSettings() {
+        if localMasksSelected {
+            let layers = workingSettings.localMaskSettings.layers
+            if let layerID = selectedMaskLayerID, let layer = layers.first(where: { $0.id == layerID }) {
+                if let compID = selectedMaskComponentID, !layer.components.contains(where: { $0.id == compID }) {
+                    selectedMaskComponentID = layer.components.first?.id
+                }
+            } else {
+                selectedMaskLayerID = layers.first?.id
+                selectedMaskComponentID = layers.first?.components.first?.id
+            }
+        } else if spotHealSelected {
+            let items = workingSettings.spotHealSettings.items
+            if let itemID = selectedSpotHealID, !items.contains(where: { $0.id == itemID }) {
+                selectedSpotHealID = items.first?.id
+            } else if selectedSpotHealID == nil {
+                selectedSpotHealID = items.first?.id
+            }
         }
     }
 
@@ -1014,67 +1194,111 @@ final class EditorCoordinator {
     }
 
     func selectEditorTool(_ selection: EditorToolSelection) {
+        selectWorkspaceTool(.standard(selection))
+    }
+
+    func selectWorkspaceTool(_ selection: IOSEditorWorkspaceTool) {
         guard !editorBusy else { return }
+        if selection.isLocalWorkspace && settings.isHDREditing {
+            backend?.statusMessage = L10n.text("HDR 模式暂不支持此工具。")
+            return
+        }
         closeQuickPresets()
-        if selection == currentEditorTool && toolWorkspaceOpen {
+        if selection == currentWorkspaceTool && toolWorkspaceOpen {
             return
         }
         if isEditorDraftChanged {
-            pendingToolSelection = selection
+            pendingWorkspaceTool = selection
+            pendingToolSelection = selection.standardTool
             draftExitPresented = true
             return
         }
-        activateEditorTool(selection)
+        activateWorkspaceTool(selection)
     }
 
     func activateEditorTool(_ selection: EditorToolSelection, resettingFine: Bool = true, leavingWorkspace: Bool = false) {
+        activateWorkspaceTool(.standard(selection), resettingFine: resettingFine, leavingWorkspace: leavingWorkspace)
+    }
+
+    func activateWorkspaceTool(_ selection: IOSEditorWorkspaceTool, resettingFine: Bool = true, leavingWorkspace: Bool = false) {
+        if selection.isLocalWorkspace && settings.isHDREditing {
+            return
+        }
         backend?.closeQuickPresets()
         cancelHSLTarget()
         cancelCurveTarget()
         cancelSliderInteraction()
-        if resettingFine && selection != currentEditorTool { adjustmentFine = false }
+        if resettingFine && selection != currentWorkspaceTool { adjustmentFine = false }
         let leavingDraft = isEditorDraftActive || leavingWorkspace
         if leavingDraft {
             clearRecoverableDraft()
             backend?.discardDraftSaveFailure(settings: settings)
         }
         pendingToolSelection = nil
+        pendingWorkspaceTool = nil
         draftExitPresented = false
         cancelRulerFocus()
         geometryDraft = nil
         lensDraft = nil
-        geometrySelected = selection == .geometry
-        lensSelected = selection == .lens
-        choosingMasterRecipe = selection == .recipe
-        selectedGroup = EditorAdjustmentRules.groupFor(selection)
+        geometrySelected = selection == .standard(.geometry)
+        lensSelected = selection == .standard(.lens)
+        localMasksSelected = selection == .localMasks
+        spotHealSelected = selection == .spotHeal
+        maskRangeEyedropperActive = false
+        maskRangeSampleNotice = nil
+        if !localMasksSelected {
+            maskOverlayVisible = false
+        }
         pointColorEyedropperEnabled = false
-        if case .adjustment(let adjustment) = selection {
-            selectedAdjustment = adjustment
-            selectedHDRRenditionTool = nil
-            selectedColorScienceTool = nil
-        } else if selection.hdrRenditionKeyPath != nil {
-            selectedAdjustment = nil
-            selectedHDRRenditionTool = selection
-            selectedColorScienceTool = nil
-        } else if selection == .pointColor || selection == .selectiveColor || selection == .bwMixer || selection == .cameraCalibration {
-            selectedAdjustment = nil
-            selectedHDRRenditionTool = nil
-            selectedColorScienceTool = selection
-        } else {
+
+        switch selection {
+        case .localMasks:
+            choosingMasterRecipe = false
+            localGroupSelected = true
+            maskOverlayVisible = true
             selectedAdjustment = nil
             selectedHDRRenditionTool = nil
             selectedColorScienceTool = nil
+        case .spotHeal:
+            choosingMasterRecipe = false
+            localGroupSelected = true
+            selectedAdjustment = nil
+            selectedHDRRenditionTool = nil
+            selectedColorScienceTool = nil
+        case .standard(let standard):
+            choosingMasterRecipe = standard == .recipe
+            localGroupSelected = false
+            selectedGroup = EditorAdjustmentRules.groupFor(standard)
+            if case .adjustment(let adjustment) = standard {
+                selectedAdjustment = adjustment
+                selectedHDRRenditionTool = nil
+                selectedColorScienceTool = nil
+            } else if standard.hdrRenditionKeyPath != nil {
+                selectedAdjustment = nil
+                selectedHDRRenditionTool = standard
+                selectedColorScienceTool = nil
+            } else if standard == .pointColor || standard == .selectiveColor || standard == .bwMixer ||
+                        standard == .cameraCalibration || standard == .halation || standard == .bloom {
+                selectedAdjustment = nil
+                selectedHDRRenditionTool = nil
+                selectedColorScienceTool = standard
+            } else {
+                selectedAdjustment = nil
+                selectedHDRRenditionTool = nil
+                selectedColorScienceTool = nil
+            }
+            if geometrySelected {
+                geometryAspectPreset = .free
+                geometryLockedRatio = nil
+                geometryAspectSwapped = false
+                geometryDraft = settings.geometrySettings
+            }
+            if lensSelected { lensDraft = settings }
         }
-        if geometrySelected {
-            geometryAspectPreset = .free
-            geometryLockedRatio = nil
-            geometryAspectSwapped = false
-            geometryDraft = settings.geometrySettings
-        }
-        if lensSelected { lensDraft = settings }
         workspaceDraftID = UUID()
-        workspaceDraft = EditorToolDraft(tool: selection, original: settings)
+        workspaceDraft = EditorToolDraft(workspaceTool: selection, original: settings)
         toolWorkspaceOpen = true
+        syncLocalWorkspaceSelectionFromSettings()
         backend?.hasAdjustmentDraft = editorDraftSnapshot.isActive
         if leavingDraft && !geometrySelected && !lensSelected {
             backend?.committedPreviewSettings = settings
@@ -1097,8 +1321,19 @@ final class EditorCoordinator {
         workspaceDraft = nil
         toolWorkspaceOpen = false
         pendingToolSelection = nil
+        pendingWorkspaceTool = nil
+        let keepLocalGroup = localGroupSelected || localMasksSelected || spotHealSelected
         geometrySelected = false
         lensSelected = false
+        localGroupSelected = keepLocalGroup
+        localMasksSelected = false
+        spotHealSelected = false
+        maskOverlayVisible = false
+        maskRangeEyedropperActive = false
+        maskRangeSampleNotice = nil
+        maskActiveBrushPoint = nil
+        maskActiveSpotPoint = nil
+        toolState.maskCanvasSession = nil
         choosingMasterRecipe = false
         pointColorEyedropperEnabled = false
         geometryDraft = nil
@@ -1158,6 +1393,9 @@ final class EditorCoordinator {
         workspaceDraft = nil
         geometryDraft = nil
         lensDraft = nil
+        maskActiveBrushPoint = nil
+        maskActiveSpotPoint = nil
+        toolState.maskCanvasSession = nil
         backend?.discardDraftSaveFailure(settings: settings)
         cancelRulerFocus()
     }
@@ -1197,10 +1435,11 @@ final class EditorCoordinator {
             }
             return
         }
-        let selection = pendingToolSelection
+        let nextWorkspace = pendingWorkspaceTool ?? pendingToolSelection.map(IOSEditorWorkspaceTool.standard)
         pendingToolSelection = nil
-        if let selection {
-            activateEditorTool(selection, leavingWorkspace: leavingWorkspace)
+        pendingWorkspaceTool = nil
+        if let nextWorkspace {
+            activateWorkspaceTool(nextWorkspace, leavingWorkspace: leavingWorkspace)
         } else {
             finishEditorTool()
         }
@@ -1208,7 +1447,7 @@ final class EditorCoordinator {
 
     func retryEditorSave(continueImport: (() -> Void)? = nil, continueCollection: (() -> Void)? = nil) {
         if isEditorDraftActive && backend?.hasFailedDraftSave == true {
-            if pendingToolSelection != nil || pendingFileImport ||
+            if pendingWorkspaceTool != nil || pendingToolSelection != nil || pendingFileImport ||
                 pendingPhotoImport || !pendingSystemPhotoURLs.isEmpty || pendingAdjustmentAction != nil ||
                 pendingCollectionNavigation != nil {
                 finishDraftNavigation(apply: true, continueImport: continueImport, continueCollection: continueCollection)
@@ -1232,11 +1471,37 @@ final class EditorCoordinator {
         guard !editorBusy else { return }
         closeQuickPresets()
         guard !isEditorDraftActive else { return }
+        localGroupSelected = false
         selectedGroup = group
+    }
+
+    func selectLocalEditorGroup() {
+        guard !editorBusy, !settings.isHDREditing else { return }
+        closeQuickPresets()
+        guard !isEditorDraftActive else { return }
+        localGroupSelected = true
     }
 
     func normalizeHDRNavigation(isHDREditing: Bool) {
         if isHDREditing {
+            if localGroupSelected {
+                localGroupSelected = false
+                selectedGroup = .light
+            }
+            if localMasksSelected || spotHealSelected {
+                if toolWorkspaceOpen {
+                    discardEditorDraft()
+                }
+                localMasksSelected = false
+                spotHealSelected = false
+                toolWorkspaceOpen = false
+                maskOverlayVisible = false
+                maskRangeEyedropperActive = false
+                maskRangeSampleNotice = nil
+                selectedAdjustment = .exposure
+                selectedGroup = .light
+                backend?.hasAdjustmentDraft = false
+            }
             if selectedColorScienceTool != nil {
                 selectedColorScienceTool = nil
                 selectedAdjustment = .exposure
@@ -1258,6 +1523,7 @@ final class EditorCoordinator {
         if !hslTargetEnabled && !curveTargetEnabled { cancelSliderInteraction() }
         if isEditorDraftChanged {
             pendingToolSelection = nil
+            pendingWorkspaceTool = nil
             draftExitPresented = true
         } else {
             finishEditorTool()
@@ -1275,6 +1541,7 @@ final class EditorCoordinator {
         pendingFileImport = false
         pendingPhotoImport = false
         pendingToolSelection = nil
+        pendingWorkspaceTool = nil
         if skippedSystemPhoto, let onSystemPhotoSkipped {
             DispatchQueue.main.async(execute: onSystemPhotoSkipped)
         }
@@ -1286,6 +1553,20 @@ final class EditorCoordinator {
         workspaceDraftID = UUID()
         geometrySelected = false
         lensSelected = false
+        localGroupSelected = false
+        localMasksSelected = false
+        spotHealSelected = false
+        selectedMaskLayerID = nil
+        selectedMaskComponentID = nil
+        maskOverlayVisible = false
+        maskRangeEyedropperActive = false
+        maskRangeSampleNotice = nil
+        selectedSpotHealID = nil
+        maskActiveBrushPoint = nil
+        maskActiveSpotPoint = nil
+        toolState.maskCanvasSession = nil
+        toolState.preparedLocalResetCandidate = nil
+        toolState.preparedLocalResetScope = nil
         selectedColorScienceTool = nil
         pointColorEyedropperEnabled = false
         selectedPointColorSwatchIndex = 0
@@ -1307,6 +1588,7 @@ final class EditorCoordinator {
         geometryDraft = nil
         lensDraft = nil
         pendingToolSelection = nil
+        pendingWorkspaceTool = nil
         preparedReset = nil
         preparedResetScope = nil
         resetConfirmationPresented = false
@@ -1316,6 +1598,39 @@ final class EditorCoordinator {
             choosingMasterRecipe: choosingMasterRecipe
         ).afterSourceChange
         choosingMasterRecipe = clearedTool.choosingMasterRecipe
+    }
+
+    func requestLocalReset(_ scope: IOSAdjustmentResetScope) {
+        guard !editorBusy else { return }
+        switch scope {
+        case .shared(let sharedScope):
+            requestEditorReset(sharedScope)
+        case .localMasks, .spotHeal, .allLocal:
+            let baseState = backend?.currentEditState(settings: settings)
+                ?? PhotoEditState(settings: settings, updatedAt: Date(timeIntervalSince1970: 0))
+            let workingState = baseState.replacing(settings: effectivePreviewSettings, preservingFilmID: baseState.filmID)
+            let result: EditorAdjustmentResetResult
+            switch scope {
+            case .localMasks: result = EditorAdjustmentRules.resetLocalMasks(in: workingState)
+            case .spotHeal: result = EditorAdjustmentRules.resetSpotHeal(in: workingState)
+            case .allLocal: result = EditorAdjustmentRules.resetAllLocalAdjustments(in: workingState)
+            case .shared: return
+            }
+            switch result {
+            case .unchanged:
+                break
+            case .blocked(let reason):
+                backend?.statusMessage = reason.message
+            case .candidate(let candidate, let requiresConfirmation):
+                toolState.preparedLocalResetScope = scope
+                toolState.preparedLocalResetCandidate = candidate
+                if requiresConfirmation {
+                    resetConfirmationPresented = true
+                } else {
+                    confirmEditorReset()
+                }
+            }
+        }
     }
 
     // MARK: - Reset workflow
@@ -1376,6 +1691,25 @@ final class EditorCoordinator {
     }
 
     func confirmEditorReset() {
+        if let localCandidate = toolState.preparedLocalResetCandidate,
+           let localScope = toolState.preparedLocalResetScope {
+            toolState.preparedLocalResetCandidate = nil
+            toolState.preparedLocalResetScope = nil
+            if isEditorDraftActive {
+                workspaceDraft?.update(localCandidate.settings)
+            } else {
+                workingSettings = localCandidate.settings
+            }
+            if localScope == .localMasks || localScope == .allLocal {
+                selectedMaskLayerID = nil
+                selectedMaskComponentID = nil
+                maskRangeEyedropperActive = false
+            }
+            if localScope == .spotHeal || localScope == .allLocal {
+                selectedSpotHealID = nil
+            }
+            return
+        }
         guard let candidate = preparedReset else { return }
         if !commitEditorReset(candidate) {
             backend?.statusMessage = L10n.text("照片或调整已变化，请重新确认重置。")
@@ -1385,6 +1719,8 @@ final class EditorCoordinator {
     }
 
     func cancelEditorReset() {
+        toolState.preparedLocalResetCandidate = nil
+        toolState.preparedLocalResetScope = nil
         preparedReset = nil
         preparedResetScope = nil
     }
@@ -1534,12 +1870,15 @@ final class EditorCoordinator {
         guard !editorBusy, backend?.hasImage == true else { return }
         guard closeEditorDraftCleanly() else { return }
         backend?.quickPresetsVisible = true
+        localGroupSelected = false
         selectedGroup = .looks
     }
 
     func closeQuickPresets() {
         backend?.closeQuickPresets()
-        selectedGroup = EditorAdjustmentRules.groupFor(currentEditorTool)
+        if !localGroupSelected {
+            selectedGroup = EditorAdjustmentRules.groupFor(currentEditorTool)
+        }
     }
 
     func queuePresetAction(_ action: IOSAdjustmentAction) {
@@ -1562,8 +1901,9 @@ final class EditorCoordinator {
     }
 
     func requestAdjustmentAction(_ action: IOSAdjustmentAction) {
-        guard !editorBusy, backend?.hasImage == true else { return }
-        if backend?.quickPresetStateIsPreparing == true { return }
+        guard !editorBusy, let backend, backend.hasImage else { return }
+        if backend.quickPresetStateIsPreparing { return }
+        if (action == .copy || action == .presetSave) && !backend.isLookAvailable(for: settings) { return }
         cancelHSLTarget()
         cancelCurveTarget()
         cancelSliderInteraction()
@@ -1584,10 +1924,12 @@ final class EditorCoordinator {
         backend.hasAdjustmentDraft = false
         switch action {
         case .copy:
+            guard backend.isLookAvailable(for: settings) else { return }
             adjustmentSheet = .copy
         case .paste:
             adjustmentSheet = .paste
         case .presetSave:
+            guard backend.isLookAvailable(for: settings) else { return }
             adjustmentSheet = .presetSave
         case .presetApply(let preset):
             showQuickPresets()
@@ -1795,6 +2137,10 @@ final class EditorCoordinator {
 
     func presentPrivacy() {
         showingPrivacy = true
+    }
+
+    func presentAbout() {
+        showingAbout = true
     }
 
     func presentUnreadableLooks() {

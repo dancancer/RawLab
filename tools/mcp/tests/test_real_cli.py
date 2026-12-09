@@ -113,7 +113,7 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 capabilities = direct("--capabilities")
                 capabilities["recipe_versions"] = [
                     version for version in capabilities["recipe_versions"]
-                    if version in range(1, 21)
+                    if version in (*range(1, 21), 22)
                 ]
                 capabilities["commands"] = [
                     command for command in capabilities["commands"]
@@ -987,3 +987,141 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(st2["AIDenoiseBlend"], 68.0)
                     self.assertEqual(st2["lutID"], "builtin:classic_chrome")
                     self.assertEqual(st2["FutureV15Field"], {"nested": [1, 2, 3]})
+
+    async def test_v22_local_masks_and_spot_heal_parity_and_sync(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-mcp-v22-") as directory:
+            root = Path(directory).resolve()
+            data_dir = root / "appdata"
+            source = root / "photo.dng"
+            shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
+
+            local_masks = {
+                "layers": [{
+                    "id": "v22-layer",
+                    "name": "Mask Stack",
+                    "enabled": True,
+                    "inverted": False,
+                    "amount": 90.0,
+                    "components": [
+                        {"id": "lin", "kind": "linear_gradient", "op": "add", "enabled": True, "inverted": False, "opacity": 100.0,
+                         "linear": {"start": {"x": 0.5, "y": 0.0}, "end": {"x": 0.5, "y": 0.8}, "feather": 80.0}},
+                        {"id": "rad", "kind": "radial_gradient", "op": "add", "enabled": True, "inverted": False, "opacity": 80.0,
+                         "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.3, "radius_y": 0.3, "rotation_deg": 10.0, "feather": 50.0, "midpoint": 50.0}},
+                        {"id": "br", "kind": "brush", "op": "add", "enabled": True, "inverted": False, "opacity": 100.0,
+                         "brush": {"strokes": [{"radius": 0.06, "feather": 40.0, "flow": 100.0, "density": 100.0, "auto_mask": True, "erase": False,
+                                                "points": [{"x": 0.3, "y": 0.5}, {"x": 0.4, "y": 0.5}]}]}},
+                        {"id": "lum", "kind": "luminance_range", "op": "intersect", "enabled": True, "inverted": False, "opacity": 100.0,
+                         "luminance_range": {"low": 0.1, "high": 0.9, "low_feather": 0.05, "high_feather": 0.05}},
+                        {"id": "col", "kind": "color_range", "op": "add", "enabled": True, "inverted": False, "opacity": 60.0,
+                         "color_range": {"src_hue": 25.0, "src_saturation": 0.5, "src_luminance": 0.5, "range": 50.0, "hue_range": 45.0, "sat_range": 50.0, "lum_range": 50.0}},
+                        {"id": "lsp", "kind": "low_sat_protect", "op": "subtract", "enabled": True, "inverted": False, "opacity": 100.0,
+                         "low_sat_protect": {"threshold": 0.25, "feather": 0.2, "strength": 75.0}},
+                    ],
+                    "adjustments": {
+                        "exposure_ev": 0.3,
+                        "tone_curve": {"mode": "custom", "points": [[0.0, 0.0], [0.5, 0.58], [1.0, 1.0]]},
+                        "clarity": 0.2,
+                    },
+                }]
+            }
+            spot_heal = {
+                "items": [
+                    {"id": "auto-c", "mode": "heal", "shape": "circle", "source_mode": "auto", "enabled": True, "radius": 0.03, "feather": 50.0, "opacity": 100.0, "target": {"x": 0.7, "y": 0.5}},
+                    {"id": "man-s", "mode": "clone", "shape": "stroke", "source_mode": "manual", "enabled": True, "radius": 0.02, "feather": 30.0, "opacity": 100.0,
+                     "target": {"x": 0.25, "y": 0.25}, "source": {"x": 0.75, "y": 0.75}, "points": [{"x": 0.25, "y": 0.25}, {"x": 0.35, "y": 0.28}]},
+                ]
+            }
+
+            recipe = root / "v22.json"
+            doc = {
+                "schema_version": 22,
+                "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+                "input": {"path": source.name, "type": "raw"},
+                "edits": {
+                    "exposure": {"mode": "preview", "ev": 0.15, "brightness": 1.0},
+                    "white_balance": {"mode": "camera"},
+                    "local_masks": local_masks,
+                    "spot_heal": spot_heal,
+                },
+                "output": {"path": "mcp-v22.png", "format": "png"},
+            }
+            recipe.write_text(json.dumps(doc), encoding="utf-8")
+
+            params = StdioServerParameters(command=sys.executable, args=[
+                "-m", "rawlab_mcp", "--cli", CLI,
+                "--read-root", str(root), "--write-root", str(root),
+                "--enable-gui-sync", "--data-dir", str(data_dir),
+            ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
+
+            async with Client(params) as client:
+                validated = await client.call_tool("validate_recipe", {"recipe_path": str(recipe)})
+                self.assertFalse(validated.is_error, str(validated))
+                direct_val = subprocess.run([CLI, "--recipe", str(recipe), "--print-recipe", "--json"],
+                                            capture_output=True, encoding="utf-8", check=True, timeout=120)
+                self.assertEqual(validated.structured_content["result"], json.loads(direct_val.stdout)["result"])
+
+                mcp_prev = root / "mcp-v22-prev.png"
+                cli_prev = root / "cli-v22-prev.png"
+                prev_res = await client.call_tool("render_preview", {
+                    "recipe_path": str(recipe), "output_path": str(mcp_prev), "long_edge": 128,
+                })
+                self.assertFalse(prev_res.is_error, str(prev_res))
+                subprocess.run([CLI, "--recipe", str(recipe), "--preview", str(cli_prev), "--long-edge", "128", "--json"],
+                               capture_output=True, check=True, timeout=120)
+                self.assertEqual(mcp_prev.read_bytes(), cli_prev.read_bytes())
+
+                exp_res = await client.call_tool("export_photo", {"recipe_path": str(recipe)})
+                self.assertFalse(exp_res.is_error, str(exp_res))
+                doc["output"]["path"] = "cli-v22.png"
+                recipe.write_text(json.dumps(doc), encoding="utf-8")
+                subprocess.run([CLI, "--recipe", str(recipe), "--json"], capture_output=True, check=True, timeout=120)
+                self.assertEqual((root / "mcp-v22.png").read_bytes(), (root / "cli-v22.png").read_bytes())
+
+                # Reject out-of-range v22 recipe
+                bad_doc = json.loads(json.dumps(doc))
+                bad_doc["edits"]["spot_heal"]["items"][0]["radius"] = 0.0001
+                bad_doc["output"]["path"] = "bad-v22.png"
+                bad_recipe = root / "bad-v22.json"
+                bad_recipe.write_text(json.dumps(bad_doc), encoding="utf-8")
+                bad_res = await client.call_tool("validate_recipe", {"recipe_path": str(bad_recipe)})
+                self.assertTrue(bad_res.is_error)
+                self.assertEqual(bad_res.structured_content["error"]["code"], "invalid_recipe")
+                self.assertFalse((root / "bad-v22.png").exists())
+
+                # sync_photo_edit with v22 local_masks + spot_heal + null reset
+                sync_res = await client.call_tool("sync_photo_edit", {
+                    "photo_path": str(source),
+                    "adjustments": {"local_masks": local_masks, "spot_heal": spot_heal},
+                })
+                if sys.platform in ("darwin", "win32"):
+                    self.assertFalse(sync_res.is_error, str(sync_res))
+                    photo_key = sync_res.structured_content["result"]["photo_path"]
+                    edits_path = data_dir / "Edits" / "edits.json"
+                    edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
+                    if sys.platform == "darwin":
+                        st = edits_doc["records"][photo_key]["state"]["settings"]
+                        self.assertEqual(st["schemaVersion"], 22)
+                        self.assertEqual(len(st["localMasks"]["layers"]), 1)
+                        self.assertEqual(len(st["spotHeal"]["items"]), 2)
+                    else:
+                        st = edits_doc["Records"][photo_key]["Settings"]
+                        self.assertEqual(st["SchemaVersion"], 22)
+                        self.assertEqual(len(st["LocalMasks"]["layers"]), 1)
+                        self.assertEqual(len(st["SpotHeal"]["items"]), 2)
+
+                    reset_res = await client.call_tool("sync_photo_edit", {
+                        "photo_path": str(source),
+                        "adjustments": {"local_masks": None, "spot_heal": None},
+                    })
+                    self.assertFalse(reset_res.is_error, str(reset_res))
+                    after_doc = json.loads(edits_path.read_text(encoding="utf-8"))
+                    if sys.platform == "darwin":
+                        st2 = after_doc["records"][photo_key]["state"]["settings"]
+                        self.assertNotIn("localMasks", st2)
+                        self.assertNotIn("spotHeal", st2)
+                        self.assertNotIn("schemaVersion", st2)
+                    else:
+                        st2 = after_doc["Records"][photo_key]["Settings"]
+                        self.assertNotIn("LocalMasks", st2)
+                        self.assertNotIn("SpotHeal", st2)
+                        self.assertNotIn("SchemaVersion", st2)

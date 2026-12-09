@@ -1,6 +1,8 @@
 #include "jni_internal.h"
-#include "png16_color.h"
-#include "png16_decoder.h"
+
+#if defined(__ANDROID__)
+#include "../../../../../lutools/src/core/file_path.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -714,69 +716,67 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeResolveCameraWhiteBalance(J
     return nullptr;
 }
 
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_rawlab_android_raster_NativePng16_nativeDecode(JNIEnv* env, jobject, jstring path,
-    jint width, jint height, jint orientation) {
-    try {
-        UtfChars source(env, path);
-        auto pixels = rawlab::decodePng16(source.chars, width, height, orientation);
-        auto buffer = env->NewDirectByteBuffer(pixels.get(), int64_t(width) * height * 8);
-        if (buffer) pixels.release();
-        return buffer;
-    } catch (const std::bad_alloc&) { throwJava(env, "java/lang/OutOfMemoryError", "Not enough memory for PNG");
-    } catch (const std::exception& error) { throwJava(env, "java/io/IOException", error.what()); }
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_rawlab_android_engine_NativeProcessor_nativeExtractEmbeddedThumbnail(
+    JNIEnv* env, jclass, jstring input, jintArray metaOut) {
+#if !defined(__ANDROID__)
+    (void)env;
+    (void)input;
+    (void)metaOut;
     return nullptr;
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_rawlab_android_raster_NativePng16_nativeConvert(JNIEnv* env, jobject, jobject pixels, jbyteArray iccProfile) {
+#else
     try {
-        auto* data = pixels ? static_cast<uint16_t*>(env->GetDirectBufferAddress(pixels)) : nullptr;
-        const auto bytes = pixels ? env->GetDirectBufferCapacity(pixels) : -1;
-        const jsize profileLength = iccProfile ? env->GetArrayLength(iccProfile) : 0;
-        if (!data || bytes < 0 || bytes % 8 != 0 || profileLength <= 0) {
-            throw std::invalid_argument("Invalid PNG color conversion buffer");
+        if (!input || !metaOut || env->GetArrayLength(metaOut) < 4) return nullptr;
+        UtfChars path(env, input);
+        if (!path.chars || !*path.chars) return nullptr;
+        auto raw = std::make_unique<LibRaw>();
+        if (sony2fuji::openRawFile(*raw, path.chars) != LIBRAW_SUCCESS) return nullptr;
+        const int flip = raw->imgdata.sizes.flip;
+        if (raw->unpack_thumb() != LIBRAW_SUCCESS) return nullptr;
+        std::unique_ptr<libraw_processed_image_t, decltype(&LibRaw::dcraw_clear_mem)>
+            thumbnail(raw->dcraw_make_mem_thumb(), LibRaw::dcraw_clear_mem);
+        if (!thumbnail || thumbnail->data_size == 0 || thumbnail->data_size > 64u * 1024u * 1024u) {
+            return nullptr;
         }
-        ByteArrayElements profile(env, iccProfile);
-        if (env->ExceptionCheck()) return;
-        rawlab::convertPng16ToSrgb(data, static_cast<size_t>(bytes / 8), profile.bytes, static_cast<size_t>(profileLength));
-    } catch (const std::bad_alloc&) { throwJava(env, "java/lang/OutOfMemoryError", "Not enough memory for PNG");
-    } catch (const std::exception& error) { throwJava(env, "java/io/IOException", error.what()); }
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_rawlab_android_raster_NativePng16_nativeRelease(JNIEnv* env, jobject, jobject pixels) {
-    rawlab::Png16Deleter{}(static_cast<uint16_t*>(env->GetDirectBufferAddress(pixels)));
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_com_rawlab_android_raster_NativeMpf_nativeInspectSdrJpegMpf(JNIEnv* env, jobject, jstring path) {
-    try {
-        UtfChars source(env, path);
-        return source.chars ? static_cast<jint>(sony2fuji_inspect_sdr_jpeg_mpf(source.chars)) : -1;
-    } catch (...) { return -1; }
-}
-
-extern "C" JNIEXPORT jobject JNICALL
-Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSharpenMaskPreview(
-    JNIEnv* env, jclass, jobject sourceBitmap, jfloat radius, jfloat masking, jobject reusableBitmap) {
-    try {
-        AndroidBitmapInfo info{};
-        if (!sourceBitmap || AndroidBitmap_getInfo(env, sourceBitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
-            info.width == 0 || info.height == 0 || info.width > INT32_MAX || info.height > INT32_MAX) {
-            throw std::invalid_argument("Invalid source bitmap for sharpen mask preview");
+        if (thumbnail->type == LIBRAW_IMAGE_JPEG) {
+            const auto byteLen = static_cast<jsize>(thumbnail->data_size);
+            LocalRef out(env, env->NewByteArray(byteLen));
+            if (!out || env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+            env->SetByteArrayRegion(out.asByteArray(), 0, byteLen,
+                reinterpret_cast<const jbyte*>(thumbnail->data));
+            if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+            const jint meta[4] = {1, flip, static_cast<jint>(thumbnail->width), static_cast<jint>(thumbnail->height)};
+            env->SetIntArrayRegion(metaOut, 0, 4, meta);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+            return static_cast<jbyteArray>(out.release());
         }
-        BitmapPixels pixels(env, sourceBitmap, static_cast<jint>(info.width), static_cast<jint>(info.height), SONY2FUJI_PIXEL_RGBA8);
-        sony2fuji_buffer src{};
-        src.data = const_cast<uint8_t*>(static_cast<const uint8_t*>(pixels.bytes));
-        src.size_bytes = pixels.stride * static_cast<size_t>(info.height);
-        src.width = info.width;
-        src.height = info.height;
-        src.stride_bytes = pixels.stride;
-        src.pixel_format = SONY2FUJI_PIXEL_RGBA8;
-        Buffer out;
-        check(sony2fuji_render_sharpen_mask_preview(&src, radius, masking, &out.value));
-        return writeRgba8Bitmap(env, out.value, reusableBitmap, nullptr);
-    } catch (...) { handleSdrException(env, "Not enough memory for sharpen mask preview"); }
+        if (thumbnail->type == LIBRAW_IMAGE_BITMAP && thumbnail->bits == 8 && thumbnail->colors == 3 &&
+            thumbnail->width > 0 && thumbnail->height > 0) {
+            const uint64_t pixelCount = static_cast<uint64_t>(thumbnail->width) * thumbnail->height;
+            if (pixelCount > 16u * 1024u * 1024u || thumbnail->data_size < pixelCount * 3u) return nullptr;
+            const auto rgbaBytes = static_cast<size_t>(pixelCount * 4u);
+            std::vector<uint8_t> rgba(rgbaBytes);
+            const uint8_t* src = thumbnail->data;
+            uint8_t* dst = rgba.data();
+            for (uint64_t i = 0; i < pixelCount; ++i) {
+                dst[i * 4u + 0u] = src[i * 3u + 0u];
+                dst[i * 4u + 1u] = src[i * 3u + 1u];
+                dst[i * 4u + 2u] = src[i * 3u + 2u];
+                dst[i * 4u + 3u] = 255u;
+            }
+            LocalRef out(env, env->NewByteArray(static_cast<jsize>(rgbaBytes)));
+            if (!out || env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+            env->SetByteArrayRegion(out.asByteArray(), 0, static_cast<jsize>(rgbaBytes),
+                reinterpret_cast<const jbyte*>(rgba.data()));
+            if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+            const jint meta[4] = {2, flip, static_cast<jint>(thumbnail->width), static_cast<jint>(thumbnail->height)};
+            env->SetIntArrayRegion(metaOut, 0, 4, meta);
+            if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+            return static_cast<jbyteArray>(out.release());
+        }
+    } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
     return nullptr;
+#endif
 }

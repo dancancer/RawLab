@@ -10,8 +10,18 @@ import com.rawlab.android.editor.controls.editorGridColumns
 import com.rawlab.android.editor.controls.editorGridHeight
 import com.rawlab.android.editor.controls.editorHomeDockHeight
 import com.rawlab.android.editor.controls.editorUsesSideDock
+import com.rawlab.android.editor.panels.hasNonDefaultGrainFineAdjustments
+import com.rawlab.android.editor.ui.editorPhotoInfoModeLabelRes
+import com.rawlab.android.editor.ui.editorToolIcons
+import com.rawlab.android.editor.ui.editorToolTitles
+import com.rawlab.android.editor.ui.groupTitle
+import com.rawlab.android.editor.ui.mobileEditorGroups
+import com.rawlab.android.editor.ui.mobileEditorTools
 import com.rawlab.android.editor.ui.resolveEditorLoadingPresentation
 import com.rawlab.android.photo.ImportedPhoto
+import com.rawlab.android.settings.GrainToneCurve
+import com.rawlab.android.settings.PhotoEffectsSettings
+import com.rawlab.android.ui.AppIcons
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -58,15 +68,47 @@ class EditorLayoutPolicyTest {
         assertEquals(196f, editorHomeDockHeight(1.35f), 0f)
     }
 
-    @Test fun adaptiveHomeGridAndDockHeightsShrinkForOneRowGroups() {
+    @Test fun adaptiveHomeGridAndDockHeightsShrinkForOneRowGroupsAndExpandToThreeRowsForColor() {
         listOf(2, 3, 4).forEach { count ->
             assertEquals(60f, editorAdaptiveGridHeight(count, 1f), 0f)
             assertEquals(108f, editorAdaptiveHomeDockHeight(count, 1f), 0f)
         }
-        listOf(5, 7).forEach { count ->
+        listOf(5, 7, 8).forEach { count ->
             assertEquals(116f, editorAdaptiveGridHeight(count, 1f), 0f)
             assertEquals(164f, editorAdaptiveHomeDockHeight(count, 1f), 0f)
         }
+        listOf(9, 12).forEach { count ->
+            assertEquals(172f, editorAdaptiveGridHeight(count, 1f), 0f)
+            assertEquals(220f, editorAdaptiveHomeDockHeight(count, 1f), 0f)
+            assertEquals(172f, editorAdaptiveGridHeight(count, 1.3f), 0f)
+            assertEquals(220f, editorAdaptiveHomeDockHeight(count, 1.3f), 0f)
+        }
+        // Accessibility (> 1.3f) keeps 3-column 1..2 visible row heights
+        assertEquals(76f, editorAdaptiveGridHeight(3, 1.35f), 0f)
+        assertEquals(124f, editorAdaptiveHomeDockHeight(3, 1.35f), 0f)
+        assertEquals(148f, editorAdaptiveGridHeight(9, 1.35f), 0f)
+        assertEquals(196f, editorAdaptiveHomeDockHeight(9, 1.35f), 0f)
+
+        // Portrait keeps full 3-row dock; short landscape caps safely to preserve comfortable canvas space
+        assertEquals(220f, editorAdaptiveHomeDockHeight(9, 1f, availableHeight = 715f), 0f)
+        val cappedLandscape = editorAdaptiveHomeDockHeight(9, 1f, availableHeight = 300f)
+        assertTrue(cappedLandscape < 220f)
+        assertTrue(300f - cappedLandscape >= 120f)
+    }
+
+    @Test fun colorToolsHaveNineDistinctIconsAndPhotoInfoMenuReflectsMode() {
+        val colorTools = mobileEditorTools(EditorAdjustmentGroup.COLOR)
+        assertEquals(9, colorTools.size)
+        assertEquals(32, colorTools.last())
+        assertEquals(AppIcons.Outlined.Colorize, editorToolIcons[29])
+        assertNotEquals(AppIcons.Outlined.AutoFixHigh, editorToolIcons[29])
+        assertEquals(AppIcons.Outlined.FilterBAndW, editorToolIcons[31])
+        assertNotEquals(AppIcons.Outlined.Compare, editorToolIcons[31])
+        assertEquals(9, colorTools.map { editorToolIcons[it].name }.toSet().size)
+
+        assertEquals(R.string.output_sharpening_off, editorPhotoInfoModeLabelRes(0))
+        assertEquals(R.string.info_file, editorPhotoInfoModeLabelRes(1))
+        assertEquals(R.string.info_capture, editorPhotoInfoModeLabelRes(2))
     }
 
     @Test fun editorLoadingPresentationCoversInitialOpenSwitchLookMatchAndExport() {
@@ -161,5 +203,47 @@ class EditorLayoutPolicyTest {
         )
         assertTrue(scrubbingResizePending.showsTopProgressLine)
         assertNull(scrubbingResizePending.delayedBannerRes)
+    }
+
+    @Test fun waveBLocalGroupAndPromotedOpticsKeepEffectsAtTwoRowsAndLocalAtOneRow() {
+        assertEquals(
+            listOf(
+                EditorAdjustmentGroup.LOOKS,
+                EditorAdjustmentGroup.LIGHT,
+                EditorAdjustmentGroup.COLOR,
+                EditorAdjustmentGroup.DETAIL,
+                EditorAdjustmentGroup.GEOMETRY,
+                EditorAdjustmentGroup.EFFECTS,
+                EditorAdjustmentGroup.LOCAL,
+            ),
+            mobileEditorGroups(false),
+        )
+        assertEquals(
+            mobileEditorGroups(false) + EditorAdjustmentGroup.HDR_RENDITION,
+            mobileEditorGroups(true),
+        )
+        assertEquals(R.string.editor_group_local, groupTitle(EditorAdjustmentGroup.LOCAL))
+
+        val effectsTools = mobileEditorTools(EditorAdjustmentGroup.EFFECTS)
+        assertEquals(listOf(22, 23, 28, 12, 13, 35, 36), effectsTools)
+        assertEquals(116f, editorAdaptiveGridHeight(effectsTools.size, 1f), 0f)
+        assertEquals(164f, editorAdaptiveHomeDockHeight(effectsTools.size, 1f), 0f)
+        assertEquals(R.string.halation_amount, editorToolTitles[35])
+        assertEquals(R.string.bloom_amount, editorToolTitles[36])
+        assertEquals(AppIcons.Outlined.Halation, editorToolIcons[35])
+        assertEquals(AppIcons.Outlined.Bloom, editorToolIcons[36])
+        assertNotEquals(editorToolIcons[35].name, editorToolIcons[36].name)
+
+        val localTools = mobileEditorTools(EditorAdjustmentGroup.LOCAL)
+        assertEquals(listOf(33, 34), localTools)
+        assertEquals(60f, editorAdaptiveGridHeight(localTools.size, 1f), 0f)
+        assertEquals(108f, editorAdaptiveHomeDockHeight(localTools.size, 1f), 0f)
+
+        assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(), isHDREditing = false))
+        assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainAmount = 40f), isHDREditing = false))
+        assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainSize = 18f), isHDREditing = false))
+        assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainRoughness = 65f), isHDREditing = false))
+        assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC), isHDREditing = false))
+        assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC), isHDREditing = true))
     }
 }

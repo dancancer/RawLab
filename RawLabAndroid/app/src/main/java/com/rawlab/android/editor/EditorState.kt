@@ -79,6 +79,7 @@ data class EditorState(
     val rendering: Boolean = false,
     val previewResizePending: Boolean = false,
     val exact: Boolean = false,
+    val lookDegraded: Boolean = false,
     val error: String? = null,
     val retryLegacyX3f: Boolean = false,
     val recoverUnusableRecord: Boolean = false,
@@ -102,12 +103,14 @@ data class EditorState(
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
     }
-    val canExport get() = photo != null && preview != null && exact && !rendering && !previewResizePending &&
+    val hasBlockingError: Boolean get() = error != null && !lookDegraded
+    val canBeginDraft: Boolean get() = photo != null && preview != null && exact && !rendering && !previewResizePending &&
         operation == Operation.NONE && !committingAdjustments && draft == null && saveState != EditSaveState.FAILED
+    val canExport: Boolean get() = canBeginDraft && !lookDegraded
     val controlsEnabled get() = photo != null && operation == Operation.NONE && !committingAdjustments
     val exportOptionsVisible: Boolean get() = operation == Operation.PICK_EXPORT && exportStep == SingleExportStep.OPTIONS
     val visibleEdits get() = draft?.project(edits) ?: edits
-    val draftReady get() = draft != null && controlsEnabled && exact && !rendering && !previewResizePending && error == null
+    val draftReady get() = draft != null && controlsEnabled && exact && !rendering && !previewResizePending && !hasBlockingError
     val canApplyDraft get() = draftReady && draft?.changed == true
 }
 
@@ -150,6 +153,7 @@ internal object EditorStateReducer {
             exportStep = SingleExportStep.NONE,
             rendering = if (selected != null && hasPhoto) true else current.rendering,
             exact = if (selected != null && hasPhoto) false else current.exact,
+            lookDegraded = if (selected == null) current.lookDegraded else false,
             error = if (selected == null) current.error else null,
         )
         return EditorMutation(state, selected?.takeIf { hasPhoto }, blockedRecipeSelection = selected == null)
@@ -160,7 +164,7 @@ internal object EditorStateReducer {
             looks = current.looks.map { if (it.id == look.id) LookChoice(look.id, look.name, managed = true, appearanceUnverified = look.appearanceUnverified, compatibilityMode = look.compatibilityMode) else it },
             operation = Operation.NONE,
             exportStep = SingleExportStep.NONE,
-            error = null,
+            error = if (current.lookDegraded) current.error else null,
         )
         return EditorMutation(state, null)
     }
@@ -176,7 +180,8 @@ internal object EditorStateReducer {
             exportStep = SingleExportStep.NONE,
             rendering = if (rerender) true else current.rendering,
             exact = if (rerender) false else current.exact,
-            error = null,
+            lookDegraded = if (selected) false else current.lookDegraded,
+            error = if (!selected && current.lookDegraded) current.error else null,
         )
         return EditorMutation(state, edits.takeIf { rerender })
     }
@@ -223,7 +228,7 @@ internal fun prepareExportSubmission(
     outputSharpening: OutputSharpening = OutputSharpening.OFF,
 ): ExportSubmission {
     val photo = current.photo
-    if (disposed || current.operation != Operation.PICK_EXPORT || photo == null) {
+    if (disposed || current.operation != Operation.PICK_EXPORT || photo == null || current.lookDegraded) {
         cleanup.scheduleDelete(destination, photo?.uri)
         return ExportSubmission.Rejected(current)
     }

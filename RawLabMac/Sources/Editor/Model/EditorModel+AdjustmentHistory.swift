@@ -15,10 +15,12 @@ extension EditorModel {
     }
 
     var canUndoAdjustment: Bool {
-        file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        _ = adjustmentHistoryRevision
+        return file.map { adjustmentSession?.canUndoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
     }
     var canRedoAdjustment: Bool {
-        file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
+        _ = adjustmentHistoryRevision
+        return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && geometryDraft == nil && adjustmentSheet == nil
     }
 
     // 一个正式提交入口；失败保留当前 UI / 草稿，成功回执成为下一次保存的前态。
@@ -236,6 +238,8 @@ extension EditorModel {
             films.first(where: { $0.id == snapshot.filmID || "builtin:\($0.url.lastPathComponent)" == snapshot.filmID })?.id ?? (snapshot.filmID ?? "")
         updatingMetadata = false
         normalizeAdjustmentNavigation()
+        reconcileLocalEditSelections()
+        if maskOverlayEnabled { refreshMaskOverlayIfNeeded() }
     }
 
     func adjustmentErrorMessage(_ error: Error?) -> String {
@@ -254,6 +258,9 @@ extension EditorModel {
         case .incompatible(let field):
             if field == "ai.copy_scope" { return L10n.text("AI 降噪暂不支持复制。请选择自定义范围，只复制其他调整。") }
             if field == "ai.target_denoise" { return L10n.text("目标已启用 AI 降噪。请先关闭 AI，或取消选择普通降噪字段。") }
+            if field == "HDR mode does not support SDR local masks or spot heal" {
+                return L10n.text("HDR 模式不支持局部蒙版或污点修复，请取消选择后再试。")
+            }
             return L10n.text("所选调整与目标不兼容，请调整范围或跳过目标。")
         case .unsupportedVersion, .invalidPayload: return L10n.text("调整内容无法读取，请重新复制。")
         case nil: return error?.localizedDescription ?? L10n.text("操作未完成，请重试。")

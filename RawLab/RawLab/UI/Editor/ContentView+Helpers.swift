@@ -100,6 +100,22 @@ extension ContentView {
         workingSettings.masterRecipe?.title ?? viewModel.availableLUTs.first { $0.id == workingSettings.lutID }?.name ?? (workingSettings.lutID == nil ? L10n.text("中性") : L10n.text("外观不可用"))
     }
 
+    func switchToNeutralLook() {
+        guard viewModel.hasImage, !editorBusy, !isEditorDraftActive else { return }
+        if viewModel.statusMessage == L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。") {
+            viewModel.statusMessage = nil
+        }
+        var next = settings
+        if next.masterRecipeID != nil {
+            if next.clearMasterRecipe(context: resetContext) != nil {
+                next.masterRecipeID = nil
+                next.masterRecipeSettingsVersion = 3
+            }
+        }
+        next.lutID = nil
+        settings = next
+    }
+
     var currentPreviewImage: UIImage? { viewModel.previewImage ?? viewModel.basePreviewImage }
     var currentPreviewSurface: IOSurfaceFrame? { viewModel.previewSurface ?? viewModel.basePreviewSurface }
     var hasCurrentPreviewFrame: Bool {
