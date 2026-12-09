@@ -19,7 +19,9 @@
 </p>
 
 <p align="center">
+  <a href="https://raw-lab.io/zh/"><b>官网</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
+  <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
   <a href="releases/v0.16/v0.16.0.md">0.16.0 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
@@ -205,7 +207,7 @@ bash lutools/build.sh ios
 
 ## 相关文档与架构资料
 
-- [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.16.0 发布说明（构建 30）](releases/v0.16/v0.16.0.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.16.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `079a60a7b` / 0.15 切出基线）](architecture/baseline.md) · [总文档索引](README.md) · [v0.16.0 发布说明（构建 30）](releases/v0.16/v0.16.0.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持清单](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md)（0.15 之前历史路线图见 `079a60a7b`） · 活动架构评审 (`docs/architecture/architecture-and-performance-review-2026-10-18.md` in git history `079a60a7b`) · 跨相机路线图 (`docs/architecture/cross-camera-presets-roadmap.md` in git history `079a60a7b`)
 - 编辑迭代总需求 (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`)与技术方案 (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`) · 四端设计资产 (`docs/design/README.md` in git history `079a60a7b`)
@@ -214,7 +216,7 @@ bash lutools/build.sh ios
 
 ## 参与贡献
 
-欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、CI 与验证 SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)、[统一发版打包指南](process/release-packaging-guide.md)、[迭代协作规范](process/integration-workflow.md)和多语言维护指南 (`docs/process/localization.md` in git history `079a60a7b`)。
+欢迎提交 Issue 与 Pull Request。仓库采用 Gitflow 工作流：请从最新 `development` 创建特性分支并将 PR 提交至 `development`。提交前请阅读[仓库规范](../AGENTS.md)、CI 与验证 SOP (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)、[统一发版打包指南](process/release-packaging-guide.md)、[官网维护与发布操作手册](process/website-release-guide.md)、[迭代协作规范](process/integration-workflow.md)和多语言维护指南 (`docs/process/localization.md` in git history `079a60a7b`)。
 
 ## 隐私声明
 
