@@ -3,6 +3,82 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.16.0]
+
+### Added
+
+- **Non-Destructive `Mask Stack v1` & `Spot Heal / Clone v1` (`#799`, `#800`, `#801`, `#802`, Epic `#781`)**:
+  - Added SDR Edit JSON **schema `v22`** (`lutools/docs/edit-json-v22.schema.json`,
+    reserving `v21` and `RFB1` tags `0x0900–0x091F` for open PR `#767`, emitting
+    lowest-compatible schema `<= 20` when masks/heal are empty) and nullable
+    `RFB1` TLV tags `0x0A00` (`LocalMasks`) / `0x0A01` (`SpotHeal`) with atomic
+    rollback and zero new frozen `sony2fuji_session_set_*` setters.
+  - Implemented `Mask Stack v1` at Stage `[5]` (up to `16` layers × `16`
+    sub-components: `linear_gradient`, `radial_gradient`, edge-aware `brush`,
+    `luminance_range`, `color_range`, `low_sat_protect`; Porter-Duff
+    `add`/`subtract`/`intersect` + `invert`; 16 local adjustments including
+    free-endpoint `toneCurve`; `sony2fuji_session_render_mask_overlay` magenta
+    preview C ABI) and `Spot Heal / Clone v1` at Stage `[3]` (up to `128`
+    `Circle`/`Stroke` items, `Heal`/`Clone`, deterministic `Auto` 3-ring ×
+    16-angle search & `Manual` anchor, distant `ViewportROI` source patches),
+    both in normalized uncropped `[0, 1]²` source coordinates across CPU, Metal,
+    D3D11, and GLES 3.1 (`<= 2` RGB8 DN parity; `0` extra GPU passes when
+    inactive).
+  - Delivered four-platform native canvas UX (layer stacks, on-canvas handles,
+    range eyedroppers, magenta overlay default ON, desktop shortcuts, mobile
+    `Apply`/`Cancel` workspaces with pinch/pan arbitration, Android draft
+    survival), opt-in copy/paste transfer groups (`local_masks` / `spot_heal`,
+    unchecked by default, HDR rejected), 6-locale localization across 30
+    catalogs, SQLite/`gui_store` persistence, and CLI/`rawlab_mcp` `v22` support.
+- **Multi-Wave UX Consolidation, Global Settings & Lightroom Desktop Workflow (`#805`, `#806`)**:
+  Consolidated four-platform global Settings and slimmed About views (moving
+  AI model deletion and default-off photo margins into Settings), unified the
+  `Local` category, promoted Halation/Bloom under Effects, added collapsed
+  summaries, inline single-parameter controls, graceful degraded-look editing
+  for missing external `.cube`/`.rlook` files, 3 configurable desktop inspector
+  expansion modes (`exclusive`, `category-exclusive`, `parallel`), embedded
+  `.x3f` preview thumbnail extraction, 120 fps decoupled GPU `Canvas` mask
+  brush previews, and Lightroom-aligned macOS/Windows single-click `Fit ↔ 100%`
+  zoom, edge-clamped pan, `Spacebar` Hand tool, single-key shortcuts, and
+  right-click context menus.
+- **Roadmap Update (`#804`)**: Added phased read-only RAW focus point display
+  (via pinned LibRaw `0.22.2`) to the `v0.17.0` milestone in
+  `docs/architecture/roadmap.md`.
+
+### Fixed
+
+- **Windows Sidebar Thumbnail Cache, Prefetch & Fast SMB Reads (`#808`)**:
+  Added bounded LRU `PhotoThumbnailCache` (`512` entries / `64 MiB`, active
+  pinning, `DeactivateThumbnail()` vs `ReleaseThumbnail()`, `editStateEpoch` /
+  `adjustedUpgradePending`) and priority `ThumbnailWorkQueue`, throttled +
+  trailing refresh with overscan prefetch, stamp-validated `CachedNativeIndex`
+  eliminating per-thumbnail SQLite re-opens/lock polling, buffered `64 KiB` MPF
+  scanning (`jpeg_mpf.cpp`), single-pass `1 MiB` sequential preload, and
+  pre-rotation `IWICBitmapScaler` for `>= 512px` opaque 8-bit JPEGs.
+- **Classic Sigma X3F Clipped Highlights & ISO 50 Shoulder (`#807`)**:
+  Neutralized neon-pink clipped highlights on Classic TRUE (pre-Merrill) Foveon
+  X3F `scene-linear` decodes via 14-bit intermediate headroom, net full-well
+  rescaling (`RawSaturationLevel - DarkLevel`), pre-matrix neutralization along
+  `n = M⁻¹[1, 1, 1]` with neighbor chroma damping, closed-form monotone
+  highlight shoulder LUT (`+0.80` offset for `CaptureISO <= 50` with PROP `ISO`
+  fallback), re-fit `dp1s-v1.json`, RAW cache key bump (`:x3f-v2:`), and
+  symmetric `Pipeline::x3fError` clearing on C ABI `SessionLease` acquisition.
+- **Viewport ROI Wavelet Denoise Parity (`#806`)**: Cached global sparse-patch
+  and stratified-energy wavelet noise/EAW models (`prepareWaveletRoiAnalysis` /
+  `applyWaveletDenoiseRoi`) with full spatial support halo across
+  `Pipeline::processPreviewRoi`, eliminating per-tile full-RAW copies and
+  blotchy artifacts on texture-only zoomed ROI tiles.
+- **Desktop Undo/Focus & Mobile Cache Safety (`#806`)**: Fixed macOS `Cmd+Z` /
+  `Cmd+Shift+Z` `@Observable` reactivity, atomic auto-layer mask brush Undo /
+  `Esc` rollback, `keyWindow === editorWindow` scoping, Windows WCAG 2.1.2
+  `Shift+Tab` canvas focus escape, uncommitted numeric draft preservation on
+  `OpenSettings()`, four-platform P0 layout/dirty-dot defects, and Android
+  `SettingsCacheCleaner` TOCTOU via `WorkingCopy` leases.
+
+Version `0.16.0`, build `30`. See the
+[release notes](docs/releases/v0.16/v0.16.0.md) for compatibility, known
+issues, and coverage.
+
 ## [0.15.1]
 
 ### Changed
