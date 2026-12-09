@@ -250,8 +250,79 @@ void testMetalParityIfAvailable() {
 
     const auto cpuBuffer = runPipeline(sony2fuji::GpuMode::Off, false, true, false);
     const auto metalBuffer = runPipeline(sony2fuji::GpuMode::Force, false, true, true);
-    require(maxRgb8Diff(cpuBuffer, metalBuffer) <= 2,
-        "Buffer SpotHeal+Calib+BasicToneV3+Defringe+Dehaze CPU vs Metal <= 2 DN", __FILE__, __LINE__);
+    const int bufDiff = maxRgb8Diff(cpuBuffer, metalBuffer);
+    if (bufDiff > 2) {
+        int worstX = 0, worstY = 0;
+        int worstDiff = -1;
+        auto q = [](float v) -> int {
+            return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+        };
+        auto fmtPx = [&](const sony2fuji::ImageData& img, int x, int y) {
+            const auto& p = img.at(x, y);
+            return "[" + std::to_string(q(p.r)) + "," + std::to_string(q(p.g)) + "," + std::to_string(q(p.b)) + "]";
+        };
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const auto& a = cpuBuffer.at(x, y);
+                const auto& b = metalBuffer.at(x, y);
+                const int d = std::max({std::abs(q(a.r) - q(b.r)), std::abs(q(a.g) - q(b.g)), std::abs(q(a.b) - q(b.b))});
+                if (d > worstDiff) {
+                    worstDiff = d;
+                    worstX = x;
+                    worstY = y;
+                }
+            }
+        }
+        auto runSpotOnlyDiag = [&](bool singleItem) {
+            sony2fuji::CanonicalEditState s;
+            s.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
+            s.spotHeal = sh;
+            if (singleItem) s.spotHeal.items.resize(1);
+            auto eval = [&](sony2fuji::GpuMode mode, sony2fuji::ImageData& out) {
+                sony2fuji::Pipeline p;
+                p.setGpuConfig(mode);
+                if (p.applyEditState(s) != sony2fuji::RenderStatus::Ok) return false;
+                sony2fuji::RenderParams rp = s.toRenderParams();
+                rp.inputType = sony2fuji::RenderInputType::Buffer;
+                rp.inputPixels = rgb8.data();
+                rp.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
+                rp.inputIsLinear = false;
+                rp.inputWidth = static_cast<uint32_t>(W);
+                rp.inputHeight = static_cast<uint32_t>(H);
+                rp.inputColorSpace = sony2fuji::ColorSpace::sRGB;
+                rp.intent = sony2fuji::RenderIntent::Final;
+                rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+                rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
+                return p.processToImageData(rp, out) == sony2fuji::RenderStatus::Ok;
+            };
+            sony2fuji::ImageData cImg, mImg;
+            if (!eval(sony2fuji::GpuMode::Off, cImg) || !eval(sony2fuji::GpuMode::Force, mImg)) {
+                return std::string("err");
+            }
+            int wx = 0, wy = 0, wd = -1;
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    const auto& a = cImg.at(x, y);
+                    const auto& b = mImg.at(x, y);
+                    const int d = std::max({std::abs(q(a.r) - q(b.r)), std::abs(q(a.g) - q(b.g)), std::abs(q(a.b) - q(b.b))});
+                    if (d > wd) { wd = d; wx = x; wy = y; }
+                }
+            }
+            return std::to_string(wd) + "@(" + std::to_string(wx) + "," + std::to_string(wy) + ")";
+        };
+        require(false,
+            "Buffer SpotHeal+Calib+BasicToneV3+Defringe+Dehaze CPU vs Metal <= 2 DN (got " +
+            std::to_string(bufDiff) + " at (" + std::to_string(worstX) + "," + std::to_string(worstY) +
+            ") cpu=" + fmtPx(cpuBuffer, worstX, worstY) + " metal=" + fmtPx(metalBuffer, worstX, worstY) +
+            " spotOnly1=" + runSpotOnlyDiag(true) +
+            " spotOnly3=" + runSpotOnlyDiag(false) +
+            " p124_103=" + fmtPx(cpuBuffer, 124, 103) + "/" + fmtPx(metalBuffer, 124, 103) +
+            " p126_106=" + fmtPx(cpuBuffer, 126, 106) + "/" + fmtPx(metalBuffer, 126, 106) +
+            " p127_106=" + fmtPx(cpuBuffer, 127, 106) + "/" + fmtPx(metalBuffer, 127, 106) +
+            " p128_96=" + fmtPx(cpuBuffer, 128, 96) + "/" + fmtPx(metalBuffer, 128, 96) +
+            " p132_96=" + fmtPx(cpuBuffer, 132, 96) + "/" + fmtPx(metalBuffer, 132, 96) + ")",
+            __FILE__, __LINE__);
+    }
 
     const auto cpuDisplay = runPipeline(sony2fuji::GpuMode::Off, true, true, false);
     const auto metalDisplay = runPipeline(sony2fuji::GpuMode::Force, true, true, false);

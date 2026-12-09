@@ -2386,17 +2386,14 @@ kernel void chromaCoarseFinalize(
 )metal" + spotHealShaderBody(SpotHealShaderDialect::Metal) + R"metal(
 kernel void spotHealCopy(
     constant SpatialParams& sp [[buffer(0)]],
-    device const float* shSrc [[buffer(1)]],
-    device float* dst [[buffer(2)]],
+    device const packed_float3* shSrc [[buffer(1)]],
+    device packed_float3* dst [[buffer(2)]],
     uint gid [[thread_position_in_grid]]) {
     uint passKind = sp.flags[0];
     if (passKind == 0u) {
         uint count = sp.width * sp.height;
         if (gid >= count) return;
-        uint idx = gid * 3u;
-        dst[idx + 0u] = shSrc[idx + 0u];
-        dst[idx + 1u] = shSrc[idx + 1u];
-        dst[idx + 2u] = shSrc[idx + 2u];
+        dst[gid] = shSrc[gid];
     } else {
         uint x0 = sp.bandDims.x;
         uint y0 = sp.bandDims.y;
@@ -2407,17 +2404,15 @@ kernel void spotHealCopy(
         if (gid >= bw * bh) return;
         uint px = x0 + (gid % bw);
         uint py = y0 + (gid / bw);
-        uint idx = (py * sp.width + px) * 3u;
-        dst[idx + 0u] = shSrc[idx + 0u];
-        dst[idx + 1u] = shSrc[idx + 1u];
-        dst[idx + 2u] = shSrc[idx + 2u];
+        uint idx = py * sp.width + px;
+        dst[idx] = shSrc[idx];
     }
 }
 
 kernel void spotHealApply(
     constant SpatialParams& sp [[buffer(0)]],
-    device const float* shSrc [[buffer(1)]],
-    device float* dst [[buffer(2)]],
+    device const packed_float3* shSrc [[buffer(1)]],
+    device packed_float3* dst [[buffer(2)]],
     device const uint* shDesc [[buffer(3)]],
     device const float* shAux [[buffer(4)]],
     uint gid [[thread_position_in_grid]]) {
@@ -2428,34 +2423,29 @@ kernel void spotHealApply(
     uint y0 = sp.bandDims.y;
     uint x1 = sp.bandDims.z;
     uint y1 = sp.bandDims.w;
+    uint px = 0u;
+    uint py = 0u;
+    uint idx = 0u;
+    bool runHeal = true;
     if (passKind == 3u) {
         uint count = sp.width * sp.height;
         if (gid >= count) return;
-        uint px = gid % sp.width;
-        uint py = gid / sp.width;
-        uint idx = gid * 3u;
-        if (px >= x0 && px < x1 && py >= y0 && py < y1) {
-            float3 res = shComputePixel(px, py, activeItemIdx, shDesc, shAux, hasAux, shSrc);
-            dst[idx + 0u] = res.x;
-            dst[idx + 1u] = res.y;
-            dst[idx + 2u] = res.z;
-        } else {
-            dst[idx + 0u] = shSrc[idx + 0u];
-            dst[idx + 1u] = shSrc[idx + 1u];
-            dst[idx + 2u] = shSrc[idx + 2u];
-        }
+        px = gid % sp.width;
+        py = gid / sp.width;
+        idx = gid;
+        runHeal = (px >= x0 && px < x1 && py >= y0 && py < y1);
     } else {
         uint bw = (x1 > x0) ? (x1 - x0) : 0u;
         uint bh = (y1 > y0) ? (y1 - y0) : 0u;
         if (gid >= bw * bh) return;
-        uint px = x0 + (gid % bw);
-        uint py = y0 + (gid / bw);
-        uint idx = (py * sp.width + px) * 3u;
-        float3 res = shComputePixel(px, py, activeItemIdx, shDesc, shAux, hasAux, shSrc);
-        dst[idx + 0u] = res.x;
-        dst[idx + 1u] = res.y;
-        dst[idx + 2u] = res.z;
+        px = x0 + (gid % bw);
+        py = y0 + (gid / bw);
+        idx = py * sp.width + px;
     }
+    float3 res = runHeal
+        ? shComputePixel(px, py, activeItemIdx, shDesc, shAux, hasAux, shSrc)
+        : float3(shSrc[idx]);
+    dst[idx] = packed_float3(res);
 }
 
 struct LocalMaskDispatchParams {

@@ -370,6 +370,7 @@ class RunnerFailureTests(unittest.TestCase):
                          "--assets", str(root), "--output", str(output), "--presets", "off"]
             with mock.patch.object(sys, "argv", arguments), mock.patch.object(runner, "git_output", return_value="test"), \
                     mock.patch.object(runner.platform, "platform", return_value="test"), \
+                    mock.patch.object(runner.platform, "machine", return_value="test"), \
                     mock.patch.object(runner.subprocess, "run", side_effect=operation):
                 code = runner.main()
             return code, json.loads((output / "results.json").read_text())
