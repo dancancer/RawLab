@@ -320,7 +320,15 @@ public enum EditorAdjustmentRules {
         if before.gradingSettings != after.gradingSettings { fields.append("颜色分级") }
         if before.calibrationSettings != after.calibrationSettings { fields.append("相机校准") }
         if before.selectiveColorSettings != after.selectiveColorSettings { fields.append("可选颜色") }
-        if before.filmOpticsSettings != after.filmOpticsSettings { fields.append("胶片光学") }
+        let beforeOptics = before.filmOpticsSettings, afterOptics = after.filmOpticsSettings
+        if beforeOptics.halationAmount != afterOptics.halationAmount || beforeOptics.halationThreshold != afterOptics.halationThreshold ||
+            beforeOptics.halationRadius != afterOptics.halationRadius || beforeOptics.halationHue != afterOptics.halationHue {
+            fields.append("光晕")
+        }
+        if beforeOptics.bloomAmount != afterOptics.bloomAmount || beforeOptics.bloomThreshold != afterOptics.bloomThreshold ||
+            beforeOptics.bloomRadius != afterOptics.bloomRadius {
+            fields.append("柔光")
+        }
         if before.effectSettings.grainAmount != after.effectSettings.grainAmount { fields.append("颗粒") }
         return fields
     }

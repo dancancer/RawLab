@@ -192,7 +192,11 @@ public static class EditorAdjustmentRules
             if ((source.ColorGrading ?? new()) != (candidate.ColorGrading ?? new())) materialized.Add("颜色分级");
             if ((source.CameraCalibration ?? new()) != (candidate.CameraCalibration ?? new())) materialized.Add("相机校准");
             if ((source.SelectiveColor ?? new()) != (candidate.SelectiveColor ?? new())) materialized.Add("可选颜色");
-            if ((source.FilmOptics ?? new()) != (candidate.FilmOptics ?? new())) materialized.Add("胶片光学");
+            var beforeOptics = source.FilmOptics ?? new(); var afterOptics = candidate.FilmOptics ?? new();
+            if (beforeOptics.HalationAmount != afterOptics.HalationAmount || beforeOptics.HalationThreshold != afterOptics.HalationThreshold ||
+                beforeOptics.HalationRadius != afterOptics.HalationRadius || beforeOptics.HalationHue != afterOptics.HalationHue) materialized.Add("光晕");
+            if (beforeOptics.BloomAmount != afterOptics.BloomAmount || beforeOptics.BloomThreshold != afterOptics.BloomThreshold ||
+                beforeOptics.BloomRadius != afterOptics.BloomRadius) materialized.Add("柔光");
             if ((source.Effects ?? new()).GrainAmount != (candidate.Effects ?? new()).GrainAmount) materialized.Add("颗粒");
         }
         return new(EditorResetStatus.Ready, result,

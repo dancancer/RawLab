@@ -212,7 +212,8 @@ internal static class MasterRecipeRefinementChecks
         Check(materialized.Contains("纹理") &&
             materialized.Contains("相机校准") &&
             materialized.Contains("可选颜色") &&
-            materialized.Contains("胶片光学") &&
+            materialized.Contains("光晕") &&
+            materialized.Contains("柔光") &&
             materialized.Contains("颗粒"),
             "V5 look reset reports all materialized v5 fields");
 
