@@ -183,6 +183,46 @@ int main(int argc,char** argv) {
                   "WB probe applies post-geometry coordinate transform");
         sony2fuji_session_destroy(rasterSession);
     }
+
+    // 吸管取的是预览上那几个像素覆盖的整块，而不是全分辨率里的一个小点。
+    {
+        sony2fuji_session* speckSession = nullptr;
+        checkPass(sony2fuji_session_create(&speckSession) == SONY2FUJI_STATUS_OK && speckSession != nullptr,
+                  "Create session for preview-footprint WB probe");
+        constexpr int W = 192, H = 192;
+        std::vector<uint8_t> img(size_t(W) * H * 4, 255);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            const bool speck = std::abs(x - 96) <= 1 && std::abs(y - 96) <= 1;
+            uint8_t* px = &img[(size_t(y) * W + x) * 4];
+            px[0] = speck ? 220 : 150; px[1] = 150; px[2] = speck ? 80 : 150;
+        }
+        sony2fuji_request req{};
+        req.version = SONY2FUJI_REQUEST_VERSION; req.struct_size = sizeof(req);
+        req.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER;
+        req.input_pixels = img.data(); req.input_width = W; req.input_height = H;
+        req.input_pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        req.wb_mode = SONY2FUJI_WB_CAMERA; req.temperature = 6500; req.tint = 0;
+        req.brightness = req.contrast = req.saturation = 1;
+        req.intent = SONY2FUJI_INTENT_PREVIEW; req.size_mode = SONY2FUJI_SIZE_NATIVE;
+        req.output_target = SONY2FUJI_TARGET_BUFFER; req.output_format = SONY2FUJI_OUTPUT_RGB8;
+        const sony2fuji_wb_probe_query q{SONY2FUJI_WB_PROBE_VERSION, sizeof(q), 0.5f, 0.5f, 3, 0};
+        auto probe = [&](uint32_t previewLongEdge) {
+            req.preview_long_edge = previewLongEdge;
+            sony2fuji_wb_probe_result result{};
+            result.version = SONY2FUJI_WB_PROBE_VERSION; result.struct_size = sizeof(result);
+            checkPass(sony2fuji_session_sample_wb_probe(speckSession, &req, &q, &result) == SONY2FUJI_STATUS_OK &&
+                      result.availability == SONY2FUJI_WB_PROBE_AVAILABLE, "Probe speck test image");
+            return result;
+        };
+        const auto native = probe(0);
+        checkPass(native.valid_pixel_count == 9 && native.temperature < 5500.f,
+                  "Native-size WB probe samples the 3x3 source pixels under the cursor");
+        const auto preview = probe(12);
+        checkPass(preview.valid_pixel_count > 9 && std::abs(preview.temperature - 6500.f) < 100.f &&
+                      std::abs(preview.tint) < 3.f,
+                  "Preview WB probe averages the block three preview pixels cover");
+        sony2fuji_session_destroy(speckSession);
+    }
     if (argc<2) return rawlab::test::exitCode();
     if (rawlab::test::failureCount()) return 1;
     const char* rawPath=nullptr;

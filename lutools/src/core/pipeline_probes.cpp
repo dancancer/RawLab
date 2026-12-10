@@ -291,6 +291,21 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
     }
 }
 
+namespace {
+
+// 吸管窗口按请求输出尺寸下的像素计：缩小预览上的一个像素对应全分辨率里的一整块。
+// 只取全分辨率中心几个像素时，暗部纹理和去马赛克会让结果偏离看到的颜色，应用后再取样也会来回跳。
+int probeReach(const RenderParams& params, int half, int canvasWidth, int canvasHeight) {
+    uint32_t width = 0, height = 0;
+    if (computeTargetSize(params, static_cast<uint32_t>(canvasWidth), static_cast<uint32_t>(canvasHeight),
+                          &width, &height) != RenderStatus::Ok || width == 0) {
+        return half;
+    }
+    return std::max(half, static_cast<int>(std::floor((half + 0.5) * double(canvasWidth) / width)));
+}
+
+} // namespace
+
 RenderStatus Pipeline::sampleWbProbe(
     const RenderParams& params,
     const WbProbeQuery& query,
@@ -346,14 +361,15 @@ RenderStatus Pipeline::sampleWbProbe(
             const auto reader = [&](int sx, int sy) { return rawCache_->rawCache.at(sx, sy); };
             const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
             const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
+            const int reach = probeReach(local, half, outW, outH);
             const auto adobeToSrgb = ColorConverter::getConversionMatrix(ColorSpace::AdobeRGB, ColorSpace::sRGB);
             const float invBaseline = 1.0f / std::exp2(rawCache_->cachedBaselineEv);
 
             double sumR = 0.0, sumG = 0.0, sumB = 0.0;
-            for (int dy = -half; dy <= half; ++dy) {
+            for (int dy = -reach; dy <= reach; ++dy) {
                 const int py = cy + dy;
                 if (py < 0 || py >= outH) continue;
-                for (int dx = -half; dx <= half; ++dx) {
+                for (int dx = -reach; dx <= reach; ++dx) {
                     const int px = cx + dx;
                     if (px < 0 || px >= outW) continue;
                     const RGB adobe = sampler(px, py, reader);
@@ -438,12 +454,13 @@ RenderStatus Pipeline::sampleWbProbe(
         const auto reader = [&](int sx, int sy) { return image.at(sx, sy); };
         const int cx = static_cast<int>(std::lround(double(query.normX) * (outW - 1)));
         const int cy = static_cast<int>(std::lround(double(query.normY) * (outH - 1)));
+        const int reach = probeReach(local, half, outW, outH);
 
         double sumR = 0.0, sumG = 0.0, sumB = 0.0;
-        for (int dy = -half; dy <= half; ++dy) {
+        for (int dy = -reach; dy <= reach; ++dy) {
             const int py = cy + dy;
             if (py < 0 || py >= outH) continue;
-            for (int dx = -half; dx <= half; ++dx) {
+            for (int dx = -reach; dx <= reach; ++dx) {
                 const int px = cx + dx;
                 if (px < 0 || px >= outW) continue;
                 const RGB srgb = sampler(px, py, reader);

@@ -77,10 +77,11 @@ static void checkPreviewExposureRoundTrip(const char* path, bool viewport, bool 
               << ", analysis hits=" << after.analysisHits - before.analysisHits
               << ", different bytes=" << differences << std::endl;
     assert(restored == expected);
-    if (oldEV != newEV) {
-        assert(after.outputHits == before.outputHits && after.analysisHits == before.analysisHits);
+    // 切换 FBDD 后第一次色温渲染已经按新档位的锚点曝光，所以之后只要强度不变、结果放得进缓存，就该复用。
+    if (strengthChange) {
+        assert(after.outputHits == before.outputHits);
         assert(after.filterRuns == before.filterRuns + 1);
-    } else if (!strengthChange) {
+    } else {
         const bool retained = viewport || nativeOutputFitsCache(session);
         assert(after.outputHits == before.outputHits + (retained ? 1 : 0));
         assert(after.filterRuns == before.filterRuns + (retained ? 0 : 1));
