@@ -52,6 +52,6 @@ struct HSLMixer: View {
                     .frame(minWidth: controlSize, minHeight: controlSize).accessibilityLabel(L10n.text("重置 HSL"))
                     .disabled(settings.isIdentity)
             }
-        }.padding(.horizontal, 16).tint(.yellow)
+        }.padding(.horizontal, 16)
     }
 }

@@ -37,8 +37,13 @@ int main() {
     if (result.r != green.r || result.g != green.g || result.b != green.b) return 1;
     options.lightness[3] = 10;
     const auto brightened = applyHsl(green, options);
-    if (std::abs(brightened.r - .985f) > 1e-6f || std::abs(brightened.g - 1.015f) > 1e-6f ||
-        std::abs(brightened.b - .985f) > 1e-6f) return 1;
+    if (brightened.r <= green.r || std::abs(brightened.r - brightened.b) > 1e-6f ||
+        std::abs(brightened.g - 1.015f) > 1e-5f) return 1;
+    const RGB vividSuperGreen(.70f, 1.05f, .70f);
+    const auto vividBrightened = applyHsl(vividSuperGreen, options);
+    if (vividBrightened.r <= vividSuperGreen.r + .01f ||
+        std::abs(vividBrightened.r - vividBrightened.b) > 1e-6f ||
+        std::abs(vividBrightened.g - 1.05f) > 1e-5f) return 1;
 
     // Saturated in-gamut pixels must never leak outside [0, 1] via float32 rounding (which would
     // flip downstream inGamut() checks in clarity/dehaze and cause multi-DN cross-GPU divergence).

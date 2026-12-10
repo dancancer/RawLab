@@ -22,8 +22,6 @@ public sealed class ParameterSlider : Slider
     {
         var left=7.0;var width=Math.Max(0,size.Width-14);var y=size.Height/2;
         drawing.DrawLine(new Pen(DirectionBrush ?? (Brush)FindResource("Track"),3),new(left,y),new(left+width,y));
-        var fill=NumericRange.Fill(DefaultValue,ActualValue);
-        if(fill.Start!=fill.End)drawing.DrawLine(new Pen((Brush)FindResource("Indicator"),3),new(left+width*fill.Start,y),new(left+width*fill.End,y));
         var origin=left+width*NumericRange.Position(DefaultValue);
         drawing.DrawLine(new Pen((Brush)FindResource("Muted"),1),new(origin,y-5),new(origin,y+5));
     }
