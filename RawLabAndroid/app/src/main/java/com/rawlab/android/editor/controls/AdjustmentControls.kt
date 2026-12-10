@@ -322,7 +322,7 @@ private fun AdjustmentRuler(title: String, value: Float, scale: AdjustmentScale,
             val start = left + scale.fraction(scale.default) * width; val end = left + scale.fraction(value) * width
             if (trackColors != null) drawLine(Brush.horizontalGradient(trackColors), Offset(left, y), Offset(left + width, y), 1.5.dp.toPx())
             else drawLine(foreground.copy(alpha = .5f), Offset(left, y), Offset(left + width, y), 1.5.dp.toPx())
-            drawLine(primary, Offset(start, y), Offset(end, y), 2.dp.toPx())
+            drawCircle(foreground, 2.dp.toPx(), Offset(start, y))
             drawCircle(Color.White, 7.dp.toPx(), Offset(end, y))
             return@Canvas
         }
@@ -333,7 +333,6 @@ private fun AdjustmentRuler(title: String, value: Float, scale: AdjustmentScale,
         val end = left + scale.fraction(value) * width
         if (trackColors != null) drawLine(Brush.horizontalGradient(trackColors), Offset(left, y), Offset(left + width, y), 4.dp.toPx())
         else drawLine(foreground.copy(alpha = .3f), Offset(left, y), Offset(left + width, y), 2.dp.toPx())
-        drawLine(primary, Offset(start, y), Offset(end, y), 4.dp.toPx())
         for (i in 0..20) {
             val x = left + width * i / 20f
             val height = if (i % 5 == 0) 12.dp.toPx() else 6.dp.toPx()

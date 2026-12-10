@@ -144,19 +144,20 @@ float3 applyHsl(float3 pixel) {
     float dh = hslHue[lower / 4][lower % 4] * (1.0 - blend) + hslHue[upper / 4][upper % 4] * blend;
     float ds = hslSaturation[lower / 4][lower % 4] * (1.0 - blend) + hslSaturation[upper / 4][upper % 4] * blend;
     float dl = hslLightness[lower / 4][lower % 4] * (1.0 - blend) + hslLightness[upper / 4][upper % 4] * blend;
-    float colorWeight = clamp(delta * 255.0, 0.0, 1.0);
-    dl *= colorWeight * colorWeight * (3.0 - 2.0 * colorWeight);
-    if (dh == 0.0 && ds == 0.0 && dl == 0.0) return pixel;
     float lightness = saturate((maximum + minimum) * 0.5);
     float saturation = delta / max(1e-6, 1.0 - abs(2.0 * lightness - 1.0));
+    float baseChroma = (1.0 - abs(2.0 * lightness - 1.0)) * clamp(saturation, 0.0, 1.0);
+    float colorWeight = clamp(baseChroma * 5.0, 0.0, 1.0);
+    dl *= colorWeight * colorWeight * (3.0 - 2.0 * colorWeight);
+    if (dh == 0.0 && ds == 0.0 && dl == 0.0) return pixel;
     float3 residual = float3(0.0, 0.0, 0.0);
     if (minimum < 0.0 || maximum > 1.0) {
-        float baseChroma = (1.0 - abs(2.0 * lightness - 1.0)) * clamp(saturation, 0.0, 1.0);
         residual = pixel - ((pixel - minimum) * (baseChroma / delta) + (lightness - baseChroma * 0.5));
     }
     hue = fmod(hue + dh * 0.3 + 360.0, 360.0);
     saturation = saturate(saturation * (1.0 + ds * 0.01));
-    lightness = saturate(lightness + dl * 0.005);
+    float lightnessGain = exp2(dl * 0.02);
+    lightness = saturate((lightness * lightnessGain) / (lightness * (lightnessGain - 1.0) + 1.0));
     float chroma = (2.0 * min(lightness, 1.0 - lightness)) * saturation;
     float x = chroma * (1.0 - abs(fmod(hue / 60.0, 2.0) - 1.0));
     float3 rgb = hue < 60.0 ? float3(chroma,x,0) : hue < 120.0 ? float3(x,chroma,0) :
