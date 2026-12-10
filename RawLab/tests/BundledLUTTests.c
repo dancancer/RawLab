@@ -3,8 +3,8 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 int main(int argc, char **argv) {
-    if (argc != 40) {
-        fprintf(stderr, "Expected 39 display LUTs, found %d\n", argc - 1);
+    if (argc != 35) {
+        fprintf(stderr, "Expected 34 display LUTs, found %d\n", argc - 1);
         return 1;
     }
     for (int i = 1; i < argc; i++) {
