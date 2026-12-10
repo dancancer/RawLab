@@ -44,18 +44,26 @@ object AdjustmentTransfer {
         }
         val context = AdjustmentTransferContext("comparison", isRaw)
         return left.processing == right.processing && left.x3fMode == right.x3fMode && left.masterRecipeSettingsVersion == right.masterRecipeSettingsVersion &&
+            left.localMasks == right.localMasks && left.spotHeal == right.spotHeal &&
             AdjustmentTransferValues.values(left, context) == AdjustmentTransferValues.values(right, context)
     }
     fun capture(scope: AdjustmentScope, settings: EditSettings, context: AdjustmentTransferContext): AdjustmentPayload {
         if (context.hasUncommittedDraft) throw AdjustmentTransferException(AdjustmentFailure.DRAFT)
-        if (settings.isHDREditing) return captureHDR(scope, settings.synchronizeHDR(), context)
+        if (settings.isHDREditing) {
+            if (scope.includeMasks) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "local_masks")
+            if (scope.includeHeal) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "spot_heal")
+            return captureHDR(scope, settings.synchronizeHDR(), context)
+        }
         val original = AdjustmentTransferValues.values(settings, context)
         val recipeCtx = recipe(settings)
         val (scopeName, fieldIds) = when (scope) {
             AdjustmentScope.All -> "all" to null
             AdjustmentScope.Modified -> "modified" to null
+            is AdjustmentScope.Full -> (if (scope.modifiedOnly) "modified" else "all") to null
             is AdjustmentScope.Custom -> {
-                if (scope.fields.isEmpty()) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+                if (scope.fields.isEmpty() && !scope.includeMasks && !scope.includeHeal) {
+                    throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+                }
                 val filtered = scope.fields.filter { it in original }.ifEmpty { scope.fields }
                 "custom" to JSONArray(filtered.map { it.id })
             }
@@ -67,6 +75,14 @@ object AdjustmentTransfer {
             .put("processing_version", settings.processing.version)
             .put("scope", scopeName)
             .put("values", DomainTransferNative.valuesJsonObject(original))
+            .put("include_masks", scope.includeMasks)
+            .put("include_heal", scope.includeHeal)
+        if (scope.includeMasks) {
+            req.put("local_masks", LocalMaskSpotHealJson.encodeLocalMasksJson(settings.localMasks))
+        }
+        if (scope.includeHeal) {
+            req.put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(settings.spotHeal))
+        }
         if (fieldIds != null) req.put("fields", fieldIds)
         if (recipeCtx != null) {
             req.put(
@@ -121,8 +137,12 @@ object AdjustmentTransfer {
             targetDoc.put("as_shot_wb", JSONArray().put(camTemp.toDouble()).put(camTint.toDouble()))
         }
         if (targetRecipe != null) {
+            val lookObj = payload[AdjustmentField.LOOK]?.objectValue
+            val keepsRecipeContext = lookObj == null ||
+                (lookObj["kind"]?.text == "recipe" &&
+                    payload.fields.containsAll(AdjustmentField.recipeDependencies(payload.source.recipe?.settingsVersion ?: 3)))
             val seedStrength = payload.source.recipe
-                ?.takeIf { it.id == targetRecipe.id && it.strength.toFloat() == target.strength }
+                ?.takeIf { it.strength.toFloat() == target.strength && keepsRecipeContext }
                 ?.strength
                 ?: targetRecipe.strength
             val seedValues = originalValues.toMutableMap().apply {
@@ -159,8 +179,10 @@ object AdjustmentTransfer {
             payload[AdjustmentField.LENS_PROFILE]?.text == "__rawlab_manual_selection_required__"
         ) {
             AdjustmentPayload(
-                payload.source,
-                payload.values.toMutableMap().apply { put(AdjustmentField.LENS_PROFILE, AdjustmentValue.Null) },
+                source = payload.source,
+                values = payload.values.toMutableMap().apply { put(AdjustmentField.LENS_PROFILE, AdjustmentValue.Null) },
+                localMasks = payload.localMasks,
+                spotHeal = payload.spotHeal,
             )
         } else {
             payload
@@ -239,7 +261,12 @@ object AdjustmentTransfer {
                 throw AdjustmentTransferException(AdjustmentFailure.UNREPRESENTABLE, field.id)
             }
         }
-        return if (AdjustmentTransferValues.values(result, context) == originalValues && result.masterRecipeSettingsVersion == target.masterRecipeSettingsVersion) target else result
+        payload.localMasks?.let { result = result.copy(localMasks = it.canonicalZeros()) }
+        payload.spotHeal?.let { result = result.copy(spotHeal = it.canonicalZeros()) }
+        return if (AdjustmentTransferValues.values(result, context) == originalValues &&
+            result.masterRecipeSettingsVersion == target.masterRecipeSettingsVersion &&
+            result.localMasks == target.localMasks &&
+            result.spotHeal == target.spotHeal) target else result
     }
 
     internal fun recipe(settings: EditSettings) = settings.recipeID?.let { AdjustmentRecipeContext(it, settings.strength.toDouble(), settings.masterRecipeSettingsVersion) }
@@ -384,6 +411,12 @@ object AdjustmentTransfer {
                 else AdjustmentField.hdrSupported(version)
             AdjustmentScope.Modified -> (allowed - AdjustmentField.HDR_GEOMETRY)
                 .filterTo(linkedSetOf()) { values[it] != defaults[it] }
+            is AdjustmentScope.Full -> if (scope.modifiedOnly) {
+                (allowed - AdjustmentField.HDR_GEOMETRY).filterTo(linkedSetOf()) { values[it] != defaults[it] }
+            } else {
+                if (values[camera] != defaults[camera]) AdjustmentField.hdrSupported(version) + camera
+                else AdjustmentField.hdrSupported(version)
+            }
             is AdjustmentScope.Custom -> scope.fields
         }
         if (selected.isEmpty()) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
@@ -414,6 +447,8 @@ object AdjustmentTransfer {
 
     private fun prepareHDR(payload: AdjustmentPayload, target: EditSettings, context: AdjustmentTransferContext): EditSettings {
         if (!target.isHDREditing || context.isRaw && !context.sourceSupportsCameraHDR) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.target")
+        if (payload.localMasks != null) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "local_masks")
+        if (payload.spotHeal != null) throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "spot_heal")
         target.requireHDRDecodeVersion(context.sourceIsProRAW)
         payload.validate()
         val currentHdr = requireNotNull(target.synchronizeHDR().hdr)

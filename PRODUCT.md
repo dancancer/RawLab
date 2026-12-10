@@ -70,18 +70,29 @@ library.
 ## Capabilities and Constraints
 
 - Shared RAW development and supported SDR photo editing (processing version 3 by
-  default) include tone and color controls (SDR exposure ±5 EV across all four
-  clients; HDR ±4 EV), S-curve and multi-point luminance curves plus per-channel RGB
-  curves (editable on iOS and Android; preserved, transferred and rendered on macOS
-  and Windows, where SDR channel curves execute on CPU and report unsupported under
-  GPU Force), 8-range HSL with photo target sampling, 3-zone color grading, detail
-  and effects, geometry, lens correction (available for both RAW and JPEG/raster
-  sources with a vignetting switch on iOS and Android; SDR lens editing remains
-  RAW-only without a vignetting switch on macOS and Windows, while Bayer HDR RAW
-  camera development exposes vignetting on desktop), looks, master recipes and user
-  presets. Input formats, export formats and available controls remain platform-
-  and mode-specific; use the [rendering contract](lutools/docs/color-contract.md)
-  and platform guides linked from [the documentation index](docs/README.md).
+  default, SDR edit JSON schema `20`, unified SQLite WAL persistence in `0.15.0`)
+  include tone and color controls (SDR exposure ±5 EV across all four clients;
+  HDR ±4 EV), Tone Curve v2 across all four clients and GPU backends (S-curve,
+  multi-point master and per-channel `R/G/B` curves with free endpoint `X/Y`,
+  Luminosity curve mode, 4-band parametric curves with 3 split points, and
+  on-canvas targeted dragging), 8-range HSL with photo target sampling, Color
+  Grading v2 (3-zone independent luminance, global wheel, blending and balance),
+  Camera Calibration (shadow tint and RGB primaries), Point Color (up to 8
+  swatches with variance convergence), Selective Color (9 CMYK bands), Classic
+  B&W 8-channel mixer, on-canvas white-balance eyedropper and SDR raster relative
+  white balance, quantitative `RGB + HSB` sampling with 4 geometry-tracked anchors
+  and 5 non-destructive inspection views, detail and film optics (Texture,
+  Clarity, Dehaze, Luminance USM v2 with edge-mask preview, purple/green Defringe,
+  Halation, Bloom, negative asymmetric grain with 135/120 format presets),
+  geometry, lens correction (distortion, lateral CA and vignetting toggles across
+  all four clients; RAW and JPEG/raster inputs on iOS and Android, RAW-only SDR
+  lens editing on macOS and Windows), looks, master recipes and user presets.
+  Input formats, export formats (including sRGB `APP2 ICC_PROFILE` JPEG with
+  8-bit dithering, post-resize output sharpening, 16-bit lossless PNG across all
+  four clients and 16-bit linear rendered DNG) and available controls remain
+  platform- and mode-specific; use the
+  [rendering contract](lutools/docs/color-contract.md) and platform guides linked
+  from [the documentation index](docs/README.md).
 - HDR editing is available across all four clients (macOS 15+, iOS, Android API 34+
   display with SDR fallback, and Windows FP16 scRGB with SDR fallback), supporting
   phone gain-map HDR JPEG/HEIF, linear Bayer/X-Trans Camera RAW HDR, and Apple
@@ -147,7 +158,7 @@ library.
   excludes photo content, previews, file names/paths and EXIF from collection.
 - Roadmap entries and prototypes record intent, not implementation or device
   acceptance. Refer to release records such as the
-  [0.11.0 release notes](docs/releases/v0.11/v0.11.0.md) and version-specific
+  [0.16.0 release notes](docs/releases/v0.16/v0.16.0.md) and version-specific
   verification evidence before describing a capability as available on a particular
   platform or hardware device.
 

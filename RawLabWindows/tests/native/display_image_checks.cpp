@@ -181,6 +181,48 @@ void encode(IWICImagingFactory* factory, const fs::path& path, REFGUID container
     }
     ok(encoder->Commit());
 }
+void encodeLargeQuadrantJpeg(IWICImagingFactory* factory, const fs::path& path,
+                             unsigned width, unsigned height, unsigned orientation,
+                             const fs::path& profile) {
+    ComPtr<IWICStream> stream; ok(factory->CreateStream(&stream));
+    ok(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE));
+    ComPtr<IWICBitmapEncoder> encoder; ok(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder));
+    ok(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame; ComPtr<IPropertyBag2> options;
+    ok(encoder->CreateNewFrame(&frame, &options)); ok(frame->Initialize(options.Get()));
+    ok(frame->SetSize(width, height));
+    WICPixelFormatGUID actual = GUID_WICPixelFormat24bppBGR;
+    ok(frame->SetPixelFormat(&actual));
+    if (!IsEqualGUID(actual, GUID_WICPixelFormat24bppBGR))
+        throw std::runtime_error("Large JPEG fixture silently converted pixel format");
+    if (orientation != 1) {
+        ComPtr<IWICMetadataQueryWriter> metadata; ok(frame->GetMetadataQueryWriter(&metadata));
+        PROPVARIANT value{}; value.vt = VT_UI2; value.uiVal = static_cast<USHORT>(orientation);
+        ok(metadata->SetMetadataByName(L"/app1/ifd/{ushort=274}", &value));
+    }
+    ComPtr<IWICColorContext> context; ok(factory->CreateColorContext(&context));
+    ok(context->InitializeFromFilename(profile.c_str()));
+    IWICColorContext* contexts[] = {context.Get()};
+    ok(frame->SetColorContexts(1, contexts));
+
+    const unsigned stride = width * 3;
+    std::vector<uint8_t> pixels(static_cast<size_t>(stride) * height, 0);
+    for (unsigned y = 0; y < height; ++y) {
+        const bool bottom = y >= height / 2;
+        for (unsigned x = 0; x < width; ++x) {
+            const bool right = x >= width / 2;
+            const size_t offset = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 3;
+            // BGR quadrants: TL=deep red, TR=green, BL=blue, BR=gold
+            if (!bottom && !right) { pixels[offset] = 36; pixels[offset + 1] = 44; pixels[offset + 2] = 214; }
+            else if (!bottom && right) { pixels[offset] = 48; pixels[offset + 1] = 196; pixels[offset + 2] = 52; }
+            else if (bottom && !right) { pixels[offset] = 210; pixels[offset + 1] = 64; pixels[offset + 2] = 40; }
+            else { pixels[offset] = 42; pixels[offset + 1] = 182; pixels[offset + 2] = 224; }
+        }
+    }
+    ok(frame->WritePixels(height, stride, static_cast<UINT>(pixels.size()), pixels.data()));
+    ok(frame->Commit());
+    ok(encoder->Commit());
+}
 std::vector<uint8_t> decode(const fs::path& path, unsigned width, unsigned height) {
     sony2fuji_buffer buffer{};
     const auto status = sony2fuji_load_display_image(path.u8string().c_str(), &buffer);
@@ -700,7 +742,12 @@ int main(int argc, char** argv) {
             reject(root / "mpf-type0-apple-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
                 "Type-0 MPF auxiliary carrying Apple HDRGainMap XMP is rejected");
 
-            const std::string gcontainer = xmpPrefix + "<rdf:Description Item:Semantic=\"GainMap\"/>";
+            const std::string gcontainer = xmpPrefix +
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
+                "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                "<rdf:Description xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" "
+                "Item:Semantic=\"GainMap\"/>"
+                "</rdf:RDF></x:xmpmeta>";
             auto gcBytes = read(jpeg);
             std::vector<uint8_t> gcApp1{0xff, 0xe1, static_cast<uint8_t>((gcontainer.size() + 2) >> 8), static_cast<uint8_t>((gcontainer.size() + 2) & 0xff)};
             gcApp1.insert(gcApp1.end(), gcontainer.begin(), gcontainer.end());
@@ -1017,6 +1064,45 @@ int main(int argc, char** argv) {
             addExifColorSpace(jpeg, root / "uncalibrated-no-icc.jpg", 65535);
             check(decode(root / "uncalibrated-no-icc.jpg", 12, 8) == upright,
                 "EXIF ColorSpace 65535 (Uncalibrated) without ICC falls back to untagged sRGB");
+
+            // >= 512px Display P3 + EXIF Orientation 6 JPEG exercises the pre-rotation
+            // IWICBitmapScaler-on-FrameDecode + IWICColorTransform + FlipRotator fast path
+            // and verifies the 64-bit previewEdge * 2 overflow guard.
+            const auto largeP3Rotated = root / "large-p3-oriented-6.jpg";
+            encodeLargeQuadrantJpeg(factory.Get(), largeP3Rotated, 768, 512, 6, profile);
+            checkPreview(largeP3Rotated, 180, 512, 768, 120, 180);
+            {
+                const auto fullLarge = decode(largeP3Rotated, 512, 768);
+                sony2fuji_buffer previewBuf{};
+                uint32_t srcW = 0, srcH = 0;
+                const auto st = sony2fuji_load_display_preview(
+                    largeP3Rotated.u8string().c_str(), 180, &previewBuf, &srcW, &srcH);
+                bool quadrantsMatch = st == SONY2FUJI_STATUS_OK &&
+                    previewBuf.width == 120 && previewBuf.height == 180 &&
+                    srcW == 512 && srcH == 768;
+                if (quadrantsMatch) {
+                    const auto* prev = static_cast<const uint8_t*>(previewBuf.data);
+                    const std::array<std::pair<std::pair<unsigned, unsigned>, std::pair<unsigned, unsigned>>, 4> samples{{
+                        {{30, 45}, {128, 192}},
+                        {{90, 45}, {384, 192}},
+                        {{30, 135}, {128, 576}},
+                        {{90, 135}, {384, 576}},
+                    }};
+                    for (const auto& [pPt, fPt] : samples) {
+                        const size_t pIdx = (static_cast<size_t>(pPt.second) * 120 + pPt.first) * 4;
+                        const size_t fIdx = (static_cast<size_t>(fPt.second) * 512 + fPt.first) * 4;
+                        for (size_t c = 0; c < 3; ++c) {
+                            quadrantsMatch &= std::abs(static_cast<int>(prev[pIdx + c]) -
+                                static_cast<int>(fullLarge[fIdx + c])) <= 3;
+                        }
+                        quadrantsMatch &= prev[pIdx + 3] == 255;
+                    }
+                }
+                sony2fuji_release_buffer(&previewBuf);
+                check(quadrantsMatch,
+                    ">=512px Display P3 + Orientation 6 JPEG pre-scaled preview matches full oriented sRGB quadrants");
+            }
+            checkPreview(largeP3Rotated, 0x80000001u, 512, 768, 512, 768);
         }
 
         std::cout << "PASS " << checks << " Windows display decoder checks; fixtures=" << root.u8string() << '\n';

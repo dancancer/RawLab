@@ -12,13 +12,13 @@ internal static class QuickPresetView
 {
     internal static FrameworkElement Build(IReadOnlyList<AdjustmentPreset> presets, string? libraryError, QuickPresetState state,
         Func<string, string, string?> lookName, Action manage, Action create, Action reload, Action<AdjustmentPreset> apply,
-        Action<AdjustmentPreset> multiple, Action undo, Action cancel)
+        Action<AdjustmentPreset> multiple, Action undo, Action cancel, bool canSave = true)
     {
         var root = new StackPanel { Margin = new Thickness(2, 4, 2, 4) };
         var busy = state.Phase == QuickPresetPhase.Preparing;
         var actions = new WrapPanel(); root.Children.Add(actions);
         var manageButton = Button("管理预设", "preset.quick.manage", manage); manageButton.IsEnabled = !busy; actions.Children.Add(manageButton);
-        var saveButton = Button("保存当前调整为预设…", "preset.quick.create", create); saveButton.IsEnabled = !busy && libraryError == null; actions.Children.Add(saveButton);
+        var saveButton = Button("保存当前调整为预设…", "preset.quick.create", create); saveButton.IsEnabled = canSave && !busy && libraryError == null; actions.Children.Add(saveButton);
         if (state.Preset is { } current) {
             var status = state.Phase switch {
                 QuickPresetPhase.Preparing => Loc.Text("正在检查预设…"), QuickPresetPhase.Saved => Loc.Text("已保存"),
@@ -64,6 +64,22 @@ internal static class QuickPresetView
         }
         return root;
     }
+
+    internal static void UpdateSaveEnabled(object? content, bool canSave, string? libraryError, QuickPresetState state)
+    {
+        if (content is StackPanel { Children.Count: > 0 } root && root.Children[0] is Panel actions)
+        {
+            foreach (var btn in actions.Children.OfType<Button>())
+            {
+                if (AutomationProperties.GetAutomationId(btn) == "preset.quick.create")
+                {
+                    btn.IsEnabled = canSave && state.Phase != QuickPresetPhase.Preparing && libraryError == null;
+                    break;
+                }
+            }
+        }
+    }
+
     private static TextBlock Text(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 4, 2, 4) };
     private static Button Button(string key, string id, Action action) => AdjustmentPresetPresentation.Button(key, id, action);
 }

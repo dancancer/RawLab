@@ -52,8 +52,11 @@ struct IOSCameraManualWiFiHandoff: Equatable {
     private static let control = CBUUID(string: "8000cc00-cc00-ffff-ffff-ffffffffffff")
     private static let pairing = CBUUID(string: "8000ee00-ee00-ffff-ffff-ffffffffffff")
     private static func characteristic(_ name: String) -> CBUUID { CBUUID(string: "0000\(name)-0000-1000-8000-00805f9b34fb") }
-    private static let maxSSIDReadAttempts = 8
-    private static let ssidReadRetryDelay: TimeInterval = 3
+    private static let ssidReadBackoffDelays: [TimeInterval] = [
+        0.5, 0.5, 1.0, 1.5, 2.0, 2.5,
+        3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+    ]
+    private static let maxSSIDReadAttempts = ssidReadBackoffDelays.count
     private static let sonyWiFiNotReadyATTCode = 0x9d
 
     func search() {
@@ -182,7 +185,8 @@ struct IOSCameraManualWiFiHandoff: Equatable {
             status = L10n.text("相机 Wi-Fi 正在启动，请稍候…")
         }
         let token = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.ssidReadRetryDelay) { [weak self, weak peripheral] in
+        let delay = Self.ssidReadBackoffDelays[min(max(attempt - 1, 0), Self.ssidReadBackoffDelays.count - 1)]
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak peripheral] in
             guard let self, let peripheral, self.generation == token, peripheral === self.peripheral,
                   (self.stage == .wifiStart || self.stage == .ssid),
                   let ssid = self.characteristics["cc06"] else { return }

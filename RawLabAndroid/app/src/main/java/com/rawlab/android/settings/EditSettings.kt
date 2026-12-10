@@ -74,6 +74,8 @@ data class EditSettings(
     val proRAWDecodeVersion: Int? = null,
     val opticalDiffusionJson: String? = null,
     val filmEmulsionJson: String? = null,
+    val localMasks: LocalMaskStackSettings = LocalMaskStackSettings(),
+    val spotHeal: SpotHealSettings = SpotHealSettings(),
 ) {
     init {
         val f = AdjustmentFieldSpec.Fields

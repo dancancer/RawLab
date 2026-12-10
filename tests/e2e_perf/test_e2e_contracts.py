@@ -201,8 +201,8 @@ class E2EContractsTests(unittest.TestCase):
         summary = doc["summary"]
         fields = doc["fields"]
 
-        self.assertEqual(summary["total_fields"], 118)
-        self.assertEqual(summary["transfer_fields"], 115)
+        self.assertEqual(summary["total_fields"], 120)
+        self.assertEqual(summary["transfer_fields"], 117)
         self.assertEqual(summary["local_only_fields"], 3)
         self.assertEqual(len(fields), summary["total_fields"])
         self.assertEqual(policy["max_divergent_fields"], 60)

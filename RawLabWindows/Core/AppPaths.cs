@@ -26,6 +26,7 @@ internal sealed class AppPaths
     internal string DiagnosticsDirectory => Path.Combine(Root, "Diagnostics");
     internal string AiDiagnosticsDirectory => Path.Combine(Root, "Diagnostics", "AI");
     internal string AiGpuPreferencesPath => Path.Combine(Root, "ai-gpu.json");
+    internal string InspectorPreferencesPath => Path.Combine(Root, "inspector-preferences.json");
     internal string LanguagePreferencePath => Path.Combine(Root, "language.txt");
     internal string FoldersPath => Path.Combine(Root, "folders.json");
     internal string RecentLooksPath => Path.Combine(Root, "recent-looks.json");

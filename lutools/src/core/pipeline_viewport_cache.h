@@ -2,6 +2,7 @@
 
 #include "core/pipeline.h"
 #include "core/pipeline_runtime.h"
+#include "core/wavelet_denoise.h"
 #include "sony2fuji/common.h"
 
 #include <cstdint>
@@ -24,6 +25,14 @@ struct PipelineViewportCache {
     Pipeline::ViewportRoiConfig viewportRoi{};
     Pipeline::ViewportRoiResult viewportRoiResult{};
     RoiGuideCache roiGuideCache{};
+    WaveletDenoiseAnalysisCache roiWaveletNativeAnalysis{};
+    WaveletDenoiseAnalysisCache roiWaveletScaledAnalysis{};
+
+    void clearRoiCaches() noexcept {
+        roiGuideCache = {};
+        roiWaveletNativeAnalysis.clear();
+        roiWaveletScaledAnalysis.clear();
+    }
 
     void clearViewportRawCache() noexcept {
         viewportRawCache.reset();

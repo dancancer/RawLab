@@ -222,6 +222,14 @@ internal class SonyCameraConnection internal constructor(
         const val MAX_GATT_CONNECT_ATTEMPTS = 3
         const val GATT_RETRY_BASE_DELAY_MS = 400L
         const val WIFI_FRESHNESS_US = 2_000_000L
+        internal val SSID_READ_BACKOFF_MS = longArrayOf(
+            500L, 500L, 1_000L, 1_500L, 2_000L, 2_500L,
+            3_000L, 3_000L, 3_000L, 3_000L, 3_000L, 3_000L,
+        )
+        internal val MAX_SSID_READ_ATTEMPTS = SSID_READ_BACKOFF_MS.size
+
+        internal fun ssidReadDelayMs(completedAttempts: Int): Long =
+            SSID_READ_BACKOFF_MS[completedAttempts.coerceIn(0, SSID_READ_BACKOFF_MS.lastIndex)]
 
         val CONTROL_SERVICE = UUID.fromString("8000cc00-cc00-ffff-ffff-ffffffffffff")
         val PAIRING_SERVICE = UUID.fromString("8000ee00-ee00-ffff-ffff-ffffffffffff")
@@ -825,6 +833,7 @@ internal class SonyCameraConnection internal constructor(
     private fun scheduleSSIDRead(source: GattHandle) {
         ssidReadRunnable?.let(platform::removeCallbacks)
         val current = generation
+        val delayMs = ssidReadDelayMs(readAttempts)
         ssidReadRunnable = Runnable {
             ssidReadRunnable = null
             if (current != generation || !isCurrentGatt(source)) return@Runnable
@@ -836,7 +845,7 @@ internal class SonyCameraConnection internal constructor(
                 return@Runnable
             }
             if (!read) fail(Failure.WIFI)
-        }.also { platform.postDelayed(it, 3_000L) }
+        }.also { platform.postDelayed(it, delayMs) }
     }
 
     private fun handleCharacteristicRead(
@@ -859,7 +868,7 @@ internal class SonyCameraConnection internal constructor(
             ),
         )
         if (status != BluetoothGatt.GATT_SUCCESS) {
-            if (key == SSID_CHARACTERISTIC && status == 157 && readAttempts < 8) {
+            if (key == SSID_CHARACTERISTIC && status == 157 && readAttempts < MAX_SSID_READ_ATTEMPTS) {
                 scheduleSSIDRead(source)
             } else {
                 fail(Failure.WIFI, "gatt read uuid=${shortUuid(key)} status=$status attempt=$readAttempts")

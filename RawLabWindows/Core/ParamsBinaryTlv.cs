@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace RawLab.Windows;
@@ -223,10 +224,18 @@ internal static class ParamsBinaryTlv
         HdrCamDevCameraProfilePath = 0x080B,
         HdrCamDevCameraProfileSha256 = 0x080C,
         HdrCamDevUseAi = 0x080D,
-        HdrCamDevProcessingVersion = 0x080E
+        HdrCamDevProcessingVersion = 0x080E,
+
+        // 0x0A00-0x0A1F: Wave 2 Local Masks & Spot Heal (SDR-only)
+        LocalMasks = 0x0A00,
+        SpotHeal = 0x0A01
     }
 
-    internal static bool IsHdrOnlyTag(Tag tag) => (ushort)tag >= 0x0700;
+    internal static bool IsHdrOnlyTag(Tag tag)
+    {
+        var raw = (ushort)tag;
+        return raw >= 0x0700 && raw <= 0x081F;
+    }
 
     internal static bool IsSdrOnlyTag(Tag tag)
     {
@@ -241,7 +250,8 @@ internal static class ParamsBinaryTlv
                (raw >= 0x0330 && raw <= 0x033B) ||
                (raw >= 0x0408 && raw <= 0x0416) ||
                (raw >= 0x0500 && raw <= 0x0508) ||
-               (raw >= 0x0610 && raw <= 0x0618);
+               (raw >= 0x0610 && raw <= 0x0618) ||
+               (raw >= 0x0A00 && raw <= 0x0A1F);
     }
 
     internal static bool IsIndividualHslTag(Tag tag)
@@ -436,6 +446,202 @@ internal static class ParamsBinaryTlv
             AddBlob(Tag.BwMixer, buf);
         }
 
+        private static void WriteU32(List<byte> buf, uint value)
+        {
+            Span<byte> tmp = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(tmp, value);
+            buf.AddRange(tmp);
+        }
+
+        private static void WriteF32(List<byte> buf, double value)
+        {
+            Span<byte> tmp = stackalloc byte[4];
+            BinaryPrimitives.WriteSingleLittleEndian(tmp, (float)value);
+            buf.AddRange(tmp);
+        }
+
+        private static void WriteF64(List<byte> buf, double value)
+        {
+            Span<byte> tmp = stackalloc byte[8];
+            BinaryPrimitives.WriteDoubleLittleEndian(tmp, value);
+            buf.AddRange(tmp);
+        }
+
+        private static void WriteLabel(List<byte> buf, string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                WriteU32(buf, 0u);
+                return;
+            }
+            var utf8 = Encoding.UTF8.GetBytes(value);
+            WriteU32(buf, checked((uint)utf8.Length));
+            buf.AddRange(utf8);
+        }
+
+        public void AddLocalMasks(LocalMaskStackSettings masks)
+        {
+            masks.Validate();
+            var buf = new List<byte>(256);
+            WriteU32(buf, 1u); // kLocalMasksBlobVersion
+            WriteU32(buf, checked((uint)masks.Layers.Count));
+            foreach (var layer in masks.Layers)
+            {
+                WriteLabel(buf, layer.Id);
+                WriteLabel(buf, layer.Name);
+                buf.Add((byte)((layer.Enabled ? 1 : 0) | (layer.Inverted ? 2 : 0)));
+                WriteF32(buf, layer.Amount);
+                WriteU32(buf, checked((uint)layer.Components.Count));
+                foreach (var comp in layer.Components)
+                {
+                    WriteLabel(buf, comp.Id);
+                    WriteU32(buf, (uint)comp.Kind);
+                    WriteU32(buf, (uint)comp.Op);
+                    buf.Add((byte)((comp.Enabled ? 1 : 0) | (comp.Inverted ? 2 : 0)));
+                    WriteF32(buf, comp.Opacity);
+                    switch (comp.Kind)
+                    {
+                        case LocalMaskComponentKind.LinearGradient:
+                        {
+                            var p = comp.Linear!;
+                            WriteF32(buf, p.Start.X);
+                            WriteF32(buf, p.Start.Y);
+                            WriteF32(buf, p.End.X);
+                            WriteF32(buf, p.End.Y);
+                            WriteF32(buf, p.Feather);
+                            break;
+                        }
+                        case LocalMaskComponentKind.RadialGradient:
+                        {
+                            var p = comp.Radial!;
+                            WriteF32(buf, p.Center.X);
+                            WriteF32(buf, p.Center.Y);
+                            WriteF32(buf, p.RadiusX);
+                            WriteF32(buf, p.RadiusY);
+                            WriteF32(buf, p.RotationDeg);
+                            WriteF32(buf, p.Feather);
+                            WriteF32(buf, p.Midpoint);
+                            break;
+                        }
+                        case LocalMaskComponentKind.Brush:
+                        {
+                            var p = comp.Brush!;
+                            WriteU32(buf, checked((uint)p.Strokes.Count));
+                            foreach (var s in p.Strokes)
+                            {
+                                WriteF32(buf, s.Radius);
+                                WriteF32(buf, s.Feather);
+                                WriteF32(buf, s.Flow);
+                                WriteF32(buf, s.Density);
+                                buf.Add((byte)((s.AutoMask ? 1 : 0) | (s.Erase ? 2 : 0)));
+                                WriteU32(buf, checked((uint)s.Points.Count));
+                                foreach (var pt in s.Points)
+                                {
+                                    WriteF32(buf, pt.X);
+                                    WriteF32(buf, pt.Y);
+                                }
+                            }
+                            break;
+                        }
+                        case LocalMaskComponentKind.LuminanceRange:
+                        {
+                            var p = comp.LuminanceRange!;
+                            WriteF32(buf, p.Low);
+                            WriteF32(buf, p.High);
+                            WriteF32(buf, p.LowFeather);
+                            WriteF32(buf, p.HighFeather);
+                            break;
+                        }
+                        case LocalMaskComponentKind.ColorRange:
+                        {
+                            var p = comp.ColorRange!;
+                            WriteF32(buf, p.SrcHue);
+                            WriteF32(buf, p.SrcSaturation);
+                            WriteF32(buf, p.SrcLuminance);
+                            WriteF32(buf, p.Range);
+                            WriteF32(buf, p.HueRange);
+                            WriteF32(buf, p.SatRange);
+                            WriteF32(buf, p.LumRange);
+                            break;
+                        }
+                        case LocalMaskComponentKind.LowSatProtect:
+                        {
+                            var p = comp.LowSatProtect!;
+                            WriteF32(buf, p.Threshold);
+                            WriteF32(buf, p.Feather);
+                            WriteF32(buf, p.Strength);
+                            break;
+                        }
+                    }
+                }
+                var a = layer.Adjustments;
+                WriteF32(buf, a.ExposureEv);
+                WriteF32(buf, a.Contrast);
+                WriteF32(buf, a.Highlights);
+                WriteF32(buf, a.Shadows);
+                WriteF32(buf, a.BlackPoint);
+                WriteF32(buf, a.WhitePoint);
+                WriteF32(buf, a.Temperature);
+                WriteF32(buf, a.Tint);
+                WriteF32(buf, a.Saturation);
+                WriteF32(buf, a.HueShift);
+                WriteF32(buf, a.Texture);
+                WriteF32(buf, a.Clarity);
+                WriteF32(buf, a.Dehaze);
+                WriteF32(buf, a.Sharpening);
+                WriteF32(buf, a.Denoise);
+                var isCustomCurve = a.ToneCurve.Mode == ToneCurveMode.Custom;
+                WriteU32(buf, isCustomCurve ? 1u : 0u);
+                var ptCount = isCustomCurve ? checked((uint)a.ToneCurve.Points.Count) : 0u;
+                WriteU32(buf, ptCount);
+                if (isCustomCurve)
+                {
+                    foreach (var pt in a.ToneCurve.Points)
+                    {
+                        WriteF64(buf, pt.X);
+                        WriteF64(buf, pt.Y);
+                    }
+                }
+            }
+            AddBlob(Tag.LocalMasks, CollectionsMarshal.AsSpan(buf));
+        }
+
+        public void AddSpotHeal(SpotHealSettings spot)
+        {
+            spot.Validate();
+            var buf = new List<byte>(128);
+            WriteU32(buf, 1u); // kSpotHealBlobVersion
+            WriteU32(buf, checked((uint)spot.Items.Count));
+            foreach (var item in spot.Items)
+            {
+                WriteLabel(buf, item.Id);
+                buf.Add((byte)item.Mode);
+                buf.Add((byte)item.Shape);
+                buf.Add((byte)item.SourceMode);
+                buf.Add((byte)(item.Enabled ? 1 : 0));
+                WriteF32(buf, item.Radius);
+                WriteF32(buf, item.Feather);
+                WriteF32(buf, item.Opacity);
+                WriteF32(buf, item.Target.X);
+                WriteF32(buf, item.Target.Y);
+                var src = item.Source ?? new SpotHealPoint(0.5, 0.5);
+                WriteF32(buf, src.X);
+                WriteF32(buf, src.Y);
+                var pts = item.Shape == SpotHealShape.Stroke ? item.Points : null;
+                var count = pts != null ? checked((uint)pts.Count) : 0u;
+                WriteU32(buf, count);
+                if (pts != null)
+                {
+                    foreach (var pt in pts)
+                    {
+                        WriteF32(buf, pt.X);
+                        WriteF32(buf, pt.Y);
+                    }
+                }
+            }
+            AddBlob(Tag.SpotHeal, CollectionsMarshal.AsSpan(buf));
+        }
+
         public void AddWavelet(DenoiseSettings wavelet)
         {
             Span<byte> buf = stackalloc byte[16];
@@ -620,7 +826,9 @@ internal static class ParamsBinaryTlv
         float DefringePurpleHue,
         float DefringeGreenAmount,
         float DefringeGreenHue,
-        uint OutputSharpening)
+        uint OutputSharpening,
+        LocalMaskStackSettings LocalMasks,
+        SpotHealSettings SpotHeal)
     {
         public static SdrSnapshot FromSdr(
             Adjustments settings,
@@ -644,6 +852,10 @@ internal static class ParamsBinaryTlv
             var bwMixer = settings.BwMixer;
             var sharpenV2 = settings.SharpenV2;
             var filmOptics = settings.FilmOptics;
+            var localMasks = settings.LocalMasks.Copy();
+            localMasks.Validate();
+            var spotHeal = settings.SpotHeal.Copy();
+            spotHeal.Validate();
 
             var rasterRelativeActive = isRaster && settings.MasterRecipeID == null &&
                 (settings[Parameter.Temperature] != 6500 || settings[Parameter.Tint] != 0);
@@ -653,7 +865,8 @@ internal static class ParamsBinaryTlv
                 !bwMixer.IsDefault || !sharpenV2.IsDefault || !filmOptics.IsDefault ||
                 atmosphere.Texture != 0 || effects.GrainToneCurve != RawLab.Windows.GrainToneCurve.Legacy ||
                 effects.GrainFormatPreset != RawLab.Windows.GrainFormatPreset.Custom || settings.Lens.HasDefringeSettings;
-            uint schemaVersion = hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
+            var hasV22Features = !localMasks.IsDefault || !spotHeal.IsDefault;
+            uint schemaVersion = hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
             uint exposureMode = isRaster
                 ? 2u
@@ -823,7 +1036,9 @@ internal static class ParamsBinaryTlv
                 DefringePurpleHue: (float)settings.Lens.DefringePurpleHue,
                 DefringeGreenAmount: (float)settings.Lens.DefringeGreenAmount,
                 DefringeGreenHue: (float)settings.Lens.DefringeGreenHue,
-                OutputSharpening: (uint)outputSharpening);
+                OutputSharpening: (uint)outputSharpening,
+                LocalMasks: localMasks,
+                SpotHeal: spotHeal);
         }
 
         public bool CanPatchFrom(SdrSnapshot previous)
@@ -947,6 +1162,8 @@ internal static class ParamsBinaryTlv
             fb.AddF32(Tag.DefringePurpleHue, DefringePurpleHue);
             fb.AddF32(Tag.DefringeGreenAmount, DefringeGreenAmount);
             fb.AddF32(Tag.DefringeGreenHue, DefringeGreenHue);
+            if (!LocalMasks.IsDefault) fb.AddLocalMasks(LocalMasks);
+            if (!SpotHeal.IsDefault) fb.AddSpotHeal(SpotHeal);
             return fb.Build();
         }
 
@@ -1086,6 +1303,16 @@ internal static class ParamsBinaryTlv
             if (DefringePurpleHue != prev.DefringePurpleHue) fb.AddF32(Tag.DefringePurpleHue, DefringePurpleHue);
             if (DefringeGreenAmount != prev.DefringeGreenAmount) fb.AddF32(Tag.DefringeGreenAmount, DefringeGreenAmount);
             if (DefringeGreenHue != prev.DefringeGreenHue) fb.AddF32(Tag.DefringeGreenHue, DefringeGreenHue);
+            if (!LocalMasks.Equals(prev.LocalMasks))
+            {
+                if (LocalMasks.IsDefault) fb.AddNull(Tag.LocalMasks, ValueType.Blob);
+                else fb.AddLocalMasks(LocalMasks);
+            }
+            if (!SpotHeal.Equals(prev.SpotHeal))
+            {
+                if (SpotHeal.IsDefault) fb.AddNull(Tag.SpotHeal, ValueType.Blob);
+                else fb.AddSpotHeal(SpotHeal);
+            }
             return fb.Build();
         }
     }

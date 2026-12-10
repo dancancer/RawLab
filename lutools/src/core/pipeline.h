@@ -287,6 +287,7 @@ public:
     // X3F per-pipeline state (pipeline_x3f.cpp)
     static bool isNormalX3f(const char* inputPath, X3fMode mode);
     RenderStatus setX3fMode(X3fMode mode);
+    void clearX3fError() noexcept;
     const std::string& x3fError() const noexcept;
 
     // Lens per-pipeline state & inspection (pipeline_lens.cpp)
@@ -423,6 +424,34 @@ public:
         ProcessingMigrationResult& outResult
     );
 
+    void clearViewportRawCache() noexcept;
+    void releaseWorkspaces() noexcept;
+    void releaseCaches() noexcept;
+
+    struct MaskOverlayOptions {
+        int32_t layerIndex = -1;
+        const char* layerId = nullptr;
+        float opacity = 1.0f;
+        float tintR = 0.0f;
+        float tintG = 0.0f;
+        float tintB = 0.0f;
+        bool applyGeometry = true;
+    };
+    struct MaskOverlayBaseView {
+        const void* data = nullptr;
+        size_t sizeBytes = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t strideBytes = 0;
+        PixelBufferFormat format = PixelBufferFormat::RGBA8;
+    };
+    RenderStatus renderMaskOverlayWithOptions(
+        const RenderExecutionOptions& options,
+        const MaskOverlayOptions& overlayOptions,
+        const MaskOverlayBaseView* baseImage,
+        OwnedPixelBuffer& outOverlay
+    );
+
 private:
     friend class PipelineRenderEngine;
 
@@ -441,6 +470,11 @@ private:
         MigrationFrame* migrationFrame = nullptr,
         ImageData* outImage = nullptr
     );
+
+    // pipeline_helpers.cpp / pipeline_raw.cpp / pipeline_io.cpp cache lifecycle
+    uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
+    uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
+    void syncSourceIdentityKey(uint64_t key);
 
     // pipeline_raw.cpp
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;
@@ -504,7 +538,6 @@ private:
         float exposure,
         const RGB& wb
     );
-    void clearViewportRawCache() noexcept;
 
     // pipeline_ai.cpp
     RenderStatus recordAiError(RenderStatus status, const char* message) noexcept;

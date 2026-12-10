@@ -1017,7 +1017,7 @@ struct Sony2FujiProcessor {
         init(_ check: @escaping () -> Bool) { self.check = check }
     }
 
-    private func withSessionCancellation<T>(
+    func withSessionCancellation<T>(
         _ session: OpaquePointer,
         cancelled: () -> Bool,
         body: (() -> Bool) throws -> T

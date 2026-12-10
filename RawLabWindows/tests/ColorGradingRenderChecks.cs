@@ -53,6 +53,7 @@ internal static class ColorGradingRenderChecks
             var recipeFile=Path.Combine(output,name+".json");File.WriteAllText(recipeFile,recipe);
             var start=new ProcessStartInfo(cli){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
             start.ArgumentList.Add("--recipe");start.ArgumentList.Add(recipeFile);
+            start.ArgumentList.Add("--gpu");start.ArgumentList.Add("off");
             using var process=Process.Start(start)!;
             var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
             if(!process.WaitForExit(60000)) { process.Kill(true);throw new TimeoutException("Grading recipe CLI timeout"); }
@@ -92,6 +93,8 @@ internal static class ColorGradingRenderChecks
         var v2Psi = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardError = true };
         v2Psi.ArgumentList.Add("--recipe");
         v2Psi.ArgumentList.Add(v2RecipePath);
+        v2Psi.ArgumentList.Add("--gpu");
+        v2Psi.ArgumentList.Add("off");
         using (var v2Proc = Process.Start(v2Psi)!)
         {
             var v2Err = v2Proc.StandardError.ReadToEndAsync();

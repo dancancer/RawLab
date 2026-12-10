@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-The current release is [v0.14.1, build 27](releases/v0.14/v0.14.1.md).
+The current release is [v0.16.0, build 30](releases/v0.16/v0.16.0.md).
 The [GitHub release record](https://github.com/dancancer/RawLab/releases) owns
 published packages, checksums and package provenance.
 
@@ -37,7 +37,7 @@ published packages, checksums and package provenance.
 - [Sony Wi-Fi photo transfer design](design/camera-transfer/sony-wifi-design.md), [experimental desktop tool](../tools/camera-transfer/README.md) and camera vendor SDK survey (`docs/design/camera-transfer/vendor-sdk-survey.md` in git history `079a60a7b`): Sony α7C II protocol and macOS import experiment; other platforms and brands remain outside the implementation
 - UI/UX interaction contract (`docs/design/editor-workspace/ui-ux-interaction-contract.md` in git history `079a60a7b`): scope summaries, quick presets, one-action export, adaptive workspace and look browsing; iteration record (`docs/archive/integration/ui-ux-optimization-20261030.md` in git history `079a60a7b`)
 - Edited-photo markers and previews (`docs/design/editor-workspace/edited-photo-previews.md` in git history `079a60a7b`): four-platform pencil markers, saved-effect thumbnails, mobile filters and iOS Recently Opened
-- [Product scope](../PRODUCT.md), [desktop design](../DESIGN.md) and product roadmap (`docs/architecture/roadmap.md` in git history `079a60a7b`)
+- [Product scope](../PRODUCT.md), [desktop design](../DESIGN.md) and [product roadmap](architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`)
 - Maintained design assets (`docs/design/README.md` in git history `079a60a7b`), including the four-platform app prototype and coverage (`docs/design/editor-workspace/README.md` in git history `079a60a7b`)
 - Iteration requirements (`docs/design/editing-iteration/requirements.md` in git history `079a60a7b`) and technical design (`docs/design/editing-iteration/technical-design.md` in git history `079a60a7b`): phase-one remaining work, all of phase two and desktop updates
 - Workspace sub-requirements (`docs/design/editor-workspace/requirements.md` in git history `079a60a7b`) and native sub-design (`docs/design/editor-workspace/technical-design.md` in git history `079a60a7b`), ITER-02 based on the r4 four-platform prototype
@@ -56,6 +56,8 @@ deliverables.
 
 | Release line | Notes and source instructions |
 | --- | --- |
+| 0.16 | [0.16.0](releases/v0.16/v0.16.0.md) |
+| 0.15 | [0.15.1](releases/v0.15/v0.15.1.md); [0.15.0](releases/v0.15/v0.15.0.md) |
 | 0.14 | [0.14.1](releases/v0.14/v0.14.1.md); [0.14.0](releases/v0.14/v0.14.0.md) |
 | 0.13 | [0.13.0](releases/v0.13/v0.13.0.md) |
 | 0.12 | [0.12.1](releases/v0.12/v0.12.1.md); [0.12.0](releases/v0.12/v0.12.0.md) |

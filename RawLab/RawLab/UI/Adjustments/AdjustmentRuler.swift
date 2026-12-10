@@ -265,8 +265,8 @@ final class AdjustmentRulerView: UIView, UIGestureRecognizerDelegate {
             }
             if let defaultValue {
                 let origin = inset + CGFloat(scale.position(for: defaultValue)) * width
-                context.setStrokeColor(tintColor.cgColor); context.setLineWidth(2)
-                context.move(to: CGPoint(x: origin, y: y)); context.addLine(to: CGPoint(x: x, y: y)); context.strokePath()
+                context.setFillColor(UIColor.secondaryLabel.cgColor)
+                context.fillEllipse(in: CGRect(x: origin - 2, y: y - 2, width: 4, height: 4))
             }
             context.setFillColor(UIColor.label.cgColor)
             context.fillEllipse(in: CGRect(x: x - 7, y: y - 7, width: 14, height: 14))
@@ -282,12 +282,6 @@ final class AdjustmentRulerView: UIView, UIGestureRecognizerDelegate {
             context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: baseline + 7),
                                        end: CGPoint(x: bounds.width, y: baseline + 7), options: [])
             context.restoreGState()
-        }
-        if let defaultValue {
-            let origin = viewport.fraction(for: scale.position(for: defaultValue)) * bounds.width
-            let lower = max(0, min(origin, indicator)), upper = min(bounds.width, max(origin, indicator))
-            context.setFillColor(tintColor.withAlphaComponent(0.25).cgColor)
-            context.fill(CGRect(x: lower, y: baseline + 2, width: max(0, upper - lower), height: 2))
         }
         let font = UIFont.preferredFont(forTextStyle: .caption2)
         var lastLabelRight = -Double.infinity

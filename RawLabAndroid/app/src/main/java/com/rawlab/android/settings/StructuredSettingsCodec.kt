@@ -83,6 +83,8 @@ internal object StructuredSettingsCodec {
         })
         s.opticalDiffusionJson?.let { value.put("opticalDiffusion", JSONObject(it)) }
         s.filmEmulsionJson?.let { value.put("filmEmulsion", JSONObject(it)) }
+        if (!s.localMasks.isDefault) value.put("localMasks", LocalMaskSpotHealJson.encodeLocalMasksJson(s.localMasks))
+        if (!s.spotHeal.isDefault) value.put("spotHeal", LocalMaskSpotHealJson.encodeSpotHealJson(s.spotHeal))
         return "v3:" + JSONObject().put("format", format).put("version", 3).put("settings", value).toString()
     }
 
@@ -99,7 +101,7 @@ internal object StructuredSettingsCodec {
         val s = root.getJSONObject("settings").keysWithOptional(
             setOf("colorGrading", "curve", "atmosphere", "masterRecipeSettingsVersion", "hdr", "sdrSnapshot", "x3fMode", "proRAWDecodeVersion",
                 "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-                "opticalDiffusion", "filmEmulsion"),
+                "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal"),
             "film", "strength", "exposure", "exposureMode", "highlights",
             "shadows", "contrast", "toneCurve", "saturation", "sharpening", "customWb", "temperature", "tint",
             "recipeID", "displayChromaDenoise", "hsl", "tone", "denoise", "effects", "lens", "geometry", "processing")
@@ -166,7 +168,9 @@ internal object StructuredSettingsCodec {
             hdr = hdr, sdrSnapshot = sdrSnapshot,
             proRAWDecodeVersion = if (s.has("proRAWDecodeVersion") && !s.isNull("proRAWDecodeVersion")) s.integer("proRAWDecodeVersion") else null,
             opticalDiffusionJson = optionalAnalogObjectJson(s, "opticalDiffusion"),
-            filmEmulsionJson = optionalAnalogObjectJson(s, "filmEmulsion"))
+            filmEmulsionJson = optionalAnalogObjectJson(s, "filmEmulsion"),
+            localMasks = if (s.has("localMasks")) LocalMaskSpotHealJson.decodeLocalMasksJson(s.getJSONObject("localMasks")) else LocalMaskStackSettings(),
+            spotHeal = if (s.has("spotHeal")) LocalMaskSpotHealJson.decodeSpotHealJson(s.getJSONObject("spotHeal")) else SpotHealSettings())
     }
 
     private fun optionalAnalogObjectJson(s: JSONObject, key: String): String? {

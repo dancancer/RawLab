@@ -43,6 +43,7 @@ namespace {
 constexpr uint64_t kMaxDisplayPixels = 128000000ull;
 constexpr size_t kMetadataChunkLimit = 16u * 1024u * 1024u;
 constexpr size_t kAlphaTileBytes = 4u * 1024u * 1024u;
+constexpr uint64_t kMaxInMemoryRasterBytes = 32ull * 1024ull * 1024ull;
 
 class StatusError final : public std::exception {
 public:
@@ -127,16 +128,32 @@ private:
 
 class BinaryReader final {
 public:
-    explicit BinaryReader(const std::wstring& path) : file_(path, std::ios::binary) {
+    BinaryReader(const uint8_t* data, size_t size) : memory_(data), size_(data ? size : 0) {}
+
+    explicit BinaryReader(const std::wstring& path) : streamBuf_(64u * 1024u) {
+        file_.rdbuf()->pubsetbuf(streamBuf_.data(), static_cast<std::streamsize>(streamBuf_.size()));
+        file_.open(path, std::ios::binary | std::ios::ate);
         if (!file_) fail(sony2fuji::RenderStatus::IoError);
+        const auto end = file_.tellg();
+        if (end < 0) fail(sony2fuji::RenderStatus::ProcessingError);
+        size_ = static_cast<uint64_t>(end);
+        file_.seekg(0, std::ios::beg);
+        if (!file_) fail(sony2fuji::RenderStatus::ProcessingError);
     }
 
     void readExact(void* destination, size_t size) {
-        if (size > static_cast<size_t>(std::numeric_limits<std::streamsize>::max()))
+        if (size > size_ - position_ ||
+            size > static_cast<size_t>(std::numeric_limits<std::streamsize>::max()))
             fail(sony2fuji::RenderStatus::ProcessingError);
+        if (memory_) {
+            if (size > 0) std::memcpy(destination, memory_ + position_, size);
+            position_ += size;
+            return;
+        }
         file_.read(static_cast<char*>(destination), static_cast<std::streamsize>(size));
         if (!file_ || file_.gcount() != static_cast<std::streamsize>(size))
             fail(sony2fuji::RenderStatus::ProcessingError);
+        position_ += size;
     }
 
     uint8_t readByte() {
@@ -159,18 +176,65 @@ public:
     }
 
     void skip(uint64_t size) {
-        std::array<char, 64u * 1024u> bytes{};
-        while (size != 0) {
-            const auto count = static_cast<std::streamsize>(std::min<uint64_t>(size, bytes.size()));
-            file_.read(bytes.data(), count);
-            if (!file_ || file_.gcount() != count) fail(sony2fuji::RenderStatus::ProcessingError);
-            size -= static_cast<uint64_t>(count);
-        }
+        if (size > size_ - position_) fail(sony2fuji::RenderStatus::ProcessingError);
+        if (size == 0) return;
+        position_ += size;
+        if (memory_) return;
+        if (!file_.seekg(static_cast<std::streamoff>(position_), std::ios::beg))
+            fail(sony2fuji::RenderStatus::ProcessingError);
     }
 
 private:
+    const uint8_t* memory_ = nullptr;
+    std::vector<char> streamBuf_;
     std::ifstream file_;
+    uint64_t size_ = 0;
+    uint64_t position_ = 0;
 };
+
+bool tryReadSmallFileSequential(const std::wstring& path, std::vector<uint8_t>& outBytes) {
+    outBytes.clear();
+    HANDLE handle = CreateFileW(
+        path.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    struct HandleGuard {
+        HANDLE value;
+        ~HandleGuard() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+    } guard{handle};
+
+    if (GetFileType(handle) != FILE_TYPE_DISK) return false;
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(handle, &fileSize) || fileSize.QuadPart < 0 ||
+        static_cast<uint64_t>(fileSize.QuadPart) > kMaxInMemoryRasterBytes) {
+        return false;
+    }
+
+    const size_t total = static_cast<size_t>(fileSize.QuadPart);
+    outBytes.resize(total);
+    size_t offset = 0;
+    while (offset < total) {
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(1024u * 1024u, total - offset));
+        DWORD readBytes = 0;
+        if (!ReadFile(handle, outBytes.data() + offset, chunk, &readBytes, nullptr) || readBytes == 0) {
+            outBytes.clear();
+            return false;
+        }
+        offset += readBytes;
+    }
+    uint8_t extraByte = 0;
+    DWORD extraRead = 0;
+    if (!ReadFile(handle, &extraByte, 1, &extraRead, nullptr) || extraRead != 0) {
+        outBytes.clear();
+        return false;
+    }
+    return true;
+}
 
 // 标识符可能内含 '\0'（如 "Exif\0\0"），长度必须显式传入，不能用 strlen。
 bool equalBytes(const uint8_t* data, size_t size, const char* value, size_t length) {
@@ -259,8 +323,7 @@ void mergeOrientation(MetadataInfo& info, const std::optional<uint32_t>& value) 
     }
 }
 
-void scanPng(const std::wstring& path, MetadataInfo& info) {
-    BinaryReader reader(path);
+void scanPng(BinaryReader& reader, MetadataInfo& info) {
     static constexpr uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
     uint8_t actualSignature[sizeof(signature)]{};
     reader.readExact(actualSignature, sizeof(actualSignature));
@@ -350,8 +413,7 @@ void scanPng(const std::wstring& path, MetadataInfo& info) {
         fail(sony2fuji::RenderStatus::Unsupported);
 }
 
-void scanJpeg(const std::wstring& path, MetadataInfo& info) {
-    BinaryReader reader(path);
+void scanJpeg(BinaryReader& reader, const std::wstring& path, const std::vector<uint8_t>* inMemory, MetadataInfo& info) {
     if (reader.readByte() != 0xff || reader.readByte() != 0xd8)
         fail(sony2fuji::RenderStatus::ProcessingError);
     size_t metadataBytes = 0;
@@ -364,7 +426,10 @@ void scanJpeg(const std::wstring& path, MetadataInfo& info) {
         while (marker == 0xff) marker = reader.readByte();
         if (marker == 0xda || marker == 0xd9) {
             if (!seenFrame) fail(sony2fuji::RenderStatus::ProcessingError);
-            if (primaryGainMap && sony2fuji::jpegHasSecondaryStream(std::filesystem::path(path)))
+            const bool hasSecondary = inMemory
+                ? sony2fuji::jpegHasSecondaryStream(inMemory->data(), inMemory->size())
+                : sony2fuji::jpegHasSecondaryStream(std::filesystem::path(path));
+            if (primaryGainMap && hasSecondary)
                 fail(sony2fuji::RenderStatus::Unsupported);
             return;
         }
@@ -512,18 +577,7 @@ bool hasSigmaTIFFPreview(const sony2fuji::tiff::Reader& reader,
         std::abs(aspectDifference) <= static_cast<int64_t>(std::max(primaryWidth, primaryHeight));
 }
 
-void scanTiff(const std::wstring& path, MetadataInfo& info) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) fail(sony2fuji::RenderStatus::IoError);
-    file.seekg(0, std::ios::end);
-    const auto end = file.tellg();
-    if (end < 0) fail(sony2fuji::RenderStatus::ProcessingError);
-    const uint64_t fileSize = static_cast<uint64_t>(end);
-    if (fileSize > std::numeric_limits<size_t>::max())
-        fail(sony2fuji::RenderStatus::ProcessingError);
-    file.seekg(0, std::ios::beg);
-
-    sony2fuji::tiff::Reader reader(file, static_cast<size_t>(fileSize));
+void scanTiffReader(sony2fuji::tiff::Reader& reader, uint64_t fileSize, MetadataInfo& info) {
     uint32_t ifdOffset = 0;
     if (!reader.header(ifdOffset)) {
         if (reader.magic() == 43) fail(sony2fuji::RenderStatus::Unsupported);
@@ -658,10 +712,29 @@ void scanTiff(const std::wstring& path, MetadataInfo& info) {
         info.sigmaTIFFPreview = true;
 }
 
+void scanTiff(const std::wstring& path, MetadataInfo& info) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) fail(sony2fuji::RenderStatus::IoError);
+    file.seekg(0, std::ios::end);
+    const auto end = file.tellg();
+    if (end < 0) fail(sony2fuji::RenderStatus::ProcessingError);
+    const uint64_t fileSize = static_cast<uint64_t>(end);
+    if (fileSize > std::numeric_limits<size_t>::max())
+        fail(sony2fuji::RenderStatus::ProcessingError);
+    file.seekg(0, std::ios::beg);
+
+    sony2fuji::tiff::Reader reader(file, static_cast<size_t>(fileSize));
+    scanTiffReader(reader, fileSize, info);
+}
+
+void scanTiff(const uint8_t* data, size_t size, MetadataInfo& info) {
+    sony2fuji::tiff::Reader reader(data, size);
+    scanTiffReader(reader, size, info);
+}
+
 enum class ContainerKind { Jpeg, Png, Tiff, Heif };
 
-ContainerKind containerKind(const std::wstring& path) {
-    BinaryReader reader(path);
+ContainerKind containerKind(BinaryReader& reader) {
     std::array<uint8_t, 12> header{};
     reader.readExact(header.data(), header.size());
     static constexpr uint8_t png[] = {137, 80, 78, 71, 13, 10, 26, 10};
@@ -1008,14 +1081,43 @@ WICBitmapTransformOptions transformForOrientation(uint32_t orientation) {
 }
 
 struct PreparedImage {
+    // 成员按逆序析构：backingBytes 必须晚于 backingStream 和 oriented 释放。
+    std::vector<uint8_t> backingBytes;
+    ComPtr<IWICStream> backingStream;
     ComPtr<IWICBitmapSource> oriented;
     UINT orientedWidth = 0;
     UINT orientedHeight = 0;
+    UINT sourceOrientedWidth = 0;
+    UINT sourceOrientedHeight = 0;
     bool sixteenBit = false;
 };
 
-PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* originalPath) {
-    auto decoded = sony2fuji::hdr::decodeSDRHEIFFile(originalPath);
+void computeScaledDimensions(UINT sourceWidth, UINT sourceHeight, uint32_t edge, UINT* width, UINT* height) {
+    if (!width || !height) fail(sony2fuji::RenderStatus::InvalidArgument);
+    if (edge == 0 || edge >= std::max(sourceWidth, sourceHeight)) {
+        *width = sourceWidth;
+        *height = sourceHeight;
+        return;
+    }
+    const auto longEdge = static_cast<uint64_t>(std::max(sourceWidth, sourceHeight));
+    const auto shortEdge = static_cast<uint64_t>(std::min(sourceWidth, sourceHeight));
+    const auto scaledShort = std::max<uint64_t>(1,
+        (shortEdge * edge + longEdge / 2) / longEdge);
+    if (sourceWidth >= sourceHeight) {
+        *width = edge;
+        *height = static_cast<UINT>(scaledShort);
+    } else {
+        *width = static_cast<UINT>(scaledShort);
+        *height = edge;
+    }
+}
+
+PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* originalPath,
+                               std::vector<uint8_t>* preloadedBytes = nullptr) {
+    auto decoded = preloadedBytes
+        ? sony2fuji::hdr::decodeSDRHEIFBytes(preloadedBytes->data(), preloadedBytes->size())
+        : sony2fuji::hdr::decodeSDRHEIFFile(originalPath);
+    if (preloadedBytes) std::vector<uint8_t>().swap(*preloadedBytes);
     if (!decoded.width || !decoded.height ||
         decoded.width > UINT32_MAX / 4u ||
         static_cast<uint64_t>(decoded.width) > kMaxDisplayPixels / decoded.height)
@@ -1034,33 +1136,75 @@ PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* original
     std::vector<uint8_t>().swap(decoded.pixels);
     result.orientedWidth = decoded.width;
     result.orientedHeight = decoded.height;
+    result.sourceOrientedWidth = decoded.width;
+    result.sourceOrientedHeight = decoded.height;
     checkHr(bitmap.As(&result.oriented));
     return result;
 }
 
 PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path,
-                           const char* originalPath) {
+                           const char* originalPath, uint32_t previewEdge = 0) {
     requireRegularFile(path);
     const auto extension = lowerExtension(originalPath);
     if (knownUnsupportedExtension(extension))
         fail(sony2fuji::RenderStatus::Unsupported);
 
-    const auto kind = containerKind(path);
-    if (kind == ContainerKind::Heif)
-        return prepareHeifImage(factory, originalPath);
-    MetadataInfo metadata;
-    if (kind == ContainerKind::Png) scanPng(path, metadata);
-    if (kind == ContainerKind::Jpeg) {
-        scanJpeg(path, metadata);
-        const int mpfCount = sony2fuji::inspectSdrJpegMpf(path);
-        if (mpfCount < 0) fail(sony2fuji::RenderStatus::Unsupported);
-        if (mpfCount) metadata.jpegImageCount = static_cast<uint32_t>(mpfCount);
-    }
-    if (kind == ContainerKind::Tiff) scanTiff(path, metadata);
+    std::vector<uint8_t> memoryBytes;
+    const bool hasMemoryBytes = tryReadSmallFileSequential(path, memoryBytes);
 
+    ContainerKind kind;
+    if (hasMemoryBytes) {
+        BinaryReader kindReader(memoryBytes.data(), memoryBytes.size());
+        kind = containerKind(kindReader);
+    } else {
+        BinaryReader kindReader(path);
+        kind = containerKind(kindReader);
+    }
+    if (kind == ContainerKind::Heif) {
+        return prepareHeifImage(factory, originalPath, hasMemoryBytes ? &memoryBytes : nullptr);
+    }
+    MetadataInfo metadata;
+    if (kind == ContainerKind::Png) {
+        if (hasMemoryBytes) {
+            BinaryReader pngReader(memoryBytes.data(), memoryBytes.size());
+            scanPng(pngReader, metadata);
+        } else {
+            BinaryReader pngReader(path);
+            scanPng(pngReader, metadata);
+        }
+    }
+    if (kind == ContainerKind::Jpeg) {
+        if (hasMemoryBytes) {
+            BinaryReader jpegReader(memoryBytes.data(), memoryBytes.size());
+            scanJpeg(jpegReader, path, &memoryBytes, metadata);
+            const int mpfCount = sony2fuji::inspectSdrJpegMpf(memoryBytes.data(), memoryBytes.size());
+            if (mpfCount < 0) fail(sony2fuji::RenderStatus::Unsupported);
+            if (mpfCount) metadata.jpegImageCount = static_cast<uint32_t>(mpfCount);
+        } else {
+            BinaryReader jpegReader(path);
+            scanJpeg(jpegReader, path, nullptr, metadata);
+            const int mpfCount = sony2fuji::inspectSdrJpegMpf(path);
+            if (mpfCount < 0) fail(sony2fuji::RenderStatus::Unsupported);
+            if (mpfCount) metadata.jpegImageCount = static_cast<uint32_t>(mpfCount);
+        }
+    }
+    if (kind == ContainerKind::Tiff) {
+        if (hasMemoryBytes) scanTiff(memoryBytes.data(), memoryBytes.size(), metadata);
+        else scanTiff(path, metadata);
+    }
+
+    ComPtr<IWICStream> memoryStream;
     ComPtr<IWICBitmapDecoder> decoder;
-    checkHr(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-        WICDecodeMetadataCacheOnDemand, &decoder));
+    if (hasMemoryBytes) {
+        checkHr(factory->CreateStream(&memoryStream));
+        checkHr(memoryStream->InitializeFromMemory(memoryBytes.data(),
+            static_cast<DWORD>(memoryBytes.size())));
+        checkHr(factory->CreateDecoderFromStream(memoryStream.Get(), nullptr,
+            WICDecodeMetadataCacheOnDemand, &decoder));
+    } else {
+        checkHr(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+            WICDecodeMetadataCacheOnDemand, &decoder));
+    }
     GUID container{};
     checkHr(decoder->GetContainerFormat(&container));
     if (containerKind(container) != kind) fail(sony2fuji::RenderStatus::Unsupported);
@@ -1080,12 +1224,38 @@ PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path
     const auto colors = getColorSource(factory, frame.Get(), metadata.colorProfileMarker);
     validateAlpha(frame.Get(), description);
 
+    const bool swapAxes = metadata.orientation >= 5 && metadata.orientation <= 8;
+    const UINT fullOrientedWidth = swapAxes ? description.height : description.width;
+    const UINT fullOrientedHeight = swapAxes ? description.width : description.height;
+    if (fullOrientedWidth == 0 || fullOrientedHeight == 0 ||
+        static_cast<uint64_t>(fullOrientedWidth) > kMaxDisplayPixels / fullOrientedHeight ||
+        fullOrientedWidth > UINT32_MAX / (description.sixteenBit ? 8u : 4u)) {
+        fail(sony2fuji::RenderStatus::Unsupported);
+    }
+
+    // 对高分辨率无 Alpha 8-bit JPEG 预览，将 WIC 缩放直接挂在 FrameDecode 上，
+    // 让 WIC JPEG 解码器走原生 DCT 降采样解码；小尺寸图像直接全图解码以避免 MCU 边缘填充量化偏差。
+    ComPtr<IWICBitmapSource> decodeSource = frame;
+    if (previewEdge > 0 && kind == ContainerKind::Jpeg && !description.sixteenBit &&
+        std::min(description.width, description.height) >= 512 &&
+        description.format != SourceFormat::Rgba32 && description.format != SourceFormat::Rgba64 &&
+        static_cast<uint64_t>(previewEdge) * 2ull <= static_cast<uint64_t>(std::max(fullOrientedWidth, fullOrientedHeight))) {
+        UINT scaledOrientedW = 0, scaledOrientedH = 0;
+        computeScaledDimensions(fullOrientedWidth, fullOrientedHeight, previewEdge, &scaledOrientedW, &scaledOrientedH);
+        const UINT preRotateW = swapAxes ? scaledOrientedH : scaledOrientedW;
+        const UINT preRotateH = swapAxes ? scaledOrientedW : scaledOrientedH;
+        ComPtr<IWICBitmapScaler> preScaler;
+        checkHr(factory->CreateBitmapScaler(&preScaler));
+        checkHr(preScaler->Initialize(frame.Get(), preRotateW, preRotateH, WICBitmapInterpolationModeFant));
+        checkHr(preScaler.As(&decodeSource));
+    }
+
     const auto& targetFormat = description.sixteenBit ? GUID_WICPixelFormat64bppRGBA : GUID_WICPixelFormat32bppRGBA;
     ComPtr<IWICBitmapSource> colorSource;
     if (!colors.transformToSrgb || description.sixteenBit) {
         ComPtr<IWICFormatConverter> converter;
         checkHr(factory->CreateFormatConverter(&converter));
-        checkHr(converter->Initialize(frame.Get(), targetFormat,
+        checkHr(converter->Initialize(decodeSource.Get(), targetFormat,
             WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom));
         checkHr(converter.As(&colorSource));
     }
@@ -1096,9 +1266,21 @@ PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path
         checkHr(destination->InitializeFromExifColorSpace(1));
         ComPtr<IWICColorTransform> transform;
         checkHr(factory->CreateColorTransformer(&transform));
-        // WIC 色彩转换支持 RGBA64，却不保证支持解码器的 RGB48；先无损统一格式。
-        checkHr(transform->Initialize(description.sixteenBit ? colorSource.Get() : frame.Get(),
-            colors.context.Get(), destination.Get(), targetFormat));
+        // WIC 色彩转换支持 RGBA64，却不保证支持解码器/缩放器的任意像素格式；若直接初始化失败则先无损统一格式。
+        HRESULT transformHr = transform->Initialize(
+            description.sixteenBit ? colorSource.Get() : decodeSource.Get(),
+            colors.context.Get(), destination.Get(), targetFormat);
+        if (FAILED(transformHr) && !description.sixteenBit) {
+            ComPtr<IWICFormatConverter> preConverter;
+            checkHr(factory->CreateFormatConverter(&preConverter));
+            checkHr(preConverter->Initialize(decodeSource.Get(), GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom));
+            transform.Reset();
+            checkHr(factory->CreateColorTransformer(&transform));
+            transformHr = transform->Initialize(preConverter.Get(),
+                colors.context.Get(), destination.Get(), targetFormat);
+        }
+        checkHr(transformHr);
         checkHr(transform.As(&colorSource));
     }
 
@@ -1106,7 +1288,11 @@ PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path
     checkHr(factory->CreateBitmapFlipRotator(&rotator));
     checkHr(rotator->Initialize(colorSource.Get(), transformForOrientation(metadata.orientation)));
     PreparedImage result;
+    result.backingBytes = std::move(memoryBytes);
+    result.backingStream = std::move(memoryStream);
     result.sixteenBit = description.sixteenBit;
+    result.sourceOrientedWidth = fullOrientedWidth;
+    result.sourceOrientedHeight = fullOrientedHeight;
     checkHr(rotator->GetSize(&result.orientedWidth, &result.orientedHeight));
     if (result.orientedWidth == 0 || result.orientedHeight == 0 ||
         static_cast<uint64_t>(result.orientedWidth) > kMaxDisplayPixels / result.orientedHeight ||
@@ -1118,23 +1304,7 @@ PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path
 }
 
 void targetSize(const PreparedImage& image, uint32_t edge, UINT* width, UINT* height) {
-    if (!width || !height) fail(sony2fuji::RenderStatus::InvalidArgument);
-    if (edge == 0 || edge >= std::max(image.orientedWidth, image.orientedHeight)) {
-        *width = image.orientedWidth;
-        *height = image.orientedHeight;
-        return;
-    }
-    const auto longEdge = static_cast<uint64_t>(std::max(image.orientedWidth, image.orientedHeight));
-    const auto shortEdge = static_cast<uint64_t>(std::min(image.orientedWidth, image.orientedHeight));
-    const auto scaledShort = std::max<uint64_t>(1,
-        (shortEdge * edge + longEdge / 2) / longEdge);
-    if (image.orientedWidth >= image.orientedHeight) {
-        *width = edge;
-        *height = static_cast<UINT>(scaledShort);
-    } else {
-        *width = static_cast<UINT>(scaledShort);
-        *height = edge;
-    }
+    computeScaledDimensions(image.orientedWidth, image.orientedHeight, edge, width, height);
 }
 
 void copyOutput(IWICImagingFactory* factory, const PreparedImage& image, uint32_t edge,
@@ -1232,12 +1402,12 @@ sony2fuji::RenderStatus displayPreviewWindows(const char* path, uint32_t edge,
         ComPtr<IWICImagingFactory> factory;
         checkHr(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(&factory)));
-        const auto image = prepareImage(factory.Get(), widePath, path);
+        const auto image = prepareImage(factory.Get(), widePath, path, edge);
         sony2fuji::OwnedPixelBuffer local;
         // 托管缩略图按四字节读取像素，即使不缩放也必须保持 RGBA8。
         copyOutput(factory.Get(), image, edge, false, local);
-        if (orientedSourceWidth) *orientedSourceWidth = image.orientedWidth;
-        if (orientedSourceHeight) *orientedSourceHeight = image.orientedHeight;
+        if (orientedSourceWidth) *orientedSourceWidth = image.sourceOrientedWidth;
+        if (orientedSourceHeight) *orientedSourceHeight = image.sourceOrientedHeight;
         output = std::move(local);
         return sony2fuji::RenderStatus::Ok;
     } catch (const StatusError& error) {

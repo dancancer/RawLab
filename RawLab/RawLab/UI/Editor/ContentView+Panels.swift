@@ -21,6 +21,16 @@ extension ContentView {
                 .opacity(rulerFocusOpacity)
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if !viewModel.hasImage {
+                Button {
+                    coordinator.presentPrivacy()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .disabled(editorBusy)
+                .accessibilityLabel(L10n.text("设置"))
+                .accessibilityIdentifier("editor.settings.toolbar")
+            }
             Button {
                 coordinator.presentCameraWorkspace()
             } label: { Image(systemName: "camera") }
@@ -124,9 +134,14 @@ extension ContentView {
                         .disabled(!viewModel.hasImage)
                     Menu(L10n.text("对比方式")) { comparisonModeMenu }
                         .disabled(!viewModel.hasImage)
-                    Button { coordinator.photoInfoMode = coordinator.photoInfoMode.next } label: {
+                    Menu {
+                        photoInfoModeMenu
+                    } label: {
                         Label(L10n.text("照片信息"), systemImage: "info.circle")
-                    }.disabled(!viewModel.hasImage)
+                    }
+                    .disabled(!viewModel.hasImage)
+                    .accessibilityIdentifier("editor.photoInfo")
+                    .accessibilityValue(coordinator.photoInfoMode.title)
                     Menu(L10n.text("缩放与显示")) {
                         Toggle(L10n.text("照片四周留白"), isOn: $coordinator.photoViewing.photoMargin)
                     }.disabled(!viewModel.hasImage)
@@ -164,26 +179,14 @@ extension ContentView {
                         .accessibilityIdentifier("inspection.overlay.menu")
                 }
                 Section {
-                    Menu(L10n.text("语言")) {
-                        Picker(L10n.text("语言"), selection: $languagePreference) {
-                            ForEach(AppLanguage.allCases) { Text($0.nativeName).tag($0.rawValue) }
-                        }
-                    }.accessibilityIdentifier("settings.language")
-                    Toggle(L10n.text("调整触觉反馈"), isOn: $adjustmentHapticsEnabled)
-                        .accessibilityIdentifier("settings.haptics")
                     Button { coordinator.presentPrivacy() } label: {
-                        Label(L10n.text("隐私设置"), systemImage: "gearshape")
+                        Label(L10n.text("设置…"), systemImage: "gearshape")
                     }
                     .accessibilityIdentifier("editor.privacy.open")
-                    Button { coordinator.presentPrivacy() } label: {
-                        Label(L10n.text("故障诊断"), systemImage: "stethoscope")
+                    Button { coordinator.presentAbout() } label: {
+                        Label(L10n.text("关于 RawLab"), systemImage: "info.circle")
                     }
-                    .accessibilityIdentifier("diagnostics.open")
-                    Button(action: exportErrorDiagnostics) {
-                        Label(L10n.text("导出错误日志"), systemImage: "doc.text")
-                    }
-                    .disabled(!canStartFileExport)
-                    .accessibilityIdentifier("diagnostics.export")
+                    .accessibilityIdentifier("editor.about.open")
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -317,6 +320,39 @@ extension ContentView {
                     if loading.showsTopProgressLine {
                         previewProgressLine
                     }
+                    if viewModel.hasImage && !photoViewing.previewOnly && !workingSettings.isHDREditing && !viewModel.isLookAvailable(for: workingSettings) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                                .font(.caption)
+                            Text(L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。"))
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            Button(action: switchToNeutralLook) {
+                                Text(L10n.text("改用中性外观"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.yellow, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: 44)
+                            .disabled(editorBusy || isEditorDraftActive)
+                            .accessibilityIdentifier("editor.lookDegradation.switchNeutral")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(Color.yellow.opacity(0.45), lineWidth: 1)
+                        }
+                        .padding(.horizontal, 12)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("editor.lookDegradation.banner")
+                    }
                     if viewModel.isExportingHDR && !photoViewing.previewOnly {
                         hdrExportProgressBanner
                     } else if isSaving && !photoViewing.previewOnly {
@@ -417,14 +453,17 @@ extension ContentView {
                           onDetailRequest: geometrySelected ? nil : { viewModel.updateDetailRequest($0) },
                           hdr: maskOverlay != nil ? nil : viewModel.hdrPresentation, referenceHDR: viewModel.hdrReference, hdrDisplay: hdrDisplay,
                           inspectionOverlay: geometrySelected ? .none : coordinator.inspection.overlay,
-                          inspectionProbeEnabled: !geometrySelected && !hslTargetActive && !curveTargetActive && !wbProbeActive && !pointColorEyedropperActive && coordinator.inspection.monitorEnabled,
+                          inspectionProbeEnabled: !geometrySelected && !localMasksSelected && !spotHealSelected && !hslTargetActive && !curveTargetActive && !wbProbeActive && !pointColorEyedropperActive && coordinator.inspection.monitorEnabled,
                           inspectionPoint: coordinator.inspection.liveOutputPoint,
                           inspectionAnchors: inspectionMarkerPoints,
                           onInspectionPointChange: { pt in
                               if coordinator.inspection.liveOutputPoint != pt {
                                   coordinator.inspection.liveOutputPoint = pt
                               }
-                          })
+                          },
+                          localMaskOverlayImage: (localMasksSelected && coordinator.maskOverlayVisible && !workingSettings.isHDREditing) ? viewModel.canvasState.localMaskOverlayImage : nil,
+                          maskToolInput: maskToolInput,
+                          maskRenderState: maskRenderState)
                 .allowsHitTesting(!geometrySelected)
         }
     }
@@ -440,6 +479,16 @@ extension ContentView {
         Button(L10n.text("重置分割线")) { photoViewing.setSplit(0.5) }
         Button(L10n.text("关闭对比")) { if photoViewing.enabled { photoViewing.toggleComparison() } }
             .accessibilityIdentifier("editor.compare.close")
+    }
+
+    var photoInfoModeMenu: some View {
+        Picker(L10n.text("照片信息"), selection: $coordinator.photoInfoMode) {
+            ForEach(PhotoInfoMode.allCases, id: \.self) { mode in
+                Text(mode.title)
+                    .tag(mode)
+                    .accessibilityIdentifier("editor.photoInfo.\(mode.rawValue)")
+            }
+        }
     }
 
     var hdrExportProgressBanner: some View {
@@ -560,11 +609,13 @@ extension ContentView {
                             .padding(.horizontal, 16).id(revision).disabled(editorBusy || editingLocked || isEditorDraftActive)
                     }
                     IOSQuickPresetView(model: viewModel, requestAction: requestAdjustmentAction,
-                        manage: { adjustmentSheet = .presets }, undo: undoQuickPreset, libraryRevision: coordinator.presetLibraryRevision)
+                        manage: { adjustmentSheet = .presets }, undo: undoQuickPreset,
+                        libraryRevision: coordinator.presetLibraryRevision,
+                        canSavePreset: viewModel.isLookAvailable(for: settings))
                 }
             } else { valuePanel }
         }.disabled(settings.isHDREditing && !viewModel.quickPresetsVisible && !supportsHDR(currentEditorTool))
-            .environment(\.compactAdjustmentRows, [AdjustmentKind.temperature, .tint, .hsl, .vignette, .grain, .noiseReduction].contains(selectedAdjustment ?? .strength))
+            .environment(\.compactAdjustmentRows, [AdjustmentKind.temperature, .tint, .hsl, .vignette, .grain, .noiseReduction].contains(selectedAdjustment ?? .strength) || coordinator.selectedColorScienceTool == .halation || coordinator.selectedColorScienceTool == .bloom)
             .environment(\.adjustmentFine, adjustmentFine)
             .environment(\.adjustmentInputContext, parameterInputContext)
             .padding(.vertical, 4)
@@ -642,22 +693,26 @@ extension ContentView {
 
     private var parameterInputContext: AdjustmentInputContext {
         let source = viewModel.sourceRevision
+        let workspaceTool = currentWorkspaceTool
         let tool = currentEditorTool
         let channel = hslChannel
         let grading = coordinator.gradingZone
         let gradingGlobal = coordinator.gradingGlobalSelected
         let perspective = coordinator.geometryPerspective, rotation = coordinator.geometryRotation
+        let maskLayerID = coordinator.selectedMaskLayerID
+        let maskCompID = coordinator.selectedMaskComponentID
+        let spotID = coordinator.selectedSpotHealID
         let hdr = settings.isHDREditing
-        return AdjustmentInputContext(id: "\(source).\(tool.stableID).\(channel).\(grading.rawValue).\(gradingGlobal).\(perspective).\(rotation).\(hdr)", isCurrent: {
-            viewModel.sourceRevision == source && currentEditorTool == tool && settings.isHDREditing == hdr &&
+        let isMatching = {
+            viewModel.sourceRevision == source && currentWorkspaceTool == workspaceTool && settings.isHDREditing == hdr &&
                 (tool != .adjustment(.hsl) || hslChannel == channel) &&
                 (tool != .adjustment(.colorGrading) || (coordinator.gradingZone == grading && coordinator.gradingGlobalSelected == gradingGlobal)) &&
-                (tool != .geometry || coordinator.geometryPerspective == perspective && coordinator.geometryRotation == rotation)
-        }, canChange: { !viewModel.adjustmentInteractionRejected }, onInteractionCancelled: {
-            if viewModel.sourceRevision == source && currentEditorTool == tool && settings.isHDREditing == hdr &&
-                (tool != .adjustment(.hsl) || hslChannel == channel) &&
-                (tool != .adjustment(.colorGrading) || (coordinator.gradingZone == grading && coordinator.gradingGlobalSelected == gradingGlobal)) &&
-                (tool != .geometry || coordinator.geometryPerspective == perspective && coordinator.geometryRotation == rotation) {
+                (tool != .geometry || coordinator.geometryPerspective == perspective && coordinator.geometryRotation == rotation) &&
+                (workspaceTool != .localMasks || (coordinator.selectedMaskLayerID == maskLayerID && coordinator.selectedMaskComponentID == maskCompID)) &&
+                (workspaceTool != .spotHeal || coordinator.selectedSpotHealID == spotID)
+        }
+        return AdjustmentInputContext(id: "\(source).\(workspaceTool.stableID).\(channel).\(grading.rawValue).\(gradingGlobal).\(perspective).\(rotation).\(maskLayerID ?? "").\(maskCompID ?? "").\(spotID ?? "").\(hdr)", isCurrent: isMatching, canChange: { !viewModel.adjustmentInteractionRejected }, onInteractionCancelled: {
+            if isMatching() {
                 cancelSliderInteraction()
             }
         })
@@ -699,12 +754,18 @@ extension ContentView {
     func groupNavigation(side: Bool, singleLine: Bool = false, availableWidth: CGFloat = 0) -> some View {
         let buttonWidth = groupNavigationButtonWidth
         let buttonHeight: CGFloat = singleLine ? 48 : groupNavigationButtonHeight
+        let items = mobileEditorGroupItems
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
-                ForEach(mobileEditorGroups, id: \.rawValue) { group in
-                    let width = singleLine ? max(max(44, (availableWidth - 16) / CGFloat(max(mobileEditorGroups.count, 1))), ceil((group.title as NSString).size(withAttributes:
+                ForEach(items) { item in
+                    let width = singleLine ? max(max(44, (availableWidth - 16) / CGFloat(max(items.count, 1))), ceil((item.title as NSString).size(withAttributes:
                         [.font: UIFont.preferredFont(forTextStyle: .caption1)]).width) + 16) : buttonWidth
-                    groupNavigationButton(group, width: width, height: buttonHeight, singleLine: singleLine)
+                    switch item {
+                    case .adjustment(let group):
+                        groupNavigationButton(group, width: width, height: buttonHeight, singleLine: singleLine)
+                    case .local:
+                        localGroupNavigationButton(width: width, height: buttonHeight, singleLine: singleLine)
+                    }
                 }
             }
             .padding(.horizontal, 8)
@@ -716,7 +777,8 @@ extension ContentView {
 
     private func groupNavigationButton(_ group: EditorAdjustmentGroup, width: CGFloat, height: CGFloat,
                                        singleLine: Bool = false) -> some View {
-        Button { selectEditorGroup(group) } label: {
+        let isSelected = !coordinator.localGroupSelected && selectedGroup == group
+        return Button { selectEditorGroup(group) } label: {
             VStack(spacing: 4) {
                 Text(group.title).font(.caption).lineLimit(singleLine ? 1 : 2)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -731,15 +793,49 @@ extension ContentView {
             .modifier(OptionalGeometryObserver(action: testHooks.onGroupButtonFrame.map { hook in
                 { frame in hook(group, frame, height) }
             }))
-            .foregroundStyle(selectedGroup == group ? Color.yellow : .primary)
+            .foregroundStyle(isSelected ? Color.yellow : .primary)
 
         }
         .buttonStyle(.plain)
         .disabled(settings.isHDREditing && group != .looks && !EditorAdjustmentRules.tools(group).contains(where:supportsHDR))
         .accessibilityLabel(group.title)
         .accessibilityValue(resetModified(.group(group)) ? L10n.text("已调整") : "")
-        .accessibilityAddTraits(selectedGroup == group ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("editor.group.\(group.rawValue)")
+    }
+
+    private func localGroupNavigationButton(width: CGFloat, height: CGFloat, singleLine: Bool = false) -> some View {
+        let title = MobileEditorGroupItem.local.title
+        let modified = !settings.isHDREditing &&
+            (!workingSettings.localMaskSettings.isEmpty || !workingSettings.spotHealSettings.isEmpty)
+        let isSelected = coordinator.localGroupSelected && !settings.isHDREditing
+        let disabled = settings.isHDREditing
+        return ZStack {
+            Button { selectLocalEditorGroup() } label: {
+                VStack(spacing: 4) {
+                    Text(title).font(.caption).lineLimit(singleLine ? 1 : 2)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    Circle().fill(modified ? Color.yellow : .clear).frame(width: 4, height: 4)
+                }
+                .padding(.horizontal, 4)
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+                .foregroundStyle(isSelected ? Color.yellow : .primary)
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .opacity(disabled ? 0.38 : 1)
+            .accessibilityLabel(title)
+            .accessibilityValue(modified ? L10n.text("已调整") : "")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("editor.group.local")
+            if disabled && !editorBusy {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { coordinator.showToolNotice(L10n.text("HDR 模式暂不支持此工具。")) }
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     func editorToolAccessibilityValue(_ tool: EditorToolSelection) -> String {
@@ -778,6 +874,16 @@ struct EditorCompactActionStyle: ButtonStyle {
     }
 }
 
+extension IOSEditorWorkspaceTool {
+    var stableID: String {
+        switch self {
+        case .standard(let tool): return tool.stableID
+        case .localMasks: return "localMasks"
+        case .spotHeal: return "spotHeal"
+        }
+    }
+}
+
 extension EditorToolSelection {
     var scalar: AdjustmentKind? { if case .adjustment(let value) = self { return value }; return nil }
     var stableID: String {
@@ -791,6 +897,8 @@ extension EditorToolSelection {
         case .selectiveColor: return "selectiveColor"
         case .bwMixer: return "bwMixer"
         case .cameraCalibration: return "cameraCalibration"
+        case .halation: return "halation"
+        case .bloom: return "bloom"
         case .hdrPeakLimit: return "hdrPeakLimit"
         case .hdrSDRExposure: return "hdrSDRExposure"
         case .hdrSDRContrast: return "hdrSDRContrast"
@@ -808,6 +916,8 @@ extension EditorToolSelection {
         case .selectiveColor: return L10n.text("可选颜色")
         case .bwMixer: return L10n.text("黑白")
         case .cameraCalibration: return L10n.text("相机校准")
+        case .halation: return L10n.text("光晕")
+        case .bloom: return L10n.text("柔光")
         case .hdrPeakLimit: return L10n.text("HDR 亮度上限")
         case .hdrSDRExposure: return L10n.text("SDR 底图曝光")
         case .hdrSDRContrast: return L10n.text("SDR 底图对比度")
@@ -825,6 +935,8 @@ extension EditorToolSelection {
         case .selectiveColor: return "circle.hexagongrid"
         case .bwMixer: return "circle.lefthalf.filled"
         case .cameraCalibration: return "camera.aperture"
+        case .halation: return "sun.haze"
+        case .bloom: return "rays"
         case .hdrPeakLimit: return "sun.max"
         case .hdrSDRExposure: return "plusminus.circle"
         case .hdrSDRContrast: return "circle.lefthalf.filled"

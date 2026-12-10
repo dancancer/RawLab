@@ -1,9 +1,13 @@
 package com.rawlab.android.engine
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
+import android.graphics.Matrix
 import android.hardware.HardwareBuffer
 import android.os.Build
+import androidx.exifinterface.media.ExifInterface
+import java.io.ByteArrayInputStream
 import com.rawlab.android.R
 import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.ExportMetadata
@@ -515,6 +519,72 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
     }
 
     @Synchronized
+    fun sampleStage4Hsl(
+        input: File,
+        settings: EditSettings,
+        edge: Int,
+        inputKind: PhotoInputKind,
+        revision: HslTargetRevision,
+        x: Float,
+        y: Float,
+        cancellationGeneration: Long = -1L,
+    ): HslTargetSample {
+        check(handle != 0L) { "Processor is closed" }
+        if (!x.isFinite() || !y.isFinite()) return HslTargetSample.unavailable(revision, HslTargetAvailability.NONFINITE)
+        if (x !in 0f..1f || y !in 0f..1f) return HslTargetSample.unavailable(revision, HslTargetAvailability.OUTSIDE)
+        val stage4 = stage4ProbeSettings(settings, inputKind)
+        val pixels = rasterInput(input, inputKind, edge)
+        configureDisplayLens(stage4.lens)
+        val json = stage4.toSdrSessionStateJson(
+            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            lutPath = null,
+            includeDenoise = true,
+        )
+        return checkNotNull(nativeSampleHsl(
+            handle, json, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+            pixels?.pixelFormat ?: 0, edge, false, revision.source, revision.request, x, y, cancellationGeneration,
+        )).toSample(revision)
+    }
+
+    @Synchronized
+    fun renderMaskOverlay(
+        input: File,
+        lut: File?,
+        settings: EditSettings,
+        edge: Int,
+        interactive: Boolean = false,
+        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        layerIndex: Int = -1,
+        layerId: String? = null,
+        opacity: Float = 0.55f,
+        tintR: Float = 1.0f,
+        tintG: Float = 0.15f,
+        tintB: Float = 0.75f,
+        applyGeometry: Boolean = true,
+        reusableBitmap: Bitmap? = null,
+        cancellationGeneration: Long = -1L,
+    ): Bitmap? {
+        check(handle != 0L) { "Processor is closed" }
+        require(!settings.isHDREditing) { "Mask overlay is SDR-only" }
+        val effective = settings.effectiveFor(inputKind)
+        val pixels = rasterInput(input, inputKind, edge)
+        configureDisplayLens(effective.lens)
+        applySdrParams(
+            settings = effective,
+            isRaster = pixels != null || inputKind != PhotoInputKind.RAW,
+            lutPath = lut?.path,
+            includeDenoise = true,
+            interactive = interactive,
+        )
+        return nativeRenderMaskOverlayCommitted(
+            handle, input.path, pixels?.pixels, pixels?.width ?: 0, pixels?.height ?: 0,
+            pixels?.pixelFormat ?: 0, edge, layerIndex, layerId,
+            opacity.coerceIn(0f, 1f), tintR.coerceIn(0f, 1f), tintG.coerceIn(0f, 1f), tintB.coerceIn(0f, 1f),
+            applyGeometry, reusableBitmap, cancellationGeneration,
+        )
+    }
+
+    @Synchronized
     internal fun sampleHDRHsl(source: NativeHDRImage, settings: HDRSettings, edge: Int,
         revision: HslTargetRevision, x: Float, y: Float, cancellationGeneration: Long, lookDirectory: File? = null): HslTargetSample {
         check(handle != 0L)
@@ -856,6 +926,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int, interactive: Boolean,
         sourceRevision: Long, requestRevision: Long, x: Float, y: Float,
         cancellationGeneration: Long): NativeHslProbeResult?
+    private external fun nativeRenderMaskOverlayCommitted(handle: Long, inputPath: String,
+        pixels: Any?, width: Int, height: Int, pixelFormat: Int, edge: Int,
+        layerIndex: Int, layerId: String?, opacity: Float, tintR: Float, tintG: Float, tintB: Float,
+        applyGeometry: Boolean, reusableBitmap: Bitmap?, cancellationGeneration: Long): Bitmap?
     private external fun nativeMigrateProcessing(handle: Long, editStateJson: String, inputPath: String,
         pixels: Any?, width: Int, height: Int, pixelFormat: Int,
         cancellationGeneration: Long): NativeMigrationResult?
@@ -872,6 +946,10 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         @JvmStatic external fun nativeX3fDefaultMode(input: String): Int
         @JvmStatic external fun nativeSupportsHardwareBufferDisplay(): Boolean
         @JvmStatic external fun nativeRecommendedBatchConcurrency(stageKind: Int): Int
+        @JvmStatic private external fun nativeExtractEmbeddedThumbnail(
+            inputPath: String,
+            metaOut: IntArray,
+        ): ByteArray?
         @JvmStatic private external fun nativeRenderSharpenMaskPreview(
             sourceBitmap: Bitmap,
             radius: Float,
@@ -904,6 +982,25 @@ class NativeProcessor(mode: Int = AUTO, lensDatabase: File? = null) : AutoClosea
         fun recommendedBatchConcurrency(stageKind: Int): Int = runCatching {
             nativeRecommendedBatchConcurrency(stageKind).coerceIn(1, 8)
         }.getOrDefault(if (stageKind == 2) 1 else 2)
+
+        fun extractEmbeddedThumbnail(
+            input: File,
+            targetSize: Int,
+            fallbackOrientationDegrees: Int = 0,
+        ): Bitmap? {
+            if (targetSize <= 0 || !input.isFile) return null
+            val meta = IntArray(4)
+            val payload = runCatching { nativeExtractEmbeddedThumbnail(input.path, meta) }.getOrNull() ?: return null
+            return decodeEmbeddedThumbnailPayload(
+                payload = payload,
+                kind = meta[0],
+                flip = meta[1],
+                width = meta[2],
+                height = meta[3],
+                targetSize = targetSize,
+                fallbackOrientationDegrees = fallbackOrientationDegrees,
+            )
+        }
 
         fun renderSharpenMaskPreview(
             sourceBitmap: Bitmap,
@@ -1027,3 +1124,131 @@ internal fun executeExport(
         if (!completed) staging.delete()
     }
 }
+
+internal fun computeEmbeddedThumbnailSampleSize(width: Int, height: Int, targetSize: Int): Int {
+    val clamped = targetSize.coerceAtLeast(1)
+    val maxDim = maxOf(width, height)
+    var sample = 1
+    while (maxDim / (sample * 2) >= clamped) {
+        sample *= 2
+    }
+    return sample
+}
+
+internal fun applyLibRawFlipToMatrix(matrix: Matrix, flip: Int): Boolean {
+    val sx = if ((flip and 1) != 0) -1f else 1f
+    val sy = if ((flip and 2) != 0) -1f else 1f
+    if (sx != 1f || sy != 1f) {
+        matrix.postScale(sx, sy)
+    }
+    val transpose = (flip and 4) != 0
+    if (transpose) {
+        matrix.postConcat(Matrix().apply {
+            setValues(floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f))
+        })
+    }
+    return transpose
+}
+
+internal fun decodeEmbeddedThumbnailPayload(
+    payload: ByteArray,
+    kind: Int,
+    flip: Int,
+    width: Int,
+    height: Int,
+    targetSize: Int,
+    fallbackOrientationDegrees: Int = 0,
+): Bitmap? {
+    val clampedSize = targetSize.coerceAtLeast(1)
+    val matrix = Matrix()
+    val decoded: Bitmap
+    val swapsAxes: Boolean
+    when (kind) {
+        1 -> {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(payload, 0, payload.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeEmbeddedThumbnailSampleSize(bounds.outWidth, bounds.outHeight, clampedSize)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            decoded = BitmapFactory.decodeByteArray(payload, 0, payload.size, opts) ?: return null
+            swapsAxes = if (flip != 0) {
+                applyLibRawFlipToMatrix(matrix, flip)
+            } else {
+                val exif = runCatching { ExifInterface(ByteArrayInputStream(payload)) }.getOrNull()
+                val exifFlipped = exif?.isFlipped == true
+                val exifRotation = exif?.rotationDegrees ?: 0
+                val rotation = if (exifFlipped || exifRotation != 0) {
+                    exifRotation
+                } else {
+                    ((fallbackOrientationDegrees % 360) + 360) % 360
+                }
+                if (exifFlipped) matrix.postScale(-1f, 1f)
+                if (rotation != 0) matrix.postRotate(rotation.toFloat())
+                rotation == 90 || rotation == 270
+            }
+        }
+        2 -> {
+            if (width <= 0 || height <= 0) return null
+            val requiredBytes = width.toLong() * height.toLong() * 4L
+            if (requiredBytes <= 0L || requiredBytes > payload.size.toLong()) return null
+            decoded = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) ?: return null
+            decoded.copyPixelsFromBuffer(ByteBuffer.wrap(payload, 0, requiredBytes.toInt()))
+            swapsAxes = if (flip != 0) {
+                applyLibRawFlipToMatrix(matrix, flip)
+            } else {
+                val rotation = ((fallbackOrientationDegrees % 360) + 360) % 360
+                if (rotation != 0) matrix.postRotate(rotation.toFloat())
+                rotation == 90 || rotation == 270
+            }
+        }
+        else -> return null
+    }
+
+    val orientedW = if (swapsAxes) decoded.height else decoded.width
+    val orientedH = if (swapsAxes) decoded.width else decoded.height
+    val scale = minOf(1f, clampedSize.toFloat() / maxOf(orientedW, orientedH).coerceAtLeast(1))
+    if (matrix.isIdentity && scale >= 1f) return decoded
+    if (scale < 1f) matrix.postScale(scale, scale)
+    return try {
+        val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        if (transformed !== decoded) {
+            decoded.recycle()
+        }
+        transformed
+    } catch (_: Throwable) {
+        decoded.recycle()
+        null
+    }
+}
+
+internal fun stage4ProbeSettings(
+    settings: EditSettings,
+    inputKind: PhotoInputKind,
+): EditSettings = settings.effectiveFor(inputKind).copy(
+    film = "neutral",
+    recipeID = null,
+    strength = 1f,
+    contrast = 1f,
+    toneCurve = 0f,
+    saturation = 1f,
+    effects = com.rawlab.android.settings.PhotoEffectsSettings(),
+    sharpening = 0f,
+    hsl = com.rawlab.android.settings.HslSettings(),
+    blackPoint = 0f,
+    whitePoint = 0f,
+    vibrance = 0f,
+    clarity = 0f,
+    dehaze = 0f,
+    texture = 0f,
+    pointColor = com.rawlab.android.settings.PointColorSettings(),
+    selectiveColor = com.rawlab.android.settings.SelectiveColorSettings(),
+    bwMixer = com.rawlab.android.settings.BwMixerSettings(),
+    sharpenV2 = com.rawlab.android.settings.SharpenV2Settings(),
+    filmOptics = com.rawlab.android.settings.FilmOpticsSettings(),
+    colorGrading = com.rawlab.android.settings.ColorGradingSettings(),
+    curve = com.rawlab.android.settings.ToneCurveSettings(),
+    localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
+    spotHeal = settings.spotHeal,
+)

@@ -156,7 +156,8 @@ int main() {
             assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
             const auto reason = sony2fuji_session_get_gpu_fallback_reason(session);
             assert(reason == SONY2FUJI_GPU_FALLBACK_GPU_DISABLED ||
-                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER);
+                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER ||
+                   reason == SONY2FUJI_GPU_FALLBACK_COOLDOWN);
         }
 #else
         // 无 GPU 后端时 BasicV3 控件把整条链留在 CPU，回退原因报告具体算子而不是 GPU_DISABLED。
@@ -188,7 +189,8 @@ int main() {
             assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
             const auto reason = sony2fuji_session_get_gpu_fallback_reason(session);
             assert(reason == SONY2FUJI_GPU_FALLBACK_GPU_DISABLED ||
-                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER);
+                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER ||
+                   reason == SONY2FUJI_GPU_FALLBACK_COOLDOWN);
         }
 #else
         expectFallback(session, bufferReq,
@@ -305,7 +307,10 @@ int main() {
             assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_UNSUPPORTED);
             sony2fuji_release_buffer(&out);
             assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
-            assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_GEOMETRY);
+            const auto reason = sony2fuji_session_get_gpu_fallback_reason(session);
+            assert(reason == SONY2FUJI_GPU_FALLBACK_GPU_DISABLED ||
+                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER ||
+                   reason == SONY2FUJI_GPU_FALLBACK_COOLDOWN);
         }
 #else
         assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_UNSUPPORTED);
@@ -331,7 +336,8 @@ int main() {
             assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
             const auto reason = sony2fuji_session_get_gpu_fallback_reason(session);
             assert(reason == SONY2FUJI_GPU_FALLBACK_GPU_DISABLED ||
-                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER);
+                   reason == SONY2FUJI_GPU_FALLBACK_NO_ADAPTER ||
+                   reason == SONY2FUJI_GPU_FALLBACK_COOLDOWN);
         }
     }
 

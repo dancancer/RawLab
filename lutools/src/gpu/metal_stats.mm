@@ -95,9 +95,11 @@ struct MetalContext {
 };
 
 MetalContext* getMetalContext() {
-    static MetalContext context;
+    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
+    static auto* const contextPtr = new MetalContext();
+    MetalContext& context = *contextPtr;
     static std::once_flag once;
-    std::call_once(once, []() {
+    std::call_once(once, [&]() {
         @autoreleasepool {
             context.device = MTLCreateSystemDefaultDevice();
             if (!context.device) {

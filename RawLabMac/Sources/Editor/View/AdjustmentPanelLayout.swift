@@ -51,6 +51,29 @@ struct MacWorkspaceLayout {
     mutating func toggleInspector() { inspectorPinned.toggle() }
     mutating func showInspector() { inspectorPinned = true }
 
+    mutating func toggleBothPanels(width: CGFloat, hasPhoto: Bool) {
+        if mode == .selection {
+            toggleLibrary(width: width)
+            return
+        }
+        guard mode == .editing else { return }
+        let libraryVisible = libraryPresentation(width: width) != .hidden
+        let inspectorVisible = showsInspector(hasPhoto: hasPhoto)
+        if libraryVisible || inspectorVisible {
+            if Self.isCompact(width) { drawerOpen = false }
+            else { libraryPinned = false }
+            inspectorPinned = false
+        } else {
+            if Self.isCompact(width) {
+                if hasPhoto { inspectorPinned = true }
+                else { drawerOpen = true }
+            } else {
+                libraryPinned = true
+                if hasPhoto { inspectorPinned = true }
+            }
+        }
+    }
+
     mutating func setMode(_ next: MacWorkspaceMode) {
         guard mode != next else { return }
         if next == .preview {

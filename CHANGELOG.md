@@ -3,6 +3,212 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.16.0]
+
+### Added
+
+- **Non-Destructive `Mask Stack v1` & `Spot Heal / Clone v1` (`#799`, `#800`, `#801`, `#802`, Epic `#781`)**:
+  - Added SDR Edit JSON **schema `v22`** (`lutools/docs/edit-json-v22.schema.json`,
+    reserving `v21` and `RFB1` tags `0x0900–0x091F` for open PR `#767`, emitting
+    lowest-compatible schema `<= 20` when masks/heal are empty) and nullable
+    `RFB1` TLV tags `0x0A00` (`LocalMasks`) / `0x0A01` (`SpotHeal`) with atomic
+    rollback and zero new frozen `sony2fuji_session_set_*` setters.
+  - Implemented `Mask Stack v1` at Stage `[5]` (up to `16` layers × `16`
+    sub-components: `linear_gradient`, `radial_gradient`, edge-aware `brush`,
+    `luminance_range`, `color_range`, `low_sat_protect`; Porter-Duff
+    `add`/`subtract`/`intersect` + `invert`; 16 local adjustments including
+    free-endpoint `toneCurve`; `sony2fuji_session_render_mask_overlay` magenta
+    preview C ABI) and `Spot Heal / Clone v1` at Stage `[3]` (up to `128`
+    `Circle`/`Stroke` items, `Heal`/`Clone`, deterministic `Auto` 3-ring ×
+    16-angle search & `Manual` anchor, distant `ViewportROI` source patches),
+    both in normalized uncropped `[0, 1]²` source coordinates across CPU, Metal,
+    D3D11, and GLES 3.1 (`<= 2` RGB8 DN parity; `0` extra GPU passes when
+    inactive).
+  - Delivered four-platform native canvas UX (layer stacks, on-canvas handles,
+    range eyedroppers, magenta overlay default ON, desktop shortcuts, mobile
+    `Apply`/`Cancel` workspaces with pinch/pan arbitration, Android draft
+    survival), opt-in copy/paste transfer groups (`local_masks` / `spot_heal`,
+    unchecked by default, HDR rejected), 6-locale localization across 30
+    catalogs, SQLite/`gui_store` persistence, and CLI/`rawlab_mcp` `v22` support.
+- **Multi-Wave UX Consolidation, Global Settings & Lightroom Desktop Workflow (`#805`, `#806`)**:
+  Consolidated four-platform global Settings and slimmed About views (moving
+  AI model deletion and default-off photo margins into Settings), unified the
+  `Local` category, promoted Halation/Bloom under Effects, added collapsed
+  summaries, inline single-parameter controls, graceful degraded-look editing
+  for missing external `.cube`/`.rlook` files, 3 configurable desktop inspector
+  expansion modes (`exclusive`, `category-exclusive`, `parallel`), embedded
+  `.x3f` preview thumbnail extraction, 120 fps decoupled GPU `Canvas` mask
+  brush previews, and Lightroom-aligned macOS/Windows single-click `Fit ↔ 100%`
+  zoom, edge-clamped pan, `Spacebar` Hand tool, single-key shortcuts, and
+  right-click context menus.
+- **Roadmap Update (`#804`)**: Added phased read-only RAW focus point display
+  (via pinned LibRaw `0.22.2`) to the `v0.17.0` milestone in
+  `docs/architecture/roadmap.md`.
+
+### Fixed
+
+- **Windows Sidebar Thumbnail Cache, Prefetch & Fast SMB Reads (`#808`)**:
+  Added bounded LRU `PhotoThumbnailCache` (`512` entries / `64 MiB`, active
+  pinning, `DeactivateThumbnail()` vs `ReleaseThumbnail()`, `editStateEpoch` /
+  `adjustedUpgradePending`) and priority `ThumbnailWorkQueue`, throttled +
+  trailing refresh with overscan prefetch, stamp-validated `CachedNativeIndex`
+  eliminating per-thumbnail SQLite re-opens/lock polling, buffered `64 KiB` MPF
+  scanning (`jpeg_mpf.cpp`), single-pass `1 MiB` sequential preload, and
+  pre-rotation `IWICBitmapScaler` for `>= 512px` opaque 8-bit JPEGs.
+- **Classic Sigma X3F Clipped Highlights & ISO 50 Shoulder (`#807`)**:
+  Neutralized neon-pink clipped highlights on Classic TRUE (pre-Merrill) Foveon
+  X3F `scene-linear` decodes via 14-bit intermediate headroom, net full-well
+  rescaling (`RawSaturationLevel - DarkLevel`), pre-matrix neutralization along
+  `n = M⁻¹[1, 1, 1]` with neighbor chroma damping, closed-form monotone
+  highlight shoulder LUT (`+0.80` offset for `CaptureISO <= 50` with PROP `ISO`
+  fallback), re-fit `dp1s-v1.json`, RAW cache key bump (`:x3f-v2:`), and
+  symmetric `Pipeline::x3fError` clearing on C ABI `SessionLease` acquisition.
+- **Viewport ROI Wavelet Denoise Parity (`#806`)**: Cached global sparse-patch
+  and stratified-energy wavelet noise/EAW models (`prepareWaveletRoiAnalysis` /
+  `applyWaveletDenoiseRoi`) with full spatial support halo across
+  `Pipeline::processPreviewRoi`, eliminating per-tile full-RAW copies and
+  blotchy artifacts on texture-only zoomed ROI tiles.
+- **Desktop Undo/Focus & Mobile Cache Safety (`#806`)**: Fixed macOS `Cmd+Z` /
+  `Cmd+Shift+Z` `@Observable` reactivity, atomic auto-layer mask brush Undo /
+  `Esc` rollback, `keyWindow === editorWindow` scoping, Windows WCAG 2.1.2
+  `Shift+Tab` canvas focus escape, uncommitted numeric draft preservation on
+  `OpenSettings()`, four-platform P0 layout/dirty-dot defects, and Android
+  `SettingsCacheCleaner` TOCTOU via `WorkingCopy` leases.
+
+Version `0.16.0`, build `30`. See the
+[release notes](docs/releases/v0.16/v0.16.0.md) for compatibility, known
+issues, and coverage.
+
+## [0.15.1]
+
+### Changed
+
+- **Sony Mobile Camera Thumbnails, 16 MiB Streaming Transfer & BLE Wake (Android & iOS, `#787`)**:
+  Shared mobile RAW+JPEG pair thumbnails (`0x923e` halved), added Android 48 MiB
+  bounded LRU disk cache and priority/LIFO scheduler, switched iOS thumbnail
+  queue to large-priority + LIFO (`64 → 192` cache) with off-`@MainActor`
+  decode, upgraded `0x923d` streaming transfers to `16 MiB` (with automatic
+  `4 MiB` fallback, Android `WifiLock` and dual-slot async MediaStore publish,
+  and iOS `bufferedOffset` cursor), and replaced fixed `3s × 8` BLE `cc06`
+  polling with progressive backoff (`[0.5, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0 × 6]s`).
+- **Documentation, Roadmap & Governance Lints (`#774`, `#788`)**: Replaced
+  enforceable agent prose with executable `scripts/ci/` lints and JSON Apple
+  shell manifest, synced `PRODUCT.md` and `docs/architecture/baseline.md`, and
+  added the `v0.15.1–v1.0.0` roadmap (`docs/architecture/roadmap.md`).
+
+### Fixed
+
+- **GPU Adapter Hardening, Metal Architecture Guard & Smoke Isolation (`#789`, `#776`)**:
+  Unified DXGI WARP software-adapter filtering (`dxgi_adapter_policy.h`) across
+  D3D11 and DirectML so virtualized `Microsoft Basic Render Driver` (`flags = 0`)
+  never reports as hardware GPU, guarded `HDRCanvas.swift` Metal library/archive
+  creation against `nil`/empty/`"Unknown"` device architecture names, and
+  isolated `RAWLAB_APPDATA_ROOT` by default in `smoke-windows-gpu.ps1`.
+- **Carried-Over `v0.14.0` Known Issues (`#796`, `#776`)**:
+  - Fixed rare zero-tolerance adjustment-paste rejections of Android `Float32`
+    slider-endpoint strengths across Swift (`RawLabKit`), Windows C#, C++
+    (`lutools`, aligning `scalarBounds("light.exposure")` to `[-5.0, 5.0]`), and
+    Android cross-recipe `seedStrength` handling; added 4 shared quantization
+    boundary scenarios (`84 → 88`).
+  - Fixed iOS QR scanner preview orientation on landscape / iPad via
+    `AVCaptureDevice.RotationCoordinator` KVO and `effectiveGeometry` fallback
+    (`videoRotationAngle`), resumed cleanly after cancelled pull-down dismissal,
+    and removed `[weak self]` capture from `deinit`.
+  - Degraded gracefully on Windows when writing back an auto-repaired legacy
+    normal-mode X3F edit record fails on open (keeping repaired in-memory
+    settings, recording `editPersistence` / `repairLegacyNormalX3fOnOpen`
+    diagnostics, and normalizing `diskRecord` in `EvaluateExternalEditsRecord`
+    to prevent external hot-reload flag resurrection).
+- **Runtime, Native Transfer, Link & Batch Stability (`#787`, `#790`, `#795`)**:
+  Eliminated intermittent macOS shutdown `SIGSEGV` (`#793`) by converting
+  process-lifetime Metal singletons/caches to immortal heap allocations and
+  confining `MacViewportTileEngine` to its serial queue; removed `#[no_mangle]`
+  from Rust-internal `x3f-sys` `legacy_offset` globals to fix iOS static-link
+  collisions (`#792`); resolved Windows `EditWorkflowTests` native transfer and
+  batch journal bugs (`#791`), `BatchPipelineEnginePool.drain` semaphore leak,
+  Android batch import progress jump-backs, and 26 stale Tier B tests across
+  four platforms.
+
+Version `0.15.1`, build `29`. See the
+[release notes](docs/releases/v0.15/v0.15.1.md) for compatibility, known
+issues, and coverage.
+
+## [0.15.0]
+
+### Added
+
+- **Full-Residency GPU Pipelines, Display/ROI Admission & Precompiled Metal (`#762`, `#763`, `#766`, `#772`)**:
+  Implemented session-owned full-residency SDR GPU rendering across Metal,
+  D3D11, and GLES 3.1 (merged command encoders, inline uniforms, cached
+  viewport RAW buffers and dehaze analysis, macOS 14 safe-math shader
+  fallbacks), admitted raster `DisplayBuffer` inputs (keeping normal X3F
+  CPU-only) and 1:1 `ViewportROI` zoomed tiles onto all three GPU backends,
+  and added embedded precompiled `.metallib` blobs, zero-copy physical-device
+  Metal uploads, GPU geometry/perspective/atmosphere shaders, Metal/D3D11/GLES 3.1
+  HDR GPU acceleration, direct Android HDR `RGBA16F` output, conditional macOS
+  highlight clipping masks, and batched Core ML / DirectML DualDn inference.
+- **Unified SQLite 3.54.1 WAL Persistence, `RFB1` Binary TLV ABI & Persistent CLI/MCP Worker (`#772`)**:
+  Vendored SQLite 3.54.1 (Public Domain) for incremental edit and preset
+  storage (`edits.db` / `presets.db`) with automatic one-time lossless
+  migration from legacy JSON stores across all four clients and CLI/MCP;
+  introduced `RFB1` binary TLV parameters, unified SDR/HDR session C ABI, and
+  persistent CLI/MCP worker sessions retaining caches across exact renders
+  (`worker_session.h`).
+- **GPU Display Surfaces & 3-Stage Desktop Batch Export (`#772`)**:
+  Added native GPU surface display paths (`IOSurface` / DXGI /
+  `AHardwareBuffer`, with lazy cached `UIImage` identity reuse on iOS) and a
+  3-stage concurrent batch export pipeline on macOS and Windows.
+- **Cross-Platform Opaque-Box E2E & Benchmark Suite (`#772`)**:
+  Added reproducible multi-platform verification and Before/After performance
+  harnesses under `tests/e2e_perf/`.
+
+### Changed
+
+- **CPU SIMD Vectorization, Strip-Mining & Multi-Core Decode (`#765`, `#772`)**:
+  Replaced full-frame float temporaries in SDR CPU spatial filters with 64-row
+  rolling ring buffers and portable NEON/SSE2 micro-kernels (`simd_float.h`),
+  added runtime dynamic-dispatch Google Highway SIMD (reusing the already-pinned
+  Adobe DNG SDK archive), unified `CpuExecutor` threading, parallelized LibRaw
+  decode and VNG demosaic, and accelerated 16-bit lossless PNG export
+  (`libspng` SUB filter + compression level 1).
+- **Core, Client & Process Modularization (`#770`, `#772`)**:
+  Decomposed `Pipeline`, Windows `MainWindow`, and Apple view-models; updated
+  third-party notices for vendored SQLite 3.54.1 and shared core Highway SIMD
+  reuse; added long-task / multi-stage execution efficiency guidance to
+  `AGENTS.md`.
+- **Persistence Downgrade Note**: SDR edit JSON schema stays at `20` (same as
+  `0.14.x`), while edits written after upgrading live in SQLite WAL stores
+  (`edits.db` / `presets.db`) and are not read back by `0.14.x` or earlier.
+
+### Fixed
+
+- **Phone Gain-Map HDR EXIF, Dual-Metadata XMP & Orphan Gain-Map JPEGs (`#771`)**:
+  Relaxed portable HDR EXIF/TIFF and JPEG marker gatekeeping for Xiaomi 15
+  Ultra, WeChat LivePhoto, and metadata-scrubbed phone HDR JPEGs, added
+  `<rdf:Seq><rdf:li>` 3-channel XMP support for dual-metadata GainMap JPEGs
+  (e.g., iOS 18/26), and imported complete single-stream JPEGs with orphan
+  GainMap tags as ordinary SDR while still rejecting multi-stream GainMap
+  JPEGs on SDR paths and flagging truncated secondary streams as
+  `MALFORMED_AUX`.
+- **EXIF-Scrubbed SDR MPF JPEGs (`#760`)**:
+  Anchored SDR MPF primary bounds to the actual JPEG EOI so Sony MPF JPEGs
+  with modified `APP1` sizes (e.g., WeChat `mmexport*.jpg`) avoid false
+  auxiliary-overlap errors or premature truncation.
+- **Android Sony SSH Single-Attempt Auth (`#769`)**:
+  Capped Android `SonySshTunnel` authentication to one credential attempt per
+  connection to prevent immediate `pam_tally2` lockout on cameras such as Sony
+  α7 V (`ILCE-7M5`).
+- **GPU Color Parity & Shader Synchronization (`#772`)**:
+  Fixed iOS banded Metal `BasicToneV3` field-height truncation (`9 DN → 1 DN`),
+  cross-dialect `applyHsl` float32 cancellation across CPU/Metal/D3D11/GLES,
+  Metal `tgQuantile` missing `threadgroup_barrier` synchronization, Metal HDR
+  non-power-of-2 threadgroup clamping, and GLES `ChromaBuf2` `coherent` /
+  `memoryBarrierBuffer()` ordering.
+
+Version `0.15.0`, build `28`. See the
+[release notes](docs/releases/v0.15/v0.15.0.md) for compatibility, known
+issues, and coverage.
+
 ## [0.14.1]
 
 ### Fixed

@@ -88,16 +88,30 @@ internal fun editorGridHeight(fontScale: Float): Float =
 internal fun editorGridColumns(fontScale: Float): Int =
     if (fontScale > 1.3f) 3 else 4
 
-internal fun editorAdaptiveGridHeight(itemCount: Int, fontScale: Float): Float {
+internal fun editorGridVisibleRows(itemCount: Int, fontScale: Float): Int {
     val columns = editorGridColumns(fontScale)
-    val rows = ((itemCount + columns - 1) / columns).coerceIn(1, 2)
-    return if (rows == 1) (if (fontScale > 1.3f) 76f else 60f) else editorGridHeight(fontScale)
+    val totalRows = ((itemCount + columns - 1) / columns).coerceAtLeast(1)
+    val maxRows = if (fontScale > 1.3f) 2 else 3
+    return totalRows.coerceAtMost(maxRows)
 }
 
-internal fun editorAdaptiveHomeDockHeight(itemCount: Int, fontScale: Float): Float {
-    val columns = editorGridColumns(fontScale)
-    val rows = ((itemCount + columns - 1) / columns).coerceIn(1, 2)
-    return if (rows == 1) editorAdaptiveGridHeight(itemCount, fontScale) + 48f else editorHomeDockHeight(fontScale)
+internal fun editorAdaptiveGridHeight(itemCount: Int, fontScale: Float): Float =
+    when (editorGridVisibleRows(itemCount, fontScale)) {
+        1 -> if (fontScale > 1.3f) 76f else 60f
+        2 -> editorGridHeight(fontScale)
+        else -> if (fontScale > 1.3f) 148f else 172f
+    }
+
+internal fun editorAdaptiveHomeDockHeight(
+    itemCount: Int,
+    fontScale: Float,
+    availableHeight: Float = Float.POSITIVE_INFINITY,
+): Float {
+    val ideal = editorAdaptiveGridHeight(itemCount, fontScale) + 48f
+    if (!availableHeight.isFinite()) return ideal
+    val minCanvasBound = (availableHeight - 96f).coerceAtLeast(0f)
+    val comfortableBound = (availableHeight * 0.58f).coerceAtLeast(108f.coerceAtMost(minCanvasBound))
+    return ideal.coerceAtMost(minOf(minCanvasBound, comfortableBound))
 }
 
 internal data class EditorDockLayout(val height: Float, val compactNavigation: Boolean)

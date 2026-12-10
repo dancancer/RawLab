@@ -118,22 +118,28 @@ extension RawEditorViewModel {
         previewWorkItem?.cancel()
         previewWorkItem = nil
         let sourceRevision = self.sourceRevision
-        let lutURL = lutURL(for: settings)
+        let sdrMissingLook = !settings.isHDREditing && !isLookAvailable(for: settings)
+        let lutURL = sdrMissingLook ? nil : self.lutURL(for: settings)
         let cacheKey = PreviewCacheKey(sourceRevision: sourceRevision, settings: settings,
                                        referenceKey: referenceKey, lut: previewLUTIdentity(for: lutURL),
                                        edge: maxDimension, quality: quality,
                                        includeHistogram: includeHistogram)
         viewportEngine.invalidatePreviewCacheIfLookChanged(settings: settings, lut: cacheKey.lut)
-        guard settings.isHDREditing || isLookAvailable(for: settings) else {
-            setLatestRenderID(UUID())
-            previewRendering = false
-            previewFailed = true
-            isBusy = false
-            // V-UIIOS P1-05：SDR 帧未出即早退，上一帧的缺资源警告必须经统一入口退役，
-            // 否则同图切回 HDR 时相同警告被 change() 的 `.keep` 吞掉（docs/archive/architecture/remediation-plan-2026-11-13/b-task-table.md:17）。
+        let degradedNoticeText = L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+        if sdrMissingLook {
+            // 保留 V-UIIOS P1-05：退役上一帧的 HDR 缺资源警告缓存，确保同图切回 HDR 时重新提示；
+            // 同时以中性外观（lutURL == nil）继续渲染其余调整，且不写入持久化已编辑缩略图或完成帧缓存。
             hdrResourceNotice = hdrResourceNotice.afterUndeliveredFrame
-            statusMessage = L10n.text("所选外观不可用，请重新选择外观。")
-            return
+            let noticeKey = "\(sourceRevision):\(settings.masterRecipeID ?? ""):\(settings.lutID ?? "")"
+            if sdrDegradedLookNoticeKey != noticeKey {
+                sdrDegradedLookNoticeKey = noticeKey
+                statusMessage = degradedNoticeText
+            }
+        } else if sdrDegradedLookNoticeKey != nil {
+            sdrDegradedLookNoticeKey = nil
+            if statusMessage == degradedNoticeText {
+                statusMessage = nil
+            }
         }
 
         onPreviewRequest?(request, sourceRevision)
@@ -147,7 +153,7 @@ extension RawEditorViewModel {
         cancelHistogramWorkItem()
 
         let finalHistogramDelay = histogramDelay ?? ((includeHistogram && quality == .final) ? self.histogramDelay : 0)
-        if let cached = completedPreview(for: cacheKey) {
+        if !sdrMissingLook, let cached = completedPreview(for: cacheKey) {
             applyCachedPreview(cached, request: request, renderID: renderID)
             if let input = cached.histogramInput {
                 scheduleHistogramUpdate(for: input, renderID: renderID, sourceRevision: sourceRevision,
@@ -274,7 +280,9 @@ extension RawEditorViewModel {
                                 if self.sourceOrientation == nil {
                                     self.sourceOrientation = surfaceResult.orientation
                                 }
-                                self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
+                                if !sdrMissingLook {
+                                    self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
+                                }
                             }
                             return
                         }
@@ -314,7 +322,9 @@ extension RawEditorViewModel {
                             if self.sourceOrientation == nil {
                                 self.sourceOrientation = result.orientation
                             }
-                            self.cacheCompletedPreview(for: cacheKey, histogramInput: includeHistogram ? result.buffer : nil)
+                            if !sdrMissingLook {
+                                self.cacheCompletedPreview(for: cacheKey, histogramInput: includeHistogram ? result.buffer : nil)
+                            }
                         }
 
                         if includeHistogram {
@@ -431,7 +441,9 @@ extension RawEditorViewModel {
                                                   lens: referenceSettings.lensSettings, key: referenceKey)
                     }
                     self.lensInfo = surfaceResult.lensInfo
-                    self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
+                    if !sdrMissingLook {
+                        self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
+                    }
                 }
                 return
             }
@@ -458,7 +470,9 @@ extension RawEditorViewModel {
                                               lens: referenceSettings.lensSettings, key: referenceKey)
                 }
                 self.lensInfo = outputBuffer.lensInfo
-                self.cacheCompletedPreview(for: cacheKey, histogramInput: includeHistogram ? outputBuffer : nil)
+                if !sdrMissingLook {
+                    self.cacheCompletedPreview(for: cacheKey, histogramInput: includeHistogram ? outputBuffer : nil)
+                }
             }
 
             if includeHistogram {
@@ -620,6 +634,7 @@ extension RawEditorViewModel {
 
     func retryPreview(settings: RawSettings) {
         guard !isBusy, !previewRendering, !previewResizePending else { return }
+        sdrDegradedLookNoticeKey = nil
         lastPreviewRequest = nil
         updatePreview(settings: settings)
     }
@@ -635,9 +650,11 @@ extension RawEditorViewModel {
         acceptedPreviewFrameID = frameID
         acceptedPreviewRequest = PreviewRequest(settings: settings, quality: .final, includeHistogram: true, longEdge: edge)
         previewFailed = false
-        cacheCompletedPreview(for: PreviewCacheKey(sourceRevision: sourceRevision, settings: settings,
-            referenceKey: reference, lut: previewLUTIdentity(for: lutURL(for: settings)),
-            edge: edge, quality: .final, includeHistogram: true))
+        if settings.isHDREditing || isLookAvailable(for: settings) {
+            cacheCompletedPreview(for: PreviewCacheKey(sourceRevision: sourceRevision, settings: settings,
+                referenceKey: reference, lut: previewLUTIdentity(for: lutURL(for: settings)),
+                edge: edge, quality: .final, includeHistogram: true))
+        }
         triggerDetailPrewarmIfEligible()
         if let detailRequest = lastDetailRequest {
             updateDetailRequest(detailRequest)

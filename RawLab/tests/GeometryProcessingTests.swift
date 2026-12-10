@@ -108,8 +108,8 @@ struct GeometryProcessingTests {
                                       lutPath: nil, outBuffer: &output) == SONY2FUJI_STATUS_OK,
               "direct C perspective reference renders")
         if mode == SONY2FUJI_GPU_AUTO {
-            check(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU,
-                  "active perspective reports CPU for the mixed Auto geometry result")
+            check(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_METAL,
+                  "active perspective executes on Metal under Auto")
         } else if mode == SONY2FUJI_GPU_FORCE {
             check(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_METAL,
                   "identity Force confirms Metal hardware is available")

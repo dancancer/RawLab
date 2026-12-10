@@ -21,6 +21,8 @@ public enum CanonicalEditRecipeError: Error, Equatable {
     case invalidOpticalDiffusion
     case invalidFilmEmulsion
     case invalidLensCorrection
+    case invalidLocalMasks
+    case invalidSpotHeal
 }
 
 public enum CanonicalEditRecipe {
@@ -51,6 +53,8 @@ public enum CanonicalEditRecipe {
         public var filmOptics: FilmOpticsSettings
         public var opticalDiffusion: OpticalDiffusionSettings
         public var filmEmulsion: FilmEmulsionSettings
+        public var localMasks: LocalMaskStackSettings
+        public var spotHeal: SpotHealSettings
 
         public init(
             processing: ProcessingIdentity = .current,
@@ -78,7 +82,9 @@ public enum CanonicalEditRecipe {
             sharpenV2: SharpenV2Settings = .init(),
             filmOptics: FilmOpticsSettings = .init(),
             opticalDiffusion: OpticalDiffusionSettings = .init(),
-            filmEmulsion: FilmEmulsionSettings = .init()
+            filmEmulsion: FilmEmulsionSettings = .init(),
+            localMasks: LocalMaskStackSettings = .init(),
+            spotHeal: SpotHealSettings = .init()
         ) {
             self.processing = processing
             self.x3fMode = x3fMode
@@ -106,6 +112,8 @@ public enum CanonicalEditRecipe {
             self.filmOptics = filmOptics
             self.opticalDiffusion = opticalDiffusion
             self.filmEmulsion = filmEmulsion
+            self.localMasks = localMasks
+            self.spotHeal = spotHeal
         }
 
         public var hasV14Features: Bool {
@@ -117,6 +125,10 @@ public enum CanonicalEditRecipe {
 
         public var hasV21Features: Bool {
             opticalDiffusion.enabled || filmEmulsion.enabled
+        }
+
+        public var hasV22Features: Bool {
+            !localMasks.isEmpty || !spotHeal.isEmpty
         }
     }
 
@@ -146,6 +158,8 @@ public enum CanonicalEditRecipe {
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
         guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
         guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
+        guard state.localMasks.isValid else { throw CanonicalEditRecipeError.invalidLocalMasks }
+        guard state.spotHeal.isValid else { throw CanonicalEditRecipeError.invalidSpotHeal }
         if let wavelet = state.waveletDenoise {
             let valid = [wavelet.luma, wavelet.chroma, wavelet.coarse].allSatisfy {
                 $0.isFinite && (0...100).contains($0)
@@ -173,7 +187,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))
+        let schemaVersion = state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))
 
         let payload = Payload(
             schemaVersion: schemaVersion,
@@ -245,7 +259,9 @@ public enum CanonicalEditRecipe {
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: nil,
                 opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
-                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil,
+                localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
+                spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
             ),
             output: state.outputSharpening == .off ? nil : .init(
                 path: nil,
@@ -362,6 +378,8 @@ public enum CanonicalEditRecipe {
         let masterRecipe: MasterRecipePayload?
         let opticalDiffusion: OpticalDiffusionSettings?
         let filmEmulsion: FilmEmulsionSettings?
+        let localMasks: LocalMaskStackSettings?
+        let spotHeal: SpotHealSettings?
 
         enum CodingKeys: String, CodingKey {
             case exposure
@@ -373,6 +391,8 @@ public enum CanonicalEditRecipe {
             case masterRecipe = "master_recipe"
             case opticalDiffusion = "optical_diffusion"
             case filmEmulsion = "film_emulsion"
+            case localMasks = "local_masks"
+            case spotHeal = "spot_heal"
         }
     }
 
@@ -819,6 +839,8 @@ public enum CanonicalEditRecipe {
         guard state.filmOptics.isValid else { throw CanonicalEditRecipeError.invalidFilmOptics }
         guard state.opticalDiffusion.isValid else { throw CanonicalEditRecipeError.invalidOpticalDiffusion }
         guard state.filmEmulsion.isValid else { throw CanonicalEditRecipeError.invalidFilmEmulsion }
+        guard state.localMasks.isValid else { throw CanonicalEditRecipeError.invalidLocalMasks }
+        guard state.spotHeal.isValid else { throw CanonicalEditRecipeError.invalidSpotHeal }
         if let wavelet = state.waveletDenoise {
             let valid = [wavelet.luma, wavelet.chroma, wavelet.coarse].allSatisfy {
                 $0.isFinite && (0...100).contains($0)
@@ -888,9 +910,9 @@ public enum CanonicalEditRecipe {
             }
         }
 
-        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法。
+        // 会话状态同样按 schema 校验曲线端点：端点 x 内移只在 v18 合法，v0.14.0 扩展只在 v20 合法，Analog 扩展在 v21 合法，v0.16.0 局部蒙版/污点修复只在 v22 合法。
         let payload = Payload(
-            schemaVersion: state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)),
+            schemaVersion: state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))),
             x3fMode: state.isRaster ? nil : state.x3fMode.rawValue,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -961,7 +983,9 @@ public enum CanonicalEditRecipe {
                 lensCorrection: .init(state.lensCorrection, profileId: profileID),
                 masterRecipe: masterRecipePayload,
                 opticalDiffusion: state.opticalDiffusion.enabled ? state.opticalDiffusion : nil,
-                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil
+                filmEmulsion: state.filmEmulsion.enabled ? state.filmEmulsion : nil,
+                localMasks: state.localMasks.isEmpty ? nil : state.localMasks,
+                spotHeal: state.spotHeal.isEmpty ? nil : state.spotHeal
             ),
             output: state.outputSharpening == .off ? nil : .init(
                 path: nil,
@@ -1191,7 +1215,9 @@ public extension Adjustments {
             sharpenV2: sharpenV2Settings,
             filmOptics: filmOpticsSettings,
             opticalDiffusion: opticalDiffusionSettings,
-            filmEmulsion: filmEmulsionSettings
+            filmEmulsion: filmEmulsionSettings,
+            localMasks: localMaskSettings,
+            spotHeal: spotHealSettings
         )
     }
 

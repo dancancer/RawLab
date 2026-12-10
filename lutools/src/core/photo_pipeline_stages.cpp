@@ -1353,13 +1353,16 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     // Basic v3 分析场的取样位置见 color-contract「Rendering Order」：RAW 与线性缓冲取矩阵与曝光/白平衡
     // 之后、相机校准之前的亮度，与 processImpl 预建、GPU 着色器读取的场同一函数；显示参考缓冲
     // 从不预建场、只走 CPU，沿用校准之后的像素。
+    const bool spotHealActive = params.spotHeal.active();
+    const bool hasPreLook = params.hasPreLookLinearStages();
+    const bool preLookDefersBasicTone = spotHealActive;
     const bool basicToneActive = pass.basicV3 && pass.basicTone.active();
     const bool fieldAfterCalibration = params.inputType == RenderInputType::DisplayBuffer;
     BasicToneV3Field chainField;
     const BasicToneV3Field* basicField = pass.basicField;
     const bool buildField = basicToneActive && (guide || !basicField);
     BasicToneV3Field& ownField = guide ? *pass.basicFieldOut : chainField;
-    if (buildField && !fieldAfterCalibration) {
+    if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
         // 链条不套矩阵时按单位阵取亮度，与下面进入校准的像素逐位一致。
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         ownField = buildBasicToneV3Field(image, pass.applyMatrix ? pass.toSrgb : identity, pass.exposureWB,
@@ -1368,8 +1371,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     }
 
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
-    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook);
-    const bool deferBasicTone = buildField && fieldAfterCalibration;
+    const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook || params.localMasks.active());
+    const bool deferBasicTone = buildField && (fieldAfterCalibration || preLookDefersBasicTone);
     const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
         ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
                                     guide ? SubRectMap{} : pass.roiMap)
@@ -1384,7 +1387,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         : PreparedPhotoLook::create(
             params.lut, params.dcp, params.lutStrength, pass.displayInput, pass.lookConfig, prepLook);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
-        !params.analog.active() && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
+        !params.analog.active() && !hasPreLook && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
 
     if (canFuseLook) {
         if (lookPrepStatus != RenderStatus::Ok) return lookPrepStatus;
@@ -1495,7 +1498,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
         if (pass.stopBeforeHsl) return RenderStatus::Ok;
     } else {
-        if (prepBasicTone.active && fullPixelGrid) {
+        if (prepBasicTone.active && fullPixelGrid && !hasPreLook) {
             const int width = image.width;
             parallelRowRanges(image.height, width, [&](int firstRow, int lastRow) {
                 for (int py = firstRow; py < lastRow; ++py) {
@@ -1520,13 +1523,37 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                     p.r *= pass.exposureWB.r;
                     p.g *= pass.exposureWB.g;
                     p.b *= pass.exposureWB.b;
-                    if (prepCal.active) {
+                    if (!hasPreLook && prepCal.active) {
                         p = applyCameraCalibrationPixel(p, prepCal);
                     }
                     image.pixels[i] = p;
                 }
             });
-            if (deferBasicTone) {
+            if (spotHealActive) {
+                if (guide && pass.resolvedSpotHealOut != nullptr) {
+                    resolveSpotHealSources(image, params.spotHeal, SubRectMap{}, *pass.resolvedSpotHealOut);
+                    if (!basicToneActive && !guideNeedsLook &&
+                        !params.localMasks.needsGuide() && pass.localMaskAnchorsOut == nullptr) {
+                        return RenderStatus::Ok;
+                    }
+                    applySpotHeal(image, params.spotHeal, SubRectMap{}, pass.resolvedSpotHealOut, nullptr);
+                } else {
+                    applySpotHeal(image, params.spotHeal, guide ? SubRectMap{} : pass.roiMap,
+                        pass.resolvedSpotHeal, tile ? pass.spotHealAuxPatches : nullptr);
+                }
+            }
+            if (deferBasicTone && !fieldAfterCalibration) {
+                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
+                basicField = &ownField;
+            }
+            if (hasPreLook && prepCal.active) {
+                parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+                    for (size_t i = first; i < last; ++i) {
+                        image.pixels[i] = applyCameraCalibrationPixel(image.pixels[i], prepCal);
+                    }
+                });
+            }
+            if (deferBasicTone && fieldAfterCalibration) {
                 ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
                 basicField = &ownField;
             }
@@ -1537,11 +1564,11 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (basicToneActive) {
             params.highlights = params.shadows = 0.0f;
         }
-        if (guide && !guideNeedsLook) return RenderStatus::Ok;
+        if (guide && !guideNeedsLook && !params.localMasks.active()) return RenderStatus::Ok;
         const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
             ? RAWLAB_ANALOG_PURPOSE_PREVIEW
             : RAWLAB_ANALOG_PURPOSE_EXPORT;
-        // Scheme A physical order: RAW Exposure/WB + BasicToneV3 -> Hook 1 Optical Diffusion -> Defringe -> Hook 2 Film Emulsion.
+        // Scheme A physical order: RAW Exposure/WB + SpotHeal + Calibration/BasicToneV3 -> Hook 1 Optical Diffusion -> Defringe -> LocalMasks -> Hook 2 Film Emulsion.
         const int analogFullW = tile ? pass.roiMap.fullWidth : (pass.analysisWidth > 0 ? pass.analysisWidth : image.width);
         const int analogFullH = tile ? pass.roiMap.fullHeight : (pass.analysisHeight > 0 ? pass.analysisHeight : image.height);
         if (params.analog.diffusionEnabled) {
@@ -1557,6 +1584,21 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         if (params.defringe.active()) {
             applyDefringe(image, params.defringe);
         }
+        if (params.localMasks.active()) {
+            const LocalMaskPreparedAnchors* anchors = pass.localMaskAnchors;
+            if (guide && pass.localMaskAnchorsOut != nullptr) {
+                *pass.localMaskAnchorsOut = prepareLocalMaskAnchors(image, params.localMasks);
+                anchors = pass.localMaskAnchorsOut;
+            }
+            if (!guide || guideNeedsLook) {
+                applyLocalMasks(
+                    image,
+                    params.localMasks,
+                    guide ? SubRectMap{} : pass.roiMap,
+                    anchors);
+            }
+        }
+        if (guide && !guideNeedsLook) return RenderStatus::Ok;
 
         RenderStatus status = RenderStatus::Ok;
         if (params.analog.filmEnabled) {

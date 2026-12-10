@@ -156,6 +156,8 @@ public struct Adjustments: Equatable, Codable {
     public var hsl: HSLSettings?
     public var lensCorrection: LensCorrectionSettings?
     public var geometry: GeometrySettings?
+    public var localMasks: LocalMaskStackSettings?
+    public var spotHeal: SpotHealSettings?
     public private(set) var supportsRawNoiseReduction = false
     public var lutID: String? = nil, masterRecipeID: String? = nil
     public var masterRecipeSettingsVersion: Int? = 3
@@ -248,6 +250,14 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public var geometrySettings: GeometrySettings { get { isHDREditing ? hdr!.geometry : (geometry ?? GeometrySettings()) } set { setGeometrySettings(newValue) } }
+    public var localMaskSettings: LocalMaskStackSettings {
+        get { isHDREditing ? LocalMaskStackSettings() : (localMasks ?? LocalMaskStackSettings()) }
+        set { guard !isHDREditing else { return }; localMasks = newValue.isEmpty ? nil : newValue }
+    }
+    public var spotHealSettings: SpotHealSettings {
+        get { isHDREditing ? SpotHealSettings() : (spotHeal ?? SpotHealSettings()) }
+        set { guard !isHDREditing else { return }; spotHeal = newValue.isEmpty ? nil : newValue }
+    }
     public mutating func setGeometrySettings(_ state: GeometrySettings) {
         if isHDREditing { hdr?.geometry = state } else { geometry = state.isIdentity ? nil : state }
     }
@@ -271,6 +281,35 @@ public struct Adjustments: Equatable, Codable {
         var n = neutralSettings; n.setGeometrySettings(geometrySettings)
         if isHDREditing { n.hdr = hdr?.neutralGeometrySettings }
         n.lensCorrection = lensCorrection; return n
+    }
+
+    public func stage4NeutralSettings() -> Adjustments {
+        var stage4 = self
+        stage4.lutID = nil
+        stage4.masterRecipeID = nil
+        stage4.masterRecipeSettingsVersion = 3
+        stage4.strength = 1.0
+        stage4.contrast = 1.0
+        stage4.saturation = 1.0
+        if processing.version < 3 {
+            stage4.highlights = 0.0
+            stage4.shadows = 0.0
+        }
+        stage4.toneCurve = 0.0
+        stage4.toneCurveConfig = nil
+        stage4.toneControls = nil
+        stage4.atmosphere = nil
+        stage4.hsl = nil
+        stage4.colorGrading = nil
+        stage4.pointColor = nil
+        stage4.selectiveColor = nil
+        stage4.bwMixer = nil
+        stage4.photoEffects = nil
+        stage4.filmOptics = nil
+        stage4.sharpening = 0.0
+        stage4.sharpenV2 = nil
+        stage4.localMasks = nil
+        return stage4
     }
 
     public var vignetteAmount: Double { get { editingEffectValue(.vignetteAmount) } set { setEffect(.vignetteAmount, to: newValue) } }
@@ -514,7 +553,11 @@ public struct Adjustments: Equatable, Codable {
         self = Adjustments(); hdr = h; hdrCameraAI = hAI; proRAWDecodeVersion = d; processing = p; x3fMode = x
         resolveWhiteBalance(c); resolveRawNoiseReductionSupport(n)
     }
-    public var isDefault: Bool { AdjustmentGroup.allCases.allSatisfy { isDefault($0) } && isAnalogDefault }
+    public var isDefault: Bool {
+        AdjustmentGroup.allCases.allSatisfy { isDefault($0) }
+            && isAnalogDefault
+            && (isHDREditing || (localMaskSettings.isEmpty && spotHealSettings.isEmpty))
+    }
     public var resolvedForRaster: Adjustments {
         if isHDREditing { return self }
         var state = self; state.exposureMode = .sensor
@@ -539,7 +582,8 @@ public struct Adjustments: Equatable, Codable {
         guard PhotoEffectParameter.allCases.allSatisfy({ let v = effectSettings[keyPath: $0.keyPath]; return v.isFinite && $0.range.contains(v) }),
               hslSettings.isValid, geometrySettings.isValid, atmosphereSettings.isValid, gradingSettings.isValid, curveSettings.isValid,
               calibrationSettings.isValid, pointColorSettings.isValid, selectiveColorSettings.isValid, bwMixerSettings.isValid,
-              sharpenV2Settings.isValid, filmOpticsSettings.isValid, opticalDiffusionSettings.isValid, filmEmulsionSettings.isValid, lensSettings.isValid else {
+              sharpenV2Settings.isValid, filmOpticsSettings.isValid, opticalDiffusionSettings.isValid, filmEmulsionSettings.isValid, lensSettings.isValid,
+              localMaskSettings.isValid, spotHealSettings.isValid else {
             throw EditorResetBlockedReason.invalidSnapshot("effects/hsl/geometry")
         }
         if let lens = lensCorrection {
@@ -611,6 +655,7 @@ public struct Adjustments: Equatable, Codable {
         case lutID, lutStrength, denoise, displayChromaDenoise
         case cameraCalibration, pointColor, selectiveColor, bwMixer, sharpenV2, filmOptics
         case opticalDiffusion, filmEmulsion
+        case localMasks, spotHeal
     }
     private enum WireFormat { case canonicalV2, legacyIOSV1, legacyMacV1 }
 
@@ -652,6 +697,10 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(filmOptics, forKey: .filmOptics)
         try c.encodeIfPresent(opticalDiffusion, forKey: .opticalDiffusion)
         try c.encodeIfPresent(filmEmulsion, forKey: .filmEmulsion)
+        if !isHDREditing {
+            if let masks = localMasks, !masks.isEmpty { try c.encode(masks, forKey: .localMasks) }
+            if let heal = spotHeal, !heal.isEmpty { try c.encode(heal, forKey: .spotHeal) }
+        }
     }
 
     public init(from decoder: Decoder) throws { try self.init(from: decoder, defaultLegacyFlavor: nil) }
@@ -753,6 +802,10 @@ public struct Adjustments: Equatable, Codable {
         geometry = try v.decodeIfPresent(GeometrySettings.self, forKey: .geometry)
         guard geometrySettings.isValid else { throw DecodingError.dataCorruptedError(forKey: .geometry, in: v, debugDescription: "Invalid geometry parameters") }
         if geometry?.isIdentity == true { geometry = nil }
+        localMasks = try v.decodeIfPresent(LocalMaskStackSettings.self, forKey: .localMasks)
+        if localMasks?.isEmpty == true { localMasks = nil }
+        spotHeal = try v.decodeIfPresent(SpotHealSettings.self, forKey: .spotHeal)
+        if spotHeal?.isEmpty == true { spotHeal = nil }
         supportsRawNoiseReduction = try v.decodeIfPresent(Bool.self, forKey: .supportsRawNoiseReduction) ?? false
         masterRecipeID = try v.decodeIfPresent(String.self, forKey: .masterRecipeID)
         let version = try v.decodeIfPresent(Int.self, forKey: .masterRecipeSettingsVersion)

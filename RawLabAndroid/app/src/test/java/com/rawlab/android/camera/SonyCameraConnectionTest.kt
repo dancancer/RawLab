@@ -1913,4 +1913,54 @@ class SonyCameraConnectionTest {
             conn.close()
         }
     }
+
+    @Test
+    fun ssidReadUsesFastProgressiveBackoffInsteadOfFixedThreeSeconds() {
+        val platform = FakePlatform()
+        val listener = RecordingListener()
+        val gatt = FakeGatt(address = "B0:65:3A:51:C5:E8", requiredCharacteristics = true)
+        val (conn, _) = createConnection(platform, listener)
+
+        advanceToWifiStarting(conn, platform, gatt)
+        gatt.readSsidCalled = false
+        gatt.callback!!.onCharacteristicWrite(
+            gatt,
+            UUID.fromString("0000cc08-0000-1000-8000-00805f9b34fb"),
+            BluetoothGatt.GATT_SUCCESS,
+        )
+        platform.drain()
+
+        // 首次探询应在 500ms 触发，而非等待 3,000ms。
+        platform.advanceBy(499L)
+        assertFalse("First SSID probe should wait until 500ms", gatt.readSsidCalled)
+        platform.advanceBy(1L)
+        assertTrue("First SSID probe should fire at 500ms", gatt.readSsidCalled)
+
+        // 返回 status=157（相机 Wi-Fi 尚未就绪）后，第 2 次在 +500ms、第 3 次在 +1000ms 触发。
+        gatt.readSsidCalled = false
+        gatt.callback!!.onCharacteristicRead(
+            gatt,
+            UUID.fromString("0000cc06-0000-1000-8000-00805f9b34fb"),
+            null,
+            157,
+        )
+        platform.drain()
+        platform.advanceBy(500L)
+        assertTrue("Second SSID probe should fire after 500ms backoff", gatt.readSsidCalled)
+
+        gatt.readSsidCalled = false
+        gatt.callback!!.onCharacteristicRead(
+            gatt,
+            UUID.fromString("0000cc06-0000-1000-8000-00805f9b34fb"),
+            null,
+            157,
+        )
+        platform.drain()
+        platform.advanceBy(500L)
+        assertFalse("Third SSID probe should back off to 1000ms", gatt.readSsidCalled)
+        platform.advanceBy(500L)
+        assertTrue("Third SSID probe should fire at 1000ms backoff", gatt.readSsidCalled)
+
+        conn.close()
+    }
 }

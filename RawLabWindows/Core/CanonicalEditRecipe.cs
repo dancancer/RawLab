@@ -87,6 +87,57 @@ internal static class CanonicalEditRecipe
     internal static string EncodeState(Adjustments settings, bool isRaster, bool includeDenoise = true, OutputSharpening outputSharpening = OutputSharpening.Off, string? lutPath = null) =>
         EncodeCore(settings, isRaster, includeDenoise, outputSharpening, lutPath, includeSessionState: true);
 
+    internal static string EncodeStage4ProbeState(Adjustments settings, bool isRaster, string? _lutPath = null)
+    {
+        var snap = settings.Capture().Copy();
+        if (settings.MasterRecipeID != null)
+        {
+            var scale = settings[Parameter.Strength];
+            snap.Values[(int)Parameter.Exposure] = Math.Clamp(
+                snap.Values[(int)Parameter.Exposure] * scale,
+                ParameterSpec.All[(int)Parameter.Exposure].Min,
+                ParameterSpec.All[(int)Parameter.Exposure].Max);
+            snap.Values[(int)Parameter.Highlights] = Math.Clamp(
+                snap.Values[(int)Parameter.Highlights] * scale,
+                ParameterSpec.All[(int)Parameter.Highlights].Min,
+                ParameterSpec.All[(int)Parameter.Highlights].Max);
+            snap.Values[(int)Parameter.Shadows] = Math.Clamp(
+                snap.Values[(int)Parameter.Shadows] * scale,
+                ParameterSpec.All[(int)Parameter.Shadows].Min,
+                ParameterSpec.All[(int)Parameter.Shadows].Max);
+            var tintOffset = settings[Parameter.Tint] * scale;
+            if (!isRaster && tintOffset != 0 && settings.AsShot is { } asShot)
+            {
+                snap.Values[(int)Parameter.Tint] = Math.Clamp(asShot.Tint + tintOffset, -150.0, 150.0);
+                snap = snap with { CameraWhiteBalance = false };
+            }
+        }
+
+        // Preserve Stage 1-4 (Exposure, WhiteBalance, Calibration, Highlights, Shadows, Defringe/Lens,
+        // SpotHeal, Geometry, Denoise) while stripping Look/LUT and Stage 5+ tone/color/effects/masks.
+        snap = snap with
+        {
+            MasterRecipeID = null,
+            MasterRecipeSettingsVersion = 3,
+            Hsl = new HslSettings(),
+            PointColor = null,
+            SelectiveColor = null,
+            BwMixer = null,
+            ColorGrading = null,
+            Effects = null,
+            FilmOptics = null,
+            Curve = null,
+            ToneControls = null,
+            Atmosphere = null,
+            LocalMasks = null,
+        };
+        var probe = Adjustments.FromSnapshot(snap);
+        probe.Set(Parameter.Contrast, 1.0);
+        probe.Set(Parameter.Saturation, 1.0);
+        probe.Set(Parameter.ToneCurve, 0.0);
+        return EncodeCore(probe, isRaster, includeDenoise: true, OutputSharpening.Off, lutPath: null, includeSessionState: true);
+    }
+
     private static string EncodeCore(Adjustments settings, bool isRaster, bool includeDenoise, OutputSharpening outputSharpening, string? lutPath, bool includeSessionState, string? inputPath = null, string? outputPath = null)
     {
         var processingVersion = ProcessingIdentity.Require(settings.Processing).Version;
@@ -107,6 +158,8 @@ internal static class CanonicalEditRecipe
         var bwMixer = settings.BwMixer;
         var sharpenV2 = settings.SharpenV2;
         var filmOptics = settings.FilmOptics;
+        var localMasks = settings.LocalMasks.NormalizedOrNull();
+        var spotHeal = settings.SpotHeal.NormalizedOrNull();
 
         _ = tone.NativeConfig();
         _ = atmosphere.NativeConfig();
@@ -152,6 +205,7 @@ internal static class CanonicalEditRecipe
         var hasHalation = filmOptics.HalationAmount != 0 || filmOptics.HalationThreshold != 75 ||
             filmOptics.HalationRadius != 35 || filmOptics.HalationHue != 0;
         var hasBloom = filmOptics.BloomAmount != 0 || filmOptics.BloomThreshold != 70 || filmOptics.BloomRadius != 40;
+        var hasV22Features = localMasks != null || spotHeal != null;
         var hasV14Features = !calibration.IsDefault || !pointColor.IsDefault || !selectiveColor.IsDefault ||
             !bwMixer.IsDefault || !sharpenV2.IsDefault || !filmOptics.IsDefault ||
             atmosphere.Texture != 0 || effects.GrainToneCurve != GrainToneCurve.Legacy ||
@@ -199,7 +253,7 @@ internal static class CanonicalEditRecipe
         var hasV21Features = opticalDiffusionElement.HasValue || filmEmulsionElement.HasValue;
 
         var payload = new Payload(
-            SchemaVersion: hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
+            SchemaVersion: hasV22Features ? 22 : hasV21Features ? 21 : hasV14Features ? 20 : curve.HasFreeEndpointX ? 18 : hasV12Features ? 17 : (isRaster ? 5 : 7),
             X3fMode: isRaster ? null : (settings.X3fMode == X3fMode.Normal ? "normal-v1" : "legacy"),
             Processing: new ProcessingPayload("rawlab", processingVersion, "standard"),
             Input: new InputPayload(inputPath, isRaster ? "raster" : "raw"),
@@ -317,7 +371,9 @@ internal static class CanonicalEditRecipe
                 MasterRecipe: masterRecipe,
                 AiDenoiseBlend: aiDenoiseBlend,
                 OpticalDiffusion: opticalDiffusionElement,
-                FilmEmulsion: filmEmulsionElement),
+                FilmEmulsion: filmEmulsionElement,
+                LocalMasks: localMasks,
+                SpotHeal: spotHeal),
             Output: outputSharpening == OutputSharpening.Off && outputPath == null
                 ? null
                 : new OutputPayload(
@@ -394,7 +450,9 @@ internal static class CanonicalEditRecipe
         [property: JsonPropertyName("master_recipe")] MasterRecipePayload? MasterRecipe = null,
         [property: JsonPropertyName("ai_denoise_blend")] double? AiDenoiseBlend = null,
         [property: JsonPropertyName("optical_diffusion")] JsonElement? OpticalDiffusion = null,
-        [property: JsonPropertyName("film_emulsion")] JsonElement? FilmEmulsion = null);
+        [property: JsonPropertyName("film_emulsion")] JsonElement? FilmEmulsion = null,
+        [property: JsonPropertyName("local_masks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalMaskStackSettings? LocalMasks = null,
+        [property: JsonPropertyName("spot_heal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SpotHealSettings? SpotHeal = null);
 
     private sealed record MasterRecipePayload(
         [property: JsonPropertyName("active")] bool Active,

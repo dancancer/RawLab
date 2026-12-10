@@ -26,7 +26,11 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
     val groups get() = listOf("looks", "light", "color", "effects", "detail", "geometry").mapNotNull { id ->
         fieldOrder.filter { it.group == id && it in payload.fields }.takeIf { it.isNotEmpty() }?.let { Group(id, it) }
     }
-    val count get() = nativeSummary.optInt("count", payload.fields.size)
+    val hasLocalMasks get() = payload.localMasks != null
+    val localMaskLayerCount get() = payload.localMasks?.layers?.size ?: 0
+    val hasSpotHeal get() = payload.spotHeal != null
+    val spotHealItemCount get() = payload.spotHeal?.items?.size ?: 0
+    val count get() = nativeSummary.optInt("count", payload.fields.size + (if (hasLocalMasks) 1 else 0) + (if (hasSpotHeal) 1 else 0))
     val includesGeometry get() = nativeSummary.optBoolean("includes_geometry", payload.fields.any { it.group == "geometry" })
     val recipeNote get() = payload.source.recipe?.let {
         format("以下为配方逻辑值；强度为 %s。部分范围会按此强度换算。", number(it.strength * 100) + "%")

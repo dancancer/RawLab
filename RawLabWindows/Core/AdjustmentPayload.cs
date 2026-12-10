@@ -270,11 +270,19 @@ public sealed record AdjustmentSource(string Identifier, bool IsRaw, int Process
 {
     public bool IsHDR => HdrProcessingVersion is not null;
 }
-public sealed record AdjustmentScope(string Kind, IReadOnlySet<AdjustmentField>? Fields = null)
+public sealed record AdjustmentScope(
+    string Kind,
+    IReadOnlySet<AdjustmentField>? Fields = null,
+    bool IncludeMasks = false,
+    bool IncludeHeal = false)
 {
     public static AdjustmentScope All => new("all");
     public static AdjustmentScope Modified => new("modified");
-    public static AdjustmentScope Custom(IEnumerable<AdjustmentField> fields) => new("custom", fields.ToHashSet());
+    public static AdjustmentScope Custom(
+        IEnumerable<AdjustmentField> fields,
+        bool includeMasks = false,
+        bool includeHeal = false) =>
+        new("custom", fields.ToHashSet(), includeMasks, includeHeal);
     public static AdjustmentScope Standard => Custom(AdjustmentFields.Common);
 }
 
@@ -285,12 +293,22 @@ public sealed class AdjustmentPayload
     public AdjustmentSource Source { get; }
     public IReadOnlyDictionary<AdjustmentField, JsonElement> Values { get; }
     public IReadOnlySet<AdjustmentField> Fields => Values.Keys.ToHashSet();
+    public LocalMaskStackSettings? LocalMasks { get; }
+    public SpotHealSettings? SpotHeal { get; }
     public JsonElement? this[AdjustmentField field] => Values.TryGetValue(field, out var value) ? value : null;
-    public AdjustmentPayload(AdjustmentSource source, IDictionary<AdjustmentField, JsonElement> values, int payloadVersion = 1, int scopeVersion = 1)
+    public AdjustmentPayload(
+        AdjustmentSource source,
+        IDictionary<AdjustmentField, JsonElement> values,
+        int payloadVersion = 1,
+        int scopeVersion = 1,
+        LocalMaskStackSettings? localMasks = null,
+        SpotHealSettings? spotHeal = null)
     {
         if (source.IsHDR && payloadVersion == 1 && scopeVersion == 1) { payloadVersion = 2; scopeVersion = 2; }
         Source = source; PayloadVersion = payloadVersion; ScopeVersion = scopeVersion;
         Values = new ReadOnlyDictionary<AdjustmentField, JsonElement>(values.ToDictionary(p => p.Key, p => p.Value.Clone()));
+        LocalMasks = localMasks?.Copy();
+        SpotHeal = spotHeal?.Copy();
         Validate();
     }
     public static JsonElement Value<T>(T value) => JsonSerializer.SerializeToElement(value);
@@ -432,10 +450,15 @@ public sealed class AdjustmentPayload
             ["recipe"] = Source.Recipe is { } recipe ? new { id = recipe.ID, strength = recipe.Strength, settings_version = recipe.SettingsVersion } : null
         };
         if (Source.HdrProcessingVersion is { } hdrVersion) source["hdr_processing_version"] = hdrVersion;
-        return JsonSerializer.Serialize(new {
-            payload_version = PayloadVersion, scope_version = ScopeVersion, source,
-            values = Values.ToDictionary(p => p.Key.ID(), p => p.Value)
-        }, indented ? new JsonSerializerOptions { WriteIndented = true } : null);
+        var root = new Dictionary<string, object?> {
+            ["payload_version"] = PayloadVersion,
+            ["scope_version"] = ScopeVersion,
+            ["source"] = source,
+            ["values"] = Values.ToDictionary(p => p.Key.ID(), p => p.Value)
+        };
+        if (LocalMasks != null) root["local_masks"] = LocalMasks;
+        if (SpotHeal != null) root["spot_heal"] = SpotHeal;
+        return JsonSerializer.Serialize(root, indented ? new JsonSerializerOptions { WriteIndented = true } : null);
     }
     public static AdjustmentPayload Parse(string json)
     {
@@ -443,23 +466,34 @@ public sealed class AdjustmentPayload
         {
             Native.DcpBlob normBlob = default, errBlob = default;
             var status = Native.sony2fuji_transfer_validate_json(json, ref normBlob, ref errBlob);
-            var normalizedJson = Native.ConsumeBlobUtf8(ref normBlob);
+            _ = Native.ConsumeBlobUtf8(ref normBlob);
             if (status != 0)
             {
                 var (reason, message) = NativeDomainHelpers.ParseErrorBlob(ref errBlob);
                 throw NativeDomainHelpers.MapTransferException(reason, message);
             }
             _ = Native.ConsumeBlobUtf8(ref errBlob);
-            return ParseCore(string.IsNullOrWhiteSpace(normalizedJson) ? json : normalizedJson, skipNativeValidation: true);
+            // Parse the original raw JSON rather than the re-serialized native blob so
+            // duplicate object keys (silently collapsed by nlohmann::json::parse) are rejected.
+            return ParseCore(json, skipNativeValidation: true);
         }
         return ParseCore(json, skipNativeValidation: false);
     }
 
-    private AdjustmentPayload(AdjustmentSource source, IDictionary<AdjustmentField, JsonElement> values, int payloadVersion, int scopeVersion, bool validateLocallyOnly)
+    private AdjustmentPayload(
+        AdjustmentSource source,
+        IDictionary<AdjustmentField, JsonElement> values,
+        int payloadVersion,
+        int scopeVersion,
+        LocalMaskStackSettings? localMasks,
+        SpotHealSettings? spotHeal,
+        bool validateLocallyOnly)
     {
         if (source.IsHDR && payloadVersion == 1 && scopeVersion == 1) { payloadVersion = 2; scopeVersion = 2; }
         Source = source; PayloadVersion = payloadVersion; ScopeVersion = scopeVersion;
         Values = new ReadOnlyDictionary<AdjustmentField, JsonElement>(values.ToDictionary(p => p.Key, p => p.Value.Clone()));
+        LocalMasks = localMasks?.Copy();
+        SpotHeal = spotHeal?.Copy();
         ValidateLocally();
     }
 
@@ -467,7 +501,7 @@ public sealed class AdjustmentPayload
     {
         try {
             using var document = JsonDocument.Parse(json);
-            var root = document.RootElement; Keys(root, "payload_version", "scope_version", "source", "values");
+            var root = document.RootElement; Keys(root, "payload_version", "scope_version", "source", "values", "local_masks", "spot_heal");
             var source = root.GetProperty("source"); Keys(source, "identifier", "is_raw", "processing_version", "recipe", "hdr_processing_version");
             AdjustmentRecipeContext? recipe = null;
             if (source.TryGetProperty("recipe", out var r) && r.ValueKind != JsonValueKind.Null) {
@@ -476,14 +510,26 @@ public sealed class AdjustmentPayload
             var values = new Dictionary<AdjustmentField, JsonElement>();
             foreach (var property in root.GetProperty("values").EnumerateObject())
                 if (!values.TryAdd(AdjustmentFields.Parse(property.Name), property.Value)) throw Invalid("duplicate field");
+            LocalMaskStackSettings? localMasks = null;
+            if (root.TryGetProperty("local_masks", out var lmEl))
+            {
+                if (lmEl.ValueKind != JsonValueKind.Object) throw Invalid("local_masks");
+                localMasks = LocalMaskValidation.ReadJson(lmEl);
+            }
+            SpotHealSettings? spotHeal = null;
+            if (root.TryGetProperty("spot_heal", out var shEl))
+            {
+                if (shEl.ValueKind != JsonValueKind.Object) throw Invalid("spot_heal");
+                spotHeal = SpotHealValidation.ReadJson(shEl);
+            }
             var hdrVersion = source.TryGetProperty("hdr_processing_version", out var hv) && hv.ValueKind != JsonValueKind.Null ? hv.GetInt32() : (int?)null;
             var payload = new AdjustmentSource(source.GetProperty("identifier").GetString()!, source.GetProperty("is_raw").GetBoolean(),
                 source.GetProperty("processing_version").GetInt32(), recipe, hdrVersion);
             return skipNativeValidation
-                ? new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), true)
-                : new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32());
+                ? new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), localMasks, spotHeal, true)
+                : new AdjustmentPayload(payload, values, root.GetProperty("payload_version").GetInt32(), root.GetProperty("scope_version").GetInt32(), localMasks, spotHeal);
         } catch (AdjustmentTransferException) { throw; }
-          catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException) { throw Invalid("JSON"); }
+          catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException or FormatException) { throw Invalid("JSON"); }
     }
     private static void Keys(JsonElement value, params string[] allowed)
     {
@@ -513,10 +559,14 @@ public sealed class AdjustmentPayload
         if (Source.IsHDR ? PayloadVersion != 2 || ScopeVersion != 2 || Source.HdrProcessingVersion is not (>= 1 and <= 10)
             : PayloadVersion != 1 || ScopeVersion != 1)
             throw new AdjustmentTransferException(AdjustmentFailure.UnsupportedVersion);
-        if (Values.Count==0) throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope);
+        if (Values.Count == 0 && LocalMasks == null && SpotHeal == null)
+            throw new AdjustmentTransferException(AdjustmentFailure.EmptyScope);
         if (string.IsNullOrEmpty(Source.Identifier) || Source.ProcessingVersion is not (1 or 2 or 3) ||
             Source.IsHDR && (Source.IsRaw || Source.Recipe != null)) throw Invalid("source");
         if (!Source.IsHDR && Values.Keys.Any(field => field.IsHDROnly())) throw Invalid("hdr context");
+        if (Source.IsHDR && (LocalMasks != null || SpotHeal != null)) throw Invalid("hdr context");
+        try { LocalMasks?.Validate(); } catch (InvalidDataException) { throw Invalid("local_masks"); }
+        try { SpotHeal?.Validate(); } catch (InvalidDataException) { throw Invalid("spot_heal"); }
         if (Source.HdrProcessingVersion is { } hdrVersion) {
             var supported = AdjustmentFields.HDRSupportedFor(hdrVersion);
             if (Values.Keys.Any(field => field != AdjustmentField.HdrCameraDevelopment && !supported.Contains(field))) throw Invalid("hdr context");

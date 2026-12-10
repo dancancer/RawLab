@@ -119,7 +119,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "print_transfer", "save_preset", "sync_photo_edit",
@@ -869,6 +869,246 @@ class AgentCommands(unittest.TestCase):
         pt_empty = self.envelope(self.run_cli("--recipe", v21_empty, "--print-transfer", "--json"), "print_transfer")["result"]
         self.assertIsNone(pt_empty["values"]["looks.optical_diffusion"])
         self.assertIsNone(pt_empty["values"]["looks.film_emulsion"])
+
+    def test_v22_masks_spot_heal_validation_transfer_sync_and_render(self):
+        dng_src = pathlib.Path(__file__).parent / "fixtures" / "linear-uncompressed.dng"
+        photo = self.root / "v22_input.dng"
+        photo.write_bytes(dng_src.read_bytes())
+
+        local_masks = {
+            "layers": [{
+                "id": "layer-all-6",
+                "name": "All 6 Components",
+                "enabled": True,
+                "inverted": False,
+                "amount": 90.0,
+                "components": [
+                    {
+                        "id": "lin",
+                        "kind": "linear_gradient",
+                        "op": "add",
+                        "enabled": True,
+                        "inverted": False,
+                        "opacity": 100.0,
+                        "linear": {"start": {"x": 0.5, "y": 0.0}, "end": {"x": 0.5, "y": 0.8}, "feather": 85.0},
+                    },
+                    {
+                        "id": "rad",
+                        "kind": "radial_gradient",
+                        "op": "add",
+                        "enabled": True,
+                        "inverted": False,
+                        "opacity": 75.0,
+                        "radial": {"center": {"x": 0.5, "y": 0.5}, "radius_x": 0.35, "radius_y": 0.25, "rotation_deg": 15.0, "feather": 50.0, "midpoint": 55.0},
+                    },
+                    {
+                        "id": "br",
+                        "kind": "brush",
+                        "op": "add",
+                        "enabled": True,
+                        "inverted": False,
+                        "opacity": 100.0,
+                        "brush": {
+                            "strokes": [
+                                {"radius": 0.08, "feather": 40.0, "flow": 90.0, "density": 100.0, "auto_mask": True, "erase": False, "points": [{"x": 0.25, "y": 0.5}, {"x": 0.35, "y": 0.5}]},
+                                {"radius": 0.04, "feather": 20.0, "flow": 100.0, "density": 100.0, "auto_mask": False, "erase": True, "points": [{"x": 0.3, "y": 0.5}]},
+                            ]
+                        },
+                    },
+                    {
+                        "id": "lum",
+                        "kind": "luminance_range",
+                        "op": "intersect",
+                        "enabled": True,
+                        "inverted": False,
+                        "opacity": 100.0,
+                        "luminance_range": {"low": 0.1, "high": 0.9, "low_feather": 0.05, "high_feather": 0.05},
+                    },
+                    {
+                        "id": "col",
+                        "kind": "color_range",
+                        "op": "add",
+                        "enabled": True,
+                        "inverted": False,
+                        "opacity": 60.0,
+                        "color_range": {"src_hue": 30.0, "src_saturation": 0.4, "src_luminance": 0.6, "range": 50.0, "hue_range": 45.0, "sat_range": 50.0, "lum_range": 60.0},
+                    },
+                    {
+                        "id": "lsp",
+                        "kind": "low_sat_protect",
+                        "op": "subtract",
+                        "enabled": True,
+                        "inverted": False,
+                        "opacity": 100.0,
+                        "low_sat_protect": {"threshold": 0.3, "feather": 0.2, "strength": 70.0},
+                    },
+                ],
+                "adjustments": {
+                    "exposure_ev": 0.35,
+                    "contrast": 0.15,
+                    "highlights": -0.1,
+                    "shadows": 0.2,
+                    "black_point": -0.05,
+                    "white_point": 0.05,
+                    "temperature": 12.0,
+                    "tint": -4.0,
+                    "tone_curve": {"mode": "custom", "points": [[0.0, 0.02], [0.5, 0.55], [1.0, 0.98]]},
+                    "saturation": 0.1,
+                    "hue_shift": 5.0,
+                    "texture": 0.2,
+                    "clarity": 0.15,
+                    "dehaze": 0.1,
+                    "sharpening": 0.25,
+                    "denoise": 0.15,
+                },
+            }]
+        }
+        spot_heal = {
+            "items": [
+                {
+                    "id": "sh-auto-circle",
+                    "mode": "heal",
+                    "shape": "circle",
+                    "source_mode": "auto",
+                    "enabled": True,
+                    "radius": 0.03,
+                    "feather": 50.0,
+                    "opacity": 100.0,
+                    "target": {"x": 0.7, "y": 0.5},
+                },
+                {
+                    "id": "sh-manual-stroke",
+                    "mode": "clone",
+                    "shape": "stroke",
+                    "source_mode": "manual",
+                    "enabled": True,
+                    "radius": 0.02,
+                    "feather": 35.0,
+                    "opacity": 95.0,
+                    "target": {"x": 0.25, "y": 0.25},
+                    "source": {"x": 0.75, "y": 0.75},
+                    "points": [{"x": 0.25, "y": 0.25}, {"x": 0.35, "y": 0.28}],
+                },
+            ]
+        }
+
+        v22_recipe = self.root / "recipe_v22.json"
+        v22_doc = {
+            "schema_version": 22,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": photo.name, "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0.1, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+                "local_masks": local_masks,
+                "spot_heal": spot_heal,
+            },
+            "output": {"path": str(self.root / "v22_export_1.png"), "format": "png"},
+        }
+        v22_recipe.write_text(json.dumps(v22_doc), encoding="utf-8")
+
+        # 1. --print-recipe & deterministic --preview / --export
+        validated = self.envelope(self.run_cli("--recipe", v22_recipe, "--print-recipe", "--json"), "validate_recipe")["result"]
+        self.assertEqual(validated["schema_version"], 22)
+        self.assertEqual(len(validated["edits"]["local_masks"]["layers"][0]["components"]), 6)
+        self.assertEqual(len(validated["edits"]["spot_heal"]["items"]), 2)
+
+        prev_1 = self.root / "v22_prev_1.png"
+        prev_2 = self.root / "v22_prev_2.png"
+        self.envelope(self.run_cli("--recipe", v22_recipe, "--preview", prev_1, "--long-edge", "128", "--json"), "preview")
+        self.envelope(self.run_cli("--recipe", v22_recipe, "--preview", prev_2, "--long-edge", "128", "--json"), "preview")
+        self.assertEqual(prev_1.read_bytes(), prev_2.read_bytes())
+
+        self.envelope(self.run_cli("--recipe", v22_recipe, "--json"), "export")
+        v22_doc["output"]["path"] = str(self.root / "v22_export_2.png")
+        v22_recipe.write_text(json.dumps(v22_doc), encoding="utf-8")
+        self.envelope(self.run_cli("--recipe", v22_recipe, "--json"), "export")
+        self.assertEqual((self.root / "v22_export_1.png").read_bytes(), (self.root / "v22_export_2.png").read_bytes())
+
+        # 2. --print-transfer emits top-level local_masks & spot_heal while keeping values spec-compatible
+        pt = self.envelope(self.run_cli("--recipe", v22_recipe, "--print-transfer", "--json"), "print_transfer")["result"]
+        self.assertIn("local_masks", pt)
+        self.assertIn("spot_heal", pt)
+        self.assertEqual(len(pt["local_masks"]["layers"][0]["components"]), 6)
+        self.assertEqual(len(pt["spot_heal"]["items"]), 2)
+
+        # 3. Bounds & HDR incompatibility rejections
+        over_layers = json.loads(json.dumps(v22_doc))
+        over_layers["edits"]["local_masks"]["layers"] = [
+            {"id": f"l{i}", "enabled": True, "components": [], "adjustments": {"exposure_ev": 0.1}}
+            for i in range(17)
+        ]
+        bad_layers_path = self.root / "v22_17layers.json"
+        bad_layers_path.write_text(json.dumps(over_layers), encoding="utf-8")
+        self.envelope(self.run_cli("--recipe", bad_layers_path, "--print-recipe", "--json"), "validate_recipe", "invalid_recipe")
+
+        bad_radius = json.loads(json.dumps(v22_doc))
+        bad_radius["edits"]["spot_heal"]["items"][0]["radius"] = 0.0001
+        bad_radius_path = self.root / "v22_badradius.json"
+        bad_radius_path.write_text(json.dumps(bad_radius), encoding="utf-8")
+        self.envelope(self.run_cli("--recipe", bad_radius_path, "--print-recipe", "--json"), "validate_recipe", "invalid_recipe")
+
+        capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
+        if 19 in capabilities["recipe_versions"]:
+            hdr_bad = {
+                "schema_version": 19,
+                "processing": {"family": "rawlab_hdr", "version": 10, "quality": "standard"},
+                "input": {"path": photo.name, "type": "raw"},
+                "edits": {
+                    "exposure": {"ev": 0.0},
+                    "white_balance": {"mode": "relative"},
+                    "local_masks": local_masks,
+                },
+                "output": {"path": str(self.root / "hdr_bad.jpg"), "format": "hdr_jpeg", "base_color": "srgb"},
+            }
+            hdr_bad_path = self.root / "hdr_v22_bad.json"
+            hdr_bad_path.write_text(json.dumps(hdr_bad), encoding="utf-8")
+            self.envelope(self.run_cli("--recipe", hdr_bad_path, "--print-recipe", "--json"), "validate_recipe", "invalid_recipe")
+
+        # 4. --sync-photo-edit round-trip + explicit null reset
+        if sys.platform in ("darwin", "win32"):
+            data_dir = self.root / "gui-v22"
+            sync_req = self.root / "v22_sync.json"
+            sync_req.write_text(json.dumps({
+                "data_dir": str(data_dir),
+                "photo_path": str(photo),
+                "is_raster": False,
+                "adjustments": {"local_masks": local_masks, "spot_heal": spot_heal},
+            }), encoding="utf-8")
+            sync_env = self.envelope(self.run_cli("--sync-photo-edit", "--request", sync_req, "--json"), "sync_photo_edit")
+            photo_key = sync_env["result"]["photo_path"]
+            edits_file = data_dir / "Edits" / "edits.json"
+            doc = json.loads(edits_file.read_text(encoding="utf-8"))
+            if sys.platform == "darwin":
+                st = doc["records"][photo_key]["state"]["settings"]
+                self.assertEqual(st["schemaVersion"], 22)
+                self.assertEqual(len(st["localMasks"]["layers"]), 1)
+                self.assertEqual(len(st["spotHeal"]["items"]), 2)
+            else:
+                st = doc["Records"][photo_key]["Settings"]
+                self.assertEqual(st["SchemaVersion"], 22)
+                self.assertEqual(len(st["LocalMasks"]["layers"]), 1)
+                self.assertEqual(len(st["SpotHeal"]["items"]), 2)
+
+            reset_req = self.root / "v22_reset.json"
+            reset_req.write_text(json.dumps({
+                "data_dir": str(data_dir),
+                "photo_path": str(photo),
+                "is_raster": False,
+                "adjustments": {"local_masks": None, "spot_heal": None},
+            }), encoding="utf-8")
+            self.envelope(self.run_cli("--sync-photo-edit", "--request", reset_req, "--json"), "sync_photo_edit")
+            after = json.loads(edits_file.read_text(encoding="utf-8"))
+            if sys.platform == "darwin":
+                st2 = after["records"][photo_key]["state"]["settings"]
+                self.assertNotIn("localMasks", st2)
+                self.assertNotIn("spotHeal", st2)
+                self.assertNotIn("schemaVersion", st2)
+            else:
+                st2 = after["Records"][photo_key]["Settings"]
+                self.assertNotIn("LocalMasks", st2)
+                self.assertNotIn("SpotHeal", st2)
+                self.assertNotIn("SchemaVersion", st2)
 
     def test_gpu_flag_and_worker_session_reuse(self):
         caps = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]

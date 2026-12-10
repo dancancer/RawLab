@@ -353,7 +353,7 @@ extension EditMemoryTests {
                       .adjustment(.blackPoint), .adjustment(.whitePoint), .adjustment(.contrast), .adjustment(.toneCurve)]),
             (.color, [.adjustment(.temperature), .adjustment(.saturation), .adjustment(.vibrance), .adjustment(.hsl),
                       .pointColor, .selectiveColor, .bwMixer, .adjustment(.colorGrading), .cameraCalibration]),
-            (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain)]),
+            (.effects, [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom]),
             (.detail, [.adjustment(.noiseReduction), .adjustment(.sharpening)]),
             (.geometry, [.geometry, .lens]),
             (.hdrRendition, [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation])
@@ -374,6 +374,7 @@ extension EditMemoryTests {
         let expectedVisible = Set(AdjustmentKind.toolCases.map(EditorToolSelection.adjustment) + [
             EditorToolSelection.film, .recipe, .geometry, .lens,
             .pointColor, .selectiveColor, .bwMixer, .cameraCalibration,
+            .halation, .bloom,
             .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation
         ])
         check(visibleTools.count == Set(visibleTools).count && Set(visibleTools) == expectedVisible,
@@ -465,6 +466,10 @@ extension EditMemoryTests {
         )
         settings.bwMixer = BwMixerSettings(enabled: true, mixer: BwMixerChannelWeights(red: 30))
         settings.effectSettings.vignetteMidpoint = 63; settings.effectSettings.grainSize = 61
+        settings.filmOptics = FilmOpticsSettings(
+            halationAmount: 45, halationThreshold: 68, halationRadius: 42, halationHue: 10,
+            bloomAmount: 28, bloomThreshold: 64, bloomRadius: 46
+        )
         settings.denoise = RawDenoiseSettings(enabled: false, luma: 10, chroma: 72, coarse: 100)
         settings.sharpening = 0.4; settings.displayChromaDenoise = 2
         settings.geometrySettings.quarterTurns = 1
@@ -491,6 +496,16 @@ extension EditMemoryTests {
             (.cameraCalibration, { $0.cameraCalibration = nil }),
             (.adjustment(.vignette), { $0.effectSettings.resetVignette() }),
             (.adjustment(.grain), { $0.effectSettings.resetGrain() }),
+            (.halation, {
+                var optics = $0.filmOpticsSettings
+                optics.resetHalation()
+                $0.filmOptics = optics.isDefault ? nil : optics
+            }),
+            (.bloom, {
+                var optics = $0.filmOpticsSettings
+                optics.resetBloom()
+                $0.filmOptics = optics.isDefault ? nil : optics
+            }),
             (.adjustment(.noiseReduction), { $0.denoise = RawDenoiseSettings(); $0.displayChromaDenoise = 0 }),
             (.adjustment(.sharpening), { $0.sharpening = 0 }),
             (.geometry, { $0.geometrySettings = GeometrySettings() }),
@@ -534,7 +549,7 @@ extension EditMemoryTests {
         check(color.settings.whiteBalanceMode == .camera && color.settings.temperature == 5200 && color.settings.tint == 8 && color.settings.saturation == 1 && color.settings.hslSettings.isIdentity && color.settings.cameraCalibration == nil && color.settings.pointColor == nil && color.settings.selectiveColor == nil && color.settings.bwMixer == nil, "color reset uses actual camera WB and clears HSL and v0.14 color tools")
         check(color.settings.effectSettings == settings.effectSettings && color.settings.exposureMode == .scene, "color reset preserves effects and legacy exposure mode")
         let effects = candidate(.group(.effects), original)
-        check(effects.settings.effectSettings == PhotoEffectsSettings() && effects.settings.denoise == settings.denoise, "effects reset includes disabled auxiliary values")
+        check(effects.settings.effectSettings == PhotoEffectsSettings() && effects.settings.filmOptics == nil && effects.settings.denoise == settings.denoise, "effects reset includes disabled auxiliary values and film optics")
         let detail = candidate(.group(.detail), original)
         check(detail.settings.denoise == RawDenoiseSettings() && detail.settings.displayChromaDenoise == 0 && detail.settings.sharpening == 0, "detail reset clears modern and legacy complete noise settings")
         let geometry = candidate(.group(.geometry), original)

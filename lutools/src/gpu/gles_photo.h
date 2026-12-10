@@ -29,6 +29,8 @@ public:
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
     int maxTextureDimension() const noexcept;
+    bool fitsResidentBudget(uint32_t width, uint32_t height) const noexcept;
+    static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height) noexcept;
     void* glesDisplayHandle() const noexcept;
     void* glesContextHandle() const noexcept;
     void* glesSurfaceHandle() const noexcept;

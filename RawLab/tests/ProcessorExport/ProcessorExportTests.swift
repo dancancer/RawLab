@@ -139,13 +139,19 @@ struct ProcessorExportTests {
                                                               previewLongEdge: nil, lutURL: nil, exportLongEdge: 64)
         check(Self.maximumDifference(combinedCPU.data, combinedGPU.data) <= 2,
               "iOS Auto combined effects, C5, chroma and detail match CPU")
+        let combinedForced = try forcedProcessor.processBuffer(buffer: noiseBuffer, settings: combined,
+                                                               previewLongEdge: nil, lutURL: nil, exportLongEdge: 64)
+        check(Self.maximumDifference(combinedCPU.data, combinedForced.data) <= 2,
+              "iOS Force executes admitted active C5 on Metal within CPU tolerance")
+        var unsupportedCombined = combined
+        unsupportedCombined.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
         do {
-            _ = try forcedProcessor.processBuffer(buffer: noiseBuffer, settings: combined,
+            _ = try forcedProcessor.processBuffer(buffer: noiseBuffer, settings: unsupportedCombined,
                                                    previewLongEdge: nil, lutURL: nil, exportLongEdge: 64)
-            check(false, "Force must reject active C5")
+            check(false, "Force must reject unsupported steep curve")
         } catch {
             check(error.localizedDescription == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
-                  "Force rejects active C5 with Force GPU fallback prompt: \(error.localizedDescription)")
+                  "Force rejects unsupported steep curve with Force GPU fallback prompt: \(error.localizedDescription)")
         }
         let combinedAgain = try processor.processBuffer(buffer: noiseBuffer, settings: combined,
                                                                 previewLongEdge: nil, lutURL: nil, exportLongEdge: 64)
@@ -224,18 +230,27 @@ struct ProcessorExportTests {
         let displayRepeat = try processor.processBuffer(buffer: raster.buffer, settings: displaySettings,
                                                         previewLongEdge: nil, lutURL: nil)
         check(Self.maximumDifference(displayFinal.data, displayCPU.data) <= 2,
-              "iOS display Auto falls back to the CPU reference for full edits")
+              "iOS display Auto matches the CPU reference for full edits")
         check(displayFinal.data == displayRepeat.data && displayFinal.width > 0 && displayFinal.height > 0,
               "iOS display FINAL is deterministic and applies geometry after source decode")
         let displayForced = try forcedProcessor.processBuffer(buffer: displayBuffer, settings: .default,
                                                               previewLongEdge: nil, lutURL: nil)
         check(Self.maximumDifference(displayForced.data, displayNeutral.data) <= 2,
               "iOS display input Force GPU succeeds on Metal and matches display-sRGB reference")
+        let displayFullForced = try forcedProcessor.processBuffer(buffer: raster.buffer, settings: displaySettings,
+                                                                  previewLongEdge: nil, lutURL: nil)
+        check(Self.maximumDifference(displayFullForced.data, displayCPU.data) <= 2,
+              "iOS display input with active geometry/wavelet Force GPU succeeds on Metal within CPU tolerance")
+        var unsupportedDisplay = displaySettings
+        unsupportedDisplay.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
         do {
-            _ = try forcedProcessor.processBuffer(buffer: raster.buffer, settings: displaySettings,
+            _ = try forcedProcessor.processBuffer(buffer: raster.buffer, settings: unsupportedDisplay,
                                                   previewLongEdge: nil, lutURL: nil)
-            check(false, "iOS display input with active geometry/wavelet rejects Force GPU")
-        } catch { check(true, "iOS display input with active geometry/wavelet rejects Force GPU") }
+            check(false, "iOS display input with unsupported steep curve rejects Force GPU")
+        } catch {
+            check(error.localizedDescription == "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。",
+                  "iOS display input with unsupported steep curve rejects Force GPU: \(error.localizedDescription)")
+        }
         let hslPreview = try processor.processBuffer(buffer: buffer, settings: hsl, previewLongEdge: 3, lutURL: nil)
         let hslExport = try processor.processBuffer(buffer: buffer, settings: hsl, previewLongEdge: nil, lutURL: nil)
         check(hslPreview.data == hslExport.data && hslExport.data != neutral.data,
@@ -321,8 +336,17 @@ struct ProcessorExportTests {
                     manual.contrast = 1 + (current.contrast - 1) * strength
                     manual.saturation = 1 + (current.saturation - 1) * strength
                     manual.hslSettings = current.hslSettings.scaled(by: strength)
+                    if recipe.version >= 4 {
+                        let tone = current.toneSettings.scaled(by: strength)
+                        let atmosphere = current.atmosphereSettings.scaled(by: strength)
+                        manual.toneControls = tone.isIdentity ? nil : tone
+                        manual.atmosphere = atmosphere.isIdentity ? nil : atmosphere
+                        manual.gradingSettings = current.gradingSettings.scaled(by: strength)
+                        manual.curveSettings = current.curveSettings.scaled(by: strength)
+                        manual.toneCurve = min(1, max(-1, current.toneCurve * strength))
+                    }
                     manual.temperature = camera.temperature; manual.tint = min(150, max(-150, camera.tint + current.tint * strength))
-                    manual.whiteBalanceMode = strength == 0 ? .camera : .custom
+                    manual.whiteBalanceMode = (strength == 0 || current.tint == 0) ? .camera : .custom
                     let actual = try cpuProcessor.processRaw(url: raw, settings: current, previewLongEdge: 128, lutURL: recipeLut)
                     let expected = try cpuProcessor.processRaw(url: raw, settings: manual, previewLongEdge: 128, lutURL: recipeLut)
                     check(actual.buffer.data == expected.buffer.data, "\(recipe.id) \(strength): explicit manual RAW parity")
@@ -365,13 +389,15 @@ struct ProcessorExportTests {
         try processor.exportDNG(url: raw, settings: rawDNGSettings, lutURL: lut,
                                       outputURL: output.appendingPathComponent("ios-raw-metal.dng"), exportLongEdge: 128)
         if let dngSource = CGImageSourceCreateWithURL(rawDNGURL as CFURL, nil),
-           let dngProperties = CGImageSourceCopyPropertiesAtIndex(dngSource, 0, nil) as? [CFString: Any],
-           let dng = dngProperties[kCGImagePropertyDNGDictionary] as? [CFString: Any],
-           let crop = dng[kCGImagePropertyDNGDefaultCropSize] as? [NSNumber], crop.count >= 2 {
-            check(FileManager.default.fileExists(atPath: rawDNGURL.path),
-                  "iOS actual RAW DNG export writes the requested file")
-            let dngWidth = crop[0].intValue
-            let dngHeight = crop[1].intValue
+           let dngProperties = CGImageSourceCopyPropertiesAtIndex(dngSource, 0, nil) as? [CFString: Any] {
+            let dngHeader = try Data(contentsOf: rawDNGURL).prefix(4)
+            check(dngHeader == Data([0x49, 0x49, 0x2a, 0]),
+                  "iOS actual RAW DNG export writes the requested classic TIFF DNG file")
+            let dng = dngProperties[kCGImagePropertyDNGDictionary] as? [CFString: Any]
+            let crop = dng?[kCGImagePropertyDNGDefaultCropSize] as? [NSNumber]
+            // ImageIO on newer Apple SDKs may omit {DNG} DefaultCropSize on tiny (128px) rendered DNGs and expose PixelWidth/PixelHeight directly.
+            let dngWidth = (crop?.count ?? 0) >= 2 ? crop![0].intValue : (dngProperties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+            let dngHeight = (crop?.count ?? 0) >= 2 ? crop![1].intValue : (dngProperties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
             check(max(dngWidth, dngHeight) == 128 && min(dngWidth, dngHeight) > 0,
                   "iOS actual RAW DNG export honors the final long-edge size")
             check((dngProperties[kCGImagePropertyOrientation] as? NSNumber)?.intValue == 1,

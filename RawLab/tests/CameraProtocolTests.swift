@@ -218,6 +218,78 @@ import Foundation
         try check(verifyProbes.count == 1 && verifyProbes[0].cursor == expectedCursor,
                   "#552 readOriginal verifies asset via 1 incremental 0x923c probe at created-1 (actual count=\(verifyProbes.count), cursors=\(verifyProbes.map(\.cursor)))")
 
+        // 1b. P0: Mobile RAW+JPEG pairs share previewGroupKey while distinct shots/slots/legacy do not
+        let pairOwner = UUID()
+        let pairRaw = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 1, storage: 0, format: 0, name: "DSC04165.ARW", size: 44_000_000,
+            created: "1700000001000", modified: "", slot: 1))
+        let pairJpg = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 2, storage: 0, format: 0, name: "DSC04165.JPG", size: 22_000_000,
+            created: "1700000001000", modified: "", slot: 1))
+        let pairSlot2 = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 1, storage: 0, format: 0, name: "DSC04165.ARW", size: 44_000_000,
+            created: "1700000001000", modified: "", slot: 2))
+        let legacyObj = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
+            content: 42, file: 1, storage: 0x00010001, format: 0x3801, name: "DSC04165.JPG", size: 22_000_000,
+            created: "20261201T150000", modified: "", slot: 1))
+        try check(pairRaw.id != pairJpg.id && pairRaw.thumbnailCacheKey == pairJpg.thumbnailCacheKey,
+                  "P0: Mobile RAW+JPEG pair shares thumbnailCacheKey")
+        try check(pairRaw.thumbnailCacheKey != pairSlot2.thumbnailCacheKey && pairRaw.thumbnailCacheKey != legacyObj.thumbnailCacheKey,
+                  "P0: Distinct slot and legacy assets do not collide on thumbnailCacheKey")
+
+        // 1c. P1: 0x923d streams in bounded 64 KiB slices across 16 MiB chunks with throttled progress
+        let multiChunkSize: UInt64 = SonyCameraSession.mobileDownloadChunkSize + 128
+        let streamEntries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)] = [
+            (content: 7777, file: 1, name: "DSC07777.ARW", size: multiChunkSize, created: 1_700_000_999_000)
+        ]
+        let streamChannel = MockMobileCameraChannel(entries: streamEntries, deviceInfo: mobileDeviceInfo())
+        let streamSession = try SonyCameraSession(client: CameraPTPClient(command: streamChannel, event: nil), purpose: .importing)
+        let streamAssets = try streamSession.listAssets()
+        var progressUpdates = 0
+        var lastReceived: UInt64 = 0
+        let streamDigest = try streamSession.originalDigest(streamAssets[0]) { bytes in
+            progressUpdates += 1
+            lastReceived = bytes
+        }
+        try check(streamDigest.count == 64 && lastReceived == multiChunkSize &&
+                  streamChannel.downloadLengths == [Int(SonyCameraSession.mobileDownloadChunkSize), 128] &&
+                  progressUpdates > 4 && progressUpdates <= 40,
+                  "P1: 0x923d streams 16 MiB chunks with 512 KiB throttled progress (updates=\(progressUpdates), chunks=\(streamChannel.downloadLengths))")
+
+        // 1d. P1: 16 MiB -> 4 MiB fallback triggers only on parameter rejection (0x201d), NOT on 0x2009/0x2004
+        let fallbackTestSize = Int(SonyCameraSession.fallbackMobileDownloadChunkSize) + 4096
+        let fallbackEntries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)] = [
+            (content: 7781, file: 1, name: "DSC07781.ARW", size: UInt64(fallbackTestSize), created: 1_700_001_001_000),
+            (content: 7782, file: 1, name: "DSC07782.ARW", size: UInt64(fallbackTestSize), created: 1_700_001_002_000)
+        ]
+        let rejectChannel = MockMobileCameraChannel(entries: fallbackEntries, deviceInfo: mobileDeviceInfo())
+        rejectChannel.downloadResponseOverride = { _, length in
+            length > Int(SonyCameraSession.fallbackMobileDownloadChunkSize) ? 0x201d : nil
+        }
+        let rejectSession = try SonyCameraSession(client: CameraPTPClient(command: rejectChannel, event: nil), purpose: .importing)
+        let rejectAssets = try rejectSession.listAssets()
+        let fallbackDigest1 = try rejectSession.originalDigest(rejectAssets[0]) { _ in }
+        let fallbackDigest2 = try rejectSession.originalDigest(rejectAssets[1]) { _ in }
+        let fallbackChunk = Int(SonyCameraSession.fallbackMobileDownloadChunkSize)
+        try check(fallbackDigest1.count == 64 && fallbackDigest2.count == 64 &&
+                  rejectChannel.downloadLengths == [fallbackTestSize, fallbackChunk, 4096, fallbackChunk, 4096],
+                  "P1: 0x923d falls back to 4 MiB on 0x201d and persists 4 MiB after retry succeeds (lengths=\(rejectChannel.downloadLengths))")
+
+        // 1e. P1: 0x2009 InvalidObjectHandle does NOT trigger 4 MiB retry or downgrade subsequent assets
+        let noFallbackChannel = MockMobileCameraChannel(entries: fallbackEntries, deviceInfo: mobileDeviceInfo())
+        noFallbackChannel.downloadResponseOverride = { content, _ in content == 7781 ? 0x2009 : nil }
+        let noFallbackSession = try SonyCameraSession(client: CameraPTPClient(command: noFallbackChannel, event: nil), purpose: .importing)
+        let noFallbackAssets = try noFallbackSession.listAssets()
+        var got2009 = false
+        do {
+            _ = try noFallbackSession.originalDigest(noFallbackAssets[0]) { _ in }
+        } catch CameraProtocolError.response(0x923d, 0x2009) {
+            got2009 = true
+        }
+        let secondDigest = try noFallbackSession.originalDigest(noFallbackAssets[1]) { _ in }
+        try check(got2009 && secondDigest.count == 64 && noFallbackChannel.downloadLengths == [fallbackTestSize, fallbackTestSize],
+                  "P1: 0x2009 skips 4 MiB retry and preserves 16 MiB chunk size (lengths=\(noFallbackChannel.downloadLengths))")
+
         // 2. Removed/mutated asset on card with >100 newer assets after it: stops early in 1 probe (page.cursor > targetCreated)
         let missingTarget = listed[120]
         let missingExpectedCursor = UInt64(missingTarget.snapshot.created)! - 1
@@ -1636,6 +1708,8 @@ final class MockMobileCameraChannel: CameraByteChannel {
     var listedEntries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)]
     let deviceInfo: Data
     var overrideListStatusCode: UInt16?
+    var downloadResponseOverride: ((UInt32, Int) -> UInt16?)?
+    private(set) var downloadLengths: [Int] = []
     private(set) var listProbeLog: [(cursor: UInt64, count: UInt32)] = []
     private(set) var closed = false
     private var outgoing = Data()
@@ -1690,6 +1764,11 @@ final class MockMobileCameraChannel: CameraByteChannel {
             let content = params[0]
             let offset = UInt64(params[2]) | (UInt64(params[3]) << 32)
             let length = Int(params[4])
+            downloadLengths.append(length)
+            if let overrideCode = downloadResponseOverride?(content, length) {
+                outgoing.append(CameraProtocolTests.transactionResponse(tid, code: overrideCode))
+                return
+            }
             guard let entry = entries.first(where: { $0.content == content }),
                   offset + UInt64(length) <= entry.size else {
                 outgoing.append(CameraProtocolTests.transactionResponse(tid, code: 0x2009))

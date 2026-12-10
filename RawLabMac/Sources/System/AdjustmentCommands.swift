@@ -7,8 +7,17 @@ final class AdjustmentTextUndoObserver: ObservableObject {
     @Published private(set) var revision = 0
     private var tokens: [NSObjectProtocol] = []
     init() {
-        for name in [NSControl.textDidBeginEditingNotification, NSControl.textDidEndEditingNotification,
-                     NSControl.textDidChangeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+        for name in [
+            NSControl.textDidBeginEditingNotification,
+            NSControl.textDidEndEditingNotification,
+            NSControl.textDidChangeNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.willBeginSheetNotification,
+            NSWindow.didEndSheetNotification,
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification
+        ] {
             tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 DispatchQueue.main.async { self?.revision &+= 1 }
             })
@@ -16,40 +25,67 @@ final class AdjustmentTextUndoObserver: ObservableObject {
     }
     deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     var textEditor: NSTextView? { NSApp?.keyWindow?.firstResponder as? NSTextView }
-    var photoWindowActive: Bool { NSApp?.keyWindow != nil && !(NSApp?.keyWindow is NSPanel) && NSApp?.keyWindow?.attachedSheet == nil }
 }
 
 struct AdjustmentCommands: Commands {
     @Bindable var model: EditorModel
+    @ObservedObject var commands: MacViewCommandState
     @StateObject private var textUndo = AdjustmentTextUndoObserver()
     var body: some Commands {
+        let _ = textUndo.revision
+        let active = commands.editorWindowActive
+        let canCopy = model.file != nil && !model.exporting && !model.missingFilm && !model.missingMasterRecipe
+        let canPaste = model.adjustmentClipboard != nil && !model.exporting
         CommandGroup(replacing: .undoRedo) {
             Button(L10n.text("撤销")) { perform(undo: true) }.keyboardShortcut("z")
-                .disabled(textUndo.textEditor == nil ? (!textUndo.photoWindowActive || !model.canUndoAdjustment) : textUndo.textEditor?.undoManager?.canUndo != true)
+                .disabled(textUndo.textEditor == nil ? (!active || !model.canUndoAdjustment) : textUndo.textEditor?.undoManager?.canUndo != true)
             Button(L10n.text("重做")) { perform(undo: false) }.keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(textUndo.textEditor == nil ? (!textUndo.photoWindowActive || !model.canRedoAdjustment) : textUndo.textEditor?.undoManager?.canRedo != true)
+                .disabled(textUndo.textEditor == nil ? (!active || !model.canRedoAdjustment) : textUndo.textEditor?.undoManager?.canRedo != true)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button(L10n.text("复制调整…")) { model.requestAdjustmentSheet(.copy) }
-                .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!textUndo.photoWindowActive || model.file == nil || model.exporting)
-            Button(L10n.text("粘贴调整…")) { model.requestAdjustmentSheet(.paste) }
-                .keyboardShortcut("v", modifiers: [.command, .shift]).disabled(!textUndo.photoWindowActive || model.adjustmentClipboard == nil || model.exporting)
+            Button(L10n.text("自动调整曝光")) {
+                commands.performIfActive(model.canAutoExposure) { model.autoExposure() }
+            }
+                .keyboardShortcut("u", modifiers: [.command])
+                .disabled(!active || !model.canAutoExposure)
+            Button(L10n.text("重置全部调整…")) {
+                commands.performIfActive(model.canResetAllAdjustments) { model.requestAdjustmentReset(.all) }
+            }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!active || !model.canResetAllAdjustments)
             Divider()
-            Button(L10n.text("导入调整参数 JSON…")) { model.importAdjustmentTransferPanel() }
-                .disabled(!textUndo.photoWindowActive || !model.canImportAdjustmentTransfer)
-            Button(L10n.text("导出调整参数 JSON…")) { model.exportAdjustmentTransferPanel() }
-                .disabled(!textUndo.photoWindowActive || !model.canExportAdjustmentTransfer)
+            Button(L10n.text("复制调整…")) {
+                commands.performIfActive(canCopy) { model.requestAdjustmentSheet(.copy) }
+            }
+                .keyboardShortcut("c", modifiers: [.command, .shift]).disabled(!active || !canCopy)
+            Button(L10n.text("粘贴调整…")) {
+                commands.performIfActive(canPaste) { model.requestAdjustmentSheet(.paste) }
+            }
+                .keyboardShortcut("v", modifiers: [.command, .shift]).disabled(!active || !canPaste)
             Divider()
-            Button(L10n.text("本次会话历史…")) { model.requestAdjustmentSheet(.history) }
-                .disabled(!textUndo.photoWindowActive || model.exporting)
+            Button(L10n.text("导入调整参数 JSON…")) {
+                commands.performIfActive(model.canImportAdjustmentTransfer) { model.importAdjustmentTransferPanel() }
+            }
+                .disabled(!active || !model.canImportAdjustmentTransfer)
+            Button(L10n.text("导出调整参数 JSON…")) {
+                commands.performIfActive(model.canExportAdjustmentTransfer) { model.exportAdjustmentTransferPanel() }
+            }
+                .disabled(!active || !model.canExportAdjustmentTransfer)
+            Divider()
+            Button(L10n.text("本次会话历史…")) {
+                commands.performIfActive(!model.exporting) { model.requestAdjustmentSheet(.history) }
+            }
+                .disabled(!active || model.exporting)
         }
     }
-    private func perform(undo: Bool) {
-        if let text = textUndo.textEditor {
+    func perform(undo: Bool, keyWindow: NSWindow? = NSApp?.keyWindow) {
+        if let text = keyWindow?.firstResponder as? NSTextView {
             if undo { text.undoManager?.undo() } else { text.undoManager?.redo() }
-        } else if textUndo.photoWindowActive {
-            if undo { model.undoAdjustment() } else { model.redoAdjustment() }
+        } else {
+            commands.performIfActive(undo ? model.canUndoAdjustment : model.canRedoAdjustment, keyWindow: keyWindow) {
+                if undo { model.undoAdjustment() } else { model.redoAdjustment() }
+            }
         }
     }
 }
@@ -102,7 +138,7 @@ final class MacViewCommandState: ObservableObject {
     @Published var canToggleInspector = true
     @Published var canOpenHistogram = false
     @Published var canZoom = false
-    @Published var margins = true
+    @Published var margins = (UserDefaults.standard.object(forKey: MacViewingState.defaultMarginsPreferenceKey) as? Bool) ?? false
     @Published var canCompare = false
     @Published var compareEnabled = false
     @Published var compareMode: MacCompareMode = .sideBySide
@@ -194,6 +230,14 @@ final class MacViewCommandState: ObservableObject {
     func performIfActive(_ condition: Bool, action: () -> Void) {
         performIfActive(condition, keyWindow: NSApp?.keyWindow, action: action)
     }
+
+    func applyDefaultMargins(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: MacViewingState.defaultMarginsPreferenceKey)
+        if margins != enabled {
+            margins = enabled
+        }
+        setMargins(enabled)
+    }
 }
 
 struct ViewCommands: Commands {
@@ -237,13 +281,6 @@ struct ViewCommands: Commands {
                 commands.performIfActive(commands.canZoom, action: commands.zoomOut)
             }
                 .keyboardShortcut("-")
-                .disabled(!active || !commands.canZoom)
-            Toggle(L10n.text("照片四周留白"), isOn: Binding(
-                get: { commands.margins },
-                set: { value in
-                    commands.performIfActive(commands.canZoom) { commands.setMargins(value) }
-                }
-            ))
                 .disabled(!active || !commands.canZoom)
             Divider()
             Toggle(L10n.text("对比"), isOn: Binding(

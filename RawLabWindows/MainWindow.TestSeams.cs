@@ -16,6 +16,21 @@ public partial class MainWindow
     internal UsageAnalytics UsageAnalyticsInstance { get => documentController.UsageAnalytics; set => documentController.UsageAnalytics = value; }
     internal DesktopUpdateController DesktopUpdates => workspaceController.DesktopUpdates;
     internal AIGpuPreferenceStore AiPreferenceStoreInstance { get => workspaceController.AiPreferenceStore; set => workspaceController.AiPreferenceStore = value; }
+    internal InspectorPreferenceStore InspectorPreferenceStoreInstance { get => workspaceController.InspectorPreferenceStore; set => workspaceController.InspectorPreferenceStore = value; }
+    internal InspectorExpansionMode InspectorExpansionMode => inspectorController.ExpansionMode;
+    internal IReadOnlySet<EditorAdjustmentGroup> ExpandedGroupsForTests =>
+        Enum.GetValues<EditorAdjustmentGroup>().Where(inspectorController.IsGroupExpanded).ToHashSet();
+    internal IReadOnlySet<EditorAdjustmentTool> ExpandedToolsForTests =>
+        Enum.GetValues<EditorAdjustmentTool>()
+            .Where(t => InspectorExpansionRules.IsInlineSingleParameter(t)
+                ? inspectorController.IsGroupExpanded(EditorAdjustmentRules.GroupFor(t))
+                : inspectorController.IsToolExpanded(t))
+            .ToHashSet();
+    internal ParameterRow GetParameterRowForTests(EditorAdjustmentTool tool) =>
+        InspectorExpansionRules.IsInlineSingleParameter(tool) || (inspectorController.IsMultiExpandActive && IsScalarParameterTool(tool))
+            ? EnsureInlineScalarRow(tool)
+            : OrdinaryParameter;
+    internal void SetInspectorExpansionModeForTests(InspectorExpansionMode mode, bool persist = false) => SetInspectorExpansionMode(mode, persist);
     internal AIGpuPreference AiPreferenceValue { get => workspaceController.AiPreference; set => workspaceController.AiPreference = value; }
     internal AIDiagnosticStore AiDiagnosticsInstance { get => workspaceController.AiDiagnostics; set => workspaceController.AiDiagnostics = value; }
     internal RenderEngine? EngineInstance { get => previewController.Engine; set => previewController.Engine = value; }
@@ -179,6 +194,9 @@ public partial class MainWindow
         inspectorController.PresetStore = new AdjustmentPresetStore(isolatedPaths.PresetsDirectory);
         exportStagingDirectory = isolatedPaths.ExportStagingDirectory;
         workspaceController.AiPreferenceStore = new AIGpuPreferenceStore(isolatedPaths.AiGpuPreferencesPath);
+        workspaceController.InspectorPreferenceStore = new InspectorPreferenceStore(isolatedPaths.InspectorPreferencesPath);
+        SetInspectorExpansionMode(workspaceController.InspectorPreferenceStore.ReadMode(), persist: false);
+        SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
         workspaceController.AiDiagnostics = new AIDiagnosticStore(isolatedPaths.AiDiagnosticsDirectory);
         RebindAIModelManagerForTests(isolatedPaths);
         workspaceController.AiPreference = new AIGpuPreference();

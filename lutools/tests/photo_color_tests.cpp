@@ -137,22 +137,47 @@ static void hslNearGrayContinuity() {
     }
     options = {};
     options.lightness[0] = 40;
-    for (float spread : {.5f / 255, 1.f / 255, 2.f / 255}) {
-        const RGB pixel(.2f + spread, .2f, .2f);
+    // Low-chroma camera noise (1..5 RGB8 levels) must stay near-inert instead of jumping by full lightness offset.
+    for (float spread : {.5f / 255, 1.f / 255, 2.f / 255, 4.f / 255}) {
+        const RGB pixel(.3f + spread, .3f, .3f);
         const auto adjusted = applyHsl(pixel, options);
-        const float sourceLightness = .2f + spread * .5f;
-        const float weight = spread < 1.f / 255 ? .5f : 1.f;
+        const float sourceLightness = .3f + spread * .5f;
         const float lightness = (std::max({adjusted.r, adjusted.g, adjusted.b}) +
             std::min({adjusted.r, adjusted.g, adjusted.b})) * .5f;
-        assert(std::abs(lightness - (sourceLightness + .2f * weight)) < 1e-5f);
+        assert(lightness >= sourceLightness && (lightness - sourceLightness) < 1.f / 255);
+    }
+    // Chroma mask increases monotonically across [0, 0.20] and reaches full gain at baseChroma >= 0.20.
+    float prevDeltaL = 0.f;
+    for (float spread : {.02f, .08f, .14f, .20f, .30f}) {
+        const RGB pixel(.35f + spread * .5f, .35f - spread * .5f, .35f - spread * .5f);
+        const auto adjusted = applyHsl(pixel, options);
+        const float lightness = (std::max({adjusted.r, adjusted.g, adjusted.b}) +
+            std::min({adjusted.r, adjusted.g, adjusted.b})) * .5f;
+        const float deltaL = lightness - .35f;
+        if (spread <= .20f + 1e-6f) {
+            assert(deltaL > prevDeltaL);
+            prevDeltaL = deltaL;
+        } else {
+            assert(std::abs(deltaL - prevDeltaL) < 1e-5f);
+        }
     }
     options.lightness[0] = 60;
-    const float boundary = 1.f / 255;
-    const auto below = applyHsl(RGB(.4f + boundary - 1e-7f, .4f, .4f), options);
-    const auto above = applyHsl(RGB(.4f + boundary + 1e-7f, .4f, .4f), options);
-    assert(std::abs(below.r - above.r) < 1e-5f);
-    assert(std::abs(below.g - above.g) < 1e-5f);
-    assert(std::abs(below.b - above.b) < 1e-5f);
+    for (float boundary : {1.f / 255, .20f}) {
+        const auto below = applyHsl(RGB(.4f + boundary - 1e-6f, .4f, .4f), options);
+        const auto above = applyHsl(RGB(.4f + boundary + 1e-6f, .4f, .4f), options);
+        assert(std::abs(below.r - above.r) < 1e-4f);
+        assert(std::abs(below.g - above.g) < 1e-4f);
+        assert(std::abs(below.b - above.b) < 1e-4f);
+    }
+    // Proportional odds curve preserves shadow/highlight separation without flat endpoint clipping.
+    HslOptions darkenGreen;
+    darkenGreen.lightness[3] = -62.4f;
+    const auto darkLeaf = applyHsl(RGB(44.f / 255.f, 60.f / 255.f, 29.f / 255.f), darkenGreen);
+    assert(darkLeaf.g > 25.f / 255.f && darkLeaf.g < 60.f / 255.f && darkLeaf.b > 10.f / 255.f);
+    HslOptions brightenOrange;
+    brightenOrange.lightness[1] = 60.f;
+    const auto brightSkin = applyHsl(RGB(.92f, .78f, .68f), brightenOrange);
+    assert(brightSkin.r > .92f && brightSkin.r < 1.0f && brightSkin.b > .68f && brightSkin.b < 1.0f);
 }
 
 static void autoExposure() {

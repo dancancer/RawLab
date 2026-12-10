@@ -335,15 +335,19 @@ HSL runs on display-encoded sRGB, after existing tone/color adjustments and
 before chroma denoising, detail and effects. Circular hue centers are
 0/30/60/120/180/240/270/300 degrees. Smoothstep interpolation mixes the adjacent
 channels. Hue shifts by 0.3 degrees per control unit, saturation multiplies by
-`1 + value/100`, and lightness adds `value/200`; saturation/lightness clamp to
-[0,1]. Achromatic pixels remain unchanged. A zero configuration is an exact
-bypass. These controls are an application convention, not a Lightroom match.
-For RGB channel spreads below one RGB8 code value (`1/255`), hue-dependent
-lightness offsets fade with `smoothstep(0,1/255,max(rgb)-min(rgb))`. Hue is
-ill-conditioned near gray; applying a full lightness offset there amplified
-CPU/GPU floating-point differences into visible brightness speckles. This fade
-is shared by CPU and all three GPU backends, leaves hue/saturation controls
-unchanged and becomes exactly one at or above `1/255`.
+`1 + value/100`, and lightness applies the black/white-anchored proportional odds
+curve `(L * g) / (L * (g - 1) + 1)` with `g = 2^(dl / 50)`; saturation/lightness
+clamp to [0,1]. Achromatic pixels remain unchanged. A zero configuration is an
+exact bypass. These controls are an application convention, not a Lightroom match.
+Hue-dependent lightness `dl` is weighted by a smooth chroma mask
+`smoothstep(0, 0.20, baseChroma)` where
+`baseChroma = (1 - |2 * L - 1|) * clamp(S, 0, 1)`. Hue is ill-conditioned near
+gray and across low-chroma bokeh or shadow transitions; ramping lightness over
+`baseChroma` in `[0, 0.20]` and pinning black/white endpoints prevents low-saturation
+brightness speckles, contour tearing and endpoint clipping while reaching full
+strength at or above `baseChroma = 0.20`. This chroma mask and proportional curve
+are shared by CPU and all three GPU backends and leave hue/saturation controls
+unchanged.
 Tone and contrast may leave finite working RGB outside [0,1]. For those pixels,
 HSL applies only the change from its clamped neutral reconstruction and adds
 that change to the original RGB. Thus an arbitrarily small interpolated control

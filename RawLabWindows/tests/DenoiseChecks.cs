@@ -93,8 +93,29 @@ internal static class DenoiseChecks
         }
         else Console.WriteLine("SKIP Direct3D 11 display parity: no hardware adapter available");
         gpuEngine.SetGpuMode(2);
-        try { gpuEngine.Render(raw,settings,null,appliedEdge,viewportPreview:true);throw new Exception("Force GPU accepted active C5"); }
-        catch(InvalidOperationException) { Console.WriteLine("PASS Force GPU rejects active C5"); }
+        if(nativeGpuAvailable)
+        {
+            var forcedClean=gpuEngine.Render(raw,settings,null,appliedEdge,viewportPreview:true)!;
+            Check(forcedClean.Backend==3,"Force GPU executes admitted active C5 on Direct3D 11");
+            Check(Pixels(forcedClean.Image).Zip(Pixels(clean.Result.Image),(a,b)=>Math.Abs(a-b)).Max()<=2,
+                "Force C5 Direct3D 11 stays within CPU tolerance");
+        }
+        else
+        {
+            var rejectedNoGpu=false;
+            try { gpuEngine.Render(raw,settings,null,appliedEdge,viewportPreview:true); }
+            catch(InvalidOperationException error) when (RenderedDngChecks.IsExpectedForceGpuRejectionMessage(error.Message))
+            { rejectedNoGpu=true; }
+            Check(rejectedNoGpu,"Force GPU rejects active C5 when no hardware adapter is available");
+        }
+        // Steep custom curve (3 * dy / dx = 30 > 16) exceeds the GPU Bezier derivative bound on all hosts.
+        var steepCurve=settings.Clone();
+        steepCurve.Curve=ToneCurveSettings.Identity.Inserting(0.05,0.5);
+        var steepRejected=false;
+        try { gpuEngine.Render(raw,steepCurve,null,appliedEdge,viewportPreview:true); }
+        catch(InvalidOperationException error) when (RenderedDngChecks.IsExpectedForceGpuRejectionMessage(error.Message))
+        { steepRejected=true; }
+        Check(steepRejected,"Force GPU rejects unsupported steep curve");
         var previousDisable=Environment.GetEnvironmentVariable("RAWLAB_DISABLE_D3D11");
         try
         {
@@ -122,8 +143,9 @@ internal static class DenoiseChecks
             Check(Pixels(combinedAuto.Image).SequenceEqual(Pixels(gpuEngine.Render(raw,combined,null,600)!.Image)),
                 "Direct3D 11 grain is deterministic with Auto C5");
             gpuEngine.SetGpuMode(2);
-            try { gpuEngine.Render(raw,combined,null,600);throw new Exception("Combined Force accepted active C5"); }
-            catch(InvalidOperationException) { Console.WriteLine("PASS Combined Force rejects active C5"); }
+            var combinedForced=gpuEngine.Render(raw,combined,null,600)!;
+            Check(combinedForced.Backend==3 && Pixels(combinedForced.Image).Zip(Pixels(combinedCpu.Image),(a,b)=>Math.Abs(a-b)).Max()<=2,
+                "Combined Force executes admitted active C5 on Direct3D 11 within CPU tolerance");
         }
         engine.SetGpuMode(0);
         var directory=Path.Combine(repository,"build","denoise-verification");Directory.CreateDirectory(directory);

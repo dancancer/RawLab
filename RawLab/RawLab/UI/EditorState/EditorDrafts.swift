@@ -38,6 +38,8 @@ extension ContentView {
     }
     var lensSelected: Bool { coordinator.lensSelected }
     var geometrySelected: Bool { coordinator.geometrySelected }
+    var localMasksSelected: Bool { coordinator.localMasksSelected }
+    var spotHealSelected: Bool { coordinator.spotHealSelected }
     var choosingMasterRecipe: Bool { coordinator.choosingMasterRecipe }
     var isAdjustingSlider: Bool { coordinator.isAdjustingSlider }
     var geometryDraft: GeometrySettings? {
@@ -56,6 +58,10 @@ extension ContentView {
     var selectedGroup: EditorAdjustmentGroup {
         get { coordinator.selectedGroup }
         nonmutating set { coordinator.selectedGroup = newValue }
+    }
+    var localGroupSelected: Bool {
+        get { coordinator.localGroupSelected }
+        nonmutating set { coordinator.localGroupSelected = newValue }
     }
     var hslChannel: Int {
         get { coordinator.hslChannel }
@@ -160,7 +166,9 @@ extension ContentView {
     }
 
     func selectEditorTool(_ selection: EditorToolSelection) { coordinator.selectEditorTool(selection) }
+    func selectWorkspaceTool(_ selection: IOSEditorWorkspaceTool) { coordinator.selectWorkspaceTool(selection) }
     var currentEditorTool: EditorToolSelection { coordinator.currentEditorTool }
+    var currentWorkspaceTool: IOSEditorWorkspaceTool { coordinator.currentWorkspaceTool }
 
     func activateEditorTool(_ selection: EditorToolSelection, resettingFine: Bool = true, leavingWorkspace: Bool = false) {
         coordinator.activateEditorTool(selection, resettingFine: resettingFine, leavingWorkspace: leavingWorkspace)
@@ -203,6 +211,7 @@ extension ContentView {
     func previewEditorDraft() { coordinator.previewEditorDraft() }
 
     func selectEditorGroup(_ group: EditorAdjustmentGroup) { coordinator.selectEditorGroup(group) }
+    func selectLocalEditorGroup() { coordinator.selectLocalEditorGroup() }
     func normalizeHDRNavigation(isHDREditing: Bool) { coordinator.normalizeHDRNavigation(isHDREditing: isHDREditing) }
     func requestToolWorkspaceExit() { coordinator.requestToolWorkspaceExit() }
 
@@ -214,11 +223,20 @@ extension ContentView {
     var resetContext: EditorAdjustmentContext { coordinator.resetContext }
     func resetModified(_ scope: EditorAdjustmentScope) -> Bool { coordinator.resetModified(scope) }
     func requestEditorReset(_ scope: EditorAdjustmentScope) { coordinator.requestEditorReset(scope) }
+    func requestLocalReset(_ scope: IOSAdjustmentResetScope) { coordinator.requestLocalReset(scope) }
     func presentEditorReset(_ scope: EditorAdjustmentScope) { coordinator.presentEditorReset(scope) }
     func confirmEditorReset() { coordinator.confirmEditorReset() }
     func cancelEditorReset() { coordinator.cancelEditorReset() }
 
     var resetConfirmationTitle: String {
+        if let localScope = coordinator.toolState.preparedLocalResetScope {
+            switch localScope {
+            case .localMasks: return L10n.text("重置局部蒙版？")
+            case .spotHeal: return L10n.text("重置污点修复？")
+            case .allLocal: return L10n.format("重置%@组？", L10n.text("局部"))
+            case .shared: break
+            }
+        }
         switch coordinator.preparedResetScope {
         case .all: return L10n.text("重置全部调整？")
         case .allGrading, .tool(.adjustment(.colorGrading)): return L10n.text("重置颜色分级")
@@ -230,6 +248,14 @@ extension ContentView {
     }
 
     var resetConfirmationMessage: String {
+        if let localScope = coordinator.toolState.preparedLocalResetScope {
+            switch localScope {
+            case .localMasks: return L10n.text("将清空当前照片的所有局部蒙版图层和调整。")
+            case .spotHeal: return L10n.text("将清空当前照片的所有污点修复与仿制标记。")
+            case .allLocal: return L10n.format("此操作只恢复%@组内的调整，其他分组保持不变。", L10n.text("局部"))
+            case .shared: break
+            }
+        }
         let base: String
         switch coordinator.preparedResetScope {
         case .all: base = L10n.text("恢复当前照片的全部调整，不改写原始照片。")

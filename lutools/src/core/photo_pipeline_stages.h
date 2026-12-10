@@ -50,9 +50,14 @@ struct CpuStagePass {
     // 分析场：Full 可带入尺寸匹配的 Basic 场并以 dehaze 作去雾缓存；RoiGuide 写出、RoiTile 读入同一组场。
     const BasicToneV3Field* basicField = nullptr;
     BasicToneV3Field* basicFieldOut = nullptr;
+    const LocalMaskPreparedAnchors* localMaskAnchors = nullptr;
+    LocalMaskPreparedAnchors* localMaskAnchorsOut = nullptr;
     DehazeAnalysis* dehaze = nullptr;
     ClarityField* clarity = nullptr;
     FilmOpticsField* filmOptics = nullptr;
+    const std::vector<ResolvedSpotHealItem>* resolvedSpotHeal = nullptr;
+    std::vector<ResolvedSpotHealItem>* resolvedSpotHealOut = nullptr;
+    const SpotHealAuxPatchSet* spotHealAuxPatches = nullptr;
 };
 
 // 引导图只构建细节阶段的分析场：清晰度场取清晰度之前的像素，胶片光学场取纹理之后的像素。

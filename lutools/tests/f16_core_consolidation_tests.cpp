@@ -178,6 +178,147 @@ void testAdjustmentTransferAndFixtures() {
         assert(sawRawNotice);
         assert(sawPostRgbNotice);
 
+        // Full RAW master recipe with tint cleared to 0 clears a raster target's previous recipe tint
+        {
+            const Json recipeRef = {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}};
+            const Json baseValues = {
+                {"looks.reference", recipeRef},
+                {"looks.strength", 1.0},
+                {"light.exposure", 0.0},
+                {"light.contrast", 1.0},
+                {"light.highlights", 0.0},
+                {"light.shadows", 0.0},
+                {"color.saturation", 1.0},
+                {"color.white_balance.mode", "camera"},
+                {"color.white_balance.temperature_kelvin", nullptr},
+                {"color.white_balance.tint", 0.0},
+            };
+            const Json fullNeutralPayload = {
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {
+                    {"identifier", "raw-recipe.arw"},
+                    {"is_raw", true},
+                    {"processing_version", 3},
+                    {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", 1.0}, {"settings_version", 3}}},
+                }},
+                {"values", baseValues},
+            };
+            Json rasterTargetValues = baseValues;
+            rasterTargetValues["color.white_balance.mode"] = "none";
+            rasterTargetValues["color.white_balance.tint"] = 5.0; // hamada_daylight_v2 default tint delta
+            const Json rasterTargetWithTint = {
+                {"kind", "sdr_raster"},
+                {"processing_version", 3},
+                {"available_looks", Json::array({"recipe:hamada_daylight_v2"})},
+                {"seed_payload", {
+                    {"payload_version", 1},
+                    {"scope_version", 1},
+                    {"source", {
+                        {"identifier", "target.jpg"},
+                        {"is_raw", false},
+                        {"processing_version", 3},
+                        {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", 1.0}, {"settings_version", 3}}},
+                    }},
+                    {"values", rasterTargetValues},
+                }},
+                {"values", rasterTargetValues},
+            };
+            sony2fuji_blob recipePrepBlob{};
+            sony2fuji_blob recipeErrBlob{};
+            st = sony2fuji_transfer_prepare_json(
+                fullNeutralPayload.dump().c_str(),
+                rasterTargetWithTint.dump().c_str(),
+                &recipePrepBlob, &recipeErrBlob);
+            if (st != SONY2FUJI_STATUS_OK) {
+                std::cerr << "full neutral recipe prepare failed st=" << st
+                          << " err=" << blobToString(recipeErrBlob) << "\n";
+            }
+            assert(st == SONY2FUJI_STATUS_OK);
+            const Json recipePrep = Json::parse(blobToString(recipePrepBlob));
+            assert(recipePrep.at("status") == "applied");
+            assert(recipePrep.at("state").at("color.white_balance.mode") == "none");
+            assert(recipePrep.at("state").at("color.white_balance.temperature_kelvin").is_null());
+            assert(approxEqualJson(recipePrep.at("state").at("color.white_balance.tint"), Json(0.0)));
+
+            Json rasterTargetCleared = rasterTargetWithTint;
+            rasterTargetCleared["values"]["color.white_balance.tint"] = 0.0;
+            rasterTargetCleared["seed_payload"]["values"]["color.white_balance.tint"] = 0.0;
+            sony2fuji_blob repeatBlob{};
+            st = sony2fuji_transfer_prepare_json(
+                fullNeutralPayload.dump().c_str(),
+                rasterTargetCleared.dump().c_str(),
+                &repeatBlob, &recipeErrBlob);
+            assert(st == SONY2FUJI_STATUS_OK);
+            assert(Json::parse(blobToString(repeatBlob)).at("status") == "unchanged");
+            sony2fuji_release_blob(&recipePrepBlob);
+            sony2fuji_release_blob(&repeatBlob);
+            sony2fuji_release_blob(&recipeErrBlob);
+        }
+
+        // Disabled manual lens placeholder round-trips; enabled manual lens placeholder rejects as unrepresentable
+        {
+            const Json targetRaw = {{"kind", "sdr_raw"}, {"processing_version", 3}, {"lens_valid", true}};
+            const Json disabledManual = {
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {{"identifier", "lens.arw"}, {"is_raw", true}, {"processing_version", 3}}},
+                {"values", {{"geometry.lens.profile_id", "__rawlab_manual_selection_required__"}}},
+            };
+            sony2fuji_blob lensOut{}, lensErr{};
+            st = sony2fuji_transfer_prepare_json(
+                disabledManual.dump().c_str(), targetRaw.dump().c_str(), &lensOut, &lensErr);
+            assert(st == SONY2FUJI_STATUS_OK);
+            const Json lensPrep = Json::parse(blobToString(lensOut));
+            assert(lensPrep.at("status") == "applied");
+            assert(lensPrep.at("state").at("geometry.lens.profile_id") == "__rawlab_manual_selection_required__");
+
+            Json enabledManual = disabledManual;
+            enabledManual["values"]["geometry.lens.distortion"] = true;
+            st = sony2fuji_transfer_prepare_json(
+                enabledManual.dump().c_str(), targetRaw.dump().c_str(), &lensOut, &lensErr);
+            assert(st == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            assert(Json::parse(blobToString(lensErr)).at("reason") == "unrepresentable");
+            sony2fuji_release_blob(&lensOut);
+            sony2fuji_release_blob(&lensErr);
+        }
+
+        // Unrepresentable grading wheel inversion reports the specific wheel field ID (e.g. color.grading.global)
+        {
+            const Json globalPayload = {
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {{"identifier", "g.arw"}, {"is_raw", true}, {"processing_version", 3}}},
+                {"values", {{"color.grading.global", {{"hue", 180.0}, {"saturation", 20.0}, {"luminance", 10.0}}}}},
+            };
+            const Json zeroV4Target = {
+                {"kind", "sdr_raw"},
+                {"processing_version", 3},
+                {"as_shot_wb", Json::array({5200.0, 8.0})},
+                {"available_looks", Json::array({"recipe:hamada_daylight_v2"})},
+                {"seed_payload", {
+                    {"payload_version", 1},
+                    {"scope_version", 1},
+                    {"source", {
+                        {"identifier", "target.arw"},
+                        {"is_raw", true},
+                        {"processing_version", 3},
+                        {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", 0.0}, {"settings_version", 4}}},
+                    }},
+                    {"values", {{"looks.strength", 0.0}}},
+                }},
+            };
+            sony2fuji_blob gOut{}, gErr{};
+            st = sony2fuji_transfer_prepare_json(
+                globalPayload.dump().c_str(), zeroV4Target.dump().c_str(), &gOut, &gErr);
+            assert(st == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+            const Json errDoc = Json::parse(blobToString(gErr));
+            assert(errDoc.at("reason") == "unrepresentable");
+            assert(errDoc.at("message") == "color.grading.global");
+            sony2fuji_release_blob(&gOut);
+            sony2fuji_release_blob(&gErr);
+        }
+
         // Summarize via C ABI
         sony2fuji_blob sumBlob{};
         st = sony2fuji_transfer_summarize_json(blobToString(payloadBlob).c_str(), &sumBlob, &errBlob);
@@ -392,8 +533,70 @@ void testAdjustmentTransferAndFixtures() {
             }
             ++checked;
         }
-        assert(checked == 84);
+        assert(checked == 88);
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
+    }
+
+    // 7. Exact IEEE-754 stored-bit checks for Android Float32 slider-endpoint strength quantization boundaries
+    {
+        auto makeSeedTarget = [](double targetStrength) {
+            return Json{
+                {"kind", "sdr_raw"},
+                {"supports_raw_denoise", true},
+                {"lens_valid", true},
+                {"available_looks", Json::array({"recipe:hamada_daylight_v2"})},
+                {"as_shot_wb", Json::array({5200.0, 8.0})},
+                {"seed_payload", {
+                    {"payload_version", 1},
+                    {"scope_version", 1},
+                    {"source", {
+                        {"identifier", "seed.ARW"},
+                        {"is_raw", true},
+                        {"processing_version", 3},
+                        {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", targetStrength}, {"settings_version", 4}}},
+                    }},
+                    {"values", {
+                        {"looks.reference", {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}}},
+                        {"looks.strength", targetStrength},
+                        {"light.exposure", 0.0},
+                    }},
+                }},
+            };
+        };
+        auto makePayload = [](double sourceStrength, double exposure) {
+            return Json{
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {
+                    {"identifier", "android-endpoint.ARW"},
+                    {"is_raw", true},
+                    {"processing_version", 3},
+                    {"recipe", {{"id", "hamada_daylight_v2"}, {"strength", sourceStrength}, {"settings_version", 4}}},
+                }},
+                {"values", {{"light.exposure", exposure}}},
+            };
+        };
+
+        const Json r63 = prepareTransferJson(makePayload(0.6299999952316284, 5.0), makeSeedTarget(0.63));
+        assert(r63.at("status") == "applied");
+        assert(r63.at("state").at("light.exposure").get<double>() == 5.0);
+
+        const Json r126 = prepareTransferJson(makePayload(1.2599999904632568, -5.0), makeSeedTarget(1.26));
+        assert(r126.at("status") == "applied");
+        assert(r126.at("state").at("light.exposure").get<double>() == -5.0);
+
+        const Json r153 = prepareTransferJson(makePayload(1.5299999713897705, 5.0), makeSeedTarget(1.53));
+        assert(r153.at("status") == "applied");
+        assert(r153.at("state").at("light.exposure").get<double>() == 4.999999750673381);
+
+        bool threw9 = false;
+        try {
+            (void)prepareTransferJson(makePayload(0.09000000357627869, 5.0), makeSeedTarget(0.09));
+        } catch (const std::exception&) {
+            threw9 = true;
+        }
+        assert(threw9);
+        std::cout << "  [OK] Android Float32 slider-endpoint exact quantization boundary checks\n";
     }
 }
 

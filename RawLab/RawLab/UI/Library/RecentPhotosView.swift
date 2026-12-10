@@ -8,7 +8,13 @@ struct RecentPhotosView: View {
     @Binding var scrollID: String?
     let open: (RecentPhoto) -> Void
     let importPhoto: () -> Void
+    var protectedIdentityKeys: Set<String> = []
+    var cleanExtraStagingAllowed = false
+    var isEditorBusy = false
+    var isCameraWorkspaceActive = false
+    var photoMargin: Binding<Bool>? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var showingSettings = false
     private var visible: [RecentPhoto] {
         library.photos.filter { filter.includes(library.edited[$0.id]) }
     }
@@ -64,10 +70,28 @@ struct RecentPhotosView: View {
             .navigationTitle(L10n.text("最近打开")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L10n.text("关闭")) { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel(L10n.text("设置"))
+                    .accessibilityIdentifier("editor.settings.toolbar")
                     Button(action: importPhoto) { Image(systemName: "photo.badge.plus") }
                         .accessibilityLabel(L10n.text("导入照片"))
                 }
+            }
+            .sheet(isPresented: $showingSettings) {
+                IOSSettingsView(
+                    photoPreviews: library,
+                    editDirectory: model.editPersistence?.directory,
+                    protectedIdentityKeys: protectedIdentityKeys,
+                    cleanExtraStagingAllowed: cleanExtraStagingAllowed,
+                    isEditorBusy: isEditorBusy,
+                    isCameraWorkspaceActive: isCameraWorkspaceActive,
+                    externalPhotoMargin: photoMargin
+                )
             }
         }
         .task { await library.reload(editDirectory: model.editPersistence?.directory) }

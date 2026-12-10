@@ -529,6 +529,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             if (hdrAvailable()) versions.push_back(19);
             versions.push_back(20);
             versions.push_back(21);
+            versions.push_back(22);
             std::cout << machineJson(envelope(command, {{"recipe_versions", versions},
                 {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "print_transfer", "save_preset", "sync_photo_edit"}},
                 {"worker_protocol", 1},
@@ -539,7 +540,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                     {"recipe_min_version",7},{"modes",{"legacy","normal-v1"}}}},
                 {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor"}},
                 {"geometry_operations", {"crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"}},
-                {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction"}},
+                {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"}},
                 {"tone_controls", {{"version", 1}, {"recipe_min_version", 5}, {"range", {-1,1}},
                     {"fields", {"tone.black_point","tone.white_point","color.vibrance"}}}},
                 {"color_grading", {{"version",2},{"recipe_min_version",5},{"v2_recipe_min_version",17},

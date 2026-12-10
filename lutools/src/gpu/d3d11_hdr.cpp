@@ -12,6 +12,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
+#include "gpu/dxgi_adapter_policy.h"
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -133,7 +134,7 @@ struct D3D11HdrContext {
                 ComPtr<IDXGIAdapter1> adapter;
                 if (factory->EnumAdapters1(i, &adapter) == DXGI_ERROR_NOT_FOUND) break;
                 DXGI_ADAPTER_DESC1 desc{};
-                if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                if (adapter && SUCCEEDED(adapter->GetDesc1(&desc)) && isHardwareDxgiAdapterDesc(desc)) {
                     adapters.push_back(adapter);
                 }
             }
@@ -170,7 +171,7 @@ struct D3D11HdrContext {
                     if (SUCCEEDED(adapter.As(&adapter1)) && adapter1 && SUCCEEDED(adapter1->GetDesc1(&adesc))) {
                         adapterLuid = adesc.AdapterLuid;
                         hasAdapterLuid = true;
-                        isSoftwareAdapter = (adesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+                        isSoftwareAdapter = isSoftwareDxgiAdapterDesc(adesc);
                     }
                 }
             }

@@ -234,6 +234,8 @@ public sealed class Adjustments
     public BwMixerSettings BwMixer { get; set; } = new();
     public SharpenV2Settings SharpenV2 { get; set; } = new();
     public FilmOpticsSettings FilmOptics { get; set; } = new();
+    public LocalMaskStackSettings LocalMasks { get; set; } = new();
+    public SpotHealSettings SpotHeal { get; set; } = new();
     public string? MasterRecipeID { get; private set; }
     public int MasterRecipeSettingsVersion { get; private set; } = 3;
     public LensSettings Lens { get; set; } = new();
@@ -338,7 +340,9 @@ public sealed class Adjustments
         SharpenV2 = SharpenV2.IsDefault ? null : SharpenV2,
         FilmOptics = FilmOptics.IsDefault ? null : FilmOptics,
         OpticalDiffusion = ParseOptionalJsonObject(OpticalDiffusionJson),
-        FilmEmulsion = ParseOptionalJsonObject(FilmEmulsionJson)
+        FilmEmulsion = ParseOptionalJsonObject(FilmEmulsionJson),
+        LocalMasks = LocalMasks.NormalizedOrNull(),
+        SpotHeal = SpotHeal.NormalizedOrNull()
         };
     }
 
@@ -426,6 +430,10 @@ public sealed class Adjustments
         sharpenV2.Validate();
         var filmOptics = snapshot.FilmOptics ?? new();
         filmOptics.Validate();
+        var localMasks = snapshot.LocalMasks?.Copy() ?? new();
+        localMasks.Validate();
+        var spotHeal = snapshot.SpotHeal?.Copy() ?? new();
+        spotHeal.Validate();
         if (snapshot.DisplayChromaDenoise is < 0 or > 2)
             throw new System.IO.InvalidDataException("调整记录中的显示色彩降噪模式无效，原有文件未被覆盖。");
         if (!double.IsFinite(snapshot.AIDenoiseStrength) || snapshot.AIDenoiseStrength is < 0 or > 100)
@@ -450,6 +458,8 @@ public sealed class Adjustments
             FilmOptics = filmOptics,
             OpticalDiffusionJson = NormalizeOptionalJsonObject(snapshot.OpticalDiffusion),
             FilmEmulsionJson = NormalizeOptionalJsonObject(snapshot.FilmEmulsion),
+            LocalMasks = localMasks,
+            SpotHeal = spotHeal,
             Hsl = snapshot.Hsl ?? new HslSettings(),
             MasterRecipeID = snapshot.MasterRecipeID,
             MasterRecipeSettingsVersion = snapshot.MasterRecipeSettingsVersion,
@@ -618,6 +628,15 @@ public sealed class Adjustments
             .All(spec => EditingEffects[spec.Id] == spec.DefaultValue)
         && (vignette || (EditingEffects.GrainToneCurve == GrainToneCurve.Legacy
             && EditingEffects.GrainFormatPreset == GrainFormatPreset.Custom));
+
+    public bool IsPhotoEffectToolDefault(PhotoEffectTool tool) => tool switch
+    {
+        PhotoEffectTool.Vignette => IsEffectDefault(true),
+        PhotoEffectTool.Grain => IsEffectDefault(false),
+        PhotoEffectTool.Halation => IsHDREditing || FilmOptics.IsHalationDefault,
+        PhotoEffectTool.Bloom => IsHDREditing || FilmOptics.IsBloomDefault,
+        _ => true
+    };
     public void ResetGroup(string group)
     {
         foreach (var spec in ParameterSpec.All.Where(p => p.Group == group)) Reset(spec.Id);
@@ -626,6 +645,7 @@ public sealed class Adjustments
         if (group == "明暗") { Curve = new(); ToneControls = ToneControls with { BlackPoint = 0, WhitePoint = 0 }; }
         if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }
         if (group == "效果") { Effects = new(); Atmosphere = new(); FilmOptics = new(); }
+        if (group == "局部") { LocalMasks = new(); SpotHeal = new(); }
         if (group == "镜头") Lens = new();
         if (group == "几何") Geometry = new();
     }

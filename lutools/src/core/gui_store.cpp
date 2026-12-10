@@ -1,8 +1,12 @@
 #include "sony2fuji/gui_store.h"
 
+#include "core/edit_recipe_params.h"
 #include "core/edit_store_sqlite.h"
+#include "core/photo_local_masks.h"
+#include "core/photo_spot_heal.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
+#include "sony2fuji/edit_recipe.h"
 
 #include <algorithm>
 #include <array>
@@ -147,6 +151,8 @@ struct ParsedAdjustments {
         double perspectiveVertical = 0.0;
     };
     std::optional<Geometry> geometry;
+    std::optional<Json> localMasks;
+    std::optional<Json> spotHeal;
     int masterRecipeSettingsVersion = 3;
     std::optional<std::string> masterRecipeId;
     std::string filmId;
@@ -188,6 +194,216 @@ bool isDefaultHsl(const Json& hsl) {
         }
     }
     return true;
+}
+
+bool hasNonFiniteNumberJson(const Json& j) {
+    if (j.is_number_float()) {
+        return !std::isfinite(j.get<double>());
+    }
+    if (j.is_object()) {
+        for (const auto& [_, v] : j.items()) {
+            if (hasNonFiniteNumberJson(v)) return true;
+        }
+    } else if (j.is_array()) {
+        for (const auto& item : j) {
+            if (hasNonFiniteNumberJson(item)) return true;
+        }
+    }
+    return false;
+}
+
+const char* maskOpName(EditMaskBooleanOp op) {
+    switch (op) {
+        case EditMaskBooleanOp::Add: return "add";
+        case EditMaskBooleanOp::Subtract: return "subtract";
+        case EditMaskBooleanOp::Intersect: return "intersect";
+    }
+    throw StoreError(2, "invalid_argument", "Invalid local mask boolean op");
+}
+
+const char* maskKindName(EditMaskComponentKind kind) {
+    switch (kind) {
+        case EditMaskComponentKind::LinearGradient: return "linear_gradient";
+        case EditMaskComponentKind::RadialGradient: return "radial_gradient";
+        case EditMaskComponentKind::Brush: return "brush";
+        case EditMaskComponentKind::LuminanceRange: return "luminance_range";
+        case EditMaskComponentKind::ColorRange: return "color_range";
+        case EditMaskComponentKind::LowSatProtect: return "low_sat_protect";
+    }
+    throw StoreError(2, "invalid_argument", "Invalid local mask component kind");
+}
+
+Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack) {
+    Json layers = Json::array();
+    for (const auto& l : stack.layers) {
+        Json lj = Json::object();
+        if (!l.id.empty()) lj["id"] = l.id;
+        if (!l.name.empty()) lj["name"] = l.name;
+        lj["enabled"] = l.enabled;
+        lj["inverted"] = l.inverted;
+        lj["amount"] = l.amount;
+        Json comps = Json::array();
+        for (const auto& c : l.components) {
+            Json cj = Json::object();
+            if (!c.id.empty()) cj["id"] = c.id;
+            cj["kind"] = maskKindName(c.kind);
+            cj["op"] = maskOpName(c.op);
+            cj["enabled"] = c.enabled;
+            cj["inverted"] = c.inverted;
+            cj["opacity"] = c.opacity;
+            switch (c.kind) {
+                case EditMaskComponentKind::LinearGradient:
+                    cj["linear"] = {
+                        {"start", {{"x", c.linear.start.x}, {"y", c.linear.start.y}}},
+                        {"end", {{"x", c.linear.end.x}, {"y", c.linear.end.y}}},
+                        {"feather", c.linear.feather},
+                    };
+                    break;
+                case EditMaskComponentKind::RadialGradient:
+                    cj["radial"] = {
+                        {"center", {{"x", c.radial.center.x}, {"y", c.radial.center.y}}},
+                        {"radius_x", c.radial.radiusX == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusX)},
+                        {"radius_y", c.radial.radiusY == kLocalMaskMinRadialRadius ? 0.0001 : static_cast<double>(c.radial.radiusY)},
+                        {"rotation_deg", c.radial.rotationDeg},
+                        {"feather", c.radial.feather},
+                        {"midpoint", c.radial.midpoint},
+                    };
+                    break;
+                case EditMaskComponentKind::Brush: {
+                    Json strokes = Json::array();
+                    for (const auto& s : c.brush.strokes) {
+                        Json pts = Json::array();
+                        for (const auto& p : s.points) pts.push_back({{"x", p.x}, {"y", p.y}});
+                        strokes.push_back({
+                            {"radius", s.radius},
+                            {"feather", s.feather},
+                            {"flow", s.flow},
+                            {"density", s.density},
+                            {"auto_mask", s.autoMask},
+                            {"erase", s.erase},
+                            {"points", std::move(pts)},
+                        });
+                    }
+                    cj["brush"] = {{"strokes", std::move(strokes)}};
+                    break;
+                }
+                case EditMaskComponentKind::LuminanceRange:
+                    cj["luminance_range"] = {
+                        {"low", c.luminanceRange.low},
+                        {"high", c.luminanceRange.high},
+                        {"low_feather", c.luminanceRange.lowFeather},
+                        {"high_feather", c.luminanceRange.highFeather},
+                    };
+                    break;
+                case EditMaskComponentKind::ColorRange:
+                    cj["color_range"] = {
+                        {"src_hue", c.colorRange.srcHue},
+                        {"src_saturation", c.colorRange.srcSaturation},
+                        {"src_luminance", c.colorRange.srcLuminance},
+                        {"range", c.colorRange.range},
+                        {"hue_range", c.colorRange.hueRange},
+                        {"sat_range", c.colorRange.satRange},
+                        {"lum_range", c.colorRange.lumRange},
+                    };
+                    break;
+                case EditMaskComponentKind::LowSatProtect:
+                    cj["low_sat_protect"] = {
+                        {"threshold", c.lowSatProtect.threshold},
+                        {"feather", c.lowSatProtect.feather},
+                        {"strength", c.lowSatProtect.strength},
+                    };
+                    break;
+            }
+            comps.push_back(std::move(cj));
+        }
+        lj["components"] = std::move(comps);
+        Json aj = Json::object();
+        const auto& a = l.adjustments;
+        if (a.exposureEv != 0.0f) aj["exposure_ev"] = a.exposureEv;
+        if (a.contrast != 0.0f) aj["contrast"] = a.contrast;
+        if (a.highlights != 0.0f) aj["highlights"] = a.highlights;
+        if (a.shadows != 0.0f) aj["shadows"] = a.shadows;
+        if (a.blackPoint != 0.0f) aj["black_point"] = a.blackPoint;
+        if (a.whitePoint != 0.0f) aj["white_point"] = a.whitePoint;
+        if (a.temperature != 0.0f) aj["temperature"] = a.temperature;
+        if (a.tint != 0.0f) aj["tint"] = a.tint;
+        if (a.toneCurve.mode == SONY2FUJI_CURVE_CUSTOM) {
+            Json pts = Json::array();
+            for (uint32_t i = 0; i < a.toneCurve.count && i < SONY2FUJI_TONE_CURVE_MAX_POINTS; ++i) {
+                pts.push_back({a.toneCurve.points[i].x, a.toneCurve.points[i].y});
+            }
+            aj["tone_curve"] = {{"mode", "custom"}, {"points", std::move(pts)}};
+        }
+        if (a.saturation != 0.0f) aj["saturation"] = a.saturation;
+        if (a.hueShift != 0.0f) aj["hue_shift"] = a.hueShift;
+        if (a.texture != 0.0f) aj["texture"] = a.texture;
+        if (a.clarity != 0.0f) aj["clarity"] = a.clarity;
+        if (a.dehaze != 0.0f) aj["dehaze"] = a.dehaze;
+        if (a.sharpening != 0.0f) aj["sharpening"] = a.sharpening;
+        if (a.denoise != 0.0f) aj["denoise"] = a.denoise;
+        lj["adjustments"] = std::move(aj);
+        layers.push_back(std::move(lj));
+    }
+    return {{"layers", std::move(layers)}};
+}
+
+Json canonicalSpotHealToJson(const EditSpotHealConfig& heal) {
+    Json items = Json::array();
+    for (const auto& it : heal.items) {
+        Json ij = {
+            {"mode", it.mode == EditSpotHealMode::Clone ? "clone" : "heal"},
+            {"shape", it.shape == EditSpotHealShape::Stroke ? "stroke" : "circle"},
+            {"source_mode", it.sourceMode == EditSpotHealSourceMode::Manual ? "manual" : "auto"},
+            {"enabled", it.enabled},
+            {"radius", it.radius},
+            {"feather", it.feather},
+            {"opacity", it.opacity},
+            {"target", {{"x", it.target.x}, {"y", it.target.y}}},
+        };
+        if (!it.id.empty()) ij["id"] = it.id;
+        if (it.sourceMode == EditSpotHealSourceMode::Manual) {
+            ij["source"] = {{"x", it.source.x}, {"y", it.source.y}};
+        }
+        if (it.shape == EditSpotHealShape::Stroke) {
+            Json pts = Json::array();
+            for (const auto& p : it.points) pts.push_back({{"x", p.x}, {"y", p.y}});
+            ij["points"] = std::move(pts);
+        }
+        items.push_back(std::move(ij));
+    }
+    return {{"items", std::move(items)}};
+}
+
+std::optional<Json> validateAndCanonicalizeV22Block(const Json& section, bool isLocalMasks) {
+    const char* key = isLocalMasks ? "local_masks" : "spot_heal";
+    if (!section.is_object()) {
+        throw StoreError(2, "invalid_argument", std::string(key) + " must be an object");
+    }
+    if (hasNonFiniteNumberJson(section)) {
+        throw StoreError(2, "invalid_argument", std::string(key) + " contains non-finite number");
+    }
+    Json wrapper = {
+        {"schema_version", 22},
+        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+        {"input", {{"path", "sync.dng"}, {"type", "raw"}}},
+        {"edits", {
+            {"exposure", {{"mode", "preview"}, {"ev", 0.0}}},
+            {"white_balance", {{"mode", "camera"}}},
+            {key, section},
+        }},
+        {"output", {{"path", "out.png"}, {"format", "png"}}},
+    };
+    EditRecipe parsed;
+    std::string err;
+    if (!parseEditRecipe(wrapper.dump(), parsed, err)) {
+        throw StoreError(2, "invalid_argument", err.empty() ? std::string(key) : err);
+    }
+    if (isLocalMasks) {
+        if (parsed.localMasks.layers.empty()) return std::nullopt;
+        return canonicalLocalMasksToJson(parsed.localMasks);
+    }
+    if (parsed.spotHeal.items.empty()) return std::nullopt;
+    return canonicalSpotHealToJson(parsed.spotHeal);
 }
 
 Json defaultWindowsEffectsJson() {
@@ -260,7 +476,8 @@ ParsedAdjustments parseAndValidateAdjustments(
         "hsl", "tone_curve", "color_grading", "calibration", "point_color",
         "selective_color", "bw", "photo_effects", "film_optics",
         "optical_diffusion", "film_emulsion",
-        "geometry", "lens_correction", "master_recipe_settings_version",
+        "geometry", "lens_correction", "local_masks", "spot_heal",
+        "master_recipe_settings_version",
         "ai_denoise_enabled", "ai_denoise_blend",
     };
     for (const auto& kv : adjustments.items()) {
@@ -931,6 +1148,13 @@ ParsedAdjustments parseAndValidateAdjustments(
         out.geometry = g;
     }
 
+    if (adjustments.contains("local_masks") && !adjustments.at("local_masks").is_null()) {
+        out.localMasks = validateAndCanonicalizeV22Block(adjustments.at("local_masks"), true);
+    }
+    if (adjustments.contains("spot_heal") && !adjustments.at("spot_heal").is_null()) {
+        out.spotHeal = validateAndCanonicalizeV22Block(adjustments.at("spot_heal"), false);
+    }
+
     return out;
 }
 
@@ -1059,6 +1283,15 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
             {"perspectiveVertical", adj.geometry->perspectiveVertical},
         };
     }
+    if (adj.localMasks.has_value()) {
+        settings["localMasks"] = *adj.localMasks;
+    }
+    if (adj.spotHeal.has_value()) {
+        settings["spotHeal"] = *adj.spotHeal;
+    }
+    if (adj.localMasks.has_value() || adj.spotHeal.has_value()) {
+        settings["schemaVersion"] = 22;
+    }
     if (adj.masterRecipeId.has_value()) {
         settings["masterRecipeID"] = *adj.masterRecipeId;
     }
@@ -1093,6 +1326,8 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         {"photo_effects", "photoEffects"},
         {"lens_correction", "lensCorrection"},
         {"geometry", "geometry"},
+        {"local_masks", "localMasks"},
+        {"spot_heal", "spotHeal"},
         {"ai_denoise_enabled", "aiDenoiseEnabled"},
         {"ai_denoise_blend", "aiDenoiseBlend"},
     };
@@ -1228,7 +1463,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             auto touched = [&](const char* key) -> bool {
                 return adj.explicitInputs.count(key) > 0 || adj.explicitNulls.count(key) > 0;
             };
-            static const std::array<std::pair<const char*, const char*>, 17> kResetEraseKeys = {{
+            static const std::array<std::pair<const char*, const char*>, 19> kResetEraseKeys = {{
                 {"ai_denoise_blend", "aiDenoiseBlend"},
                 {"wavelet", "waveletNoiseReduction"},
                 {"tone_curve", "toneCurveConfig"},
@@ -1245,12 +1480,26 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
                 {"photo_effects", "photoEffects"},
                 {"lens_correction", "lensCorrection"},
                 {"geometry", "geometry"},
+                {"local_masks", "localMasks"},
+                {"spot_heal", "spotHeal"},
                 {"chroma_noise_reduction", "chromaNoiseReduction"},
             }};
             for (const auto& [adjKey, settingsKey] : kResetEraseKeys) {
                 if (touched(adjKey) && !newState.at("settings").contains(settingsKey)) {
                     mergedSettings.erase(settingsKey);
                 }
+            }
+            if (mergedSettings.contains("localMasks") || mergedSettings.contains("spotHeal")) {
+                if (!mergedSettings.contains("schemaVersion") ||
+                    (mergedSettings.at("schemaVersion").is_number_integer() &&
+                     mergedSettings.at("schemaVersion").get<int>() < 22)) {
+                    mergedSettings["schemaVersion"] = 22;
+                }
+            } else if ((touched("local_masks") || touched("spot_heal")) &&
+                       mergedSettings.contains("schemaVersion") &&
+                       mergedSettings.at("schemaVersion").is_number_integer() &&
+                       mergedSettings.at("schemaVersion").get<int>() == 22) {
+                mergedSettings.erase("schemaVersion");
             }
             if (touched("black_point") || touched("white_point") || touched("vibrance")) {
                 Json tc = (mergedSettings.contains("toneControls") && mergedSettings.at("toneControls").is_object())
@@ -1571,6 +1820,20 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         syncOptionalBlock("film_optics", "FilmOptics", adj.filmOptics);
         syncOptionalBlock("optical_diffusion", "OpticalDiffusion", adj.opticalDiffusion);
         syncOptionalBlock("film_emulsion", "FilmEmulsion", adj.filmEmulsion);
+        syncOptionalBlock("local_masks", "LocalMasks", adj.localMasks);
+        syncOptionalBlock("spot_heal", "SpotHeal", adj.spotHeal);
+        if (mergedSettings.contains("LocalMasks") || mergedSettings.contains("SpotHeal")) {
+            if (!mergedSettings.contains("SchemaVersion") ||
+                (mergedSettings.at("SchemaVersion").is_number_integer() &&
+                 mergedSettings.at("SchemaVersion").get<int>() < 22)) {
+                mergedSettings["SchemaVersion"] = 22;
+            }
+        } else if ((touched("local_masks") || touched("spot_heal")) &&
+                   mergedSettings.contains("SchemaVersion") &&
+                   mergedSettings.at("SchemaVersion").is_number_integer() &&
+                   mergedSettings.at("SchemaVersion").get<int>() == 22) {
+            mergedSettings.erase("SchemaVersion");
+        }
         if (adj.colorGradingCanonical.has_value()) {
             mergedSettings["ColorGrading"] = buildWindowsColorGrading(*adj.colorGradingCanonical);
         } else if (adj.explicitNulls.count("color_grading")) {
@@ -1689,6 +1952,11 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         }
         if (adj.toneCurveConfig.has_value()) {
             settings["Curve"] = *adj.toneCurveConfig;
+        }
+        if (adj.localMasks.has_value()) settings["LocalMasks"] = *adj.localMasks;
+        if (adj.spotHeal.has_value()) settings["SpotHeal"] = *adj.spotHeal;
+        if (adj.localMasks.has_value() || adj.spotHeal.has_value()) {
+            settings["SchemaVersion"] = 22;
         }
 
         finalRecord = {

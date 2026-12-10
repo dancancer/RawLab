@@ -33,7 +33,7 @@
      <Button x:Name="AIModelRetry" Content="{DynamicResource '重试'}" Click="AIModelDownloadClicked" Visibility="Collapsed" Margin="0,0,8,4" AutomationProperties.AutomationId="denoise.ai.model.retry"/>
      <Button x:Name="AIModelCancel" Content="{DynamicResource '取消'}" Click="AIModelCancelClicked" Visibility="Collapsed" Margin="0,0,8,4" AutomationProperties.AutomationId="denoise.ai.model.cancel"/>
      <Button x:Name="AIModelLicense" Content="{DynamicResource '查看许可'}" Click="AIModelLicenseClicked" Visibility="Collapsed" Margin="0,0,8,4" AutomationProperties.AutomationId="denoise.ai.model.license"/>
-     <Button x:Name="AIModelRemove" Content="{DynamicResource '删除已下载模型'}" Click="AIModelRemoveClicked" Visibility="Collapsed" Margin="0,0,0,4" AutomationProperties.AutomationId="denoise.ai.model.remove"/>
+
     </WrapPanel>
    </StackPanel>
    <StackPanel Margin="0,4,0,0">

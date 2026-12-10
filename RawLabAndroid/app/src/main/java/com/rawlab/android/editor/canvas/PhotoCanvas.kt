@@ -186,6 +186,7 @@ internal fun PhotoCanvas(
     wbProbe: WbProbeActions? = null,
     pointColorProbe: PointColorProbeActions? = null,
     sharpenMaskBitmap: android.graphics.Bitmap? = null,
+    maskCanvas: MaskCanvasState? = null,
 ) {
     val wipeDescription = stringResource(R.string.editor_compare_split)
     val fitDescription = stringResource(R.string.zoom_fit)
@@ -203,6 +204,7 @@ internal fun PhotoCanvas(
     val latestOnDetailRequest by rememberUpdatedState(onDetailRequest)
     val latestInspection by rememberUpdatedState(inspection)
     val latestOnInspectionMove by rememberUpdatedState(onInspectionMove)
+    val latestMaskCanvas by rememberUpdatedState(maskCanvas)
     val focusRequester = remember { FocusRequester() }
     var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
     val labelBounds = remember { mutableStateMapOf<String, Rect>() }
@@ -278,8 +280,8 @@ internal fun PhotoCanvas(
                 val shownBitmap = activeMaskBitmap ?: InspectionBitmap.rememberBitmap(rawShownBitmap, inspection.overlay)
                 val activeTiles = if (activeMaskBitmap != null) emptyList() else if (detailTiles.isNotEmpty() && pair.hdr == null) detailTiles else listOfNotNull(detail)
                 Box(Modifier.fillMaxSize()
-                    .pointerInput(state, area, compare, mode, viewingEnabled, hslTarget != null, wbProbe != null, pointColorProbe != null, inspection.monitorEnabled) {
-                        if (hslTarget == null && wbProbe == null && pointColorProbe == null && !inspection.monitorEnabled) detectTapGestures(onDoubleTap = { hold(false); state.doubleTap(it, area) },
+                    .pointerInput(state, area, compare, mode, viewingEnabled, hslTarget != null, wbProbe != null, pointColorProbe != null, maskCanvas != null, inspection.monitorEnabled) {
+                        if (hslTarget == null && wbProbe == null && pointColorProbe == null && maskCanvas == null && !inspection.monitorEnabled) detectTapGestures(onDoubleTap = { hold(false); state.doubleTap(it, area) },
                             onLongPress = { if (!compare && viewingEnabled) hold(true) },
                             onPress = { try { tryAwaitRelease() } finally { hold(false) } }, onTap = { if (viewingEnabled || !showOverlays) tap() })
                     }) {
@@ -288,6 +290,9 @@ internal fun PhotoCanvas(
                             if (hdrParameters.falseColor && hdrBitmap != null) stateDescription = falseColorLabel
                         }, contentScale = ContentScale.Fit)
                     DetailOverlayTiles(activeTiles, useNeutral = neutralOnly || before, fullImage = fullImage, hdrParameters = hdrParameters, fp16Enabled = hdrPreview.fp16Enabled, overlayMode = inspection.overlay)
+                    if (!neutralOnly && !before && maskCanvas != null) {
+                        MaskSpotCanvasOverlay(maskCanvas, image, pair)
+                    }
                     if (wipe) {
                         Box(Modifier.fillMaxSize().drawWithContent {
                             val x = image.splitX(state.split)
@@ -377,7 +382,7 @@ internal fun PhotoCanvas(
                 hslTargetCoordinates(primary, state.view.project(primary), local.x, local.y, null, 0f)
                     ?.let { Offset(it.first.coerceIn(0f, 1f), it.second.coerceIn(0f, 1f)) }
             }
-            Box(Modifier.fillMaxSize().pointerInput(state, primary, compare, mode, horizontal, hslTarget != null, hslTarget?.state?.axis, hslTarget?.state?.curveMode, hslTarget?.state?.curveChannel, wbProbe != null, pointColorProbe != null, inspection.monitorEnabled) {
+            Box(Modifier.fillMaxSize().pointerInput(state, primary, compare, mode, horizontal, hslTarget != null, hslTarget?.state?.axis, hslTarget?.state?.curveMode, hslTarget?.state?.curveChannel, wbProbe != null, pointColorProbe != null, maskCanvas != null, inspection.monitorEnabled, pair.nativeWidth, pair.nativeHeight, pair.renderedGeometry) {
                 photoGestures(state, primary, compare && mode == ComparisonMode.WIPE, { hold(false) },
                     target = { target }, wbProbe = { probe }, pointColorProbe = { pointProbe }, targetHit = targetHit, targetFocus = { focusRequester.requestFocus() },
                     targetPointer = { position, anchor ->
@@ -385,13 +390,18 @@ internal fun PhotoCanvas(
                         if (anchor != null) { targetAnchor = anchor; targetImage = touchImage }
                         if (position == null) targetImage = null
                     },
-                    inspectionProbe = { target == null && probe == null && pointProbe == null && latestInspection.monitorEnabled },
+                    inspectionProbe = { target == null && probe == null && pointProbe == null && latestMaskCanvas == null && latestInspection.monitorEnabled },
                     inspectionHit = inspectionHit,
                     inspectionMove = { x, y -> latestOnInspectionMove(x, y) },
                     inspectionPointer = { pos, anchor ->
                         inspectionTouch = pos
                         inspectionAnchorPt = anchor
-                    }) { point ->
+                    },
+                    maskCanvas = { if (target == null && probe == null && pointProbe == null) latestMaskCanvas else null },
+                    maskPair = pair,
+                    maskResultOrigin = resultOrigin,
+                    maskHitRadiusPx = targetDividerRadius,
+                    maskBlocked = { point -> labelBounds.values.any { it.contains(point + canvasOrigin) } }) { point ->
                     Offset(if (sideBySide && horizontal && point.x > primary.width) primary.width + gapPx else 0f,
                         if (sideBySide && !horizontal && point.y > primary.height) primary.height + gapPx else 0f)
                 }
@@ -637,6 +647,11 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
     targetHit: (Offset) -> Offset? = { null }, targetPointer: (Offset?, Offset?) -> Unit = { _, _ -> }, targetFocus: () -> Unit = {},
     inspectionProbe: () -> Boolean = { false }, inspectionHit: (Offset) -> Offset? = { null },
     inspectionMove: (Float, Float) -> Unit = { _, _ -> }, inspectionPointer: (Offset?, Offset?) -> Unit = { _, _ -> },
+    maskCanvas: () -> MaskCanvasState? = { null },
+    maskPair: PreviewPair? = null,
+    maskResultOrigin: Offset = Offset.Zero,
+    maskHitRadiusPx: Float = 0f,
+    maskBlocked: (Offset) -> Boolean = { false },
     paneOrigin: (Offset) -> Offset) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -659,6 +674,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
         var targetStarted = false; var targetEnded = false
         var inspectionStarted = false
         var probeDownPoint: Offset? = null
+        var maskSession: MaskCanvasGestureSession? = null
         if (targeting != null) {
             val point = targetHit(down.position)
             if (point != null) {
@@ -667,6 +683,12 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
             } else targeting.reject()
         } else if (activeProbe != null || activePointProbe != null) {
             probeDownPoint = targetHit(down.position)
+        } else if (!wipeHit && maskCanvas() != null && maskPair != null && !maskBlocked(down.position)) {
+            val candidate = MaskCanvasGestureSession(maskCanvas()!!, image, maskPair, maskHitRadiusPx)
+            if (candidate.tryBegin(down.position - maskResultOrigin)) {
+                maskSession = candidate
+                if (candidate.blocksDefaultPanOnDrag) down.consume()
+            }
         } else if (!wipeHit && inspectionProbe()) {
             val point = inspectionHit(down.position)
             if (point != null) {
@@ -687,6 +709,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 if (fingers >= 2) {
                     if (targetStarted) { targeting?.cancel(); targetStarted = false; targetPointer(null, null) }
                     if (inspectionStarted) { inspectionStarted = false; inspectionPointer(null, null) }
+                    maskSession?.cancelOnMultiTouchOrAbort(); maskSession = null
                     activeProbe = null; activePointProbe = null; probeDownPoint = null
                     cancelHold(); transformed = true
                     val zoom = state.view.project(area)
@@ -706,6 +729,9 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                     if (targeting != null) {
                         if (targetStarted) { targeting.move((down.position.y-change.position.y)*targetScale); targetPointer(change.position, null) }
                         change.consume()
+                    } else if (maskSession != null && (maskSession.blocksDefaultPanOnDrag || !dragging)) {
+                        maskSession.onMove(change.position - maskResultOrigin, dragging)
+                        if (maskSession.blocksDefaultPanOnDrag) change.consume()
                     } else if (inspectionStarted) {
                         val pt = inspectionHit(change.position)
                         if (pt != null) {
@@ -714,6 +740,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                         }
                         change.consume()
                     } else if (dragging) {
+                        maskSession?.cancelOnMultiTouchOrAbort(); maskSession = null
                         activeProbe = null; activePointProbe = null; probeDownPoint = null
                         cancelHold()
                         if (wipeHit) state.split = (initialSplit + (change.position.x - down.position.x) / image.width).coerceIn(0f, 1f)
@@ -724,6 +751,11 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 if (fingers == 0 && targetStarted) {
                     event.changes.firstOrNull { it.id == down.id }?.let { targeting?.move((down.position.y-it.position.y)*targetScale) }
                     targeting?.end(); targetEnded = true
+                }
+                if (fingers == 0 && maskSession != null && !transformed) {
+                    val releasePos = event.changes.firstOrNull { it.id == down.id }?.position ?: down.position
+                    maskSession.onUp(releasePos - maskResultOrigin, dragging)
+                    maskSession = null
                 }
                 if (fingers == 0 && (activeProbe != null || activePointProbe != null) && !transformed && !dragging) {
                     val sampled = probeDownPoint
@@ -740,6 +772,7 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
             } while (event.changes.any { it.pressed })
         } finally {
             if (targetStarted && !targetEnded) targeting?.cancel()
+            maskSession?.cancelOnMultiTouchOrAbort()
             targetPointer(null, null); inspectionPointer(null, null); cancelHold()
         }
     }

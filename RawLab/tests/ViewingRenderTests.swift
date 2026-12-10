@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import Foundation
 import UIKit
 
@@ -143,6 +144,171 @@ struct ViewingRenderTests {
         cacheModel.updateDetailRequest(nil)
         check(cacheModel.detailOverlay == nil, "clearing raster detail request clears detailOverlay")
         print("PASS: post-import ROI detail scheduling is not self-cancelled")
+
+        // M4: Gesture arbitrator, handle hit-testing, stroke decimation, and async mask overlay + cache cleanup
+        var arbPinch = MaskGestureArbitrator(touchSlop: 5.0)
+        check(arbPinch.touchesBegan(activeTouchCount: 1, point: CGPoint(x: 100, y: 100), canBegin: true) == .none,
+              "single touch enters tentative phase without emitting stroke dot")
+        check(arbPinch.touchesMoved(activeTouchCount: 2, point: CGPoint(x: 101, y: 101)) == .fail,
+              "2-finger landing within slop fails single-finger tool cleanly without emitting begin")
+
+        var arbCancel = MaskGestureArbitrator(touchSlop: 5.0)
+        _ = arbCancel.touchesBegan(activeTouchCount: 1, point: CGPoint(x: 100, y: 100), canBegin: true)
+        check(arbCancel.touchesMoved(activeTouchCount: 1, point: CGPoint(x: 120, y: 120)) == .begin(CGPoint(x: 100, y: 100)),
+              "1-finger move past slop commits tool begin at touch-down point")
+        check(arbCancel.touchesMoved(activeTouchCount: 2, point: CGPoint(x: 125, y: 125)) == .cancel,
+              "2-finger landing mid-stroke emits cancel so partial stroke rolls back")
+
+        let denseMaskPts = (0..<1200).map { LocalMaskPoint(x: Double($0) / 1200.0, y: 0.5) }
+        let decimatedMask = MaskCanvasGeometry.decimatePoints(denseMaskPts, maxCount: LocalMaskLimits.maxPointsPerStroke)
+        check(decimatedMask.count <= LocalMaskLimits.maxPointsPerStroke && decimatedMask.count >= 2,
+              "mask brush points decimated within 512 limit")
+        let denseSpotPts = (0..<600).map { SpotHealPoint(x: Double($0) / 600.0, y: 0.4) }
+        let decimatedSpot = MaskCanvasGeometry.decimateSpotPoints(denseSpotPts, maxCount: SpotHealLimits.maxPointsPerStroke)
+        check(decimatedSpot.count <= SpotHealLimits.maxPointsPerStroke && decimatedSpot.count >= 2,
+              "spot heal stroke points decimated within 256 limit")
+
+        var overlayState = MaskCanvasRenderOverlayState()
+        overlayState.isLocalMasksActive = true
+        overlayState.sourceNativeSize = CGSize(width: 1280, height: 960)
+        overlayState.outputNativeSize = CGSize(width: 1280, height: 960)
+        overlayState.selectedMaskLayerID = "m1"
+        overlayState.selectedMaskComponentID = "c1"
+        overlayState.localMasks = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "m1", components: [
+                LocalMaskComponent(id: "c1", payload: .linear(.init(start: .init(x: 0.5, y: 0.25), end: .init(x: 0.5, y: 0.75))))
+            ])
+        ])
+        let imgRect = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let nearHit = MaskCanvasGeometry.hitTestHandle(atViewPoint: CGPoint(x: 200 + 20, y: 75), state: overlayState, imageRect: imgRect)
+        let farHit = MaskCanvasGeometry.hitTestHandle(atViewPoint: CGPoint(x: 200 + 60, y: 75), state: overlayState, imageRect: imgRect)
+        check(nearHit == .linearStart(componentID: "c1") && farHit == nil && MaskCanvasGeometry.minimumHandleHitRadiusPoints >= 24.0,
+              "linear handle hit testing enforces >= 24pt target")
+
+        var maskOverlaySettings = RawSettings.default
+        maskOverlaySettings.localMaskSettings = overlayState.localMasks
+        cacheModel.updateLocalMaskOverlay(visible: true, settings: maskOverlaySettings, layerID: "m1", interactive: false)
+        let overlayDeadline = Date().addingTimeInterval(6)
+        while cacheModel.canvasState.localMaskOverlayImage == nil && Date() < overlayDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        check(cacheModel.canvasState.localMaskOverlayImage != nil,
+              "async localMaskOverlayImage renders via CoreMaskOverlayBackend")
+        var sampledRange: Stage4RangeSample?
+        var sampleFinished = false
+        cacheModel.sampleLocalMaskStage4Range(outputPoint: CGPoint(x: 0.25, y: 0.5), settings: maskOverlaySettings) { sample in
+            sampledRange = sample
+            sampleFinished = true
+        }
+        let sampleDeadline = Date().addingTimeInterval(6)
+        while !sampleFinished && Date() < sampleDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        check(sampledRange != nil && sampledRange!.r > sampledRange!.b,
+              "Stage-4 local mask range sampler samples pre-look red half accurately")
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        check(cacheModel.canvasState.localMaskOverlayImage == nil,
+              "didReceiveMemoryWarningNotification clears localMaskOverlayImage and cache")
+
+        // M4 regression: PhotoMaskToolRecognizer quick-tap (< 55ms, within 5pt slop) coalesces .began -> .ended
+        // in UIKit, so PhotoCanvasView.maskToolGestured must still fire BOTH begin and end callbacks.
+        final class SyntheticMaskTouch: UITouch {
+            var fixedLocation: CGPoint
+            var currentPhase: UITouch.Phase
+            init(location: CGPoint, phase: UITouch.Phase = .began) {
+                self.fixedLocation = location
+                self.currentPhase = phase
+                super.init()
+            }
+            override var phase: UITouch.Phase { currentPhase }
+            override func location(in view: UIView?) -> CGPoint { fixedLocation }
+        }
+        final class SyntheticMaskEvent: UIEvent {
+            let syntheticTouches: Set<UITouch>
+            init(touches: Set<UITouch>) {
+                self.syntheticTouches = touches
+                super.init()
+            }
+            override var allTouches: Set<UITouch>? { syntheticTouches }
+        }
+
+        let testWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let quickTapCanvas = PhotoCanvasView(frame: testWindow.bounds)
+        testWindow.addSubview(quickTapCanvas)
+        testWindow.isHidden = false
+        var recordedEvents: [String] = []
+        var beginPoints: [CGPoint] = []
+        var endPoints: [CGPoint] = []
+        let quickTapInput = MaskCanvasToolInput(
+            scope: "quick-tap-regression",
+            canAcceptPoint: { _, _ in true },
+            begin: { _, outNorm, _ in
+                recordedEvents.append("begin")
+                beginPoints.append(outNorm)
+            },
+            change: { _, _, _ in recordedEvents.append("change") },
+            end: { _, outNorm, _ in
+                recordedEvents.append("end")
+                endPoints.append(outNorm)
+            },
+            cancel: { recordedEvents.append("cancel") }
+        )
+        quickTapCanvas.configure(
+            image: viewportImage,
+            reference: nil,
+            label: "Quick Tap",
+            state: PhotoViewingState(),
+            viewport: PhotoViewport(),
+            displayScale: 2,
+            isDraft: false,
+            interactionEnabled: true,
+            maskToolInput: quickTapInput,
+            maskRenderState: overlayState
+        )
+        quickTapCanvas.layoutIfNeeded()
+
+        let photoCenter = quickTapCanvas.result.imageView.convert(
+            CGPoint(x: quickTapCanvas.result.imageView.bounds.midX, y: quickTapCanvas.result.imageView.bounds.midY),
+            to: quickTapCanvas
+        )
+        let tapTouch = SyntheticMaskTouch(location: photoCenter, phase: .began)
+        let tapEvent = SyntheticMaskEvent(touches: [tapTouch])
+        quickTapCanvas.maskToolRecognizer.touchesBegan([tapTouch], with: tapEvent)
+        let tapEndPoint = CGPoint(x: photoCenter.x + 1.5, y: photoCenter.y + 1.0)
+        tapTouch.fixedLocation = tapEndPoint
+        tapTouch.currentPhase = .ended
+        quickTapCanvas.maskToolRecognizer.touchesEnded([tapTouch], with: tapEvent)
+        check(quickTapCanvas.maskToolRecognizer.pendingBeginPoint == photoCenter &&
+              quickTapCanvas.maskToolRecognizer.point == tapEndPoint,
+              "quick tap retains pendingBeginPoint and end point when UIKit coalesces .began -> .ended")
+        quickTapCanvas.handleMaskToolState(.ended)
+        check(recordedEvents == ["begin", "end"] && beginPoints.count == 1 && endPoints.count == 1,
+              "coalesced quick tap delivers both begin and end callbacks in order")
+        check(quickTapCanvas.maskToolRecognizer.consumePendingBeginPoint() == nil,
+              "pendingBeginPoint is cleared after coalesced quick tap")
+        quickTapCanvas.maskToolRecognizer.reset()
+
+        // Verify a normal drag that already delivered .began does NOT double-fire begin on .ended
+        recordedEvents.removeAll()
+        let dragTouch = SyntheticMaskTouch(location: photoCenter, phase: .began)
+        let dragEvent = SyntheticMaskEvent(touches: [dragTouch])
+        quickTapCanvas.maskToolRecognizer.touchesBegan([dragTouch], with: dragEvent)
+        dragTouch.fixedLocation = CGPoint(x: photoCenter.x + 16, y: photoCenter.y)
+        dragTouch.currentPhase = .moved
+        quickTapCanvas.maskToolRecognizer.touchesMoved([dragTouch], with: dragEvent)
+        check(quickTapCanvas.maskToolRecognizer.pendingBeginPoint == photoCenter,
+              "drag past 5pt slop stages pendingBeginPoint at touch-down")
+        quickTapCanvas.handleMaskToolState(.began)
+        check(recordedEvents == ["begin"] && quickTapCanvas.maskToolRecognizer.pendingBeginPoint == nil,
+              ".began consumes pendingBeginPoint and fires begin once")
+        dragTouch.currentPhase = .ended
+        quickTapCanvas.maskToolRecognizer.touchesEnded([dragTouch], with: dragEvent)
+        quickTapCanvas.handleMaskToolState(.ended)
+        check(recordedEvents == ["begin", "end"],
+              "normal drag after .began does not duplicate begin on .ended")
+
+        print("PASS: M4 gesture arbitrator, quick-tap coalescing, >=24pt handle hits, stroke decimation, async overlay, Stage-4 sampler & memory warning cleanup")
         let buffer = try model.processor.loadRasterBuffer(url: url).buffer
         model.sourceFile = .externallyManaged(url)
         model.draftBuffer = buffer

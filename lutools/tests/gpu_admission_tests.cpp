@@ -236,7 +236,7 @@ void everyStagedOperatorForcesCpuWithoutBackend() {
         &ActiveFeatures::atmosphere, &ActiveFeatures::basicTone, &ActiveFeatures::basicControls,
         &ActiveFeatures::colorGrading, &ActiveFeatures::calibration, &ActiveFeatures::bwMixer,
         &ActiveFeatures::pointColor, &ActiveFeatures::selectiveColor, &ActiveFeatures::masterCurve,
-        &ActiveFeatures::channelCurves};
+        &ActiveFeatures::channelCurves, &ActiveFeatures::spotHeal};
     int index = 0;
     for (auto member : staged) {
         auto f = facts(GpuMode::Force, false);

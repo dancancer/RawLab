@@ -12,11 +12,13 @@ final class EditorModel {
     final class CanvasState {
         var neutral: RenderedImage?
         var result: RenderedImage?
+        var openingPreview: CGImage?
         var detailTiles: [PhotoDetailOverlay] = []
         var detailLoading = false
         var detailScale: CGFloat = 1
         var sharpenMaskOverlay: CGImage?
         var sharpenMaskPreviewActive = false
+        var maskOverlayImage: CGImage?
         var clippingOverlayEnabled = false
         var fullResolution = false
         var previewOutdated = false
@@ -33,11 +35,17 @@ final class EditorModel {
         var selectedPointColorSwatchIndex = 0
         var selectedSelectiveColorBandIndex = 0
         var presetLibraryRevision: UInt64 = 0
+        var gpuModePreference = MacGPUModePreference.current()
     }
 
     @Observable
     final class ToolState {
         var adjustmentNavigation = EditorAdjustmentNavigation()
+        var inspectorExpansion = DesktopInspectorExpansionState.seeded(
+            mode: InspectorExpansionMode.parse(UserDefaults.standard.string(forKey: InspectorExpansionMode.preferenceKey)),
+            navigation: EditorAdjustmentNavigation()
+        )
+        var collapsedExclusiveTool: EditorAdjustmentTool?
         var geometryDraft: MacGeometryDraft?
         var geometryDraftPreviewReady = false
         var geometryDraftTab = MacGeometryTab.crop
@@ -65,6 +73,29 @@ final class EditorModel {
         var curveTargetInteraction = CurveTargetInteraction()
         var curveTargetPoint: CGPoint?
         var curveTargetNotice: HSLTargetAvailability?
+        var localEditMode: MacLocalEditMode = .none
+        var localGroupExpanded = false
+        var lastActiveLocalEditMode: MacLocalEditMode = .localMasks
+        var macLightExposureExpanded = true
+        var macLightTonesExpanded = true
+        var selectedMaskLayerID: String?
+        var selectedMaskComponentID: String?
+        var maskOverlayEnabled = true
+        var maskBrushRadius = 0.03
+        var maskBrushFeather = 50.0
+        var maskBrushFlow = 100.0
+        var maskBrushDensity = 100.0
+        var maskBrushAutoMask = false
+        var maskBrushErase = false
+        var maskRangeEyedropperEnabled = false
+        var maskRangeEyedropperSampling = false
+        var maskRangeEyedropperNotice: String?
+        var selectedSpotHealID: String?
+        var spotHealToolMode: SpotHealMode = .heal
+        var spotHealToolSourceMode: SpotHealSourceMode = .auto
+        var spotHealToolRadius = 0.015
+        var spotHealToolFeather = 50.0
+        var spotHealToolOpacity = 100.0
     }
 
     @Observable
@@ -123,14 +154,33 @@ final class EditorModel {
         var saveError: String?
     }
 
+    @Observable
+    final class ActiveBrushPreviewState {
+        struct LiveStroke: Equatable {
+            var layerID: String
+            var componentID: String
+            var radius: Double
+            var feather: Double
+            var flow: Double
+            var density: Double
+            var autoMask: Bool
+            var erase: Bool
+            var points: [LocalMaskPoint]
+            var awaitingOverlayEpoch: UInt64?
+        }
+        var stroke: LiveStroke?
+    }
+
     let canvasState = CanvasState()
     let settingsState = SettingsState()
     let toolState = ToolState()
+    var activeBrushPreview = ActiveBrushPreviewState()
     let documentState = DocumentState()
     let exportState = ExportState()
     let statusStateSlice = StatusState()
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
+    @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
     enum AIDenoiseState: Equatable {
         case idle, running(Int, UInt64, UInt64), ready, cancelled, failed(String)
         var isRunning: Bool { if case .running = self { return true }; return false }
@@ -203,7 +253,118 @@ final class EditorModel {
         set {
             let oldValue = toolState.adjustmentNavigation
             toolState.adjustmentNavigation = newValue
-            if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets() }
+            if quickPresetsVisible && (newValue.expandedGroup != .looks || oldValue.tool != newValue.tool) { closeQuickPresets(restoreExpansion: false) }
+        }
+    }
+    var inspectorExpansion: DesktopInspectorExpansionState {
+        get { toolState.inspectorExpansion }
+        set { toolState.inspectorExpansion = newValue }
+    }
+    var inspectorExpansionMode: InspectorExpansionMode {
+        toolState.inspectorExpansion.mode
+    }
+    var collapsedExclusiveTool: EditorAdjustmentTool? {
+        get { toolState.collapsedExclusiveTool }
+        set { toolState.collapsedExclusiveTool = newValue }
+    }
+    var localGroupExpanded: Bool {
+        get { toolState.localGroupExpanded }
+        set { toolState.localGroupExpanded = newValue }
+    }
+    var lastActiveLocalEditMode: MacLocalEditMode {
+        get { toolState.lastActiveLocalEditMode }
+        set { toolState.lastActiveLocalEditMode = newValue }
+    }
+    var macLightExposureExpanded: Bool {
+        get { toolState.macLightExposureExpanded }
+        set { toolState.macLightExposureExpanded = newValue }
+    }
+    var macLightTonesExpanded: Bool {
+        get { toolState.macLightTonesExpanded }
+        set { toolState.macLightTonesExpanded = newValue }
+    }
+    var inModalInspectorMode: Bool {
+        localGroupExpanded || localEditMode != .none || geometryDraft != nil || quickPresetsVisible
+    }
+    var hasActiveInteractiveCurveOrGrading: Bool {
+        isAdjustmentToolExpanded(.colorGrading) || isAdjustmentToolExpanded(.toneCurve)
+    }
+    func isAdjustmentGroupExpanded(_ group: EditorAdjustmentGroup) -> Bool {
+        if group == .geometry {
+            return !localGroupExpanded && localEditMode == .none && !quickPresetsVisible &&
+                (geometryDraft != nil || (inspectorExpansion.mode == .exclusive && adjustmentNavigation.expandedGroup == .geometry))
+        }
+        return inspectorExpansion.isGroupExpanded(group, navigation: adjustmentNavigation, inModalMode: inModalInspectorMode)
+    }
+    func isAdjustmentToolExpanded(_ tool: EditorAdjustmentTool) -> Bool {
+        if tool.isInlineSingleParameter {
+            return isAdjustmentGroupExpanded(tool.group)
+        }
+        return inspectorExpansion.isToolExpanded(
+            tool,
+            navigation: adjustmentNavigation,
+            collapsedTool: collapsedExclusiveTool,
+            inModalMode: inModalInspectorMode
+        )
+    }
+    func setInspectorExpansionMode(_ next: InspectorExpansionMode, persist: Bool = true) {
+        let currentMode = toolState.inspectorExpansion.mode
+        if persist {
+            UserDefaults.standard.set(next.rawValue, forKey: InspectorExpansionMode.preferenceKey)
+        }
+        guard currentMode != next else { return }
+        if !currentMode.allowsToolCoExpansion && next.allowsToolCoExpansion {
+            let activeTool = toolState.adjustmentNavigation.tool
+            let collapsed = collapsedExclusiveTool
+            if toolState.adjustmentNavigation.expandedGroup == .light {
+                macLightExposureExpanded = true
+                macLightTonesExpanded = true
+                if collapsed != nil && [.exposure, .contrast].contains(activeTool) {
+                    macLightExposureExpanded = false
+                }
+            } else {
+                macLightExposureExpanded = true
+                macLightTonesExpanded = true
+            }
+        }
+        var nav = toolState.adjustmentNavigation
+        toolState.inspectorExpansion.setMode(
+            next,
+            navigation: &nav,
+            inModalMode: inModalInspectorMode,
+            collapsedTool: collapsedExclusiveTool,
+            isHDREditing: settings.isHDREditing
+        )
+        toolState.adjustmentNavigation = nav
+        if next.allowsToolCoExpansion {
+            collapsedExclusiveTool = nil
+        }
+        cancelInactiveCanvasProbes()
+    }
+    var gpuModePreference: MacGPUModePreference {
+        settingsState.gpuModePreference
+    }
+    func setGPUModePreference(_ next: MacGPUModePreference, persist: Bool = true, defaults: UserDefaults = .standard) {
+        if persist {
+            defaults.set(next.rawValue, forKey: MacGPUModePreference.preferenceKey)
+        }
+        let current = settingsState.gpuModePreference
+        let currentCore = desiredEngineGPUMode
+        guard current != next || currentCore != next.coreMode else { return }
+        settingsState.gpuModePreference = next
+        setDesiredEngineGPUMode(next.coreMode)
+        batch?.setGPUMode(next.coreMode)
+        viewportTileEngine.setGPUMode(next.coreMode)
+        exactPreviewCache.useScope(nil)
+        clearDetailTiles(evictCache: true)
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.originalCache = nil
+            self.geometryReferenceCache = nil
+            self.invalidateManagedEngine()
+        }
+        if file != nil {
+            schedule(forceExact: true)
         }
     }
     var resetConfirmation: PreparedReset? {
@@ -235,6 +396,33 @@ final class EditorModel {
                 if sharpenMaskPreviewActive && (oldValue.sharpenV2Settings.radius != newValue.sharpenV2Settings.radius ||
                     oldValue.sharpenV2Settings.masking != newValue.sharpenV2Settings.masking) {
                     refreshSharpenMaskPreviewIfNeeded()
+                }
+                if oldValue.isHDREditing != newValue.isHDREditing {
+                    if newValue.isHDREditing {
+                        let wasLocal = localEditMode != .none || localGroupExpanded
+                        localEditMode = .none
+                        localGroupExpanded = false
+                        cancelMaskRangeEyedropper()
+                        endMaskBrushStroke()
+                        endSpotHealGesture()
+                        clearMaskOverlayCache()
+                        if wasLocal {
+                            var nav = toolState.adjustmentNavigation
+                            _ = toolState.inspectorExpansion.restoreFromModal(navigation: &nav, isHDREditing: true)
+                            toolState.adjustmentNavigation = nav
+                        }
+                    }
+                    normalizeAdjustmentNavigation()
+                }
+                if oldValue.localMaskSettings != newValue.localMaskSettings ||
+                    oldValue.spotHealSettings != newValue.spotHealSettings ||
+                    oldValue.geometrySettings != newValue.geometrySettings {
+                    reconcileLocalEditSelections()
+                    if maskOverlayEnabled && !scheduler.interacting {
+                        refreshMaskOverlayIfNeeded()
+                    } else if newValue.localMaskSettings.isEmpty {
+                        clearMaskOverlayCache()
+                    }
                 }
             }
         }
@@ -386,11 +574,40 @@ final class EditorModel {
     }
     @ObservationIgnored var previewLongEdge = 2000
     @ObservationIgnored var renderPreviewLongEdge = 2000
+    enum CanvasProbeKind {
+        case hsl, curve, whiteBalance, pointColor, maskRange, inspectionPin
+    }
+
+    func deactivateOtherCanvasProbes(keeping active: CanvasProbeKind) {
+        if active != .inspectionPin && toolState.inspection.pinModeEnabled {
+            toolState.inspection.pinModeEnabled = false
+        }
+        if active != .hsl && toolState.hslTargetEnabled {
+            cancelHSLTarget()
+            toolState.hslTargetEnabled = false
+        }
+        if active != .curve && toolState.curveTargetEnabled {
+            cancelCurveTarget()
+            toolState.curveTargetEnabled = false
+        }
+        if active != .whiteBalance && toolState.wbEyedropperEnabled {
+            cancelWBProbe()
+            toolState.wbEyedropperEnabled = false
+        }
+        if active != .pointColor && toolState.pointColorEyedropperEnabled {
+            cancelPointColorEyedropper()
+        }
+        if active != .maskRange && toolState.maskRangeEyedropperEnabled {
+            cancelMaskRangeEyedropper()
+        }
+    }
+
     var hslTargetEnabled: Bool {
         get { toolState.hslTargetEnabled }
         set {
+            let wasEnabled = toolState.hslTargetEnabled
             toolState.hslTargetEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .hsl) }
         }
     }
     var hslTargetAxis: HSLAxis {
@@ -415,10 +632,7 @@ final class EditorModel {
             let oldValue = toolState.inspection
             toolState.inspection = newValue
             if !oldValue.pinModeEnabled && newValue.pinModeEnabled {
-                cancelHSLTarget(); hslTargetEnabled = false
-                cancelCurveTarget(); curveTargetEnabled = false
-                cancelWBProbe(); wbEyedropperEnabled = false
-                cancelPointColorEyedropper()
+                deactivateOtherCanvasProbes(keeping: .inspectionPin)
             }
         }
     }
@@ -427,8 +641,9 @@ final class EditorModel {
     var wbEyedropperEnabled: Bool {
         get { toolState.wbEyedropperEnabled }
         set {
+            let wasEnabled = toolState.wbEyedropperEnabled
             toolState.wbEyedropperEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .whiteBalance) }
         }
     }
     var wbProbeSampling: Bool {
@@ -442,8 +657,9 @@ final class EditorModel {
     var pointColorEyedropperEnabled: Bool {
         get { toolState.pointColorEyedropperEnabled }
         set {
+            let wasEnabled = toolState.pointColorEyedropperEnabled
             toolState.pointColorEyedropperEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .pointColor) }
         }
     }
     var selectedPointColorSwatchIndex: Int {
@@ -459,8 +675,9 @@ final class EditorModel {
     var curveTargetEnabled: Bool {
         get { toolState.curveTargetEnabled }
         set {
+            let wasEnabled = toolState.curveTargetEnabled
             toolState.curveTargetEnabled = newValue
-            if newValue { inspection.pinModeEnabled = false }
+            if newValue && !wasEnabled { deactivateOtherCanvasProbes(keeping: .curve) }
         }
     }
     var curveTargetChannel: ToneCurveChannel {
@@ -508,14 +725,20 @@ final class EditorModel {
             sourceNativeSize = nil
             wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
             pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
+            resetLocalEditsForNewSource()
             closeQuickPresets()
             cancelCollectionExportPreparation()
             clearSharpenMaskPreviewCache()
+            clearMaskOverlayCache()
+            clearOpeningPreview()
         }
     }
     var file: URL? {
         get { documentState.file }
-        set { documentState.file = newValue }
+        set {
+            documentState.file = newValue
+            if newValue == nil { clearOpeningPreview() }
+        }
     }
     var sourceIsHDR: Bool {
         get { documentState.sourceIsHDR }
@@ -540,7 +763,19 @@ final class EditorModel {
         get { canvasState.result }
         set {
             canvasState.result = newValue
+            if newValue != nil { clearOpeningPreview() }
             if sharpenMaskPreviewActive { refreshSharpenMaskPreviewIfNeeded() }
+        }
+    }
+    var openingPreview: CGImage? {
+        get { canvasState.openingPreview }
+        set { canvasState.openingPreview = newValue }
+    }
+    func clearOpeningPreview() {
+        openingPreviewTask?.cancel()
+        openingPreviewTask = nil
+        if canvasState.openingPreview != nil {
+            canvasState.openingPreview = nil
         }
     }
     var busy: Bool {
@@ -643,7 +878,10 @@ final class EditorModel {
     }
     var error: String? {
         get { statusStateSlice.error }
-        set { statusStateSlice.error = newValue }
+        set {
+            statusStateSlice.error = newValue
+            if newValue != nil { clearOpeningPreview() }
+        }
     }
     var lookImportReport: String? {
         get { statusStateSlice.lookImportReport }
@@ -728,11 +966,20 @@ final class EditorModel {
     let debounceQueue = DispatchQueue(label: "rawlab.render.debounce", qos: .userInitiated)
     @ObservationIgnored var scheduler = RenderScheduler<RenderWork>()
     @ObservationIgnored var debounceTimer: DispatchSourceTimer?
+    @ObservationIgnored var immediateRenderScheduled = false
     @ObservationIgnored var viewportResizeWork: DispatchWorkItem?
     @ObservationIgnored var workerActive = false
     @ObservationIgnored var engine: RenderEngine?
     // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
     @ObservationIgnored private var managedEngineID: ObjectIdentifier?
+    @ObservationIgnored private let engineConfigLock = NSLock()
+    @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
+    var desiredEngineGPUMode: sony2fuji_gpu_mode {
+        engineConfigLock.withLock { _desiredEngineGPUMode }
+    }
+    private func setDesiredEngineGPUMode(_ mode: sony2fuji_gpu_mode) {
+        engineConfigLock.withLock { _desiredEngineGPUMode = mode }
+    }
     // 与请求调度器一样，仅主线程访问。
     @ObservationIgnored var exactPreviewCache = MacExactPreviewCache()
     // 仅渲染队列读写；主线程使用已发布的来源身份。
@@ -802,6 +1049,18 @@ final class EditorModel {
         get { canvasState.sharpenMaskOverlay }
         set { canvasState.sharpenMaskOverlay = newValue }
     }
+    var maskOverlayImage: CGImage? {
+        get { canvasState.maskOverlayImage }
+        set { canvasState.maskOverlayImage = newValue }
+    }
+    @ObservationIgnored var maskOverlayRequestEpoch: UInt64 = 0
+    @ObservationIgnored var maskOverlayLoading = false
+    @ObservationIgnored var activeMaskBrushEntrySelection: (layerID: String?, componentID: String?)?
+    @ObservationIgnored var activeMaskBrushLayerHasAdjustments = false
+    @ObservationIgnored var activeMaskBrushLastInteractiveRenderTime: CFAbsoluteTime = 0
+    @ObservationIgnored var activeMaskBrushOtherPointsCount = 0
+    @ObservationIgnored var activeSpotHealStrokeID: String?
+    @ObservationIgnored var activeSpotHealStrokeRawPoints: [SpotHealPoint] = []
     private let sharpenMaskQueue = DispatchQueue(label: "rawlab.sharpen-mask-preview", qos: .userInteractive)
     @ObservationIgnored private var sharpenMaskRequestEpoch: UInt64 = 0
     @ObservationIgnored private var cachedMaskSourceFrameID: ObjectIdentifier?
@@ -844,8 +1103,13 @@ final class EditorModel {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
     @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    static let defaultEditedThumbnailCacheDirectory: URL = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
+    static let didClearEditedThumbnailCacheNotification = Notification.Name("RawLabMac.EditorModel.didClearEditedThumbnailCache")
     let editDirectory: URL
     let presetDirectory: URL
+    let editedThumbnailCacheDirectory: URL
     let batchJournal: MacBatchJournal
     @ObservationIgnored var updateJournalLoadFailed = false
     @ObservationIgnored var saveWork: DispatchWorkItem?
@@ -870,10 +1134,35 @@ final class EditorModel {
     }
     var filmChoices: [Film] { films + independentRecipeLookIDs.sorted().compactMap(Film.independentRecipe) }
     var selectedMasterRecipe: MasterRecipe? { settings.masterRecipe }
+    var activeLookName: String {
+        if settings.isHDREditing {
+            guard let hdrLook = settings.hdr?.lookSettings,
+                  let sha = hdrLook.sha256, !sha.isEmpty else {
+                return L10n.text("中性")
+            }
+            let base = hdrLook.name ?? "HDR LUT"
+            guard abs(hdrLook.strength - 1.0) >= 0.005 else { return base }
+            return "\(base) · \(String(format: "%.0f%%", locale: L10n.locale, hdrLook.strength * 100))"
+        }
+        if missingFilm || missingMasterRecipe {
+            return L10n.text("外观不可用")
+        }
+        guard let base = selectedMasterRecipe.map({ L10n.format("%@ · 大师配方", String(describing: $0.title)) })
+                ?? selectedFilm?.name else {
+            return L10n.text("中性")
+        }
+        guard abs(settings.strength - 1.0) >= 0.005 else { return base }
+        return "\(base) · \(String(format: "%.0f%%", locale: L10n.locale, settings.strength * 100))"
+    }
     var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
-        guard !settings.isHDREditing,let recipe = selectedMasterRecipe else { return false }
-        return recipe.lutURL() == nil
+        guard !settings.isHDREditing, settings.masterRecipeID != nil else { return false }
+        return selectedMasterRecipe?.lutURL() == nil
+    }
+    var lookDegradationNotice: String? {
+        (missingFilm || missingMasterRecipe)
+            ? L10n.text("外观不可用，当前以中性外观预览其余调整（导出已锁定）。")
+            : nil
     }
     private var canChangePhotoSettings: Bool {
         file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
@@ -890,6 +1179,7 @@ final class EditorModel {
          editDirectory: URL = MacEditPersistence.defaultDirectory,
          batchDirectory: URL = MacBatchJournal.defaultDirectory,
          presetDirectory: URL = AdjustmentPresetStore.defaultDirectory,
+         editedThumbnailCacheDirectory: URL = EditorModel.defaultEditedThumbnailCacheDirectory,
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
@@ -900,6 +1190,11 @@ final class EditorModel {
         self.onUsage = onUsage
         self.editDirectory = editDirectory
         self.presetDirectory = presetDirectory
+        self.editedThumbnailCacheDirectory = editedThumbnailCacheDirectory
+        let initialGPUMode = MacGPUModePreference.current()
+        settingsState.gpuModePreference = initialGPUMode
+        _desiredEngineGPUMode = initialGPUMode.coreMode
+        viewportTileEngine.setGPUMode(initialGPUMode.coreMode)
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
         batchJournal = MacBatchJournal(directory: batchDirectory)
         aiModelPackageState = aiModelManager.state
@@ -958,7 +1253,8 @@ final class EditorModel {
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel()
+        viewportTileEngine.reset(forNewSource: true)
     }
 }
 
@@ -979,12 +1275,14 @@ extension EditorModel {
     var detailTileCacheCount: Int { viewportTileEngine.cachedTileCount }
 
     func reclaimPreviewCaches() {
+        clearOpeningPreview()
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
         AnalogBridge.trimMemory()
+        clearMaskOverlayCache()
         clearDetailTiles(evictCache: true)
         queue.async { [weak self] in
             if let self {
@@ -1001,6 +1299,7 @@ extension EditorModel {
     /// 仅在 `queue` 上调用：获取当前渲染引擎；由编辑器自行创建的默认引擎会在模型目录变化或原片同路径替换时重建，
     /// 外部或测试显式注入的自定义配置引擎则保留原配置（同路径替换时仅重置其底层会话）。
     func ensureEngine(forceRecreate: Bool = false) throws -> RenderEngine {
+        let desiredMode = desiredEngineGPUMode
         if let existing = engine {
             if managedEngineID != ObjectIdentifier(existing) {
                 if forceRecreate {
@@ -1008,14 +1307,80 @@ extension EditorModel {
                 }
                 return existing
             }
-            if !forceRecreate && existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory {
+            if !forceRecreate
+                && existing.currentAIModelDirectory == RenderEngine.resolvedAIModelDirectory
+                && existing.currentGPUMode == desiredMode {
                 return existing
             }
         }
-        let created = try RenderEngine()
+        let created = try RenderEngine(gpuMode: desiredMode)
         engine = created
         managedEngineID = ObjectIdentifier(created)
         return created
+    }
+
+    static func directoryByteCount(at directory: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: keys),
+                  values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
+    nonisolated static func editedThumbnailCacheBytesOnDisk(at directory: URL) -> Int64 {
+        MacEditedPreviewCacheStore.sizeBytes(at: directory)
+    }
+
+    nonisolated static func purgeEditedThumbnailCacheDiskFiles(at directory: URL) {
+        MacEditedPreviewCacheStore.clearDiskCache(at: directory)
+    }
+
+    static func clearEditedThumbnailCacheFiles(at directory: URL) {
+        purgeEditedThumbnailCacheDiskFiles(at: directory)
+        PhotoThumbnails.shared.clearEditedThumbnails()
+        NotificationCenter.default.post(
+            name: didClearEditedThumbnailCacheNotification,
+            object: directory,
+            userInfo: [MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey: true]
+        )
+    }
+
+    static func clearEditedThumbnailCacheFilesAsync(at directory: URL) async {
+        await Task.detached(priority: .utility) {
+            purgeEditedThumbnailCacheDiskFiles(at: directory)
+        }.value
+        await MainActor.run {
+            PhotoThumbnails.shared.clearEditedThumbnails()
+            NotificationCenter.default.post(
+                name: didClearEditedThumbnailCacheNotification,
+                object: directory,
+                userInfo: [MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey: true]
+            )
+        }
+    }
+
+    func editedThumbnailCacheBytes() -> Int64 {
+        Self.editedThumbnailCacheBytesOnDisk(at: editedThumbnailCacheDirectory)
+    }
+
+    func clearEditedThumbnailCache() {
+        completedEditPreview = nil
+        Self.clearEditedThumbnailCacheFiles(at: editedThumbnailCacheDirectory)
+    }
+
+    func clearEditedThumbnailCacheAsync() async {
+        completedEditPreview = nil
+        await Self.clearEditedThumbnailCacheFilesAsync(at: editedThumbnailCacheDirectory)
     }
 
     func invalidateManagedEngine() {
@@ -1104,6 +1469,7 @@ extension EditorModel {
             && !autoExposing
             && !matchingProcessing
             && !wbProbeSampling
+            && !maskRangeEyedropperSampling
             && !hslTargetInteraction.isWaiting
             && !curveTargetInteraction.isWaiting
             && !collectionExportPreparing

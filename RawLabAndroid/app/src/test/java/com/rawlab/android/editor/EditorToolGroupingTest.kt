@@ -19,9 +19,9 @@ import com.rawlab.android.editor.ui.editorToolIcons
 
 class EditorToolGroupingTest {
     @Test fun everyGroupStartsAtItsDesignatedTool() {
-        assertEquals(listOf(0, 2, 8, 22, 11, 17, 24), EditorAdjustmentGroup.entries.map(EditorAdjustmentRules::defaultTool))
-        assertEquals(listOf(0, 2, 8, 22, 11, 17), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
-        assertEquals(listOf(0, 2, 8, 22, 11, 17, 24), EditorAdjustmentRules.visibleGroups(true).map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33, 24), EditorAdjustmentGroup.entries.map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33), EditorAdjustmentRules.visibleGroups(false).map(EditorAdjustmentRules::defaultTool))
+        assertEquals(listOf(0, 2, 8, 22, 11, 17, 33, 24), EditorAdjustmentRules.visibleGroups(true).map(EditorAdjustmentRules::defaultTool))
     }
 
     @Test fun busyDoesNotHideStoredLegacyAuxiliaryObjectMarkers() {
@@ -30,11 +30,16 @@ class EditorToolGroupingTest {
         assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), state.visibleEdits, state.resetContext()))
     }
 
-    @Test fun toolsFollowTheSevenWorkspaceGroupsWithStableIds() {
-        assertEquals(listOf(0, 15, 1, 2, 3, 4, 18, 19, 5, 6, 8, 7, 20, 14, 29, 30, 31, 21, 32, 22, 23, 28, 12, 13, 11, 10, 17, 16, 24, 25, 26, 27), editorToolOrder)
+    @Test fun toolsFollowTheEightWorkspaceGroupsWithStableIds() {
+        assertEquals(
+            listOf(0, 15, 1, 2, 3, 4, 18, 19, 5, 6, 8, 7, 20, 14, 29, 30, 31, 21, 32, 22, 23, 28, 12, 13, 35, 36, 11, 10, 17, 16, 33, 34, 24, 25, 26, 27),
+            editorToolOrder,
+        )
+        assertEquals(listOf(22, 23, 28, 12, 13, 35, 36), EditorAdjustmentRules.tools(EditorAdjustmentGroup.EFFECTS))
+        assertEquals(listOf(33, 34), EditorAdjustmentRules.tools(EditorAdjustmentGroup.LOCAL))
         assertEquals(listOf(24, 25, 26, 27), EditorAdjustmentRules.tools(EditorAdjustmentGroup.HDR_RENDITION))
         assertTrue((24..27).all(EditorAdjustmentRules::supportsHDR))
-        assertTrue((28..32).none(EditorAdjustmentRules::supportsHDR))
+        assertTrue((28..36).none(EditorAdjustmentRules::supportsHDR))
     }
 
     @Test fun whiteBalanceUsesOneToolEntryWithTheCombinedTitle() {
@@ -69,7 +74,7 @@ class EditorToolGroupingTest {
         assertEquals(editorToolOrder.filterIndexed { i, _ -> icons.indexOf(icons[i]) != i }.toString(), icons.size, icons.toSet().size)
     }
 
-    @Test fun grainPresetsAndFilmOpticsSurviveDraftProjection() {
+    @Test fun grainHalationAndBloomProjectIndependentlyInDrafts() {
         val fx135 = EditSettings().editingEffects.applyGrainFormatPreset(GrainFormatPreset.FILM_135)
         assertEquals(18f, fx135.grainSize)
         assertEquals(65f, fx135.grainRoughness)
@@ -78,15 +83,30 @@ class EditorToolGroupingTest {
         assertEquals(29f, fxCustom.grainSize)
 
         val base = EditSettings().withEditingEffects(EditSettings().editingEffects.copy(vignetteAmount = -30f))
-        val edited = base.withEditingEffects(
-            base.editingEffects.copy(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC, grainFormatPreset = GrainFormatPreset.FILM_120)
-        ).copy(filmOptics = FilmOpticsSettings(halationAmount = 50f, bloomAmount = 25f))
-        val projected = AdjustmentGroup.GRAIN.project(edited, base, base)
-        assertEquals(-30f, projected.editingEffects.vignetteAmount)
-        assertEquals(GrainToneCurve.NEGATIVE_ASYMMETRIC, projected.editingEffects.grainToneCurve)
-        assertEquals(GrainFormatPreset.FILM_120, projected.editingEffects.grainFormatPreset)
-        assertEquals(50f, projected.filmOptics.halationAmount)
-        assertEquals(25f, projected.filmOptics.bloomAmount)
+            .copy(filmOptics = FilmOpticsSettings(halationAmount = 12f, bloomAmount = 8f))
+        val grainDraft = base.withEditingEffects(
+            base.editingEffects.copy(grainAmount = 35f, grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC, grainFormatPreset = GrainFormatPreset.FILM_120),
+        ).copy(filmOptics = FilmOpticsSettings(halationAmount = 99f, bloomAmount = 88f))
+        val projectedGrain = AdjustmentGroup.GRAIN.project(grainDraft, base, base)
+        assertEquals(-30f, projectedGrain.editingEffects.vignetteAmount)
+        assertEquals(35f, projectedGrain.editingEffects.grainAmount)
+        assertEquals(GrainToneCurve.NEGATIVE_ASYMMETRIC, projectedGrain.editingEffects.grainToneCurve)
+        assertEquals(GrainFormatPreset.FILM_120, projectedGrain.editingEffects.grainFormatPreset)
+        // Grain draft projection must NOT piggyback filmOptics
+        assertEquals(12f, projectedGrain.filmOptics.halationAmount)
+        assertEquals(8f, projectedGrain.filmOptics.bloomAmount)
+
+        val halationDraft = base.copy(filmOptics = FilmOpticsSettings(halationAmount = 60f, halationHue = -25f, bloomAmount = 99f))
+        val projectedHalation = AdjustmentGroup.HALATION.project(halationDraft, base, base)
+        assertEquals(60f, projectedHalation.filmOptics.halationAmount)
+        assertEquals(-25f, projectedHalation.filmOptics.halationHue)
+        assertEquals(8f, projectedHalation.filmOptics.bloomAmount)
+
+        val bloomDraft = base.copy(filmOptics = FilmOpticsSettings(halationAmount = 99f, bloomAmount = 45f, bloomRadius = 55f))
+        val projectedBloom = AdjustmentGroup.BLOOM.project(bloomDraft, base, base)
+        assertEquals(12f, projectedBloom.filmOptics.halationAmount)
+        assertEquals(45f, projectedBloom.filmOptics.bloomAmount)
+        assertEquals(55f, projectedBloom.filmOptics.bloomRadius)
     }
 
     @Test fun sharpenV2AutoEnablesOnNewEditsWhilePreservingLegacy() {

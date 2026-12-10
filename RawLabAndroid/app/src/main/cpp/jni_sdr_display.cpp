@@ -1,4 +1,6 @@
 #include "jni_internal.h"
+#include "png16_color.h"
+#include "png16_decoder.h"
 
 #if defined(__ANDROID__)
 #include <android/api-level.h>
@@ -237,5 +239,72 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer(
     } catch (...) {
         handleSdrException(env, "Not enough memory to develop this RAW");
     }
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_raster_NativePng16_nativeDecode(JNIEnv* env, jobject, jstring path,
+    jint width, jint height, jint orientation) {
+    try {
+        UtfChars source(env, path);
+        auto pixels = rawlab::decodePng16(source.chars, width, height, orientation);
+        auto buffer = env->NewDirectByteBuffer(pixels.get(), int64_t(width) * height * 8);
+        if (buffer) pixels.release();
+        return buffer;
+    } catch (const std::bad_alloc&) { throwJava(env, "java/lang/OutOfMemoryError", "Not enough memory for PNG");
+    } catch (const std::exception& error) { throwJava(env, "java/io/IOException", error.what()); }
+    return nullptr;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_raster_NativePng16_nativeConvert(JNIEnv* env, jobject, jobject pixels, jbyteArray iccProfile) {
+    try {
+        auto* data = pixels ? static_cast<uint16_t*>(env->GetDirectBufferAddress(pixels)) : nullptr;
+        const auto bytes = pixels ? env->GetDirectBufferCapacity(pixels) : -1;
+        const jsize profileLength = iccProfile ? env->GetArrayLength(iccProfile) : 0;
+        if (!data || bytes < 0 || bytes % 8 != 0 || profileLength <= 0) {
+            throw std::invalid_argument("Invalid PNG color conversion buffer");
+        }
+        ByteArrayElements profile(env, iccProfile);
+        if (env->ExceptionCheck()) return;
+        rawlab::convertPng16ToSrgb(data, static_cast<size_t>(bytes / 8), profile.bytes, static_cast<size_t>(profileLength));
+    } catch (const std::bad_alloc&) { throwJava(env, "java/lang/OutOfMemoryError", "Not enough memory for PNG");
+    } catch (const std::exception& error) { throwJava(env, "java/io/IOException", error.what()); }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_raster_NativePng16_nativeRelease(JNIEnv* env, jobject, jobject pixels) {
+    rawlab::Png16Deleter{}(static_cast<uint16_t*>(env->GetDirectBufferAddress(pixels)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_rawlab_android_raster_NativeMpf_nativeInspectSdrJpegMpf(JNIEnv* env, jobject, jstring path) {
+    try {
+        UtfChars source(env, path);
+        return source.chars ? static_cast<jint>(sony2fuji_inspect_sdr_jpeg_mpf(source.chars)) : -1;
+    } catch (...) { return -1; }
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSharpenMaskPreview(
+    JNIEnv* env, jclass, jobject sourceBitmap, jfloat radius, jfloat masking, jobject reusableBitmap) {
+    try {
+        AndroidBitmapInfo info{};
+        if (!sourceBitmap || AndroidBitmap_getInfo(env, sourceBitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+            info.width == 0 || info.height == 0 || info.width > INT32_MAX || info.height > INT32_MAX) {
+            throw std::invalid_argument("Invalid source bitmap for sharpen mask preview");
+        }
+        BitmapPixels pixels(env, sourceBitmap, static_cast<jint>(info.width), static_cast<jint>(info.height), SONY2FUJI_PIXEL_RGBA8);
+        sony2fuji_buffer src{};
+        src.data = const_cast<uint8_t*>(static_cast<const uint8_t*>(pixels.bytes));
+        src.size_bytes = pixels.stride * static_cast<size_t>(info.height);
+        src.width = info.width;
+        src.height = info.height;
+        src.stride_bytes = pixels.stride;
+        src.pixel_format = SONY2FUJI_PIXEL_RGBA8;
+        Buffer out;
+        check(sony2fuji_render_sharpen_mask_preview(&src, radius, masking, &out.value));
+        return writeRgba8Bitmap(env, out.value, reusableBitmap, nullptr);
+    } catch (...) { handleSdrException(env, "Not enough memory for sharpen mask preview"); }
     return nullptr;
 }

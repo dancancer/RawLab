@@ -52,6 +52,26 @@ class SavedControlTests(unittest.TestCase):
         np.testing.assert_array_equal(rows, whole)
         self.assertGreater(float(np.max(np.abs(whole - image))), .01)
 
+    def test_highlight_shoulder_is_strictly_monotone_across_iso100_and_iso50_ranges(self):
+        c = self.module()
+        shoulder = {
+            "iso50_offset": 0.8,
+            "base": 1.07,
+            "slope": 1.5,
+            "gain_base": 0.66,
+            "gain_scale": 0.44,
+            "floor": 0.01,
+            "gamma": 0.22,
+        }
+        grid = np.linspace(0.0, 1.0, 1025)
+        np.testing.assert_array_equal(c.apply_highlight_shoulder(grid, 0.0, shoulder), grid)
+        for amount in (-0.5, 0.0, 0.3, 0.5, 0.8, 1.3):
+            out = c.apply_highlight_shoulder(grid, amount, shoulder)
+            self.assertGreaterEqual(float(np.min(np.diff(out))), 0.0)
+            self.assertAlmostEqual(float(out[0]), 0.0, places=7)
+            self.assertLessEqual(float(out[-1]), 1.0)
+        self.assertAlmostEqual(float(c.apply_highlight_shoulder(np.array([0.94]), 0.8, shoulder)[0]), 1.0, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

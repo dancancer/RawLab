@@ -1,0 +1,186 @@
+import CoreGraphics
+import Foundation
+import RawLabKit
+import RawLabNative
+import RawLabNativeTypes
+import UIKit
+
+extension Sony2FujiProcessor {
+    func renderMaskOverlay(
+        url: URL?,
+        buffer: Buffer?,
+        settings: RawSettings,
+        previewLongEdge: CGFloat,
+        lutURL: URL?,
+        layerIndex: Int32 = -1,
+        layerID: String? = nil,
+        opacity: Float = 0.55,
+        cancelled: () -> Bool = { false }
+    ) throws -> UIImage? {
+        guard !settings.isHDREditing, !settings.localMaskSettings.isEmpty else { return nil }
+        if cancelled() { throw CancellationError() }
+
+        let inputType: sony2fuji_input_type
+        let width: UInt32
+        let height: UInt32
+        if let url {
+            _ = try url.checkResourceIsReachable()
+            inputType = SONY2FUJI_INPUT_RAW
+            width = 0
+            height = 0
+        } else if let buffer {
+            inputType = semanticInputType(for: buffer)
+            width = UInt32(buffer.width)
+            height = UInt32(buffer.height)
+        } else {
+            return nil
+        }
+
+        let overlayOptions = MaskOverlayRenderOptions(
+            layerIndex: layerIndex,
+            layerID: layerID,
+            opacity: opacity,
+            tintR: 1.0,
+            tintG: 0.15,
+            tintB: 0.75,
+            applyGeometry: true
+        )
+
+        return try withRawSession(reuse: url != nil, inputType: inputType) { session in
+            try withSessionCancellation(session, cancelled: cancelled) { isCancelled in
+                if isCancelled() { throw CancellationError() }
+                try configureGPU(session)
+                try configureDisplayLens(session, metadata: buffer?.sourceLensMetadata, settings: settings.lensSettings)
+                let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
+                let applyStatus = editStateJSON.withCString { sony2fuji_apply_params_json(session, $0) }
+                guard applyStatus == SONY2FUJI_STATUS_OK else {
+                    throw processingFailure(applyStatus, session: session)
+                }
+
+                var options = makeRenderOptions(
+                    inputType: inputType,
+                    width: width,
+                    height: height,
+                    previewLongEdge: previewLongEdge,
+                    exportLongEdge: nil,
+                    interactive: false,
+                    viewportPreview: true
+                )
+
+                let result: MaskOverlayRenderResult
+                if let url {
+                    result = try url.path.withCString { pathPtr in
+                        options.input_path = pathPtr
+                        return try CoreMaskOverlayBackend.renderOverlay(
+                            session: session,
+                            renderOptions: options,
+                            overlayOptions: overlayOptions
+                        )
+                    }
+                } else if let buffer {
+                    result = try buffer.data.withUnsafeBytes { bytes in
+                        options.input_pixels = bytes.baseAddress
+                        options.input_width = UInt32(buffer.width)
+                        options.input_height = UInt32(buffer.height)
+                        options.input_pixel_format = buffer.pixelFormat
+                        options.input_color_space = SONY2FUJI_COLOR_SRGB
+                        options.input_is_linear = 0
+                        return try CoreMaskOverlayBackend.renderOverlay(
+                            session: session,
+                            renderOptions: options,
+                            overlayOptions: overlayOptions
+                        )
+                    }
+                } else {
+                    return nil
+                }
+
+                if isCancelled() { throw CancellationError() }
+                return UIImage(cgImage: result.image, scale: 1, orientation: .up)
+            }
+        }
+    }
+
+    func sampleStage4Range(
+        url: URL?,
+        buffer: Buffer?,
+        settings: RawSettings,
+        previewLongEdge: CGFloat,
+        outputPoint: CGPoint
+    ) throws -> Stage4RangeSample? {
+        guard !settings.isHDREditing,
+              outputPoint.x.isFinite, outputPoint.y.isFinite,
+              (0.0...1.0).contains(outputPoint.x), (0.0...1.0).contains(outputPoint.y) else {
+            return nil
+        }
+
+        let inputType: sony2fuji_input_type
+        let width: UInt32
+        let height: UInt32
+        if let url {
+            _ = try url.checkResourceIsReachable()
+            inputType = SONY2FUJI_INPUT_RAW
+            width = 0
+            height = 0
+        } else if let buffer {
+            inputType = semanticInputType(for: buffer)
+            width = UInt32(buffer.width)
+            height = UInt32(buffer.height)
+        } else {
+            return nil
+        }
+
+        let (prepared, isRaster) = prepareSessionState(settings, inputType: inputType)
+        return try withRawSession(reuse: url != nil, inputType: inputType) { session in
+            try configureGPU(session)
+            try configureDisplayLens(session, metadata: buffer?.sourceLensMetadata, settings: prepared.lensSettings)
+            var options = makeRenderOptions(
+                inputType: inputType,
+                width: width,
+                height: height,
+                previewLongEdge: previewLongEdge,
+                exportLongEdge: nil,
+                interactive: false,
+                viewportPreview: true
+            )
+
+            if let url {
+                return try url.path.withCString { pathPtr in
+                    options.input_path = pathPtr
+                    return try CoreLocalMaskRangeSampler.sample(
+                        session: session,
+                        options: &options,
+                        settings: prepared,
+                        isRaster: isRaster,
+                        includeDenoise: true,
+                        sourceRevision: 1,
+                        requestRevision: 1,
+                        outputX: Double(outputPoint.x),
+                        outputY: Double(outputPoint.y)
+                    )
+                }
+            } else if let buffer {
+                return try buffer.data.withUnsafeBytes { bytes in
+                    options.input_pixels = bytes.baseAddress
+                    options.input_width = UInt32(buffer.width)
+                    options.input_height = UInt32(buffer.height)
+                    options.input_pixel_format = buffer.pixelFormat
+                    options.input_color_space = SONY2FUJI_COLOR_SRGB
+                    options.input_is_linear = 0
+                    return try CoreLocalMaskRangeSampler.sample(
+                        session: session,
+                        options: &options,
+                        settings: prepared,
+                        isRaster: isRaster,
+                        includeDenoise: true,
+                        sourceRevision: 1,
+                        requestRevision: 1,
+                        outputX: Double(outputPoint.x),
+                        outputY: Double(outputPoint.y)
+                    )
+                }
+            }
+            return nil
+        }
+    }
+}

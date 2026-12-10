@@ -58,7 +58,8 @@ internal val editorToolTitles = listOf(R.string.film, R.string.strength, R.strin
     R.string.tint, R.string.sharpening, R.string.denoise, R.string.vignette, R.string.grain, R.string.hsl,
     R.string.master_recipes, R.string.info_lens, R.string.geometry, R.string.black_point, R.string.white_point, R.string.vibrance, R.string.color_grading, R.string.clarity, R.string.dehaze,
     R.string.hdr_peak_limit, R.string.hdr_sdr_exposure, R.string.hdr_sdr_contrast, R.string.hdr_sdr_saturation, R.string.texture,
-    R.string.point_color, R.string.selective_color, R.string.bw_enabled, R.string.camera_calibration)
+    R.string.point_color, R.string.selective_color, R.string.bw_enabled, R.string.camera_calibration,
+    R.string.local_masks, R.string.spot_heal, R.string.halation_amount, R.string.bloom_amount)
 
 internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined.PhotoFilter, AppIcons.Outlined.Tune,
     AppIcons.Outlined.Exposure, AppIcons.Outlined.WbSunny, AppIcons.Outlined.DarkMode, AppIcons.Outlined.Contrast,
@@ -66,7 +67,8 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
     AppIcons.Outlined.Deblur, AppIcons.Outlined.BlurOff, AppIcons.Outlined.Circle, AppIcons.Outlined.Grain,
     AppIcons.Outlined.ColorLens, AppIcons.Outlined.Layers, AppIcons.Outlined.CenterFocusStrong, AppIcons.Outlined.CropRotate, AppIcons.Filled.Circle, AppIcons.Outlined.RadioButtonUnchecked, AppIcons.Filled.WaterDrop, AppIcons.Outlined.Palette, AppIcons.Outlined.Tonality, AppIcons.Outlined.Cloud,
     AppIcons.Outlined.BrightnessHigh, AppIcons.Outlined.BrightnessMedium, AppIcons.Outlined.Brightness6, AppIcons.Outlined.Opacity, AppIcons.Outlined.GridView,
-    AppIcons.Outlined.AutoFixHigh, AppIcons.Outlined.FilterList, AppIcons.Outlined.Compare, AppIcons.Outlined.PhotoCamera)
+    AppIcons.Outlined.Colorize, AppIcons.Outlined.FilterList, AppIcons.Outlined.FilterBAndW, AppIcons.Outlined.PhotoCamera,
+    AppIcons.Outlined.Brush, AppIcons.Outlined.Healing, AppIcons.Outlined.Halation, AppIcons.Outlined.Bloom)
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {
     val temperature = shotTemperature ?: edits.temperature
@@ -75,7 +77,7 @@ internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, s
 }
 
 internal fun mobileEditorGroups(isHDREditing: Boolean) = listOf(EditorAdjustmentGroup.LOOKS, EditorAdjustmentGroup.LIGHT, EditorAdjustmentGroup.COLOR,
-    EditorAdjustmentGroup.DETAIL, EditorAdjustmentGroup.GEOMETRY, EditorAdjustmentGroup.EFFECTS) +
+    EditorAdjustmentGroup.DETAIL, EditorAdjustmentGroup.GEOMETRY, EditorAdjustmentGroup.EFFECTS, EditorAdjustmentGroup.LOCAL) +
     if (isHDREditing) listOf(EditorAdjustmentGroup.HDR_RENDITION) else emptyList()
 internal fun mobileEditorTools(group: EditorAdjustmentGroup): List<Int> = when (group) {
     EditorAdjustmentGroup.LOOKS -> listOf(0, 15)
@@ -118,6 +120,8 @@ internal fun EditorTool(
         25 -> Triple(edits.hdr?.renditionSettings?.sdrExposureEV ?: 0f, 0f, -4f..4f)
         26 -> Triple(edits.hdr?.renditionSettings?.sdrContrast ?: 0f, 0f, -100f..100f)
         27 -> Triple(edits.hdr?.renditionSettings?.sdrSaturation ?: 0f, 0f, -100f..100f)
+        35 -> if (!edits.isHDREditing) Triple(edits.filmOptics.halationAmount, 0f, 0f..100f) else null
+        36 -> if (!edits.isHDREditing) Triple(edits.filmOptics.bloomAmount, 0f, 0f..100f) else null
         else -> null
     }
     val changed = EditorAdjustmentRules.isModified(EditorResetScope.Tool(index), edits, state.resetContext())
@@ -179,18 +183,22 @@ internal fun groupTitle(group: EditorAdjustmentGroup): Int = when (group) {
     EditorAdjustmentGroup.EFFECTS -> R.string.editor_group_effects
     EditorAdjustmentGroup.DETAIL -> R.string.editor_group_detail
     EditorAdjustmentGroup.GEOMETRY -> R.string.editor_group_geometry
+    EditorAdjustmentGroup.LOCAL -> R.string.editor_group_local
     EditorAdjustmentGroup.HDR_RENDITION -> R.string.hdr_rendition
 }
 
 @Composable
 internal fun EditorGroupStrip(state: EditorState, expanded: Boolean, tool: Int,
     compact: Boolean = false, list: LazyListState = rememberLazyListState(),
-    navigationEnabled: Boolean = true, inlineLabels: Boolean = false, modifier: Modifier = Modifier, select: (EditorAdjustmentGroup) -> Unit) {
+    navigationEnabled: Boolean = true, inlineLabels: Boolean = false,
+    onUnavailableClick: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier, select: (EditorAdjustmentGroup) -> Unit) {
     LazyRow(modifier.fillMaxWidth().testTag("editor-groups"), state = list, contentPadding = PaddingValues(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(0.dp)) {
         items(mobileEditorGroups(state.visibleEdits.isHDREditing), key = { it.id }) { group ->
             EditorGroupButton(state, group, expanded && EditorAdjustmentRules.groupFor(tool) == group,
-                Modifier.widthIn(min = 48.dp), compact = true, navigationEnabled = navigationEnabled, inlineLabels = true) { select(group) }
+                Modifier.widthIn(min = 48.dp), compact = true, navigationEnabled = navigationEnabled,
+                inlineLabels = true, onUnavailableClick = onUnavailableClick) { select(group) }
         }
     }
 
@@ -198,20 +206,35 @@ internal fun EditorGroupStrip(state: EditorState, expanded: Boolean, tool: Int,
 
 @Composable
 private fun EditorGroupButton(state: EditorState, group: EditorAdjustmentGroup, active: Boolean,
-    modifier: Modifier, compact: Boolean, navigationEnabled: Boolean, inlineLabels: Boolean = false, onClick: () -> Unit) {
+    modifier: Modifier, compact: Boolean, navigationEnabled: Boolean, inlineLabels: Boolean = false,
+    onUnavailableClick: ((String) -> Unit)? = null, onClick: () -> Unit) {
     val title = stringResource(groupTitle(group))
     val changed = EditorAdjustmentRules.isModified(EditorResetScope.Group(group), state.visibleEdits, state.resetContext())
     val status = stringResource(if (changed) R.string.hsl_adjusted else R.string.hsl_unadjusted)
+    val groupAvailable = !state.edits.isHDREditing || EditorAdjustmentRules.tools(group).any(EditorAdjustmentRules::supportsHDR)
+    val unavailableReason = if (!groupAvailable) stringResource(R.string.tool_unavailable_hdr) else null
+    val dimAlpha = if (navigationEnabled && state.controlsEnabled && !groupAvailable) 0.38f else 1f
+    val showUnavailableOverlay = !groupAvailable && navigationEnabled && state.controlsEnabled &&
+        unavailableReason != null && onUnavailableClick != null
     val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    val selectable = modifier.selectable(active, enabled = state.controlsEnabled && navigationEnabled, role = Role.Tab, onClick = onClick)
+    val selectable = modifier.selectable(active, enabled = state.controlsEnabled && navigationEnabled && groupAvailable, role = Role.Tab, onClick = onClick)
         .testTag("editor-group-${group.id}").semantics(mergeDescendants = true) {
-            contentDescription = title; stateDescription = status
+            contentDescription = title
+            stateDescription = listOfNotNull(unavailableReason, status).joinToString(" · ")
         }
-    Box(selectable.heightIn(min = 48.dp)
-        .padding(horizontal = 8.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, Modifier.testTag("editor-group-label-${group.id}"), style = MaterialTheme.typography.labelMedium, color = tint)
-            Box(Modifier.size(3.dp).background(if (changed) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape))
+    Box {
+        Box(selectable.alpha(dimAlpha).heightIn(min = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, Modifier.testTag("editor-group-label-${group.id}"), style = MaterialTheme.typography.labelMedium, color = tint)
+                Box(Modifier.size(3.dp).background(if (changed) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape))
+            }
+        }
+        if (showUnavailableOverlay) {
+            Box(Modifier.matchParentSize().clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onUnavailableClick!!(unavailableReason!!) }.clearAndSetSemantics { })
         }
     }
 }

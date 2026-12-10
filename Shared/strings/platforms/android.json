@@ -282,432 +282,16 @@
       "source": "数量",
       "types": []
     },
-    "analog_activate_pro_cta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "激活 Pro 授权…",
-      "types": []
-    },
-    "analog_acutance_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "化学锐度",
-      "types": []
-    },
-    "analog_acutance_radius": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "邻近效应半径",
-      "types": []
-    },
-    "analog_acutance_ringing": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "边缘过冲",
-      "types": []
-    },
-    "analog_acutance_toggle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "化学边缘锐度（Acutance）[Pro]",
-      "types": []
-    },
-    "analog_darkroom_title": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "光学暗房",
-      "types": []
-    },
-    "analog_diffusion_advanced": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "高级柔光参数",
-      "types": []
-    },
-    "analog_diffusion_intensity": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "柔光强度",
-      "types": []
-    },
-    "analog_edge_mirrored": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "镜像",
-      "types": []
-    },
-    "analog_edge_mode": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "边缘边界",
-      "types": []
-    },
-    "analog_edge_repeated": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "重复",
-      "types": []
-    },
-    "analog_edge_vignette": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "暗角",
-      "types": []
-    },
-    "analog_export_license_required": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。",
-      "types": []
-    },
-    "analog_film_advanced": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "高级胶片参数",
-      "types": []
-    },
-    "analog_film_emulsion": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "胶片显影",
-      "types": []
-    },
-    "analog_film_exposure": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "曝光密度补偿",
-      "types": []
-    },
-    "analog_film_format": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "片幅",
-      "types": []
-    },
-    "analog_film_stock": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "胶片乳剂",
-      "types": []
-    },
-    "analog_film_strength": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "显影强度",
-      "types": []
-    },
-    "analog_filter_family": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "滤镜系列",
-      "types": []
-    },
-    "analog_filter_grade": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "档位",
-      "types": []
-    },
-    "analog_focal_default": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "等效焦距：自动读取 EXIF（默认 50mm）",
-      "types": []
-    },
-    "analog_focal_exif": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "等效焦距：{0}mm（自动 EXIF）",
-      "types": [
-        "d"
-      ]
-    },
-    "analog_focal_length": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "焦距",
-      "types": []
-    },
-    "analog_focal_manual": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "等效焦距：{0}mm（手动覆盖）",
-      "types": [
-        "d"
-      ]
-    },
-    "analog_grain_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "颗粒强度",
-      "types": []
-    },
-    "analog_grain_exposure_coupling": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "曝光联动强度",
-      "types": []
-    },
-    "analog_grain_iso": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "颗粒 ISO 覆盖",
-      "types": []
-    },
-    "analog_grain_iso_manual": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "当前：ISO {0}（手动）",
-      "types": [
-        "d"
-      ]
-    },
-    "analog_grain_iso_native": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$d"
-      ],
-      "source": "当前：ISO {0}（原生）",
-      "types": [
-        "d"
-      ]
-    },
-    "analog_grain_toggle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "三向耦合银盐颗粒",
-      "types": []
-    },
-    "analog_halation_amount": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "光晕强度",
-      "types": []
-    },
-    "analog_halation_radius": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "扩散半径",
-      "types": []
-    },
-    "analog_halation_threshold": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "触发阈值",
-      "types": []
-    },
-    "analog_halation_toggle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "片基红橙光晕（Halation）",
-      "types": []
-    },
-    "analog_has_free": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "含免费",
-      "types": []
-    },
-    "analog_highlight_boost": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "高光辉光增强",
-      "types": []
-    },
-    "analog_highlight_recovery": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "高光色相恢复（削波灯源着色）",
-      "types": []
-    },
-    "analog_lab_density": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "印相密度 [Pro]",
-      "types": []
-    },
-    "analog_lab_separation": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "色彩分离 [Pro]",
-      "types": []
-    },
-    "analog_lab_vibrance": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "印相鲜艳度 [Pro]",
-      "types": []
-    },
-    "analog_license_activate": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "离线激活",
-      "types": []
-    },
-    "analog_license_activated_ok": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。",
-      "types": []
-    },
-    "analog_license_active": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "Analog Pro 已激活",
-      "types": []
-    },
-    "analog_license_clear": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "移除授权",
-      "types": []
-    },
-    "analog_license_cleared_ok": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "已移除当前设备的 Analog Pro 离线授权。",
-      "types": []
-    },
-    "analog_license_dialog_desc": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。",
-      "types": []
-    },
-    "analog_license_dialog_title": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "RawLab Analog Pro 离线授权",
-      "types": []
-    },
-    "analog_license_empty_error": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "请先粘贴离线授权码（以 RLA1- 开头）。",
-      "types": []
-    },
-    "analog_license_failed": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$s"
-      ],
-      "source": "授权验证失败：{0}",
-      "types": [
-        "s"
-      ]
-    },
-    "analog_license_free_cta": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "免费体验版 · 激活 Pro",
-      "types": []
-    },
-    "analog_license_paste_label": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "粘贴离线授权码（RLA1-...）",
-      "types": []
-    },
-    "analog_license_status_active_detail": {
-      "file": "editor_strings.xml",
-      "formats": [
-        "%1$s",
-        "%2$s"
-      ],
-      "source": "授权用户：{0} · 覆盖主版本：{1}",
-      "types": [
-        "s",
-        "s"
-      ]
-    },
-    "analog_license_status_free_detail": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。",
-      "types": []
-    },
-    "analog_manual_focal_toggle": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "手动指定等效焦距",
-      "types": []
-    },
-    "analog_optical_diffusion": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "物理柔光镜",
-      "types": []
-    },
-    "analog_print_auto": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "自动匹配",
-      "types": []
-    },
-    "analog_print_none": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "无印片纸（负片直出）",
-      "types": []
-    },
-    "analog_print_profile": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "印片纸 / 扩印",
-      "types": []
-    },
-    "analog_pro_export_notice": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。",
-      "types": []
-    },
-    "analog_recovery_radius": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "恢复采样半径",
-      "types": []
-    },
-    "analog_recovery_saturation": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "恢复饱和度",
-      "types": []
-    },
-    "analog_reset_all": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "重置光学暗房",
-      "types": []
-    },
-    "analog_stage_diffusion": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "1. 物理柔光镜",
-      "types": []
-    },
-    "analog_stage_film": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "2. 胶片显影",
-      "types": []
-    },
-    "analog_tier_free": {
-      "file": "editor_strings.xml",
-      "formats": [],
-      "source": "免费",
-      "types": []
-    },
     "app_name": {
       "file": "strings.xml",
       "formats": [],
       "source": "RawLab",
+      "types": []
+    },
+    "app_settings": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "设置",
       "types": []
     },
     "app_version": {
@@ -3190,6 +2774,12 @@
       "source": "光线",
       "types": []
     },
+    "editor_group_local": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部",
+      "types": []
+    },
     "editor_group_looks": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -3548,6 +3138,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "胶片",
+      "types": []
+    },
+    "fine_adjustments": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "精细调整",
       "types": []
     },
     "follow_system": {
@@ -4730,6 +4326,12 @@
       "source": "开源许可",
       "types": []
     },
+    "local_masks": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部蒙版",
+      "types": []
+    },
     "look_category": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -4770,6 +4372,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "最近使用",
+      "types": []
+    },
+    "look_degraded_neutral_preview": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "外观不可用，当前以中性外观预览其余调整（导出已锁定）。",
       "types": []
     },
     "look_error": {
@@ -5354,6 +4962,236 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "使用此照片",
+      "types": []
+    },
+    "mask_add_component": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加组件",
+      "types": []
+    },
+    "mask_add_layer": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加蒙版",
+      "types": []
+    },
+    "mask_adjustments": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "局部调整",
+      "types": []
+    },
+    "mask_brush_auto_mask": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动蒙版",
+      "types": []
+    },
+    "mask_brush_density": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "密度",
+      "types": []
+    },
+    "mask_brush_erase": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "擦除",
+      "types": []
+    },
+    "mask_brush_flow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "流量",
+      "types": []
+    },
+    "mask_brush_size": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "大小",
+      "types": []
+    },
+    "mask_components": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "组件",
+      "types": []
+    },
+    "mask_delete": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "删除",
+      "types": []
+    },
+    "mask_empty_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。",
+      "types": []
+    },
+    "mask_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "羽化",
+      "types": []
+    },
+    "mask_invert": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "反转",
+      "types": []
+    },
+    "mask_kind_brush": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "画笔",
+      "types": []
+    },
+    "mask_kind_color_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颜色范围",
+      "types": []
+    },
+    "mask_kind_linear": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "线性渐变",
+      "types": []
+    },
+    "mask_kind_low_sat_protect": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低饱和度保护",
+      "types": []
+    },
+    "mask_kind_luminance_range": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "亮度范围",
+      "types": []
+    },
+    "mask_kind_radial": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "径向渐变",
+      "types": []
+    },
+    "mask_layer_count": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "{0} 个图层",
+      "types": [
+        "d"
+      ]
+    },
+    "mask_layer_default_name": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "蒙版 {0}",
+      "types": [
+        "d"
+      ]
+    },
+    "mask_low_sat_strength": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "保护强度",
+      "types": []
+    },
+    "mask_midpoint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "中点",
+      "types": []
+    },
+    "mask_move_down": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "下移",
+      "types": []
+    },
+    "mask_move_up": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "上移",
+      "types": []
+    },
+    "mask_op_add": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "添加",
+      "types": []
+    },
+    "mask_op_intersect": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "交集",
+      "types": []
+    },
+    "mask_op_subtract": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "减去",
+      "types": []
+    },
+    "mask_opacity": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "不透明度",
+      "types": []
+    },
+    "mask_overlay_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蒙版叠加",
+      "types": []
+    },
+    "mask_range_high": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高",
+      "types": []
+    },
+    "mask_range_high_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高端羽化",
+      "types": []
+    },
+    "mask_range_low": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低",
+      "types": []
+    },
+    "mask_range_low_feather": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "低端羽化",
+      "types": []
+    },
+    "mask_rename": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重命名",
+      "types": []
+    },
+    "mask_rotation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "旋转",
+      "types": []
+    },
+    "mask_show_hide": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示/隐藏",
       "types": []
     },
     "master_recipes": {
@@ -5942,6 +5780,18 @@
       "file": "strings.xml",
       "formats": [],
       "source": "从文件导入",
+      "types": []
+    },
+    "open_settings_button": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "打开设置…",
+      "types": []
+    },
+    "open_settings_ellipsis": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "设置…",
       "types": []
     },
     "output_custom_size": {
@@ -6764,6 +6614,96 @@
       "source": "系统设置",
       "types": []
     },
+    "settings_assistant_reserved_desc": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。",
+      "types": []
+    },
+    "settings_assistant_reserved_title": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "智能修图助手（v0.18 预留）",
+      "types": []
+    },
+    "settings_cache_cleared": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已清理缓存。",
+      "types": []
+    },
+    "settings_cache_reassurance": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清理不会删除原照片、编辑参数、预设或已导入的外观。",
+      "types": []
+    },
+    "settings_camera_transfer_cache": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "相机传输缓存",
+      "types": []
+    },
+    "settings_clear_cache": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清理缓存",
+      "types": []
+    },
+    "settings_clear_local_copies": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "清理本机副本",
+      "types": []
+    },
+    "settings_edited_thumbnail_cache": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "已编辑缩略图缓存",
+      "types": []
+    },
+    "settings_local_imported_copies": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "本机导入副本缓存",
+      "types": []
+    },
+    "settings_tab_assistant": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "智能助手",
+      "types": []
+    },
+    "settings_tab_general": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "通用",
+      "types": []
+    },
+    "settings_tab_performance": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "性能与 AI",
+      "types": []
+    },
+    "settings_tab_privacy": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "隐私与诊断",
+      "types": []
+    },
+    "settings_tab_privacy_updates": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "隐私与更新",
+      "types": []
+    },
+    "settings_tab_storage": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "存储与缓存",
+      "types": []
+    },
     "shadows": {
       "file": "strings.xml",
       "formats": [],
@@ -6816,6 +6756,70 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "半径",
+      "types": []
+    },
+    "spot_heal": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "污点修复",
+      "types": []
+    },
+    "spot_heal_count": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "{0} 处",
+      "types": [
+        "d"
+      ]
+    },
+    "spot_heal_empty_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "轻触或拖动照片即可修复或仿制瑕疵。",
+      "types": []
+    },
+    "spot_heal_mode_clone": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "仿制",
+      "types": []
+    },
+    "spot_heal_mode_heal": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "修复",
+      "types": []
+    },
+    "spot_heal_shape_circle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "点按污点",
+      "types": []
+    },
+    "spot_heal_shape_stroke": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "画笔涂抹",
+      "types": []
+    },
+    "spot_heal_source_auto": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动源",
+      "types": []
+    },
+    "spot_heal_source_manual": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动源",
+      "types": []
+    },
+    "status_on": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已开启",
       "types": []
     },
     "storage_camera_originals_summary": {
@@ -6930,6 +6934,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "强度",
+      "types": []
+    },
+    "switch_to_neutral_look": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "改用中性外观",
       "types": []
     },
     "system_open_photo_too_large": {
@@ -8217,6 +8227,428 @@
       "formats": [],
       "source": "放大 · 点按还原",
       "types": []
+    },
+    "analog_activate_pro_cta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "激活 Pro 授权…",
+      "types": []
+    },
+    "analog_acutance_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "化学锐度",
+      "types": []
+    },
+    "analog_acutance_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "邻近效应半径",
+      "types": []
+    },
+    "analog_acutance_ringing": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘过冲",
+      "types": []
+    },
+    "analog_acutance_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "化学边缘锐度（Acutance）[Pro]",
+      "types": []
+    },
+    "analog_darkroom_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光学暗房",
+      "types": []
+    },
+    "analog_diffusion_advanced": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高级柔光参数",
+      "types": []
+    },
+    "analog_diffusion_intensity": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "柔光强度",
+      "types": []
+    },
+    "analog_edge_mirrored": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "镜像",
+      "types": []
+    },
+    "analog_edge_mode": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "边缘边界",
+      "types": []
+    },
+    "analog_edge_repeated": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重复",
+      "types": []
+    },
+    "analog_edge_vignette": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暗角",
+      "types": []
+    },
+    "analog_export_license_required": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。",
+      "types": []
+    },
+    "analog_film_advanced": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高级胶片参数",
+      "types": []
+    },
+    "analog_film_emulsion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "胶片显影",
+      "types": []
+    },
+    "analog_film_exposure": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "曝光密度补偿",
+      "types": []
+    },
+    "analog_film_format": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "片幅",
+      "types": []
+    },
+    "analog_film_stock": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "胶片乳剂",
+      "types": []
+    },
+    "analog_film_strength": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显影强度",
+      "types": []
+    },
+    "analog_filter_family": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "滤镜系列",
+      "types": []
+    },
+    "analog_filter_grade": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "档位",
+      "types": []
+    },
+    "analog_focal_default": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "等效焦距：自动读取 EXIF（默认 50mm）",
+      "types": []
+    },
+    "analog_focal_exif": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "等效焦距：{0}mm（自动 EXIF）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_focal_length": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "焦距",
+      "types": []
+    },
+    "analog_focal_manual": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "等效焦距：{0}mm（手动覆盖）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_grain_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颗粒强度",
+      "types": []
+    },
+    "analog_grain_exposure_coupling": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "曝光联动强度",
+      "types": []
+    },
+    "analog_grain_iso": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "颗粒 ISO 覆盖",
+      "types": []
+    },
+    "analog_grain_iso_manual": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "当前：ISO {0}（手动）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_grain_iso_native": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$d"
+      ],
+      "source": "当前：ISO {0}（原生）",
+      "types": [
+        "d"
+      ]
+    },
+    "analog_grain_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "三向耦合银盐颗粒",
+      "types": []
+    },
+    "analog_halation_amount": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光晕强度",
+      "types": []
+    },
+    "analog_halation_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扩散半径",
+      "types": []
+    },
+    "analog_halation_threshold": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "触发阈值",
+      "types": []
+    },
+    "analog_halation_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "片基红橙光晕（Halation）",
+      "types": []
+    },
+    "analog_has_free": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "含免费",
+      "types": []
+    },
+    "analog_highlight_boost": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高光辉光增强",
+      "types": []
+    },
+    "analog_highlight_recovery": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高光色相恢复（削波灯源着色）",
+      "types": []
+    },
+    "analog_lab_density": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "印相密度 [Pro]",
+      "types": []
+    },
+    "analog_lab_separation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "色彩分离 [Pro]",
+      "types": []
+    },
+    "analog_lab_vibrance": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "印相鲜艳度 [Pro]",
+      "types": []
+    },
+    "analog_license_activate": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "离线激活",
+      "types": []
+    },
+    "analog_license_activated_ok": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。",
+      "types": []
+    },
+    "analog_license_active": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "Analog Pro 已激活",
+      "types": []
+    },
+    "analog_license_clear": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "移除授权",
+      "types": []
+    },
+    "analog_license_cleared_ok": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "已移除当前设备的 Analog Pro 离线授权。",
+      "types": []
+    },
+    "analog_license_dialog_desc": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。",
+      "types": []
+    },
+    "analog_license_dialog_title": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "RawLab Analog Pro 离线授权",
+      "types": []
+    },
+    "analog_license_empty_error": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "请先粘贴离线授权码（以 RLA1- 开头）。",
+      "types": []
+    },
+    "analog_license_failed": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "授权验证失败：{0}",
+      "types": [
+        "s"
+      ]
+    },
+    "analog_license_free_cta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "免费体验版 · 激活 Pro",
+      "types": []
+    },
+    "analog_license_paste_label": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "粘贴离线授权码（RLA1-...）",
+      "types": []
+    },
+    "analog_license_status_active_detail": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "授权用户：{0} · 覆盖主版本：{1}",
+      "types": [
+        "s",
+        "s"
+      ]
+    },
+    "analog_license_status_free_detail": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。",
+      "types": []
+    },
+    "analog_manual_focal_toggle": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "手动指定等效焦距",
+      "types": []
+    },
+    "analog_optical_diffusion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "物理柔光镜",
+      "types": []
+    },
+    "analog_print_auto": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动匹配",
+      "types": []
+    },
+    "analog_print_none": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "无印片纸（负片直出）",
+      "types": []
+    },
+    "analog_print_profile": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "印片纸 / 扩印",
+      "types": []
+    },
+    "analog_pro_export_notice": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。",
+      "types": []
+    },
+    "analog_recovery_radius": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "恢复采样半径",
+      "types": []
+    },
+    "analog_recovery_saturation": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "恢复饱和度",
+      "types": []
+    },
+    "analog_reset_all": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置光学暗房",
+      "types": []
+    },
+    "analog_stage_diffusion": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "1. 物理柔光镜",
+      "types": []
+    },
+    "analog_stage_film": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "2. 胶片显影",
+      "types": []
+    },
+    "analog_tier_free": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "免费",
+      "types": []
     }
   },
   "overrides": {
@@ -8240,6 +8672,17 @@
         "fr": "Touchez deux fois le nom ou la piste pour rétablir la valeur par défaut.",
         "ja": "名前またはトラックをダブルタップすると、デフォルト値に戻ります。",
         "zh-Hans": "双击名称或轨道恢复默认值。"
+      }
+    },
+    "局部蒙版": {
+      "reason": "Android 底部工具栏与传输开关采用简短的 Masks 标签，保留 M6 设定的英文与简短译名。",
+      "values": {
+        "de": "Masken",
+        "en": "Masks",
+        "es": "Máscaras",
+        "fr": "Masques",
+        "ja": "マスク",
+        "zh-Hans": "局部蒙版"
       }
     },
     "照片图库": {
@@ -9303,6 +9746,22 @@
       "ja": "アクセスできる写真がありません",
       "zh-Hans": "没有可访问的照片"
     },
+    "添加组件": {
+      "de": "Komponente hinzufügen",
+      "en": "Add Component",
+      "es": "Añadir componente",
+      "fr": "Ajouter un composant",
+      "ja": "コンポーネントを追加",
+      "zh-Hans": "添加组件"
+    },
+    "添加蒙版": {
+      "de": "Maske hinzufügen",
+      "en": "Add Mask",
+      "es": "Añadir máscara",
+      "fr": "Ajouter un masque",
+      "ja": "マスクを追加",
+      "zh-Hans": "添加蒙版"
+    },
     "清理": {
       "de": "Bereinigen",
       "en": "Clear",
@@ -9326,6 +9785,22 @@
       "fr": "Impossible de nettoyer les copies de la galerie système. Réessayez.",
       "ja": "システムギャラリーのコピーを整理できませんでした。もう一度お試しください。",
       "zh-Hans": "清理系统相册副本失败，请重试。"
+    },
+    "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。": {
+      "de": "Tippe auf +, um eine Maskenebene hinzuzufügen, und wähle Linear, Radial, Pinsel oder Bereich.",
+      "en": "Tap + to add a mask layer, then choose Linear, Radial, Brush, or Range.",
+      "es": "Toca + para añadir una capa de máscara y elige Lineal, Radial, Pincel o Rango.",
+      "fr": "Appuyez sur + pour ajouter un masque, puis choisissez Linéaire, Radial, Pinceau ou Plage.",
+      "ja": "＋ をタップしてマスクレイヤーを追加し、線形、円形、ブラシ、または範囲を選択します。",
+      "zh-Hans": "点击 + 添加蒙版图层，然后选择线性、径向、画笔或范围。"
+    },
+    "点按污点": {
+      "de": "Bereich",
+      "en": "Spot",
+      "es": "Punto",
+      "fr": "Point",
+      "ja": "スポット",
+      "zh-Hans": "点按污点"
     },
     "照片已保存": {
       "de": "Foto gespeichert",
@@ -9358,6 +9833,14 @@
       "fr": "Le fichier photo dépasse 1 Gio et ne peut pas être importé.",
       "ja": "写真ファイルが 1 GiB を超えているため、読み込めません。",
       "zh-Hans": "照片文件超过 1 GiB，无法导入。"
+    },
+    "画笔涂抹": {
+      "de": "Pinselstrich",
+      "en": "Brush Stroke",
+      "es": "Trazo de pincel",
+      "fr": "Trait de pinceau",
+      "ja": "ブラシストローク",
+      "zh-Hans": "画笔涂抹"
     },
     "目录": {
       "de": "Ordner",
@@ -9622,6 +10105,14 @@
       "fr": "Exemple de chemin",
       "ja": "パスの例",
       "zh-Hans": "路径示例"
+    },
+    "轻触或拖动照片即可修复或仿制瑕疵。": {
+      "de": "Tippe oder ziehe über das Foto, um Makel zu reparieren oder zu klonen.",
+      "en": "Tap or drag on the photo to heal or clone blemishes.",
+      "es": "Toca o arrastra sobre la foto para corregir o clonar imperfecciones.",
+      "fr": "Touchez ou faites glisser sur la photo pour corriger ou cloner les imperfections.",
+      "ja": "写真をタップまたはドラッグして、シミやキズを修復・複製します。",
+      "zh-Hans": "轻触或拖动照片即可修复或仿制瑕疵。"
     },
     "输出存储失败：{0}": {
       "de": "Fehler beim Speichern der Ausgabe: {0}",

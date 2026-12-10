@@ -29,6 +29,12 @@ final class EditorLayoutPolicyTests: XCTestCase {
         XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false), 116)
         XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: true), 148)
         XCTAssertNil(EditorLayoutPolicy.toolGridHeight(side: true, accessibility: false))
+        XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 4), 60)
+        XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 8), 116)
+        XCTAssertEqual(EditorLayoutPolicy.toolGridHeight(side: false, accessibility: false, itemCount: 9), 172)
+        XCTAssertFalse(EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 9))
+        XCTAssertTrue(EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: false, itemCount: 13))
+        XCTAssertTrue(EditorLayoutPolicy.toolGridShowsScrollIndicators(side: false, accessibility: true, itemCount: 9))
 
         XCTAssertEqual(EditorLayoutPolicy.editorToolHeight(accessibility: false, bodyLineHeight: 30, standardHeight: 34), 34)
         XCTAssertEqual(EditorLayoutPolicy.editorToolHeight(accessibility: true, bodyLineHeight: 36, standardHeight: 34), 52)
@@ -46,7 +52,13 @@ final class EditorLayoutPolicyTests: XCTestCase {
     func testMobileEditorGroupsAndToolsReflectHdrMode() {
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroups(isHDREditing: false).count, 6)
         XCTAssertTrue(EditorLayoutPolicy.mobileEditorGroups(isHDREditing: true).contains(.hdrRendition))
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: false).map(\.id),
+                       ["looks", "light", "color", "detail", "geometry", "effects", "local"])
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorGroupItems(isHDREditing: true).map(\.id),
+                       ["looks", "light", "color", "detail", "geometry", "effects", "local", "hdrRendition"])
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .looks), [.film, .recipe])
         XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .detail), [.adjustment(.sharpening), .adjustment(.noiseReduction)])
+        XCTAssertEqual(EditorLayoutPolicy.mobileEditorTools(for: .effects),
+                       [.adjustment(.clarity), .adjustment(.dehaze), .adjustment(.texture), .adjustment(.vignette), .adjustment(.grain), .halation, .bloom])
     }
 }

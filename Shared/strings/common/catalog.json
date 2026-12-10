@@ -1,12 +1,4 @@
 {
-  "1. 物理柔光镜": {
-    "de": "1. Optische Diffusion",
-    "en": "1. Optical Diffusion",
-    "es": "1. Difusión óptica",
-    "fr": "1. Diffusion optique",
-    "ja": "1. 光学ディフュージョン",
-    "zh-Hans": "1. 物理柔光镜"
-  },
   "120 中画幅": {
     "de": "120-Mittelformat",
     "en": "120 Medium Format",
@@ -46,14 +38,6 @@
     "fr": "1:1",
     "ja": "1:1",
     "zh-Hans": "1:1"
-  },
-  "2. 胶片显影": {
-    "de": "2. Filmemulsion",
-    "en": "2. Film Emulsion",
-    "es": "2. Emulsión fílmica",
-    "fr": "2. Émulsion argentique",
-    "ja": "2. フィルム現像",
-    "zh-Hans": "2. 胶片显影"
   },
   "3:2": {
     "de": "3:2",
@@ -127,6 +111,14 @@
     "ja": "AI ノイズ低減強度",
     "zh-Hans": "AI 降噪强度"
   },
+  "AI 降噪模型管理": {
+    "de": "KI-Entrauschungsmodellpaket",
+    "en": "AI Denoise Model Package",
+    "es": "Paquete de modelos de reducción de ruido IA",
+    "fr": "Modèles de débruitage IA",
+    "ja": "AI ノイズ除去モデル管理",
+    "zh-Hans": "AI 降噪模型管理"
+  },
   "AI 降噪模型许可": {
     "de": "Lizenzen für KI-Entrauschungsmodelle",
     "en": "AI Denoise Model Licenses",
@@ -158,22 +150,6 @@
     "fr": "Les recettes Agent ne prennent pas en charge la réduction du bruit par IA. Désactivez-la d’abord.",
     "ja": "AgentレシピはAIノイズ除去に対応していません。先にAIノイズ除去をオフにしてください。",
     "zh-Hans": "Agent 配方不支持 AI 降噪，请先关闭 AI 降噪。"
-  },
-  "Analog Pro 已激活": {
-    "de": "Analog Pro aktiviert",
-    "en": "Analog Pro Active",
-    "es": "Analog Pro activado",
-    "fr": "Analog Pro activé",
-    "ja": "Analog Pro 有効",
-    "zh-Hans": "Analog Pro 已激活"
-  },
-  "C-41 彩色负片": {
-    "de": "C-41 Farbnegativ",
-    "en": "C-41 Color Negative",
-    "es": "Negativo color C-41",
-    "fr": "Négatif couleur C-41",
-    "ja": "C-41 カラーネガ",
-    "zh-Hans": "C-41 彩色负片"
   },
   "DCP 使用三光源 HueSatMap，暂不支持转换。": {
     "de": "Das DCP verwendet eine HueSatMap mit drei Lichtquellen, die für die Konvertierung noch nicht unterstützt wird.",
@@ -295,14 +271,6 @@
     "ja": "DNGは生成されましたが、タスク記録が更新されていません。保存結果を先に確認してください。",
     "zh-Hans": "DNG 已生成，但任务记录未更新，请先核对保存结果。"
   },
-  "E-6 彩色反转片": {
-    "de": "E-6 Farb-Diafilm",
-    "en": "E-6 Color Reversal",
-    "es": "Diapositiva color E-6",
-    "fr": "Diapositive couleur E-6",
-    "ja": "E-6 カラーリバーサル",
-    "zh-Hans": "E-6 彩色反转片"
-  },
   "Fuji": {
     "de": "Fuji",
     "en": "Fuji",
@@ -310,6 +278,22 @@
     "fr": "Fuji",
     "ja": "Fuji",
     "zh-Hans": "Fuji"
+  },
+  "GPU 自动": {
+    "de": "GPU automatisch",
+    "en": "GPU automatic",
+    "es": "GPU automático",
+    "fr": "GPU automatique",
+    "ja": "GPU 自動",
+    "zh-Hans": "GPU 自动"
+  },
+  "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。": {
+    "de": "„GPU automatisch“ wechselt bei fehlender Hardware oder zu wenig Speicher auf die CPU; „GPU erzwingen“ meldet Fehler direkt ohne stillen Rückfall.",
+    "en": "GPU automatic falls back to CPU when hardware or memory is unavailable; Force GPU fails explicitly instead of falling back silently.",
+    "es": "«GPU automático» recurre a la CPU cuando falta hardware o memoria; «Forzar GPU» falla explícitamente sin retroceso silencioso.",
+    "fr": "« GPU automatique » bascule sur le CPU si le matériel ou la mémoire est indisponible ; « Forcer le GPU » échoue explicitement sans repli silencieux.",
+    "ja": "「GPU 自動」はハードウェア非対応やメモリ不足時に CPU へ自動フォールバックします。「GPUを強制」はサイレントフォールバックせず明示的にエラーを返します。",
+    "zh-Hans": "GPU 自动会在硬件不可用或显存不足时自动回退至 CPU；强制 GPU 在失败时直接报错，不静默回退。"
   },
   "GitHub 仓库": {
     "de": "GitHub-Repository",
@@ -390,6 +374,14 @@
     "fr": "Affichage HDR indisponible. Affichage en SDR.",
     "ja": "HDR 表示を利用できないため、SDR で表示しています。",
     "zh-Hans": "HDR 显示不可用，当前显示 SDR。"
+  },
+  "HDR 模式暂不支持局部蒙版与污点修复": {
+    "de": "Lokale Masken und Bereichsreparatur sind im HDR-Modus nicht verfügbar.",
+    "en": "Local masks and spot heal are unavailable in HDR mode.",
+    "es": "Las máscaras locales y la corrección puntual no están disponibles en modo HDR.",
+    "fr": "Les masques locaux et le correcteur localisé ne sont pas disponibles en mode HDR.",
+    "ja": "HDR モードでは部分マスクとスポット修復を使用できません。",
+    "zh-Hans": "HDR 模式暂不支持局部蒙版与污点修复"
   },
   "HDR 模式暂不支持此工具。": {
     "de": "Dieses Werkzeug ist im HDR-Modus noch nicht verfügbar.",
@@ -559,14 +551,6 @@
     "ja": "PNG · 16ビット…",
     "zh-Hans": "PNG · 16 位…"
   },
-  "Pro 已激活": {
-    "de": "Pro aktiviert",
-    "en": "Pro Active",
-    "es": "Pro activado",
-    "fr": "Pro activé",
-    "ja": "Pro 有効",
-    "zh-Hans": "Pro 已激活"
-  },
   "RAW 照片": {
     "de": "RAW-Foto",
     "en": "RAW Photo",
@@ -590,14 +574,6 @@
     "fr": "Histogramme RVB",
     "ja": "RGB ヒストグラム",
     "zh-Hans": "RGB 直方图"
-  },
-  "RawLab Analog Pro 离线授权": {
-    "de": "RawLab Analog Pro Offline-Lizenz",
-    "en": "RawLab Analog Pro Offline License",
-    "es": "Licencia sin conexión de RawLab Analog Pro",
-    "fr": "Licence hors ligne RawLab Analog Pro",
-    "ja": "RawLab Analog Pro オフラインライセンス",
-    "zh-Hans": "RawLab Analog Pro 离线授权"
   },
   "RawLab {0} 已发布": {
     "de": "RawLab {0} ist erschienen",
@@ -671,14 +647,6 @@
     "ja": "SDR ベースの彩度",
     "zh-Hans": "SDR 底图饱和度"
   },
-  "Vision3 电影卷": {
-    "de": "Vision3 Kinofilm",
-    "en": "Vision3 Cinema",
-    "es": "Cine Vision3",
-    "fr": "Cinéma Vision3",
-    "ja": "Vision3 シネマフィルム",
-    "zh-Hans": "Vision3 电影卷"
-  },
   "X3F 显影": {
     "de": "X3F-Entwicklung",
     "en": "X3F rendering",
@@ -727,6 +695,22 @@
     "ja": "{0} · 画質 {1}",
     "zh-Hans": "{0} · 质量 {1}"
   },
+  "{0} 个图层": {
+    "de": "{0} Ebenen",
+    "en": "{0} layers",
+    "es": "{0} capas",
+    "fr": "{0} calques",
+    "ja": "{0} レイヤー",
+    "zh-Hans": "{0} 个图层"
+  },
+  "{0} 处": {
+    "de": "{0} Stellen",
+    "en": "{0} spots",
+    "es": "{0} puntos",
+    "fr": "{0} zones",
+    "ja": "{0} 箇所",
+    "zh-Hans": "{0} 处"
+  },
   "{0} 张照片": {
     "de": "Fotos: {0}",
     "en": "Photos: {0}",
@@ -734,6 +718,22 @@
     "fr": "Photos : {0}",
     "ja": "写真 {0} 枚",
     "zh-Hans": "{0} 张照片"
+  },
+  "{0} 色板": {
+    "de": "{0} Farbfelder",
+    "en": "{0} swatches",
+    "es": "{0} muestras",
+    "fr": "{0} échantillons",
+    "ja": "{0} スウォッチ",
+    "zh-Hans": "{0} 色板"
+  },
+  "{0} 通道": {
+    "de": "{0} Kan.",
+    "en": "{0} ch",
+    "es": "{0} can.",
+    "fr": "{0} can.",
+    "ja": "{0} ch",
+    "zh-Hans": "{0} 通道"
   },
   "{0}数值": {
     "de": "{0} Wert",
@@ -766,14 +766,6 @@
     "fr": "Grille des tiers",
     "ja": "三分割グリッド",
     "zh-Hans": "三分网格"
-  },
-  "三向耦合银盐颗粒": {
-    "de": "Dreifach gekoppeltes Silberkorn",
-    "en": "3-Way Coupled Silver Grain",
-    "es": "Grano de plata acoplado en 3 vías",
-    "fr": "Grain argentique couplé 3 voies",
-    "ja": "3方向連動銀塩グレイン",
-    "zh-Hans": "三向耦合银盐颗粒"
   },
   "三线性": {
     "de": "Trilinear",
@@ -863,6 +855,22 @@
     "ja": "前回の一括書き出しはまだ完了していません",
     "zh-Hans": "上次批量任务尚未完成"
   },
+  "上移": {
+    "de": "Nach oben",
+    "en": "Move Up",
+    "es": "Subir",
+    "fr": "Monter",
+    "ja": "上へ",
+    "zh-Hans": "上移"
+  },
+  "上移图层": {
+    "de": "Ebene nach oben",
+    "en": "Move Layer Up",
+    "es": "Subir capa",
+    "fr": "Monter le calque",
+    "ja": "レイヤーを上へ",
+    "zh-Hans": "上移图层"
+  },
   "下一张": {
     "de": "Nächstes Foto",
     "en": "Next photo",
@@ -878,6 +886,22 @@
     "fr": "Installer à la prochaine fermeture",
     "ja": "次回終了時にインストール",
     "zh-Hans": "下次退出时安装"
+  },
+  "下移": {
+    "de": "Nach unten",
+    "en": "Move Down",
+    "es": "Bajar",
+    "fr": "Descendre",
+    "ja": "下へ",
+    "zh-Hans": "下移"
+  },
+  "下移图层": {
+    "de": "Ebene nach unten",
+    "en": "Move Layer Down",
+    "es": "Bajar capa",
+    "fr": "Descendre le calque",
+    "ja": "レイヤーを下へ",
+    "zh-Hans": "下移图层"
   },
   "下载失败（HTTP {0}），请稍后重试。": {
     "de": "Download fehlgeschlagen (HTTP {0}). Bitte versuche es später erneut.",
@@ -983,6 +1007,14 @@
     "ja": "対象外",
     "zh-Hans": "不适用"
   },
+  "不透明度": {
+    "de": "Deckkraft",
+    "en": "Opacity",
+    "es": "Opacidad",
+    "fr": "Opacité",
+    "ja": "不透明度",
+    "zh-Hans": "不透明度"
+  },
   "不采集照片、预览、文件名、路径、EXIF 或 AI 内容。关闭后停止新采集，已发出的请求无法撤回。": {
     "de": "Fotos, Vorschaubilder, Dateinamen, Pfade, EXIF und KI-Inhalte werden nicht erfasst. Das Deaktivieren beendet die neue Erfassung; bereits gesendete Anfragen können nicht zurückgezogen werden.",
     "en": "Photos, previews, filenames, paths, EXIF, and AI content are not collected. Turning it off stops new collection; requests already sent cannot be withdrawn.",
@@ -1079,14 +1111,6 @@
     "ja": "田園の秋 · 古典油画",
     "zh-Hans": "乡村秋日 · 古典油画"
   },
-  "乳剂物理光晕 (Halation)": {
-    "de": "Emulsions-Halation",
-    "en": "Emulsion Halation",
-    "es": "Halación de emulsión",
-    "fr": "Halation d'émulsion",
-    "ja": "乳剤ハレーション",
-    "zh-Hans": "乳剂物理光晕 (Halation)"
-  },
   "云端上传暂不可用，请先将诊断包保存到设备后发送。": {
     "de": "Cloud-Upload ist derzeit nicht verfügbar. Bitte speichern Sie das Diagnosepaket auf dem Gerät und senden Sie es manuell.",
     "en": "Cloud upload is currently unavailable. Save the diagnostic package to your device and send it manually.",
@@ -1103,6 +1127,38 @@
     "ja": "縦横比を入れ替える",
     "zh-Hans": "交换横纵比例"
   },
+  "交集": {
+    "de": "Schnittmenge",
+    "en": "Intersect",
+    "es": "Intersecar",
+    "fr": "Intersection",
+    "ja": "交差",
+    "zh-Hans": "交集"
+  },
+  "亮度上限": {
+    "de": "Obergrenze",
+    "en": "High",
+    "es": "Máximo",
+    "fr": "Haut",
+    "ja": "上限",
+    "zh-Hans": "亮度上限"
+  },
+  "亮度下限": {
+    "de": "Untergrenze",
+    "en": "Low",
+    "es": "Mínimo",
+    "fr": "Bas",
+    "ja": "下限",
+    "zh-Hans": "亮度下限"
+  },
+  "亮度范围": {
+    "de": "Luminanzbereich",
+    "en": "Luminance Range",
+    "es": "Rango de luminancia",
+    "fr": "Plage de luminance",
+    "ja": "輝度範囲",
+    "zh-Hans": "亮度范围"
+  },
   "亮度降噪": {
     "de": "Luminanz-Rauschreduzierung",
     "en": "Luma Noise Reduction",
@@ -1118,6 +1174,22 @@
     "fr": "Tons clairs",
     "ja": "ライト",
     "zh-Hans": "亮部"
+  },
+  "亮部羽化": {
+    "de": "Obere weiche Kante",
+    "en": "High Feather",
+    "es": "Desvanecimiento alto",
+    "fr": "Contour progressif haut",
+    "ja": "ハイライトぼかし",
+    "zh-Hans": "亮部羽化"
+  },
+  "仅 CPU": {
+    "de": "Nur CPU",
+    "en": "CPU only",
+    "es": "Solo CPU",
+    "fr": "CPU uniquement",
+    "ja": "CPUのみ",
+    "zh-Hans": "仅 CPU"
   },
   "仅 RAW 照片支持镜头校正。": {
     "de": "Die Objektivkorrektur ist nur für RAW-Fotos verfügbar.",
@@ -1142,6 +1214,14 @@
     "fr": "Disponible uniquement lorsque l’intensité du vignettage est négative.",
     "ja": "周辺減光の強度が負の値の場合のみ使用できます。",
     "zh-Hans": "仅在暗角强度为负值时可用。"
+  },
+  "仅大类互斥（细项可多开）": {
+    "de": "Nur Kategorien exklusiv (Unterelemente kombinierbar)",
+    "en": "Category Exclusive (Multi Sub-items)",
+    "es": "Solo categorías exclusivas (subelementos múltiples)",
+    "fr": "Catégories exclusives (sous-éléments multiples)",
+    "ja": "カテゴリ排他（サブ項目は複数展開可）",
+    "zh-Hans": "仅大类互斥（细项可多开）"
   },
   "仅已修改": {
     "de": "Nur geändert",
@@ -1279,6 +1359,14 @@
     "ja": "タスクの完了後にインストール",
     "zh-Hans": "任务结束后安装"
   },
+  "仿制": {
+    "de": "Klonen",
+    "en": "Clone",
+    "es": "Clonar",
+    "fr": "Cloner",
+    "ja": "コピースタンプ",
+    "zh-Hans": "仿制"
+  },
   "传感器基准": {
     "de": "Sensorreferenz",
     "en": "Sensor reference",
@@ -1326,6 +1414,30 @@
     "fr": "Faible",
     "ja": "弱",
     "zh-Hans": "低"
+  },
+  "低端羽化": {
+    "de": "Untere weiche Kante",
+    "en": "Low Feather",
+    "es": "Calado inferior",
+    "fr": "Contour progressif bas",
+    "ja": "下限ぼかし",
+    "zh-Hans": "低端羽化"
+  },
+  "低饱和保护": {
+    "de": "Schutz geringer Sättigung",
+    "en": "Low-Sat Protect",
+    "es": "Protección baja sat.",
+    "fr": "Protection faible sat.",
+    "ja": "低彩度保護",
+    "zh-Hans": "低饱和保护"
+  },
+  "低饱和度保护": {
+    "de": "Schutz bei geringer Sättigung",
+    "en": "Low Saturation Protect",
+    "es": "Protección de baja saturación",
+    "fr": "Protection faible saturation",
+    "ja": "低彩度保護",
+    "zh-Hans": "低饱和度保护"
   },
   "作者的小红书主页": {
     "de": "Autor auf Xiaohongshu (RED)",
@@ -1495,6 +1607,14 @@
     "ja": "プリセットを保存",
     "zh-Hans": "保存预设"
   },
+  "保护强度": {
+    "de": "Schutzstärke",
+    "en": "Protection Strength",
+    "es": "Intensidad de protección",
+    "fr": "Intensité de protection",
+    "ja": "保護強度",
+    "zh-Hans": "保护强度"
+  },
   "保持相机开机，在机身菜单打开智能手机连接。菜单名称以你的机型为准。关闭占用相机连接的其他应用。": {
     "de": "Lassen Sie die Kamera eingeschaltet und öffnen Sie die Smartphone-Verbindung im Kameramenü. Menünamen variieren je nach Modell. Schließen Sie andere Apps, die die Kameraverbindung verwenden.",
     "en": "Keep the camera on and open Smartphone Connection in its menu. Menu names vary by model. Close other apps using the camera connection.",
@@ -1534,6 +1654,22 @@
     "fr": "Conserver ces modifications de géométrie ou d’objectif ?",
     "ja": "ジオメトリやレンズの変更を保持しますか？",
     "zh-Hans": "保留这次几何或镜头修改？"
+  },
+  "修复": {
+    "de": "Reparieren",
+    "en": "Heal",
+    "es": "Corregir",
+    "fr": "Corriger",
+    "ja": "修復",
+    "zh-Hans": "修复"
+  },
+  "修复模式": {
+    "de": "Modus",
+    "en": "Mode",
+    "es": "Modo",
+    "fr": "Mode",
+    "ja": "修復モード",
+    "zh-Hans": "修复模式"
   },
   "候选效果": {
     "de": "Kandidatenergebnisse",
@@ -1607,14 +1743,6 @@
     "ja": "絞り",
     "zh-Hans": "光圈"
   },
-  "光学暗房": {
-    "de": "Analoge Dunkelkammer",
-    "en": "Analog Darkroom",
-    "es": "Cuarto oscuro analógico",
-    "fr": "Chambre noire analogique",
-    "ja": "アナログ暗室",
-    "zh-Hans": "光学暗房"
-  },
   "光晕": {
     "de": "Lichthof",
     "en": "Halation",
@@ -1630,14 +1758,6 @@
     "fr": "Rayon du halo",
     "ja": "ハレーション半径",
     "zh-Hans": "光晕半径"
-  },
-  "光晕强度": {
-    "de": "Halationsstärke",
-    "en": "Halation Amount",
-    "es": "Intensidad de halación",
-    "fr": "Intensité de la halation",
-    "ja": "ハレーション強度",
-    "zh-Hans": "光晕强度"
   },
   "光晕色相": {
     "de": "Lichthof-Farbton",
@@ -1662,30 +1782,6 @@
     "fr": "Lumière",
     "ja": "ライト",
     "zh-Hans": "光线"
-  },
-  "免费": {
-    "de": "Kostenlos",
-    "en": "Free",
-    "es": "Gratis",
-    "fr": "Gratuit",
-    "ja": "無料",
-    "zh-Hans": "免费"
-  },
-  "免费体验版": {
-    "de": "Kostenlose Testversion",
-    "en": "Free Sampler",
-    "es": "Edición gratuita",
-    "fr": "Édition gratuite",
-    "ja": "無料体験版",
-    "zh-Hans": "免费体验版"
-  },
-  "免费体验版 · 激活 Pro": {
-    "de": "Gratis · Pro aktivieren",
-    "en": "Free Sampler · Activate Pro",
-    "es": "Gratis · Activar Pro",
-    "fr": "Gratuit · Activer Pro",
-    "ja": "無料版 · Pro を有効化",
-    "zh-Hans": "免费体验版 · 激活 Pro"
   },
   "全不选": {
     "de": "Auswahl aufheben",
@@ -1718,6 +1814,14 @@
     "fr": "Tout",
     "ja": "すべて",
     "zh-Hans": "全部"
+  },
+  "全部互斥（单项展开）": {
+    "de": "Vollständig exklusiv (einzelnes Bedienfeld)",
+    "en": "All Exclusive (Single Panel)",
+    "es": "Totalmente exclusivo (un solo panel)",
+    "fr": "Entièrement exclusif (un seul panneau)",
+    "ja": "完全排他（単一パネル）",
+    "zh-Hans": "全部互斥（单项展开）"
   },
   "全部外观": {
     "de": "Alle Looks",
@@ -1855,14 +1959,6 @@
     "ja": "内蔵",
     "zh-Hans": "内置"
   },
-  "冲印暗房调色 (Lab)": {
-    "de": "Labor-Farbabstimmung (Lab)",
-    "en": "Lab Print Color",
-    "es": "Color de laboratorio (Lab)",
-    "fr": "Étalonnage labo (Lab)",
-    "ja": "暗室ラボ調色 (Lab)",
-    "zh-Hans": "冲印暗房调色 (Lab)"
-  },
   "冷暖反差黑白": {
     "de": "Warm/Kalt-SW",
     "en": "Warm/Cool B&W",
@@ -1870,6 +1966,14 @@
     "fr": "N&B chaud/froid",
     "ja": "寒暖コントラストモノクロ",
     "zh-Hans": "冷暖反差黑白"
+  },
+  "减去": {
+    "de": "Subtrahieren",
+    "en": "Subtract",
+    "es": "Restar",
+    "fr": "Soustraire",
+    "ja": "減算",
+    "zh-Hans": "减去"
   },
   "几何": {
     "de": "Geometrie",
@@ -2031,30 +2135,6 @@
     "ja": "フィルター範囲外で選択した写真を含む",
     "zh-Hans": "包含筛选范围外的已选照片"
   },
-  "化学边缘锐度 (Acutance)": {
-    "de": "Chemische Kantenschärfe (Acutance)",
-    "en": "Chemical Acutance",
-    "es": "Acutancia química",
-    "fr": "Acutance chimique",
-    "ja": "化学エッジ鮮鋭度 (Acutance)",
-    "zh-Hans": "化学边缘锐度 (Acutance)"
-  },
-  "化学边缘锐度（Acutance）[Pro]": {
-    "de": "Chemische Kantenschärfe (Acutance) [Pro]",
-    "en": "Chemical Acutance [Pro]",
-    "es": "Acutancia química [Pro]",
-    "fr": "Acutance chimique [Pro]",
-    "ja": "化学エッジ鋭度（アキュータンス）[Pro]",
-    "zh-Hans": "化学边缘锐度（Acutance）[Pro]"
-  },
-  "化学锐度": {
-    "de": "Kantenschärfe",
-    "en": "Acutance",
-    "es": "Acutancia",
-    "fr": "Acutance",
-    "ja": "アキュータンス",
-    "zh-Hans": "化学锐度"
-  },
   "匹配内嵌预览": {
     "de": "An eingebettete Vorschau anpassen",
     "en": "Match embedded preview",
@@ -2086,38 +2166,6 @@
     "fr": "Affiner la photo",
     "ja": "写真を微調整",
     "zh-Hans": "单张微调"
-  },
-  "印片纸": {
-    "de": "Kopierpapier",
-    "en": "Print Stock",
-    "es": "Papel de copia",
-    "fr": "Papier de tirage",
-    "ja": "プリント印画紙",
-    "zh-Hans": "印片纸"
-  },
-  "印片纸 / 扩印": {
-    "de": "Abzugspapier / Print",
-    "en": "Print Stock / Paper",
-    "es": "Papel de copia / Print",
-    "fr": "Papier de tirage",
-    "ja": "印画紙 / プリント",
-    "zh-Hans": "印片纸 / 扩印"
-  },
-  "印相密度 [Pro]": {
-    "de": "Print-Dichte [Pro]",
-    "en": "Print Density [Pro]",
-    "es": "Densidad de copia [Pro]",
-    "fr": "Densité de tirage [Pro]",
-    "ja": "プリント濃度 [Pro]",
-    "zh-Hans": "印相密度 [Pro]"
-  },
-  "印相鲜艳度 [Pro]": {
-    "de": "Print-Dynamik [Pro]",
-    "en": "Print Vibrance [Pro]",
-    "es": "Intensidad de copia [Pro]",
-    "fr": "Vibrance de tirage [Pro]",
-    "ja": "プリント鮮やかさ [Pro]",
-    "zh-Hans": "印相鲜艳度 [Pro]"
   },
   "历史仅保留在本次会话；已保存的调整会在重新打开时恢复。": {
     "de": "Der Verlauf gilt für diese Sitzung. Gespeicherte Anpassungen werden beim erneuten Öffnen wiederhergestellt.",
@@ -2319,6 +2367,22 @@
     "ja": "名前またはトラックをダブルクリックすると、デフォルト値に戻ります。",
     "zh-Hans": "双击名称或轨道恢复默认值。"
   },
+  "反相": {
+    "de": "Invertieren",
+    "en": "Invert",
+    "es": "Invertir",
+    "fr": "Inverser",
+    "ja": "反転",
+    "zh-Hans": "反相"
+  },
+  "反转": {
+    "de": "Invertieren",
+    "en": "Invert",
+    "es": "Invertir",
+    "fr": "Inverser",
+    "ja": "反転",
+    "zh-Hans": "反转"
+  },
   "发现新版本 {0}": {
     "de": "Neue Version verfügbar: {0}",
     "en": "New Version Available: {0}",
@@ -2518,14 +2582,6 @@
     "fr": "Faire défiler {0} vers la gauche",
     "ja": "{0}を左へスクロール",
     "zh-Hans": "向左滚动{0}"
-  },
-  "含免费": {
-    "de": "Gratis enthalten",
-    "en": "Free Included",
-    "es": "Incluye gratis",
-    "fr": "Gratuit inclus",
-    "ja": "無料含む",
-    "zh-Hans": "含免费"
   },
   "启用黑白": {
     "de": "Schwarzweiß aktivieren",
@@ -2775,6 +2831,14 @@
     "ja": "ルック",
     "zh-Hans": "外观"
   },
+  "外观不可用": {
+    "de": "Look nicht verfügbar",
+    "en": "Look unavailable",
+    "es": "Aspecto no disponible",
+    "fr": "Look indisponible",
+    "ja": "ルックを利用できません",
+    "zh-Hans": "外观不可用"
+  },
   "外观不可用。": {
     "de": "Der Look ist nicht verfügbar.",
     "en": "The look is unavailable.",
@@ -2782,6 +2846,14 @@
     "fr": "Le rendu est indisponible.",
     "ja": "ルックを利用できません。",
     "zh-Hans": "外观不可用。"
+  },
+  "外观不可用，当前以中性外观预览其余调整（导出已锁定）。": {
+    "de": "Look nicht verfügbar. Übrige Anpassungen werden mit neutralem Look angezeigt (Export gesperrt).",
+    "en": "Look unavailable. Previewing other adjustments with Neutral look (export locked).",
+    "es": "Look no disponible. Previsualizando los demás ajustes con look neutro (exportación bloqueada).",
+    "fr": "Look indisponible. Aperçu des autres réglages avec le look neutre (exportation verrouillée).",
+    "ja": "ルックを利用できません。他の調整をニュートラルルックでプレビューしています（書き出しロック中）。",
+    "zh-Hans": "外观不可用，当前以中性外观预览其余调整（导出已锁定）。"
   },
   "外观分类": {
     "de": "Look-Kategorie",
@@ -2887,6 +2959,14 @@
     "ja": "SSID とパスワードが表示されたら、手動接続画面に入力してください。システムの Wi-Fi 設定で接続し、戻って「接続済み、続ける」をタップすることもできます。",
     "zh-Hans": "如果相机显示 SSID 和密码，打开手动连接页并填写；也可先在系统 Wi-Fi 设置中加入该网络，再返回点击“已连接，继续”。"
   },
+  "存储与缓存": {
+    "de": "Speicher & Cache",
+    "en": "Storage & Cache",
+    "es": "Almacenamiento y caché",
+    "fr": "Stockage et cache",
+    "ja": "ストレージとキャッシュ",
+    "zh-Hans": "存储与缓存"
+  },
   "安装支持与恢复说明": {
     "de": "Installationshilfe und Wiederherstellungsanleitung",
     "en": "Installation support and recovery instructions",
@@ -2966,6 +3046,14 @@
     "fr": "Largeur",
     "ja": "幅",
     "zh-Hans": "宽度"
+  },
+  "密度": {
+    "de": "Dichte",
+    "en": "Density",
+    "es": "Densidad",
+    "fr": "Densité",
+    "ja": "密度",
+    "zh-Hans": "密度"
   },
   "密码": {
     "de": "Passwort",
@@ -3359,6 +3447,30 @@
     "ja": "サイズ",
     "zh-Hans": "尺寸"
   },
+  "局部": {
+    "de": "Lokal",
+    "en": "Local",
+    "es": "Local",
+    "fr": "Local",
+    "ja": "部分",
+    "zh-Hans": "局部"
+  },
+  "局部蒙版": {
+    "de": "Lokale Masken",
+    "en": "Local Masks",
+    "es": "Máscaras locales",
+    "fr": "Masques locaux",
+    "ja": "部分マスク",
+    "zh-Hans": "局部蒙版"
+  },
+  "局部调整": {
+    "de": "Lokale Anpassungen",
+    "en": "Local Adjustments",
+    "es": "Ajustes locales",
+    "fr": "Réglages locaux",
+    "ja": "部分調整",
+    "zh-Hans": "局部调整"
+  },
   "屏幕容量 {0} EV": {
     "de": "Display-Spielraum {0} EV",
     "en": "Display Headroom {0} EV",
@@ -3591,6 +3703,14 @@
     "ja": "AI ノイズ除去を適用しました。露出やルックの調整では結果を再利用します。",
     "zh-Hans": "已应用 AI 降噪；曝光和外观调整复用结果。"
   },
+  "已开启": {
+    "de": "Ein",
+    "en": "On",
+    "es": "Activado",
+    "fr": "Activé",
+    "ja": "オン",
+    "zh-Hans": "已开启"
+  },
   "已忽略旧版 RAW 降噪（FBDD）": {
     "de": "Frühere RAW-Rauschunterdrückung (FBDD) ignoriert",
     "en": "Legacy RAW denoise (FBDD) ignored",
@@ -3695,6 +3815,14 @@
     "ja": "{0} 件のファイルを整理し、{1} を解放しました。",
     "zh-Hans": "已清理 {0} 个文件，释放 {1}。"
   },
+  "已清理缓存。": {
+    "de": "Cache geleert.",
+    "en": "Cache cleared.",
+    "es": "Caché borrada.",
+    "fr": "Cache vidé.",
+    "ja": "キャッシュを消去しました。",
+    "zh-Hans": "已清理缓存。"
+  },
   "已清除本地诊断日志。": {
     "de": "Lokale Diagnoseprotokolle wurden gelöscht.",
     "en": "Local diagnostic logs cleared.",
@@ -3735,22 +3863,6 @@
     "ja": "カメラが原本をメモリーカードにも保存することを確認しました。",
     "zh-Hans": "已确认相机同时将原件保存到存储卡。"
   },
-  "已移除当前设备的 Analog Pro 离线授权。": {
-    "de": "Die Offline-Lizenz für Analog Pro wurde von diesem Gerät entfernt.",
-    "en": "Removed the Analog Pro offline license from this device.",
-    "es": "Se eliminó la licencia sin conexión de Analog Pro de este dispositivo.",
-    "fr": "La licence hors ligne Analog Pro a été supprimée de cet appareil.",
-    "ja": "このデバイスから Analog Pro オフラインライセンスを削除しました。",
-    "zh-Hans": "已移除当前设备的 Analog Pro 离线授权。"
-  },
-  "已移除授权，恢复为免费体验版。": {
-    "de": "Lizenz entfernt. Auf kostenlose Testversion zurückgesetzt.",
-    "en": "License removed. Reverted to Free Sampler.",
-    "es": "Licencia eliminada. Se restauró la edición gratuita.",
-    "fr": "Licence supprimée. Retour à l'édition gratuite.",
-    "ja": "ライセンスを削除し、無料体験版に戻しました。",
-    "zh-Hans": "已移除授权，恢复为免费体验版。"
-  },
   "已编辑": {
     "de": "Bearbeitet",
     "en": "Edited",
@@ -3758,6 +3870,14 @@
     "fr": "Modifiée",
     "ja": "編集済み",
     "zh-Hans": "已编辑"
+  },
+  "已编辑缩略图缓存": {
+    "de": "Cache für bearbeitete Miniaturen",
+    "en": "Edited Thumbnail Cache",
+    "es": "Caché de miniaturas editadas",
+    "fr": "Cache des vignettes modifiées",
+    "ja": "編集済みサムネイルキャッシュ",
+    "zh-Hans": "已编辑缩略图缓存"
   },
   "已自动升级，原设置已保留。": {
     "de": "Automatisch aktualisiert. Ursprüngliche Einstellungen sind gespeichert.",
@@ -3839,6 +3959,14 @@
     "ja": "やり直し済み {0} 枚 · 未完了 {1} 枚",
     "zh-Hans": "已重做 {0} 张 · 未完成 {1} 张"
   },
+  "常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。": {
+    "de": "Standard-Anpassungsfelder können gleichzeitig geöffnet bleiben. Geometrie & Objektiv, Lokale Masken, Bereichsreparatur und Meine Presets bleiben exklusiv, und es kann jeweils nur eine Pipette aktiv sein.",
+    "en": "Standard adjustment panels can stay open together. Geometry & Lens, Local Masks, Spot Heal, and My Presets remain exclusive, and only one canvas eyedropper can be active at a time.",
+    "es": "Los paneles de ajuste estándar pueden permanecer abiertos a la vez. Geometría y objetivo, Máscaras locales, Corrección puntual y Mis ajustes preestablecidos siguen siendo exclusivos, y solo puede haber un cuentagotas activo a la vez.",
+    "fr": "Les panneaux de réglage standard peuvent rester ouverts ensemble. Géométrie et objectif, Masques locaux, Correction des taches et Mes préréglages restent exclusifs, et une seule pipette peut être active à la fois.",
+    "ja": "通常の調整パネルを同時に展開できます。ジオメトリとレンズ、ローカルマスク、スポット修復、マイプリセットは引き続き排他表示となり、キャンバスのスポイトは同時に1つのみ有効です。",
+    "zh-Hans": "常规调色面板可同时展开；几何与镜头、局部蒙版、污点修复与我的预设仍保持独占，画布吸管同时仅启用一个。"
+  },
   "平均差异 {0}/255 · 最大差异 {1}/255": {
     "de": "Mittlere Abweichung {0}/255 · Maximale Abweichung {1}/255",
     "en": "Mean difference {0}/255 · Maximum difference {1}/255",
@@ -3862,6 +3990,14 @@
     "fr": "Côte à côte",
     "ja": "並べて表示",
     "zh-Hans": "并排"
+  },
+  "并行（按类型展开）": {
+    "de": "Parallel (nach Typ)",
+    "en": "Concurrent (By Type)",
+    "es": "Simultáneo (por tipo)",
+    "fr": "Simultané (par type)",
+    "ja": "並列（種類別）",
+    "zh-Hans": "并行（按类型展开）"
   },
   "应用": {
     "de": "Anwenden",
@@ -3999,6 +4135,14 @@
     "ja": "新しいテザー撮影を開始",
     "zh-Hans": "开始新的联机"
   },
+  "强制 GPU": {
+    "de": "GPU erzwingen",
+    "en": "Force GPU",
+    "es": "Forzar GPU",
+    "fr": "Forcer le GPU",
+    "ja": "GPUを強制",
+    "zh-Hans": "强制 GPU"
+  },
   "强度": {
     "de": "Intensität",
     "en": "Intensity",
@@ -4006,6 +4150,14 @@
     "fr": "Intensité",
     "ja": "強度",
     "zh-Hans": "强度"
+  },
+  "强度为 0，其他参数会保留。": {
+    "de": "Die Stärke ist 0. Andere Einstellungen bleiben erhalten.",
+    "en": "Intensity is 0. Other settings are retained.",
+    "es": "La intensidad es 0. Los demás ajustes se conservan.",
+    "fr": "L’intensité est à 0. Les autres réglages sont conservés.",
+    "ja": "強度は0です。他の設定値は保持されます。",
+    "zh-Hans": "强度为 0，其他参数会保留。"
   },
   "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光": {
     "de": "Starker Hell-Dunkel-Kontrast, tiefe kühl-cyane Schatten, kontrollierte Schwarztöne und warme Akzentlichter",
@@ -4030,30 +4182,6 @@
     "fr": "La mise au point manuelle (MF) est active ; impossible de choisir le point de mise au point.",
     "ja": "マニュアルフォーカス（MF）中はピント位置を選択できません。",
     "zh-Hans": "当前为手动对焦（MF），无法选择对焦点。"
-  },
-  "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。": {
-    "de": "Derzeit sind nur die kostenlosen 2+2-Rezepte exportierbar; alle 52+20-Rezepte bieten Live-Vorschau.",
-    "en": "Currently only the 2+2 free sampler stocks can be exported; all 52+20 stocks support live preview.",
-    "es": "Actualmente solo se pueden exportar las 2+2 fórmulas gratuitas; las 52+20 admiten vista previa en vivo.",
-    "fr": "Seules les 2+2 recettes gratuites sont exportables ; toutes les 52+20 prennent en charge l’aperçu en direct.",
-    "ja": "現在は無料の 2+2 レシピのみ書き出し可能です。全 52+20 レシピをリアルタイムプレビューできます。",
-    "zh-Hans": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。"
-  },
-  "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。": {
-    "de": "Das aktuelle Analog-Dunkelkammer-Rezept erfordert zum Exportieren eine RawLab-Analog-Pro-Offline-Lizenz.",
-    "en": "The current Analog Darkroom recipe requires a RawLab Analog Pro offline license to export.",
-    "es": "La receta actual del Cuarto Oscuro Analógico requiere una licencia sin conexión de RawLab Analog Pro para exportar.",
-    "fr": "La recette actuelle de la chambre noire analogique nécessite une licence hors ligne RawLab Analog Pro pour l’exportation.",
-    "ja": "現在の光学暗室レシピを書き出すには RawLab Analog Pro オフラインライセンスが必要です。",
-    "zh-Hans": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"
-  },
-  "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。": {
-    "de": "Enthält ein Pro-Rezept oder erweiterte Dunkelkammer-Parameter: Live-Vorschau ist vollständig verfügbar, Export erfordert eine Offline-Pro-Lizenz.",
-    "en": "Uses a Pro recipe or advanced darkroom controls: live preview is fully unlocked; exporting requires an offline Pro license.",
-    "es": "Incluye una receta Pro o parámetros avanzados: la vista previa interactiva está disponible, pero exportar requiere licencia Pro sin conexión.",
-    "fr": "Utilise une recette Pro ou des réglages avancés : l’aperçu interactif est complet, mais l’exportation requiert une licence Pro hors ligne.",
-    "ja": "Pro レシピまたは高度な暗室パラメータを使用しています。ライブプレビューは利用可能ですが、書き出しにはオフライン Pro ライセンスが必要です。",
-    "zh-Hans": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。"
   },
   "当前外观": {
     "de": "Aktueller Look",
@@ -4103,14 +4231,6 @@
     "ja": "この写真、ルック、または処理方法では強制 GPU を利用できません。フォールバックするには自動（Auto）に切り替えてください。",
     "zh-Hans": "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。"
   },
-  "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
-    "de": "Dieses Foto verwendet eine RawLab Analog Pro-Voreinstellung oder erweiterte Dunkelkammer-Parameter. Die Live-Vorschau ist freigeschaltet; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
-    "en": "This photo uses a RawLab Analog Pro preset or advanced darkroom controls. Live preview is unlocked; exporting requires activating an offline RawLab Analog Pro license.",
-    "es": "Esta foto usa un ajuste RawLab Analog Pro o controles avanzados. La vista previa en vivo está desbloqueada; exportar requiere activar una licencia sin conexión de RawLab Analog Pro.",
-    "fr": "Cette photo utilise un préréglage RawLab Analog Pro ou des réglages avancés. L'aperçu en direct est débloqué ; l'exportation nécessite l'activation d'une licence hors ligne RawLab Analog Pro.",
-    "ja": "この写真には RawLab Analog Pro プリセットまたは高度な暗室パラメータが使用されています。リアルタイムプレビューは利用可能ですが、書き出しにはオフラインライセンスの有効化が必要です。",
-    "zh-Hans": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
-  },
   "当前照片或调整记录无效，无法安全重置。": {
     "de": "Das aktuelle Foto oder der gespeicherte Bearbeitungsstand ist ungültig und kann nicht sicher zurückgesetzt werden.",
     "en": "The current photo or edit record is invalid and cannot be reset safely.",
@@ -4159,21 +4279,13 @@
     "ja": "現在のレシピが利用できないため、ルックを安全にリセットできません。",
     "zh-Hans": "当前配方不可用，无法安全重置外观。"
   },
-  "当前：ISO {0}（原生）": {
-    "de": "Aktuell: ISO {0} (Nativ)",
-    "en": "Current: ISO {0} (Native)",
-    "es": "Actual: ISO {0} (Nativo)",
-    "fr": "Actuel : ISO {0} (Natif)",
-    "ja": "現在：ISO {0}（ネイティブ）",
-    "zh-Hans": "当前：ISO {0}（原生）"
-  },
-  "当前：ISO {0}（手动）": {
-    "de": "Aktuell: ISO {0} (Manuell)",
-    "en": "Current: ISO {0} (Manual)",
-    "es": "Actual: ISO {0} (Manual)",
-    "fr": "Actuel : ISO {0} (Manuel)",
-    "ja": "現在：ISO {0}（手動）",
-    "zh-Hans": "当前：ISO {0}（手动）"
+  "径向渐变": {
+    "de": "Radialer Verlauf",
+    "en": "Radial Gradient",
+    "es": "Degradado radial",
+    "fr": "Dégradé radial",
+    "ja": "円形グラデーション",
+    "zh-Hans": "径向渐变"
   },
   "待处理": {
     "de": "Aktion erforderlich",
@@ -4223,6 +4335,14 @@
     "ja": "シャッター",
     "zh-Hans": "快门"
   },
+  "性能与 AI": {
+    "de": "Leistung & KI",
+    "en": "Performance & AI",
+    "es": "Rendimiento e IA",
+    "fr": "Performances et IA",
+    "ja": "パフォーマンスと AI",
+    "zh-Hans": "性能与 AI"
+  },
   "恢复上次联机": {
     "de": "Letzte Tether-Aufnahme fortsetzen",
     "en": "Resume last tethering",
@@ -4263,14 +4383,6 @@
     "ja": "自動の高さに戻す",
     "zh-Hans": "恢复自动高度"
   },
-  "恢复采样半径": {
-    "de": "Wiederherstellungsradius",
-    "en": "Recovery Radius",
-    "es": "Radio de recuperación",
-    "fr": "Rayon de récupération",
-    "ja": "復元サンプル半径",
-    "zh-Hans": "恢复采样半径"
-  },
   "恢复阴影、中间调、高光、全局、融合和平衡的默认值？": {
     "de": "Color-Grading für Schatten, Mitteltöne, Lichter, Global, Überblendung und Balance zurücksetzen?",
     "en": "Restore default color grading for shadows, midtones, highlights, global, blending, and balance?",
@@ -4287,14 +4399,6 @@
     "ja": "シャドウ、中間調、ハイライトのカラーグレーディングを初期値に戻しますか？",
     "zh-Hans": "恢复阴影、中间调和高光的颜色分级默认值？"
   },
-  "恢复饱和度": {
-    "de": "Wiederherstellungssättigung",
-    "en": "Recovery Saturation",
-    "es": "Saturación de recuperación",
-    "fr": "Saturation de récupération",
-    "ja": "復元彩度",
-    "zh-Hans": "恢复饱和度"
-  },
   "成功 {0} 张 · 失败 {1} 张 · 未处理 {2} 张": {
     "de": "Erfolgreich {0} · Fehlgeschlagen {1} · Nicht verarbeitet {2}",
     "en": "Succeeded {0} · Failed {1} · Unprocessed {2}",
@@ -4310,14 +4414,6 @@
     "fr": "Mes préréglages",
     "ja": "マイプリセット",
     "zh-Hans": "我的预设"
-  },
-  "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。": {
-    "de": "Alle 52 optischen Diffusionsstufen und 20 Filmemulsionen bieten eine vollständige Live-Vorschau, und 2+2 ausgewählte Presets sind kostenlos exportierbar. Aktivieren Sie eine Offline-Pro-Lizenz für alle 52+20 Presets und erweiterte Exporte – lokale Ed25519-Prüfung ohne Internet.",
-    "en": "All 52 optical diffusion grades and 20 film stocks include full live preview, with 2+2 curated sampler presets free to export. Activate an offline Pro license to unlock all 52+20 presets and advanced darkroom export—verified locally with Ed25519, no internet required.",
-    "es": "Los 52 filtros de difusión óptica y las 20 emulsiones fílmicas incluyen vista previa completa, con 2+2 fórmulas gratuitas listas para exportar. Activa una licencia Pro sin conexión para desbloquear todas las 52+20 fórmulas y parámetros avanzados con verificación local Ed25519.",
-    "fr": "Les 52 filtres de diffusion optique et les 20 émulsions argentiques offrent un aperçu en direct complet, dont 2+2 recettes gratuites exportables. Activez une licence Pro hors ligne pour débloquer les 52+20 recettes et réglages avancés via vérification locale Ed25519, sans connexion.",
-    "ja": "全 52 種類の光学ディフュージョンと 20 種類のフィルム乳剤をライブプレビューでき、厳選 2+2 レシピは無料で書き出せます。オフライン Pro ライセンスを有効化すると全 52+20 レシピと高度な暗室書き出しが解除されます（ローカル Ed25519 署名検証・通信不要）。",
-    "zh-Hans": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。"
   },
   "所选外观不可用，请重新选择外观。": {
     "de": "Der ausgewählte Look ist nicht verfügbar; wählen Sie einen anderen Look.",
@@ -4351,13 +4447,13 @@
     "ja": "手動",
     "zh-Hans": "手动"
   },
-  "手动指定等效焦距": {
-    "de": "35-mm-Brennweite überschreiben",
-    "en": "Override 35mm Focal Length",
-    "es": "Anular focal equivalente 35 mm",
-    "fr": "Forcer la focale éq. 35 mm",
-    "ja": "35mm換算焦点距離を手動指定",
-    "zh-Hans": "手动指定等效焦距"
+  "手动源": {
+    "de": "Manuelle Quelle",
+    "en": "Manual Source",
+    "es": "Origen manual",
+    "fr": "Source manuelle",
+    "ja": "手動ソース",
+    "zh-Hans": "手动源"
   },
   "手动连接 Wi-Fi": {
     "de": "Manuell mit Wi-Fi verbinden",
@@ -4431,13 +4527,13 @@
     "ja": "ライセンスフォルダを開く",
     "zh-Hans": "打开许可文件夹"
   },
-  "扩散半径": {
-    "de": "Streuradius",
-    "en": "Spread Radius",
-    "es": "Radio de dispersión",
-    "fr": "Rayon de diffusion",
-    "ja": "拡散半径",
-    "zh-Hans": "扩散半径"
+  "打开设置…": {
+    "de": "Einstellungen öffnen…",
+    "en": "Open Settings…",
+    "es": "Abrir ajustes…",
+    "fr": "Ouvrir les réglages…",
+    "ja": "設定を開く…",
+    "zh-Hans": "打开设置…"
   },
   "扫描相机二维码": {
     "de": "Kamera-QR-Code scannen",
@@ -4623,62 +4719,6 @@
     "ja": "破損したプリセット",
     "zh-Hans": "损坏的预设"
   },
-  "授权用户：{0} · 覆盖主版本：{1}": {
-    "de": "Lizenziert für: {0} · Hauptversion: {1}",
-    "en": "Licensed to: {0} · Major coverage: {1}",
-    "es": "Licencia de: {0} · Versión principal: {1}",
-    "fr": "Titulaire : {0} · Version majeure : {1}",
-    "ja": "ライセンス所有者：{0} · 対象メジャー版：{1}",
-    "zh-Hans": "授权用户：{0} · 覆盖主版本：{1}"
-  },
-  "授权码格式无效，应以 RLA1- 开头。": {
-    "de": "Ungültiges Lizenzschlüsselformat. Schlüssel müssen mit RLA1- beginnen.",
-    "en": "Invalid license key format. Keys must start with RLA1-.",
-    "es": "Formato de clave no válido. Debe comenzar por RLA1-.",
-    "fr": "Format de clé invalide. Les clés doivent commencer par RLA1-.",
-    "ja": "ライセンスキーの形式が無効です。RLA1- で始まる必要があります。",
-    "zh-Hans": "授权码格式无效，应以 RLA1- 开头。"
-  },
-  "授权码签名校验失败，请检查是否完整复制。": {
-    "de": "Signaturprüfung fehlgeschlagen. Bitte prüfen Sie, ob der Schlüssel vollständig kopiert wurde.",
-    "en": "License signature verification failed. Please check that the full key was copied.",
-    "es": "Error al verificar la firma de la licencia. Comprueba que copiaste la clave completa.",
-    "fr": "Échec de vérification de signature. Vérifiez que la clé complète a été copiée.",
-    "ja": "ライセンス署名の検証に失敗しました。全文が正しくコピーされているかご確認ください。",
-    "zh-Hans": "授权码签名校验失败，请检查是否完整复制。"
-  },
-  "授权类型": {
-    "de": "Lizenztyp",
-    "en": "License Tier",
-    "es": "Tipo de licencia",
-    "fr": "Type de licence",
-    "ja": "ライセンス種別",
-    "zh-Hans": "授权类型"
-  },
-  "授权编号": {
-    "de": "Lizenz-ID",
-    "en": "License ID",
-    "es": "ID de licencia",
-    "fr": "ID de licence",
-    "ja": "ライセンス ID",
-    "zh-Hans": "授权编号"
-  },
-  "授权验证失败：{0}": {
-    "de": "Lizenzprüfung fehlgeschlagen: {0}",
-    "en": "License verification failed: {0}",
-    "es": "Error al verificar la licencia: {0}",
-    "fr": "Échec de la vérification de la licence : {0}",
-    "ja": "ライセンス検証に失敗しました：{0}",
-    "zh-Hans": "授权验证失败：{0}"
-  },
-  "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
-    "de": "Lizenz bestätigt. Alle RawLab Analog Pro-Exporte sind nun freigeschaltet.",
-    "en": "License verified. All RawLab Analog Pro exports are now unlocked.",
-    "es": "Licencia verificada. Todas las exportaciones de RawLab Analog Pro están desbloqueadas.",
-    "fr": "Licence vérifiée. Toutes les exportations RawLab Analog Pro sont débloquées.",
-    "ja": "ライセンス認証が完了しました。すべての RawLab Analog Pro 書き出しが利用可能です。",
-    "zh-Hans": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
-  },
   "排列顺序不代表准确度。未识别的颜色空间、范围和基础图像仍属于假设。": {
     "de": "Die Reihenfolge sagt nichts über die Genauigkeit aus. Nicht erkannte Farbräume, Wertebereiche und Basisbilder bleiben Annahmen.",
     "en": "Order does not indicate accuracy. Unidentified color spaces, ranges, and base images remain hypotheses.",
@@ -4775,6 +4815,14 @@
     "ja": "操作が完了していません。再試行してください。",
     "zh-Hans": "操作未完成，请重试。"
   },
+  "擦除": {
+    "de": "Radieren",
+    "en": "Erase",
+    "es": "Borrar",
+    "fr": "Effacer",
+    "ja": "消去",
+    "zh-Hans": "擦除"
+  },
   "支持多种 RAW 格式。首次处理时间取决于设备，完成后可复用结果。": {
     "de": "Unterstützt verschiedene RAW-Formate. Die erste Verarbeitung hängt vom Gerät ab; fertige Ergebnisse können wiederverwendet werden.",
     "en": "Supports multiple RAW formats. Initial processing time depends on your device; completed results can be reused.",
@@ -4854,6 +4902,14 @@
     "fr": "Masquer l’aperçu",
     "ja": "プレビューを閉じる",
     "zh-Hans": "收起预览"
+  },
+  "改用中性外观": {
+    "de": "Auf neutralen Look wechseln",
+    "en": "Switch to Neutral Look",
+    "es": "Cambiar a look neutro",
+    "fr": "Passer au look neutre",
+    "ja": "ニュートラルルックに切り替え",
+    "zh-Hans": "改用中性外观"
   },
   "放大": {
     "de": "Vergrößern",
@@ -5015,6 +5071,14 @@
     "ja": "新規保存 {0} 個、保存済み {1} 個",
     "zh-Hans": "新保存 {0} 个文件，{1} 个已在本机"
   },
+  "新建蒙版": {
+    "de": "Neue Maske",
+    "en": "New Mask",
+    "es": "Nueva máscara",
+    "fr": "Nouveau masque",
+    "ja": "新規マスク",
+    "zh-Hans": "新建蒙版"
+  },
   "新预设": {
     "de": "Neue Vorgabe",
     "en": "New Preset",
@@ -5055,13 +5119,21 @@
     "ja": "回転",
     "zh-Hans": "旋转"
   },
-  "无印片纸（负片直出）": {
-    "de": "Kein Abzugspapier (Direktnegativ)",
-    "en": "No Print Paper (Direct Negative)",
-    "es": "Sin papel de copia (Negativo directo)",
-    "fr": "Sans papier de tirage (Négatif direct)",
-    "ja": "印画紙なし（ネガ直出し）",
-    "zh-Hans": "无印片纸（负片直出）"
+  "旋转角度": {
+    "de": "Drehung",
+    "en": "Rotation",
+    "es": "Rotación",
+    "fr": "Rotation",
+    "ja": "回転角度",
+    "zh-Hans": "旋转角度"
+  },
+  "无": {
+    "de": "Keine",
+    "en": "None",
+    "es": "Ninguno",
+    "fr": "Aucun",
+    "ja": "なし",
+    "zh-Hans": "无"
   },
   "无效或不可用的相机显影设置（白平衡或镜头校正）。": {
     "de": "Die Kameraentwicklungseinstellungen (Weißabgleich oder Objektivkorrektur) sind ungültig oder nicht verfügbar.",
@@ -5111,6 +5183,14 @@
     "ja": "ジオメトリのパラメータが無効です",
     "zh-Hans": "无效的几何参数"
   },
+  "无效的局部蒙版参数": {
+    "de": "Ungültige Parameter für lokale Masken",
+    "en": "Invalid local mask parameters",
+    "es": "Parámetros de máscara local no válidos",
+    "fr": "Paramètres de masque local invalides",
+    "ja": "無効な部分マスクパラメータ",
+    "zh-Hans": "无效的局部蒙版参数"
+  },
   "无效的暗角或颗粒参数": {
     "de": "Ungültiger Vignettierungs- oder Körnungsparameter",
     "en": "Invalid vignette or grain settings",
@@ -5135,6 +5215,14 @@
     "ja": "カーブの値が無効です",
     "zh-Hans": "无效的曲线参数"
   },
+  "无效的污点修复参数": {
+    "de": "Ungültige Parameter für die Bereichsreparatur",
+    "en": "Invalid spot heal parameters",
+    "es": "Parámetros de corrección puntual no válidos",
+    "fr": "Paramètres du correcteur localisé invalides",
+    "ja": "無効なスポット修復パラメータ",
+    "zh-Hans": "无效的污点修复参数"
+  },
   "无效的清晰度或去朦胧参数": {
     "de": "Ungültige Werte für Klarheit oder Dunstentfernung",
     "en": "Invalid clarity or dehaze values",
@@ -5142,14 +5230,6 @@
     "fr": "Valeurs de clarté ou de correction du voile non valides",
     "ja": "明瞭度またはかすみの除去の値が無効です",
     "zh-Hans": "无效的清晰度或去朦胧参数"
-  },
-  "无效的物理柔光镜参数": {
-    "de": "Ungültige Parameter für den optischen Diffusionsfilter",
-    "en": "Invalid optical diffusion parameters",
-    "es": "Parámetros de difusión óptica no válidos",
-    "fr": "Paramètres de diffusion optique non valides",
-    "ja": "光学拡散フィルターのパラメータが無効です",
-    "zh-Hans": "无效的物理柔光镜参数"
   },
   "无效的白平衡参数": {
     "de": "Ungültige Weißabgleich-Parameter",
@@ -5166,14 +5246,6 @@
     "fr": "Valeurs d’étalonnage de l’appareil non valides",
     "ja": "カメラキャリブレーションの値が無効です",
     "zh-Hans": "无效的相机校准参数"
-  },
-  "无效的胶片显影参数": {
-    "de": "Ungültige Filmemulsionsparameter",
-    "en": "Invalid film emulsion parameters",
-    "es": "Parámetros de emulsión de película no válidos",
-    "fr": "Paramètres d’émulsion argentique non valides",
-    "ja": "フィルム現像のパラメータが無効です",
-    "zh-Hans": "无效的胶片显影参数"
   },
   "无效的色彩调整参数": {
     "de": "Ungültige Farbanpassungswerte",
@@ -5591,6 +5663,14 @@
     "ja": "明度",
     "zh-Hans": "明度"
   },
+  "明度范围": {
+    "de": "Helligkeitsbereich",
+    "en": "Luminance Range",
+    "es": "Rango de luminosidad",
+    "fr": "Plage de luminosité",
+    "ja": "明度範囲",
+    "zh-Hans": "明度范围"
+  },
   "明度锐化": {
     "de": "Luminanzschärfe",
     "en": "Luminance Sharpening",
@@ -5615,13 +5695,13 @@
     "ja": "トーン",
     "zh-Hans": "明暗"
   },
-  "显影强度": {
-    "de": "Entwicklungsstärke",
-    "en": "Emulsion Strength",
-    "es": "Intensidad de revelado",
-    "fr": "Intensité d’émulsion",
-    "ja": "現像強度",
-    "zh-Hans": "显影强度"
+  "显示/隐藏": {
+    "de": "Ein- / Ausblenden",
+    "en": "Show / Hide",
+    "es": "Mostrar / Ocultar",
+    "fr": "Afficher / Masquer",
+    "ja": "表示/非表示",
+    "zh-Hans": "显示/隐藏"
   },
   "显示图像": {
     "de": "Anzeigebild",
@@ -5686,6 +5766,22 @@
     "fr": "Les réglages habituels de débruitage sont conservés. Désactivez le débruitage IA pour les rétablir.",
     "ja": "通常のノイズ除去設定は保持されています。AI ノイズ除去をオフにすると元に戻ります。",
     "zh-Hans": "普通降噪参数已保留，关闭 AI 降噪即可恢复。"
+  },
+  "智能修图助手（v0.18 预留）": {
+    "de": "Intelligenter Bearbeitungsassistent (Reserviert für v0.18)",
+    "en": "Smart Editing Assistant (Reserved for v0.18)",
+    "es": "Asistente de edición inteligente (reservado para v0.18)",
+    "fr": "Assistant de retouche intelligent (réservé pour v0.18)",
+    "ja": "スマート現像アシスタント（v0.18 予定）",
+    "zh-Hans": "智能修图助手（v0.18 预留）"
+  },
+  "智能助手": {
+    "de": "Intelligenter Assistent",
+    "en": "Smart Assistant",
+    "es": "Asistente inteligente",
+    "fr": "Assistant intelligent",
+    "ja": "スマートアシスタント",
+    "zh-Hans": "智能助手"
   },
   "暂停联机": {
     "de": "Tether-Aufnahme pausieren",
@@ -5799,6 +5895,14 @@
     "ja": "ダーク",
     "zh-Hans": "暗部"
   },
+  "暗部羽化": {
+    "de": "Untere weiche Kante",
+    "en": "Low Feather",
+    "es": "Desvanecimiento bajo",
+    "fr": "Contour progressif bas",
+    "ja": "シャドウぼかし",
+    "zh-Hans": "暗部羽化"
+  },
   "暮色黄昏 · 相邻色过渡": {
     "de": "Abenddämmerung · Übergang benachbarter Farben",
     "en": "Twilight dusk · adjacent-color transition",
@@ -5823,14 +5927,6 @@
     "ja": "露出基準",
     "zh-Hans": "曝光基准"
   },
-  "曝光密度补偿": {
-    "de": "Belichtungsdichte-Kompensation",
-    "en": "Exposure Density Bias",
-    "es": "Compensación de densidad",
-    "fr": "Correction de densité",
-    "ja": "露光濃度補正",
-    "zh-Hans": "曝光密度补偿"
-  },
   "曝光模式": {
     "de": "Belichtungsmodus",
     "en": "Exposure mode",
@@ -5838,14 +5934,6 @@
     "fr": "Mode d’exposition",
     "ja": "露出モード",
     "zh-Hans": "曝光模式"
-  },
-  "曝光联动强度": {
-    "de": "Belichtungskopplung",
-    "en": "Exposure Coupling",
-    "es": "Acoplamiento de exposición",
-    "fr": "Couplage d'exposition",
-    "ja": "露出連動強度",
-    "zh-Hans": "曝光联动强度"
   },
   "曝光补偿": {
     "de": "Belichtungskorrektur",
@@ -5982,14 +6070,6 @@
     "fr": "Plusieurs objectifs correspondent ; choisissez manuellement",
     "ja": "複数のレンズが一致しました。手動で選択してください",
     "zh-Hans": "有多个匹配镜头，请手动选择"
-  },
-  "有效期至": {
-    "de": "Gültig bis",
-    "en": "Valid Until",
-    "es": "Válida hasta",
-    "fr": "Valide jusqu'au",
-    "ja": "有効期限",
-    "zh-Hans": "有效期至"
   },
   "有文件超出相机导入上限，请调整起点或格式。": {
     "de": "Einige Dateien überschreiten das Importlimit. Ändern Sie die Startzeit oder das Format.",
@@ -6135,6 +6215,14 @@
     "ja": "未検証のカメラも接続できます",
     "zh-Hans": "未验证的机型也可以连接"
   },
+  "本机导入副本缓存": {
+    "de": "Lokale Importkopien",
+    "en": "Local Imported Copies",
+    "es": "Copias locales importadas",
+    "fr": "Copies locales importées",
+    "ja": "端末内の読み込みコピー",
+    "zh-Hans": "本机导入副本缓存"
+  },
   "本次会话历史": {
     "de": "Sitzungsverlauf",
     "en": "Session History",
@@ -6183,14 +6271,6 @@
     "ja": "構図グリッド",
     "zh-Hans": "构图网格"
   },
-  "染料鲜艳度": {
-    "de": "Farbstoff-Dynamik",
-    "en": "Dye Vibrance",
-    "es": "Intensidad de tinte",
-    "fr": "Vibrance des colorants",
-    "ja": "色素バイブランス",
-    "zh-Hans": "染料鲜艳度"
-  },
   "柔光": {
     "de": "Bloom",
     "en": "Bloom",
@@ -6206,14 +6286,6 @@
     "fr": "Rayon Bloom",
     "ja": "ブルーム半径",
     "zh-Hans": "柔光半径"
-  },
-  "柔光强度": {
-    "de": "Diffusionsstärke",
-    "en": "Diffusion Intensity",
-    "es": "Intensidad de difusión",
-    "fr": "Intensité de diffusion",
-    "ja": "ディフュージョン強度",
-    "zh-Hans": "柔光强度"
   },
   "柔光阈值": {
     "de": "Bloom-Schwellenwert",
@@ -6382,14 +6454,6 @@
     "fr": "Format",
     "ja": "形式",
     "zh-Hans": "格式"
-  },
-  "档位": {
-    "de": "Stärke",
-    "en": "Grade",
-    "es": "Grado",
-    "fr": "Grade",
-    "ja": "グレード",
-    "zh-Hans": "档位"
   },
   "检查 {0} 的效果": {
     "de": "Ergebnis von {0} prüfen",
@@ -6951,22 +7015,6 @@
     "ja": "このインストール形式は自動アップデートにまだ対応していません",
     "zh-Hans": "此安装暂不支持自动安装更新"
   },
-  "此授权码不支持当前主版本。": {
-    "de": "Dieser Lizenzschlüssel deckt die aktuelle Hauptversion nicht ab.",
-    "en": "This license key does not cover the current major version.",
-    "es": "Esta clave no es compatible con la versión principal actual.",
-    "fr": "Cette clé ne couvre pas la version majeure actuelle.",
-    "ja": "このライセンスキーは現在のメジャーバージョンに対応していません。",
-    "zh-Hans": "此授权码不支持当前主版本。"
-  },
-  "此授权码已过期。": {
-    "de": "Dieser Lizenzschlüssel ist abgelaufen.",
-    "en": "This license key has expired.",
-    "es": "Esta clave de licencia ha caducado.",
-    "fr": "Cette clé de licence a expiré.",
-    "ja": "このライセンスキーは有効期限が切れています。",
-    "zh-Hans": "此授权码已过期。"
-  },
   "此操作只恢复{0}组内的调整，其他分组保持不变。": {
     "de": "Nur Anpassungen in der Gruppe „{0}“ werden zurückgesetzt. Andere Gruppen bleiben unverändert.",
     "en": "Only adjustments in the {0} group will be reset. Other groups will stay unchanged.",
@@ -7111,13 +7159,13 @@
     "ja": "水平パース",
     "zh-Hans": "水平透视"
   },
-  "永久离线授权": {
-    "de": "Dauerhafte Offline-Lizenz",
-    "en": "Perpetual Offline License",
-    "es": "Licencia sin conexión perpetua",
-    "fr": "Licence hors ligne perpétuelle",
-    "ja": "永久オフラインライセンス",
-    "zh-Hans": "永久离线授权"
+  "污点修复": {
+    "de": "Bereichsreparatur",
+    "en": "Spot Heal",
+    "es": "Corrección puntual",
+    "fr": "Correcteur localisé",
+    "ja": "スポット修復",
+    "zh-Hans": "污点修复"
   },
   "没有与此照片类型匹配的候选，请更换照片或检查高级设置。": {
     "de": "Keine Kandidaten passen zu diesem Fototyp. Wählen Sie ein anderes Foto oder prüfen Sie die erweiterten Einstellungen.",
@@ -7223,6 +7271,14 @@
     "ja": "マゼンタ系",
     "zh-Hans": "洋红色"
   },
+  "流量": {
+    "de": "Fluss",
+    "en": "Flow",
+    "es": "Flujo",
+    "fr": "Débit",
+    "ja": "流量",
+    "zh-Hans": "流量"
+  },
   "浏览存储卡，选择并保存照片": {
     "de": "Speicherkarte durchsuchen, Fotos auswählen und speichern",
     "en": "Browse the memory card, select, and save photos",
@@ -7230,6 +7286,22 @@
     "fr": "Parcourir la carte mémoire, sélectionner et enregistrer des photos",
     "ja": "メモリーカードを確認し、写真を選んで保存",
     "zh-Hans": "浏览存储卡，选择并保存照片"
+  },
+  "浓度": {
+    "de": "Dichte",
+    "en": "Density",
+    "es": "Densidad",
+    "fr": "Densité",
+    "ja": "密度",
+    "zh-Hans": "浓度"
+  },
+  "添加": {
+    "de": "Hinzufügen",
+    "en": "Add",
+    "es": "Añadir",
+    "fr": "Ajouter",
+    "ja": "追加",
+    "zh-Hans": "添加"
   },
   "添加 RAW": {
     "de": "RAW hinzufügen",
@@ -7303,6 +7375,14 @@
     "ja": "明瞭度",
     "zh-Hans": "清晰度"
   },
+  "清理不会删除原照片、编辑参数、预设或已导入的外观。": {
+    "de": "Das Leeren des Caches löscht niemals Originalfotos, Bearbeitungen, Vorgaben oder importierte Looks.",
+    "en": "Clearing cache never deletes original photos, edits, presets, or imported looks.",
+    "es": "Borrar la caché nunca elimina las fotos originales, los ajustes, los preajustes ni los looks importados.",
+    "fr": "Vider le cache ne supprime jamais les photos originales, les réglages, les préréglages ni les looks importés.",
+    "ja": "キャッシュを消去しても、元の写真、編集パラメータ、プリセット、読み込み済みのルックは削除されません。",
+    "zh-Hans": "清理不会删除原照片、编辑参数、预设或已导入的外观。"
+  },
   "清理已导出的相机原件": {
     "de": "Exportierte Kamera-Originale bereinigen",
     "en": "Clear exported camera originals",
@@ -7318,6 +7398,22 @@
     "fr": "Échec du nettoyage des originaux exportés de l’appareil photo. Réessayez.",
     "ja": "書き出したカメラ原本をクリーンアップできませんでした。もう一度お試しください。",
     "zh-Hans": "清理已导出的相机原件失败，请重试。"
+  },
+  "清理本机副本": {
+    "de": "Lokale Kopien löschen",
+    "en": "Clear Local Copies",
+    "es": "Borrar copias locales",
+    "fr": "Supprimer les copies locales",
+    "ja": "読み込みコピーを消去",
+    "zh-Hans": "清理本机副本"
+  },
+  "清理缓存": {
+    "de": "Cache leeren",
+    "en": "Clear Cache",
+    "es": "Borrar caché",
+    "fr": "Vider le cache",
+    "ja": "キャッシュを消去",
+    "zh-Hans": "清理缓存"
   },
   "清空选择": {
     "de": "Auswahl aufheben",
@@ -7375,6 +7471,14 @@
     "ja": "暖かく艶のあるレトロ都市フィルム、濁りのない落ち着いた暗部、暖金のハイライトと旅する物語感",
     "zh-Hans": "温暖油润复古城市胶片，暗部沉稳不脏，温润暖金高光与漫游故事感"
   },
+  "渲染加速": {
+    "de": "Rendering-Beschleunigung",
+    "en": "Rendering acceleration",
+    "es": "Aceleración del renderizado",
+    "fr": "Accélération du rendu",
+    "ja": "レンダリングアクセラレーション",
+    "zh-Hans": "渲染加速"
+  },
   "渲染型 DNG 未生成。": {
     "de": "Das entwickelte DNG wurde nicht erstellt.",
     "en": "Rendered DNG Was Not Created.",
@@ -7383,14 +7487,6 @@
     "ja": "現像済みDNGが生成されませんでした。",
     "zh-Hans": "渲染型 DNG 未生成。"
   },
-  "滤镜系列": {
-    "de": "Filterserie",
-    "en": "Filter Family",
-    "es": "Serie de filtros",
-    "fr": "Gamme de filtres",
-    "ja": "フィルター系統",
-    "zh-Hans": "滤镜系列"
-  },
   "滨田英明": {
     "de": "Hideaki Hamada",
     "en": "Hideaki Hamada",
@@ -7398,14 +7494,6 @@
     "fr": "Hideaki Hamada",
     "ja": "濱田英明",
     "zh-Hans": "滨田英明"
-  },
-  "激活 Pro 授权…": {
-    "de": "Pro-Lizenz aktivieren…",
-    "en": "Activate Pro License…",
-    "es": "Activar licencia Pro…",
-    "fr": "Activer la licence Pro…",
-    "ja": "Pro ライセンスを有効化…",
-    "zh-Hans": "激活 Pro 授权…"
   },
   "点击添加控制点；双击控制点或拖出画布可删除。": {
     "de": "Zum Hinzufügen tippen oder klicken; Punkt zum Löschen doppeltippen oder herausziehen.",
@@ -7559,22 +7647,6 @@
     "ja": "写真の選択が変わりました。もう一度確認してください。",
     "zh-Hans": "照片选择已变化，请重新检查。"
   },
-  "片基红橙光晕（Halation）": {
-    "de": "Filmträger-Halation",
-    "en": "Film Base Halation",
-    "es": "Halación de base fílmica",
-    "fr": "Halation du support",
-    "ja": "ベース赤橙ハレーション",
-    "zh-Hans": "片基红橙光晕（Halation）"
-  },
-  "片幅": {
-    "de": "Filmformat",
-    "en": "Film Format",
-    "es": "Formato de película",
-    "fr": "Format de film",
-    "ja": "フィルムフォーマット",
-    "zh-Hans": "片幅"
-  },
   "版本 {0}": {
     "de": "Version {0}",
     "en": "Version {0}",
@@ -7582,22 +7654,6 @@
     "fr": "Version {0}",
     "ja": "バージョン {0}",
     "zh-Hans": "版本 {0}"
-  },
-  "物理柔光镜": {
-    "de": "Optische Diffusion",
-    "en": "Optical Diffusion",
-    "es": "Difusión óptica",
-    "fr": "Diffusion optique",
-    "ja": "光学ディフュージョン",
-    "zh-Hans": "物理柔光镜"
-  },
-  "物理联动颗粒（画幅 × ISO × 曝光）": {
-    "de": "Gekoppeltes Korn (Format × ISO × EV)",
-    "en": "Coupled Grain (Format × ISO × EV)",
-    "es": "Grano acoplado (Formato × ISO × EV)",
-    "fr": "Grain couplé (Format × ISO × EV)",
-    "ja": "物理連動グレイン（フォーマット×ISO×露出）",
-    "zh-Hans": "物理联动颗粒（画幅 × ISO × 曝光）"
   },
   "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。": {
     "de": "Die verfügbaren Parameterbereiche können die Wirkung des Rezepts nicht vollständig erhalten. Brechen Sie ab oder bestätigen Sie separat das Zurücksetzen aller Anpassungen.",
@@ -7647,13 +7703,29 @@
     "ja": "映画的な夜景フィルムトーン、赤い光と深いクールシアン・グリーンの暗部",
     "zh-Hans": "电影夜景胶片色调，红色灯光与深邃冷青绿暗部"
   },
-  "画幅": {
-    "de": "Format",
-    "en": "Format",
-    "es": "Formato",
-    "fr": "Format",
-    "ja": "フォーマット",
-    "zh-Hans": "画幅"
+  "画笔": {
+    "de": "Pinsel",
+    "en": "Brush",
+    "es": "Pincel",
+    "fr": "Pinceau",
+    "ja": "ブラシ",
+    "zh-Hans": "画笔"
+  },
+  "画笔大小": {
+    "de": "Pinselgröße",
+    "en": "Brush Size",
+    "es": "Tamaño del pincel",
+    "fr": "Taille du pinceau",
+    "ja": "ブラシサイズ",
+    "zh-Hans": "画笔大小"
+  },
+  "画笔模式": {
+    "de": "Pinselmodus",
+    "en": "Brush Mode",
+    "es": "Modo de pincel",
+    "fr": "Mode pinceau",
+    "ja": "ブラシモード",
+    "zh-Hans": "画笔模式"
   },
   "画面差异较大，已保留旧版本。": {
     "de": "Die Bildabweichung ist zu groß. Die bisherige Version bleibt erhalten.",
@@ -7847,6 +7919,14 @@
     "ja": "カメラ内の元の写真は保持されます。",
     "zh-Hans": "相机中的原照片会保留。"
   },
+  "相机传输缓存": {
+    "de": "Kameraübertragungs-Cache",
+    "en": "Camera Transfer Cache",
+    "es": "Caché de transferencia de cámara",
+    "fr": "Cache de transfert appareil photo",
+    "ja": "カメラ転送キャッシュ",
+    "zh-Hans": "相机传输缓存"
+  },
   "相机密钥指纹已变化，请与相机屏幕重新核对后再输入凭据。": {
     "de": "Der Schlüssel-Fingerabdruck der Kamera hat sich geändert. Prüfen Sie den Fingerabdruck auf dem Kamerabildschirm, bevor Sie die Zugangsdaten erneut eingeben.",
     "en": "The camera's key fingerprint changed. Verify the fingerprint on the camera screen before re-entering credentials.",
@@ -8015,22 +8095,6 @@
     "ja": "終了前に変更を適用しますか？",
     "zh-Hans": "离开前应用更改？"
   },
-  "离线授权验证成功，已解锁全部 Analog Pro 配方导出。": {
-    "de": "Offline-Lizenz erfolgreich geprüft. Alle Analog-Pro-Rezepte sind jetzt für den Export freigeschaltet.",
-    "en": "Offline license verified. All Analog Pro recipes are now unlocked for export.",
-    "es": "Licencia sin conexión verificada. Todas las fórmulas de Analog Pro están desbloqueadas para exportar.",
-    "fr": "Licence hors ligne vérifiée. Toutes les recettes Analog Pro sont désormais débloquées pour l’exportation.",
-    "ja": "オフラインライセンスの検証に成功しました。すべての Analog Pro レシピを書き出せます。",
-    "zh-Hans": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。"
-  },
-  "离线激活": {
-    "de": "Offline aktivieren",
-    "en": "Activate Offline",
-    "es": "Activar sin conexión",
-    "fr": "Activer hors ligne",
-    "ja": "オフライン有効化",
-    "zh-Hans": "离线激活"
-  },
   "移除": {
     "de": "Entfernen",
     "en": "Remove",
@@ -8062,22 +8126,6 @@
     "fr": "Supprimer le look…",
     "ja": "ルックを削除…",
     "zh-Hans": "移除外观…"
-  },
-  "移除当前授权": {
-    "de": "Lizenz entfernen",
-    "en": "Remove License",
-    "es": "Eliminar licencia",
-    "fr": "Supprimer la licence",
-    "ja": "現在のライセンスを削除",
-    "zh-Hans": "移除当前授权"
-  },
-  "移除授权": {
-    "de": "Lizenz entfernen",
-    "en": "Remove License",
-    "es": "Eliminar licencia",
-    "fr": "Supprimer la licence",
-    "ja": "ライセンスを削除",
-    "zh-Hans": "移除授权"
   },
   "稍后提醒": {
     "de": "Später erinnern",
@@ -8151,30 +8199,6 @@
     "ja": "再起動を待機中",
     "zh-Hans": "等待重新启动"
   },
-  "等效焦距：{0}mm（手动覆盖）": {
-    "de": "35-mm-Brennweite: {0}mm (Manuell)",
-    "en": "35mm Equiv. Focal: {0}mm (Manual)",
-    "es": "Focal eq. 35 mm: {0}mm (Manual)",
-    "fr": "Focale éq. 35 mm : {0}mm (Manuel)",
-    "ja": "35mm換算焦点距離：{0}mm（手動上書き）",
-    "zh-Hans": "等效焦距：{0}mm（手动覆盖）"
-  },
-  "等效焦距：{0}mm（自动 EXIF）": {
-    "de": "35-mm-Brennweite: {0}mm (Auto-EXIF)",
-    "en": "35mm Equiv. Focal: {0}mm (Auto EXIF)",
-    "es": "Focal eq. 35 mm: {0}mm (EXIF auto)",
-    "fr": "Focale éq. 35 mm : {0}mm (EXIF auto)",
-    "ja": "35mm換算焦点距離：{0}mm（自動 EXIF）",
-    "zh-Hans": "等效焦距：{0}mm（自动 EXIF）"
-  },
-  "等效焦距：自动读取 EXIF（默认 50mm）": {
-    "de": "35-mm-Brennweite: Auto-EXIF (50 mm Standard)",
-    "en": "35mm Equiv. Focal: Auto EXIF (50mm default)",
-    "es": "Focal eq. 35 mm: EXIF auto (50 mm predeterminado)",
-    "fr": "Focale éq. 35 mm : EXIF auto (50 mm par défaut)",
-    "ja": "35mm換算焦点距離：自動 EXIF 読取（既定 50mm）",
-    "zh-Hans": "等效焦距：自动读取 EXIF（默认 50mm）"
-  },
   "筛选照片": {
     "de": "Fotos filtern",
     "en": "Filter photos",
@@ -8214,14 +8238,6 @@
     "fr": "Suppression des artefacts grossiers",
     "ja": "粗い斑点の抑制",
     "zh-Hans": "粗色斑抑制"
-  },
-  "粘贴离线授权码（RLA1-...）": {
-    "de": "Offline-Lizenzschlüssel einfügen (RLA1-...)",
-    "en": "Paste offline license token (RLA1-...)",
-    "es": "Pega el código de licencia sin conexión (RLA1-...)",
-    "fr": "Collez le jeton de licence hors ligne (RLA1-...)",
-    "ja": "オフラインライセンスコード（RLA1-...）を貼り付け",
-    "zh-Hans": "粘贴离线授权码（RLA1-...）"
   },
   "粘贴调整": {
     "de": "Anpassungen einfügen",
@@ -8359,6 +8375,22 @@
     "ja": "リニア sRGB",
     "zh-Hans": "线性 sRGB"
   },
+  "线性渐变": {
+    "de": "Linearer Verlauf",
+    "en": "Linear Gradient",
+    "es": "Degradado lineal",
+    "fr": "Dégradé linéaire",
+    "ja": "線形グラデーション",
+    "zh-Hans": "线性渐变"
+  },
+  "组件": {
+    "de": "Komponenten",
+    "en": "Components",
+    "es": "Componentes",
+    "fr": "Composants",
+    "ja": "コンポーネント",
+    "zh-Hans": "组件"
+  },
   "细节": {
     "de": "Detail",
     "en": "Detail",
@@ -8374,6 +8406,14 @@
     "fr": "Priorité aux détails",
     "ja": "ディテール優先",
     "zh-Hans": "细节优先"
+  },
+  "绘制": {
+    "de": "Malen",
+    "en": "Paint",
+    "es": "Pintar",
+    "fr": "Peindre",
+    "ja": "描画",
+    "zh-Hans": "绘制"
   },
   "绝对": {
     "de": "Absolut",
@@ -8599,14 +8639,6 @@
     "ja": "肌色色相強調",
     "zh-Hans": "肤色色相放大"
   },
-  "胶卷": {
-    "de": "Filmtyp",
-    "en": "Film Stock",
-    "es": "Película",
-    "fr": "Pellicule",
-    "ja": "フィルム銘柄",
-    "zh-Hans": "胶卷"
-  },
   "胶片": {
     "de": "Film",
     "en": "Film",
@@ -8614,38 +8646,6 @@
     "fr": "Film",
     "ja": "フィルム",
     "zh-Hans": "胶片"
-  },
-  "胶片乳剂": {
-    "de": "Filmemulsion",
-    "en": "Film Stock",
-    "es": "Película",
-    "fr": "Émulsion",
-    "ja": "フィルム乳剤",
-    "zh-Hans": "胶片乳剂"
-  },
-  "胶片强度": {
-    "de": "Emulsionsstärke",
-    "en": "Emulsion Strength",
-    "es": "Intensidad de emulsión",
-    "fr": "Intensité d'émulsion",
-    "ja": "フィルム強度",
-    "zh-Hans": "胶片强度"
-  },
-  "胶片显影": {
-    "de": "Filmentwicklung",
-    "en": "Film Emulsion",
-    "es": "Emulsión de película",
-    "fr": "Émulsion film",
-    "ja": "フィルム現像",
-    "zh-Hans": "胶片显影"
-  },
-  "胶片显影曝光": {
-    "de": "Filmbelichtung",
-    "en": "Film Exposure",
-    "es": "Exposición de película",
-    "fr": "Exposition film",
-    "ja": "フィルム現像露出",
-    "zh-Hans": "胶片显影曝光"
   },
   "胶片模拟": {
     "de": "Filmsimulation",
@@ -8719,6 +8719,22 @@
     "ja": "連番を自動で付ける",
     "zh-Hans": "自动添加序号"
   },
+  "自动源": {
+    "de": "Automatische Quelle",
+    "en": "Auto Source",
+    "es": "Origen automático",
+    "fr": "Source auto",
+    "ja": "自動ソース",
+    "zh-Hans": "自动源"
+  },
+  "自动蒙版": {
+    "de": "Automatisch maskieren",
+    "en": "Auto Mask",
+    "es": "Máscara automática",
+    "fr": "Masque automatique",
+    "ja": "自動マスク",
+    "zh-Hans": "自动蒙版"
+  },
   "自动裁切": {
     "de": "Automatischer Zuschnitt",
     "en": "Automatic crop",
@@ -8791,22 +8807,6 @@
     "ja": "色",
     "zh-Hans": "色彩"
   },
-  "色彩分离 [Pro]": {
-    "de": "Farbtrennung [Pro]",
-    "en": "Color Separation [Pro]",
-    "es": "Separación de color [Pro]",
-    "fr": "Séparation des couleurs [Pro]",
-    "ja": "色分離 [Pro]",
-    "zh-Hans": "色彩分离 [Pro]"
-  },
-  "色彩密度": {
-    "de": "Farbdichte",
-    "en": "Color Density",
-    "es": "Densidad de color",
-    "fr": "Densité couleur",
-    "ja": "色濃度",
-    "zh-Hans": "色彩密度"
-  },
   "色彩降噪": {
     "de": "Chrominanz-Rauschreduzierung",
     "en": "Chroma Noise Reduction",
@@ -8846,14 +8846,6 @@
     "fr": "Décalage de teinte",
     "ja": "色相シフト",
     "zh-Hans": "色相偏移"
-  },
-  "色相分离": {
-    "de": "Farbtrennung",
-    "en": "Hue Separation",
-    "es": "Separación de tono",
-    "fr": "Séparation des teintes",
-    "ja": "色相分離",
-    "zh-Hans": "色相分离"
   },
   "色相范围": {
     "de": "Farbtonbereich",
@@ -8958,6 +8950,30 @@
     "fr": "Masquage",
     "ja": "マスク",
     "zh-Hans": "蒙版"
+  },
+  "蒙版 {0}": {
+    "de": "Maske {0}",
+    "en": "Mask {0}",
+    "es": "Máscara {0}",
+    "fr": "Masque {0}",
+    "ja": "マスク {0}",
+    "zh-Hans": "蒙版 {0}"
+  },
+  "蒙版叠加": {
+    "de": "Maskenüberlagerung",
+    "en": "Mask Overlay",
+    "es": "Superposición de máscara",
+    "fr": "Incrustation du masque",
+    "ja": "マスクオーバーレイ",
+    "zh-Hans": "蒙版叠加"
+  },
+  "蒙版名称": {
+    "de": "Maskenname",
+    "en": "Mask Name",
+    "es": "Nombre de máscara",
+    "fr": "Nom du masque",
+    "ja": "マスク名",
+    "zh-Hans": "蒙版名称"
   },
   "蓝": {
     "de": "Blau",
@@ -9151,14 +9167,6 @@
     "ja": "ビデオレンジ（10 ビット 64–940）",
     "zh-Hans": "视频范围（10 位 64–940）"
   },
-  "触发阈值": {
-    "de": "Schwellenwert",
-    "en": "Threshold",
-    "es": "Umbral",
-    "fr": "Seuil",
-    "ja": "しきい値",
-    "zh-Hans": "触发阈值"
-  },
   "计算与参考的差异": {
     "de": "Abweichung von der Referenz berechnen",
     "en": "Calculate difference from reference",
@@ -9182,6 +9190,14 @@
     "fr": "Réglages",
     "ja": "設定",
     "zh-Hans": "设置"
+  },
+  "设置…": {
+    "de": "Einstellungen…",
+    "en": "Settings…",
+    "es": "Ajustes…",
+    "fr": "Réglages…",
+    "ja": "設定…",
+    "zh-Hans": "设置…"
   },
   "设置结果未确认，请重新连接后检查。": {
     "de": "Das Ergebnis der Einstellung wurde nicht bestätigt. Verbinden Sie sich erneut und prüfen Sie es.",
@@ -9302,14 +9318,6 @@
     "fr": "Confirmez d’abord la même image source, les conditions de traitement et la source de référence.",
     "ja": "同じ元画像、処理条件、参照元を先に確認してください。",
     "zh-Hans": "请先确认同源图片、处理条件和参考来源。"
-  },
-  "请先粘贴离线授权码（以 RLA1- 开头）。": {
-    "de": "Bitte fügen Sie zuerst einen Offline-Lizenzschlüssel ein (beginnt mit RLA1-).",
-    "en": "Please paste an offline license token starting with RLA1-.",
-    "es": "Pega primero un código de licencia sin conexión que empiece por RLA1-.",
-    "fr": "Veuillez d’abord coller un jeton de licence hors ligne commençant par RLA1-.",
-    "ja": "まず RLA1- で始まるオフラインライセンスコードを貼り付けてください。",
-    "zh-Hans": "请先粘贴离线授权码（以 RLA1- 开头）。"
   },
   "请先结束或完成当前导出任务。": {
     "de": "Schließen Sie zuerst den aktuellen Export ab oder beenden Sie ihn.",
@@ -9695,14 +9703,6 @@
     "ja": "入力",
     "zh-Hans": "输入坐标"
   },
-  "输入离线授权码…": {
-    "de": "Offline-Lizenzschlüssel eingeben…",
-    "en": "Enter Offline License Key…",
-    "es": "Introducir clave sin conexión…",
-    "fr": "Saisir la clé hors ligne…",
-    "ja": "オフラインライセンスキーを入力…",
-    "zh-Hans": "输入离线授权码…"
-  },
   "输入范围": {
     "de": "Eingangsbereich",
     "en": "Input range",
@@ -9790,22 +9790,6 @@
     "fr": "Aperçu du masque de contour",
     "ja": "エッジマスクプレビュー",
     "zh-Hans": "边缘蒙版预览"
-  },
-  "边缘边界": {
-    "de": "Randbehandlung",
-    "en": "Edge Handling",
-    "es": "Tratamiento de bordes",
-    "fr": "Gestion des bords",
-    "ja": "エッジ境界処理",
-    "zh-Hans": "边缘边界"
-  },
-  "边缘过冲": {
-    "de": "Kantenüberschwinger",
-    "en": "Edge Overshoot",
-    "es": "Sobrepico de borde",
-    "fr": "Dépassement de contour",
-    "ja": "エッジオーバーシュート",
-    "zh-Hans": "边缘过冲"
   },
   "过饱和熔断热力图": {
     "de": "Übersättigungs-Heatmap",
@@ -10127,6 +10111,14 @@
     "ja": "写真ごとに書き出す",
     "zh-Hans": "逐张导出"
   },
+  "通用": {
+    "de": "Allgemein",
+    "en": "General",
+    "es": "General",
+    "fr": "Général",
+    "ja": "一般",
+    "zh-Hans": "通用"
+  },
   "通道边界像素：方案 {0}% · 参考 {1}%": {
     "de": "Pixel an Kanalgrenzen: Option {0}% · Referenz {1}%",
     "en": "Channel-boundary pixels: candidate {0}% · reference {1}%",
@@ -10134,14 +10126,6 @@
     "fr": "Pixels aux limites des canaux : proposition {0}% · référence {1}%",
     "ja": "チャンネル境界ピクセル：候補 {0}% · 参照 {1}%",
     "zh-Hans": "通道边界像素：方案 {0}% · 参考 {1}%"
-  },
-  "邻近效应半径": {
-    "de": "Nachbarschaftsradius",
-    "en": "Adjacency Radius",
-    "es": "Radio de adyacencia",
-    "fr": "Rayon d’adjacence",
-    "ja": "隣接効果半径",
-    "zh-Hans": "邻近效应半径"
   },
   "部分功能不可用时，检查相机模式。已验证型号仅作参考，其他 Sony 相机也可以尝试连接。": {
     "de": "Prüfen Sie bei fehlenden Funktionen den Kameramodus. Geprüfte Modelle dienen nur als Referenz; auch andere Sony-Kameras können verbunden werden.",
@@ -10222,14 +10206,6 @@
     "fr": "Renommer le préréglage",
     "ja": "プリセット名を変更",
     "zh-Hans": "重命名预设"
-  },
-  "重复": {
-    "de": "Wiederholen",
-    "en": "Repeat",
-    "es": "Repetir",
-    "fr": "Répéter",
-    "ja": "繰り返し",
-    "zh-Hans": "重复"
   },
   "重建更新设置": {
     "de": "Update-Einstellungen neu erstellen",
@@ -10350,14 +10326,6 @@
     "fr": "Rétablir une droite",
     "ja": "直線にリセット",
     "zh-Hans": "重置为直线"
-  },
-  "重置光学暗房": {
-    "de": "Analoge Dunkelkammer zurücksetzen",
-    "en": "Reset Analog Darkroom",
-    "es": "Restablecer cuarto oscuro analógico",
-    "fr": "Réinitialiser la chambre noire",
-    "ja": "アナログ暗室をリセット",
-    "zh-Hans": "重置光学暗房"
   },
   "重置全部 HSL…": {
     "de": "Alle HSL-Werte zurücksetzen…",
@@ -10567,14 +10535,6 @@
     "ja": "シャープマスク",
     "zh-Hans": "锐化蒙版"
   },
-  "锐度强度": {
-    "de": "Acutance-Stärke",
-    "en": "Acutance Amount",
-    "es": "Intensidad de acutancia",
-    "fr": "Intensité d'acutance",
-    "ja": "鮮鋭度強度",
-    "zh-Hans": "锐度强度"
-  },
   "错误详情": {
     "de": "Fehlerdetails",
     "en": "Error details",
@@ -10582,14 +10542,6 @@
     "fr": "Détails de l’erreur",
     "ja": "エラーの詳細",
     "zh-Hans": "错误详情"
-  },
-  "镜像": {
-    "de": "Spiegeln",
-    "en": "Mirror",
-    "es": "Espejo",
-    "fr": "Miroir",
-    "ja": "ミラー",
-    "zh-Hans": "镜像"
   },
   "镜头": {
     "de": "Objektiv",
@@ -10783,6 +10735,22 @@
     "ja": "カラー",
     "zh-Hans": "色彩"
   },
+  "隐私与更新": {
+    "de": "Datenschutz & Updates",
+    "en": "Privacy & Updates",
+    "es": "Privacidad y actualizaciones",
+    "fr": "Confidentialité et mises à jour",
+    "ja": "プライバシーとアップデート",
+    "zh-Hans": "隐私与更新"
+  },
+  "隐私与诊断": {
+    "de": "Datenschutz & Diagnose",
+    "en": "Privacy & Diagnostics",
+    "es": "Privacidad y diagnósticos",
+    "fr": "Confidentialité et diagnostics",
+    "ja": "プライバシーと診断",
+    "zh-Hans": "隐私与诊断"
+  },
   "隐藏密码": {
     "de": "Passwort ausblenden",
     "en": "Hide password",
@@ -10798,14 +10766,6 @@
     "fr": "Masquer les informations de la photo",
     "ja": "写真情報を非表示",
     "zh-Hans": "隐藏照片信息"
-  },
-  "需要 RawLab Analog Pro 授权": {
-    "de": "RawLab Analog Pro-Lizenz erforderlich",
-    "en": "RawLab Analog Pro License Required",
-    "es": "Se requiere licencia de RawLab Analog Pro",
-    "fr": "Licence RawLab Analog Pro requise",
-    "ja": "RawLab Analog Pro ライセンスが必要",
-    "zh-Hans": "需要 RawLab Analog Pro 授权"
   },
   "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。": {
     "de": "Für das Scannen des Kamera-QR-Codes ist die Kameraberechtigung erforderlich. Erlauben Sie den Kamerazugriff oder verbinden Sie sich unten manuell per WLAN.",
@@ -10846,6 +10806,14 @@
     "fr": "Cyan (C)",
     "ja": "シアン (C)",
     "zh-Hans": "青色 (C)"
+  },
+  "面板展开模式": {
+    "de": "Erweiterungsmodus der Bedienfelder",
+    "en": "Panel Expansion Mode",
+    "es": "Modo de expansión de paneles",
+    "fr": "Mode de déploiement des panneaux",
+    "ja": "パネルの展開モード",
+    "zh-Hans": "面板展开模式"
   },
   "项目与作者": {
     "de": "Projekt und Autor",
@@ -11015,14 +10983,6 @@
     "ja": "粒子",
     "zh-Hans": "颗粒"
   },
-  "颗粒 ISO 覆盖": {
-    "de": "Korn-ISO-Überschreibung",
-    "en": "Grain ISO Override",
-    "es": "ISO de grano manual",
-    "fr": "Forçage ISO du grain",
-    "ja": "グレイン ISO 上書き",
-    "zh-Hans": "颗粒 ISO 覆盖"
-  },
   "颗粒大小": {
     "de": "Korngröße",
     "en": "Grain Size",
@@ -11086,6 +11046,14 @@
     "fr": "Cette couleur est trop proche du gris pour sélectionner une plage.",
     "ja": "グレーに近いため、色域を選択できません。",
     "zh-Hans": "颜色接近灰色，无法选择色域。"
+  },
+  "颜色范围": {
+    "de": "Farbbereich",
+    "en": "Color Range",
+    "es": "Rango de color",
+    "fr": "Plage de couleurs",
+    "ja": "カラー範囲",
+    "zh-Hans": "颜色范围"
   },
   "饱和度": {
     "de": "Sättigung",
@@ -11167,22 +11135,6 @@
     "ja": "ハイライト分割",
     "zh-Hans": "高光拆分"
   },
-  "高光色相恢复（削波灯源着色）": {
-    "de": "Spitzlicht-Farbwiederherstellung (Lichter)",
-    "en": "Highlight Hue Recovery (Clipped Lights)",
-    "es": "Recuperación de tono en altas luces (focos)",
-    "fr": "Récupération de teinte (sources écrêtées)",
-    "ja": "ハイライト色相復元（クリップ光源着色）",
-    "zh-Hans": "高光色相恢复（削波灯源着色）"
-  },
-  "高光辉光增强": {
-    "de": "Spitzlicht-Glühverstärkung",
-    "en": "Highlight Glow Boost",
-    "es": "Refuerzo de brillo en altas luces",
-    "fr": "Accentuation lueur hautes lumières",
-    "ja": "ハイライトグロー強調",
-    "zh-Hans": "高光辉光增强"
-  },
   "高度": {
     "de": "Höhe",
     "en": "Height",
@@ -11191,29 +11143,13 @@
     "ja": "高さ",
     "zh-Hans": "高度"
   },
-  "高级暗房参数": {
-    "de": "Erweiterte Dunkelkammer",
-    "en": "Advanced Darkroom",
-    "es": "Cuarto oscuro avanzado",
-    "fr": "Paramètres avancés",
-    "ja": "高度な暗室パラメータ",
-    "zh-Hans": "高级暗房参数"
-  },
-  "高级柔光参数": {
-    "de": "Erweiterte Diffusion",
-    "en": "Advanced Diffusion",
-    "es": "Difusión avanzada",
-    "fr": "Diffusion avancée",
-    "ja": "高度なディフュージョン",
-    "zh-Hans": "高级柔光参数"
-  },
-  "高级胶片参数": {
-    "de": "Erweiterte Filmparameter",
-    "en": "Advanced Film Controls",
-    "es": "Parámetros avanzados de película",
-    "fr": "Réglages avancés du film",
-    "ja": "高度なフィルムパラメータ",
-    "zh-Hans": "高级胶片参数"
+  "高端羽化": {
+    "de": "Obere weiche Kante",
+    "en": "High Feather",
+    "es": "Calado superior",
+    "fr": "Contour progressif haut",
+    "ja": "上限ぼかし",
+    "zh-Hans": "高端羽化"
   },
   "高级颜色设置": {
     "de": "Erweiterte Farbeinstellungen",
@@ -11303,14 +11239,6 @@
     "ja": "白黒ミックス",
     "zh-Hans": "黑白混合"
   },
-  "黑白银盐": {
-    "de": "S/W-Silberfilm",
-    "en": "B&W Silver",
-    "es": "Blanco y negro argéntico",
-    "fr": "Noir et blanc argentique",
-    "ja": "モノクロ銀塩フィルム",
-    "zh-Hans": "黑白银盐"
-  },
   "黑色": {
     "de": "Schwarztöne",
     "en": "Blacks",
@@ -11343,6 +11271,14 @@
     "ja": "既定ではオフです。問題発生時にオンにして操作を再現し、診断パッケージを端末に保存するかアップロードしてください。",
     "zh-Hans": "默认关闭。遇到问题时可打开开关复现操作，随后将诊断包保存到设备或一键上传。"
   },
+  "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。": {
+    "de": "Standardmäßig vollständig offline. Künftige Vorschläge in natürlicher Sprache und eigene API-Schlüssel werden hier konfiguriert, ohne Originalfotos hochzuladen.",
+    "en": "Offline by default. Future natural-language grading suggestions and BYOK API keys will be configured here without uploading original photos.",
+    "es": "Totalmente sin conexión de forma predeterminada. Las futuras sugerencias en lenguaje natural y claves API propias se configurarán aquí sin subir las fotos originales.",
+    "fr": "Entièrement hors ligne par défaut. Les futures suggestions en langage naturel et clés API personnalisées seront configurées ici sans téléverser les photos originales.",
+    "ja": "デフォルトで完全オフライン動作です。将来の自然言語レタッチ提案や独自 API キーはここで設定され、元画像がアップロードされることはありません。",
+    "zh-Hans": "默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"
+  },
   "默认降噪设置": {
     "de": "Standard-Rauschreduzierung",
     "en": "Default denoise settings",
@@ -11350,5 +11286,789 @@
     "fr": "Réglages de réduction du bruit par défaut",
     "ja": "デフォルトのノイズ低減設定",
     "zh-Hans": "默认降噪设置"
+  },
+  "1. 物理柔光镜": {
+    "de": "1. Optische Diffusion",
+    "en": "1. Optical Diffusion",
+    "es": "1. Difusión óptica",
+    "fr": "1. Diffusion optique",
+    "ja": "1. 光学ディフュージョン",
+    "zh-Hans": "1. 物理柔光镜"
+  },
+  "2. 胶片显影": {
+    "de": "2. Filmemulsion",
+    "en": "2. Film Emulsion",
+    "es": "2. Emulsión fílmica",
+    "fr": "2. Émulsion argentique",
+    "ja": "2. フィルム現像",
+    "zh-Hans": "2. 胶片显影"
+  },
+  "Analog Pro 已激活": {
+    "de": "Analog Pro aktiviert",
+    "en": "Analog Pro Active",
+    "es": "Analog Pro activado",
+    "fr": "Analog Pro activé",
+    "ja": "Analog Pro 有効",
+    "zh-Hans": "Analog Pro 已激活"
+  },
+  "C-41 彩色负片": {
+    "de": "C-41 Farbnegativ",
+    "en": "C-41 Color Negative",
+    "es": "Negativo color C-41",
+    "fr": "Négatif couleur C-41",
+    "ja": "C-41 カラーネガ",
+    "zh-Hans": "C-41 彩色负片"
+  },
+  "E-6 彩色反转片": {
+    "de": "E-6 Farb-Diafilm",
+    "en": "E-6 Color Reversal",
+    "es": "Diapositiva color E-6",
+    "fr": "Diapositive couleur E-6",
+    "ja": "E-6 カラーリバーサル",
+    "zh-Hans": "E-6 彩色反转片"
+  },
+  "Pro 已激活": {
+    "de": "Pro aktiviert",
+    "en": "Pro Active",
+    "es": "Pro activado",
+    "fr": "Pro activé",
+    "ja": "Pro 有効",
+    "zh-Hans": "Pro 已激活"
+  },
+  "RawLab Analog Pro 离线授权": {
+    "de": "RawLab Analog Pro Offline-Lizenz",
+    "en": "RawLab Analog Pro Offline License",
+    "es": "Licencia sin conexión de RawLab Analog Pro",
+    "fr": "Licence hors ligne RawLab Analog Pro",
+    "ja": "RawLab Analog Pro オフラインライセンス",
+    "zh-Hans": "RawLab Analog Pro 离线授权"
+  },
+  "Vision3 电影卷": {
+    "de": "Vision3 Kinofilm",
+    "en": "Vision3 Cinema",
+    "es": "Cine Vision3",
+    "fr": "Cinéma Vision3",
+    "ja": "Vision3 シネマフィルム",
+    "zh-Hans": "Vision3 电影卷"
+  },
+  "三向耦合银盐颗粒": {
+    "de": "Dreifach gekoppeltes Silberkorn",
+    "en": "3-Way Coupled Silver Grain",
+    "es": "Grano de plata acoplado en 3 vías",
+    "fr": "Grain argentique couplé 3 voies",
+    "ja": "3方向連動銀塩グレイン",
+    "zh-Hans": "三向耦合银盐颗粒"
+  },
+  "乳剂物理光晕 (Halation)": {
+    "de": "Emulsions-Halation",
+    "en": "Emulsion Halation",
+    "es": "Halación de emulsión",
+    "fr": "Halation d'émulsion",
+    "ja": "乳剤ハレーション",
+    "zh-Hans": "乳剂物理光晕 (Halation)"
+  },
+  "光学暗房": {
+    "de": "Analoge Dunkelkammer",
+    "en": "Analog Darkroom",
+    "es": "Cuarto oscuro analógico",
+    "fr": "Chambre noire analogique",
+    "ja": "アナログ暗室",
+    "zh-Hans": "光学暗房"
+  },
+  "光晕强度": {
+    "de": "Halationsstärke",
+    "en": "Halation Amount",
+    "es": "Intensidad de halación",
+    "fr": "Intensité de la halation",
+    "ja": "ハレーション強度",
+    "zh-Hans": "光晕强度"
+  },
+  "免费": {
+    "de": "Kostenlos",
+    "en": "Free",
+    "es": "Gratis",
+    "fr": "Gratuit",
+    "ja": "無料",
+    "zh-Hans": "免费"
+  },
+  "免费体验版": {
+    "de": "Kostenlose Testversion",
+    "en": "Free Sampler",
+    "es": "Edición gratuita",
+    "fr": "Édition gratuite",
+    "ja": "無料体験版",
+    "zh-Hans": "免费体验版"
+  },
+  "免费体验版 · 激活 Pro": {
+    "de": "Gratis · Pro aktivieren",
+    "en": "Free Sampler · Activate Pro",
+    "es": "Gratis · Activar Pro",
+    "fr": "Gratuit · Activer Pro",
+    "ja": "無料版 · Pro を有効化",
+    "zh-Hans": "免费体验版 · 激活 Pro"
+  },
+  "冲印暗房调色 (Lab)": {
+    "de": "Labor-Farbabstimmung (Lab)",
+    "en": "Lab Print Color",
+    "es": "Color de laboratorio (Lab)",
+    "fr": "Étalonnage labo (Lab)",
+    "ja": "暗室ラボ調色 (Lab)",
+    "zh-Hans": "冲印暗房调色 (Lab)"
+  },
+  "化学边缘锐度 (Acutance)": {
+    "de": "Chemische Kantenschärfe (Acutance)",
+    "en": "Chemical Acutance",
+    "es": "Acutancia química",
+    "fr": "Acutance chimique",
+    "ja": "化学エッジ鮮鋭度 (Acutance)",
+    "zh-Hans": "化学边缘锐度 (Acutance)"
+  },
+  "化学边缘锐度（Acutance）[Pro]": {
+    "de": "Chemische Kantenschärfe (Acutance) [Pro]",
+    "en": "Chemical Acutance [Pro]",
+    "es": "Acutancia química [Pro]",
+    "fr": "Acutance chimique [Pro]",
+    "ja": "化学エッジ鋭度（アキュータンス）[Pro]",
+    "zh-Hans": "化学边缘锐度（Acutance）[Pro]"
+  },
+  "化学锐度": {
+    "de": "Kantenschärfe",
+    "en": "Acutance",
+    "es": "Acutancia",
+    "fr": "Acutance",
+    "ja": "アキュータンス",
+    "zh-Hans": "化学锐度"
+  },
+  "印片纸": {
+    "de": "Kopierpapier",
+    "en": "Print Stock",
+    "es": "Papel de copia",
+    "fr": "Papier de tirage",
+    "ja": "プリント印画紙",
+    "zh-Hans": "印片纸"
+  },
+  "印片纸 / 扩印": {
+    "de": "Abzugspapier / Print",
+    "en": "Print Stock / Paper",
+    "es": "Papel de copia / Print",
+    "fr": "Papier de tirage",
+    "ja": "印画紙 / プリント",
+    "zh-Hans": "印片纸 / 扩印"
+  },
+  "印相密度 [Pro]": {
+    "de": "Print-Dichte [Pro]",
+    "en": "Print Density [Pro]",
+    "es": "Densidad de copia [Pro]",
+    "fr": "Densité de tirage [Pro]",
+    "ja": "プリント濃度 [Pro]",
+    "zh-Hans": "印相密度 [Pro]"
+  },
+  "印相鲜艳度 [Pro]": {
+    "de": "Print-Dynamik [Pro]",
+    "en": "Print Vibrance [Pro]",
+    "es": "Intensidad de copia [Pro]",
+    "fr": "Vibrance de tirage [Pro]",
+    "ja": "プリント鮮やかさ [Pro]",
+    "zh-Hans": "印相鲜艳度 [Pro]"
+  },
+  "含免费": {
+    "de": "Gratis enthalten",
+    "en": "Free Included",
+    "es": "Incluye gratis",
+    "fr": "Gratuit inclus",
+    "ja": "無料含む",
+    "zh-Hans": "含免费"
+  },
+  "已移除当前设备的 Analog Pro 离线授权。": {
+    "de": "Die Offline-Lizenz für Analog Pro wurde von diesem Gerät entfernt.",
+    "en": "Removed the Analog Pro offline license from this device.",
+    "es": "Se eliminó la licencia sin conexión de Analog Pro de este dispositivo.",
+    "fr": "La licence hors ligne Analog Pro a été supprimée de cet appareil.",
+    "ja": "このデバイスから Analog Pro オフラインライセンスを削除しました。",
+    "zh-Hans": "已移除当前设备的 Analog Pro 离线授权。"
+  },
+  "已移除授权，恢复为免费体验版。": {
+    "de": "Lizenz entfernt. Auf kostenlose Testversion zurückgesetzt.",
+    "en": "License removed. Reverted to Free Sampler.",
+    "es": "Licencia eliminada. Se restauró la edición gratuita.",
+    "fr": "Licence supprimée. Retour à l'édition gratuite.",
+    "ja": "ライセンスを削除し、無料体験版に戻しました。",
+    "zh-Hans": "已移除授权，恢复为免费体验版。"
+  },
+  "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。": {
+    "de": "Derzeit sind nur die kostenlosen 2+2-Rezepte exportierbar; alle 52+20-Rezepte bieten Live-Vorschau.",
+    "en": "Currently only the 2+2 free sampler stocks can be exported; all 52+20 stocks support live preview.",
+    "es": "Actualmente solo se pueden exportar las 2+2 fórmulas gratuitas; las 52+20 admiten vista previa en vivo.",
+    "fr": "Seules les 2+2 recettes gratuites sont exportables ; toutes les 52+20 prennent en charge l’aperçu en direct.",
+    "ja": "現在は無料の 2+2 レシピのみ書き出し可能です。全 52+20 レシピをリアルタイムプレビューできます。",
+    "zh-Hans": "当前仅免费 2+2 配方可导出，全部 52+20 配方可实时预览。"
+  },
+  "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。": {
+    "de": "Das aktuelle Analog-Dunkelkammer-Rezept erfordert zum Exportieren eine RawLab-Analog-Pro-Offline-Lizenz.",
+    "en": "The current Analog Darkroom recipe requires a RawLab Analog Pro offline license to export.",
+    "es": "La receta actual del Cuarto Oscuro Analógico requiere una licencia sin conexión de RawLab Analog Pro para exportar.",
+    "fr": "La recette actuelle de la chambre noire analogique nécessite une licence hors ligne RawLab Analog Pro pour l’exportation.",
+    "ja": "現在の光学暗室レシピを書き出すには RawLab Analog Pro オフラインライセンスが必要です。",
+    "zh-Hans": "当前光学暗房配方需要 RawLab Analog Pro 离线授权才能导出。"
+  },
+  "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。": {
+    "de": "Enthält ein Pro-Rezept oder erweiterte Dunkelkammer-Parameter: Live-Vorschau ist vollständig verfügbar, Export erfordert eine Offline-Pro-Lizenz.",
+    "en": "Uses a Pro recipe or advanced darkroom controls: live preview is fully unlocked; exporting requires an offline Pro license.",
+    "es": "Incluye una receta Pro o parámetros avanzados: la vista previa interactiva está disponible, pero exportar requiere licencia Pro sin conexión.",
+    "fr": "Utilise une recette Pro ou des réglages avancés : l’aperçu interactif est complet, mais l’exportation requiert une licence Pro hors ligne.",
+    "ja": "Pro レシピまたは高度な暗室パラメータを使用しています。ライブプレビューは利用可能ですが、書き出しにはオフライン Pro ライセンスが必要です。",
+    "zh-Hans": "当前包含 Pro 配方或高阶暗房参数：交互预览完整可用，导出需激活离线 Pro 授权。"
+  },
+  "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。": {
+    "de": "Dieses Foto verwendet eine RawLab Analog Pro-Voreinstellung oder erweiterte Dunkelkammer-Parameter. Die Live-Vorschau ist freigeschaltet; für den Export ist eine Offline-Lizenz für RawLab Analog Pro erforderlich.",
+    "en": "This photo uses a RawLab Analog Pro preset or advanced darkroom controls. Live preview is unlocked; exporting requires activating an offline RawLab Analog Pro license.",
+    "es": "Esta foto usa un ajuste RawLab Analog Pro o controles avanzados. La vista previa en vivo está desbloqueada; exportar requiere activar una licencia sin conexión de RawLab Analog Pro.",
+    "fr": "Cette photo utilise un préréglage RawLab Analog Pro ou des réglages avancés. L'aperçu en direct est débloqué ; l'exportation nécessite l'activation d'une licence hors ligne RawLab Analog Pro.",
+    "ja": "この写真には RawLab Analog Pro プリセットまたは高度な暗室パラメータが使用されています。リアルタイムプレビューは利用可能ですが、書き出しにはオフラインライセンスの有効化が必要です。",
+    "zh-Hans": "当前照片使用了 RawLab Analog Pro 预设或高级暗房参数。实时预览已解锁，导出成片需要激活 RawLab Analog Pro 离线授权。"
+  },
+  "当前：ISO {0}（原生）": {
+    "de": "Aktuell: ISO {0} (Nativ)",
+    "en": "Current: ISO {0} (Native)",
+    "es": "Actual: ISO {0} (Nativo)",
+    "fr": "Actuel : ISO {0} (Natif)",
+    "ja": "現在：ISO {0}（ネイティブ）",
+    "zh-Hans": "当前：ISO {0}（原生）"
+  },
+  "当前：ISO {0}（手动）": {
+    "de": "Aktuell: ISO {0} (Manuell)",
+    "en": "Current: ISO {0} (Manual)",
+    "es": "Actual: ISO {0} (Manual)",
+    "fr": "Actuel : ISO {0} (Manuel)",
+    "ja": "現在：ISO {0}（手動）",
+    "zh-Hans": "当前：ISO {0}（手动）"
+  },
+  "恢复采样半径": {
+    "de": "Wiederherstellungsradius",
+    "en": "Recovery Radius",
+    "es": "Radio de recuperación",
+    "fr": "Rayon de récupération",
+    "ja": "復元サンプル半径",
+    "zh-Hans": "恢复采样半径"
+  },
+  "恢复饱和度": {
+    "de": "Wiederherstellungssättigung",
+    "en": "Recovery Saturation",
+    "es": "Saturación de recuperación",
+    "fr": "Saturation de récupération",
+    "ja": "復元彩度",
+    "zh-Hans": "恢复饱和度"
+  },
+  "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。": {
+    "de": "Alle 52 optischen Diffusionsstufen und 20 Filmemulsionen bieten eine vollständige Live-Vorschau, und 2+2 ausgewählte Presets sind kostenlos exportierbar. Aktivieren Sie eine Offline-Pro-Lizenz für alle 52+20 Presets und erweiterte Exporte – lokale Ed25519-Prüfung ohne Internet.",
+    "en": "All 52 optical diffusion grades and 20 film stocks include full live preview, with 2+2 curated sampler presets free to export. Activate an offline Pro license to unlock all 52+20 presets and advanced darkroom export—verified locally with Ed25519, no internet required.",
+    "es": "Los 52 filtros de difusión óptica y las 20 emulsiones fílmicas incluyen vista previa completa, con 2+2 fórmulas gratuitas listas para exportar. Activa una licencia Pro sin conexión para desbloquear todas las 52+20 fórmulas y parámetros avanzados con verificación local Ed25519.",
+    "fr": "Les 52 filtres de diffusion optique et les 20 émulsions argentiques offrent un aperçu en direct complet, dont 2+2 recettes gratuites exportables. Activez une licence Pro hors ligne pour débloquer les 52+20 recettes et réglages avancés via vérification locale Ed25519, sans connexion.",
+    "ja": "全 52 種類の光学ディフュージョンと 20 種類のフィルム乳剤をライブプレビューでき、厳選 2+2 レシピは無料で書き出せます。オフライン Pro ライセンスを有効化すると全 52+20 レシピと高度な暗室書き出しが解除されます（ローカル Ed25519 署名検証・通信不要）。",
+    "zh-Hans": "所有 52 档物理柔光与 20 款胶片乳剂均支持完整交互预览，精选 2+2 免费配方可直接导出；激活离线 Pro 授权后解锁全部 52+20 配方与高阶暗房导出，全程本地 Ed25519 验签，无需联网。"
+  },
+  "手动指定等效焦距": {
+    "de": "35-mm-Brennweite überschreiben",
+    "en": "Override 35mm Focal Length",
+    "es": "Anular focal equivalente 35 mm",
+    "fr": "Forcer la focale éq. 35 mm",
+    "ja": "35mm換算焦点距離を手動指定",
+    "zh-Hans": "手动指定等效焦距"
+  },
+  "扩散半径": {
+    "de": "Streuradius",
+    "en": "Spread Radius",
+    "es": "Radio de dispersión",
+    "fr": "Rayon de diffusion",
+    "ja": "拡散半径",
+    "zh-Hans": "扩散半径"
+  },
+  "授权用户：{0} · 覆盖主版本：{1}": {
+    "de": "Lizenziert für: {0} · Hauptversion: {1}",
+    "en": "Licensed to: {0} · Major coverage: {1}",
+    "es": "Licencia de: {0} · Versión principal: {1}",
+    "fr": "Titulaire : {0} · Version majeure : {1}",
+    "ja": "ライセンス所有者：{0} · 対象メジャー版：{1}",
+    "zh-Hans": "授权用户：{0} · 覆盖主版本：{1}"
+  },
+  "授权码格式无效，应以 RLA1- 开头。": {
+    "de": "Ungültiges Lizenzschlüsselformat. Schlüssel müssen mit RLA1- beginnen.",
+    "en": "Invalid license key format. Keys must start with RLA1-.",
+    "es": "Formato de clave no válido. Debe comenzar por RLA1-.",
+    "fr": "Format de clé invalide. Les clés doivent commencer par RLA1-.",
+    "ja": "ライセンスキーの形式が無効です。RLA1- で始まる必要があります。",
+    "zh-Hans": "授权码格式无效，应以 RLA1- 开头。"
+  },
+  "授权码签名校验失败，请检查是否完整复制。": {
+    "de": "Signaturprüfung fehlgeschlagen. Bitte prüfen Sie, ob der Schlüssel vollständig kopiert wurde.",
+    "en": "License signature verification failed. Please check that the full key was copied.",
+    "es": "Error al verificar la firma de la licencia. Comprueba que copiaste la clave completa.",
+    "fr": "Échec de vérification de signature. Vérifiez que la clé complète a été copiée.",
+    "ja": "ライセンス署名の検証に失敗しました。全文が正しくコピーされているかご確認ください。",
+    "zh-Hans": "授权码签名校验失败，请检查是否完整复制。"
+  },
+  "授权类型": {
+    "de": "Lizenztyp",
+    "en": "License Tier",
+    "es": "Tipo de licencia",
+    "fr": "Type de licence",
+    "ja": "ライセンス種別",
+    "zh-Hans": "授权类型"
+  },
+  "授权编号": {
+    "de": "Lizenz-ID",
+    "en": "License ID",
+    "es": "ID de licencia",
+    "fr": "ID de licence",
+    "ja": "ライセンス ID",
+    "zh-Hans": "授权编号"
+  },
+  "授权验证失败：{0}": {
+    "de": "Lizenzprüfung fehlgeschlagen: {0}",
+    "en": "License verification failed: {0}",
+    "es": "Error al verificar la licencia: {0}",
+    "fr": "Échec de la vérification de la licence : {0}",
+    "ja": "ライセンス検証に失敗しました：{0}",
+    "zh-Hans": "授权验证失败：{0}"
+  },
+  "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。": {
+    "de": "Lizenz bestätigt. Alle RawLab Analog Pro-Exporte sind nun freigeschaltet.",
+    "en": "License verified. All RawLab Analog Pro exports are now unlocked.",
+    "es": "Licencia verificada. Todas las exportaciones de RawLab Analog Pro están desbloqueadas.",
+    "fr": "Licence vérifiée. Toutes les exportations RawLab Analog Pro sont débloquées.",
+    "ja": "ライセンス認証が完了しました。すべての RawLab Analog Pro 書き出しが利用可能です。",
+    "zh-Hans": "授权验证通过，已解锁全部 RawLab Analog Pro 导出功能。"
+  },
+  "无印片纸（负片直出）": {
+    "de": "Kein Abzugspapier (Direktnegativ)",
+    "en": "No Print Paper (Direct Negative)",
+    "es": "Sin papel de copia (Negativo directo)",
+    "fr": "Sans papier de tirage (Négatif direct)",
+    "ja": "印画紙なし（ネガ直出し）",
+    "zh-Hans": "无印片纸（负片直出）"
+  },
+  "无效的物理柔光镜参数": {
+    "de": "Ungültige Parameter für den optischen Diffusionsfilter",
+    "en": "Invalid optical diffusion parameters",
+    "es": "Parámetros de difusión óptica no válidos",
+    "fr": "Paramètres de diffusion optique non valides",
+    "ja": "光学拡散フィルターのパラメータが無効です",
+    "zh-Hans": "无效的物理柔光镜参数"
+  },
+  "无效的胶片显影参数": {
+    "de": "Ungültige Filmemulsionsparameter",
+    "en": "Invalid film emulsion parameters",
+    "es": "Parámetros de emulsión de película no válidos",
+    "fr": "Paramètres d’émulsion argentique non valides",
+    "ja": "フィルム現像のパラメータが無効です",
+    "zh-Hans": "无效的胶片显影参数"
+  },
+  "显影强度": {
+    "de": "Entwicklungsstärke",
+    "en": "Emulsion Strength",
+    "es": "Intensidad de revelado",
+    "fr": "Intensité d’émulsion",
+    "ja": "現像強度",
+    "zh-Hans": "显影强度"
+  },
+  "曝光密度补偿": {
+    "de": "Belichtungsdichte-Kompensation",
+    "en": "Exposure Density Bias",
+    "es": "Compensación de densidad",
+    "fr": "Correction de densité",
+    "ja": "露光濃度補正",
+    "zh-Hans": "曝光密度补偿"
+  },
+  "曝光联动强度": {
+    "de": "Belichtungskopplung",
+    "en": "Exposure Coupling",
+    "es": "Acoplamiento de exposición",
+    "fr": "Couplage d'exposition",
+    "ja": "露出連動強度",
+    "zh-Hans": "曝光联动强度"
+  },
+  "有效期至": {
+    "de": "Gültig bis",
+    "en": "Valid Until",
+    "es": "Válida hasta",
+    "fr": "Valide jusqu'au",
+    "ja": "有効期限",
+    "zh-Hans": "有效期至"
+  },
+  "染料鲜艳度": {
+    "de": "Farbstoff-Dynamik",
+    "en": "Dye Vibrance",
+    "es": "Intensidad de tinte",
+    "fr": "Vibrance des colorants",
+    "ja": "色素バイブランス",
+    "zh-Hans": "染料鲜艳度"
+  },
+  "柔光强度": {
+    "de": "Diffusionsstärke",
+    "en": "Diffusion Intensity",
+    "es": "Intensidad de difusión",
+    "fr": "Intensité de diffusion",
+    "ja": "ディフュージョン強度",
+    "zh-Hans": "柔光强度"
+  },
+  "档位": {
+    "de": "Stärke",
+    "en": "Grade",
+    "es": "Grado",
+    "fr": "Grade",
+    "ja": "グレード",
+    "zh-Hans": "档位"
+  },
+  "此授权码不支持当前主版本。": {
+    "de": "Dieser Lizenzschlüssel deckt die aktuelle Hauptversion nicht ab.",
+    "en": "This license key does not cover the current major version.",
+    "es": "Esta clave no es compatible con la versión principal actual.",
+    "fr": "Cette clé ne couvre pas la version majeure actuelle.",
+    "ja": "このライセンスキーは現在のメジャーバージョンに対応していません。",
+    "zh-Hans": "此授权码不支持当前主版本。"
+  },
+  "此授权码已过期。": {
+    "de": "Dieser Lizenzschlüssel ist abgelaufen.",
+    "en": "This license key has expired.",
+    "es": "Esta clave de licencia ha caducado.",
+    "fr": "Cette clé de licence a expiré.",
+    "ja": "このライセンスキーは有効期限が切れています。",
+    "zh-Hans": "此授权码已过期。"
+  },
+  "永久离线授权": {
+    "de": "Dauerhafte Offline-Lizenz",
+    "en": "Perpetual Offline License",
+    "es": "Licencia sin conexión perpetua",
+    "fr": "Licence hors ligne perpétuelle",
+    "ja": "永久オフラインライセンス",
+    "zh-Hans": "永久离线授权"
+  },
+  "滤镜系列": {
+    "de": "Filterserie",
+    "en": "Filter Family",
+    "es": "Serie de filtros",
+    "fr": "Gamme de filtres",
+    "ja": "フィルター系統",
+    "zh-Hans": "滤镜系列"
+  },
+  "激活 Pro 授权…": {
+    "de": "Pro-Lizenz aktivieren…",
+    "en": "Activate Pro License…",
+    "es": "Activar licencia Pro…",
+    "fr": "Activer la licence Pro…",
+    "ja": "Pro ライセンスを有効化…",
+    "zh-Hans": "激活 Pro 授权…"
+  },
+  "片基红橙光晕（Halation）": {
+    "de": "Filmträger-Halation",
+    "en": "Film Base Halation",
+    "es": "Halación de base fílmica",
+    "fr": "Halation du support",
+    "ja": "ベース赤橙ハレーション",
+    "zh-Hans": "片基红橙光晕（Halation）"
+  },
+  "片幅": {
+    "de": "Filmformat",
+    "en": "Film Format",
+    "es": "Formato de película",
+    "fr": "Format de film",
+    "ja": "フィルムフォーマット",
+    "zh-Hans": "片幅"
+  },
+  "物理柔光镜": {
+    "de": "Optische Diffusion",
+    "en": "Optical Diffusion",
+    "es": "Difusión óptica",
+    "fr": "Diffusion optique",
+    "ja": "光学ディフュージョン",
+    "zh-Hans": "物理柔光镜"
+  },
+  "物理联动颗粒（画幅 × ISO × 曝光）": {
+    "de": "Gekoppeltes Korn (Format × ISO × EV)",
+    "en": "Coupled Grain (Format × ISO × EV)",
+    "es": "Grano acoplado (Formato × ISO × EV)",
+    "fr": "Grain couplé (Format × ISO × EV)",
+    "ja": "物理連動グレイン（フォーマット×ISO×露出）",
+    "zh-Hans": "物理联动颗粒（画幅 × ISO × 曝光）"
+  },
+  "画幅": {
+    "de": "Format",
+    "en": "Format",
+    "es": "Formato",
+    "fr": "Format",
+    "ja": "フォーマット",
+    "zh-Hans": "画幅"
+  },
+  "离线授权验证成功，已解锁全部 Analog Pro 配方导出。": {
+    "de": "Offline-Lizenz erfolgreich geprüft. Alle Analog-Pro-Rezepte sind jetzt für den Export freigeschaltet.",
+    "en": "Offline license verified. All Analog Pro recipes are now unlocked for export.",
+    "es": "Licencia sin conexión verificada. Todas las fórmulas de Analog Pro están desbloqueadas para exportar.",
+    "fr": "Licence hors ligne vérifiée. Toutes les recettes Analog Pro sont désormais débloquées pour l’exportation.",
+    "ja": "オフラインライセンスの検証に成功しました。すべての Analog Pro レシピを書き出せます。",
+    "zh-Hans": "离线授权验证成功，已解锁全部 Analog Pro 配方导出。"
+  },
+  "离线激活": {
+    "de": "Offline aktivieren",
+    "en": "Activate Offline",
+    "es": "Activar sin conexión",
+    "fr": "Activer hors ligne",
+    "ja": "オフライン有効化",
+    "zh-Hans": "离线激活"
+  },
+  "移除当前授权": {
+    "de": "Lizenz entfernen",
+    "en": "Remove License",
+    "es": "Eliminar licencia",
+    "fr": "Supprimer la licence",
+    "ja": "現在のライセンスを削除",
+    "zh-Hans": "移除当前授权"
+  },
+  "移除授权": {
+    "de": "Lizenz entfernen",
+    "en": "Remove License",
+    "es": "Eliminar licencia",
+    "fr": "Supprimer la licence",
+    "ja": "ライセンスを削除",
+    "zh-Hans": "移除授权"
+  },
+  "等效焦距：{0}mm（手动覆盖）": {
+    "de": "35-mm-Brennweite: {0}mm (Manuell)",
+    "en": "35mm Equiv. Focal: {0}mm (Manual)",
+    "es": "Focal eq. 35 mm: {0}mm (Manual)",
+    "fr": "Focale éq. 35 mm : {0}mm (Manuel)",
+    "ja": "35mm換算焦点距離：{0}mm（手動上書き）",
+    "zh-Hans": "等效焦距：{0}mm（手动覆盖）"
+  },
+  "等效焦距：{0}mm（自动 EXIF）": {
+    "de": "35-mm-Brennweite: {0}mm (Auto-EXIF)",
+    "en": "35mm Equiv. Focal: {0}mm (Auto EXIF)",
+    "es": "Focal eq. 35 mm: {0}mm (EXIF auto)",
+    "fr": "Focale éq. 35 mm : {0}mm (EXIF auto)",
+    "ja": "35mm換算焦点距離：{0}mm（自動 EXIF）",
+    "zh-Hans": "等效焦距：{0}mm（自动 EXIF）"
+  },
+  "等效焦距：自动读取 EXIF（默认 50mm）": {
+    "de": "35-mm-Brennweite: Auto-EXIF (50 mm Standard)",
+    "en": "35mm Equiv. Focal: Auto EXIF (50mm default)",
+    "es": "Focal eq. 35 mm: EXIF auto (50 mm predeterminado)",
+    "fr": "Focale éq. 35 mm : EXIF auto (50 mm par défaut)",
+    "ja": "35mm換算焦点距離：自動 EXIF 読取（既定 50mm）",
+    "zh-Hans": "等效焦距：自动读取 EXIF（默认 50mm）"
+  },
+  "粘贴离线授权码（RLA1-...）": {
+    "de": "Offline-Lizenzschlüssel einfügen (RLA1-...)",
+    "en": "Paste offline license token (RLA1-...)",
+    "es": "Pega el código de licencia sin conexión (RLA1-...)",
+    "fr": "Collez le jeton de licence hors ligne (RLA1-...)",
+    "ja": "オフラインライセンスコード（RLA1-...）を貼り付け",
+    "zh-Hans": "粘贴离线授权码（RLA1-...）"
+  },
+  "胶卷": {
+    "de": "Filmtyp",
+    "en": "Film Stock",
+    "es": "Película",
+    "fr": "Pellicule",
+    "ja": "フィルム銘柄",
+    "zh-Hans": "胶卷"
+  },
+  "胶片乳剂": {
+    "de": "Filmemulsion",
+    "en": "Film Stock",
+    "es": "Película",
+    "fr": "Émulsion",
+    "ja": "フィルム乳剤",
+    "zh-Hans": "胶片乳剂"
+  },
+  "胶片强度": {
+    "de": "Emulsionsstärke",
+    "en": "Emulsion Strength",
+    "es": "Intensidad de emulsión",
+    "fr": "Intensité d'émulsion",
+    "ja": "フィルム強度",
+    "zh-Hans": "胶片强度"
+  },
+  "胶片显影": {
+    "de": "Filmentwicklung",
+    "en": "Film Emulsion",
+    "es": "Emulsión de película",
+    "fr": "Émulsion film",
+    "ja": "フィルム現像",
+    "zh-Hans": "胶片显影"
+  },
+  "胶片显影曝光": {
+    "de": "Filmbelichtung",
+    "en": "Film Exposure",
+    "es": "Exposición de película",
+    "fr": "Exposition film",
+    "ja": "フィルム現像露出",
+    "zh-Hans": "胶片显影曝光"
+  },
+  "色彩分离 [Pro]": {
+    "de": "Farbtrennung [Pro]",
+    "en": "Color Separation [Pro]",
+    "es": "Separación de color [Pro]",
+    "fr": "Séparation des couleurs [Pro]",
+    "ja": "色分離 [Pro]",
+    "zh-Hans": "色彩分离 [Pro]"
+  },
+  "色彩密度": {
+    "de": "Farbdichte",
+    "en": "Color Density",
+    "es": "Densidad de color",
+    "fr": "Densité couleur",
+    "ja": "色濃度",
+    "zh-Hans": "色彩密度"
+  },
+  "色相分离": {
+    "de": "Farbtrennung",
+    "en": "Hue Separation",
+    "es": "Separación de tono",
+    "fr": "Séparation des teintes",
+    "ja": "色相分離",
+    "zh-Hans": "色相分离"
+  },
+  "触发阈值": {
+    "de": "Schwellenwert",
+    "en": "Threshold",
+    "es": "Umbral",
+    "fr": "Seuil",
+    "ja": "しきい値",
+    "zh-Hans": "触发阈值"
+  },
+  "请先粘贴离线授权码（以 RLA1- 开头）。": {
+    "de": "Bitte fügen Sie zuerst einen Offline-Lizenzschlüssel ein (beginnt mit RLA1-).",
+    "en": "Please paste an offline license token starting with RLA1-.",
+    "es": "Pega primero un código de licencia sin conexión que empiece por RLA1-.",
+    "fr": "Veuillez d’abord coller un jeton de licence hors ligne commençant par RLA1-.",
+    "ja": "まず RLA1- で始まるオフラインライセンスコードを貼り付けてください。",
+    "zh-Hans": "请先粘贴离线授权码（以 RLA1- 开头）。"
+  },
+  "输入离线授权码…": {
+    "de": "Offline-Lizenzschlüssel eingeben…",
+    "en": "Enter Offline License Key…",
+    "es": "Introducir clave sin conexión…",
+    "fr": "Saisir la clé hors ligne…",
+    "ja": "オフラインライセンスキーを入力…",
+    "zh-Hans": "输入离线授权码…"
+  },
+  "边缘边界": {
+    "de": "Randbehandlung",
+    "en": "Edge Handling",
+    "es": "Tratamiento de bordes",
+    "fr": "Gestion des bords",
+    "ja": "エッジ境界処理",
+    "zh-Hans": "边缘边界"
+  },
+  "边缘过冲": {
+    "de": "Kantenüberschwinger",
+    "en": "Edge Overshoot",
+    "es": "Sobrepico de borde",
+    "fr": "Dépassement de contour",
+    "ja": "エッジオーバーシュート",
+    "zh-Hans": "边缘过冲"
+  },
+  "邻近效应半径": {
+    "de": "Nachbarschaftsradius",
+    "en": "Adjacency Radius",
+    "es": "Radio de adyacencia",
+    "fr": "Rayon d’adjacence",
+    "ja": "隣接効果半径",
+    "zh-Hans": "邻近效应半径"
+  },
+  "重复": {
+    "de": "Wiederholen",
+    "en": "Repeat",
+    "es": "Repetir",
+    "fr": "Répéter",
+    "ja": "繰り返し",
+    "zh-Hans": "重复"
+  },
+  "重置光学暗房": {
+    "de": "Analoge Dunkelkammer zurücksetzen",
+    "en": "Reset Analog Darkroom",
+    "es": "Restablecer cuarto oscuro analógico",
+    "fr": "Réinitialiser la chambre noire",
+    "ja": "アナログ暗室をリセット",
+    "zh-Hans": "重置光学暗房"
+  },
+  "锐度强度": {
+    "de": "Acutance-Stärke",
+    "en": "Acutance Amount",
+    "es": "Intensidad de acutancia",
+    "fr": "Intensité d'acutance",
+    "ja": "鮮鋭度強度",
+    "zh-Hans": "锐度强度"
+  },
+  "镜像": {
+    "de": "Spiegeln",
+    "en": "Mirror",
+    "es": "Espejo",
+    "fr": "Miroir",
+    "ja": "ミラー",
+    "zh-Hans": "镜像"
+  },
+  "需要 RawLab Analog Pro 授权": {
+    "de": "RawLab Analog Pro-Lizenz erforderlich",
+    "en": "RawLab Analog Pro License Required",
+    "es": "Se requiere licencia de RawLab Analog Pro",
+    "fr": "Licence RawLab Analog Pro requise",
+    "ja": "RawLab Analog Pro ライセンスが必要",
+    "zh-Hans": "需要 RawLab Analog Pro 授权"
+  },
+  "颗粒 ISO 覆盖": {
+    "de": "Korn-ISO-Überschreibung",
+    "en": "Grain ISO Override",
+    "es": "ISO de grano manual",
+    "fr": "Forçage ISO du grain",
+    "ja": "グレイン ISO 上書き",
+    "zh-Hans": "颗粒 ISO 覆盖"
+  },
+  "高光色相恢复（削波灯源着色）": {
+    "de": "Spitzlicht-Farbwiederherstellung (Lichter)",
+    "en": "Highlight Hue Recovery (Clipped Lights)",
+    "es": "Recuperación de tono en altas luces (focos)",
+    "fr": "Récupération de teinte (sources écrêtées)",
+    "ja": "ハイライト色相復元（クリップ光源着色）",
+    "zh-Hans": "高光色相恢复（削波灯源着色）"
+  },
+  "高光辉光增强": {
+    "de": "Spitzlicht-Glühverstärkung",
+    "en": "Highlight Glow Boost",
+    "es": "Refuerzo de brillo en altas luces",
+    "fr": "Accentuation lueur hautes lumières",
+    "ja": "ハイライトグロー強調",
+    "zh-Hans": "高光辉光增强"
+  },
+  "高级暗房参数": {
+    "de": "Erweiterte Dunkelkammer",
+    "en": "Advanced Darkroom",
+    "es": "Cuarto oscuro avanzado",
+    "fr": "Paramètres avancés",
+    "ja": "高度な暗室パラメータ",
+    "zh-Hans": "高级暗房参数"
+  },
+  "高级柔光参数": {
+    "de": "Erweiterte Diffusion",
+    "en": "Advanced Diffusion",
+    "es": "Difusión avanzada",
+    "fr": "Diffusion avancée",
+    "ja": "高度なディフュージョン",
+    "zh-Hans": "高级柔光参数"
+  },
+  "高级胶片参数": {
+    "de": "Erweiterte Filmparameter",
+    "en": "Advanced Film Controls",
+    "es": "Parámetros avanzados de película",
+    "fr": "Réglages avancés du film",
+    "ja": "高度なフィルムパラメータ",
+    "zh-Hans": "高级胶片参数"
+  },
+  "黑白银盐": {
+    "de": "S/W-Silberfilm",
+    "en": "B&W Silver",
+    "es": "Blanco y negro argéntico",
+    "fr": "Noir et blanc argentique",
+    "ja": "モノクロ銀塩フィルム",
+    "zh-Hans": "黑白银盐"
   }
 }

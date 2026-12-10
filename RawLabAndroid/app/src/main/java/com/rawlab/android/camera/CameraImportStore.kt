@@ -147,6 +147,8 @@ internal class CameraImportStore(private val directory: File, private val tempor
     private val journals = LinkedHashMap<String, CameraImportJob>()
     /** 每任务快照与锚行共用的单调写序号：只存 store（锁内推进），不进入任务数据，避免把易变序号带进任务相等性。 */
     private val sequences = mutableMapOf<String, Long>()
+    /** 串行化 MediaPhotoAccess 访问：流水线发布与重复项抽样检查仅在命中本地候选时共用此锁，新图下载不竞争。 */
+    private val mediaAccessLock = Any()
 
     /** 发布去重与抽样复用共用的内存视野（排序与 readJobs 一致：createdAt 降序）。 */
     @Synchronized private fun ledgerJobs(): List<CameraImportJob> = journals.values.sortedByDescending { it.createdAt }
@@ -193,7 +195,31 @@ internal class CameraImportStore(private val directory: File, private val tempor
             photos.map { CameraImportItem(it) }, destination = destination, incremental = incremental,
             hardwareIdentity = hardwareIdentity, listingOwner = listingOwner, jpeg = manualJpeg).also(::save)
     }
-    fun partial(id: String): File { require(validId(id)); return File(temporary, "$id.part") }
+    fun partial(id: String, slot: Int = 0): File {
+        require(validId(id) && slot >= 0)
+        return File(temporary, if (slot == 0) "$id.part" else "$id-$slot.part")
+    }
+
+    private fun isPartialForJob(id: String, file: File): Boolean {
+        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        if (canonical.parentFile != temporary.canonicalFile) return false
+        val name = canonical.name
+        if (name == "$id.part") return true
+        if (!name.startsWith("$id-") || !name.endsWith(".part")) return false
+        val suffix = name.removePrefix("$id-").removeSuffix(".part")
+        return suffix.isNotEmpty() && suffix.all(Char::isDigit)
+    }
+
+    private fun isAnyJobPartialName(name: String): Boolean {
+        if (!name.endsWith(".part")) return false
+        val stem = name.removeSuffix(".part")
+        if (validId(stem)) return true
+        val dash = stem.lastIndexOf('-')
+        if (dash <= 0) return false
+        val idPart = stem.substring(0, dash)
+        val slotPart = stem.substring(dash + 1)
+        return validId(idPart) && slotPart.isNotEmpty() && slotPart.all(Char::isDigit)
+    }
 
     /** 仅在初始化或已停下的队列中调用，调用方持有队列锁。 */
     fun load(): List<CameraImportJob> {
@@ -228,7 +254,7 @@ internal class CameraImportStore(private val directory: File, private val tempor
     fun recover(id: String): CameraImportJob? {
         require(validId(id))
         temporary.listFiles().orEmpty().filter { it.isFile &&
-            ((it.name == "$id.part") || (it.name.startsWith("$id-") && it.name.endsWith(".jpeg-part"))) }
+            (isPartialForJob(id, it) || (it.name.startsWith("$id-") && it.name.endsWith(".jpeg-part"))) }
             .forEach { it.delete() }
         File(directory, "$id.tmp").delete()
         val journal = File(directory, "$id.json")
@@ -239,7 +265,7 @@ internal class CameraImportStore(private val directory: File, private val tempor
     fun recoverForResume(id: String): CameraImportJob? = recover(id)
 
     private fun cleanupLoadArtifacts() {
-        temporary.listFiles().orEmpty().filter { it.isFile && it.extension == "part" && validId(it.nameWithoutExtension) }
+        temporary.listFiles().orEmpty().filter { it.isFile && isAnyJobPartialName(it.name) }
             .forEach { it.delete() }
         temporary.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".jpeg-part") }.forEach { it.delete() }
         directory.listFiles().orEmpty().filter { it.isFile && it.extension == "tmp" && validId(it.nameWithoutExtension) }
@@ -296,7 +322,7 @@ internal class CameraImportStore(private val directory: File, private val tempor
     fun publish(job: CameraImportJob, index: Int, part: File, digest: String, permit: CameraTransferPermit): CameraImportJob {
         permit.check()
         val item = job.items[index]
-        if (part.canonicalFile != partial(job.id).canonicalFile) throw IOException("Incomplete camera photo")
+        if (!isPartialForJob(job.id, part)) throw IOException("Incomplete camera photo")
         if (part.length() != item.photo.size || !validDigest(digest) || !validHeader(part, item.photo.raw))
             throw CameraPhotoImportException("Incomplete camera photo")
         // 下载路径（SonyMobileSession/SonyTetherSession.download 逐块 write+update，copySampledOriginal 复用
@@ -306,7 +332,7 @@ internal class CameraImportStore(private val directory: File, private val tempor
         val targetName = safeName(item.photo.name)
         val capture = readCaptureDate(part)
         val jpegOptions = job.jpegOptions(item)
-        return permit.publish {
+        return permit.publish { synchronized(mediaAccessLock) {
             val duplicate = ledgerJobs().asSequence().flatMap { existingJob ->
                 existingJob.items.asSequence().map { existingJob to it }
             }.filter { (existingJob, existing) ->
@@ -377,7 +403,7 @@ internal class CameraImportStore(private val directory: File, private val tempor
             part.delete()
             if (outputPart != part) outputPart.delete()
             result
-        }
+        } }
     }
 
     /** 三段抽样只用于跳过无线重复下载；候选校验走 savedStat 指纹快路径（recoverJob 同惯例），
@@ -387,19 +413,22 @@ internal class CameraImportStore(private val directory: File, private val tempor
         val chunk = 64 shl 10
         if (photo.size < chunk * 3L || photo.captureDateMillis == null ||
             job.jpegOptions(CameraImportItem(photo)) != null) return null
-        val candidates = ledgerJobs().filter { it.matchesCamera(job.cameraId, job.hardwareIdentity) }
+        val rawCandidates = ledgerJobs().filter { it.matchesCamera(job.cameraId, job.hardwareIdentity) }
             .flatMap { previous -> previous.items.filter { item ->
                 item.saved != null && validDigest(item.digest) && previous.jpegOptions(item) == null &&
                     item.photo.matchesResumeMetadata(photo) && (item.outputSize ?: item.photo.size) == photo.size &&
                     (item.outputDigest ?: item.digest) == item.digest
             } }
-            .filter { item ->
+        if (rawCandidates.isEmpty()) return null
+        val candidates = synchronized(mediaAccessLock) {
+            rawCandidates.filter { item ->
                 val saved = checkNotNull(item.saved)
                 // savedStat 指纹命中即复用候选（recoverJob 同惯例），只有指纹缺失/变化才整算候选内容。
                 runCatching { media.inspect(saved.uri)?.pending == false &&
                     (fingerprintVerified(saved.uri, photo.size, item.digest, item.savedStat) ||
                         validContent(saved.uri, photo.size, item.digest)) }.getOrDefault(false)
             }
+        }
         // 同一稳定身份有不同内容时无法证明该复用哪份，必须重新下载。
         if (candidates.map { it.digest }.distinct().size != 1) return null
         val sampled = SonySessionNative.nativeImportSampleOffsets(photo.size)
@@ -411,25 +440,30 @@ internal class CameraImportStore(private val directory: File, private val tempor
             val remote = readRange(offset, chunk) ?: return null
             if (remote.size != chunk) return null
             val local = ByteArray(chunk)
-            media.open(uri).use { input ->
-                var remaining = offset
-                while (remaining > 0) {
-                    permit.check()
-                    val skipped = input.skip(remaining)
-                    if (skipped > 0) remaining -= skipped
-                    else if (input.read() < 0) return null else remaining--
+            val readOk = synchronized(mediaAccessLock) {
+                media.open(uri).use { input ->
+                    var remaining = offset
+                    while (remaining > 0) {
+                        permit.check()
+                        val skipped = input.skip(remaining)
+                        if (skipped > 0) remaining -= skipped
+                        else if (input.read() < 0) return@synchronized false else remaining--
+                    }
+                    java.io.DataInputStream(input).readFully(local)
+                    true
                 }
-                java.io.DataInputStream(input).readFully(local)
             }
-            if (!remote.contentEquals(local)) return null
+            if (!readOk || !remote.contentEquals(local)) return null
         }
-        media.open(uri).use { input ->
-            val buffer = ByteArray(64 shl 10)
-            while (true) {
-                permit.check()
-                val count = input.read(buffer)
-                if (count < 0) break
-                output.write(buffer, 0, count)
+        synchronized(mediaAccessLock) {
+            media.open(uri).use { input ->
+                val buffer = ByteArray(64 shl 10)
+                while (true) {
+                    permit.check()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
             }
         }
         return source.digest

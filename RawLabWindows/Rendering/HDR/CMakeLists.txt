@@ -1,6 +1,7 @@
 add_library(rawlab_hdr_display SHARED Native.cpp)
 target_compile_features(rawlab_hdr_display PRIVATE cxx_std_17)
 target_compile_definitions(rawlab_hdr_display PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_include_directories(rawlab_hdr_display PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../lutools/src")
 target_link_libraries(rawlab_hdr_display PRIVATE d3d11 dxgi d3dcompiler d3d9 user32 gdi32)
 set_target_properties(rawlab_hdr_display PROPERTIES OUTPUT_NAME rawlab-hdr-display
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/hdr-display")

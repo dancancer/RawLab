@@ -130,6 +130,8 @@ void diagnostics() {
     //    and subsequent render during cooldown must report ProcessingError / Cooldown.
     require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
         "healthy WARP render must succeed before device removal check");
+    require(!renderer.isHardwareAdapter(),
+        "WARP device must not be reported as hardware even when DXGI_ADAPTER_FLAG_SOFTWARE is omitted");
     d3d11_test::deviceStatus = DXGI_ERROR_DEVICE_REMOVED;
     const auto lostOutcome = renderer.renderWithOutcome(
         input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output);

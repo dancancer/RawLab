@@ -55,6 +55,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_roi_v1",
         "sony2fuji_lens_metadata",
         "sony2fuji_lens_profile_v2",
+        // "sony2fuji_mask_overlay_options_v1" mapped below
         "sony2fuji_pyramid_config_v1",
         "sony2fuji_pyramid_tile_v1",
         "sony2fuji_sony_focus_overlay_box",
@@ -136,6 +137,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_session_inspect_lens_v2",
         "sony2fuji_session_migrate_processing",
         "sony2fuji_session_prepare_ai",
+        // "sony2fuji_session_render_mask_overlay" bound in Native.cs
         "sony2fuji_session_render_rgba16",
         "sony2fuji_session_render_rgba16_with_options",
         "sony2fuji_session_sample_wb_probe",
@@ -1048,6 +1050,21 @@ internal static class AbiLayoutChecks
                 ["highlights"] = nameof(Native.ImageStatsResult.Highlights),
                 ["clipping_computed"] = nameof(Native.ImageStatsResult.ClippingComputed),
                 ["clipping_mask"] = nameof(Native.ImageStatsResult.ClippingMask),
+            }),
+        ["sony2fuji_mask_overlay_options_v1"] = new(
+            typeof(Native.MaskOverlayOptionsV1),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.MaskOverlayOptionsV1.Version),
+                ["struct_size"] = nameof(Native.MaskOverlayOptionsV1.StructSize),
+                ["layer_index"] = nameof(Native.MaskOverlayOptionsV1.LayerIndex),
+                ["layer_id"] = nameof(Native.MaskOverlayOptionsV1.LayerId),
+                ["opacity"] = nameof(Native.MaskOverlayOptionsV1.Opacity),
+                ["tint_r"] = nameof(Native.MaskOverlayOptionsV1.TintR),
+                ["tint_g"] = nameof(Native.MaskOverlayOptionsV1.TintG),
+                ["tint_b"] = nameof(Native.MaskOverlayOptionsV1.TintB),
+                ["apply_geometry"] = nameof(Native.MaskOverlayOptionsV1.ApplyGeometry),
+                ["reserved0"] = nameof(Native.MaskOverlayOptionsV1.Reserved0),
             }),
     };
 

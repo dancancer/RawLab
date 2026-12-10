@@ -9,6 +9,8 @@ struct BatchSelectionView: View {
     @State private var showExport = false
     @State private var scope = "custom"
     @State private var fields: Set<AdjustmentTransferField>
+    @State private var includeMasks = false
+    @State private var includeHeal = false
     @State private var message: String?
 
     init(model: EditorModel) {
@@ -64,6 +66,10 @@ struct BatchSelectionView: View {
         }
         .onChange(of:model.settings.isHDREditing, initial:true) { _, isHDR in
             fields=isHDR ? AdjustmentTransferField.hdrCommon : AdjustmentTransferField.common
+            if isHDR {
+                includeMasks = false
+                includeHeal = false
+            }
         }
     }
 
@@ -126,10 +132,22 @@ struct BatchSelectionView: View {
             Text(L10n.format("目标：%@ 张照片", String(count))).fontWeight(.medium)
             Text(L10n.text("来源已排除。未选中的调整保持每张照片的原值。")).foregroundStyle(.secondary)
             if count == 0 { Text(L10n.text("没有可同步的目标。请返回集合，选择来源以外的照片。")).foregroundStyle(.secondary) }
+            let selectedScope: AdjustmentTransferScope = {
+                let masks = !model.settings.isHDREditing && includeMasks
+                let heal = !model.settings.isHDREditing && includeHeal
+                switch scope {
+                case "all": return .all(includeMasks: masks, includeHeal: heal)
+                case "modified": return .modified(includeMasks: masks, includeHeal: heal)
+                default: return .custom(fields, includeMasks: masks, includeHeal: heal)
+                }
+            }()
             AdjustmentScopeEditor(scope: $scope, fields: $fields,
-                                  preview: Result { try model.previewAdjustmentPayload(scope: scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields)) },
+                                  preview: Result { try model.previewAdjustmentPayload(scope: selectedScope) },
                                   lookName: model.adjustmentSummaryLookName, errorMessage: { model.adjustmentErrorMessage($0) },
-                                  allowed:model.adjustmentTransferFields)
+                                  allowed: model.adjustmentTransferFields,
+                                  includeMasks: $includeMasks,
+                                  includeHeal: $includeHeal,
+                                  allowsLocalEdits: !model.settings.isHDREditing)
             if let file = model.file, let source, model.batchSelectionPhotos[source]?.url == file, model.collectionHasDraft(source) {
                 Text(L10n.text("来源有未完成的调整，请先应用或放弃。"))
                 HStack {
@@ -143,8 +161,7 @@ struct BatchSelectionView: View {
                 Spacer()
                 Button(L10n.text("查看目标")) {
                     do {
-                        let selected: AdjustmentTransferScope = scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields)
-                        let sync = try model.captureCollectionSynchronization(scope: selected)
+                        let sync = try model.captureCollectionSynchronization(scope: selectedScope)
                         showScope = false
                         DispatchQueue.main.async {
                             model.adjustmentSheetPayload = sync.payload; model.adjustmentSheetTargets = sync.targets
@@ -153,7 +170,7 @@ struct BatchSelectionView: View {
                             model.adjustmentSheet = .synchronize
                         }
                     } catch { message = model.adjustmentErrorMessage(error) }
-                }.buttonStyle(.borderedProminent).disabled(count == 0 || (try? model.previewAdjustmentPayload(scope: scope == "all" ? .all : scope == "modified" ? .modified : .custom(fields))) == nil)
+                }.buttonStyle(.borderedProminent).disabled(count == 0 || (try? model.previewAdjustmentPayload(scope: selectedScope)) == nil)
             }
         }.padding(24).frame(width: 580).tint(.yellow).preferredColorScheme(.dark)
     }

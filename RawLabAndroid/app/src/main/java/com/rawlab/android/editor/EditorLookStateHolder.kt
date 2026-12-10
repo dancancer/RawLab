@@ -263,6 +263,37 @@ internal class EditorLookStateHolder(
         return mutable.value.visibleEdits == candidate
     }
 
+    fun switchToNeutralLook(): Boolean {
+        val initial = mutable.value
+        val photo = initial.photo ?: return false
+        if (!initial.controlsEnabled) {
+            Log.w(LOOK_TAG, "edit-dropped method=switchToNeutralLook reason=controlsDisabled op=${initial.operation}")
+            return false
+        }
+        val draft = initial.draft
+        val base = when {
+            draft == null -> initial.edits
+            draft.group == AdjustmentGroup.LOOK || draft.group == AdjustmentGroup.RECIPE -> initial.visibleEdits
+            !draft.changed -> {
+                if (draft.group == AdjustmentGroup.HSL || draft.group == AdjustmentGroup.CURVE) session.actions.clearHslTarget(true)
+                if (draft.group == AdjustmentGroup.WHITE_BALANCE) session.actions.clearWbProbe(true)
+                runCatching { session.draftStore.clear(photo.identity) }
+                session.actions.incrementDraftRevision()
+                mutable.value = initial.copy(draft = null)
+                initial.edits
+            }
+            else -> return false
+        }
+        val current = mutable.value
+        val candidate = runCatching {
+            base.selectFilm("neutral", current.preview?.tint, current.preview?.temperature, photo.inputKind)
+        }.getOrElse {
+            base.copy(film = "neutral", recipeID = null)
+        }
+        session.actions.edit(candidate, false, false)
+        return mutable.value.visibleEdits == candidate
+    }
+
     fun updateRecentLooks(applied: String? = null) {
         val available = mutable.value.looks.filter { it.available }.mapTo(mutableSetOf()) { it.id }
         if (applied == null) recentLooks.prune(available) else recentLooks.record(applied, available)

@@ -105,19 +105,26 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                 let expected = try engine.render(input, settings: state, lut: nil, edge: 128)!
                 if recipe.id == MasterRecipe.allRecipes[0].id && strength == 0.5 {
                     let automatic = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
-                    let fallback = try automatic.render(input, settings: state, lut: nil, edge: 128)!
-                    try check(automatic.lastBackend == SONY2FUJI_BACKEND_CPU && pixels(fallback) == pixels(expected),
-                              "Manual v4 atmosphere uses the honest Auto CPU fallback")
+                    let autoFrame = try automatic.render(input, settings: state, lut: nil, edge: 128)!
+                    let autoDelta = zip(pixels(autoFrame), pixels(expected)).map { abs(Int($0) - Int($1)) }.max() ?? 0
+                    try check(automatic.lastBackend == SONY2FUJI_BACKEND_METAL && autoDelta <= 2,
+                              "Manual v4 atmosphere executes on Metal under Auto within CPU tolerance (max \(autoDelta) DN)")
                     let forced = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
+                    let forcedFrame = try forced.render(input, settings: state, lut: nil, edge: 128)!
+                    let forcedDelta = zip(pixels(forcedFrame), pixels(expected)).map { abs(Int($0) - Int($1)) }.max() ?? 0
+                    try check(forced.lastBackend == SONY2FUJI_BACKEND_METAL && forcedDelta <= 2,
+                              "Manual v4 atmosphere executes on Metal under Force within CPU tolerance (max \(forcedDelta) DN)")
+                    var unsupported = state
+                    unsupported.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
                     let forcedMessage: String?
                     do {
-                        _ = try forced.render(input, settings: state, lut: nil, edge: 128)
+                        _ = try forced.render(input, settings: unsupported, lut: nil, edge: 128)
                         forcedMessage = nil
                     } catch RenderError.failed(let message) {
                         forcedMessage = message
                     }
                     try check(forcedMessage == forceGpuUnsupportedMessage,
-                              "Manual v4 atmosphere reports Force GPU UNSUPPORTED prompt")
+                              "Unsupported steep curve reports Force GPU UNSUPPORTED prompt")
                 }
                 try check(state.clearMasterRecipe(), "\(recipe.id) \(strength): direct removal is representable")
                 let actual = try engine.render(input, settings: state, lut: nil, edge: 128)!
@@ -138,8 +145,8 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             return
         }
         let metal = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
-        // basic-controls-v3.md「后端、预览与兼容」：基本影调（shadows/highlights/contrast/black/white/vibrance）
-        // 在 Metal 上走 GPU；仅 atmosphere（清晰度、去朦胧）与不支持的曲线回退 CPU。
+        // 基本影调（shadows/highlights/contrast/black/white/vibrance）与 atmosphere（清晰度、去朦胧）
+        // 在 Metal 上走 GPU；不支持的陡峭曲线回退 CPU。
         let automatic = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-recipe-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -273,7 +280,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                         recipeOutputs.insert(pixels(actual))
                         try check(pixels(actual) != pixels(reference), "\(label): recipe has a visible non-neutral result")
                     }
-                    // 14 配方均为 v4 且 atmosphere 目录内为 0、曲线端点钉住，因此 Auto 与 Force 都走 Metal GPU 路径。
+                    // 14 配方均为 v4 且曲线满足 GPU 准入条件，因此 Auto 与 Force 都走 Metal GPU 路径。
                     let fallback = try automatic.render(input, settings: saved, lut: lut, edge: 128)!
                     let fallbackPixels = pixels(fallback), expectedPixels = pixels(actual)
                     let fallbackDifference = zip(fallbackPixels, expectedPixels).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0

@@ -81,6 +81,7 @@ internal static class ExifToolSessionChecks
                 if (!spawned.Start()) throw new IOException("stub did not start");
                 return spawned;
             }
+            ExifToolSession.RetireForTests();
             ExifToolSession.LauncherForTests = Launch;
             try
             {

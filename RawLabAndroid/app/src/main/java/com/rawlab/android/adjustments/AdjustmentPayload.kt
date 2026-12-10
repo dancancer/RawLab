@@ -6,12 +6,15 @@ import com.rawlab.android.settings.BwMixerWeights
 import com.rawlab.android.settings.ColorGradingWheel
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRLookSettings
+import com.rawlab.android.settings.LocalMaskSpotHealJson
+import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.PointColorSwatch
 import com.rawlab.android.settings.SelectiveColorBand
 import com.rawlab.android.settings.SelectiveColorBands
 import com.rawlab.android.settings.SelectiveColorMethod
 import com.rawlab.android.settings.SelectiveColorSettings
+import com.rawlab.android.settings.SpotHealSettings
 import com.rawlab.android.settings.ToneCurveParametric
 import com.rawlab.android.settings.ToneCurveSettings
 import com.rawlab.android.settings.canonicalZero
@@ -50,9 +53,23 @@ data class AdjustmentPayload private constructor(
     val values: Map<AdjustmentField, AdjustmentValue>,
     val payloadVersion: Int,
     val scopeVersion: Int,
+    val localMasks: LocalMaskStackSettings? = null,
+    val spotHeal: SpotHealSettings? = null,
 ) {
-    constructor(source: AdjustmentSource, values: Map<AdjustmentField, AdjustmentValue>) :
-        this(source, values.mapValues { it.value.frozen() }, if (source.isHDR) 2 else 1, if (source.isHDR) 2 else 1)
+    @JvmOverloads
+    constructor(
+        source: AdjustmentSource,
+        values: Map<AdjustmentField, AdjustmentValue>,
+        localMasks: LocalMaskStackSettings? = null,
+        spotHeal: SpotHealSettings? = null,
+    ) : this(
+        source,
+        values.mapValues { it.value.frozen() },
+        if (source.isHDR) 2 else 1,
+        if (source.isHDR) 2 else 1,
+        localMasks?.canonicalZeros(),
+        spotHeal?.canonicalZeros(),
+    )
     val fields get() = values.keys
     operator fun get(field: AdjustmentField) = values[field]
     init {
@@ -73,10 +90,13 @@ data class AdjustmentPayload private constructor(
                 ?: throw AdjustmentTransferException(AdjustmentFailure.UNSUPPORTED_VERSION)
             val supported = AdjustmentField.hdrSupported(version) + AdjustmentField.HDR_CAMERA_DEVELOPMENT
             valid(!source.isRaw && source.recipe == null && supported.containsAll(fields), "hdr context")
+            if (localMasks != null || spotHeal != null) {
+                throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, if (localMasks != null) "local_masks" else "spot_heal")
+            }
         } else {
             valid(fields.none { it.isHDROnly }, "hdr context")
         }
-        if (values.isEmpty()) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
+        if (values.isEmpty() && localMasks == null && spotHeal == null) throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         valid(source.identifier.isNotEmpty() && source.processingVersion in 1..3, "source")
         source.recipe?.let {
             valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..4, "recipe")
@@ -104,16 +124,18 @@ data class AdjustmentPayload private constructor(
         if (mode == "temperature") valid(temperature != AdjustmentValue.Null && tint != AdjustmentValue.Null, "white_balance values conflict with mode")
     }
 
-    fun encode(): String {
+    fun encode(): String = JSONObject().apply {
         val sourceJSON = JSONObject().put("identifier", source.identifier).put("is_raw", source.isRaw)
             .put("processing_version", source.processingVersion)
         source.recipe?.let { sourceJSON.put("recipe", JSONObject().put("id", it.id).put("strength", it.strength).put("settings_version", it.settingsVersion)) }
         if (source.isHDR) sourceJSON.put("hdr_processing_version", source.hdrProcessingVersion)
-        return JSONObject().put("payload_version", payloadVersion).put("scope_version", scopeVersion)
+        put("payload_version", payloadVersion).put("scope_version", scopeVersion)
             .put("source", sourceJSON).put("values", JSONObject().also { objectValue ->
                 values.forEach { (field, value) -> objectValue.put(field.id, jsonValue(value)) }
-            }).toString()
-    }
+            })
+        localMasks?.let { put("local_masks", LocalMaskSpotHealJson.encodeLocalMasksJson(it)) }
+        spotHeal?.let { put("spot_heal", LocalMaskSpotHealJson.encodeSpotHealJson(it)) }
+    }.toString()
 
     companion object {
         private val skipNativeValidation: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
@@ -140,7 +162,13 @@ data class AdjustmentPayload private constructor(
             val normalizedJson = DomainTransferNative.validatePayloadJson(json)
             validateStrictJSON(normalizedJson, integerKeys)
             val root = JSONObject(normalizedJson)
-            rejectUnknown(root, setOf("payload_version", "scope_version", "source", "values"))
+            rejectUnknown(root, setOf("payload_version", "scope_version", "source", "values", "local_masks", "spot_heal"))
+            val decodedMasks = root.opt("local_masks")?.takeUnless { it == JSONObject.NULL }?.let {
+                LocalMaskSpotHealJson.decodeLocalMasksJson(objectValue(it))
+            }
+            val decodedHeal = root.opt("spot_heal")?.takeUnless { it == JSONObject.NULL }?.let {
+                LocalMaskSpotHealJson.decodeSpotHealJson(objectValue(it))
+            }
             val source = objectValue(root.get("source"))
             rejectUnknown(source, setOf("identifier", "is_raw", "processing_version", "recipe", "hdr_processing_version"))
             val recipe = source.opt("recipe").takeUnless { it == null || it == JSONObject.NULL }?.let { raw ->
@@ -156,7 +184,7 @@ data class AdjustmentPayload private constructor(
                     source.opt("hdr_processing_version")?.takeUnless { it == JSONObject.NULL }?.let(::integer)), keys(values).associate { id ->
                     val field = AdjustmentField.fromID(id) ?: throw AdjustmentTransferException(AdjustmentFailure.INVALID_PAYLOAD, id)
                     field to decodeValue(values.get(id))
-                }, integer(root.get("payload_version")), integer(root.get("scope_version")))
+                }, integer(root.get("payload_version")), integer(root.get("scope_version")), decodedMasks, decodedHeal)
             } finally {
                 skipNativeValidation.set(false)
             }

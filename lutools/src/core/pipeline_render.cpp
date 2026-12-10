@@ -171,6 +171,8 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
         [](const auto& curve) { return curve.active(); });
     features_.defringe = state.defringe.active();
     features_.sharpenV2Luminance = state.sharpenV2.luminanceV2 && local_.sharpening > 0.0f;
+    features_.spotHeal = state.spotHeal.active();
+    features_.localMasks = state.localMasks.active();
 
     // 预览到缓冲（含未开启视口标志的预览）必须保留大图 RAW 缓存供下一次渲染复用；
     // 只有导出才把工作图移走缓存来省一次整幅拷贝。
@@ -211,6 +213,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     admissionFacts_.masterCurveGpuSupported = state.toneCurve.gpuSupported();
     admissionFacts_.channelCurvesGpuSupported = std::all_of(state.channelCurves.begin(), state.channelCurves.end(),
         [](const auto& curve) { return curve.gpuSupported(); });
+    admissionFacts_.localMaskCurveGpuSupported = state.localMasks.gpuSupported();
     admissionFacts_.c5Wavelet = c5Wavelet_;
     admissionFacts_.c5WaveletGpuSupported = kGpuBackendCompiled && waveletDenoiseAvailable();
     admissionFacts_.roiActive = roiActive_;
@@ -458,6 +461,9 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
             rawCache.resetDecodedRawCache();
             rawCache.resetProcessorAndWbValidity();
             caches.basicToneFieldCache = {};
+            caches.spotHealCache.reset();
+            caches.localMaskCache.reset();
+            caches.lastSourceIdentityKey = 0;
             viewport.clearViewportRawCache();
             if (runtime) {
                 runtime->releaseGpuSourceCaches();
@@ -480,6 +486,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     }
     checkProcessingCancellation();
     if (colorSpace_ == ColorSpace::SonyNative) return RenderStatus::Unsupported;
+    pipeline_.syncSourceIdentityKey(
+        pipeline_.computeSourceIdentityKey(local_, colorSpace_, isLinear_));
 
     atmosphereSourceWidth_ = image_.width;
     atmosphereSourceHeight_ = image_.height;
@@ -689,6 +697,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.bw = state.bwMixer;
     local_.sharpenV2 = state.sharpenV2;
     local_.defringe = state.defringe;
+    local_.localMasks = state.localMasks;
+    local_.spotHeal = state.spotHeal;
     local_.atmosphereSourceWidth = atmosphereSourceWidth_;
     local_.atmosphereSourceHeight = atmosphereSourceHeight_;
     local_.processingVersion = state.processingVersion;
@@ -704,126 +714,226 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.clarityCache = &caches.clarityField;
     local_.displayInput = displayInput_;
 
+    if (features_.spotHeal) {
+        bool hasAuto = false;
+        for (const auto& item : state.spotHeal.items) {
+            if (item.active() && item.sourceMode == SpotHealSourceMode::Auto) {
+                hasAuto = true;
+                break;
+            }
+        }
+        if (!hasAuto) {
+            auto resolved = std::make_shared<std::vector<ResolvedSpotHealItem>>();
+            resolveSpotHealSources(ImageData{}, state.spotHeal, SubRectMap{}, *resolved);
+            local_.resolvedSpotHeal = resolved;
+        } else {
+            const bool useViewportSrc = gpuSourceIsViewportRaw_ && !viewport.viewportRawCache.empty();
+            const bool useFullRawSrc = !useViewportSrc &&
+                (gpuSourceIsFullRaw_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview_)) &&
+                !rawCache.rawCache.empty();
+            const RGB* guideSrc = useViewportSrc ? viewport.viewportRawCache.data()
+                : (useFullRawSrc ? rawCache.rawCache.data() : image_.pixels.data());
+            const int srcW = useViewportSrc ? viewport.viewportRawCache.width
+                : (useFullRawSrc ? rawCache.rawCache.width : image_.width);
+            const int srcH = useViewportSrc ? viewport.viewportRawCache.height
+                : (useFullRawSrc ? rawCache.rawCache.height : image_.height);
+
+            uint64_t spotBaseKey = caches.lastSourceIdentityKey;
+            detail_source_identity::fnvMixPod(spotBaseKey,
+                pipeline_.computeGuideAppearanceKey(local_, wb_, exposure_));
+            const uint64_t appearanceKey = computeSpotHealGuideAppearanceKey(
+                spotBaseKey, wb_, exposure_, state.waveletDenoise, state.processingVersion,
+                local_.hasCustomToSrgb, local_.hasCustomToSrgb ? &local_.customToSrgb : nullptr);
+            const uint64_t spotHash = fnvHashSpotHeal(state.spotHeal);
+            if (caches.spotHealCache.valid &&
+                caches.spotHealCache.sourceIdentityKey == appearanceKey &&
+                caches.spotHealCache.targetKind == SpotHealTargetKind::FullFrame &&
+                caches.spotHealCache.workingWidth == srcW &&
+                caches.spotHealCache.workingHeight == srcH &&
+                caches.spotHealCache.spotHealHash == spotHash &&
+                caches.spotHealCache.resolved) {
+                local_.resolvedSpotHeal = caches.spotHealCache.resolved;
+            } else if (guideSrc && srcW > 0 && srcH > 0) {
+                const int longest = std::max(srcW, srcH);
+                const float gScale = (longest > 512) ? (512.0f / static_cast<float>(longest)) : 1.0f;
+                const int gw = std::max(1, static_cast<int>(std::lround(static_cast<float>(srcW) * gScale)));
+                const int gh = std::max(1, static_cast<int>(std::lround(static_cast<float>(srcH) * gScale)));
+                ImageData guide = resizeBilinear(guideSrc, srcW, srcH, static_cast<uint32_t>(gw), static_cast<uint32_t>(gh));
+                const auto guideToSrgb = local_.hasCustomToSrgb
+                    ? local_.customToSrgb
+                    : ColorConverter::getConversionMatrix(colorSpace_, ColorSpace::sRGB);
+                const bool applyGuideMatrix = local_.hasCustomToSrgb || colorSpace_ != ColorSpace::sRGB;
+                const RGB expWB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
+                for (auto& px : guide.pixels) {
+                    RGB p = applyGuideMatrix ? ColorConverter::applyMatrix(px, guideToSrgb) : px;
+                    p.r *= expWB.r;
+                    p.g *= expWB.g;
+                    p.b *= expWB.b;
+                    px = p;
+                }
+                auto resolved = std::make_shared<std::vector<ResolvedSpotHealItem>>();
+                resolveSpotHealSources(guide, state.spotHeal, SubRectMap{}, *resolved);
+                caches.spotHealCache.valid = true;
+                caches.spotHealCache.sourceIdentityKey = appearanceKey;
+                caches.spotHealCache.targetKind = SpotHealTargetKind::FullFrame;
+                caches.spotHealCache.workingWidth = srcW;
+                caches.spotHealCache.workingHeight = srcH;
+                caches.spotHealCache.spotHealHash = spotHash;
+                caches.spotHealCache.resolved = resolved;
+                local_.resolvedSpotHeal = resolved;
+            }
+        }
+    }
+
     if (basicToneActive && (gpuPipeline_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive))) {
-        const bool useViewportSrc = gpuSourceIsViewportRaw_;
-        const bool useFullRawSrc = !useViewportSrc &&
-            (gpuSourceIsFullRaw_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview_)) &&
-            !rawCache.rawCache.empty();
-        const RGB* fieldPixels = useViewportSrc ? viewport.viewportRawCache.data()
-            : (useFullRawSrc ? rawCache.rawCache.data() : image_.pixels.data());
-        const int fieldW = useViewportSrc ? viewport.viewportRawCache.width
-            : (useFullRawSrc ? rawCache.rawCache.width : image_.width);
-        const int fieldH = useViewportSrc ? viewport.viewportRawCache.height
-            : (useFullRawSrc ? rawCache.rawCache.height : image_.height);
-        basicFieldSourceWidth_ = fieldW;
-        basicFieldSourceHeight_ = fieldH;
-        const auto fieldToSrgb = local_.hasCustomToSrgb
-            ? local_.customToSrgb
-            : ColorConverter::getConversionMatrix(colorSpace_, ColorSpace::sRGB);
         const float wbScale = (wb_.g > 0.0f && std::isfinite(wb_.g)) ? wb_.g : 1.0f;
         const RGB unitWB(wb_.r / wbScale, wb_.g / wbScale, wb_.b / wbScale);
         const float scalarExposure = exposure_ * wbScale;
-        const RGB exposureWB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
         const bool fieldAfterCalibration = local_.inputType == RenderInputType::DisplayBuffer && state.cameraCalibration.active();
+        local_.basicToneGpuAfterCalibration = fieldAfterCalibration;
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
-        const bool gpuBasicOnGpu = gpuPipeline_ && !fieldAfterCalibration && std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+        const bool gpuBasicOnGpu = gpuPipeline_ && (!fieldAfterCalibration || local_.hasPreLookLinearStages()) &&
+            std::isfinite(scalarExposure) && scalarExposure > 0.0f;
 #else
         const bool gpuBasicOnGpu = false;
 #endif
         if (gpuBasicOnGpu) {
             local_.computeBasicToneFieldOnGpu = true;
-            local_.basicToneGpuUnitWB = unitWB;
-            local_.basicToneGpuScalarExposure = scalarExposure;
+            if (features_.spotHeal) {
+                local_.basicToneGpuUnitWB = RGB{1.0f, 1.0f, 1.0f};
+                local_.basicToneGpuScalarExposure = 1.0f;
+            } else {
+                local_.basicToneGpuUnitWB = unitWB;
+                local_.basicToneGpuScalarExposure = scalarExposure;
+            }
             local_.basicToneFieldBuildCounter = &caches.basicToneFieldBuildCount;
             local_.basicToneField.reset();
-        } else {
-            const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
-            const bool cacheBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
-            std::string fieldKey;
-            if (cacheBasicField) {
-                auto appendFloatBits = [&](float value) {
-                    uint32_t bits = 0;
-                    std::memcpy(&bits, &value, sizeof(bits));
-                    fieldKey.push_back(':');
-                    fieldKey += std::to_string(bits);
-                };
-                fieldKey = rawCache.rawKey + ":dec:" + std::to_string(rawCache.rawDecodeCount) +
-                    ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
-                    ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_);
-                for (const auto& row : fieldToSrgb)
-                    for (float v : row) appendFloatBits(v);
-                appendFloatBits(unitWB.r);
-                appendFloatBits(unitWB.g);
-                appendFloatBits(unitWB.b);
-            }
-            auto resolveDerivedExposure = [&](const std::shared_ptr<const BasicToneV3Field>& baseField) -> std::shared_ptr<const BasicToneV3Field> {
-                if (std::abs(scalarExposure - 1.0f) <= 1e-7f) {
-                    return baseField;
-                }
-                const float clampedExposure = std::max(scalarExposure, 1e-7f);
-                const float log2Exposure = std::log2(clampedExposure);
-                if (std::abs(log2Exposure) <= 1e-7f) {
-                    return baseField;
-                }
-                uint32_t exposureBits = 0;
-                std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
-                if (caches.basicToneFieldCache.hasDerivedExposure &&
-                    caches.basicToneFieldCache.derivedField &&
-                    caches.basicToneFieldCache.derivedExposureBits == exposureBits) {
-                    return caches.basicToneFieldCache.derivedField;
-                }
-                auto derived = std::make_shared<BasicToneV3Field>();
-                derived->width = baseField->width;
-                derived->height = baseField->height;
-                derived->slope = baseField->slope;
-                derived->intercept.resize(baseField->intercept.size());
-                const size_t count = baseField->intercept.size();
-                const float* baseIntercept = baseField->intercept.data();
-                const float* baseSlope = baseField->slope.data();
-                float* dstIntercept = derived->intercept.data();
-                for (size_t i = 0; i < count; ++i) {
-                    dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
-                }
-                caches.basicToneFieldCache.hasDerivedExposure = true;
-                caches.basicToneFieldCache.derivedExposureBits = exposureBits;
-                caches.basicToneFieldCache.derivedField = derived;
-                return derived;
-            };
-            if (cacheBasicField && caches.basicToneFieldCache.baseField && caches.basicToneFieldCache.baseKey == fieldKey) {
-                local_.basicToneField = resolveDerivedExposure(caches.basicToneFieldCache.baseField);
-            } else {
-                std::shared_ptr<BasicToneV3Field> computed;
-                const RGB buildWb = cacheBasicField ? unitWB : exposureWB;
-                if (fieldAfterCalibration) {
-                    const PreparedCameraCalibration prepCal = prepareCameraCalibration(state.cameraCalibration);
-                    auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
-                        return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
-                    };
-                    computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                        fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                        prepCal.active ? +applyCal : nullptr, &prepCal,
-                        atmosphereSourceWidth_, atmosphereSourceHeight_));
-                } else {
-                    computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                        fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                        atmosphereSourceWidth_, atmosphereSourceHeight_));
-                }
-                ++caches.basicToneFieldBuildCount;
-                if (cacheBasicField) {
-                    caches.basicToneFieldCache.baseKey = std::move(fieldKey);
-                    caches.basicToneFieldCache.baseField = computed;
-                    caches.basicToneFieldCache.hasDerivedExposure = false;
-                    caches.basicToneFieldCache.derivedExposureBits = 0;
-                    caches.basicToneFieldCache.derivedField.reset();
-                    local_.basicToneField = resolveDerivedExposure(caches.basicToneFieldCache.baseField);
-                } else {
-                    local_.basicToneField = std::move(computed);
-                }
-            }
+        } else if (!features_.spotHeal) {
+            ensureCpuBasicToneField();
         }
     }
 
     return RenderStatus::Ok;
+}
+
+void PipelineRenderEngine::ensureCpuBasicToneField() {
+    auto& state = *pipeline_.state_;
+    auto& rawCache = *pipeline_.rawCache_;
+    auto& viewport = *pipeline_.viewportCache_;
+    auto& caches = *pipeline_.fieldCaches_;
+
+    const bool waveletActive = features_.wavelet;
+    const bool geometryActive = features_.geometry;
+    const bool useViewportSrc = gpuSourceIsViewportRaw_ && !viewport.viewportRawCache.empty();
+    const bool useFullRawSrc = !useViewportSrc &&
+        (gpuSourceIsFullRaw_ || (local_.inputType == RenderInputType::Raw && !waveletActive && !viewportPreview_)) &&
+        !rawCache.rawCache.empty();
+    const RGB* fieldPixels = useViewportSrc ? viewport.viewportRawCache.data()
+        : (useFullRawSrc ? rawCache.rawCache.data() : image_.pixels.data());
+    const int fieldW = useViewportSrc ? viewport.viewportRawCache.width
+        : (useFullRawSrc ? rawCache.rawCache.width : image_.width);
+    const int fieldH = useViewportSrc ? viewport.viewportRawCache.height
+        : (useFullRawSrc ? rawCache.rawCache.height : image_.height);
+    if (!fieldPixels || fieldW <= 0 || fieldH <= 0) {
+        return;
+    }
+    basicFieldSourceWidth_ = fieldW;
+    basicFieldSourceHeight_ = fieldH;
+    const auto fieldToSrgb = local_.hasCustomToSrgb
+        ? local_.customToSrgb
+        : ColorConverter::getConversionMatrix(colorSpace_, ColorSpace::sRGB);
+    const float wbScale = (wb_.g > 0.0f && std::isfinite(wb_.g)) ? wb_.g : 1.0f;
+    const RGB unitWB(wb_.r / wbScale, wb_.g / wbScale, wb_.b / wbScale);
+    const float scalarExposure = exposure_ * wbScale;
+    const RGB exposureWB(exposure_ * wb_.r, exposure_ * wb_.g, exposure_ * wb_.b);
+    const bool fieldAfterCalibration = local_.inputType == RenderInputType::DisplayBuffer && state.cameraCalibration.active();
+
+    local_.computeBasicToneFieldOnGpu = false;
+    local_.basicToneFieldBuildCounter = nullptr;
+
+    const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+    const bool cacheBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
+    std::string fieldKey;
+    if (cacheBasicField) {
+        auto appendFloatBits = [&](float value) {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &value, sizeof(bits));
+            fieldKey.push_back(':');
+            fieldKey += std::to_string(bits);
+        };
+        fieldKey = rawCache.rawKey + ":dec:" + std::to_string(rawCache.rawDecodeCount) +
+            ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
+            ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_);
+        for (const auto& row : fieldToSrgb)
+            for (float v : row) appendFloatBits(v);
+        appendFloatBits(unitWB.r);
+        appendFloatBits(unitWB.g);
+        appendFloatBits(unitWB.b);
+    }
+    auto resolveDerivedExposure = [&](const std::shared_ptr<const BasicToneV3Field>& baseField) -> std::shared_ptr<const BasicToneV3Field> {
+        if (std::abs(scalarExposure - 1.0f) <= 1e-7f) {
+            return baseField;
+        }
+        const float clampedExposure = std::max(scalarExposure, 1e-7f);
+        const float log2Exposure = std::log2(clampedExposure);
+        if (std::abs(log2Exposure) <= 1e-7f) {
+            return baseField;
+        }
+        uint32_t exposureBits = 0;
+        std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
+        if (caches.basicToneFieldCache.hasDerivedExposure &&
+            caches.basicToneFieldCache.derivedField &&
+            caches.basicToneFieldCache.derivedExposureBits == exposureBits) {
+            return caches.basicToneFieldCache.derivedField;
+        }
+        auto derived = std::make_shared<BasicToneV3Field>();
+        derived->width = baseField->width;
+        derived->height = baseField->height;
+        derived->slope = baseField->slope;
+        derived->intercept.resize(baseField->intercept.size());
+        const size_t count = baseField->intercept.size();
+        const float* baseIntercept = baseField->intercept.data();
+        const float* baseSlope = baseField->slope.data();
+        float* dstIntercept = derived->intercept.data();
+        for (size_t i = 0; i < count; ++i) {
+            dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
+        }
+        caches.basicToneFieldCache.hasDerivedExposure = true;
+        caches.basicToneFieldCache.derivedExposureBits = exposureBits;
+        caches.basicToneFieldCache.derivedField = derived;
+        return derived;
+    };
+    if (cacheBasicField && caches.basicToneFieldCache.baseField && caches.basicToneFieldCache.baseKey == fieldKey) {
+        local_.basicToneField = resolveDerivedExposure(caches.basicToneFieldCache.baseField);
+    } else {
+        std::shared_ptr<BasicToneV3Field> computed;
+        const RGB buildWb = cacheBasicField ? unitWB : exposureWB;
+        if (fieldAfterCalibration) {
+            const PreparedCameraCalibration prepCal = prepareCameraCalibration(state.cameraCalibration);
+            auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
+                return applyCameraCalibrationPixel(p, *static_cast<const PreparedCameraCalibration*>(ctx));
+            };
+            computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
+                prepCal.active ? +applyCal : nullptr, &prepCal,
+                atmosphereSourceWidth_, atmosphereSourceHeight_));
+        } else {
+            computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
+                atmosphereSourceWidth_, atmosphereSourceHeight_));
+        }
+        ++caches.basicToneFieldBuildCount;
+        if (cacheBasicField) {
+            caches.basicToneFieldCache.baseKey = std::move(fieldKey);
+            caches.basicToneFieldCache.baseField = computed;
+            caches.basicToneFieldCache.hasDerivedExposure = false;
+            caches.basicToneFieldCache.derivedExposureBits = 0;
+            caches.basicToneFieldCache.derivedField.reset();
+            local_.basicToneField = resolveDerivedExposure(caches.basicToneFieldCache.baseField);
+        } else {
+            local_.basicToneField = std::move(computed);
+        }
+    }
 }
 
 } // namespace sony2fuji

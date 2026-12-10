@@ -605,6 +605,294 @@ void v20SdrContractsAndStubs() {
           "point color swatch preview shifts hue from green toward cyan-blue for positive hue_shift");
 }
 
+void v22LocalMasksAndSpotHealContracts() {
+    // 1. Unsupported schema_version (23) and v22 fields under schema_version 21 are rejected without mutating destination.
+    {
+        const std::string doc23 = R"({
+            "schema_version": 23,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": "photo.ARW", "type": "raw"},
+            "edits": {"exposure": {"mode": "preview", "ev": 0}},
+            "output": {"path": "out.jpg", "format": "jpeg"}
+        })";
+        sony2fuji::EditRecipe r;
+        r.exposureEv = 1.25f;
+        std::string err;
+        check(!sony2fuji::parseEditRecipe(doc23, r, err) &&
+              err.find("Unsupported schema_version: 23") != std::string::npos &&
+              r.exposureEv == 1.25f,
+              "unsupported schema_version 23 is rejected without mutating destination");
+
+        const std::string doc21WithMasks = R"({
+            "schema_version": 21,
+            "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+            "input": {"path": "photo.ARW", "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview", "ev": 0},
+                "local_masks": {"layers": []}
+            },
+            "output": {"path": "out.jpg", "format": "jpeg"}
+        })";
+        std::string err21;
+        check(!sony2fuji::parseEditRecipe(doc21WithMasks, r, err21) &&
+              err21.find("local_masks") != std::string::npos &&
+              r.exposureEv == 1.25f,
+              "v22 local_masks is rejected under schema_version 21 without mutating destination");
+    }
+
+    // 2. Full v22 round-trip exercising all 6 mask component kinds, boolean ops, custom curve & spot heal.
+    const std::string fullV22 = R"({
+        "schema_version": 22,
+        "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
+        "input": {"path": "scene.ARW", "type": "raw"},
+        "edits": {
+            "exposure": {"mode": "preview", "ev": 0.2},
+            "local_masks": {
+                "layers": [
+                    {
+                        "id": "mask-sky-1",
+                        "name": "天空压暗",
+                        "enabled": true,
+                        "inverted": false,
+                        "amount": 85.0,
+                        "components": [
+                            {
+                                "id": "c-lin",
+                                "kind": "linear_gradient",
+                                "op": "add",
+                                "enabled": true,
+                                "opacity": 100.0,
+                                "linear": {"start": {"x": -0.2, "y": -0.1}, "end": {"x": 0.6, "y": 0.55}, "feather": 80.0}
+                            },
+                            {
+                                "id": "c-lum",
+                                "kind": "luminance_range",
+                                "op": "intersect",
+                                "enabled": true,
+                                "luminance_range": {"low": 0.55, "high": 1.0, "low_feather": 0.15, "high_feather": 0.0}
+                            },
+                            {
+                                "id": "c-rad",
+                                "kind": "radial_gradient",
+                                "op": "subtract",
+                                "inverted": true,
+                                "opacity": 60.0,
+                                "radial": {"center": {"x": 1.1, "y": 0.2}, "radius_x": 0.35, "radius_y": 0.22, "rotation_deg": -25.0, "feather": 70.0, "midpoint": 45.0}
+                            },
+                            {
+                                "id": "c-brush",
+                                "kind": "brush",
+                                "op": "add",
+                                "brush": {
+                                    "strokes": [
+                                        {
+                                            "radius": 0.04,
+                                            "feather": 65.0,
+                                            "flow": 80.0,
+                                            "density": 90.0,
+                                            "auto_mask": true,
+                                            "erase": false,
+                                            "points": [{"x": -0.05, "y": 0.1}, {"x": 0.25, "y": 0.2}, {"x": 0.5, "y": 0.15}]
+                                        },
+                                        {
+                                            "radius": 0.02,
+                                            "erase": true,
+                                            "points": [{"x": 0.25, "y": 0.2}]
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "id": "c-color",
+                                "kind": "color_range",
+                                "op": "intersect",
+                                "color_range": {"src_hue": 210.0, "src_saturation": 0.65, "src_luminance": 0.72, "range": 55.0, "hue_range": 40.0, "sat_range": 60.0, "lum_range": 70.0}
+                            },
+                            {
+                                "id": "c-lowsat",
+                                "kind": "low_sat_protect",
+                                "op": "intersect",
+                                "low_sat_protect": {"threshold": 0.4, "feather": 0.2, "strength": 85.0}
+                            }
+                        ],
+                        "adjustments": {
+                            "exposure_ev": -0.75,
+                            "contrast": 0.2,
+                            "highlights": -0.45,
+                            "shadows": 0.15,
+                            "black_point": -0.1,
+                            "white_point": 0.05,
+                            "temperature": -12.5,
+                            "tint": 4.0,
+                            "tone_curve": {"mode": "custom", "points": [[0.05, 0.02], [0.5, 0.48], [0.95, 0.92]]},
+                            "saturation": 0.12,
+                            "hue_shift": -8.0,
+                            "texture": 0.18,
+                            "clarity": 0.25,
+                            "dehaze": 0.3,
+                            "sharpening": -0.15,
+                            "denoise": 0.22
+                        }
+                    }
+                ]
+            },
+            "spot_heal": {
+                "items": [
+                    {
+                        "id": "dust-1",
+                        "mode": "heal",
+                        "shape": "circle",
+                        "source_mode": "auto",
+                        "enabled": true,
+                        "radius": 0.008,
+                        "feather": 40.0,
+                        "opacity": 100.0,
+                        "target": {"x": 0.22, "y": 0.18}
+                    },
+                    {
+                        "id": "wire-1",
+                        "mode": "clone",
+                        "shape": "stroke",
+                        "source_mode": "manual",
+                        "enabled": false,
+                        "radius": 0.015,
+                        "feather": 60.0,
+                        "opacity": 85.0,
+                        "target": {"x": 0.7, "y": 0.3},
+                        "source": {"x": 0.72, "y": 0.36},
+                        "points": [{"x": 0.68, "y": 0.28}, {"x": 0.71, "y": 0.31}, {"x": 0.74, "y": 0.33}]
+                    }
+                ]
+            }
+        },
+        "output": {"path": "scene.jpg", "format": "jpeg", "jpeg_quality": 95}
+    })";
+
+    sony2fuji::EditRecipe parsed;
+    std::string err;
+    check(sony2fuji::parseEditRecipe(fullV22, parsed, err),
+          "v22 recipe with all 6 mask kinds and spot_heal parses: " + err);
+    check(parsed.schemaVersion == 22 && parsed.localMasks.layers.size() == 1 &&
+          parsed.localMasks.layers[0].components.size() == 6 &&
+          parsed.localMasks.layers[0].name == "天空压暗" &&
+          parsed.spotHeal.items.size() == 2 &&
+          parsed.spotHeal.items[1].points.size() == 3,
+          "v22 parsed field counts match");
+
+    const std::string emitted = sony2fuji::serializeEditRecipe(parsed);
+    check(emitted.find("\"schema_version\": 22") != std::string::npos,
+          "serializeEditRecipe preserves schema_version 22 when local_masks/spot_heal active");
+    sony2fuji::EditRecipe roundTripped;
+    check(sony2fuji::parseEditRecipe(emitted, roundTripped, err) &&
+          sony2fuji::serializeEditRecipe(roundTripped) == emitted,
+          "v22 serialize -> parse -> serialize is idempotent: " + err);
+
+    // 3. Lowest-compatible schema emission when v22 stacks are empty.
+    {
+        sony2fuji::EditRecipe r = parsed;
+        r.localMasks.layers.clear();
+        r.spotHeal.items.clear();
+        const std::string em17 = sony2fuji::serializeEditRecipe(r);
+        check(em17.find("\"schema_version\": 17") != std::string::npos,
+              "empty v22 downgrades to schema_version 17 when no v18/v20 fields active");
+
+        r.texture = 0.25f;
+        const std::string em20 = sony2fuji::serializeEditRecipe(r);
+        check(em20.find("\"schema_version\": 20") != std::string::npos,
+              "empty v22 with active v0.14 texture downgrades to schema_version 20");
+    }
+
+    // 4. Reject v22 fields under schema_version 20 (both parse and serialize).
+    {
+        sony2fuji::EditRecipe tmp;
+        check(!sony2fuji::parseEditRecipe(replaceOnce(fullV22, "\"schema_version\": 22", "\"schema_version\": 20"), tmp, err),
+              "v20 recipe rejects edits.local_masks / edits.spot_heal");
+        sony2fuji::EditRecipe badSer = parsed;
+        badSer.schemaVersion = 20;
+        bool threw = false;
+        try { (void)sony2fuji::serializeEditRecipe(badSer); } catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "serializeEditRecipe rejects schemaVersion 20 when localMasks/spotHeal non-empty");
+    }
+
+    // 5. Reject malformed component/spot_heal payloads without mutating destination.
+    auto expectReject = [&](const std::string& json, const char* label) {
+        sony2fuji::EditRecipe guard;
+        guard.exposureEv = -2.5f;
+        std::string e;
+        check(!sony2fuji::parseEditRecipe(json, guard, e) && guard.exposureEv == -2.5f, label);
+    };
+    expectReject(replaceOnce(fullV22, "\"low\": 0.55, \"high\": 1.0", "\"low\": 0.8, \"high\": 0.4"),
+                 "luminance_range low > high rejected");
+    expectReject(replaceOnce(fullV22, "\"src_hue\": 210.0", "\"src_hue\": 360.0"),
+                 "color_range src_hue == 360 rejected");
+    expectReject(replaceOnce(fullV22, "\"kind\": \"linear_gradient\"", "\"kind\": \"radial_gradient\""),
+                 "mismatched mask component kind/variant rejected");
+    expectReject(replaceOnce(fullV22, "\"target\": {\"x\": 0.22, \"y\": 0.18}",
+                             "\"target\": {\"x\": 0.22, \"y\": 0.18}, \"source\": {\"x\": 0.3, \"y\": 0.3}"),
+                 "spot_heal source_mode=auto rejects explicit source");
+    expectReject(replaceOnce(fullV22, "\"source\": {\"x\": 0.72, \"y\": 0.36},", ""),
+                 "spot_heal source_mode=manual requires source");
+    expectReject(replaceOnce(fullV22, "\"points\": [{\"x\": 0.68, \"y\": 0.28}, {\"x\": 0.71, \"y\": 0.31}, {\"x\": 0.74, \"y\": 0.33}]",
+                             "\"points\": [{\"x\": 0.68, \"y\": 0.28}]"),
+                 "spot_heal shape=stroke requires >= 2 points");
+    expectReject(replaceOnce(fullV22, "\"shape\": \"circle\",", "\"shape\": \"circle\", \"points\": [{\"x\": 0.1, \"y\": 0.1}, {\"x\": 0.2, \"y\": 0.2}],"),
+                 "spot_heal shape=circle rejects points");
+
+    // 5b. Exact double minimum radius bounds and local tone_curve error path.
+    {
+        std::string minV22 = replaceOnce(fullV22, "\"radius_x\": 0.35, \"radius_y\": 0.22", "\"radius_x\": 0.0001, \"radius_y\": 0.0001");
+        minV22 = replaceOnce(minV22, "\"radius\": 0.04,", "\"radius\": 0.0005,");
+        minV22 = replaceOnce(minV22, "\"radius\": 0.008,", "\"radius\": 0.0005,");
+        sony2fuji::EditRecipe minParsed;
+        std::string minErr;
+        check(sony2fuji::parseEditRecipe(minV22, minParsed, minErr),
+              "exact schema minimum radius bounds (0.0001 radial, 0.0005 brush/spot_heal) accepted: " + minErr);
+
+        expectReject(replaceOnce(fullV22, "\"radius_x\": 0.35", "\"radius_x\": 0.000099999998"),
+                     "radial radius_x=0.000099999998 (< 0.0001) rejected");
+        expectReject(replaceOnce(fullV22, "\"radius_y\": 0.22", "\"radius_y\": 0.000099999998"),
+                     "radial radius_y=0.000099999998 (< 0.0001) rejected");
+        expectReject(replaceOnce(fullV22, "\"radius\": 0.04,", "\"radius\": 0.000499999,"),
+                     "brush radius=0.000499999 (< 0.0005) rejected");
+        expectReject(replaceOnce(fullV22, "\"radius\": 0.008,", "\"radius\": 0.000499999,"),
+                     "spot_heal radius=0.000499999 (< 0.0005) rejected");
+
+        sony2fuji::EditRecipe tcGuard;
+        std::string tcErr;
+        const std::string badLocalTc = replaceOnce(
+            fullV22,
+            "\"tone_curve\": {\"mode\": \"custom\", \"points\": [[0.05, 0.02], [0.5, 0.48], [0.95, 0.92]]}",
+            "\"tone_curve\": {\"mode\": \"legacy\", \"points\": [[0.0, 0.0], [1.0, 1.0]]}");
+        check(!sony2fuji::parseEditRecipe(badLocalTc, tcGuard, tcErr) &&
+                  tcErr.find("edits.local_masks.layers[0].adjustments.tone_curve") != std::string::npos,
+              "local mask tone_curve error reports actual JSON path: " + tcErr);
+    }
+
+    // 6. Layer count > 16 rejected on serialize.
+    {
+        sony2fuji::EditRecipe over = parsed;
+        over.localMasks.layers.assign(17, parsed.localMasks.layers[0]);
+        bool threw = false;
+        try { (void)sony2fuji::serializeEditRecipe(over); } catch (const std::invalid_argument&) { threw = true; }
+        check(threw, "serializeEditRecipe rejects > 16 mask layers");
+    }
+
+    // 7. Single-source C ABI geometry coordinate projection round-trip under crop/turn/flip/straighten/perspective.
+    {
+        sony2fuji_geometry_config geom{SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(geom),
+            0.1f, 0.15f, 0.7f, 0.65f, 1, 1, 0, 4.5f};
+        sony2fuji_perspective_config persp{SONY2FUJI_PERSPECTIVE_CONFIG_VERSION, sizeof(persp), 0.12f, -0.08f};
+        double sx = 0.0, sy = 0.0, ox = 0.0, oy = 0.0;
+        int32_t valid1 = 0, valid2 = 0;
+        check(sony2fuji_geometry_output_norm_to_source_norm(4000, 3000, &geom, &persp, 0.42, 0.61, &sx, &sy, &valid1) == SONY2FUJI_STATUS_OK &&
+              valid1 == 1 &&
+              sony2fuji_geometry_source_norm_to_output_norm(4000, 3000, &geom, &persp, sx, sy, &ox, &oy, &valid2) == SONY2FUJI_STATUS_OK &&
+              valid2 == 1 &&
+              std::abs(ox - 0.42) < 1e-4 && std::abs(oy - 0.61) < 1e-4,
+              "single-source C ABI output <-> source normalized coordinate round-trip stays within 1e-4");
+    }
+}
+
 } // namespace
 
 TEST_MAIN(
@@ -636,6 +924,7 @@ TEST_MAIN(
     atmosphereCompatibility();
     v16AndV17Contracts();
     v20SdrContractsAndStubs();
+    v22LocalMasksAndSpotHealContracts();
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " of " << rawlab::test::checkCount() << " rawlab::test::checkCount() failed\n";
     } else {

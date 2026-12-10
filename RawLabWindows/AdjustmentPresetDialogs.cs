@@ -88,11 +88,14 @@ internal sealed class AdjustmentPresetLibraryDialog : Window
     private readonly TextBlock error = AdjustmentDialogLayout.Text("");
     private readonly Button create;
     private readonly bool canUsePhoto;
+    private readonly bool canSavePhoto;
     private readonly Func<string, string, string?>? lookName;
 
-    internal AdjustmentPresetLibraryDialog(Window owner, AdjustmentPresetStore store, bool canUsePhoto, Func<string, string, string?>? lookName=null)
+    internal Button CreateButtonForTests => create;
+
+    internal AdjustmentPresetLibraryDialog(Window owner, AdjustmentPresetStore store, bool canUsePhoto, Func<string, string, string?>? lookName=null, bool? canSavePhoto=null)
     {
-        this.store = store; this.canUsePhoto = canUsePhoto; this.lookName = lookName;
+        this.store = store; this.canUsePhoto = canUsePhoto; this.canSavePhoto = canSavePhoto ?? canUsePhoto; this.lookName = lookName;
         var root = AdjustmentDialogLayout.Configure(this, owner, "我的预设", "preset.library");
         var heading = new StackPanel(); root.Children.Add(heading);
         create = AdjustmentPresetPresentation.Button("保存当前调整为预设…", "preset.create", () => { SaveRequested = true; DialogResult = true; });
@@ -110,7 +113,7 @@ internal sealed class AdjustmentPresetLibraryDialog : Window
     {
         rows.Children.Clear(); error.Text = "";
         try {
-            var items = PresetLibraryDataSource.Load(store); create.IsEnabled = canUsePhoto;
+            var items = PresetLibraryDataSource.Load(store); create.IsEnabled = canSavePhoto;
             if (items.Count == 0) {
                 rows.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("尚无用户预设")));
                 rows.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("保存所选调整，之后可应用到其他照片。")));

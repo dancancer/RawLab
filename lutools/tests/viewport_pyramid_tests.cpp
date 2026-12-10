@@ -506,13 +506,24 @@ void testFastFullResGpuAndParity() {
         Json j = baseSdrStateJson();
         j["edits"]["look"] = {{"path", rlookPath}, {"strength", 1.0}};
         const std::string s = j.dump();
-        const int32_t supported = queryFastGpu(session.get(), q, &s);
+        const int32_t preSupported = queryFastGpu(session.get(), q, &s);
         const auto backend = renderAndGetBackend(session.get(), rawPath, &s);
+        const int32_t postSupported = queryFastGpu(session.get(), q, &s);
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
-        checkPass(supported == (isGpuBackend(backend) ? 1 : 0),
+        const int32_t expected = isGpuBackend(backend) ? 1 : 0;
+        checkPass(postSupported == expected,
                   "DCP rlook capability matches native GPU DCP pipeline availability");
+        if (hasGpu) {
+            checkPass(expected == 1 && preSupported == 1 && backend == rawlabtest::nativeBackend,
+                      "DCP rlook supported on fast full-res GPU");
+        } else {
+            checkPass(expected == 0 && backend == SONY2FUJI_BACKEND_CPU,
+                      "DCP rlook CPU fallback parity");
+            (void)preSupported;
+        }
 #else
-        checkPass(supported == 0 && backend == SONY2FUJI_BACKEND_CPU, "DCP rlook CPU-only build is 0");
+        checkPass(preSupported == 0 && postSupported == 0 && backend == SONY2FUJI_BACKEND_CPU,
+                  "DCP rlook CPU-only build is 0");
 #endif
     }
 

@@ -195,11 +195,11 @@ public sealed class BatchJournal
         if (!trusted || !WindowsFileIdentity.TryReadStat(PathName, out var current) || current != writtenStat!.Value)
         { DiskReloads++; _ = ReadJobLocked(); }
         Validate(job);
+        AtomicJson.Write(PathName, job);
         if (Native.IsNativeLibraryAvailable())
         {
             SaveNativeJob(job);
         }
-        AtomicJson.Write(PathName, job);
         WindowsFileIdentity.TryReadStat(PathName, out var written);
         writtenStat = written;
     }
@@ -261,8 +261,25 @@ public sealed class BatchJournal
             {
                 nativeGenerations[job.Id] = newGen;
             }
+            DiscardSupersededNativeJobs(journal, job.Id);
         }
         finally { Native.sony2fuji_batch_journal_close(journal); }
+    }
+
+    // BatchJournal on Windows tracks a single active job slot (`job.json`).
+    // Discard older GUID-named native snapshots after saving the new active job
+    // without calling `pending_json` (which would inspect and quarantine `job.json`).
+    private void DiscardSupersededNativeJobs(IntPtr journal, Guid activeJobId)
+    {
+        if (!Directory.Exists(DirectoryPath)) return;
+        foreach (var file in Directory.EnumerateFiles(DirectoryPath, "*.json"))
+        {
+            var stem = Path.GetFileNameWithoutExtension(file);
+            if (!Guid.TryParseExact(stem, "D", out var otherId) || otherId == activeJobId)
+                continue;
+            _ = Native.sony2fuji_batch_journal_discard(journal, stem);
+            nativeGenerations.Remove(otherId);
+        }
     }
 
     private void CaptureNativeGeneration(Guid jobId, string nativeJson)
@@ -429,26 +446,49 @@ public sealed class BatchJournal
 
     public string QuarantineCorruptJob()
     {
+        string? nativeQuarantined = null;
+        void RecordNativeQuarantine(IntPtr journal, string id)
+        {
+            Native.DcpBlob qBlob = default;
+            var status = Native.sony2fuji_batch_journal_quarantine(journal, id, ref qBlob);
+            var qJson = Native.ConsumeBlobUtf8(ref qBlob);
+            if (status != 0 || string.IsNullOrWhiteSpace(qJson)) return;
+            using var qDoc = JsonDocument.Parse(qJson);
+            if (qDoc.RootElement.ValueKind != JsonValueKind.Array) return;
+            foreach (var movedEl in qDoc.RootElement.EnumerateArray())
+            {
+                if (movedEl.ValueKind != JsonValueKind.String || movedEl.GetString() is not { Length: > 0 } name)
+                    continue;
+                var movedPath = Path.Combine(DirectoryPath, name);
+                if (name.StartsWith("job.json.corrupt-", StringComparison.OrdinalIgnoreCase) || nativeQuarantined == null)
+                    nativeQuarantined = movedPath;
+            }
+        }
         if (Native.IsNativeLibraryAvailable() && Directory.Exists(DirectoryPath))
         {
             if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) == 0 && journal != IntPtr.Zero)
             {
                 try
                 {
-                    Native.DcpBlob pendBlob = default;
-                    if (Native.sony2fuji_batch_journal_pending_json(journal, ref pendBlob) == 0)
+                    // Quarantine legacy/sidecar job.json explicitly BEFORE pending_json, because native
+                    // BatchJournal::pending() silently quarantines corrupt "job.json" without returning "job".
+                    if (File.Exists(PathName))
                     {
-                        var pendJson = Native.ConsumeBlobUtf8(ref pendBlob);
-                        if (!string.IsNullOrWhiteSpace(pendJson))
+                        RecordNativeQuarantine(journal, "job");
+                    }
+                    Native.DcpBlob pendBlob = default;
+                    var pendStatus = Native.sony2fuji_batch_journal_pending_json(journal, ref pendBlob);
+                    var pendJson = Native.ConsumeBlobUtf8(ref pendBlob);
+                    if (pendStatus == 0 && !string.IsNullOrWhiteSpace(pendJson))
+                    {
+                        using var doc = JsonDocument.Parse(pendJson);
+                        if (doc.RootElement.ValueKind == JsonValueKind.Array)
                         {
-                            using var doc = JsonDocument.Parse(pendJson);
                             foreach (var idEl in doc.RootElement.EnumerateArray())
                             {
                                 if (idEl.ValueKind == JsonValueKind.String && idEl.GetString() is { } jid)
                                 {
-                                    Native.DcpBlob qBlob = default;
-                                    _ = Native.sony2fuji_batch_journal_quarantine(journal, jid, ref qBlob);
-                                    _ = Native.ConsumeBlobUtf8(ref qBlob);
+                                    RecordNativeQuarantine(journal, jid);
                                 }
                             }
                         }
@@ -457,7 +497,16 @@ public sealed class BatchJournal
                 finally { Native.sony2fuji_batch_journal_close(journal); }
             }
         }
-        if (!File.Exists(PathName)) return PathName;
+        if (!File.Exists(PathName))
+        {
+            nativeGenerations.Clear();
+            if (nativeQuarantined != null)
+            {
+                LastQuarantinedPath = nativeQuarantined;
+                return nativeQuarantined;
+            }
+            return PathName;
+        }
         var now = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
         var baseName = $"job.json.corrupt-{now}";
         var candidate = Path.Combine(DirectoryPath, baseName);

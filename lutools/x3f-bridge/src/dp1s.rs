@@ -25,11 +25,22 @@ struct Fill {
     weights: Vec<[f64; 3]>,
 }
 #[derive(Deserialize)]
+struct HighlightShoulder {
+    iso50_offset: f64,
+    base: f64,
+    slope: f64,
+    gain_base: f64,
+    gain_scale: f64,
+    floor: f64,
+    gamma: f64,
+}
+#[derive(Deserialize)]
 struct Profile {
     axis: Vec<f64>,
     nodes: Vec<[f64; 3]>,
     color_log_gain_matrix: [[f64; 3]; 3],
     tone_curves: HashMap<String, Tone>,
+    highlight_shoulder: HighlightShoulder,
     tone_order: Vec<String>,
     fill: Fill,
 }
@@ -131,11 +142,55 @@ fn box_mean(values: &[f64], width: usize, height: usize, scale: f64) -> Vec<f64>
     out
 }
 
+fn spp_highlight_scalar(y_pre: f64, amount: f64, shoulder: &HighlightShoulder) -> f64 {
+    if y_pre <= 0.0 {
+        return 0.0;
+    }
+    let h_norm = (amount + 2.0) * 0.25;
+    let p = shoulder.base.powf((1.0 + shoulder.slope * h_norm).powi(4));
+    let a = shoulder.gain_base + shoulder.gain_scale * h_norm;
+    let g = a * y_pre.max(shoulder.floor).powf(shoulder.gamma);
+    let m = y_pre.max(g);
+    (y_pre * g / m) / ((y_pre / m).powf(p) + (g / m).powf(p)).powf(1.0 / p)
+}
+
+fn build_highlight_shoulder_curve(amount: f64, shoulder: &HighlightShoulder) -> Curve {
+    const LEVELS: usize = 1025;
+    let mut xs = Vec::with_capacity(LEVELS);
+    let mut ys = Vec::with_capacity(LEVELS);
+    let mut lo_prev = 0.0_f64;
+    for i in 0..LEVELS {
+        let x = i as f64 / (LEVELS - 1) as f64;
+        xs.push(x);
+        if x <= 0.0 {
+            ys.push(0.0);
+            continue;
+        }
+        let ylin = srgb_decode(x);
+        let mut lo = lo_prev;
+        let mut hi = 4.0_f64;
+        for _ in 0..56 {
+            let mid = 0.5 * (lo + hi);
+            if spp_highlight_scalar(mid, 0.0, shoulder) < ylin {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let y_pre = 0.5 * (lo + hi);
+        lo_prev = lo;
+        let yout_lin = spp_highlight_scalar(y_pre, amount, shoulder).clamp(0.0, 1.0);
+        ys.push(srgb_encode(yout_lin));
+    }
+    Curve { x: xs, y: ys }
+}
+
 pub fn render(
     scene: &[f32],
     width: usize,
     height: usize,
     s: &SavedSettings,
+    capture_iso: Option<f64>,
     cancel: &AtomicBool,
 ) -> Result<Vec<f32>, String> {
     let check = || {
@@ -194,18 +249,42 @@ pub fn render(
         check()?;
         image.extend(row.chunks_exact(3).map(|v| response(v, &gain, p)));
     }
+    let iso_offset = match capture_iso {
+        Some(iso) if iso.is_finite() && iso > 0.0 && iso <= 50.0 => {
+            p.highlight_shoulder.iso50_offset
+        }
+        _ => 0.0,
+    };
     for name in &p.tone_order {
         check()?;
+        if name == "highlight" {
+            let eff = s.highlight + iso_offset;
+            if eff == 0.0 {
+                continue;
+            }
+            let hi_curve = build_highlight_shoulder_curve(eff, &p.highlight_shoulder);
+            for (i, rgb) in image.iter_mut().enumerate() {
+                if i % width == 0 {
+                    check()?;
+                }
+                for v in rgb {
+                    *v = interpolate(*v, &hi_curve);
+                }
+            }
+            continue;
+        }
         let amount = match name.as_str() {
             "contrast" => s.contrast,
             "shadow" => s.shadow,
-            "highlight" => s.highlight,
             _ => return Err("Invalid bundled DP1S control order".into()),
         };
         if amount == 0.0 {
             continue;
         }
-        let curve = &p.tone_curves[name];
+        let curve = p
+            .tone_curves
+            .get(name)
+            .ok_or("Missing bundled DP1S tone curve")?;
         let f = amount / curve.amount;
         for (i, rgb) in image.iter_mut().enumerate() {
             if i % width == 0 {
@@ -295,6 +374,8 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Case {
+        #[serde(default)]
+        capture_iso: Option<f64>,
         settings: SavedSettings,
         expected: Vec<f32>,
     }
@@ -316,6 +397,7 @@ mod tests {
                 fixture.width,
                 fixture.height,
                 &case.settings,
+                case.capture_iso,
                 &AtomicBool::new(false),
             )
             .unwrap();
@@ -325,6 +407,27 @@ mod tests {
                 .map(|(a, b)| (a - b).abs())
                 .fold(0_f32, f32::max);
             assert!(max < 0.000002, "response differs by {max}");
+        }
+    }
+
+    #[test]
+    fn highlight_shoulder_curve_is_monotone_across_iso100_and_iso50_extents() {
+        let p: Profile =
+            serde_json::from_str(include_str!("../profiles/dp1s-v1.json")).unwrap();
+        for amount in [-0.5, -0.25, 0.25, 0.3, 0.5, 0.8, 1.3] {
+            let curve = build_highlight_shoulder_curve(amount, &p.highlight_shoulder);
+            assert_eq!(curve.x.len(), 1025);
+            assert_eq!(curve.y.len(), 1025);
+            assert_eq!(curve.y[0], 0.0);
+            assert!(curve.y[1024] <= 1.0);
+            for w in curve.y.windows(2) {
+                assert!(
+                    w[1] >= w[0],
+                    "non-monotone highlight shoulder at amount {amount}: {} > {}",
+                    w[0],
+                    w[1]
+                );
+            }
         }
     }
 }

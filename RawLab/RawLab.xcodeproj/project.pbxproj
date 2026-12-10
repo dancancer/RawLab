@@ -236,6 +236,13 @@
 		D71200000000000000000001 /* IOSBatchSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D71200000000000000000011 /* IOSBatchSelection.swift */; };
 		D71200000000000000000002 /* ExportEvidenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D71200000000000000000012 /* ExportEvidenceStore.swift */; };
 		D71200000000000000000003 /* EditorToolDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = D71200000000000000000013 /* EditorToolDraft.swift */; };
+		F40000010000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift */; };
+		F40000010000000000000002 /* RawEditorViewModel+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000002 /* RawEditorViewModel+MaskAndHeal.swift */; };
+		F40000010000000000000003 /* MaskAndSpotCanvasSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000003 /* MaskAndSpotCanvasSupport.swift */; };
+		F40000010000000000000004 /* MaskCanvasOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000004 /* MaskCanvasOverlayView.swift */; };
+		F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000005 /* ContentView+MaskAndHeal.swift */; };
+		F40000010000000000000006 /* IOSLocalMasksWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */; };
+		F40000010000000000000007 /* IOSSpotHealWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -565,6 +572,13 @@
 		D71200000000000000000012 /* ExportEvidenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Batch/Storage/ExportEvidenceStore.swift"; sourceTree = SOURCE_ROOT; };
 		D71200000000000000000013 /* EditorToolDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/EditorState/EditorToolDraft.swift"; sourceTree = SOURCE_ROOT; };
 		AA1200000000000000000001 /* CameraAccessAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraAccessAuth.swift"; sourceTree = "<group>"; };
+		F40000020000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Sony2FujiProcessor+MaskAndHeal.swift"; path = "RawLab/Core/RawProcessing/Sony2FujiProcessor+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000002 /* RawEditorViewModel+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+MaskAndHeal.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000003 /* MaskAndSpotCanvasSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MaskAndSpotCanvasSupport.swift"; path = "RawLab/UI/Preview/MaskAndSpotCanvasSupport.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000004 /* MaskCanvasOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MaskCanvasOverlayView.swift"; path = "RawLab/UI/Preview/MaskCanvasOverlayView.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000005 /* ContentView+MaskAndHeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContentView+MaskAndHeal.swift"; path = "RawLab/UI/Editor/ContentView+MaskAndHeal.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSLocalMasksWorkspaceView.swift"; path = "RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift"; sourceTree = SOURCE_ROOT; };
+		F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSSpotHealWorkspaceView.swift"; path = "RawLab/UI/Panels/IOSSpotHealWorkspaceView.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -837,6 +851,13 @@
 		2F109479FD08681A1F30E85C /* RawLab */ = {
 			isa = PBXGroup;
 			children = (
+				F40000020000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift */,
+				F40000020000000000000002 /* RawEditorViewModel+MaskAndHeal.swift */,
+				F40000020000000000000003 /* MaskAndSpotCanvasSupport.swift */,
+				F40000020000000000000004 /* MaskCanvasOverlayView.swift */,
+				F40000020000000000000005 /* ContentView+MaskAndHeal.swift */,
+				F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */,
+				F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */,
 				D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */,
 				8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */,
 				FFB7F58510C1A1C611BA4923 /* RawEditorViewModel+AdjustmentPresets.swift */,
@@ -1430,6 +1451,13 @@
 				D71200000000000000000001 /* IOSBatchSelection.swift in Sources */,
 				D71200000000000000000002 /* ExportEvidenceStore.swift in Sources */,
 				D71200000000000000000003 /* EditorToolDraft.swift in Sources */,
+				F40000010000000000000001 /* Sony2FujiProcessor+MaskAndHeal.swift in Sources */,
+				F40000010000000000000002 /* RawEditorViewModel+MaskAndHeal.swift in Sources */,
+				F40000010000000000000003 /* MaskAndSpotCanvasSupport.swift in Sources */,
+				F40000010000000000000004 /* MaskCanvasOverlayView.swift in Sources */,
+				F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */,
+				F40000010000000000000006 /* IOSLocalMasksWorkspaceView.swift in Sources */,
+				F40000010000000000000007 /* IOSSpotHealWorkspaceView.swift in Sources */,
 				B3D998046DAF5568B14233EF,
 				D8A16E4C92B04F35817CC001,
 				6BD98E141C695971B42798C6,

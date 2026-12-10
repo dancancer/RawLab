@@ -177,6 +177,8 @@ fn decode(
     if pipeline == 0 {
         return run_in_bounded_pool(|| {
             let settings = settings::parse(&header)?;
+            let capture_iso =
+                native::read_capture_iso(path, cancel).map_err(|e| e.to_string())?;
             let scene = x3f_core::prepare_scene_linear(
                 path,
                 &SceneLinearOptions {
@@ -197,6 +199,7 @@ fn decode(
                 scene.width as usize,
                 scene.height as usize,
                 &settings,
+                capture_iso,
                 cancel,
             )?;
             let orientation = match settings.rotation {

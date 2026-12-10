@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
-  <a href="docs/releases/v0.14/v0.14.1.md">What's new in 0.14</a> ·
+  <a href="docs/releases/v0.16/v0.16.0.md">What's new in 0.16</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -54,25 +54,21 @@
   account, no cloud upload and no subscription — every edit runs on your device,
   with optional on-demand hardware-GPU AI denoise models on desktop.
 
-## What's new in 0.14
+## What's new in 0.16
 
 | | |
 | --- | --- |
-| 🎨 **Color science suite** | Added **Camera Calibration** (shadow tint & RGB primary hue/saturation), **Point Color** (up to 8 independent swatches), **Selective Color** (9 CMYK bands, relative/absolute), and **Classic B&W 8-Channel Mixer** across all four clients, GPU backends, CLI and MCP. |
-| 🎞️ **Film optics** | Added **Halation**, **Bloom**, and **Negative Asymmetric Grain** with `135` and `120` film format presets plus custom fine-grain controls for organic highlight roll-off and shadow grain behavior. |
-| 🔍 **GPU spatial detail & defringe** | Migrated spatial detail filters to GPU and added **Texture**, **Luminance USM v2** (radius, detail and edge masking), and purple/green **Defringe** for both RAW and raster photos. |
-| ⚡ **On-demand desktop AI denoise models** | Desktop installers for Apple Silicon macOS and Windows x64 no longer pre-bundle AI denoise weights. Models download explicitly in-app on first use (~588 MB on Apple Silicon macOS, ~294 MB on Windows x64; hardware GPU only, noncommercial licenses). |
-| 📷 **Sony QR Wi-Fi connect & cross-client parity** | Added Sony camera **QR-code Wi-Fi connection** and streamlined ZV-E10 tethering on Android and iOS, aligned copy/paste across all four clients, auto-repaired legacy normal-mode X3F edits, and fixed 1:1 ROI preview-to-export parity. |
+| 🎭 **Mask Stack v1 (Local Lighting)** | Non-destructive local adjustments (up to `16` layers × `16` sub-components: linear/radial gradients, edge-aware brush, luminance/color range, low-saturation protect) with boolean `add`/`subtract`/`intersect`/`invert`, **16 local operators** (including free-endpoint tone curve), view-only magenta overlay, and **Metal / D3D11 / GLES 3.1** GPU parity (`<= 2` RGB8 DN). |
+| 🩹 **Spot Heal / Clone v1** | Lightweight non-destructive blemish removal (up to `128` circle/stroke items) at Stage `[3]` with `Heal` background color transfer, `Clone`, deterministic `Auto` texture-similarity search, manual anchor dragging, distant `ViewportROI` source patches, and 3-backend GPU compute parity. |
+| 🖥️ **UX Consolidation & Lightroom Desktop Flow** | Unified four-platform global **Settings**, slim **About**, 3 configurable desktop inspector expansion modes (`exclusive`, `category-exclusive`, `parallel`), inline single-parameter rows, degraded missing-LUT editing, `.x3f` thumbnail previews, 120 fps GPU brush previews, single-click `Fit ↔ 100%` edge-clamped zoom, `Spacebar` Hand pan, single-key shortcuts, and right-click menus. |
+| ⚡ **Windows Thumbnail Cache & Fast SMB Reads** | Bounded LRU `PhotoThumbnailCache` (`512` entries / `64 MiB`), priority `ThumbnailWorkQueue`, overscan prefetch, stamp-validated SQLite index cache, buffered `64 KiB` MPF scanning, single-pass sequential preload, and pre-rotation WIC JPEG DCT scaling. |
+| 📷 **Classic X3F Highlights & ROI Wavelet Parity** | Neutralized pink clipped highlights on Classic TRUE Sigma Foveon X3F files with net full-well rescaling and an ISO 50 highlight shoulder (`dp1s-v1.json` re-fit); cached global wavelet noise/EAW models for zoomed `ViewportROI` tiles to eliminate blotchy texture artifacts. |
 
-Active `0.14.0` SDR fields write edit JSON schema `20` (rejected by `0.13.x`
-and earlier; edits leaving `0.14.0` fields at defaults still emit schema
-`<= 18`). Recent releases (`0.12`–`0.13`) also brought **Tone Curve v2**
-(free endpoint X/Y, Luminosity mode and 4-band parametric curves), **Color
-Grading v2** with WB Eyedropper and raster relative WB, a **quantitative
-sampling & 5-overlay inspection suite**, continuous **0–100% DualDn AI denoise
-blend**, **Sony SSH Access Auth & α7M5 dual-slot import**, iOS 16-bit PNG
-export, and opt-in redacted diagnostic logging. See the
-[0.14.1 release notes](docs/releases/v0.14/v0.14.1.md) for full details,
+SDR edit JSON schema advances to `22` when `local_masks` or `spot_heal` is
+non-empty (reserving `21` for open PR `#767`; empty recipes continue emitting
+schema `<= 20`), persisted in SQLite 3.54.1 WAL databases (`edits.db` /
+`presets.db`). See the
+[0.16.0 release notes](docs/releases/v0.16/v0.16.0.md) (and prior [0.15.1](docs/releases/v0.15/v0.15.1.md) / [0.15.0](docs/releases/v0.15/v0.15.0.md)) for full details,
 compatibility boundaries and known limits.
 
 ## Screenshots
@@ -280,9 +276,9 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 ## Documentation
 
 - [Documentation index](docs/README.md): guides, references and design documents
-- [Release notes (v0.14.1)](docs/releases/v0.14/v0.14.1.md) and [changelog](CHANGELOG.md)
+- [Release notes (v0.16.0)](docs/releases/v0.16/v0.16.0.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
-- Product roadmap (Chinese) (`docs/architecture/roadmap.md` in git history `079a60a7b`)
+- [Product roadmap (Chinese)](docs/architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`)
 
 ## Contributing
 

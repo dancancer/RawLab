@@ -2,6 +2,7 @@
 #include "sony2fuji/common.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/processing_version.h"
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -53,6 +54,13 @@ class WaveletDenoiseAnalysisCache {
     friend ErrorCode applyWaveletDenoise(ImageData&, const WaveletDenoiseOptions&,
         WaveletDenoiseDiagnostics*, GpuMode, WaveletDenoiseAnalysisCache*, const std::string&,
         const ImageData*, ColorSpace, const ImageData*);
+    friend ErrorCode prepareWaveletRoiAnalysis(
+        int, int, double, const WaveletDenoiseOptions&, const std::string&,
+        const std::function<ErrorCode(int, int, int, int, ImageData&)>&,
+        WaveletDenoiseAnalysisCache&, WaveletDenoiseDiagnostics*);
+    friend ErrorCode applyWaveletDenoiseRoi(
+        ImageData&, const WaveletDenoiseOptions&, const WaveletDenoiseAnalysisCache&,
+        WaveletDenoiseDiagnostics*, GpuMode);
 public:
     WaveletDenoiseAnalysisCache();
     ~WaveletDenoiseAnalysisCache();
@@ -70,5 +78,26 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
                             WaveletDenoiseAnalysisCache* analysis = nullptr, const std::string& sourceKey = {},
                             const ImageData* immutableSource = nullptr, ColorSpace sourceSpace = ColorSpace::sRGB,
                             const ImageData* noiseSource = nullptr);
+
+using WaveletLinearSrgbRectLoader = std::function<ErrorCode(int x0, int y0, int x1, int y1, ImageData& outLinearSrgb)>;
+
+// 从完整源画布的稀疏样块与分层能量网格预构建全局小波噪声与频带统计（不分配整幅工作图），
+// 供放大视口瓦片与局部修补块共享，避免单块缺少平坦区域时误把树叶/岩石纹理当作噪声底而产生色块与接缝。
+ErrorCode prepareWaveletRoiAnalysis(
+    int canvasWidth,
+    int canvasHeight,
+    double workScale,
+    const WaveletDenoiseOptions& options,
+    const std::string& analysisKey,
+    const WaveletLinearSrgbRectLoader& loadNativeLinearSrgbRect,
+    WaveletDenoiseAnalysisCache& analysis,
+    WaveletDenoiseDiagnostics* diagnostics = nullptr);
+
+ErrorCode applyWaveletDenoiseRoi(
+    ImageData& linearSrgbTile,
+    const WaveletDenoiseOptions& options,
+    const WaveletDenoiseAnalysisCache& analysis,
+    WaveletDenoiseDiagnostics* diagnostics = nullptr,
+    GpuMode gpuMode = GpuMode::Off);
 
 } // namespace sony2fuji

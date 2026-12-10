@@ -188,7 +188,10 @@ private struct MacAcceptedPhotoPreview {
     private let worker: MacPhotoPreviewWorker
     private let editDirectory: URL
     private let canonicalEditDirectoryPath: String
+    private let cacheDirectory: URL
+    private let canonicalCacheDirectoryPath: String
     private let cache: EditedPhotoPreviewCache
+    var diskCache: EditedPhotoPreviewCache { cache }
     private let aiModelDirectory: URL?
     private let aiModelAccessTracker: AIModelAccessTracker
     let thumbnails: PhotoThumbnails
@@ -228,8 +231,10 @@ private struct MacAcceptedPhotoPreview {
         self.aiModelDirectory = aiModelDirectory
         self.aiModelAccessTracker = aiModelAccessTracker
         self.thumbnails = thumbnails
-        cache = EditedPhotoPreviewCache(directory: cacheDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RawLab/EditedPhotoPreviews"))
+        let resolvedCacheDir = cacheDirectory ?? MacEditedPreviewCacheStore.defaultDirectory
+        self.cacheDirectory = resolvedCacheDir
+        self.canonicalCacheDirectoryPath = MacEditedPreviewCacheStore.canonicalDirectoryPath(resolvedCacheDir)
+        cache = MacEditedPreviewCacheStore.sharedCache(for: resolvedCacheDir)
         let weakSelf = WeakBox<MacEditedPhotoPreviews>()
         let progressSink: @Sendable (AIProgressRelay.Event) -> Void = { event in
             DispatchQueue.main.async {
@@ -275,6 +280,17 @@ private struct MacAcceptedPhotoPreview {
     }
 
     func refresh() { revision &+= 1 }
+
+    func clearCache() async {
+        let cache = self.cache
+        await Task.detached(priority: .utility) {
+            cache.clear()
+        }.value
+        accepted = nil
+        thumbnails.clearEditedThumbnails()
+        _ = invalidateAllTrackedEdited()
+        refresh()
+    }
 
     func noteDeferredEditedRefresh() {
         if isEditorBusy { hasDeferredEditedRefresh = true }
@@ -516,6 +532,32 @@ private struct MacAcceptedPhotoPreview {
                     MainActor.assumeIsolated { self?.refresh() }
                 } else {
                     Task { @MainActor [weak self] in self?.refresh() }
+                }
+            }
+            .store(in: &persistenceCancellables)
+
+        NotificationCenter.default.publisher(for: Notification.Name("RawLabMac.EditorModel.didClearEditedThumbnailCache"))
+            .sink { [weak self] notification in
+                guard let self else { return }
+                if let clearedDir = notification.object as? URL,
+                   MacEditedPreviewCacheStore.canonicalDirectoryPath(clearedDir) != self.canonicalCacheDirectoryPath {
+                    return
+                }
+                let diskAlreadyCleared = (notification.userInfo?[MacEditedPreviewCacheStore.didClearDiskAlreadyUserInfoKey] as? Bool) == true
+                if !diskAlreadyCleared {
+                    self.cache.clear()
+                }
+                let clearAction = { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.accepted = nil
+                    self.thumbnails.clearEditedThumbnails()
+                    _ = self.invalidateAllTrackedEdited()
+                    self.refresh()
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { clearAction() }
+                } else {
+                    Task { @MainActor in clearAction() }
                 }
             }
             .store(in: &persistenceCancellables)
@@ -1157,10 +1199,13 @@ private actor MacPhotoPreviewWorker {
     }
     private func reusableEngine() throws -> RenderEngine {
         let desiredModelDirectory = aiModelDirectory ?? RenderEngine.resolvedAIModelDirectory
-        if let existing = cachedEngine, existing.currentAIModelDirectory == desiredModelDirectory {
+        let desiredGPUMode = MacGPUModePreference.current().coreMode
+        if let existing = cachedEngine,
+           existing.currentAIModelDirectory == desiredModelDirectory,
+           existing.currentGPUMode == desiredGPUMode {
             return existing
         }
-        let created = try RenderEngine(aiModelDirectory: desiredModelDirectory)
+        let created = try RenderEngine(gpuMode: desiredGPUMode, aiModelDirectory: desiredModelDirectory)
         engineBuilds += 1
         cachedEngine = created
         return created

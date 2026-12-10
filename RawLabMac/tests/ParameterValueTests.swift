@@ -587,21 +587,31 @@ struct ParameterValueTests {
         cell.defaultPosition = 0.5
 
         for endpoint in [0.0, 1.0] {
+            cell.colors = []
             slider.doubleValue = endpoint
             let bitmap = slider.bitmapImageRepForCachingDisplay(in: slider.bounds)!
             slider.cacheDisplay(in: slider.bounds, to: bitmap)
             let scale = CGFloat(bitmap.pixelsWide) / slider.bounds.width
             let knobCenter = cell.knobRect(flipped: slider.isFlipped).midX
             let outward: CGFloat = endpoint == 0 ? -1 : 1
-            func pixel(_ distance: CGFloat) -> NSColor {
+            func pixel(_ rep: NSBitmapImageRep, _ distance: CGFloat) -> NSColor {
                 let column = Int((knobCenter + outward * distance) * scale)
-                return bitmap.colorAt(x: column, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
+                return rep.colorAt(x: column, y: rep.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
             }
-            check(pixel(8.5).alphaComponent < 0.05,
-                  "The rail and changed fill stop under the thumb at slider endpoint \(endpoint)")
-            let changed = pixel(-12)
-            check(changed.alphaComponent > 0.8 && changed.redComponent > 0.6 && changed.greenComponent > 0.4 && changed.blueComponent < 0.4,
-                  "The changed span stays visible between the default and thumb at endpoint \(endpoint)")
+            check(pixel(bitmap, 8.5).alphaComponent < 0.05,
+                  "The rail stops under the thumb at slider endpoint \(endpoint)")
+            let neutralTrack = pixel(bitmap, -12)
+            check(neutralTrack.alphaComponent > 0.05 &&
+                  abs(neutralTrack.redComponent - neutralTrack.blueComponent) < 0.08,
+                  "Neutral slider rail renders without a yellow delta highlight span at endpoint \(endpoint)")
+
+            cell.colors = [.systemBlue, .systemCyan]
+            let coloredBitmap = slider.bitmapImageRepForCachingDisplay(in: slider.bounds)!
+            slider.cacheDisplay(in: slider.bounds, to: coloredBitmap)
+            let coloredTrack = pixel(coloredBitmap, -12)
+            check(coloredTrack.alphaComponent > 0.8 &&
+                  coloredTrack.blueComponent > coloredTrack.redComponent + 0.2,
+                  "Colored gradient slider rail preserves its own gradient color without yellow fill conflict at endpoint \(endpoint)")
         }
     }
 

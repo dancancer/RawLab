@@ -398,6 +398,8 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         detailOverscanRing: Int = 0,
         saveNoticeFadeDelayMs: Long = 5_000L,
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
+        retainSystemPhoto: ((Uri) -> Uri)? = { it },
+        ioDispatcherOverride: CoroutineDispatcher = ioDispatcher,
     ): EditorDependencies {
         val editStore = EditorEditStore(File(app.filesDirectory, "edits"), editStoreFactory)
         val draftStore = EditorDraftStore(File(app.filesDirectory, "editor-draft"))
@@ -419,13 +421,36 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                         R.string.export_done -> "Export complete"
                         R.string.message_cancelled -> "Cancelled"
                         R.string.look_unavailable -> "Look unavailable"
+                        R.string.look_degraded_neutral_preview -> "Look unavailable; previewing remaining adjustments with Neutral look (export locked)."
+                        R.string.switch_to_neutral_look -> "Switch to Neutral Look"
+                        R.string.editor_group_local -> "Local"
+                        R.string.fine_adjustments -> "Fine Adjustments"
+                        R.string.status_on -> "On"
+                        R.string.halation_amount -> "Halation"
+                        R.string.bloom_amount -> "Bloom"
+                        R.string.hsl_target -> "Target Adjustment"
+                        R.string.app_settings -> "Settings"
+                        R.string.open_settings_ellipsis -> "Settings…"
+                        R.string.open_settings_button -> "Open Settings…"
+                        R.string.settings_tab_general -> "General"
+                        R.string.settings_tab_performance -> "Performance & AI"
+                        R.string.settings_tab_storage -> "Storage & Cache"
+                        R.string.settings_tab_privacy -> "Privacy & Diagnostics"
+                        R.string.settings_tab_privacy_updates -> "Privacy & Updates"
+                        R.string.settings_tab_assistant -> "Smart Assistant"
+                        R.string.settings_edited_thumbnail_cache -> "Edited Thumbnail Cache"
+                        R.string.settings_local_imported_copies -> "Local Imported Copies Cache"
+                        R.string.settings_camera_transfer_cache -> "Camera Transfer Cache"
+                        R.string.settings_clear_cache -> "Clear Cache"
+                        R.string.settings_cache_cleared -> "Cache cleared."
+                        R.string.settings_cache_reassurance -> "Clearing cache does not delete original photos, edits, presets, or imported looks."
                         else -> "str:$id"
                     }
                 },
                 format = { id, args -> "fmt:$id:${args.joinToString(",")}" },
             ),
             scope = scope,
-            ioDispatcher = ioDispatcher,
+            ioDispatcher = ioDispatcherOverride,
             mainDelivery = { action -> mainExecutor.execute(action) },
             uptimeMillis = { uptime.get() },
             lookPreferencesFactory = { app.getSharedPreferences("look-browser", Context.MODE_PRIVATE) },
@@ -450,7 +475,7 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 val parsed = java.net.URI(raw)
                 TestUri.of(parsed.path ?: raw, scheme = parsed.scheme ?: "file", authority = parsed.authority ?: "")
             },
-            retainSystemPhoto = { it },
+            retainSystemPhoto = retainSystemPhoto,
             curveSampler = { settings, channel ->
                 val shape = settings.shape(channel)
                 if (shape.points.size >= 2) shape.points

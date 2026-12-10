@@ -1,6 +1,7 @@
 package com.rawlab.android.editor
 
 import android.util.Log
+import com.rawlab.android.R
 import com.rawlab.android.editor.render.InteractivePreviewSize
 import com.rawlab.android.editor.render.PreviewPair
 import com.rawlab.android.editor.render.Work
@@ -120,7 +121,7 @@ internal class EditorDraftStateHolder(
     fun beginDraft(group: AdjustmentGroup) {
         if (session.actions.isQuickPresetPreparing()) session.actions.cancelQuickPreset()
         val current = mutable.value
-        if (!current.canExport) return
+        if (!current.canBeginDraft) return
         cancelResize()
         val pair = current.preview ?: return
         draftRevision += 1
@@ -129,7 +130,7 @@ internal class EditorDraftStateHolder(
         mutable.value = current.copy(
             draft = AdjustmentDraft.begin(group, current.edits, pair.originalAspect, pair.comparisonWidth / pair.comparisonHeight),
             previewResizePending = false,
-            error = null,
+            error = if (current.lookDegraded) current.error else null,
         )
         if (group == AdjustmentGroup.GEOMETRY && !current.edits.geometry.isIdentity) renderDraft(false)
     }
@@ -144,6 +145,22 @@ internal class EditorDraftStateHolder(
         val next = previous.update(edits, interactive)
         if (next == previous && (interactive || current.exact)) return
         updateDraft(current, next, interactive)
+    }
+
+    fun updateDraftDirect(draft: AdjustmentDraft, interactive: Boolean = false) {
+        val current = mutable.value
+        val previous = current.draft ?: return
+        if (!current.controlsEnabled) {
+            Log.w(DRAFT_TAG, "edit-dropped method=updateDraftDirect reason=controlsDisabled op=${current.operation}")
+            return
+        }
+        if (draft == previous && (interactive || current.exact)) return
+        if (draft.value != previous.value || (interactive != previous.interacting && !interactive)) {
+            updateDraft(current, draft, interactive)
+        } else {
+            draftRevision += 1
+            mutable.value = current.copy(draft = draft)
+        }
     }
 
     fun updateDraft(current: EditorState, draft: AdjustmentDraft, interactive: Boolean = false) {
@@ -169,7 +186,14 @@ internal class EditorDraftStateHolder(
         val photo = current.photo ?: return
         if (current.draft == null) return
         val edits = current.draftRenderEdits()
-        mutable.value = current.copy(rendering = true, exact = false, error = null)
+        val retainDegraded = current.lookDegraded && !edits.isHDREditing &&
+            edits.film == current.edits.film && edits.recipeID == current.edits.recipeID
+        mutable.value = current.copy(
+            rendering = true,
+            exact = false,
+            lookDegraded = retainDegraded,
+            error = if (retainDegraded) current.error else null,
+        )
         session.actions.submitRender(
             Work.Preview(photo, edits, interactive, session.gpuMode(), edge = interactiveEdge(1600, interactive), draft = true),
         )
@@ -238,9 +262,13 @@ internal class EditorDraftStateHolder(
                 session.incrementEditRevision()
                 draftRevision += 1
                 session.previewLongEdge = requestedPreviewLongEdge
+                val retainDegraded = current.lookDegraded && !edits.isHDREditing &&
+                    edits.film == current.edits.film && edits.recipeID == current.edits.recipeID
                 mutable.value = mutable.value.copy(
                     edits = edits, draft = null, rendering = true, exact = false, previewResizePending = false,
-                    error = null, saveState = saved.state, saveError = saved.formatMessage(strings),
+                    lookDegraded = retainDegraded,
+                    error = if (retainDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
+                    saveState = saved.state, saveError = saved.formatMessage(strings),
                 )
                 val renderRev = session.actions.submitRender(Work.Preview(photo, edits, false, session.gpuMode(), edge = session.previewLongEdge))
                 durablePreview = EditorDurablePreview(photo.identity, photo.file.absolutePath, session.sourceRevision, renderRev, edits)
@@ -266,7 +294,7 @@ internal class EditorDraftStateHolder(
             saveError = if (saved != null) saved.second else current.saveError,
         )
         val shown = current.draftRenderEdits()
-        if (shown == current.edits && current.exact && !current.rendering && current.error == null) {
+        if (shown == current.edits && current.exact && !current.rendering && !current.hasBlockingError) {
             updatePreviewSize(requestedPreviewLongEdge)
             return
         }
@@ -280,7 +308,7 @@ internal class EditorDraftStateHolder(
         val photo = current.photo ?: return
         session.actions.clearDeferredMigrationPreview()
         session.previewLongEdge = requestedPreviewLongEdge
-        mutable.value = current.copy(rendering = true, exact = false, error = null)
+        mutable.value = current.copy(rendering = true, exact = false, error = if (current.lookDegraded) current.error else null)
         val renderRev = session.actions.submitRender(Work.Preview(photo, current.edits, false, session.gpuMode(), edge = session.previewLongEdge))
         navigationPreview = EditorDurablePreview(
             photo.identity, photo.file.absolutePath, session.sourceRevision, renderRev, current.edits,
@@ -315,7 +343,7 @@ internal class EditorDraftStateHolder(
         val current = mutable.value
         val resetSession = resetSession()
         if (session.disposed || resetSession == null || !current.controlsEnabled || !current.exact ||
-            current.rendering || current.previewResizePending || current.error != null
+            current.rendering || current.previewResizePending || current.hasBlockingError
         ) {
             return EditorResetPreparation(EditorResetResult.Blocked("The current preview is not ready"))
         }
@@ -326,7 +354,7 @@ internal class EditorDraftStateHolder(
         val current = mutable.value
         val resetSession = resetSession() ?: return false
         if (session.disposed || !current.controlsEnabled || !current.exact || current.rendering ||
-            current.previewResizePending || current.error != null || !prepared.matches(resetSession)
+            current.previewResizePending || current.hasBlockingError || !prepared.matches(resetSession)
         ) return false
         prepared.draftCandidate?.let { next ->
             if (next != current.draft) updateDraft(current, next)

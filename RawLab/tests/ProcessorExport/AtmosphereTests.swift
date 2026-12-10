@@ -28,7 +28,8 @@ extension ProcessorExportTests {
             check(final.data == changed.data, "iOS FINAL atmosphere survives interactive previews")
             let auto = Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_AUTO)
             let autoResult = try auto.processBuffer(buffer: buffer, settings: settings, previewLongEdge: nil, lutURL: nil)
-            check(autoResult.data == changed.data, "iOS Auto atmosphere matches CPU")
+            check(Self.maximumDifference(autoResult.data, changed.data) <= 2,
+                  "iOS Auto atmosphere matches CPU within Metal tolerance")
             let reset = try processor.processBuffer(buffer: buffer, settings: .default, previewLongEdge: nil, lutURL: nil)
             check(reset.data == baseline.data, "iOS zero atmosphere clears reused session state")
         }

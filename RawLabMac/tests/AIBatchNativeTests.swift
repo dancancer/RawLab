@@ -1,7 +1,6 @@
 import RawLabKit
 import AppKit
 import SwiftUI
-import Combine
 import Observation
 
 @main struct AIBatchNativeTests {
@@ -86,8 +85,7 @@ import Observation
         wait("AI batch cancellation completed") { !batch.running }
         progressState.active = false
         let capturedProgress = progressState.captured
-        progressSubscription.cancel()
-        check(sawProgress && capturedProgress, "AI preparation publishes progress in the rendered native batch view")
+        check(progressState.saw && capturedProgress, "AI preparation publishes progress in the rendered native batch view")
         check(batch.job.cancelled && batch.job.failedCount == 0 && batch.job.items.first(where: { $0.input == raw })?.status == .waiting,
               "Cancelling AI preparation keeps the RAW item retryable")
         let exportStarted = Date(); batch.start()

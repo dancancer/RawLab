@@ -15,6 +15,8 @@ internal sealed class WorkspaceLibraryController : IDisposable
     private readonly WorkspacePhotoSelection workspaceSelection = new();
     private readonly BatchSelectionSession collection = new();
     private readonly HashSet<LibraryEntry> visibleThumbnails = [];
+    private readonly HashSet<LibraryEntry> activeThumbnails = [];
+    private long thumbnailRefreshGeneration;
 
     private string workspaceWidthsPath;
     private (EditorAdjustmentTool Tool, bool Perspective)? suspendedTransform;
@@ -37,6 +39,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
     private readonly AIDenoiseJob aiJob;
     private AIModelPackageManager aiModelManager;
     private AIGpuPreferenceStore aiPreferenceStore;
+    private InspectorPreferenceStore inspectorPreferenceStore;
     private AIDiagnosticStore aiDiagnostics;
     private AIGpuPreference aiPreference;
     private bool aiManuallyRequested;
@@ -56,7 +59,8 @@ internal sealed class WorkspaceLibraryController : IDisposable
         AIGpuPreferenceStore aiPreferenceStore,
         AIDiagnosticStore aiDiagnostics,
         AIGpuPreference aiPreference,
-        DesktopUpdateController desktopUpdates)
+        DesktopUpdateController desktopUpdates,
+        InspectorPreferenceStore? inspectorPreferenceStore = null)
     {
         this.library = library ?? new Library(appPaths.FoldersPath);
         this.workspaceWidthsPath = appPaths.WorkspaceWidthsPath;
@@ -64,6 +68,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
         this.aiJob = aiJob ?? throw new ArgumentNullException(nameof(aiJob));
         this.aiModelManager = aiModelManager ?? throw new ArgumentNullException(nameof(aiModelManager));
         this.aiPreferenceStore = aiPreferenceStore ?? throw new ArgumentNullException(nameof(aiPreferenceStore));
+        this.inspectorPreferenceStore = inspectorPreferenceStore ?? new InspectorPreferenceStore(appPaths.InspectorPreferencesPath);
         this.aiDiagnostics = aiDiagnostics ?? throw new ArgumentNullException(nameof(aiDiagnostics));
         this.aiPreference = aiPreference ?? new AIGpuPreference();
         this.desktopUpdates = desktopUpdates ?? throw new ArgumentNullException(nameof(desktopUpdates));
@@ -74,6 +79,8 @@ internal sealed class WorkspaceLibraryController : IDisposable
     internal WorkspacePhotoSelection WorkspaceSelection => workspaceSelection;
     internal BatchSelectionSession Collection => collection;
     internal HashSet<LibraryEntry> VisibleThumbnails => visibleThumbnails;
+    internal HashSet<LibraryEntry> ActiveThumbnails => activeThumbnails;
+    internal long ThumbnailRefreshGeneration { get => thumbnailRefreshGeneration; set => thumbnailRefreshGeneration = value; }
 
     internal string WorkspaceWidthsPath { get => workspaceWidthsPath; set => workspaceWidthsPath = value; }
     internal (EditorAdjustmentTool Tool, bool Perspective)? SuspendedTransform { get => suspendedTransform; set => suspendedTransform = value; }
@@ -96,6 +103,7 @@ internal sealed class WorkspaceLibraryController : IDisposable
     internal AIDenoiseJob AiJob => aiJob;
     internal AIModelPackageManager AiModelManager { get => aiModelManager; set => aiModelManager = value; }
     internal AIGpuPreferenceStore AiPreferenceStore { get => aiPreferenceStore; set => aiPreferenceStore = value; }
+    internal InspectorPreferenceStore InspectorPreferenceStore { get => inspectorPreferenceStore; set => inspectorPreferenceStore = value; }
     internal AIDiagnosticStore AiDiagnostics { get => aiDiagnostics; set => aiDiagnostics = value; }
     internal AIGpuPreference AiPreference { get => aiPreference; set => aiPreference = value; }
     internal bool AiManuallyRequested { get => aiManuallyRequested; set => aiManuallyRequested = value; }

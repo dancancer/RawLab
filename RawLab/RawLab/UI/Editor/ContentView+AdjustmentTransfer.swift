@@ -6,6 +6,7 @@ extension ContentView {
         Button(L10n.text("我的预设"), action: showQuickPresets)
             .accessibilityIdentifier("preset.library.open")
         Button(L10n.text("复制调整")) { requestAdjustmentAction(.copy) }
+            .disabled(!viewModel.hasImage || !viewModel.isLookAvailable(for: settings))
             .accessibilityIdentifier("adjustment.copy.open")
         Button(L10n.text("粘贴调整")) { requestAdjustmentAction(.paste) }
             .disabled(viewModel.adjustmentSession?.clipboard == nil).accessibilityIdentifier("adjustment.paste.open")

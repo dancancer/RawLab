@@ -90,6 +90,9 @@ private final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var consumedPersisted = false
     var activeInteractionOriginal: RawSettings?
     var retrySaveCalls: [RawSettings] = []
+    var lookAvailable = true
+
+    func isLookAvailable(for settings: RawSettings) -> Bool { lookAvailable }
 
     func saveCurrentSettings(_ settings: RawSettings) -> Bool {
         guard saveShouldSucceed else { return false }
@@ -277,6 +280,7 @@ struct EditorCoordinatorTests {
         testLoadingPresentationAndProgressMath()
         testWBProbeAvailability()
         testObservableSliceIsolationAndLifetime()
+        testLocalMasksAndSpotHealWorkspaces()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -557,7 +561,14 @@ struct EditorCoordinatorTests {
         coordinator.dismissProcessingContext()
         check(!coordinator.showingProcessingContext, "dismissProcessingContext hides sheet")
         coordinator.presentPrivacy()
-        check(coordinator.showingPrivacy, "presentPrivacy shows privacy sheet")
+        check(coordinator.showingPrivacy, "presentPrivacy shows global settings/privacy sheet")
+        coordinator.showingPrivacy = false
+        check(!coordinator.showingAbout, "showingAbout starts false")
+        coordinator.presentAbout()
+        check(coordinator.showingAbout, "presentAbout shows About sheet")
+        coordinator.showingAbout = false
+        check(EditorCoordinator.defaultPhotoMarginPreferenceKey == "rawlab.photoMargin.enabled",
+              "EditorCoordinator exposes stable default photo margin preference key")
         coordinator.presentCameraWorkspace()
         check(coordinator.showingCameraWorkspace, "presentCameraWorkspace shows camera workspace")
     }
@@ -887,12 +898,16 @@ struct EditorCoordinatorTests {
               "detached coordinator without backend disables WB probe")
     }
 
+    private final class FlagBox: @unchecked Sendable {
+        var count = 0
+    }
+
     static func testObservableSliceIsolationAndLifetime() {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-obs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        var settingsInvalidated = 0
-        var canvasInvalidated = 0
+        let settingsInvalidated = FlagBox()
+        let canvasInvalidated = FlagBox()
         weak var weakCoordinator: EditorCoordinator?
 
         autoreleasepool {
@@ -903,31 +918,190 @@ struct EditorCoordinatorTests {
             withObservationTracking {
                 _ = coordinator.settingsState.settings
             } onChange: {
-                settingsInvalidated += 1
+                settingsInvalidated.count += 1
             }
             withObservationTracking {
                 _ = coordinator.canvasState.photoViewport
             } onChange: {
-                canvasInvalidated += 1
+                canvasInvalidated.count += 1
             }
 
             // Unrelated slice mutations (statusState, exportState, toolState) must not invalidate settingsState or canvasState.
             coordinator.showToolNotice("notice")
             coordinator.showingBatchExport = true
             coordinator.hslTargetEnabled = true
-            check(settingsInvalidated == 0, "unrelated slice mutations do not invalidate EditorCoordinator.settingsState")
-            check(canvasInvalidated == 0, "unrelated slice mutations do not invalidate EditorCoordinator.canvasState")
+            check(settingsInvalidated.count == 0, "unrelated slice mutations do not invalidate EditorCoordinator.settingsState")
+            check(canvasInvalidated.count == 0, "unrelated slice mutations do not invalidate EditorCoordinator.canvasState")
 
             // Mutate canvas slice only -> invalidates canvasState ONLY.
             coordinator.photoViewport.relativeScale = 2.0
-            check(canvasInvalidated == 1, "canvasState mutation notifies canvasState tracker")
-            check(settingsInvalidated == 0, "canvasState mutation does not spuriously invalidate settingsState")
+            check(canvasInvalidated.count == 1, "canvasState mutation notifies canvasState tracker")
+            check(settingsInvalidated.count == 0, "canvasState mutation does not spuriously invalidate settingsState")
 
             // Mutate settings slice -> invalidates settingsState ONLY.
             coordinator.settings.exposure = 0.35
-            check(settingsInvalidated == 1, "settingsState mutation notifies settingsState tracker")
+            check(settingsInvalidated.count == 1, "settingsState mutation notifies settingsState tracker")
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         check(weakCoordinator == nil, "EditorCoordinator deallocates cleanly without retain cycles")
+    }
+
+    static func testLocalMasksAndSpotHealWorkspaces() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-local-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        // 1. Open .localMasks -> edits in draft, cancel discards without touching settings/save
+        coordinator.selectWorkspaceTool(.localMasks)
+        check(coordinator.localMasksSelected && !coordinator.spotHealSelected &&
+              coordinator.localGroupSelected && coordinator.toolWorkspaceOpen &&
+              coordinator.currentWorkspaceTool == .localMasks && coordinator.maskOverlayVisible,
+              "selectWorkspaceTool(.localMasks) activates Local Masks workspace in dedicated Local group")
+
+        var layer = LocalMaskLayer(
+            id: "m1",
+            name: "Mask 1",
+            components: [.init(id: "c1", payload: .linear(.init()))],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.75)
+        )
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        coordinator.selectedMaskLayerID = "m1"
+        coordinator.selectedMaskComponentID = "c1"
+        layer.adjustments.exposureEv = 1.5
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        check(coordinator.isEditorDraftChanged && coordinator.workspaceDraft?.canUndo == true,
+              "Editing localMaskSettings inside workspace draft marks changed and supports undo")
+
+        coordinator.undoEditorDraft()
+        check(abs((coordinator.workingSettings.localMaskSettings.layers.first?.adjustments.exposureEv ?? 0) - 0.75) < 1e-6,
+              "undoEditorDraft steps back local mask adjustment")
+        coordinator.redoEditorDraft()
+        check(abs((coordinator.workingSettings.localMaskSettings.layers.first?.adjustments.exposureEv ?? 0) - 1.5) < 1e-6,
+              "redoEditorDraft restores local mask adjustment")
+
+        coordinator.cancelEditorDraft()
+        check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen &&
+              coordinator.settings.localMaskSettings.isEmpty && backend.savedSettingsHistory.isEmpty,
+              "cancelEditorDraft discards local mask edits without modifying committed settings or history")
+
+        // 2. Re-enter and Apply -> single committed transaction
+        coordinator.selectWorkspaceTool(.localMasks)
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        coordinator.applyEditorDraft()
+        check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen &&
+              coordinator.settings.localMaskSettings.layers.count == 1 &&
+              abs(coordinator.settings.localMaskSettings.layers[0].adjustments.exposureEv - 1.5) < 1e-6,
+              "applyEditorDraft commits local mask stack atomically")
+
+        // 3. Spot Heal workspace + local reset
+        coordinator.selectWorkspaceTool(.spotHeal)
+        check(coordinator.spotHealSelected && coordinator.currentWorkspaceTool == .spotHeal,
+              "selectWorkspaceTool(.spotHeal) opens Spot Heal workspace")
+        coordinator.workingSettings.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "sp1", mode: .heal, shape: .circle, sourceMode: .auto, radius: 0.02, target: .init(x: 0.4, y: 0.4))
+        ])
+        coordinator.applyEditorDraft()
+        check(coordinator.settings.spotHealSettings.items.count == 1,
+              "applyEditorDraft commits Spot Heal items")
+
+        coordinator.requestLocalReset(.spotHeal)
+        check(coordinator.resetConfirmationPresented && coordinator.toolState.preparedLocalResetScope == .spotHeal,
+              "requestLocalReset(.spotHeal) presents confirmation before clearing spots")
+        coordinator.confirmEditorReset()
+        coordinator.resetConfirmationPresented = false
+        check(coordinator.settings.spotHealSettings.isEmpty,
+              "confirmEditorReset clears Spot Heal items after local reset confirmation")
+
+        // 4. HDR disables local mask & spot heal entry and clears active local workspace
+        coordinator.selectWorkspaceTool(.localMasks)
+        coordinator.maskOverlayVisible = true
+        coordinator.maskRangeEyedropperActive = true
+        coordinator.maskActiveBrushPoint = CGPoint(x: 0.5, y: 0.5)
+        coordinator.normalizeHDRNavigation(isHDREditing: true)
+        check(!coordinator.localMasksSelected && !coordinator.spotHealSelected &&
+              !coordinator.toolWorkspaceOpen && !coordinator.maskOverlayVisible &&
+              !coordinator.maskRangeEyedropperActive && coordinator.selectedGroup == .light,
+              "normalizeHDRNavigation(isHDREditing: true) exits and clears local mask workspace")
+
+        coordinator.settings.hdr = HDRSettings()
+        backend.statusMessage = nil
+        coordinator.selectWorkspaceTool(.localMasks)
+        check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen && backend.statusMessage != nil,
+              "selectWorkspaceTool(.localMasks) refuses HDR photo cleanly")
+
+        // 5. resetForNewSource clears local overlay/tool state
+        coordinator.settings.hdr = nil
+        coordinator.maskOverlayVisible = true
+        coordinator.maskRangeEyedropperActive = true
+        coordinator.maskActiveBrushPoint = CGPoint(x: 0.2, y: 0.3)
+        coordinator.maskActiveSpotPoint = CGPoint(x: 0.4, y: 0.5)
+        coordinator.resetForNewSource()
+        check(!coordinator.maskOverlayVisible && !coordinator.maskRangeEyedropperActive &&
+              coordinator.maskActiveBrushPoint == nil && coordinator.maskActiveSpotPoint == nil &&
+              coordinator.selectedMaskLayerID == nil && coordinator.selectedSpotHealID == nil &&
+              !coordinator.localGroupSelected,
+              "resetForNewSource clears all mask overlay, probe, local group, and selection state")
+
+        // 6. Wave B: dedicated Local group tab, .allLocal group reset, and promoted .halation / .bloom drafts
+        coordinator.selectLocalEditorGroup()
+        check(coordinator.localGroupSelected, "selectLocalEditorGroup activates dedicated Local group")
+        coordinator.selectEditorGroup(.effects)
+        check(!coordinator.localGroupSelected && coordinator.selectedGroup == .effects,
+              "selectEditorGroup clears localGroupSelected")
+        coordinator.selectWorkspaceTool(.localMasks)
+        check(coordinator.localGroupSelected && coordinator.localMasksSelected,
+              "Entering localMasks marks localGroupSelected so exit returns to Local group")
+        coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
+        coordinator.applyEditorDraft()
+        check(coordinator.localGroupSelected && !coordinator.toolWorkspaceOpen,
+              "Exiting localMasks keeps dedicated Local group active")
+        coordinator.selectWorkspaceTool(.spotHeal)
+        coordinator.workingSettings.spotHealSettings = SpotHealSettings(items: [
+            SpotHealItem(id: "sp2", mode: .heal, shape: .circle, sourceMode: .auto, radius: 0.02, target: .init(x: 0.3, y: 0.3))
+        ])
+        coordinator.applyEditorDraft()
+        coordinator.settings.exposure = 0.5
+        coordinator.requestLocalReset(.allLocal)
+        check(coordinator.resetConfirmationPresented && coordinator.toolState.preparedLocalResetScope == .allLocal,
+              "requestLocalReset(.allLocal) prepares group reset for both localMasks and spotHeal")
+        coordinator.confirmEditorReset()
+        coordinator.resetConfirmationPresented = false
+        check(coordinator.settings.localMaskSettings.isEmpty && coordinator.settings.spotHealSettings.isEmpty &&
+              abs(coordinator.settings.exposure - 0.5) < 1e-6,
+              "confirmEditorReset(.allLocal) clears masks and spots while preserving global exposure")
+
+        coordinator.selectEditorTool(.halation)
+        check(!coordinator.localGroupSelected && coordinator.selectedGroup == .effects &&
+              coordinator.currentEditorTool == .halation,
+              "selectEditorTool(.halation) opens Halation tool in Effects group")
+        coordinator.workingSettings.filmOpticsSettings.halationAmount = 35
+        coordinator.applyEditorDraft()
+        coordinator.selectEditorTool(.bloom)
+        check(coordinator.currentEditorTool == .bloom, "selectEditorTool(.bloom) opens Bloom tool")
+        coordinator.workingSettings.filmOpticsSettings.bloomAmount = 20
+        coordinator.cancelEditorDraft()
+        check(coordinator.settings.filmOpticsSettings.halationAmount == 35 &&
+              coordinator.settings.filmOpticsSettings.bloomAmount == 0,
+              "Cancelling .bloom draft preserves committed .halation without cross-clobbering")
+
+        // 7. Missing-look degradation blocks Copy Adjustments and Preset Save while allowing History
+        backend.lookAvailable = false
+        coordinator.adjustmentSheet = nil
+        coordinator.requestAdjustmentAction(.copy)
+        check(coordinator.adjustmentSheet == nil,
+              "Missing look blocks coordinator.requestAdjustmentAction(.copy)")
+        coordinator.requestAdjustmentAction(.presetSave)
+        check(coordinator.adjustmentSheet == nil,
+              "Missing look blocks coordinator.requestAdjustmentAction(.presetSave)")
+        coordinator.requestAdjustmentAction(.history)
+        check(coordinator.adjustmentSheet == .history,
+              "Missing look still allows opening Session History")
+        coordinator.adjustmentSheet = nil
+        backend.lookAvailable = true
+        coordinator.requestAdjustmentAction(.copy)
+        check(coordinator.adjustmentSheet == .copy,
+              "Restoring look availability re-enables coordinator.requestAdjustmentAction(.copy)")
+        coordinator.adjustmentSheet = nil
     }
 }

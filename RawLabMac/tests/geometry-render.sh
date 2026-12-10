@@ -20,8 +20,8 @@ fi
 RAW="${1:-${RAWLAB_TEST_RAW:-}}"
 test -f "$RAW" || { echo 'Set RAWLAB_TEST_RAW or pass an external RAW path'; exit 1; }
 rawlab_mac_full_app_sources SOURCES
-rawlabkit_flags link "$OUT/swiftpm" macos 0
-rawlab_mac_swiftc "${RAWLABKIT_SWIFTC_FLAGS[@]}" -parse-as-library -O \
+rawlabnative_flags link "$OUT/swiftpm" macos 0 all
+rawlab_mac_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -parse-as-library -O \
     -module-cache-path "$OUT/ModuleCache" -import-objc-header "$RAWLAB_MAC_BRIDGING_HEADER" \
     "${SOURCES[@]}" \
     "$ROOT/RawLabMac/tests/GeometryRenderTests.swift" \

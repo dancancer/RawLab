@@ -10,6 +10,7 @@ import com.rawlab.android.settings.StructuredSettingsCodec
 import com.rawlab.android.settings.sourceDefaultSettings
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.security.MessageDigest
 
 internal enum class PhotoEditFilter {
@@ -145,6 +146,48 @@ internal class EditedPhotoPreviewCache(
                 totalBytes -= evictSize
             }
         }
+    }
+
+    @Synchronized fun sizeBytes(): Long {
+        ensureLoaded()
+        return totalBytes
+    }
+
+    @Synchronized fun clear(): Long {
+        ensureLoaded()
+        var freed = 0L
+        val deletedNames = HashSet<String>()
+        val root = runCatching {
+            if (!directory.exists() || !directory.isDirectory || Files.isSymbolicLink(directory.toPath())) null
+            else directory.canonicalFile.toPath()
+        }.getOrNull()
+        if (root != null) {
+            for (file in directory.listFiles().orEmpty()) {
+                val ownedRegularFile = runCatching {
+                    file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+                        file.canonicalFile.toPath().parent == root
+                }.getOrDefault(false)
+                if (!ownedRegularFile) continue
+                if (file.extension.equals("preview", ignoreCase = true) ||
+                    file.extension.equals("tmp", ignoreCase = true)
+                ) {
+                    val len = file.length()
+                    if (fileSystem.delete(file)) {
+                        freed += len
+                        deletedNames += file.name
+                    }
+                }
+            }
+        }
+        for ((key, size) in index.entries.toList()) {
+            val target = location(key)
+            if (target.name !in deletedNames && fileSystem.delete(target)) {
+                freed += size
+            }
+        }
+        index.clear()
+        totalBytes = 0L
+        return freed
     }
 
     private fun location(key: String): File {

@@ -28,12 +28,16 @@ struct ActiveFeatures {
     bool defringe = false;
     bool sharpenV2Luminance = false;
     bool analog = false;
+    bool spotHeal = false;
+    bool localMasks = false;
 
+    bool hasPreLookOps() const noexcept { return spotHeal || localMasks; }
     bool neighborhood() const noexcept { return atmosphere || basicTone; }
     // 无 GPU 后端时这些算子把整条链留在 CPU；有后端时它们开启也会让查找表改在 CPU 上执行。
     bool stagedOperatorActive() const noexcept {
         return neighborhood() || basicControls || hsl || toneControls || colorGrading || calibration ||
-            bwMixer || pointColor || selectiveColor || chromaDenoise || wavelet || effects || filmOptics || analog;
+            bwMixer || pointColor || selectiveColor || chromaDenoise || wavelet || effects || filmOptics ||
+            analog || hasPreLookOps();
     }
 };
 
@@ -50,6 +54,7 @@ struct GpuAdmissionFacts {
     ActiveFeatures features;
     bool masterCurveGpuSupported = true;
     bool channelCurvesGpuSupported = true;
+    bool localMaskCurveGpuSupported = true;
     bool c5Wavelet = false;
     bool c5WaveletGpuSupported = false;
     bool roiActive = false;

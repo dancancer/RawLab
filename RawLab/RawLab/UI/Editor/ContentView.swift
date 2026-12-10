@@ -34,6 +34,7 @@ struct ContentView: View {
     @Environment(\.locale) var localizationLocale
     @AppStorage(L10n.preferenceKey) var languagePreference = AppLanguage.system.rawValue
     @AppStorage("rawlab.adjustmentHaptics.enabled") var adjustmentHapticsEnabled = true
+    @AppStorage(EditorCoordinator.defaultPhotoMarginPreferenceKey) var defaultPhotoMargin = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -82,10 +83,19 @@ struct ContentView: View {
             }
             .sheet(isPresented: $coordinator.showingProcessingContext) { processingContextSheet }
             .sheet(isPresented: $coordinator.showingRecentPhotos, onDismiss: finishRecentPhotos) {
-                RecentPhotosView(library: photoPreviews, model: viewModel,
-                    filter: $coordinator.recentPhotoFilter, scrollID: $coordinator.recentPhotoScrollID,
+                RecentPhotosView(
+                    library: photoPreviews,
+                    model: viewModel,
+                    filter: $coordinator.recentPhotoFilter,
+                    scrollID: $coordinator.recentPhotoScrollID,
                     open: { coordinator.recentPhotoToOpen = $0; coordinator.showingRecentPhotos = false },
-                    importPhoto: { coordinator.recentImportRequested = true; coordinator.showingRecentPhotos = false })
+                    importPhoto: { coordinator.recentImportRequested = true; coordinator.showingRecentPhotos = false },
+                    protectedIdentityKeys: activeProtectedLocalCopyKeys,
+                    cleanExtraStagingAllowed: canCleanTemporaryImportStaging,
+                    isEditorBusy: editorBusy,
+                    isCameraWorkspaceActive: coordinator.showingCameraWorkspace,
+                    photoMargin: photoMarginPreferenceBinding
+                )
             }
             .alert(L10n.text("无法重新打开照片"), isPresented: Binding(get: { coordinator.recentOpenError != nil }, set: { if !$0 { coordinator.recentOpenError = nil } })) {
                 Button(L10n.text("从照片图库导入")) {
@@ -144,7 +154,7 @@ struct ContentView: View {
                     }.background(Color(.secondarySystemBackground)).accessibilityIdentifier("batch.resume")
                 }
             }
-            .navigationTitle(toolWorkspaceOpen ? (settings.isHDREditing && currentEditorTool == .film ? L10n.text("外观") : currentEditorTool.title) : viewModel.sourceDisplayName ?? "RawLab")
+            .navigationTitle(toolWorkspaceOpen ? (localMasksSelected ? L10n.text("局部蒙版") : (spotHealSelected ? L10n.text("污点修复") : (settings.isHDREditing && currentEditorTool == .film ? L10n.text("外观") : currentEditorTool.title))) : viewModel.sourceDisplayName ?? "RawLab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { editorToolbar }
             .toolbar((photoViewing.previewOnly || toolWorkspaceOpen) ? .hidden : .visible, for: .navigationBar)
@@ -161,7 +171,24 @@ struct ContentView: View {
         .tint(.yellow)
         .photosPicker(isPresented: $coordinator.showingPhotoImporter, selection: $coordinator.selectedPhotoItem,
                       matching: .images, preferredItemEncoding: .current, photoLibrary: .shared())
-        .sheet(isPresented: $coordinator.showingPrivacy) { UsagePrivacyView() }
+        .sheet(isPresented: $coordinator.showingPrivacy) {
+            IOSSettingsView(
+                photoPreviews: photoPreviews,
+                editDirectory: viewModel.editPersistence?.directory,
+                protectedIdentityKeys: activeProtectedLocalCopyKeys,
+                cleanExtraStagingAllowed: canCleanTemporaryImportStaging,
+                isEditorBusy: editorBusy,
+                isCameraWorkspaceActive: coordinator.showingCameraWorkspace,
+                externalPhotoMargin: photoMarginPreferenceBinding
+            )
+        }
+        .sheet(isPresented: $coordinator.showingAbout) {
+            NavigationStack {
+                IOSAboutView(showsDismissButton: true)
+            }
+            .preferredColorScheme(.dark)
+            .tint(.yellow)
+        }
         .sheet(isPresented: $coordinator.showingAnalogLicenseSheet) {
             IOSAnalogLicenseSheet(licenseVersion: $coordinator.analogLicenseVersion)
         }
@@ -315,6 +342,16 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             coordinator.handleScenePhaseChange(phase)
         }
+        .onChange(of: defaultPhotoMargin, initial: true) { _, margin in
+            if coordinator.photoViewing.photoMargin != margin {
+                coordinator.photoViewing.photoMargin = margin
+            }
+        }
+        .onChange(of: coordinator.photoViewing.photoMargin) { _, margin in
+            if defaultPhotoMargin != margin {
+                defaultPhotoMargin = margin
+            }
+        }
     }
 
     private func applyEditorDraftObservers<Content: View>(to content: Content) -> some View {
@@ -326,8 +363,26 @@ struct ContentView: View {
         .onChange(of: coordinator.geometryDraft) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: coordinator.lensDraft) { _, _ in coordinator.syncGeometryDraft() }
         .onChange(of: viewModel.sourceRevision) { _, _ in
+            viewModel.clearLocalMaskOverlayCache()
             coordinator.resetForNewSource()
             photoComparisonControlBounds = .zero
+        }
+        .onChange(of: coordinator.localMasksSelected) { _, active in
+            if active {
+                refreshMaskOverlayIfNeeded(interactive: false)
+            } else {
+                viewModel.clearLocalMaskOverlayCache()
+            }
+        }
+        .onChange(of: coordinator.selectedMaskLayerID) { _, _ in
+            if coordinator.maskOverlayVisible && coordinator.maskOverlaySelectedLayerOnly {
+                refreshMaskOverlayIfNeeded(interactive: false)
+            }
+        }
+        .onChange(of: workingSettings.localMaskSettings) { _, _ in
+            if coordinator.localMasksSelected && coordinator.maskOverlayVisible {
+                refreshMaskOverlayIfNeeded(interactive: isAdjustingSlider)
+            }
         }
         .onChange(of: viewModel.isBusy) { _, busy in
             if !busy, let current = viewModel.batchSelection.selection.current, current != viewModel.sourceIdentity?.key {
@@ -529,10 +584,53 @@ struct ContentView: View {
             recoverBatchExport()
         }
     }
+
+    private var activeProtectedLocalCopyKeys: Set<String> {
+        var keys = Set(viewModel.batchSelection.photos.keys)
+        if viewModel.hasImage, let currentKey = viewModel.sourceIdentity?.key {
+            keys.insert(currentKey)
+        }
+        if let batch = batchModel {
+            keys.insert(batch.job.source.identity.key)
+            for target in batch.job.targets {
+                keys.insert(target.identity.key)
+            }
+        }
+        return keys
+    }
+
+    private var canCleanTemporaryImportStaging: Bool {
+        !viewModel.hasImage && viewModel.batchSelection.photos.isEmpty && batchModel == nil && !editorBusy
+    }
+
+    private var photoMarginPreferenceBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.photoViewing.photoMargin },
+            set: { enabled in
+                coordinator.photoViewing.photoMargin = enabled
+                if defaultPhotoMargin != enabled {
+                    defaultPhotoMargin = enabled
+                }
+            }
+        )
+    }
 }
 
-private struct UsagePrivacyView: View {
+struct IOSSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var localizationLocale
+    @ObservedObject var photoPreviews: IOSPhotoPreviewLibrary
+    var editDirectory: URL?
+    var protectedIdentityKeys: Set<String> = []
+    var cleanExtraStagingAllowed = false
+    var isEditorBusy = false
+    var isCameraWorkspaceActive = false
+    var externalPhotoMargin: Binding<Bool>? = nil
+
+    @AppStorage(L10n.preferenceKey) private var languagePreference = AppLanguage.system.rawValue
+    @AppStorage("rawlab.adjustmentHaptics.enabled") private var adjustmentHapticsEnabled = true
+    @AppStorage(EditorCoordinator.defaultPhotoMarginPreferenceKey) private var storedPhotoMargin = false
+
     @ObservedObject private var usage = UsageAnalytics.shared
     @ObservedObject private var diagnostics = DiagnosticCenter.shared
     @State private var userNote = ""
@@ -542,23 +640,80 @@ private struct UsagePrivacyView: View {
     @State private var exportedZipURL: URL?
     @State private var showingZipPicker = false
     @State private var shareZipURL: URL?
+    @State private var exportedErrorLogURL: URL?
+    @State private var showingErrorLogPicker = false
+    @State private var errorLogNotice: String?
+
+    @State private var editedThumbnailBytes: Int64 = 0
+    @State private var localCopiesBytes: Int64 = 0
+    @State private var cameraStagingBytes: Int64 = 0
+    @State private var clearingCache = false
+    @State private var cacheClearedNoticeVisible = false
+
+    private var resolvedLocale: Locale {
+        Locale(identifier: AppLanguage.resolve(preference: languagePreference, preferredLanguages: Locale.preferredLanguages).rawValue)
+    }
+
+    private var shouldCleanExtraStaging: Bool {
+        cleanExtraStagingAllowed && protectedIdentityKeys.isEmpty && !isEditorBusy
+    }
+
+    private var photoMarginBinding: Binding<Bool> {
+        Binding(
+            get: { externalPhotoMargin?.wrappedValue ?? storedPhotoMargin },
+            set: { enabled in
+                storedPhotoMargin = enabled
+                externalPhotoMargin?.wrappedValue = enabled
+            }
+        )
+    }
 
     var body: some View {
+        let _ = localizationLocale
         NavigationStack {
             Form {
-                Section {
-                    Toggle(L10n.text("允许使用统计"), isOn: Binding(get: { usage.isEnabled }, set: { usage.setEnabled($0) }))
-                        .disabled(!usage.isAvailable && !usage.isEnabled)
-                        .accessibilityIdentifier("usage.consent")
-                    Text(L10n.text(usage.statusKey)).foregroundStyle(.secondary)
+                Section(L10n.text("通用")) {
+                    Picker(L10n.text("语言"), selection: $languagePreference) {
+                        ForEach(AppLanguage.allCases) { language in
+                            Text(language.nativeName).tag(language.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.language")
+
+                    Toggle(L10n.text("调整触觉反馈"), isOn: $adjustmentHapticsEnabled)
+                        .accessibilityIdentifier("settings.haptics")
+
+                    Toggle(L10n.text("照片四周留白"), isOn: photoMarginBinding)
+                        .accessibilityIdentifier("settings.photoMargin")
                 }
-                Section(L10n.text("数据与提供方")) {
+
+                Section(L10n.text("隐私与诊断")) {
+                    Toggle(
+                        L10n.text("允许使用统计"),
+                        isOn: Binding(get: { usage.isEnabled }, set: { usage.setEnabled($0) })
+                    )
+                    .disabled(!usage.isAvailable && !usage.isEnabled)
+                    .accessibilityIdentifier("usage.consent")
+
+                    Text(L10n.text(usage.statusKey))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
                     Text(L10n.text("开启后，由阿里云处理功能使用次数，数据存储在中国大陆；SDK 可能采集设备标识、设备与系统信息、网络/IP、地区及会话信息。"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Text(L10n.text("为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Text(L10n.text("不采集照片、预览、文件名、路径、EXIF 或 AI 内容。关闭后停止新采集，已发出的请求无法撤回。"))
-                    Link(L10n.text("阿里云隐私政策"), destination: URL(string: "https://terms.alicdn.com/legal-agreement/terms/privacy_policy_full/20240308104330389/20240308104330389.html")!)
-                }
-                Section(L10n.text("故障诊断与错误日志")) {
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Link(
+                        L10n.text("阿里云隐私政策"),
+                        destination: URL(string: "https://terms.alicdn.com/legal-agreement/terms/privacy_policy_full/20240308104330389/20240308104330389.html")!
+                    )
+                    .font(.footnote)
+
                     Toggle(
                         L10n.text("记录详细诊断日志"),
                         isOn: Binding(
@@ -568,7 +723,9 @@ private struct UsagePrivacyView: View {
                     )
                     .accessibilityIdentifier("diagnostics.recording")
 
-                    Text(L10n.text(diagnostics.statusSummaryKey)).foregroundStyle(.secondary)
+                    Text(L10n.text(diagnostics.statusSummaryKey))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Text(L10n.text("诊断包仅包含应用版本、系统环境、操作步骤摘要与错误代码，不包含照片内容、文件名或个人路径。"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -590,7 +747,14 @@ private struct UsagePrivacyView: View {
 
                     if let key = diagnostics.feedbackMessageKey {
                         Text(L10n.text(key))
+                            .font(.footnote)
                             .foregroundStyle(diagnostics.feedbackIsError ? Color.red : Color.secondary)
+                    }
+
+                    if let errorLogNotice {
+                        Text(errorLogNotice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
 
                     Button(L10n.text("保存到设备…")) {
@@ -628,9 +792,123 @@ private struct UsagePrivacyView: View {
                         .disabled(diagnostics.isUploading)
                         .accessibilityIdentifier("diagnostics.clear")
                     }
+
+                    Button(L10n.text("导出错误日志")) {
+                        prepareErrorLogExport()
+                    }
+                    .disabled(diagnostics.isUploading || showingZipPicker || showingErrorLogPicker || shareZipURL != nil)
+                    .accessibilityIdentifier("diagnostics.export")
+                }
+
+                Section {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("已编辑缩略图缓存"))
+                            Text(formatMegabytes(editedThumbnailBytes))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.cache.editedThumbnails.size")
+                        }
+                        Spacer(minLength: 0)
+                        Button(L10n.text("清理缓存")) {
+                            Task {
+                                clearingCache = true
+                                await photoPreviews.clearEditedPreviewCache()
+                                await refreshAllCacheSizes()
+                                clearingCache = false
+                                cacheClearedNoticeVisible = true
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(clearingCache)
+                        .accessibilityIdentifier("settings.cache.editedThumbnails.clear")
+                    }
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("本机导入副本缓存"))
+                            Text(formatMegabytes(localCopiesBytes))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.cache.localCopies.size")
+                        }
+                        Spacer(minLength: 0)
+                        Button(L10n.text("清理本机副本")) {
+                            Task {
+                                clearingCache = true
+                                await photoPreviews.clearLocalCopiesCache(
+                                    preservingIdentityKeys: protectedIdentityKeys,
+                                    extraStagingDirectory: PhotoImportFile.directory,
+                                    cleanExtraStaging: shouldCleanExtraStaging,
+                                    editDirectory: editDirectory
+                                )
+                                await refreshAllCacheSizes()
+                                clearingCache = false
+                                cacheClearedNoticeVisible = true
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(clearingCache || isEditorBusy)
+                        .accessibilityIdentifier("settings.cache.localCopies.clear")
+                    }
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("相机传输缓存"))
+                            Text(formatMegabytes(cameraStagingBytes))
+                                .font(.footnote.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.cache.cameraStaging.size")
+                        }
+                        Spacer(minLength: 0)
+                        Button(L10n.text("清理缓存")) {
+                            Task {
+                                clearingCache = true
+                                await Task.detached(priority: .utility) {
+                                    CameraOriginalStore.clearIdleStagingCache()
+                                }.value
+                                await refreshAllCacheSizes()
+                                clearingCache = false
+                                cacheClearedNoticeVisible = true
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(clearingCache || isCameraWorkspaceActive)
+                        .accessibilityIdentifier("settings.cache.cameraStaging.clear")
+                    }
+
+                    if cacheClearedNoticeVisible {
+                        Text(L10n.text("已清理缓存。"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.cache.clearedFeedback")
+                    }
+                } header: {
+                    Text(L10n.text("存储与缓存"))
+                } footer: {
+                    Text(L10n.text("清理不会删除原照片、编辑参数、预设或已导入的外观。"))
+                }
+
+                Section(L10n.text("智能助手")) {
+                    Label(L10n.text("智能修图助手（v0.18 预留）"), systemImage: "sparkles")
+                    Text(L10n.text("默认完全离线；未来开启自然语言修图建议或自定义 API Key 时在此配置，绝不上传原图。"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
+                    NavigationLink {
+                        IOSAboutView(showsDismissButton: false)
+                    } label: {
+                        Label(L10n.text("关于 RawLab"), systemImage: "info.circle")
+                    }
+                    .accessibilityIdentifier("settings.about.link")
                 }
             }
-            .navigationTitle(L10n.text("隐私设置"))
+            .navigationTitle(L10n.text("设置"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -638,11 +916,19 @@ private struct UsagePrivacyView: View {
                 }
             }
             .onAppear { diagnostics.refreshState() }
+            .task { await refreshAllCacheSizes() }
             .sheet(isPresented: $showingZipPicker, onDismiss: cleanupExportedZip) {
                 if let url = exportedZipURL {
                     FileExportPicker(urls: [url]) { saved in
                         if saved { diagnostics.recordExportSuccess() }
                         showingZipPicker = false
+                    }
+                }
+            }
+            .sheet(isPresented: $showingErrorLogPicker, onDismiss: cleanupExportedErrorLog) {
+                if let url = exportedErrorLogURL {
+                    FileExportPicker(urls: [url]) { _ in
+                        showingErrorLogPicker = false
                     }
                 }
             }
@@ -675,7 +961,56 @@ private struct UsagePrivacyView: View {
                 }
                 .preferredColorScheme(.dark)
             }
-        }.preferredColorScheme(.dark).tint(.yellow)
+        }
+        .environment(\.locale, resolvedLocale)
+        .preferredColorScheme(.dark)
+        .tint(.yellow)
+    }
+
+    private func formatMegabytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else {
+            return String(format: "%.1f MB", locale: resolvedLocale, 0.0)
+        }
+        let mb = Double(bytes) / 1_048_576.0
+        if mb < 10 {
+            return String(format: "%.2f MB", locale: resolvedLocale, mb)
+        }
+        return String(format: "%.1f MB", locale: resolvedLocale, mb)
+    }
+
+    private func refreshAllCacheSizes() async {
+        async let edited = photoPreviews.editedPreviewCacheBytes()
+        async let local = photoPreviews.localCopiesCacheBytes(
+            preservingIdentityKeys: protectedIdentityKeys,
+            extraStagingDirectory: PhotoImportFile.directory,
+            cleanExtraStaging: shouldCleanExtraStaging
+        )
+        async let camera = Task.detached(priority: .utility) { () -> Int64 in
+            guard let dir = try? CameraOriginalStore.stagingDirectory() else { return 0 }
+            return IOSPhotoPreviewLibrary.directoryByteCount(at: dir)
+        }.value
+        editedThumbnailBytes = await edited
+        localCopiesBytes = await local
+        cameraStagingBytes = await camera
+    }
+
+    private func prepareErrorLogExport() {
+        errorLogNotice = nil
+        Task {
+            do {
+                let file = try await Task.detached(priority: .utility) {
+                    try ErrorDiagnostics.app.makeExportFile()
+                }.value
+                guard let file else {
+                    errorLogNotice = L10n.text("暂无可导出的错误日志。")
+                    return
+                }
+                exportedErrorLogURL = file
+                showingErrorLogPicker = true
+            } catch {
+                errorLogNotice = L10n.text("无法导出错误日志。")
+            }
+        }
     }
 
     private func prepareZipExport(forShare: Bool) {
@@ -706,10 +1041,120 @@ private struct UsagePrivacyView: View {
         }
     }
 
+    private func cleanupExportedErrorLog() {
+        if let url = exportedErrorLogURL {
+            try? FileManager.default.removeItem(at: url)
+            exportedErrorLogURL = nil
+        }
+    }
+
     private func cleanupSharedZip() {
         if let url = shareZipURL {
             try? FileManager.default.removeItem(at: url)
             shareZipURL = nil
+        }
+    }
+}
+
+struct IOSAboutView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var localizationLocale
+    var showsDismissButton = false
+
+    private var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+    }
+
+    private static func resolveBundleIcon(bundle: Bundle = .main) -> UIImage? {
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            if let icons = bundle.infoDictionary?[key] as? [String: Any],
+               let primary = icons["CFBundlePrimaryIcon"] as? [String: Any] {
+                if let files = primary["CFBundleIconFiles"] as? [String],
+                   let iconName = files.last,
+                   let image = UIImage(named: iconName, in: bundle, compatibleWith: nil) {
+                    return image
+                }
+                if let iconName = primary["CFBundleIconName"] as? String,
+                   let image = UIImage(named: iconName, in: bundle, compatibleWith: nil) {
+                    return image
+                }
+            }
+        }
+        return UIImage(named: "AppIcon", in: bundle, compatibleWith: nil)
+    }
+
+    var body: some View {
+        let _ = localizationLocale
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    if let icon = Self.resolveBundleIcon() {
+                        Image(uiImage: icon)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                            }
+                            .accessibilityHidden(true)
+                    } else {
+                        Text("R")
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundStyle(.yellow)
+                            .frame(width: 48, height: 48)
+                            .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                            }
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("RawLab")
+                            .font(.headline)
+                        Text("v\(currentVersion)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
+                Link(destination: URL(string: "https://github.com/dancancer/RawLab")!) {
+                    HStack {
+                        Label(L10n.text("GitHub 仓库"), systemImage: "chevron.left.forwardslash.chevron.right")
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("about.github")
+
+                Link(destination: URL(string: "https://www.xiaohongshu.com/user/profile/6474b1560000000010037c8e")!) {
+                    HStack {
+                        Label(L10n.text("作者的小红书主页"), systemImage: "person.crop.circle")
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("about.xiaohongshu")
+            }
+        }
+        .navigationTitle(L10n.text("关于 RawLab"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDismissButton {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.text("完成")) { dismiss() }
+                        .accessibilityIdentifier("about.done")
+                }
+            }
         }
     }
 }

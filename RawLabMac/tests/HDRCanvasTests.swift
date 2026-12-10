@@ -3,6 +3,88 @@ import AppKit
 import SwiftUI
 import Metal
 import MetalKit
+import ObjectiveC.runtime
+
+private final class FakeMetalArch: NSObject {
+    private let rawName: NSString?
+    init(_ name: String?) {
+        self.rawName = name as NSString?
+    }
+    @objc func name() -> NSString? { rawName }
+}
+
+private class FakeArchOnlyDevice: NSObject {
+    private let archObj: AnyObject?
+    init(architecture: AnyObject?) {
+        self.archObj = architecture
+    }
+    @objc func architecture() -> AnyObject? { archObj }
+}
+
+private final class FakeTargetArchDevice: FakeArchOnlyDevice {
+    private let targetObj: AnyObject?
+    init(architecture: AnyObject?, target: AnyObject?) {
+        self.targetObj = target
+        super.init(architecture: architecture)
+    }
+    @objc func targetDeviceArchitecture() -> AnyObject? { targetObj }
+}
+
+private final class FakeScalarTargetArchDevice: FakeArchOnlyDevice {
+    @objc func targetDeviceArchitecture() -> Int { 0 }
+}
+
+private class ForwardingMTLDeviceSpy: NSObject {
+    let real: MTLDevice
+    let fakeRegistryID: UInt64
+    private let archObj: AnyObject?
+    private(set) var calledNewLibraryWithURL = false
+    private(set) var binaryArchiveDescriptorHasURL: [Bool] = []
+
+    init(real: MTLDevice, registryID: UInt64, architecture: AnyObject?) {
+        self.real = real
+        self.fakeRegistryID = registryID
+        self.archObj = architecture
+    }
+
+    @objc var registryID: UInt64 { fakeRegistryID }
+    @objc func architecture() -> AnyObject? { archObj }
+
+    @objc(newLibraryWithURL:error:)
+    func newLibrary(url: URL, error: NSErrorPointer) -> MTLLibrary? {
+        calledNewLibraryWithURL = true
+        return nil
+    }
+
+    @objc(newBinaryArchiveWithDescriptor:error:)
+    func newBinaryArchive(descriptor: MTLBinaryArchiveDescriptor, error: NSErrorPointer) -> MTLBinaryArchive? {
+        binaryArchiveDescriptorHasURL.append(descriptor.url != nil)
+        return nil
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        real
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if super.responds(to: aSelector) { return true }
+        return real.responds(to: aSelector)
+    }
+}
+
+private class TargetArchForwardingMTLDeviceSpy: ForwardingMTLDeviceSpy {
+    private let targetObj: AnyObject?
+    init(real: MTLDevice, registryID: UInt64, architecture: AnyObject?, target: AnyObject?) {
+        self.targetObj = target
+        super.init(real: real, registryID: registryID, architecture: architecture)
+    }
+    @objc func targetDeviceArchitecture() -> AnyObject? { targetObj }
+}
+
+private func registerMTLDeviceProtocolOnce() {
+    _ = class_addProtocol(ForwardingMTLDeviceSpy.self, MTLDevice.self)
+    _ = class_addProtocol(TargetArchForwardingMTLDeviceSpy.self, MTLDevice.self)
+}
 
 private final class TestLinearHDRImage: HDRLinearDisplayImage {
     let width: Int
@@ -460,5 +542,100 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                   "Stale .sdr completion after .automatic cache hit does not overwrite or redraw (calls=\(callsBeforeRelease)->\(callsAfter), draws=\(drawsBeforeRelease)->\(drawsAfter))")
         try check(HDRCanvasRenderer.compiledPipelineBuildCount == 1,
                   "HDRCanvasRenderer caches compiled Metal pipelines across canvas instances on the same device (builds=\(HDRCanvasRenderer.compiledPipelineBuildCount))")
+
+        // 6. Metal architecture guard prevents Swift nil-bridge traps and skips precompiled
+        //    metallib + binary archive on nil / empty / Unknown / nil targetDeviceArchitecture devices.
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: nil)),
+                  "nil MTLDevice.architecture is rejected without trapping")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: FakeMetalArch(nil))),
+                  "nil MTLArchitecture.name is rejected without trapping")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: FakeMetalArch(""))),
+                  "empty MTLArchitecture.name is rejected")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: FakeMetalArch("   "))),
+                  "whitespace MTLArchitecture.name is rejected")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: FakeMetalArch("Unknown"))),
+                  "Unknown MTLArchitecture.name is rejected")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: FakeMetalArch("unknown"))),
+                  "lowercase unknown MTLArchitecture.name is rejected")
+        try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(
+            FakeTargetArchDevice(architecture: FakeMetalArch("applegpu_g15s"), target: nil)),
+                  "macOS device with nil targetDeviceArchitecture is rejected")
+        try check(HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(
+            FakeTargetArchDevice(architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))),
+                  "macOS device with explicit non-nil targetDeviceArchitecture is allowed")
+        try check(HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(
+            FakeArchOnlyDevice(architecture: FakeMetalArch("applegpu_g15s"))),
+                  "device with valid architecture and no targetDeviceArchitecture selector is allowed")
+        try check(HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(
+            FakeScalarTargetArchDevice(architecture: FakeMetalArch("applegpu_g15s"))),
+                  "non-object targetDeviceArchitecture return type is ignored safely")
+
+        // End-to-end pipeline load guard verification via forwarding MTLDevice spies.
+        registerMTLDeviceProtocolOnce()
+        let prevArchiveDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
+        let tmpArchiveDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rawlab-hdr-canvas-arch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpArchiveDir, withIntermediateDirectories: true)
+        setenv("RAWLAB_METAL_ARCHIVE_DIR", tmpArchiveDir.path, 1)
+        let dummyMetallibURL = tmpArchiveDir.appendingPathComponent("HDRCanvas.metallib")
+        try Data([0x4d, 0x54, 0x4c, 0x42]).write(to: dummyMetallibURL)
+        HDRCanvasTesting.precompiledLibraryURLOverride = dummyMetallibURL
+        defer {
+            HDRCanvasTesting.precompiledLibraryURLOverride = nil
+            try? FileManager.default.removeItem(at: tmpArchiveDir)
+            if let prevArchiveDir { setenv("RAWLAB_METAL_ARCHIVE_DIR", prevArchiveDir, 1) }
+            else { unsetenv("RAWLAB_METAL_ARCHIVE_DIR") }
+        }
+
+        let guardedSpies: [(String, ForwardingMTLDeviceSpy)] = [
+            ("nil architecture", ForwardingMTLDeviceSpy(real: device, registryID: 0xDEAD_0001, architecture: nil)),
+            ("Unknown architecture", ForwardingMTLDeviceSpy(real: device, registryID: 0xDEAD_0002, architecture: FakeMetalArch("Unknown"))),
+            ("empty architecture", ForwardingMTLDeviceSpy(real: device, registryID: 0xDEAD_0003, architecture: FakeMetalArch(""))),
+            ("nil targetDeviceArchitecture", TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0004, architecture: FakeMetalArch("applegpu_g15s"), target: nil)),
+        ]
+        for (label, spy) in guardedSpies {
+            let proxyDevice = spy as! MTLDevice
+            let scratchView = HDRMTKView(frame: NSRect(x: 0, y: 0, width: 16, height: 16), device: device)
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: proxyDevice, view: scratchView)
+            try check(!spy.calledNewLibraryWithURL && spy.binaryArchiveDescriptorHasURL.isEmpty,
+                      "HDRCanvasRenderer skips makeLibrary(URL:) and makeBinaryArchive for \(label)")
+        }
+
+        let validSpy = TargetArchForwardingMTLDeviceSpy(
+            real: device,
+            registryID: 0xDEAD_0005,
+            architecture: FakeMetalArch("applegpu_g15s"),
+            target: FakeMetalArch("applegpu_g15s")
+        )
+        let validScratchView = HDRMTKView(frame: NSRect(x: 0, y: 0, width: 16, height: 16), device: device)
+        _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: validSpy as! MTLDevice, view: validScratchView)
+        let shaderValidation = ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] == "1"
+        try check(validSpy.calledNewLibraryWithURL && (shaderValidation || validSpy.binaryArchiveDescriptorHasURL == [false]),
+                  "HDRCanvasRenderer invokes makeLibrary(URL:) and new makeBinaryArchive for valid architecture")
+
+        // Also seed a placeholder archive file directly (never invoking real.makeBinaryArchive on host
+        // devices that may lack targetDeviceArchitecture, e.g. macos-26-intel VMs) so the existing-archive
+        // load call site (descriptor.url != nil) is exercised safely everywhere.
+        if !shaderValidation {
+            let seededArchiveDir = tmpArchiveDir.appendingPathComponent("seeded", isDirectory: true)
+            try FileManager.default.createDirectory(at: seededArchiveDir, withIntermediateDirectories: true)
+            setenv("RAWLAB_METAL_ARCHIVE_DIR", seededArchiveDir.path, 1)
+            let reloadValidSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0008,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            guard let seededURL = HDRCanvasRenderer.archiveURL(for: reloadValidSpy as! MTLDevice) else {
+                throw Failure.assertion("archiveURL(for:) returned nil with RAWLAB_METAL_ARCHIVE_DIR set")
+            }
+            try Data([0x4d, 0x54, 0x4c, 0x41]).write(to: seededURL)
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: reloadValidSpy as! MTLDevice, view: validScratchView)
+            try check(reloadValidSpy.binaryArchiveDescriptorHasURL == [true, false],
+                      "valid architecture attempts disk makeBinaryArchive(url!=nil) then fallback create (url==nil)")
+            let reloadGuardedSpy = ForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0009, architecture: FakeMetalArch("Unknown"))
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: reloadGuardedSpy as! MTLDevice, view: validScratchView)
+            try check(!reloadGuardedSpy.calledNewLibraryWithURL && reloadGuardedSpy.binaryArchiveDescriptorHasURL.isEmpty,
+                      "Unknown architecture skips disk makeBinaryArchive(url!=nil) and create even when archive file exists on disk")
+        }
     }
 }

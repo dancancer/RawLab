@@ -135,7 +135,270 @@ bool isLowerHex64(const std::string& value) noexcept {
 }
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
-    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u;
+    return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u || v == 20u || v == 21u || v == 22u;
+}
+
+inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
+inline constexpr uint32_t kSpotHealBlobVersion = 1u;
+
+struct BlobCursor {
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    size_t pos = 0;
+
+    size_t remaining() const noexcept { return size - pos; }
+    bool readU8(uint8_t& out) noexcept {
+        if (remaining() < 1u) return false;
+        out = data[pos++];
+        return true;
+    }
+    bool readBool(bool& out) noexcept {
+        uint8_t v = 0;
+        if (!readU8(v) || v > 1u) return false;
+        out = v != 0u;
+        return true;
+    }
+    bool readU32(uint32_t& out) noexcept {
+        if (remaining() < 4u) return false;
+        out = readU32LE(data + pos);
+        pos += 4u;
+        return true;
+    }
+    bool readF32(float& out) noexcept {
+        if (remaining() < 4u) return false;
+        const float v = readF32LE(data + pos);
+        pos += 4u;
+        if (!std::isfinite(v)) return false;
+        out = normalizeSignedZero(v);
+        return true;
+    }
+    bool readF64(double& out) noexcept {
+        if (remaining() < 8u) return false;
+        const double v = readF64LE(data + pos);
+        pos += 8u;
+        if (!std::isfinite(v)) return false;
+        out = normalizeSignedZero(v);
+        return true;
+    }
+    bool readLabel(std::string& out, size_t maxBytes) {
+        uint32_t len = 0;
+        if (!readU32(len) || len > maxBytes || remaining() < len) return false;
+        std::string tmp(reinterpret_cast<const char*>(data + pos), len);
+        pos += len;
+        if (!validLocalEditUtf8(tmp, maxBytes)) return false;
+        out = std::move(tmp);
+        return true;
+    }
+};
+
+void writeLabel(std::vector<uint8_t>& buf, const std::string& s) {
+    writeU32LE(buf, static_cast<uint32_t>(s.size()));
+    if (!s.empty()) {
+        buf.insert(buf.end(), s.begin(), s.end());
+    }
+}
+
+bool decodeLocalMasksBlob(const uint8_t* payload, size_t len, LocalMaskStackOptions& out) {
+    BlobCursor cur{payload, len, 0};
+    uint32_t blobVer = 0;
+    uint32_t layerCount = 0;
+    if (!cur.readU32(blobVer) || blobVer != kLocalMasksBlobVersion ||
+        !cur.readU32(layerCount) || layerCount > kLocalMaskMaxLayers) {
+        return false;
+    }
+    LocalMaskStackOptions parsed{};
+    parsed.layers.reserve(layerCount);
+    size_t totalBrushPoints = 0;
+
+    for (uint32_t li = 0; li < layerCount; ++li) {
+        LocalMaskLayer layer{};
+        uint8_t flags = 0;
+        uint32_t compCount = 0;
+        if (!cur.readLabel(layer.id, kLocalMaskMaxIdBytes) ||
+            !cur.readLabel(layer.name, kLocalMaskMaxNameBytes) ||
+            !cur.readU8(flags) || (flags & ~0x03u) != 0u ||
+            !cur.readF32(layer.amount) ||
+            !cur.readU32(compCount) || compCount > kLocalMaskMaxComponentsPerLayer) {
+            return false;
+        }
+        layer.enabled = (flags & 0x01u) != 0u;
+        layer.inverted = (flags & 0x02u) != 0u;
+        layer.components.reserve(compCount);
+
+        for (uint32_t ci = 0; ci < compCount; ++ci) {
+            MaskComponent comp{};
+            uint32_t kindRaw = 0;
+            uint32_t opRaw = 0;
+            uint8_t cflags = 0;
+            if (!cur.readLabel(comp.id, kLocalMaskMaxIdBytes) ||
+                !cur.readU32(kindRaw) || kindRaw > static_cast<uint32_t>(MaskComponentKind::LowSatProtect) ||
+                !cur.readU32(opRaw) || opRaw > static_cast<uint32_t>(MaskBooleanOp::Intersect) ||
+                !cur.readU8(cflags) || (cflags & ~0x03u) != 0u ||
+                !cur.readF32(comp.opacity)) {
+                return false;
+            }
+            comp.kind = static_cast<MaskComponentKind>(kindRaw);
+            comp.op = static_cast<MaskBooleanOp>(opRaw);
+            comp.enabled = (cflags & 0x01u) != 0u;
+            comp.inverted = (cflags & 0x02u) != 0u;
+
+            switch (comp.kind) {
+                case MaskComponentKind::LinearGradient:
+                    if (!cur.readF32(comp.linear.start.x) || !cur.readF32(comp.linear.start.y) ||
+                        !cur.readF32(comp.linear.end.x) || !cur.readF32(comp.linear.end.y) ||
+                        !cur.readF32(comp.linear.feather)) {
+                        return false;
+                    }
+                    break;
+                case MaskComponentKind::RadialGradient:
+                    if (!cur.readF32(comp.radial.center.x) || !cur.readF32(comp.radial.center.y) ||
+                        !cur.readF32(comp.radial.radiusX) || !cur.readF32(comp.radial.radiusY) ||
+                        !cur.readF32(comp.radial.rotationDeg) || !cur.readF32(comp.radial.feather) ||
+                        !cur.readF32(comp.radial.midpoint)) {
+                        return false;
+                    }
+                    break;
+                case MaskComponentKind::Brush: {
+                    uint32_t strokeCount = 0;
+                    if (!cur.readU32(strokeCount) || strokeCount > kLocalMaskMaxStrokesPerBrush) {
+                        return false;
+                    }
+                    comp.brush.strokes.reserve(strokeCount);
+                    for (uint32_t si = 0; si < strokeCount; ++si) {
+                        BrushStroke bs{};
+                        uint8_t sflags = 0;
+                        uint32_t ptCount = 0;
+                        if (!cur.readF32(bs.radius) || !cur.readF32(bs.feather) ||
+                            !cur.readF32(bs.flow) || !cur.readF32(bs.density) ||
+                            !cur.readU8(sflags) || (sflags & ~0x03u) != 0u ||
+                            !cur.readU32(ptCount) || ptCount == 0u || ptCount > kLocalMaskMaxPointsPerStroke) {
+                            return false;
+                        }
+                        if (ptCount > kLocalMaskMaxTotalBrushPoints - totalBrushPoints ||
+                            cur.remaining() < static_cast<size_t>(ptCount) * 8u) {
+                            return false;
+                        }
+                        totalBrushPoints += ptCount;
+                        bs.autoMask = (sflags & 0x01u) != 0u;
+                        bs.erase = (sflags & 0x02u) != 0u;
+                        bs.points.reserve(ptCount);
+                        for (uint32_t pi = 0; pi < ptCount; ++pi) {
+                            MaskPoint pt{};
+                            if (!cur.readF32(pt.x) || !cur.readF32(pt.y)) return false;
+                            bs.points.push_back(pt);
+                        }
+                        comp.brush.strokes.push_back(std::move(bs));
+                    }
+                    break;
+                }
+                case MaskComponentKind::LuminanceRange:
+                    if (!cur.readF32(comp.luminanceRange.low) || !cur.readF32(comp.luminanceRange.high) ||
+                        !cur.readF32(comp.luminanceRange.lowFeather) || !cur.readF32(comp.luminanceRange.highFeather)) {
+                        return false;
+                    }
+                    break;
+                case MaskComponentKind::ColorRange:
+                    if (!cur.readF32(comp.colorRange.srcHue) || !cur.readF32(comp.colorRange.srcSaturation) ||
+                        !cur.readF32(comp.colorRange.srcLuminance) || !cur.readF32(comp.colorRange.range) ||
+                        !cur.readF32(comp.colorRange.hueRange) || !cur.readF32(comp.colorRange.satRange) ||
+                        !cur.readF32(comp.colorRange.lumRange)) {
+                        return false;
+                    }
+                    break;
+                case MaskComponentKind::LowSatProtect:
+                    if (!cur.readF32(comp.lowSatProtect.threshold) ||
+                        !cur.readF32(comp.lowSatProtect.feather) ||
+                        !cur.readF32(comp.lowSatProtect.strength)) {
+                        return false;
+                    }
+                    break;
+            }
+            layer.components.push_back(std::move(comp));
+        }
+
+        auto& adj = layer.adjustments;
+        uint32_t curveMode = 0;
+        uint32_t curveCount = 0;
+        if (!cur.readF32(adj.exposureEv) || !cur.readF32(adj.contrast) ||
+            !cur.readF32(adj.highlights) || !cur.readF32(adj.shadows) ||
+            !cur.readF32(adj.blackPoint) || !cur.readF32(adj.whitePoint) ||
+            !cur.readF32(adj.temperature) || !cur.readF32(adj.tint) ||
+            !cur.readF32(adj.saturation) || !cur.readF32(adj.hueShift) ||
+            !cur.readF32(adj.texture) || !cur.readF32(adj.clarity) ||
+            !cur.readF32(adj.dehaze) || !cur.readF32(adj.sharpening) ||
+            !cur.readF32(adj.denoise) ||
+            !cur.readU32(curveMode) || curveMode > 1u ||
+            !cur.readU32(curveCount) || curveCount > kToneCurveMaxPoints) {
+            return false;
+        }
+        adj.toneCurve.mode = static_cast<ToneCurveMode>(curveMode);
+        adj.toneCurve.count = curveCount;
+        if (adj.toneCurve.mode == ToneCurveMode::Legacy && curveCount != 0u) return false;
+        if (cur.remaining() < static_cast<size_t>(curveCount) * 16u) return false;
+        for (uint32_t pi = 0; pi < curveCount; ++pi) {
+            if (!cur.readF64(adj.toneCurve.points[pi].x) || !cur.readF64(adj.toneCurve.points[pi].y)) {
+                return false;
+            }
+        }
+        parsed.layers.push_back(std::move(layer));
+    }
+
+    if (cur.remaining() != 0u || !parsed.valid()) return false;
+    out = std::move(parsed);
+    return true;
+}
+
+bool decodeSpotHealBlob(const uint8_t* payload, size_t len, SpotHealOptions& out) {
+    BlobCursor cur{payload, len, 0};
+    uint32_t blobVer = 0;
+    uint32_t itemCount = 0;
+    if (!cur.readU32(blobVer) || blobVer != kSpotHealBlobVersion ||
+        !cur.readU32(itemCount) || itemCount > kSpotHealMaxItems) {
+        return false;
+    }
+    SpotHealOptions parsed{};
+    parsed.items.reserve(itemCount);
+    size_t totalPoints = 0;
+
+    for (uint32_t i = 0; i < itemCount; ++i) {
+        SpotHealItem item{};
+        uint8_t modeRaw = 0;
+        uint8_t shapeRaw = 0;
+        uint8_t srcModeRaw = 0;
+        bool enabled = true;
+        uint32_t ptCount = 0;
+        if (!cur.readLabel(item.id, kSpotHealMaxIdBytes) ||
+            !cur.readU8(modeRaw) || modeRaw > 1u ||
+            !cur.readU8(shapeRaw) || shapeRaw > 1u ||
+            !cur.readU8(srcModeRaw) || srcModeRaw > 1u ||
+            !cur.readBool(enabled) ||
+            !cur.readF32(item.radius) || !cur.readF32(item.feather) || !cur.readF32(item.opacity) ||
+            !cur.readF32(item.target.x) || !cur.readF32(item.target.y) ||
+            !cur.readF32(item.source.x) || !cur.readF32(item.source.y) ||
+            !cur.readU32(ptCount) || ptCount > kSpotHealMaxPointsPerStroke) {
+            return false;
+        }
+        item.mode = static_cast<SpotHealMode>(modeRaw);
+        item.shape = static_cast<SpotHealShape>(shapeRaw);
+        item.sourceMode = static_cast<SpotHealSourceMode>(srcModeRaw);
+        item.enabled = enabled;
+        if (ptCount > kSpotHealMaxTotalPoints - totalPoints ||
+            cur.remaining() < static_cast<size_t>(ptCount) * 8u) {
+            return false;
+        }
+        totalPoints += ptCount;
+        item.points.reserve(ptCount);
+        for (uint32_t pi = 0; pi < ptCount; ++pi) {
+            SpotHealPoint pt{};
+            if (!cur.readF32(pt.x) || !cur.readF32(pt.y)) return false;
+            item.points.push_back(pt);
+        }
+        parsed.items.push_back(std::move(item));
+    }
+
+    if (cur.remaining() != 0u || !parsed.valid()) return false;
+    out = std::move(parsed);
+    return true;
 }
 
 CanonicalEditState makeCanonicalDefaults(FrameMode mode) {
@@ -301,6 +564,132 @@ void FrameBuilder::addBwMixer(const BwMixerOptions& bw) {
     buf.reserve(32u);
     for (float w : bw.weights) writeF32LE(buf, w);
     addBlob(Tag::BwMixer, buf.data(), buf.size());
+}
+
+void FrameBuilder::addLocalMasks(const LocalMaskStackOptions& localMasks) {
+    std::vector<uint8_t> buf;
+    writeU32LE(buf, kLocalMasksBlobVersion);
+    writeU32LE(buf, static_cast<uint32_t>(localMasks.layers.size()));
+    for (const auto& layer : localMasks.layers) {
+        writeLabel(buf, layer.id);
+        writeLabel(buf, layer.name);
+        const uint8_t flags = (layer.enabled ? 0x01u : 0u) | (layer.inverted ? 0x02u : 0u);
+        buf.push_back(flags);
+        writeF32LE(buf, layer.amount);
+        writeU32LE(buf, static_cast<uint32_t>(layer.components.size()));
+        for (const auto& comp : layer.components) {
+            writeLabel(buf, comp.id);
+            writeU32LE(buf, static_cast<uint32_t>(comp.kind));
+            writeU32LE(buf, static_cast<uint32_t>(comp.op));
+            const uint8_t cflags = (comp.enabled ? 0x01u : 0u) | (comp.inverted ? 0x02u : 0u);
+            buf.push_back(cflags);
+            writeF32LE(buf, comp.opacity);
+            switch (comp.kind) {
+                case MaskComponentKind::LinearGradient:
+                    writeF32LE(buf, comp.linear.start.x);
+                    writeF32LE(buf, comp.linear.start.y);
+                    writeF32LE(buf, comp.linear.end.x);
+                    writeF32LE(buf, comp.linear.end.y);
+                    writeF32LE(buf, comp.linear.feather);
+                    break;
+                case MaskComponentKind::RadialGradient:
+                    writeF32LE(buf, comp.radial.center.x);
+                    writeF32LE(buf, comp.radial.center.y);
+                    writeF32LE(buf, comp.radial.radiusX);
+                    writeF32LE(buf, comp.radial.radiusY);
+                    writeF32LE(buf, comp.radial.rotationDeg);
+                    writeF32LE(buf, comp.radial.feather);
+                    writeF32LE(buf, comp.radial.midpoint);
+                    break;
+                case MaskComponentKind::Brush:
+                    writeU32LE(buf, static_cast<uint32_t>(comp.brush.strokes.size()));
+                    for (const auto& bs : comp.brush.strokes) {
+                        writeF32LE(buf, bs.radius);
+                        writeF32LE(buf, bs.feather);
+                        writeF32LE(buf, bs.flow);
+                        writeF32LE(buf, bs.density);
+                        const uint8_t sflags = (bs.autoMask ? 0x01u : 0u) | (bs.erase ? 0x02u : 0u);
+                        buf.push_back(sflags);
+                        writeU32LE(buf, static_cast<uint32_t>(bs.points.size()));
+                        for (const auto& pt : bs.points) {
+                            writeF32LE(buf, pt.x);
+                            writeF32LE(buf, pt.y);
+                        }
+                    }
+                    break;
+                case MaskComponentKind::LuminanceRange:
+                    writeF32LE(buf, comp.luminanceRange.low);
+                    writeF32LE(buf, comp.luminanceRange.high);
+                    writeF32LE(buf, comp.luminanceRange.lowFeather);
+                    writeF32LE(buf, comp.luminanceRange.highFeather);
+                    break;
+                case MaskComponentKind::ColorRange:
+                    writeF32LE(buf, comp.colorRange.srcHue);
+                    writeF32LE(buf, comp.colorRange.srcSaturation);
+                    writeF32LE(buf, comp.colorRange.srcLuminance);
+                    writeF32LE(buf, comp.colorRange.range);
+                    writeF32LE(buf, comp.colorRange.hueRange);
+                    writeF32LE(buf, comp.colorRange.satRange);
+                    writeF32LE(buf, comp.colorRange.lumRange);
+                    break;
+                case MaskComponentKind::LowSatProtect:
+                    writeF32LE(buf, comp.lowSatProtect.threshold);
+                    writeF32LE(buf, comp.lowSatProtect.feather);
+                    writeF32LE(buf, comp.lowSatProtect.strength);
+                    break;
+            }
+        }
+        const auto& adj = layer.adjustments;
+        writeF32LE(buf, adj.exposureEv);
+        writeF32LE(buf, adj.contrast);
+        writeF32LE(buf, adj.highlights);
+        writeF32LE(buf, adj.shadows);
+        writeF32LE(buf, adj.blackPoint);
+        writeF32LE(buf, adj.whitePoint);
+        writeF32LE(buf, adj.temperature);
+        writeF32LE(buf, adj.tint);
+        writeF32LE(buf, adj.saturation);
+        writeF32LE(buf, adj.hueShift);
+        writeF32LE(buf, adj.texture);
+        writeF32LE(buf, adj.clarity);
+        writeF32LE(buf, adj.dehaze);
+        writeF32LE(buf, adj.sharpening);
+        writeF32LE(buf, adj.denoise);
+        writeU32LE(buf, static_cast<uint32_t>(adj.toneCurve.mode));
+        const uint32_t cnt = adj.toneCurve.mode == ToneCurveMode::Custom ? adj.toneCurve.count : 0u;
+        writeU32LE(buf, cnt);
+        for (uint32_t pi = 0; pi < cnt && pi < kToneCurveMaxPoints; ++pi) {
+            writeF64LE(buf, adj.toneCurve.points[pi].x);
+            writeF64LE(buf, adj.toneCurve.points[pi].y);
+        }
+    }
+    addBlob(Tag::LocalMasks, buf.data(), buf.size());
+}
+
+void FrameBuilder::addSpotHeal(const SpotHealOptions& spotHeal) {
+    std::vector<uint8_t> buf;
+    writeU32LE(buf, kSpotHealBlobVersion);
+    writeU32LE(buf, static_cast<uint32_t>(spotHeal.items.size()));
+    for (const auto& item : spotHeal.items) {
+        writeLabel(buf, item.id);
+        buf.push_back(static_cast<uint8_t>(item.mode));
+        buf.push_back(static_cast<uint8_t>(item.shape));
+        buf.push_back(static_cast<uint8_t>(item.sourceMode));
+        buf.push_back(item.enabled ? 1u : 0u);
+        writeF32LE(buf, item.radius);
+        writeF32LE(buf, item.feather);
+        writeF32LE(buf, item.opacity);
+        writeF32LE(buf, item.target.x);
+        writeF32LE(buf, item.target.y);
+        writeF32LE(buf, item.source.x);
+        writeF32LE(buf, item.source.y);
+        writeU32LE(buf, static_cast<uint32_t>(item.points.size()));
+        for (const auto& pt : item.points) {
+            writeF32LE(buf, pt.x);
+            writeF32LE(buf, pt.y);
+        }
+    }
+    addBlob(Tag::SpotHeal, buf.data(), buf.size());
 }
 
 void FrameBuilder::addWavelet(const WaveletDenoiseOptions& wavelet) {
@@ -469,6 +858,12 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
         fb.addF32(Tag::DefringePurpleHue, state.defringe.purpleHue);
         fb.addF32(Tag::DefringeGreenAmount, state.defringe.greenAmount);
         fb.addF32(Tag::DefringeGreenHue, state.defringe.greenHue);
+        if (!state.localMasks.isDefault()) {
+            fb.addLocalMasks(state.localMasks);
+        }
+        if (!state.spotHeal.isDefault()) {
+            fb.addSpotHeal(state.spotHeal);
+        }
     } else {
         fb.addU32(Tag::HdrProcessingVersion, state.hdr.processingVersion);
         uint32_t inputTypeCode = 0;
@@ -584,7 +979,7 @@ bool decodeEditStateBinaryFrame(
         ? committedState
         : makeCanonicalDefaults(mode);
 
-    std::bitset<0x0900> seenTags;
+    std::bitset<0x0B00> seenTags;
     bool sawSchemaVersion = false;
     bool sawHdrProcessingVersion = false;
     bool sawHdrInputType = false;
@@ -672,7 +1067,7 @@ bool decodeEditStateBinaryFrame(
         const Tag t = static_cast<Tag>(tag);
 
         // Enforce strict SDR vs HDR tag separation.
-        if (!isHdr && tag >= 0x0700u) {
+        if (!isHdr && tag >= 0x0700u && tag <= 0x081Fu) {
             return fail("HDR-only tag rejected in SDR frame");
         }
         if (isHdr) {
@@ -687,7 +1082,8 @@ bool decodeEditStateBinaryFrame(
                 (tag >= 0x0330u && tag <= 0x033Bu) ||
                 (tag >= 0x0408u && tag <= 0x0416u) ||
                 (tag >= 0x0500u && tag <= 0x0508u) ||
-                (tag >= 0x0610u && tag <= 0x0618u);
+                (tag >= 0x0610u && tag <= 0x0618u) ||
+                (tag >= 0x0A00u && tag <= 0x0A1Fu);
             if (sdrOnly) {
                 return fail("SDR-only tag rejected in HDR frame");
             }
@@ -1589,6 +1985,32 @@ bool decodeEditStateBinaryFrame(
                 if (!validProcessingVersion(pv)) return fail("Out-of-range camera_development processing_version");
                 candidate.hdr.cameraDevelopment.hasProcessingVersion = true;
                 candidate.hdr.cameraDevelopment.processingVersion = pv;
+            }
+            break;
+        }
+        case Tag::LocalMasks: {
+            if (!expectType(ValueType::Blob, true)) return fail("Invalid TAG_LOCAL_MASKS");
+            if (isNull) {
+                candidate.localMasks.layers.clear();
+            } else {
+                LocalMaskStackOptions parsedMasks{};
+                if (!decodeLocalMasksBlob(payload, valueLen, parsedMasks)) {
+                    return fail("Invalid TAG_LOCAL_MASKS payload");
+                }
+                candidate.localMasks = std::move(parsedMasks);
+            }
+            break;
+        }
+        case Tag::SpotHeal: {
+            if (!expectType(ValueType::Blob, true)) return fail("Invalid TAG_SPOT_HEAL");
+            if (isNull) {
+                candidate.spotHeal.items.clear();
+            } else {
+                SpotHealOptions parsedHeal{};
+                if (!decodeSpotHealBlob(payload, valueLen, parsedHeal)) {
+                    return fail("Invalid TAG_SPOT_HEAL payload");
+                }
+                candidate.spotHeal = std::move(parsedHeal);
             }
             break;
         }

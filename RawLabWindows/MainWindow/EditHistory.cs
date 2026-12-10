@@ -67,6 +67,7 @@ public partial class MainWindow
         var restoredLook = saved.Edit is { } edit ? ResolveLook(edit) : null;
         documentController.Settings = restored;
         documentController.Lut = restoredLook;
+        InvalidateMaskOverlayCache();
         ResetAITask();
         if (inspectorController.EnsureLookEntryForPath(documentController.Lut))
             BuildFilms();

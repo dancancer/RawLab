@@ -1605,6 +1605,313 @@ void testLargeStoreBridgeO1IncrementalSyncAndBackup() {
     assert(verifyStore->getEdit("/Synthetic/Photo_299.DNG", false, e299));
 }
 
+void testWave2LocalMasksSpotHealPersistenceAndUnknownSlices() {
+    const Json sampleMasks = {
+        {"version", 1},
+        {"masks", Json::array({
+            {
+                {"id", "mask-1"},
+                {"name", "Sky"},
+                {"enabled", true},
+                {"inverted", false},
+                {"amount", 1.0},
+                {"op", 0},
+                {"opacity", 1.0},
+                {"auto_mask", false},
+                {"erase", false},
+                {"feather", 0.5},
+                {"exposure", 0.35},
+            }
+        })},
+    };
+    const Json sampleHeal = {
+        {"version", 1},
+        {"ops", Json::array({
+            {
+                {"id", "heal-1"},
+                {"kind", "heal"},
+                {"mode", "manual"},
+                {"feather", 0.25},
+                {"opacity", 1.0},
+                {"source_x", 0.2},
+                {"source_y", 0.3},
+                {"strokes", Json::array({{{"x", 0.5}, {"y", 0.5}, {"radius", 0.02}}})},
+            }
+        })},
+    };
+
+    // 1. Apple (macOS) & Android runtime upsertEdit: keeps localMasks/spotHeal/schemaVersion in
+    // canonical state, preserves futureV23Key alongside new unknown settings, and strips stale
+    // Wave 2 keys on clear without resurrection.
+    for (StorePlatform plat : {StorePlatform::MacOS, StorePlatform::IOS, StorePlatform::Android}) {
+        TempDirGuard guard("rawlab-sqlite-wave2-apple-android");
+        const auto dataDir = guard.dir / "data";
+        auto store = EditStoreSqlite::open(dataDir, plat);
+        const std::string key = (plat == StorePlatform::Android)
+            ? "content://media/external/wave2_1"
+            : "/Photos/Wave2.ARW";
+
+        const Json initialRec = {
+            {"identity", {{"path", key}, {"size", 1024}}},
+            {"state", {
+                {"filmID", "builtin:provia"},
+                {"masterRecipeID", nullptr},
+                {"settings", {
+                    {"settingsVersion", 2},
+                    {"exposure", 0.25},
+                    {"localMasks", sampleMasks},
+                    {"spotHeal", sampleHeal},
+                    {"schemaVersion", 22},
+                    {"futureV24Key", "new-unk"},
+                }},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"futureV23Key", 123},
+                    {"localMasks", {{"version", 1}, {"masks", Json::array({{{"id", "stale"}}})}}},
+                    {"spotHeal", {{"version", 1}, {"ops", Json::array()}}},
+                    {"schemaVersion", 22},
+                }},
+            }},
+        };
+        store->upsertEdit(key, initialRec.dump());
+
+        EditRecordEntry e1;
+        assert(store->getEdit(key, false, e1));
+        const Json st1 = Json::parse(e1.canonicalStateJson).at("settings");
+        assert(st1.at("localMasks") == sampleMasks);
+        assert(st1.at("spotHeal") == sampleHeal);
+        assert(st1.at("schemaVersion") == 22);
+
+        const Json unk1 = Json::parse(e1.unknownSlicesJson);
+        assert(unk1.at("settings").at("futureV23Key") == 123);
+        assert(unk1.at("settings").at("futureV24Key") == "new-unk");
+        assert(!unk1.at("settings").contains("localMasks"));
+        assert(!unk1.at("settings").contains("spotHeal"));
+        assert(!unk1.at("settings").contains("schemaVersion"));
+
+        // Simulate clearing localMasks/spotHeal to null while passing legacy stale unknown_slices back
+        const Json clearedNullRec = {
+            {"identity", {{"path", key}, {"size", 1024}}},
+            {"state", {
+                {"filmID", "builtin:provia"},
+                {"masterRecipeID", nullptr},
+                {"settings", {
+                    {"settingsVersion", 2},
+                    {"exposure", 0.25},
+                    {"localMasks", nullptr},
+                    {"spotHeal", nullptr},
+                    {"schemaVersion", nullptr},
+                }},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"futureV23Key", 123},
+                    {"localMasks", sampleMasks},
+                    {"spotHeal", sampleHeal},
+                    {"schemaVersion", 22},
+                }},
+            }},
+        };
+        store->upsertEdit(key, clearedNullRec.dump());
+
+        EditRecordEntry e2;
+        assert(store->getEdit(key, false, e2));
+        const Json st2 = Json::parse(e2.canonicalStateJson).at("settings");
+        assert(!st2.contains("localMasks"));
+        assert(!st2.contains("spotHeal"));
+        assert(!st2.contains("schemaVersion"));
+        const Json unk2 = Json::parse(e2.unknownSlicesJson);
+        assert(unk2.at("settings").at("futureV23Key") == 123);
+        assert(!unk2.at("settings").contains("localMasks"));
+        assert(!unk2.at("settings").contains("spotHeal"));
+        assert(!unk2.at("settings").contains("schemaVersion"));
+
+        // If unknown_slices.settings ONLY had stale Wave 2 keys when omitted-cleared, erase "settings" cleanly.
+        const Json clearedOmittedRec = {
+            {"identity", {{"path", key}, {"size", 1024}}},
+            {"state", {
+                {"filmID", "builtin:provia"},
+                {"masterRecipeID", nullptr},
+                {"settings", {
+                    {"settingsVersion", 2},
+                    {"exposure", 0.1},
+                }},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"localMasks", sampleMasks},
+                    {"spotHeal", sampleHeal},
+                    {"schemaVersion", 22},
+                }},
+            }},
+        };
+        store->upsertEdit(key, clearedOmittedRec.dump());
+
+        EditRecordEntry e3;
+        assert(store->getEdit(key, false, e3));
+        const Json st3 = Json::parse(e3.canonicalStateJson).at("settings");
+        assert(!st3.contains("localMasks"));
+        assert(!st3.contains("spotHeal"));
+        const Json unk3 = Json::parse(e3.unknownSlicesJson);
+        assert(!unk3.contains("settings"));
+    }
+
+    // 2. Android edits.properties v3 migration: localMasks/spotHeal/schemaVersion stay in
+    // canonical state and do NOT pollute unknown_slices.settings.
+    {
+        TempDirGuard guard("rawlab-sqlite-wave2-android-props");
+        const auto dataDir = guard.dir / "data";
+        const std::string photoId = "content://media/external/wave2_props";
+        const Json v3Settings = {
+            {"film", "builtin:provia"},
+            {"strength", 1.0},
+            {"exposure", 0.3},
+            {"exposureMode", 0},
+            {"highlights", 0.0},
+            {"shadows", 0.0},
+            {"contrast", 1.0},
+            {"toneCurve", 0.0},
+            {"saturation", 1.0},
+            {"sharpening", 0.0},
+            {"customWb", false},
+            {"temperature", 6500.0},
+            {"tint", 0.0},
+            {"recipeID", nullptr},
+            {"displayChromaDenoise", 0},
+            {"hsl", std::vector<double>(24, 0.0)},
+            {"tone", {{"blackPoint", 0.0}, {"whitePoint", 0.0}, {"vibrance", 0.0}}},
+            {"denoise", {{"enabled", false}, {"luma", 0.0}, {"chroma", 46.0}, {"coarse", 50.0}}},
+            {"effects", {{"vignetteAmount", 0.0}, {"vignetteMidpoint", 50.0}, {"vignetteRoundness", 0.0}, {"vignetteFeather", 50.0}, {"vignetteHighlights", 0.0}, {"grainAmount", 0.0}, {"grainSize", 25.0}, {"grainRoughness", 50.0}}},
+            {"lens", {{"distortion", false}, {"tca", false}, {"autoCrop", true}, {"manual", false}, {"profileId", nullptr}}},
+            {"geometry", {{"cropX", 0.0}, {"cropY", 0.0}, {"cropWidth", 1.0}, {"cropHeight", 1.0}, {"quarterTurns", 0}, {"flipHorizontal", false}, {"flipVertical", false}, {"straightenDegrees", 0.0}, {"perspectiveHorizontal", 0.0}, {"perspectiveVertical", 0.0}}},
+            {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+            {"localMasks", sampleMasks},
+            {"spotHeal", sampleHeal},
+            {"schemaVersion", 22},
+            {"futureV23Key", 123},
+        };
+        const Json envelope = {
+            {"format", "photo_edit"},
+            {"version", 3},
+            {"settings", v3Settings},
+        };
+        const std::string props = "format.version=1\nrecord." + base64UrlNoPad(photoId) +
+            ".values=v3:" + envelope.dump() + "\n";
+        writeRaw(dataDir / "Edits" / "edits.properties", props);
+
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
+        EditRecordEntry e;
+        assert(store->getEdit(photoId, false, e));
+        const Json st = Json::parse(e.canonicalStateJson).at("settings");
+        assert(st.at("localMasks") == sampleMasks);
+        assert(st.at("spotHeal") == sampleHeal);
+        assert(st.at("schemaVersion") == 22);
+        const Json unk = Json::parse(e.unknownSlicesJson);
+        assert(unk.at("settings").at("futureV23Key") == 123);
+        assert(!unk.at("settings").contains("localMasks"));
+        assert(!unk.at("settings").contains("spotHeal"));
+        assert(!unk.at("settings").contains("schemaVersion"));
+    }
+
+    // 3. Windows StorePlatform::Windows round-trip (upsertEdit + fallback reconstruction)
+    {
+        TempDirGuard guard("rawlab-sqlite-wave2-windows");
+        const auto dataDir = guard.dir / "data";
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+
+        const std::string winKey = "C:\\Photos\\Wave2Win.ARW";
+        const Json winRec = {
+            {"Identity", {{"Path", winKey}, {"Length", 2048}}},
+            {"Look", "builtin:astia"},
+            {"Settings", {
+                {"SettingsVersion", 2},
+                {"Values", Json::array({1.0, 0.2, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                {"ExposureMode", 0},
+                {"CameraWhiteBalance", true},
+                {"LocalMasks", sampleMasks},
+                {"SpotHeal", sampleHeal},
+                {"SchemaVersion", 22},
+                {"FutureWinV24", "win-unk"},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"futureV23Key", 123},
+                    {"LocalMasks", {{"version", 1}, {"masks", Json::array({{{"id", "stale"}}})}}},
+                    {"SpotHeal", {{"version", 1}, {"ops", Json::array()}}},
+                    {"SchemaVersion", 22},
+                }},
+            }},
+        };
+        store->upsertEdit(winKey, winRec.dump());
+
+        EditRecordEntry e;
+        assert(store->getEdit("c:\\photos\\wave2win.arw", false, e));
+        const Json st = Json::parse(e.canonicalStateJson).at("settings");
+        assert(st.at("localMasks") == sampleMasks);
+        assert(st.at("spotHeal") == sampleHeal);
+        assert(st.at("schemaVersion") == 22);
+        const Json unk = Json::parse(e.unknownSlicesJson);
+        assert(unk.at("settings").at("futureV23Key") == 123);
+        assert(unk.at("settings").at("FutureWinV24") == "win-unk");
+        assert(!unk.at("settings").contains("LocalMasks"));
+        assert(!unk.at("settings").contains("SpotHeal"));
+        assert(!unk.at("settings").contains("SchemaVersion"));
+
+        // Verify Windows fallback reconstruction via syncEditWithJsonBridge (no raw_bridge_slice)
+        store->syncEditWithJsonBridge(true, "c:\\photos\\wave2win.arw",
+            [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+                assert(ctx.existingRecordJson.has_value());
+                const Json existing = Json::parse(*ctx.existingRecordJson);
+                const Json& existingSettings = existing.at("Settings");
+                assert(existingSettings.at("LocalMasks") == sampleMasks);
+                assert(existingSettings.at("SpotHeal") == sampleHeal);
+                assert(existingSettings.at("SchemaVersion") == 22);
+
+                EditStoreSqlite::EditSyncBridgeUpdate upd;
+                upd.identityJson = existing.at("Identity").dump();
+                upd.canonicalStateJson = e.canonicalStateJson;
+                upd.rawRecordSlice = existing.dump();
+                upd.updatedAtMs = 1700000012345LL;
+                return upd;
+            });
+
+        // Verify clear on Windows strips stale Wave 2 keys while preserving futureV23Key
+        const Json winCleared = {
+            {"Identity", {{"Path", winKey}, {"Length", 2048}}},
+            {"Look", "builtin:astia"},
+            {"Settings", {
+                {"SettingsVersion", 2},
+                {"Values", Json::array({1.0, 0.2, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0})},
+                {"LocalMasks", nullptr},
+                {"SpotHeal", nullptr},
+                {"SchemaVersion", nullptr},
+            }},
+            {"unknown_slices", {
+                {"settings", {
+                    {"futureV23Key", 123},
+                    {"LocalMasks", sampleMasks},
+                    {"SpotHeal", sampleHeal},
+                    {"SchemaVersion", 22},
+                }},
+            }},
+        };
+        store->upsertEdit(winKey, winCleared.dump());
+
+        EditRecordEntry eCleared;
+        assert(store->getEdit(winKey, false, eCleared));
+        const Json stCleared = Json::parse(eCleared.canonicalStateJson).at("settings");
+        assert(!stCleared.contains("localMasks"));
+        assert(!stCleared.contains("spotHeal"));
+        assert(!stCleared.contains("schemaVersion"));
+        const Json unkCleared = Json::parse(eCleared.unknownSlicesJson);
+        assert(unkCleared.at("settings").at("futureV23Key") == 123);
+        assert(!unkCleared.at("settings").contains("LocalMasks"));
+        assert(!unkCleared.at("settings").contains("SpotHeal"));
+        assert(!unkCleared.at("settings").contains("SchemaVersion"));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1632,6 +1939,7 @@ int main(int argc, char** argv) {
     testMidSessionSqliteCorruptRecoveryAllOperations();
     testWindowsTombstoneThenMixedCaseBridgeSync();
     testLargeStoreBridgeO1IncrementalSyncAndBackup();
+    testWave2LocalMasksSpotHealPersistenceAndUnknownSlices();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

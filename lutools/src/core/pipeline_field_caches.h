@@ -2,8 +2,13 @@
 
 #include "core/gpu_admission.h"
 #include "core/hdr_progress.h"
+#include "core/photo_geometry.h"
+#include "core/photo_sharpen_v2.h"
+#include "core/photo_spot_heal.h"
+#include "core/photo_tone_curve.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_basic_controls_v3.h"
+#include "core/photo_local_masks.h"
 #include "core/pipeline.h"
 #include "core/processing_cancellation.h"
 #include "core/wavelet_cache.h"
@@ -11,6 +16,7 @@
 #include "sony2fuji/lens_correction.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,9 +48,33 @@ struct PipelineFieldCaches {
 
     BasicToneFieldCacheEntry basicToneFieldCache{};
     uint64_t basicToneFieldBuildCount = 0;
+    LocalMaskPreparedCache localMaskCache{};
+    uint64_t lastSourceIdentityKey = 0;
     ClarityField clarityField{};
     DehazeAnalysis dehazeAnalysis{};
     WaveletRenderCache waveletCache{};
+
+    struct SpotHealResolvedCache {
+        bool valid = false;
+        uint64_t sourceIdentityKey = 0;
+        SpotHealTargetKind targetKind = SpotHealTargetKind::FullFrame;
+        int workingWidth = 0;
+        int workingHeight = 0;
+        uint64_t spotHealHash = 0;
+        std::shared_ptr<const std::vector<ResolvedSpotHealItem>> resolved;
+
+        void reset() noexcept {
+            valid = false;
+            sourceIdentityKey = 0;
+            targetKind = SpotHealTargetKind::FullFrame;
+            workingWidth = 0;
+            workingHeight = 0;
+            spotHealHash = 0;
+            resolved.reset();
+        }
+    };
+
+    SpotHealResolvedCache spotHealCache{};
 
     ProcessingCancellation cancellation{};
     HdrProgress hdrProgress{};
@@ -64,6 +94,62 @@ struct PipelineFieldCaches {
     LensCorrectionReport rawLensReport{};
 };
 
+namespace detail_source_identity {
+
+inline void fnvMixBytes(uint64_t& h, const void* data, size_t n) noexcept {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < n; ++i) {
+        h ^= static_cast<uint64_t>(p[i]);
+        h *= 1099511628211ULL;
+    }
+}
+
+template <typename T>
+inline void fnvMixPod(uint64_t& h, const T& val) noexcept {
+    fnvMixBytes(h, &val, sizeof(T));
+}
+
+inline void fnvMixStr(uint64_t& h, const std::string& s) noexcept {
+    const uint64_t len = static_cast<uint64_t>(s.size());
+    fnvMixPod(h, len);
+    if (!s.empty()) fnvMixBytes(h, s.data(), s.size());
+}
+
+} // namespace detail_source_identity
+
+inline uint64_t computeSpotHealGuideAppearanceKey(
+    uint64_t photoSourceKey,
+    const RGB& wb,
+    float exposure,
+    const WaveletDenoiseOptions& wavelet,
+    ProcessingVersion pv,
+    bool hasCustomToSrgb = false,
+    const ColorConverter::Matrix3x3* customToSrgb = nullptr
+) noexcept {
+    uint64_t h = photoSourceKey;
+    detail_source_identity::fnvMixPod(h, wb.r);
+    detail_source_identity::fnvMixPod(h, wb.g);
+    detail_source_identity::fnvMixPod(h, wb.b);
+    detail_source_identity::fnvMixPod(h, exposure);
+    const uint8_t customMatFlag = (hasCustomToSrgb && customToSrgb != nullptr) ? 1u : 0u;
+    detail_source_identity::fnvMixPod(h, customMatFlag);
+    if (customMatFlag != 0u) {
+        for (const auto& row : *customToSrgb) {
+            for (float v : row) {
+                detail_source_identity::fnvMixPod(h, v);
+            }
+        }
+    }
+    const uint8_t wActive = wavelet.active() ? 1u : 0u;
+    detail_source_identity::fnvMixPod(h, wActive);
+    detail_source_identity::fnvMixPod(h, wavelet.luma);
+    detail_source_identity::fnvMixPod(h, wavelet.chroma);
+    detail_source_identity::fnvMixPod(h, wavelet.coarse);
+    const int32_t pvi = static_cast<int32_t>(pv);
+    detail_source_identity::fnvMixPod(h, pvi);
+    return h;
+}
+
 class PipelineRenderEngine {
 public:
     PipelineRenderEngine(
@@ -82,6 +168,7 @@ private:
     RenderStatus preflightAndResolveSource();
     RenderStatus loadLookAndAdmitGpu();
     RenderStatus prepareWorkingPixelsAndFieldCaches();
+    void ensureCpuBasicToneField();
     std::optional<RenderStatus> dispatchGpuOrCpuStages();
     RenderStatus finalizeAndWriteOutput(
         bool gpuAppliedGeometry = false,

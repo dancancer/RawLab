@@ -18,6 +18,18 @@ struct IOSAdjustmentSummaryView: View {
             if let note = summary.recipeNote {
                 Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if summary.includesLocalMasks, let masksText = summary.localMasksText {
+                Text("\(L10n.text("局部蒙版")) · \(masksText)")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(identifier + ".local_masks")
+            }
+            if summary.includesSpotHeal, let healText = summary.spotHealText {
+                Text("\(L10n.text("污点修复")) · \(healText)")
+                    .foregroundStyle(.secondary).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(identifier + ".spot_heal")
+            }
             if showsGroups {
             ForEach(summary.groups) { group in
                 DisclosureGroup {

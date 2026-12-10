@@ -13,9 +13,11 @@
 #include "core/photo_film_optics.h"
 #include "core/analog_internal.h"
 #include "core/photo_geometry.h"
+#include "core/photo_local_masks.h"
 #include "core/photo_point_color.h"
 #include "core/photo_selective_color.h"
 #include "core/photo_sharpen_v2.h"
+#include "core/photo_spot_heal.h"
 #include "core/photo_tone_controls.h"
 #include "core/photo_tone_curve.h"
 #include "core/render_params.h"
@@ -160,6 +162,8 @@ struct CanonicalSdrRecipe {
     uint32_t outputLongEdge = 0;
     OutputSharpening outputSharpening = OutputSharpening::Off;
     GeometryOptions geometry{};
+    LocalMaskStackOptions localMasks{};
+    SpotHealOptions spotHeal{};
 
     RenderParams toRenderParams() const;
 };
@@ -226,6 +230,8 @@ struct CanonicalEditState {
     uint32_t outputLongEdge = 0;
     OutputSharpening outputSharpening = OutputSharpening::Off;
     GeometryOptions geometry{};
+    LocalMaskStackOptions localMasks{};
+    SpotHealOptions spotHeal{};
     CanonicalHdrSettings hdr{};
 
     CanonicalSdrRecipe toCanonicalSdrRecipe() const;

@@ -90,10 +90,14 @@ extension Sony2FujiProcessor {
             return L10n.text("无效的胶片显影参数")
         case .invalidLensCorrection:
             return L10n.text("无效或不可用的镜头校正设置")
+        case .invalidLocalMasks:
+            return L10n.text("无效的局部蒙版参数")
+        case .invalidSpotHeal:
+            return L10n.text("无效的污点修复参数")
         }
     }
 
-    private func prepareSessionState(
+    func prepareSessionState(
         _ settings: RawSettings,
         inputType: sony2fuji_input_type
     ) -> (prepared: RawSettings, isRaster: Bool) {

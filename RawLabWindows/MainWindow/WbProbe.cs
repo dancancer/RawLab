@@ -45,9 +45,11 @@ public partial class MainWindow
         var active = canvasController.CanvasProbes.IsWhiteBalance;
         var settings = documentController.Settings;
         var file = documentController.File;
-        ResultCanvas.WbProbeEnabled = ShowsInspector && active && inspectorController.ToolMode == EditorToolMode.WhiteBalance &&
-            inspectorController.ExpandedGroup != null && !canvasController.Transform.Active && CanUseWbProbe;
-        if (inspectorController.ToolMode == EditorToolMode.WhiteBalance)
+        var wbExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.WhiteBalance) &&
+            !inspectorController.IsModalMode &&
+            !canvasController.Transform.Active;
+        ResultCanvas.WbProbeEnabled = ShowsInspector && active && wbExpanded && CanUseWbProbe;
+        if (wbExpanded)
         {
             var raster = file != null && PhotoInput.IsRaster(file) && !settings.IsHDREditing;
             var rasterMasterRecipe = raster && settings.MasterRecipeID != null;

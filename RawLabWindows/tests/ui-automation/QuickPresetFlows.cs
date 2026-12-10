@@ -39,7 +39,7 @@ internal static partial class Program
             var previousTool = FindById(main, "Film")!;
             var previousStatus = previousTool.Current.ItemStatus;
             QuickInvoke("preset.quick.open");
-            var before = File.ReadAllBytes(Path.Combine(profile, "edits", "edits.json"));
+            var before = CaptureEditsStamp();
             var hold = Path.Combine(profile, "hold-preset.flag"); File.WriteAllText(hold, "hold");
             try {
                 QuickInvoke("preset.quick.apply." + id);
@@ -49,8 +49,7 @@ internal static partial class Program
             } finally { File.Delete(hold); }
             Wait(() => File.Exists(Path.Combine(profile, "released-preset.flag")));
             Wait(() => QuickElement("preset.quick.cancel") == null);
-            Check(before.SequenceEqual(File.ReadAllBytes(Path.Combine(profile, "edits", "edits.json"))),
-                "Native Cancel rejects the late prepared result without changing the photo record");
+            AssertEditsUnchanged(before, "Native Cancel rejects the late prepared result without changing the photo record");
             CaptureQuickWindow("cancelled");
             QuickInvoke("preset.quick.apply." + id);
             Wait(() => QuickElement("preset.quick.undo") != null);
@@ -65,12 +64,11 @@ internal static partial class Program
             Wait(() => Math.Abs(StoredQuickExposure() - .5) < .0001);
             Check(true, "Native quick Undo restores the pre-preset value");
             QuickInvoke("preset.quick.apply." + id); Wait(() => QuickElement("preset.quick.undo") != null);
-            before = File.ReadAllBytes(Path.Combine(profile, "edits", "edits.json"));
+            before = CaptureEditsStamp();
             QuickInvoke("preset.quick.apply." + id);
             Wait(() => QuickElement("preset.quick.status")?.Current.Name is { } text &&
                 new[] { "Unchanged", "未变化", "Unverändert" }.Any(text.Contains));
-            Check(before.SequenceEqual(File.ReadAllBytes(Path.Combine(profile, "edits", "edits.json"))),
-                "Native unchanged quick application preserves the exact record bytes");
+            AssertEditsUnchanged(before, "Native unchanged quick application preserves the exact record state");
             var apply = QuickElement("preset.quick.apply." + id)!; apply.SetFocus(); Keys(0x09);
             Check(AutomationElement.FocusedElement.Current.AutomationId == "preset.quick.more." + id,
                 "Tab moves from Apply to the preset menu");
@@ -90,10 +88,23 @@ internal static partial class Program
         }
         private double StoredQuickExposure()
         {
-            using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "edits", "edits.json")));
+            var dir = Path.Combine(profile, "edits");
+            var dbPath = Path.Combine(dir, "edits.db");
+            if (File.Exists(dbPath))
+            {
+                Check(RawLab.Windows.Native.IsNativeLibraryAvailable(),
+                    "Edits store requires native SQLite library when edits.db is present");
+                using var store = new RawLab.Windows.EditStore(dir);
+                Check(store.IsNativeSqliteBacked, "Edits store uses native SQLite edits.db");
+                var saved = store.Find(raw) ?? throw new InvalidOperationException("Missing saved edit record for " + raw);
+                return saved.Settings.Restore()[RawLab.Windows.Parameter.Exposure];
+            }
+            var jsonPath = Path.Combine(dir, "edits.json");
+            Check(File.Exists(jsonPath), "Expected persisted edits.db or edits.json in profile edits directory");
+            using var json = JsonDocument.Parse(File.ReadAllText(jsonPath));
             var record = json.RootElement.GetProperty("Records").EnumerateObject().Single(entry =>
                 string.Equals(entry.Value.GetProperty("Identity").GetProperty("Path").GetString(), raw, StringComparison.OrdinalIgnoreCase)).Value;
-            return record.GetProperty("Settings").GetProperty("Values")[1].GetDouble();
+            return record.GetProperty("Settings").GetProperty("Values")[(int)RawLab.Windows.Parameter.Exposure].GetDouble();
         }
         private void CaptureQuickWindow(string name)
         {

@@ -272,7 +272,7 @@ struct IOSCameraBrowser: View {
                     RoundedRectangle(cornerRadius: 4).fill(Color(white: 0.06))
                         .aspectRatio(1.5, contentMode: .fit)
                         .overlay {
-                            if let image = model.thumbnails[asset.id] {
+                            if let image = model.thumbnailImage(for: asset) {
                                 Image(uiImage: image).resizable().scaledToFit()
                             } else {
                                 Image(systemName: "photo").foregroundStyle(.secondary.opacity(0.6))

@@ -81,11 +81,16 @@ RawLab's rendering of the saved saturation value; it does not imply a pixel
 match with Sigma Photo Pro. Unrecognized Merrill header extension types are
 skipped as directed by the [Foveon X3F specification](https://libopenraw.freedesktop.org/formats/x3f/x3f-raw-format.pdf).
 
-The DP1S response approximates SPP from measured photographs. Exact Classic
-ColorDQ/Retinex research kernels remain separate experiments: their real sensor
-count calibration is unresolved. Diagnostic per-body highlight thresholds and
-half-resolution detail heuristics are not production defaults. Remaining green
-and clipped-highlight differences must not be represented as SPP equivalence.
+The DP1S response approximates SPP from measured photographs on dark-subtracted
+Classic scene calibration, neutralizing clipped sensor layers along the active
+white-balance neutral vector before `camera_to_rgb` and applying the Classic
+`CaptureISO <= 50` highlight shoulder offset. Persisted records retain the
+`normal-v1` mode identifier while the internal pipeline RAW cache key advances
+with decoder/profile revisions. Exact Classic ColorDQ/Retinex research kernels
+remain separate experiments: their real sensor count calibration is unresolved.
+Diagnostic per-body highlight thresholds and half-resolution detail heuristics
+are not production defaults. Remaining green and clipped-highlight differences
+must not be represented as SPP equivalence.
 
 ## Platforms, export and errors
 

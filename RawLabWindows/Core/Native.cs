@@ -363,6 +363,23 @@ internal static partial class Native
         public uint Reserved;
     }
 
+    internal const uint MaskOverlayOptionsVersion = 1u;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MaskOverlayOptionsV1
+    {
+        public uint Version;
+        public uint StructSize;
+        public int LayerIndex;
+        [MarshalAs(UnmanagedType.LPUTF8Str)] public string? LayerId;
+        public float Opacity;
+        public float TintR;
+        public float TintG;
+        public float TintB;
+        public uint ApplyGeometry;
+        public uint Reserved0;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct ImageStatsResult
     {
@@ -543,6 +560,9 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_sample_wb_probe_json(
         Session session, ref RenderOptions options, [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
         ref WbProbeQuery query, ref WbProbeResult result);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_render_mask_overlay(
+        Session session, ref RenderOptions options, ref MaskOverlayOptionsV1 overlayOptions,
+        IntPtr baseImage, out Buffer outOverlay);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_session_render(
         Session session, ref RenderOptions options, [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson,
         out Buffer outBuffer, IntPtr outRoi);

@@ -1,6 +1,8 @@
 import importlib
 import math
+from pathlib import Path
 import struct
+import tempfile
 import unittest
 
 
@@ -13,6 +15,26 @@ def x3f_header(wb="Sunlight", rotation=270, settings=()):
         data[72 + index] = kind
         struct.pack_into("<f", data, 104 + index * 4, value)
     return bytes(data)
+
+
+def x3f_with_props(props, wb="Sunlight", rotation=0, settings=()):
+    header = x3f_header(wb=wb, rotation=rotation, settings=settings)
+    offsets = []
+    pool = bytearray()
+    for key, val in props:
+        k_off = len(pool) // 2
+        pool.extend(key.encode("utf-16-le") + b"\x00\x00")
+        v_off = len(pool) // 2
+        pool.extend(val.encode("utf-16-le") + b"\x00\x00")
+        offsets.append((k_off, v_off))
+    secp = bytearray(struct.pack("<4sIIIII", b"SECp", 0x00020000, len(offsets), 0, 0, len(pool) // 2))
+    for k_off, v_off in offsets:
+        secp.extend(struct.pack("<II", k_off, v_off))
+    secp.extend(pool)
+    prop_offset = len(header)
+    secd_offset = prop_offset + len(secp)
+    secd = struct.pack("<4sII", b"SECd", 0x00020000, 1) + struct.pack("<II4s", prop_offset, len(secp), b"PROP")
+    return header + bytes(secp) + secd + struct.pack("<I", secd_offset)
 
 
 class SavedSettingsTests(unittest.TestCase):
@@ -76,6 +98,24 @@ class SavedSettingsTests(unittest.TestCase):
             struct.pack_into("<I", data, 4, version)
             with self.subTest(version=version), self.assertRaises(ValueError):
                 self.parser()(bytes(data))
+
+    def test_read_capture_iso_reads_prop_section_and_ignores_invalid_values(self):
+        read_iso = importlib.import_module("saved_settings").read_capture_iso
+        with tempfile.TemporaryDirectory() as root:
+            for idx, (props, expected) in enumerate([
+                ([("WB_DESC", "Sunlight"), ("ISO", "50")], 50.0),
+                ([("ISO", " 100 ")], 100.0),
+                ([("ISO", "0")], None),
+                ([("ISO", "-50")], None),
+                ([("ISO", "auto")], None),
+                ([("WB_DESC", "Sunlight")], None),
+            ]):
+                path = Path(root) / f"case_{idx}.X3F"
+                path.write_bytes(x3f_with_props(props))
+                self.assertEqual(read_iso(path), expected)
+            header_only = Path(root) / "header_only.X3F"
+            header_only.write_bytes(x3f_header())
+            self.assertIsNone(read_iso(header_only))
 
 
 if __name__ == "__main__":

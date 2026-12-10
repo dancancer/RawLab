@@ -14,6 +14,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class UnsupportedSystemPhoto : IOException()
 internal class ChangedSystemPhoto : IOException()
@@ -30,10 +31,23 @@ internal object SystemPhotoStore {
     const val MAX_BYTES = 1024L * 1024L * 1024L
     private const val HEADER_BYTES = 64
     private val RETAINED_COPY_NAME = Regex("[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|name)")
+    private val activeRetains = AtomicInteger(0)
+
+    fun isRetaining(): Boolean = activeRetains.get() > 0
 
     @Synchronized
     fun retain(directory: File, input: InputStream, name: String, mime: String?,
         temporaryDirectory: File = directory, expectedBytes: Long = -1L): File {
+        activeRetains.incrementAndGet()
+        try {
+            return retainLocked(directory, input, name, mime, temporaryDirectory, expectedBytes)
+        } finally {
+            activeRetains.decrementAndGet()
+        }
+    }
+
+    private fun retainLocked(directory: File, input: InputStream, name: String, mime: String?,
+        temporaryDirectory: File, expectedBytes: Long): File {
         // 只预读完整头部；大缓冲会在未知内容被拒绝前无谓吞掉几十 KiB。
         val buffered = BufferedInputStream(input, HEADER_BYTES)
         val header = readHeader(buffered)

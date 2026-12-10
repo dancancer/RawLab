@@ -17,6 +17,8 @@ static class BatchFrozenChecks
             var output = Path.Combine(root, "output"); Directory.CreateDirectory(output);
             var job = BatchJob.Create(inputs[0], new Adjustments().Capture(), null, "Neutral");
             job.OutputDirectory = output;
+            job.Format = ExportFormat.Png;
+            job.LongEdge = 1024;
             job.Items = inputs.Select(input => BatchItem.Create(input) with { Selected = true }).ToList();
             var json = JsonSerializer.SerializeToNode(job)!;
             json["settings_mode"] = "per_target_frozen";

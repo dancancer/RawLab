@@ -46,7 +46,7 @@ internal static partial class Program
             Invoke(FindById(PresetDialog("preset.library"), "preset.create")!);
             var form = PresetDialog("preset.name-dialog");
             SetValue(FindById(form, "preset.name")!, "UIA Summary");
-            var before = File.ReadAllBytes(Path.Combine(profile, "edits", "edits.json"));
+            var before = CaptureEditsStamp();
             var scope = FindById(form, "preset.save.scope")!;
             ((ExpandCollapsePattern)scope.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
             var modified = Wait(() => FindByNames(scope, "仅已修改", "Modified only"))!;
@@ -65,8 +65,7 @@ internal static partial class Program
             Invoke(FindById(form, "preset.cancel")!);
             Wait(() => FindById(root, "preset.name-dialog") == null);
             ClosePresetLibrary();
-            Check(before.SequenceEqual(File.ReadAllBytes(Path.Combine(profile, "edits", "edits.json"))),
-                "External UIA scope changes and cancellation preserve the photo record");
+            AssertEditsUnchanged(before, "External UIA scope changes and cancellation preserve the photo record");
         }
         private void SetPresetExposure(double value)
         {
@@ -94,8 +93,7 @@ internal static partial class Program
             Wait(() => FindById(root, "preset.confirmation") == null);
             Wait(() => FindById(PresetDialog("preset.library"), "preset.delete." + id) == null);
             ClosePresetLibrary();
-            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "presets", "presets.json")));
-            Check(document.RootElement.GetProperty("presets").GetArrayLength() == 0, "External UIA confirmed deletion persists without changing the photo");
+            Check(LoadPresets().Count == 0, "External UIA confirmed deletion persists without changing the photo");
         }
         private void ApplyPreset(string id)
         {
@@ -112,10 +110,50 @@ internal static partial class Program
             Invoke(FindById(PresetDialog("preset.library"), "preset.close")!);
             Wait(() => FindById(root, "preset.library") == null);
         }
-        private string PresetID(string name)
+        private sealed record StoreStamp(bool SqliteBacked, ulong NotifySequence, byte[] RawBytes);
+        private StoreStamp CaptureEditsStamp()
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "presets", "presets.json")));
-            return document.RootElement.GetProperty("presets").EnumerateArray().Single(p => p.GetProperty("name").GetString() == name).GetProperty("id").GetString()!;
+            var dir = Path.Combine(profile, "edits");
+            var dbPath = Path.Combine(dir, "edits.db");
+            if (File.Exists(dbPath))
+            {
+                Check(RawLab.Windows.Native.IsNativeLibraryAvailable(),
+                    "Edits store requires native SQLite library when edits.db is present");
+                using var store = new RawLab.Windows.EditStore(dir);
+                Check(store.IsNativeSqliteBacked, "Edits store uses native SQLite edits.db");
+                return new(true, store.LastNotifySequence, Array.Empty<byte>());
+            }
+            var jsonPath = Path.Combine(dir, "edits.json");
+            Check(File.Exists(jsonPath), "Expected persisted edits.db or edits.json in profile edits directory");
+            return new(false, 0, File.ReadAllBytes(jsonPath));
         }
+        private void AssertEditsUnchanged(StoreStamp before, string message)
+        {
+            var after = CaptureEditsStamp();
+            var unchanged = before.SqliteBacked == after.SqliteBacked &&
+                (before.SqliteBacked
+                    ? before.NotifySequence == after.NotifySequence
+                    : before.RawBytes.SequenceEqual(after.RawBytes));
+            Check(unchanged, message);
+        }
+        private IReadOnlyList<RawLab.Windows.AdjustmentPreset> LoadPresets()
+        {
+            var dir = Path.Combine(profile, "presets");
+            var dbPath = Path.Combine(dir, "presets.db");
+            if (File.Exists(dbPath))
+            {
+                Check(RawLab.Windows.Native.IsNativeLibraryAvailable(),
+                    "Presets store requires native SQLite library when presets.db is present");
+                using var store = new RawLab.Windows.AdjustmentPresetStore(dir);
+                Check(store.IsNativeSqliteBacked, "Presets store uses native SQLite presets.db");
+                return store.List();
+            }
+            var jsonPath = Path.Combine(dir, "presets.json");
+            Check(File.Exists(jsonPath), "Expected persisted presets.db or presets.json in profile presets directory");
+            using var fallback = new RawLab.Windows.AdjustmentPresetStore(dir, write: (_, _) =>
+                throw new InvalidOperationException("Read-only UIA preset inspection attempted a write"));
+            return fallback.List();
+        }
+        private string PresetID(string name) => LoadPresets().Single(p => p.Name == name).ID;
     }
 }

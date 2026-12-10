@@ -85,6 +85,8 @@ struct PhotoGpuCapabilities {
     bool supportsFilmOptics = false;
     bool dimensionsSupported = false;
     size_t analogMaxBufferBytes = 0;
+    bool fitsResidentFullRes = false;
+    size_t residentBudgetBytes = 0;
 };
 
 PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height) noexcept;

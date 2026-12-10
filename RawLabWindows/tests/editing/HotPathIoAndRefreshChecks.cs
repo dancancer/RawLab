@@ -31,13 +31,14 @@ internal static class HotPathIoAndRefreshChecks
         Directory.CreateDirectory(root);
         try
         {
-            var editsDir = Path.Combine(root, "edits");
+            var editsDir = Path.Combine(root, "json-edits");
             var photoA = Path.Combine(root, "photo-a.arw");
             var photoB = Path.Combine(root, "photo-b.arw");
             File.WriteAllBytes(photoA, [1, 2, 3, 4]);
             File.WriteAllBytes(photoB, [5, 6, 7, 8, 9]);
 
             var storeA = new EditStore(editsDir);
+            Check(!storeA.IsNativeSqliteBacked, "Raw edits.json RegistryCache test must run against JSON registry mode");
             var storeB = new EditStore(editsDir);
             var initialA = storeA.ReadState(photoA);
             var initialB = storeA.ReadState(photoB);
