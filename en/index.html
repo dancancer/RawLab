@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="This guide is written for photographers and everyday creators using RawLab v0.16.0 (Build 30) on macOS, Windows, iPhone, iPad, and Android. It takes you from a 5-minute quick start through culling, RAW &amp; HDR color grading, local masking, spot healing, real-world tiered editing workflows, Sony wireless tethering, troubleshooting, and keyboard shortcuts.">
+  <title>RawLab User Manual (v0.16.0)</title>
+  <link rel="icon" type="image/png" href="../assets/app-icon.png">
+  <style>
+/* Unified Light Mode — Sidebar & Main Content share one cohesive daylight editorial palette */
+:root {
+  --bg: #f6f5f0;
+  --surface: #ffffff;
+  --surface-alt: #efede6;
+  --sidebar-bg: #f1efe8;
+  --sidebar-surface: #ffffff;
+  --sidebar-hover: #e7e4da;
+  --sidebar-border: #dfdcd2;
+  --sidebar-text: #191b20;
+  --sidebar-muted: #5d6370;
+  --text: #191b20;
+  --text-muted: #555b68;
+  --border: #dfdcd2;
+  --accent: #f5c518;
+  --accent-ink: #141416;
+  --accent-soft: rgba(245, 197, 24, 0.22);
+  --accent-strong: #9c7200;
+  --link: #0b6fa4;
+  --code-bg: #181b21;
+  --code-text: #eef2f8;
+  --inline-code-bg: #ece8dc;
+  --inline-code-text: #8c3100;
+  --table-head-bg: #ebe8de;
+  --table-head-text: #191b20;
+  --callout-tip-bg: #f2f8ee;
+  --callout-tip-border: #2e8540;
+  --callout-note-bg: #edf5fb;
+  --callout-note-border: #0b6fa4;
+  --callout-warn-bg: #fff5e5;
+  --callout-warn-border: #d97706;
+  --shadow: 0 1px 4px rgba(18, 22, 30, 0.05), 0 6px 20px rgba(18, 22, 30, 0.04);
+  --radius: 10px;
+  --sidebar-w: 300px;
+}
+
+/* Unified Dark Mode — RawLab Darkroom Studio palette across BOTH sidebar & main content */
+[data-theme="dark"] {
+  --bg: #0f1115;
+  --surface: #161920;
+  --surface-alt: #1c2029;
+  --sidebar-bg: #13161c;
+  --sidebar-surface: #1b1f28;
+  --sidebar-hover: #222733;
+  --sidebar-border: #262b36;
+  --sidebar-text: #eef1f6;
+  --sidebar-muted: #939aa9;
+  --text: #eaedf3;
+  --text-muted: #9ba2b0;
+  --border: #262b36;
+  --accent: #f5c518;
+  --accent-ink: #141416;
+  --accent-soft: rgba(245, 197, 24, 0.16);
+  --accent-strong: #f5c518;
+  --link: #4cc3f7;
+  --code-bg: #0b0d11;
+  --code-text: #e9eef6;
+  --inline-code-bg: #232834;
+  --inline-code-text: #ffd166;
+  --table-head-bg: #202530;
+  --table-head-text: #f3f5f8;
+  --callout-tip-bg: rgba(46, 133, 64, 0.14);
+  --callout-tip-border: #4ade80;
+  --callout-note-bg: rgba(11, 111, 164, 0.16);
+  --callout-note-border: #38bdf8;
+  --callout-warn-bg: rgba(217, 119, 6, 0.16);
+  --callout-warn-border: #fbbf24;
+  --shadow: 0 4px 20px rgba(0, 0, 0, 0.34);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  line-height: 1.72;
+  font-size: 15.5px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wiki-layout { display: flex; min-height: 100vh; }
+
+/* Unified Sidebar */
+.wiki-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-w);
+  background: var(--sidebar-bg);
+  color: var(--sidebar-text);
+  border-right: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  z-index: 60;
+  overflow: hidden;
+  transition: transform 0.22s ease;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+.brand-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--sidebar-border);
+}
+.brand-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  color: var(--sidebar-text);
+}
+.brand-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 0.76rem;
+  color: var(--sidebar-muted);
+}
+.version-pill {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.sidebar-search {
+  padding: 12px 16px 10px;
+  border-bottom: 1px solid var(--sidebar-border);
+  position: relative;
+}
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-input-wrap input {
+  width: 100%;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-text);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 7px;
+  padding: 8px 34px 8px 11px;
+  font-size: 0.87rem;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.search-input-wrap input::placeholder { color: var(--sidebar-muted); }
+.search-input-wrap input:focus { border-color: var(--accent-strong); }
+.search-kbd {
+  position: absolute;
+  right: 8px;
+  font-size: 0.72rem;
+  color: var(--sidebar-muted);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 4px;
+  padding: 0 5px;
+  pointer-events: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.search-results {
+  margin-top: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  display: none;
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 7px;
+  box-shadow: var(--shadow);
+}
+.search-results.open { display: block; }
+.search-item {
+  display: block;
+  padding: 9px 11px;
+  color: var(--sidebar-text);
+  text-decoration: none;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+.search-item:last-child { border-bottom: none; }
+.search-item:hover { background: var(--accent-soft); }
+.search-item-title { font-weight: 600; font-size: 0.85rem; color: var(--accent-strong); }
+.search-item-excerpt { font-size: 0.78rem; color: var(--sidebar-muted); margin-top: 3px; line-height: 1.45; }
+.search-item mark { background: var(--accent); color: var(--accent-ink); padding: 0 2px; border-radius: 2px; }
+.search-empty { padding: 10px 12px; font-size: 0.82rem; color: var(--sidebar-muted); }
+
+.sidebar-tags {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag-btn {
+  background: var(--sidebar-surface);
+  color: var(--sidebar-muted);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.tag-btn:hover { color: var(--sidebar-text); border-color: var(--accent-strong); }
+.tag-btn.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.sidebar-toc {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 24px;
+}
+.toc-list { list-style: none; margin: 0; padding: 0; }
+.toc-chapter { margin-bottom: 4px; }
+.toc-link {
+  display: block;
+  padding: 6px 9px;
+  border-radius: 6px;
+  color: var(--sidebar-text);
+  text-decoration: none;
+  font-size: 0.84rem;
+  line-height: 1.38;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.toc-link:hover { background: var(--sidebar-hover); color: var(--accent-strong); }
+.toc-link.active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+  border-left: 3px solid var(--accent);
+  padding-left: 7px;
+}
+.toc-sublist {
+  list-style: none;
+  margin: 2px 0 6px 12px;
+  padding: 0 0 0 8px;
+  border-left: 1px solid var(--sidebar-border);
+}
+.toc-sublink {
+  display: block;
+  padding: 3px 6px;
+  color: var(--sidebar-muted);
+  text-decoration: none;
+  font-size: 0.77rem;
+  line-height: 1.35;
+}
+.toc-sublink:hover { color: var(--sidebar-text); }
+
+/* Main Content */
+.wiki-main {
+  margin-left: var(--sidebar-w);
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.menu-btn {
+  display: none;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.tb-btn, .tb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-size: 0.82rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.tb-btn:hover, .tb-link:hover { border-color: var(--accent-strong); }
+.tb-link--accent {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.content-inner {
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 26px 28px 64px;
+}
+
+.hero-banner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 24px 26px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow);
+}
+.hero-banner h1 { margin: 0 0 10px; font-size: 1.72rem; line-height: 1.25; }
+.hero-banner p { margin: 0 0 14px; color: var(--text-muted); }
+.hero-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.stat-chip {
+  font-size: 0.78rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: var(--text-muted);
+}
+
+/* Tiddler Cards */
+.tiddler {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 20px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  scroll-margin-top: 72px;
+}
+.tiddler-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 22px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+}
+.tiddler.collapsed .tiddler-header { border-bottom: none; }
+.tiddler-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.collapse-toggle {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.tiddler-title { margin: 0; font-size: 1.2rem; line-height: 1.35; }
+.tiddler-badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+.badge {
+  font-size: 0.73rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge--tag { background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); }
+.badge--beginner { background: rgba(46, 133, 64, 0.14); color: #1f6b32; }
+.badge--intermediate { background: rgba(11, 111, 164, 0.14); color: #0b5d8c; }
+.badge--advanced { background: rgba(180, 83, 9, 0.16); color: #9a4706; }
+[data-theme="dark"] .badge--beginner { color: #6ee7b7; }
+[data-theme="dark"] .badge--intermediate { color: #7dd3fc; }
+[data-theme="dark"] .badge--advanced { color: #fcd34d; }
+
+.tiddler-content { padding: 20px 24px 24px; }
+.tiddler.collapsed .tiddler-content { display: none; }
+
+.tiddler-content h3 {
+  margin: 22px 0 10px;
+  font-size: 1.05rem;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  scroll-margin-top: 76px;
+}
+.tiddler-content h3:first-child { margin-top: 0; }
+.tiddler-content h4 { margin: 16px 0 8px; font-size: 0.96rem; color: var(--accent-strong); }
+.tiddler-content p { margin: 0 0 12px; }
+.tiddler-content ul, .tiddler-content ol { margin: 0 0 14px; padding-left: 22px; }
+.tiddler-content li { margin-bottom: 6px; }
+.tiddler-content li > ul, .tiddler-content li > ol { margin-top: 6px; margin-bottom: 6px; }
+.tiddler-content a { color: var(--link); text-decoration: none; border-bottom: 1px solid transparent; }
+.tiddler-content a:hover { border-bottom-color: var(--link); }
+.tiddler-content code {
+  background: var(--inline-code-bg);
+  color: var(--inline-code-text);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.87em;
+}
+.tiddler-content hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
+
+/* Callouts */
+.callout {
+  border-left: 4px solid var(--callout-note-border);
+  background: var(--callout-note-bg);
+  padding: 12px 15px;
+  border-radius: 0 8px 8px 0;
+  margin: 14px 0 16px;
+  font-size: 0.93rem;
+}
+.callout--tip { border-left-color: var(--callout-tip-border); background: var(--callout-tip-bg); }
+.callout--warning { border-left-color: var(--callout-warn-border); background: var(--callout-warn-bg); }
+.callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; margin: 14px 0 18px; border: 1px solid var(--border); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.89rem; }
+thead th {
+  background: var(--table-head-bg);
+  color: var(--table-head-text);
+  text-align: left;
+  padding: 10px 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+tbody td { padding: 9px 12px; border-top: 1px solid var(--border); vertical-align: top; }
+tbody tr:nth-child(even) { background: var(--surface-alt); }
+
+/* Code Blocks */
+.code-block {
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: 8px;
+  margin: 14px 0 18px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.74rem;
+}
+.code-lang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.copy-code-btn {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--code-text);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  padding: 2px 9px;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+.copy-code-btn:hover { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.code-block pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-size: 0.85rem; line-height: 1.55; }
+.code-block pre code { background: transparent; color: inherit; padding: 0; font-size: inherit; }
+.tok-comment { color: #8b949e; }
+.tok-string { color: #a5d6ff; }
+.tok-kw { color: #ff7b72; font-weight: 600; }
+.tok-flag { color: #f5c518; }
+
+/* Screenshots & Lightbox */
+.manual-figure {
+  margin: 16px 0 20px;
+  padding: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  text-align: center;
+}
+.figure-zoom-btn {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.figure-zoom-btn img {
+  display: block;
+  max-width: 100%;
+  max-height: 540px;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 6px;
+}
+.figure-zoom-pill {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  background: rgba(20, 20, 22, 0.82);
+  color: #fff;
+  font-size: 0.74rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.figure-zoom-btn:hover .figure-zoom-pill,
+.figure-zoom-btn:focus-visible .figure-zoom-pill { opacity: 1; }
+.manual-figure figcaption {
+  margin-top: 9px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(10, 12, 16, 0.92);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.lightbox.open { display: flex; }
+.lightbox-inner { max-width: 94vw; max-height: 92vh; text-align: center; position: relative; }
+.lightbox-inner img {
+  max-width: 92vw;
+  max-height: 82vh;
+  border-radius: 8px;
+  box-shadow: 0 12px 44px rgba(0, 0, 0, 0.65);
+}
+.lightbox-caption { color: #e5e7eb; font-size: 0.9rem; margin-top: 10px; }
+.lightbox-close {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wiki-footer {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.wiki-footer a { color: var(--link); text-decoration: none; }
+
+.back-to-top {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  font-weight: 700;
+  font-size: 1.1rem;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  z-index: 50;
+}
+.back-to-top.visible { opacity: 1; pointer-events: auto; }
+
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 55;
+}
+.sidebar-backdrop.open { display: block; }
+
+@media (max-width: 960px) {
+  .wiki-sidebar { transform: translateX(-100%); }
+  .wiki-sidebar.open { transform: translateX(0); }
+  .wiki-main { margin-left: 0; }
+  .menu-btn { display: inline-flex; }
+  .topbar { padding: 8px 12px; gap: 6px; }
+  .tb-desktop-only { display: none !important; }
+  .content-inner { padding: 16px 14px 56px; }
+  .tiddler-header { padding: 13px 15px; flex-wrap: wrap; }
+  .tiddler-content { padding: 16px 15px 18px; }
+}
+
+@media print {
+  .wiki-sidebar, .topbar, .back-to-top, .lightbox, .copy-code-btn, .figure-zoom-pill { display: none !important; }
+  .wiki-main { margin-left: 0 !important; }
+  .tiddler.collapsed .tiddler-content { display: block !important; }
+  .tiddler { break-inside: avoid-page; box-shadow: none; border-color: #ccc; }
+  body { background: #fff; color: #000; }
+}
+</style>
+</head>
+<body data-theme="dark">
+  <div class="wiki-layout" id="top">
+    <aside class="wiki-sidebar" id="sidebar" aria-label="Manual navigation">
+      <div class="sidebar-brand">
+        <img class="brand-icon" src="../assets/app-icon.png" alt="RawLab">
+        <div>
+          <h1 class="brand-title">RawLab Manual</h1>
+          <div class="brand-meta">
+            <span class="version-pill">v0.16.0</span>
+            <span>Build 30</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-search">
+        <div class="search-input-wrap">
+          <input type="search" id="searchInput" placeholder="Search features, shortcuts, fixes…" aria-label="Search manual">
+          <span class="search-kbd">/</span>
+        </div>
+        <div id="searchResults" class="search-results" aria-live="polite"></div>
+      </div>
+
+      <nav class="sidebar-tags" aria-label="Filter by category">
+        <button type="button" class="tag-btn active" data-tag="all">All (16)</button><button type="button" class="tag-btn" data-tag="Getting Started">Getting Started (3)</button><button type="button" class="tag-btn" data-tag="Interface">Interface (2)</button><button type="button" class="tag-btn" data-tag="Color &amp; Grading">Color &amp; Grading (3)</button><button type="button" class="tag-btn" data-tag="Local Finishing">Local Finishing (2)</button><button type="button" class="tag-btn" data-tag="Tethering &amp; Export">Tethering &amp; Export (2)</button><button type="button" class="tag-btn" data-tag="Workflows">Workflows (1)</button><button type="button" class="tag-btn" data-tag="Settings &amp; Help">Settings &amp; Help (1)</button><button type="button" class="tag-btn" data-tag="Shortcuts">Shortcuts (1)</button><button type="button" class="tag-btn" data-tag="Automation">Automation (1)</button>
+      </nav>
+
+      <nav class="sidebar-toc" aria-label="Table of contents">
+        <ul class="toc-list">
+          <li class="toc-chapter" data-tag="Getting Started"><a class="toc-link" href="#tiddler-quick-start">1. Quick Start: Develop Your First RAW Photo in 5 Minutes</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-quick-start-five-steps-to-your-first-finished-export">Five Steps to Your First Finished Export</a></li></ul></li><li class="toc-chapter" data-tag="Getting Started"><a class="toc-link" href="#tiddler-overview-capabilities">2. Supported Formats &amp; Platform Capabilities</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-overview-capabilities-what-files-can-you-open">What Files Can You Open?</a></li><li><a class="toc-sublink" href="#tiddler-overview-capabilities-cross-platform-capability-matrix">Cross-Platform Capability Matrix</a></li></ul></li><li class="toc-chapter" data-tag="Getting Started"><a class="toc-link" href="#tiddler-installation">3. Download, Installation &amp; First-Launch Approval</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-installation-macos-macos-14-macos-15-for-hdr-editing">macOS (macOS 14+, macOS 15+ for HDR Editing)</a></li><li><a class="toc-sublink" href="#tiddler-installation-windows-windows-10--11-x64">Windows (Windows 10 / 11 x64)</a></li><li><a class="toc-sublink" href="#tiddler-installation-android-android-80-arm64--x86_64">Android (Android 8.0+, ARM64 / x86_64)</a></li><li><a class="toc-sublink" href="#tiddler-installation-iphone--ipad-ios-18">iPhone / iPad (iOS 18+)</a></li></ul></li><li class="toc-chapter" data-tag="Interface"><a class="toc-link" href="#tiddler-workspaces-ui">4. Workspaces, Fast Culling &amp; Viewport Controls</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-workspaces-ui-three-desktop-workspaces">Three Desktop Workspaces</a></li><li><a class="toc-sublink" href="#tiddler-workspaces-ui-viewport-zoom-panning--panel-behavior">Viewport Zoom, Panning &amp; Panel Behavior</a></li><li><a class="toc-sublink" href="#tiddler-workspaces-ui-tablet--phone-workspaces">Tablet &amp; Phone Workspaces</a></li></ul></li><li class="toc-chapter" data-tag="Color &amp; Grading"><a class="toc-link" href="#tiddler-looks-luts">5. Film Looks, Master Recipes &amp; Custom LUT Import</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-looks-luts-applying-built-in-looks--14-master-recipes">Applying Built-In Looks &amp; 14 Master Recipes</a></li><li><a class="toc-sublink" href="#tiddler-looks-luts-importing-custom-cube--rlook-files-macos--windows--android">Importing Custom .cube &amp; .rlook Files (macOS / Windows / Android)</a></li></ul></li><li class="toc-chapter" data-tag="Color &amp; Grading"><a class="toc-link" href="#tiddler-light-color">6. Light &amp; Color: Exposure, Curves &amp; Precision Grading</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-light-color-light-controls--tone-curve-v2">Light Controls &amp; Tone Curve v2</a></li><li><a class="toc-sublink" href="#tiddler-light-color-color-science-toolkit">Color Science Toolkit</a></li></ul></li><li class="toc-chapter" data-tag="Color &amp; Grading"><a class="toc-link" href="#tiddler-optics-detail-ai">7. Film Optics, Spatial Detail &amp; Hardware GPU AI Denoise</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-optics-detail-ai-effects--the-film-optics-trio">Effects &amp; the Film Optics Trio</a></li><li><a class="toc-sublink" href="#tiddler-optics-detail-ai-detail-sharpening-defringe--denoise">Detail: Sharpening, Defringe &amp; Denoise</a></li><li><a class="toc-sublink" href="#tiddler-optics-detail-ai-hardware-gpu-ai-denoise-dualdn-desktop-on-demand">Hardware GPU AI Denoise (DualDn, Desktop On-Demand)</a></li></ul></li><li class="toc-chapter" data-tag="Local Finishing"><a class="toc-link" href="#tiddler-local-edits">8. Local Masking &amp; Spot Heal: Selective Finishing</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-local-edits-81-non-destructive-local-masking-mask-stack-v1">8.1 Non-Destructive Local Masking (Mask Stack v1)</a></li><li><a class="toc-sublink" href="#tiddler-local-edits-82-spot-heal--clone-spot-heal--clone-v1">8.2 Spot Heal &amp; Clone (Spot Heal / Clone v1)</a></li></ul></li><li class="toc-chapter" data-tag="Local Finishing"><a class="toc-link" href="#tiddler-geometry-hdr">9. Crop, Geometry, Lens Correction &amp; HDR Dual-Track Editing</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-geometry-hdr-91-crop-straighten-perspective--lens-correction">9.1 Crop, Straighten, Perspective &amp; Lens Correction</a></li><li><a class="toc-sublink" href="#tiddler-geometry-hdr-92-hdr-dual-track-editing--sdr-fallback">9.2 HDR Dual-Track Editing &amp; SDR Fallback</a></li></ul></li><li class="toc-chapter" data-tag="Interface"><a class="toc-link" href="#tiddler-inspection-compare">10. Live Comparison, Quantitative Sampling &amp; Inspection Overlays</a></li><li class="toc-chapter" data-tag="Tethering &amp; Export"><a class="toc-link" href="#tiddler-presets-batch-export">11. Presets, Selective Sync &amp; Safe Atomic Export</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-presets-batch-export-presets--selective-copypaste">Presets &amp; Selective Copy/Paste</a></li><li><a class="toc-sublink" href="#tiddler-presets-batch-export-resumable-batch-export--output-formats">Resumable Batch Export &amp; Output Formats</a></li></ul></li><li class="toc-chapter" data-tag="Tethering &amp; Export"><a class="toc-link" href="#tiddler-sony-wifi">12. Sony Wireless QR Import &amp; Live-View Tethering</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-sony-wifi-step-1-pair-via-qr-code">Step 1: Pair via QR Code</a></li><li><a class="toc-sublink" href="#tiddler-sony-wifi-step-2-dual-slot--incremental-import">Step 2: Dual-Slot &amp; Incremental Import</a></li><li><a class="toc-sublink" href="#tiddler-sony-wifi-step-3-live-view-wireless-tethering">Step 3: Live-View Wireless Tethering</a></li></ul></li><li class="toc-chapter" data-tag="Workflows"><a class="toc-link" href="#tiddler-workflows-examples">13. Real-World Editing Workflows (Beginner · Intermediate · Advanced)</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-1-5-minute-travel-raw-to-film-look-beginner">Workflow 1: 5-Minute Travel RAW to Film Look (Beginner)</a></li><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-2-sync-a-20-shot-sequence--batch-export-in-30-seconds-beginner">Workflow 2: Sync a 20-Shot Sequence &amp; Batch Export in 30 Seconds (Beginner)</a></li><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-3-architectural-finishing-with-local-masks--spot-heal-intermediate">Workflow 3: Architectural Finishing with Local Masks + Spot Heal (Intermediate)</a></li><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-4-night-atmosphere--analog-halation-or-classic-bw-intermediate">Workflow 4: Night Atmosphere — Analog Halation or Classic B&amp;W (Intermediate)</a></li><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-5-on-location-sony-qr-import--cafe-delivery-on-android-intermediate">Workflow 5: On-Location Sony QR Import &amp; Cafe Delivery on Android (Intermediate)</a></li><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-6-iso-6400-low-light-rescue-with-ai-denoise--point-color-advanced">Workflow 6: ISO 6400 Low-Light Rescue with AI Denoise &amp; Point Color (Advanced)</a></li><li><a class="toc-sublink" href="#tiddler-workflows-examples-workflow-7-dual-track-hdr-sunset--scripted-cli-batching-advanced">Workflow 7: Dual-Track HDR Sunset &amp; Scripted CLI Batching (Advanced)</a></li></ul></li><li class="toc-chapter" data-tag="Settings &amp; Help"><a class="toc-link" href="#tiddler-settings-troubleshooting">14. Global Settings, Local Storage, Privacy &amp; Troubleshooting</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-settings-troubleshooting-five-unified-settings-categories-cmd--ctrl">Five Unified Settings Categories (Cmd+, / Ctrl+,)</a></li><li><a class="toc-sublink" href="#tiddler-settings-troubleshooting-where-your-local-data-lives">Where Your Local Data Lives</a></li><li><a class="toc-sublink" href="#tiddler-settings-troubleshooting-troubleshooting-matrix">Troubleshooting Matrix</a></li></ul></li><li class="toc-chapter" data-tag="Shortcuts"><a class="toc-link" href="#tiddler-shortcuts">15. Desktop Keyboard Shortcuts</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-shortcuts-workspaces--viewport">Workspaces &amp; Viewport</a></li><li><a class="toc-sublink" href="#tiddler-shortcuts-comparison-inspection--tools">Comparison, Inspection &amp; Tools</a></li><li><a class="toc-sublink" href="#tiddler-shortcuts-file-edit--preferences">File, Edit &amp; Preferences</a></li></ul></li><li class="toc-chapter" data-tag="Automation"><a class="toc-link" href="#tiddler-cli-mcp-appendix">16. Advanced Reference: CLI &amp; MCP Automation</a><ul class="toc-sublist"><li><a class="toc-sublink" href="#tiddler-cli-mcp-appendix-beginner-example-single--shell-batch-raw-development">Beginner Example: Single &amp; Shell-Batch RAW Development</a></li><li><a class="toc-sublink" href="#tiddler-cli-mcp-appendix-intermediate-example-edit-json-validation--quantitative-sampling">Intermediate Example: Edit JSON Validation &amp; Quantitative Sampling</a></li><li><a class="toc-sublink" href="#tiddler-cli-mcp-appendix-local-mcp-server-rawlab_mcp">Local MCP Server (rawlab_mcp)</a></li></ul></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <main class="wiki-main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="menu-btn" id="sidebarToggle">☰ Menu</button>
+          <button type="button" class="tb-btn tb-desktop-only" id="expandAll">Expand All</button>
+          <button type="button" class="tb-btn tb-desktop-only" id="collapseAll">Collapse All</button>
+          <button type="button" class="tb-btn" id="themeToggle">☀</button>
+          <button type="button" class="tb-btn tb-desktop-only" id="printBtn">Print / PDF</button>
+        </div>
+        <div class="topbar-right">
+          <a class="tb-link" href="../zh/">简体中文</a>
+          <a class="tb-link tb-desktop-only" href="https://raw-lab.io/" target="_blank" rel="noopener noreferrer">raw-lab.io ↗</a>
+          <a class="tb-link tb-desktop-only" href="https://github.com/dancancer/RawLab" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+          <a class="tb-link tb-link--accent" href="https://raw-lab.io/download/" target="_blank" rel="noopener noreferrer">Download</a>
+        </div>
+      </header>
+
+      <div class="content-inner">
+        <section class="hero-banner">
+          <h1>RawLab User Manual (v0.16.0)</h1>
+          <p>This guide is written for photographers and everyday creators using <strong>RawLab v0.16.0 (Build 30)</strong> on macOS, Windows, iPhone, iPad, and Android. It takes you from a 5-minute quick start through culling, RAW &amp; HDR color grading, local masking, spot healing, real-world tiered editing workflows, Sony wireless tethering, troubleshooting, and keyboard shortcuts.</p>
+          <div class="hero-stats">
+            <span class="stat-chip">16 Chapters</span>
+            <span class="stat-chip">26 Real UI Screenshots & Proofs</span>
+            <span class="stat-chip">Instant Search · Dark & Light Themes</span>
+            <span class="stat-chip">macOS · Windows · iOS/iPadOS · Android</span>
+          </div>
+        </section>
+
+        <article class="tiddler" id="tiddler-quick-start" data-tag="Getting Started" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">1. Quick Start: Develop Your First RAW Photo in 5 Minutes</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Getting Started</span></div></header><div class="tiddler-content"><p><strong>What is RawLab?</strong> RawLab is a native cross-platform RAW and HDR photo editor that runs completely offline on your computer, phone, or tablet. It never alters your original camera files and never uploads your photos to the cloud.</p>
+<h3 id="tiddler-quick-start-five-steps-to-your-first-finished-export">Five Steps to Your First Finished Export</h3>
+<ol><li><strong>Open a photo or folder</strong>: Launch RawLab and press <code>Cmd+O</code> (macOS) or <code>Ctrl+O</code> (Windows), or drag a folder straight into the window.</li><li><strong>Pick your starting look</strong>: Open <strong>Looks → Film</strong> or <strong>Master Recipes</strong> in the right inspector, choose a look that fits your scene, and dial its <strong>Strength (0–200%)</strong>.</li><li><strong>Balance light and white balance</strong>: Press <code>Cmd+U</code> (or <code>Ctrl+U</code>) for Auto Exposure, refine <strong>Highlights</strong> and <strong>Shadows</strong> under <strong>Light</strong>, and press <code>W</code> to click any neutral grey surface for instant white balance.</li><li><strong>Compare against the original</strong>: Hold <code>\</code> to flash the unedited frame, or press <code>Shift+Y</code> to drag a live split wipe across the image.</li><li><strong>Export safely</strong>: Press <code>Cmd+Shift+E</code> (or <code>Ctrl+Shift+E</code>) to export a color-managed sRGB JPEG (or HDR JPEG when editing in HDR mode).</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 1-1: RawLab for Mac Editing workspace — folder browser on the left, live canvas and histogram in the center, categorized controls on the right." aria-label="Click to zoom"><img src="../assets/hero-mac-en.jpg" alt="RawLab for Mac main editing workspace with file browser, canvas, histogram, and inspector" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 1-1: RawLab for Mac Editing workspace — folder browser on the left, live canvas and histogram in the center, categorized controls on the right.</figcaption></figure>
+<aside class="callout callout--tip"><p><strong>Tip</strong>: Every slider change saves automatically to your local edit library. You can switch photos or quit RawLab anytime without losing work.</p></aside>
+<hr></div></article><article class="tiddler" id="tiddler-overview-capabilities" data-tag="Getting Started" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">2. Supported Formats &amp; Platform Capabilities</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Getting Started</span></div></header><div class="tiddler-content"><h3 id="tiddler-overview-capabilities-what-files-can-you-open">What Files Can You Open?</h3>
+<ul><li><strong>Camera RAW</strong>: Sony (including ARW6 / α7 V / α1 II), Fujifilm, Canon (including EOS R50 V / PowerShot V1 / R6 III), Nikon (including validated Nikon HE), Panasonic (including S5 II RW2), Pentax, Hasselblad, DJI DNG, Apple ProRAW, lossy JPEG DNG, and other cameras supported by LibRaw 0.22.2. See <a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/raw-format-support.md" target="_blank" rel="noopener noreferrer">RAW Format Support</a>.</li><li><strong>Sigma Foveon X3F</strong>: Normal development and fast embedded thumbnail previews for DP1 / DP1S / SD14 / SD15, Merrill, and Quattro families. See <a href="https://github.com/dancancer/RawLab/blob/development/lutools/docs/x3f-rendering.md" target="_blank" rel="noopener noreferrer">X3F Rendering</a>.</li><li><strong>Phone HDR &amp; Standard Photos</strong>: Phone gain-map HDR JPEG / HEIF as well as everyday SDR JPEG, PNG, TIFF, and HEIF / HEIC files.</li></ul>
+<h3 id="tiddler-overview-capabilities-cross-platform-capability-matrix">Cross-Platform Capability Matrix</h3>
+<p>All four native apps share one core imaging engine so identical edits render identically across desktop and mobile. Platform-specific boundaries are listed below:</p>
+<div class="table-wrap"><table><thead><tr><th>Capability</th><th>macOS (Apple Silicon)</th><th>macOS (Intel)</th><th>Windows (x64)</th><th>Android</th><th>iPhone / iPad</th></tr></thead><tbody><tr><td>Full RAW development, color science, curves &amp; film optics</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr><tr><td>Local <code>Mask Stack v1</code> &amp; <code>Spot Heal v1</code> (SDR)</td><td>Yes (Metal)</td><td>Yes</td><td>Yes (D3D11)</td><td>Yes (GLES 3.1)</td><td>Yes (Metal)</td></tr><tr><td>Hardware GPU acceleration (safe CPU fallback)</td><td>Metal</td><td>Metal</td><td>Direct3D 11</td><td>OpenGL ES 3.1</td><td>Metal</td></tr><tr><td>Hardware GPU AI denoise (DualDn, on-demand)</td><td>Yes (Core ML, ~588 MB)</td><td><strong>Not included</strong></td><td>Yes (DirectML GPU, ~294 MB)</td><td>Not included</td><td>Not included</td></tr><tr><td>Custom <code>.cube</code> / <code>.rlook</code> look import</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>No file picker yet</td></tr><tr><td>HDR editing &amp; compatible export</td><td>macOS 15+ (HDR JPEG / HEIF)</td><td>macOS 15+ (HDR JPEG / HEIF)</td><td>Yes (HDR JPEG)</td><td>Yes (HDR JPEG)</td><td>iOS 18+ (HDR JPEG / HEIF)</td></tr><tr><td>Sony Wi-Fi camera import &amp; live tethering</td><td>Experimental CLI</td><td>Experimental CLI</td><td>Not included</td><td><strong>Supported</strong></td><td><strong>Preview</strong></td></tr><tr><td>In-app automatic updates</td><td>Sparkle (EdDSA signed)</td><td>Sparkle (EdDSA signed)</td><td>Velopack Setup (P-256 signed)</td><td>Manual APK install</td><td>Manual re-signed IPA</td></tr></tbody></table></div>
+<hr></div></article><article class="tiddler" id="tiddler-installation" data-tag="Getting Started" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">3. Download, Installation &amp; First-Launch Approval</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Getting Started</span></div></header><div class="tiddler-content"><p>Download official packages and <code>SHA256SUMS.txt</code> verification files from the <a href="https://raw-lab.io/download/" target="_blank" rel="noopener noreferrer">Official Download Page</a> or <a href="https://github.com/dancancer/RawLab/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>. See <a href="https://github.com/dancancer/RawLab/blob/development/docs/guides/installation.md" target="_blank" rel="noopener noreferrer">Installation Guide</a> for checksum details.</p>
+<h3 id="tiddler-installation-macos-macos-14-macos-15-for-hdr-editing">macOS (macOS 14+, macOS 15+ for HDR Editing)</h3>
+<ol><li>Download <code>RawLab-Mac-0.16.0-arm64.zip</code> (Apple Silicon) or <code>RawLab-Mac-0.16.0-x86_64.zip</code> (Intel).</li><li>Unzip and drag <code>RawLab Mac.app</code> into a user-writable folder such as <code>/Applications</code>.</li><li>On first launch, if macOS blocks the app, open <strong>System Settings → Privacy &amp; Security</strong>, scroll to the bottom, and click <strong>Open Anyway</strong>.</li></ol>
+<aside class="callout callout--note"><p><strong>Note</strong>: macOS builds use a fixed self-signed certificate with Sparkle EdDSA update verification and are not Apple-notarized, so one-time Gatekeeper approval is expected.</p></aside>
+<h3 id="tiddler-installation-windows-windows-10--11-x64">Windows (Windows 10 / 11 x64)</h3>
+<ol><li><strong>Recommended</strong>: Run <code>RawLab.Desktop-stable-Setup.exe</code> for per-user installation with P-256 signed automatic updates.</li><li><strong>Portable ZIP</strong>: Extract <code>RawLab-Windows-0.16.0-x64.zip</code>, keep the entire folder intact, and launch <code>RawLab.exe</code> (manual updates only).</li><li>If SmartScreen appears on first launch, click <strong>More info → Run anyway</strong>.</li></ol>
+<h3 id="tiddler-installation-android-android-80-arm64--x86_64">Android (Android 8.0+, ARM64 / x86_64)</h3>
+<ol><li>Download and install the release-signed <code>RawLab-Android-0.16.0.apk</code>.</li><li>Future release APKs keep the same signing key so you can upgrade in place.</li></ol>
+<aside class="callout callout--warning"><p><strong>Warning</strong>: If you previously installed a locally compiled Debug APK, Android cannot overwrite it with the release APK. Export important edits first, uninstall the debug build, then install the release APK.</p></aside>
+<h3 id="tiddler-installation-iphone--ipad-ios-18">iPhone / iPad (iOS 18+)</h3>
+<p>RawLab publishes an unsigned package (<code>RawLab-iOS-0.16.0-unsigned.ipa</code>) that requires your own signing and provisioning workflow. Follow the step-by-step <a href="https://github.com/dancancer/RawLab/blob/development/docs/guides/ios-installation.md" target="_blank" rel="noopener noreferrer">iPhone Installation Guide</a>.</p>
+<hr></div></article><article class="tiddler" id="tiddler-workspaces-ui" data-tag="Interface" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">4. Workspaces, Fast Culling &amp; Viewport Controls</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Interface</span></div></header><div class="tiddler-content"><p>On desktop, RawLab separates your workflow into three focused workspaces — <strong>Selection</strong>, <strong>Editing</strong>, and <strong>Preview</strong> — each one keystroke away.</p>
+<h3 id="tiddler-workspaces-ui-three-desktop-workspaces">Three Desktop Workspaces</h3>
+<ol><li><strong>Selection Mode (<code>G</code>)</strong>: Review a whole shoot as a thumbnail grid. Edited photos automatically show a <strong>pencil badge</strong> and display thumbnails reflecting your saved adjustments. On Windows, bounded LRU caching and fast SMB pre-reads keep large local and NAS folders smooth.</li><li><strong>Editing Mode (<code>D</code>)</strong>: Browse files on the left, inspect your canvas in the center, and grade on the right. Step through photos with <code>←</code> / <code>→</code> and press <code>Tab</code> to toggle both sidebars simultaneously.</li><li><strong>Preview Mode (<code>F</code>)</strong>: Hides all sidebars and toolbars for distraction-free inspection; press <code>F</code> again to return to editing.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 4-1: Selection workspace highlights edited frames with pencil markers and live effect thumbnails." aria-label="Click to zoom"><img src="../assets/mac-select-en.jpg" alt="RawLab for Mac Selection workspace showing grid view and edited badges" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 4-1: Selection workspace highlights edited frames with pencil markers and live effect thumbnails.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 4-2: Native Windows workspace with Master Recipes, real-time histogram, and high-speed SMB thumbnail caching." aria-label="Click to zoom"><img src="../assets/windows-editor-en.jpg" alt="RawLab Windows native editing workspace with Master Recipes and live histogram" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 4-2: Native Windows workspace with Master Recipes, real-time histogram, and high-speed SMB thumbnail caching.</figcaption></figure>
+<h3 id="tiddler-workspaces-ui-viewport-zoom-panning--panel-behavior">Viewport Zoom, Panning &amp; Panel Behavior</h3>
+<ul><li><strong>Single-Click <code>Fit ↔ 100%</code> Toggle</strong>: Click once anywhere on the canvas (or press <code>Z</code>) to jump between Fit and 100% actual pixels centered around your cursor, clamped flush against image edges with zero blank-margin dead zones.</li><li><strong>Hand Pan</strong>: Hold <strong><code>Space</code></strong> while zoomed in and drag across the image. Use <code>Cmd/Ctrl+0</code> for Fit, <code>1</code> for 100%, and <code>+</code> / <code>-</code> for stepped zoom.</li><li><strong>Three Inspector Expansion Modes</strong>: Click the mode icon in the inspector header or open <strong>Settings → General → Inspector Expansion Mode</strong>:<ul><li><strong>Exclusive</strong>: Keeps one tool expanded at a time for clutter-free laptop screens.</li><li><strong>Category-Exclusive</strong>: Keeps one category active while allowing multiple sub-tools inside it.</li><li><strong>Parallel</strong>: Expands multiple regular grading categories simultaneously on wide monitors.</li></ul></li><li><strong>Right-Click Context Menus</strong>: Right-click the canvas, filmstrip, or grid to quickly copy/paste adjustments, export, or reveal the original file on disk.</li></ul>
+<aside class="callout callout--note"><p><strong>Note</strong>: <strong>Geometry &amp; Lens</strong>, <strong>Local Masks</strong>, <strong>Spot Heal</strong>, and <strong>Quick Presets</strong> stay canvas-exclusive when active, and only one canvas eyedropper can run at a time to prevent conflicting gestures.</p></aside>
+<h3 id="tiddler-workspaces-ui-tablet--phone-workspaces">Tablet &amp; Phone Workspaces</h3>
+<ul><li><strong>iPad Landscape</strong>: Automatically uses a split-view desktop-style layout pairing a large canvas with a side adjustment inspector.</li><li><strong>iPhone &amp; Android Phones</strong>: Pairs a pinch-zoomable canvas with thumb-friendly bottom tabs and sliders. Entering Geometry, Local Masks, or Spot Heal opens a dedicated <strong>Apply / Cancel</strong> workspace with two-finger pinch/pan gesture protection.</li></ul>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 4-3: iPad landscape workspace gives you full side-by-side grading ergonomics." aria-label="Click to zoom"><img src="../assets/ipad-editor-en.jpg" alt="RawLab for iPad landscape split-view workspace" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 4-3: iPad landscape workspace gives you full side-by-side grading ergonomics.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 4-4: Compact iPhone workspace keeps one-handed controls, live histogram, and instant compare within thumb reach." aria-label="Click to zoom"><img src="../assets/iphone-editor-en.jpg" alt="RawLab iPhone compact mobile editing interface" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 4-4: Compact iPhone workspace keeps one-handed controls, live histogram, and instant compare within thumb reach.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 4-5: Native Android Jetpack Compose editor shares the exact same category structure and real-time color engine." aria-label="Click to zoom"><img src="../assets/android-editor-en.jpg" alt="RawLab Android native editing interface" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 4-5: Native Android Jetpack Compose editor shares the exact same category structure and real-time color engine.</figcaption></figure>
+<hr></div></article><article class="tiddler" id="tiddler-looks-luts" data-tag="Color &amp; Grading" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">5. Film Looks, Master Recipes &amp; Custom LUT Import</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Color &amp; Grading</span></div></header><div class="tiddler-content"><p><strong>Why start with a look?</strong> In RawLab, film looks and master recipes anchor the aesthetic character of the color pipeline. Picking your base look before fine-tuning exposure and local masks gives more cohesive results in fewer steps.</p>
+<h3 id="tiddler-looks-luts-applying-built-in-looks--14-master-recipes">Applying Built-In Looks &amp; 14 Master Recipes</h3>
+<ol><li>Open the <strong>Looks</strong> category and browse <strong>Film</strong> simulations (Fujifilm F-Log2, Kodak Kodachrome / Portra / Ektar / Tri-X / T-MAX, Ricoh GR, Contax, and more) or the <strong>14 Master Recipes</strong>.</li><li>Use category tabs, keyword search, or <strong>Recently Used</strong> to find favorites fast.</li><li>Adjust <strong>Strength (0–200%)</strong>: pull down to <code>40%–80%</code> for subtle natural restraint, or push past <code>100%</code> up to <code>200%</code> for bolder analog character.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 5-1: Looks inspector combining built-in film simulations, category filtering, search, 0–200% strength scaling, and `+` custom `.cube` / `.rlook` import." aria-label="Click to zoom"><img src="../assets/mac-look-en.jpg" alt="RawLab for Mac Looks panel with film simulations, search, strength slider, and custom LUT import" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 5-1: Looks inspector combining built-in film simulations, category filtering, search, 0–200% strength scaling, and <code>+</code> custom <code>.cube</code> / <code>.rlook</code> import.</figcaption></figure>
+<h3 id="tiddler-looks-luts-importing-custom-cube--rlook-files-macos--windows--android">Importing Custom <code>.cube</code> &amp; <code>.rlook</code> Files (macOS / Windows / Android)</h3>
+<ol><li>Choose <strong>File → Import Look…</strong> on desktop (or tap Import in the mobile Looks sheet).</li><li>Select a compatible <code>.cube</code> LUT or a <code>.rlook</code> file compiled from a DCP camera profile (evaluated directly by the shared core without 3D LUT baking loss).</li><li>Your imported looks appear in your custom collection for immediate preview and export. Format specifications live in <a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/formats/universal-lut.md" target="_blank" rel="noopener noreferrer">Universal LUT Contract</a> and <a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/formats/native-dcp-look.md" target="_blank" rel="noopener noreferrer">Native DCP Look</a>.</li></ol>
+<aside class="callout callout--note"><p><strong>Tip (Missing External Look Safeguard)</strong>: If you open a photo whose external <code>.cube</code> or <code>.rlook</code> file was moved or deleted, RawLab enters a safe degraded mode with a clear banner instead of wiping your adjustments, and blocks ambiguous preset saves or copy operations until you restore the file or select another look.</p></aside>
+<hr></div></article><article class="tiddler" id="tiddler-light-color" data-tag="Color &amp; Grading" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">6. Light &amp; Color: Exposure, Curves &amp; Precision Grading</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Color &amp; Grading</span></div></header><div class="tiddler-content"><p>The <strong>Light</strong> and <strong>Color</strong> categories perform key tonal adjustments in scene-referred linear light so highlight roll-off stays smooth even in high-contrast RAW scenes.</p>
+<h3 id="tiddler-light-color-light-controls--tone-curve-v2">Light Controls &amp; Tone Curve v2</h3>
+<ol><li><strong>Core Dynamic Range</strong>:<ul><li><strong>Exposure (±5 EV)</strong>: Shifts overall brightness in linear light; press <code>Cmd/Ctrl+U</code> for Auto Exposure.</li><li><strong>Highlights / Shadows</strong>: Local-illumination adaptive recovery pulls back blown clouds and deep architectural shadows without murky grey halos.</li><li><strong>Whites / Blacks / Contrast</strong>: Anchor both ends of the histogram cleanly.</li></ul></li><li><strong>Tone Curve v2</strong>:<ul><li>Switch between <strong>Master RGB</strong>, independent <strong>R / G / B</strong> channel curves, <strong>Luminosity</strong> curve (shapes contrast without shifting hue or saturation), and a <strong>4-band Parametric Curve</strong> with movable split points.</li><li>Drag black/white <strong>endpoints freely along X and Y</strong> for faded film blacks or soft highlight shoulders, or activate on-canvas targeting to drag tones straight on the photo.</li></ul></li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 6-1: Desktop Light category and Tone Curve v2 with free endpoints, RGB/channel/Luminosity modes, 4-band parametric controls, and on-canvas targeting." aria-label="Click to zoom"><img src="../assets/mac-light-curve-en.jpg" alt="RawLab for Mac Light panel and Tone Curve v2 interactive graph" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 6-1: Desktop Light category and Tone Curve v2 with free endpoints, RGB/channel/Luminosity modes, 4-band parametric controls, and on-canvas targeting.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 6-2: Tone Curve v2 supports free endpoints and independent R/G/B channel sculpting on mobile as well." aria-label="Click to zoom"><img src="../assets/iphone-curve-en.jpg" alt="RawLab iPhone independent RGB channel tone curves" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 6-2: Tone Curve v2 supports free endpoints and independent R/G/B channel sculpting on mobile as well.</figcaption></figure>
+<h3 id="tiddler-light-color-color-science-toolkit">Color Science Toolkit</h3>
+<ul><li><strong>White Balance &amp; Eyedropper (<code>W</code>)</strong>: Camera-space Temperature/Tint for RAW files and relative white balance for SDR rasters. Press <code>W</code> and click any neutral grey/white surface to neutralize color casts.</li><li><strong>Vibrance &amp; Saturation</strong>: Favor <strong>Vibrance</strong> for portraits and landscapes — it lifts muted colors while protecting skin tones.</li><li><strong>HSL (8 Color Channels)</strong>: Independently adjust Hue, Saturation, and Luminance for Red, Orange, Yellow, Green, Aqua, Blue, Purple, and Magenta with direct on-canvas drag targeting.</li><li><strong>Point Color (up to 8 Swatches)</strong>: Sample any specific color on the canvas (such as cyan skies or warm terracotta tiles) and shift its hue, saturation, and luminance within a precise 3D HSB tolerance volume without affecting neighboring colors.</li><li><strong>Selective Color</strong>: 9 color ranges with Relative / Absolute CMYK controls for refined highlight warmth and neutral-tone cleanup.</li><li><strong>Camera Calibration</strong>: Shape Shadow Tint and Red / Green / Blue primary hue and saturation at the root of the color pipeline to unify color response across different cameras.</li><li><strong>Color Grading v2</strong>: Four independent color wheels (Shadows, Midtones, Highlights, Global) with per-zone luminance, <strong>Blending</strong>, and <strong>Balance</strong>.</li><li><strong>Classic 8-Channel B&amp;W Mixer</strong>: Convert to monochrome and control tonal separation across 8 color filters — pull Blue/Aqua down to deepen skies and lift Orange/Red to brighten skin and warm stonework.</li></ul>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 6-3: Point Color, Camera Calibration, and Selective Color isolate sky and mosaic accents while keeping stonework neutral." aria-label="Click to zoom"><img src="../assets/mac-point-color-en.jpg" alt="RawLab for Mac Point Color 8 swatches, Camera Calibration, and Selective Color" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 6-3: Point Color, Camera Calibration, and Selective Color isolate sky and mosaic accents while keeping stonework neutral.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 6-4: Classic 8-Channel B&amp;W Mixer with live split-wipe comparison." aria-label="Click to zoom"><img src="../assets/mac-bw-mixer-en.jpg" alt="RawLab for Mac Classic 8-channel B&amp;W Mixer split comparison" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 6-4: Classic 8-Channel B&amp;W Mixer with live split-wipe comparison.</figcaption></figure>
+<hr></div></article><article class="tiddler" id="tiddler-optics-detail-ai" data-tag="Color &amp; Grading" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">7. Film Optics, Spatial Detail &amp; Hardware GPU AI Denoise</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Color &amp; Grading</span></div></header><div class="tiddler-content"><h3 id="tiddler-optics-detail-ai-effects--the-film-optics-trio">Effects &amp; the Film Optics Trio</h3>
+<ol><li><strong>Micro-Contrast Shaping</strong>:<ul><li><strong>Texture</strong>: Accentuates fine surface detail (brick, fabric, foliage) without disturbing broad light/dark balance.</li><li><strong>Clarity</strong>: Enhances midtone local contrast.</li><li><strong>Dehaze</strong>: Restores clarity through atmospheric mist and distant city haze.</li></ul></li><li><strong>Halation &amp; Bloom</strong>:<ul><li><strong>Halation</strong> recreates warm red-orange emulsion scatter around bright lights, lanterns, and backlit glass.</li><li><strong>Bloom</strong> adds a physical soft highlight glow that takes the harsh digital edge off point light sources.</li></ul></li><li><strong>Negative Asymmetric Grain</strong>:<ul><li>Choose <strong><code>135</code></strong> or <strong><code>120</code></strong> format presets and refine Amount, Size, and Roughness for organic silver-halide grain concentrated naturally in midtones and shadows.</li></ul></li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 7-1: Halation, Bloom, and Negative Asymmetric Grain impart authentic analog light behavior." aria-label="Click to zoom"><img src="../assets/mac-film-optics-en.jpg" alt="RawLab for Mac Film Optics showing Halation, Bloom, and Negative Asymmetric Grain" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 7-1: Halation, Bloom, and Negative Asymmetric Grain impart authentic analog light behavior.</figcaption></figure>
+<h3 id="tiddler-optics-detail-ai-detail-sharpening-defringe--denoise">Detail: Sharpening, Defringe &amp; Denoise</h3>
+<ul><li><strong>Luminance Sharpening USM v2</strong>: Sharpens luminance only to avoid color-noise halos. Raise <strong>Edge Masking</strong> to restrict sharpening to crisp architectural edges while leaving skies and skin clean.</li><li><strong>Defringe</strong>: Eliminates purple and green chromatic aberration on backlit branches and high-contrast edges (works on both RAW and raster images).</li><li><strong>Linear-Light Wavelet Denoise</strong>: Separates luminance, chrominance, and coarse color-blotch suppression. Zoomed 1:1 ROI tiles reuse the global image noise model so zoomed views match full exports cleanly.</li></ul>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 7-2: Luminance USM v2 with Edge Masking sharpens structural detail without amplifying sky noise." aria-label="Click to zoom"><img src="../assets/mac-spatial-detail-en.jpg" alt="RawLab for Mac Luminance Sharpening USM v2 and Edge Mask comparison" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 7-2: Luminance USM v2 with Edge Masking sharpens structural detail without amplifying sky noise.</figcaption></figure>
+<h3 id="tiddler-optics-detail-ai-hardware-gpu-ai-denoise-dualdn-desktop-on-demand">Hardware GPU AI Denoise (DualDn, Desktop On-Demand)</h3>
+<p>For ISO 3200 / 6400+ night scenes, Apple Silicon Macs (Core ML) and Windows x64 PCs with a DirectML/D3D12 hardware GPU support native DualDn AI denoising:</p>
+<ol><li>Open <strong>Detail → Denoise</strong> (or <strong>Settings → Performance &amp; AI</strong>).</li><li>Click <strong>Download Model</strong> on first use (~588 MB on macOS, ~294 MB on Windows) and wait for checksum verification.</li><li>Enable AI Denoise and blend from <strong>0–100%</strong> — values around <code>65%–85%</code> eliminate night-sky chroma noise while preserving natural micro-texture and sharp window lines.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 7-3: Detail Denoise panel integrating on-demand hardware GPU AI Denoise (DualDn) alongside linear-light wavelet controls." aria-label="Click to zoom"><img src="../assets/mac-denoise-en.jpg" alt="RawLab for Mac Detail Denoise panel with Hardware GPU AI Denoise and Linear-Light Wavelet controls" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 7-3: Detail Denoise panel integrating on-demand hardware GPU AI Denoise (DualDn) alongside linear-light wavelet controls.</figcaption></figure>
+<aside class="callout callout--note"><p><strong>Note</strong>:</p><ul><li>Installers do not bundle model weights to stay lightweight. You can remove the downloaded model anytime under <strong>Settings → Performance &amp; AI</strong> to reclaim disk space.</li><li>AI denoising requires a supported hardware GPU and <strong>never falls back to CPU neural inference</strong>. Intel Mac and mobile builds omit AI denoising.</li><li>The DualDn / Restormer models carry a separate <strong>noncommercial use only</strong> license; see <a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/licensing.md" target="_blank" rel="noopener noreferrer">Licensing &amp; Attribution</a>.</li></ul></aside>
+<hr></div></article><article class="tiddler" id="tiddler-local-edits" data-tag="Local Finishing" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">8. Local Masking &amp; Spot Heal: Selective Finishing</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Local Finishing</span></div></header><div class="tiddler-content"><aside class="callout callout--note"><p><strong>Note</strong>: In <code>v0.16.0</code>, <strong>Local Masks (<code>Mask Stack v1</code>)</strong> and <strong>Spot Heal / Clone (<code>Spot Heal v1</code>)</strong> are available for <strong>SDR editing only</strong> and are rejected on HDR targets.</p></aside>
+<h3 id="tiddler-local-edits-81-non-destructive-local-masking-mask-stack-v1">8.1 Non-Destructive Local Masking (<code>Mask Stack v1</code>)</h3>
+<p><strong>When should you use local masks?</strong> Whenever your overall exposure is right, but one region needs targeted treatment — darkening a bright sky, warming sunlit foliage, or cleaning shadows on a building facade without altering the rest of the frame.</p>
+<h4 id="tiddler-local-edits-step-by-step-local-mask-workflow">Step-by-Step Local Mask Workflow</h4>
+<ol><li>Open the <strong>Local</strong> category or trigger a mask directly with a shortcut (up to <strong>16 layers</strong> × <strong>16 sub-components</strong> per photo):<ul><li><strong><code>M</code></strong>: <strong>Linear Gradient</strong> for smooth sky/ground transitions.</li><li><strong><code>Shift+M</code></strong>: <strong>Radial Gradient</strong> (with Midpoint and Feather) for subject spotlights.</li><li><strong><code>K</code></strong>: <strong>Edge-Aware Brush</strong> with <code>Auto Mask</code> edge hugging, Density, Flow, and Erase mode.</li><li>Add <strong>Luminance Range</strong>, <strong>Color Range</strong> (3D HSB canvas eyedropper), or <strong>Low-Sat Protect</strong> (protects neutral white clouds and grey stone from accidental color casts) inside the layer stack.</li></ul></li><li><strong>Refine with Boolean Composition</strong>: Combine sub-components inside any layer using <strong>Add / Subtract / Intersect / Invert</strong> (for example, drag a Linear Gradient over the upper frame, then Subtract a spire with the Edge-Aware Brush).</li><li><strong>Check Coverage with Magenta Overlay</strong>: Press <strong><code>O</code></strong> to toggle the view-only translucent <strong>magenta overlay</strong> (on by default while editing masks; never baked into exports).</li><li><strong>Resize Brush Quickly</strong>: Press <code>[</code> / <code>]</code> to adjust brush radius and <code>Shift+[</code> / <code>Shift+]</code> to step feathering by ±5%.</li><li><strong>Apply 16 Independent Local Operators</strong>: Tune Exposure, Temperature, Tint, Dehaze, Highlights, Shadows, Whites, Blacks, Contrast, free-endpoint local Tone Curve, Hue Shift, Saturation, Local Denoise, Clarity, Texture, and Sharpening (negative values soften gently).</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 8-1: Mask Stack v1 workspace showing live linear gradient handles, real translucent magenta mask overlay, boolean layer stack (up to 16×16), and 16 local operators." aria-label="Click to zoom"><img src="../assets/mac-local-masks-en.jpg" alt="RawLab for Mac Local Masks Mask Stack v1 with linear gradient handle, real magenta overlay, and layer stack" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 8-1: Mask Stack v1 workspace showing live linear gradient handles, real translucent magenta mask overlay, boolean layer stack (up to 16×16), and 16 local operators.</figcaption></figure>
+<aside class="callout callout--tip"><p><strong>Tip</strong>: Masks are stored in uncropped normalized source coordinates, so they stay locked onto the exact subject even if you rotate, straighten, correct perspective, or re-crop later.</p></aside>
+<h3 id="tiddler-local-edits-82-spot-heal--clone-spot-heal--clone-v1">8.2 Spot Heal &amp; Clone (<code>Spot Heal / Clone v1</code>)</h3>
+<p><strong>When should you use Spot Heal?</strong> Remove sensor dust spots, stray lamps, power lines, distant construction cranes, or distracting edge signs cleanly without leaving RawLab.</p>
+<h4 id="tiddler-local-edits-step-by-step-distraction-removal">Step-by-Step Distraction Removal</h4>
+<ol><li>Press <strong><code>Q</code></strong> or switch to <strong>Spot Heal</strong> under <strong>Local</strong> (up to <strong>128 items</strong> per photo).</li><li>Adjust radius with <code>[</code> / <code>]</code> and feather with <code>Shift+[</code> / <code>Shift+]</code> so the ring just clears the blemish.</li><li><strong>Stamp or Stroke</strong>:<ul><li><strong>Click</strong> to place a <strong>Circle</strong> over dust spots or small lamps.</li><li><strong>Click and drag</strong> to paint a <strong>Stroke</strong> capsule along wires, poles, or cranes.</li></ul></li><li><strong>Choose Mode &amp; Refine Source</strong>:<ul><li><strong>Heal</strong> blends texture while matching the target's surrounding brightness and color gradient (ideal for skies, water, and smooth walls).</li><li><strong>Clone</strong> copies exact texture pixels (ideal right beside crisp architectural edges).</li><li><strong>Auto</strong> searches for the closest matching nearby texture off the UI thread; drag the connected source ring on the canvas anytime to switch that spot to <strong>Manual</strong> placement.</li></ul></li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 8-2: Spot Heal / Clone v1 workspace with stroke capsule, circle stamp, draggable manual source anchor, and Heal/Clone inspector controls." aria-label="Click to zoom"><img src="../assets/mac-spot-heal-en.jpg" alt="RawLab for Mac Spot Heal and Clone v1 with capsule stroke, circle spot, and draggable source ring" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 8-2: Spot Heal / Clone v1 workspace with stroke capsule, circle stamp, draggable manual source anchor, and Heal/Clone inspector controls.</figcaption></figure>
+<aside class="callout callout--tip"><p><strong>Tip</strong>: Spot Heal executes right after basic exposure/WB and before looks, curves, and local masks, so healed areas automatically inherit your full color grade and film grain with no seams.</p></aside>
+<hr></div></article><article class="tiddler" id="tiddler-geometry-hdr" data-tag="Local Finishing" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">9. Crop, Geometry, Lens Correction &amp; HDR Dual-Track Editing</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Local Finishing</span></div></header><div class="tiddler-content"><h3 id="tiddler-geometry-hdr-91-crop-straighten-perspective--lens-correction">9.1 Crop, Straighten, Perspective &amp; Lens Correction</h3>
+<ol><li>Press <strong><code>R</code></strong> or open <strong>Geometry &amp; Lens</strong> to enter the dedicated geometry draft mode.</li><li>Lock common aspect ratios (<code>3:2</code>, <code>4:3</code>, <code>16:9</code>, <code>1:1</code>) or crop freely, level tilted horizons, flip horizontally/vertically, and straighten converging architectural verticals with perspective controls.</li><li>Enable <strong>Lens Correction</strong> (powered by Lensfun profiles) to remove barrel/pincushion distortion, chromatic aberration, and lens vignetting; see <a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/platforms/lens-correction.md" target="_blank" rel="noopener noreferrer">Lens Correction Reference</a>.</li><li>Click <strong>Apply</strong> to commit, or <strong>Cancel</strong> (<code>Esc</code>) to discard the draft cleanly.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 9-1: Press `R` to enter the exclusive Geometry &amp; Lens draft showing rule-of-thirds crop grid, straighten slider, perspective/lens tabs, and explicit Cancel/Apply actions." aria-label="Click to zoom"><img src="../assets/mac-geometry-en.jpg" alt="RawLab for Mac Geometry and Lens exclusive draft workspace with rule-of-thirds crop grid and Apply/Cancel bar" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 9-1: Press <code>R</code> to enter the exclusive Geometry &amp; Lens draft showing rule-of-thirds crop grid, straighten slider, perspective/lens tabs, and explicit Cancel/Apply actions.</figcaption></figure>
+<h3 id="tiddler-geometry-hdr-92-hdr-dual-track-editing--sdr-fallback">9.2 HDR Dual-Track Editing &amp; SDR Fallback</h3>
+<p>On supported systems (macOS 15+, iOS 18+, Windows, Android), phone gain-map HDR JPEG / HEIF, camera RAW, and Apple ProRAW files support dedicated HDR editing:</p>
+<ol><li>Switching to <strong>HDR Mode</strong> maintains <strong>separate HDR and SDR edit tracks</strong> for the same photo without overwriting each other.</li><li>The <strong>HDR Rendition &amp; SDR Base</strong> panel unlocks:<ul><li><strong>HDR Peak Limit (EV)</strong>: Keeps bright specular highlights comfortable on HDR displays.</li><li><strong>SDR Base Exposure / Contrast / Saturation</strong>: Controls how the photo renders when displayed on standard SDR monitors or social feeds.</li></ul></li><li>Press <code>Cmd/Ctrl+Shift+E</code> to export standard gain-map <strong>HDR JPEG</strong>, choose <strong>HDR HEIF</strong> on supported macOS/iOS systems, or export an explicit SDR deliverable.</li></ol>
+<hr></div></article><article class="tiddler" id="tiddler-inspection-compare" data-tag="Interface" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">10. Live Comparison, Quantitative Sampling &amp; Inspection Overlays</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Interface</span></div></header><div class="tiddler-content"><p>Every comparison view and diagnostic overlay is strictly <strong>view-only</strong> and never affects exported pixels.</p>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 10-1: Press `Shift+Y` to drag a real-time split divider and verify color and detail changes in place." aria-label="Click to zoom"><img src="../assets/mac-compare-en.jpg" alt="RawLab for Mac Before/After split-wipe comparison" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 10-1: Press <code>Shift+Y</code> to drag a real-time split divider and verify color and detail changes in place.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 10-2: Quantitative Sampling Monitor with pinned anchors #1 and #2 showing exact before/after RGB &amp; HSB readouts synchronized with the histogram luma cursor." aria-label="Click to zoom"><img src="../assets/mac-inspect-en.jpg" alt="RawLab for Mac Quantitative Sampling Monitor with pinned RGB/HSB anchors and histogram cursor" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 10-2: Quantitative Sampling Monitor with pinned anchors #1 and #2 showing exact before/after RGB &amp; HSB readouts synchronized with the histogram luma cursor.</figcaption></figure>
+<div class="table-wrap"><table><thead><tr><th>Inspection Tool</th><th>Desktop Shortcut / Access</th><th>When to Use It</th></tr></thead><tbody><tr><td><strong>Hold Before</strong></td><td>Hold <code>\</code></td><td>Briefly check the original image; release to return immediately</td></tr><tr><td><strong>Side-by-Side Compare</strong></td><td><code>Y</code> (press again to close)</td><td>Evaluate broad tonal balance next to the neutral rendering</td></tr><tr><td><strong>Split-Wipe Compare</strong></td><td><code>Shift+Y</code> (press again to close)</td><td>Inspect exact pixel alignment of denoise, sharpening, or color shifts</td></tr><tr><td><strong>Clipping Warnings</strong></td><td><code>J</code></td><td>Spot blown highlights and crushed blacks before export</td></tr><tr><td><strong>50% Neutral Gray Rest Layer</strong></td><td><code>Shift+G</code></td><td>Reset eye white-balance adaptation during long grading sessions</td></tr><tr><td><strong>Photo Info Overlay</strong></td><td><code>I</code></td><td>Cycle camera, lens, exposure metadata, and dimensions on screen</td></tr><tr><td><strong>Histogram &amp; RGB/HSB Sampling</strong></td><td>View → Histogram / Canvas Probe</td><td>Read live local <code>RGB + HSB</code> values, histogram luma cursor, and pin up to <strong>4 geometry-tracking anchor points</strong></td></tr><tr><td><strong>Five Visual Overlays</strong></td><td>Inspection Menu</td><td>Value Sketch, Warm/Cool B&amp;W Contrast, Oversaturation Heatmap, Skin Hue Amplifier, and 50% Neutral Gray</td></tr></tbody></table></div>
+<hr></div></article><article class="tiddler" id="tiddler-presets-batch-export" data-tag="Tethering &amp; Export" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">11. Presets, Selective Sync &amp; Safe Atomic Export</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Tethering &amp; Export</span></div></header><div class="tiddler-content"><h3 id="tiddler-presets-batch-export-presets--selective-copypaste">Presets &amp; Selective Copy/Paste</h3>
+<ol><li><strong>Save Quick Presets</strong>: Store your favorite grading combinations under <strong>Quick Presets</strong> for one-click reuse.</li><li><strong>Selective Copy &amp; Paste</strong>:<ul><li>Press <code>Cmd/Ctrl+Shift+C</code> on a finished photo, pick exact categories to copy, and review the previewed parameter values.</li><li>Press <code>Cmd/Ctrl+Shift+V</code> on target photos to paste cleanly.</li><li><strong>Safe Default</strong>: <code>local_masks</code> and <code>spot_heal</code> stay <strong>unchecked by default</strong> across all copy scopes so photo-specific strokes never spill accidentally across a sequence; opt in manually for tripod series.</li></ul></li><li><strong>JSON Recipe Exchange</strong>: Use <strong>Edit → Export / Import Adjustment JSON…</strong> to share exact recipes across devices, collaborators, or CLI/MCP pipelines.</li><li><strong>History &amp; Safe Reset</strong>: Undo (<code>Cmd/Ctrl+Z</code>), Redo (<code>Cmd/Ctrl+Shift+Z</code>), open <strong>Session History</strong>, or reset everything with confirmation (<code>Cmd/Ctrl+Shift+R</code>).</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 11-1: Selective Copy Adjustments dialog (`Cmd/Ctrl+Shift+C`) previews exact field counts per category while keeping Local Masks and Spot Heal unchecked by default." aria-label="Click to zoom"><img src="../assets/mac-copy-adjustments-en.jpg" alt="RawLab for Mac Selective Copy Adjustments dialog with opt-in Local Masks and Spot Heal checkboxes" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 11-1: Selective Copy Adjustments dialog (<code>Cmd/Ctrl+Shift+C</code>) previews exact field counts per category while keeping Local Masks and Spot Heal unchecked by default.</figcaption></figure>
+<h3 id="tiddler-presets-batch-export-resumable-batch-export--output-formats">Resumable Batch Export &amp; Output Formats</h3>
+<ol><li>Multi-select photos in <strong>Selection Mode (<code>G</code>)</strong> or open <strong>File → Batch Edit… / Batch Export with Current Adjustments…</strong>.</li><li>RawLab <strong>freezes each photo's parameters and look copy</strong> when the batch starts, processes concurrently in the background, and lets you cancel or retry individual failed items cleanly.</li></ol>
+<div class="table-wrap"><table><thead><tr><th>Format</th><th>Best For &amp; Color Guarantees</th></tr></thead><tbody><tr><td><strong>JPEG (8-bit)</strong></td><td>Embeds <code>sRGB IEC61966-2.1</code> ICC profile with deterministic 8-bit dithering to eliminate sky banding</td></tr><tr><td><strong>16-bit Integer RGB PNG</strong></td><td>Lossless 16-bit precision for print proofing, archival masters, or downstream retouching</td></tr><tr><td><strong>16-bit Rendered DNG</strong></td><td>Includes an embedded preview for DAM workflows; see <a href="https://github.com/dancancer/RawLab/blob/development/lutools/docs/color-contract.md#rendered-dng" target="_blank" rel="noopener noreferrer">Color Contract</a></td></tr><tr><td><strong>HDR JPEG / HDR HEIF</strong></td><td>Preserves HDR gain maps (HDR HEIF on supported macOS/iOS) with clean SDR display fallback</td></tr></tbody></table></div>
+<aside class="callout callout--tip"><p><strong>Tip</strong>: Export at original size or specify a target long edge with post-resize <strong>Output Sharpening</strong> (<code>Off</code> / <code>Low</code> / <code>Standard</code> / <code>High</code>). Every export preserves EXIF metadata and writes atomically through a temporary file so interrupted exports never corrupt existing files.</p></aside>
+<hr></div></article><article class="tiddler" id="tiddler-sony-wifi" data-tag="Tethering &amp; Export" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">12. Sony Wireless QR Import &amp; Live-View Tethering</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Tethering &amp; Export</span></div></header><div class="tiddler-content"><p>Transfer RAW files straight from your Sony camera to your phone without a card reader, or tether live view on location.</p>
+<aside class="callout callout--note"><p><strong>Platform Status</strong>: <strong>Officially supported on Android</strong>; <strong>Preview on iOS</strong> (see <a href="https://github.com/dancancer/RawLab/blob/development/docs/releases/v0.16/v0.16.0.md" target="_blank" rel="noopener noreferrer">v0.16.0 Release Notes</a> for current SSH parity notes).</p></aside>
+<h3 id="tiddler-sony-wifi-step-1-pair-via-qr-code">Step 1: Pair via QR Code</h3>
+<ol><li>Open your Sony camera's smartphone transfer / Wi-Fi pairing menu to display its QR code.</li><li>Open <strong>Camera Import / Tethering</strong> in RawLab mobile and scan the QR code to join the camera hotspot automatically.</li><li>For newer bodies requiring <strong>SSH Access Authentication</strong> (such as α7C II / α7 V), enter the camera credentials once when prompted. Android enforces single-attempt protection to avoid camera lockout.</li></ol>
+<h3 id="tiddler-sony-wifi-step-2-dual-slot--incremental-import">Step 2: Dual-Slot &amp; Incremental Import</h3>
+<ol><li>Switch freely between <strong>Slot 1</strong> and <strong>Slot 2</strong> to browse RAW and JPEG thumbnails.</li><li>Previously imported files are tracked automatically — if the connection drops, reconnect and resume incrementally without duplicates, or enable resized JPEG transfer for rapid social sharing.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 12-1: Browse dual camera slots and import RAW or resized JPEG files incrementally on Android." aria-label="Click to zoom"><img src="../assets/android-camera-import-en.jpg" alt="Android Sony wireless camera import screen" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 12-1: Browse dual camera slots and import RAW or resized JPEG files incrementally on Android.</figcaption></figure>
+<h3 id="tiddler-sony-wifi-step-3-live-view-wireless-tethering">Step 3: Live-View Wireless Tethering</h3>
+<ol><li>Switch to <strong>Live Tethering</strong> to stream live view from your camera onto your phone.</li><li><strong>Tap anywhere on the preview to focus</strong>, switch focus area modes, trigger the shutter remotely, and pull fresh shots straight into RawLab for instant review and grading.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 12-2: Live-view framing, touch autofocus, and remote shutter release over camera Wi-Fi." aria-label="Click to zoom"><img src="../assets/android-tether-en.jpg" alt="Android Sony live-view wireless tethering screen" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 12-2: Live-view framing, touch autofocus, and remote shutter release over camera Wi-Fi.</figcaption></figure>
+<hr></div></article><article class="tiddler" id="tiddler-workflows-examples" data-tag="Workflows" data-difficulty="intermediate"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">13. Real-World Editing Workflows (Beginner · Intermediate · Advanced)</h2></div><div class="tiddler-badges"><span class="badge badge--intermediate">Intermediate</span><span class="badge badge--tag">Workflows</span></div></header><div class="tiddler-content"><p>Follow these 7 end-to-end recipes scaled from beginner quick wins to advanced multi-stage finishing.</p>
+<h3 id="tiddler-workflows-examples-workflow-1-5-minute-travel-raw-to-film-look-beginner">Workflow 1: 5-Minute Travel RAW to Film Look (Beginner)</h3>
+<p><strong>Goal</strong>: Turn a flat overcast street RAW into a crisp, natural film-styled JPEG.</p>
+<ol><li>Press <code>D</code> to open the photo, pick <code>Classic Chrome</code> or <code>Kodachrome 64</code> under <strong>Looks → Film</strong>, and set <strong>Strength</strong> to <code>85%</code>.</li><li>Press <code>Cmd/Ctrl+U</code> for Auto Exposure, then pull <strong>Highlights</strong> to <code>-35</code> and lift <strong>Shadows</strong> to <code>+25</code>.</li><li>Under <strong>Effects → Grain</strong>, select the <code>135</code> preset at <code>18%</code> strength.</li><li>Hold <code>\</code> to verify the transformation stays natural, then press <code>Cmd/Ctrl+Shift+E</code> to export.</li></ol>
+<h3 id="tiddler-workflows-examples-workflow-2-sync-a-20-shot-sequence--batch-export-in-30-seconds-beginner">Workflow 2: Sync a 20-Shot Sequence &amp; Batch Export in 30 Seconds (Beginner)</h3>
+<p><strong>Goal</strong>: Match color across 20 photos from one location without copying photo-specific crops or spots.</p>
+<ol><li>Finish photo #1, press <code>Cmd/Ctrl+Shift+C</code>, verify <strong>Looks / Light / Color / Effects</strong> are checked (keeping <code>local_masks</code> and <code>spot_heal</code> unchecked), and copy.</li><li>Press <code>G</code> for Selection Mode, select the other 19 photos, right-click, and choose <strong>Paste Adjustments</strong>.</li><li>Select all 20 frames, choose <strong>File → Batch Export…</strong>, set a <code>2560 px</code> long edge with <strong>Standard</strong> output sharpening, and run in the background.</li></ol>
+<h3 id="tiddler-workflows-examples-workflow-3-architectural-finishing-with-local-masks--spot-heal-intermediate">Workflow 3: Architectural Finishing with Local Masks + Spot Heal (Intermediate)</h3>
+<p><strong>Goal</strong>: Remove a background crane, deepen a washed-out sky, and revive foreground foliage without tinting white clouds.</p>
+<ol><li><strong>Clean distractions first</strong>: Press <code>Q</code> for <strong>Spot Heal</strong> (<code>Heal</code> mode), size the ring with <code>[</code> / <code>]</code>, and paint a capsule stroke across the crane. If the auto source ring lands on masonry, drag it onto clean sky.</li><li><strong>Shape the sky</strong>: Press <code>M</code> and drag a <strong>Linear Gradient</strong> down from the top. Press <code>O</code> to verify the magenta overlay covers the sky; if a tower crosses the horizon, Subtract it with the <code>Auto Mask</code> brush (<code>K</code>), then apply <code>-0.6 EV</code> exposure and <code>+15</code> dehaze.</li><li><strong>Target foliage safely</strong>: Add a new mask layer with <strong>Color Range</strong> sampled on the foreground greenery, enable <strong>Low-Sat Protect</strong> to keep clouds pure white, and fine-tune local hue and saturation.</li><li>Press <code>Shift+Y</code> to sweep the split divider across all edges before exporting.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 13-1: Workflow 3 Mask Stack v1 proof — isolated local masking recovers sky depth and architectural contrast without global clipping." aria-label="Click to zoom"><img src="../assets/workflow-mask-en.jpg" alt="Mask Stack v1 before and after real photo comparison on Seville Cathedral" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 13-1: Workflow 3 Mask Stack v1 proof — isolated local masking recovers sky depth and architectural contrast without global clipping.</figcaption></figure>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 13-2: Workflow 3 Spot Heal 2.2× loupe proof — removes the distant bridge crane cleanly while keeping surrounding bridge stonework and sky intact." aria-label="Click to zoom"><img src="../assets/workflow-heal-en.jpg" alt="Spot Heal v1 2.2x loupe before and after comparison removing background crane" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 13-2: Workflow 3 Spot Heal 2.2× loupe proof — removes the distant bridge crane cleanly while keeping surrounding bridge stonework and sky intact.</figcaption></figure>
+<h3 id="tiddler-workflows-examples-workflow-4-night-atmosphere--analog-halation-or-classic-bw-intermediate">Workflow 4: Night Atmosphere — Analog Halation or Classic B&amp;W (Intermediate)</h3>
+<p><strong>Goal</strong>: Replace harsh digital night contrast with organic cinema glow or dramatic monochrome.</p>
+<ul><li><strong>Cinema Color Route</strong>:<ol><li>Pick a rich negative look or master recipe and lower <strong>Highlights</strong> to <code>-45</code> to preserve lantern core detail.</li><li>Under <strong>Effects</strong>, dial <strong>Halation</strong> (<code>40–65</code>), <strong>Bloom</strong> (<code>20–30</code>), and <code>135</code> Negative Asymmetric Grain.</li><li>Open <strong>Color Grading v2</strong> to add cool cyan to Shadows and warm amber to Highlights.</li></ol></li><li><strong>Classic B&amp;W Route</strong>:<ol><li>Enable <strong>Classic 8-Channel B&amp;W Mixer</strong> under <strong>Color</strong>.</li><li>Pull <strong>Blue / Aqua</strong> down (<code>-40</code>) for dramatic skies and lift <strong>Orange / Yellow</strong> (<code>+30</code>) to make warm facades and lights pop.</li><li>In <strong>Light → Tone Curve v2</strong>, nudge the left black endpoint slightly upward for soft silver-gelatin blacks and add a gentle S-curve.</li></ol></li></ul>
+<h3 id="tiddler-workflows-examples-workflow-5-on-location-sony-qr-import--cafe-delivery-on-android-intermediate">Workflow 5: On-Location Sony QR Import &amp; Cafe Delivery on Android (Intermediate)</h3>
+<p><strong>Goal</strong>: Deliver 3 graded photos straight from your Sony camera on the road with no laptop.</p>
+<ol><li>Display the Wi-Fi QR code on your Sony camera and scan it inside RawLab on Android.</li><li>Browse your RAW card slot and import your 3 favorite frames (reconnecting resumes incrementally if interrupted).</li><li>Apply your go-to master recipe, refine skin balance with the white balance eyedropper and touch Tone Curve, and export full-quality JPEGs straight to your gallery.</li></ol>
+<h3 id="tiddler-workflows-examples-workflow-6-iso-6400-low-light-rescue-with-ai-denoise--point-color-advanced">Workflow 6: ISO 6400 Low-Light Rescue with AI Denoise &amp; Point Color (Advanced)</h3>
+<p><strong>Goal</strong>: Clean heavy night-sky chroma noise at ISO 6400 while preserving razor-sharp skyscraper windows and fixing mixed neon color casts.</p>
+<ol><li><strong>Hardware GPU AI Denoise</strong>: On Apple Silicon Mac or Windows x64 with DirectML GPU, enable DualDn AI Denoise at <code>75%</code> blend. Press <code>1</code> for 100% zoom and hold <code>Space</code> to inspect both deep sky and fine window grids.</li><li><strong>Edge-Masked Sharpening</strong>: Under <strong>Detail → Sharpening (USM v2)</strong>, add crispness while pushing <strong>Edge Masking</strong> to ~<code>70%</code> so sharpening targets edges and leaves the clean sky untouched.</li><li><strong>Neutralize Mixed Casts</strong>: Open <strong>Color → Point Color</strong>, sample magenta/green sky or signage casts, and steer them into clean deep navy and warm gold. Press <code>Shift+G</code> for a 3-second 50% neutral gray reset, then re-verify white balance.</li><li>Export a <strong>16-bit lossless PNG</strong> master plus a <code>2560 px</code> sRGB JPEG for web publishing.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 13-3: Workflow 6 ISO 6400 2.2× loupe proof — hardware GPU AI denoise eliminates chroma noise while keeping high-rise window lines crisp." aria-label="Click to zoom"><img src="../assets/workflow-denoise-en.jpg" alt="ISO 6400 night skyline 2.2x loupe comparison before and after Core ML AI Denoise" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 13-3: Workflow 6 ISO 6400 2.2× loupe proof — hardware GPU AI denoise eliminates chroma noise while keeping high-rise window lines crisp.</figcaption></figure>
+<h3 id="tiddler-workflows-examples-workflow-7-dual-track-hdr-sunset--scripted-cli-batching-advanced">Workflow 7: Dual-Track HDR Sunset &amp; Scripted CLI Batching (Advanced)</h3>
+<p><strong>Goal</strong>: Make a gain-map HDR sunset shine on HDR phones while staying balanced on SDR displays — or automate hundreds of studio RAWs via CLI.</p>
+<ul><li><strong>Dual-Track HDR</strong>:<ol><li>Open the gain-map photo in <strong>HDR Mode</strong> and finalize primary exposure, tone curve, and color grading.</li><li>Open <strong>HDR Rendition &amp; SDR Base</strong>, cap <strong>HDR Peak Limit</strong> so sunlit clouds stay detailed, then tune <strong>SDR Base Exposure and Contrast</strong> for clean non-HDR fallback.</li><li>Export <strong>HDR JPEG</strong> (or <strong>HDR HEIF</strong> on macOS/iOS).</li></ol></li><li><strong>Scripted CLI Pipeline</strong>: Export your Edit JSON recipe from desktop and run it headlessly with <code>sony2fuji</code> (see Section 16) for bit-consistent batch processing.</li></ul>
+<hr></div></article><article class="tiddler" id="tiddler-settings-troubleshooting" data-tag="Settings &amp; Help" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">14. Global Settings, Local Storage, Privacy &amp; Troubleshooting</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Settings &amp; Help</span></div></header><div class="tiddler-content"><h3 id="tiddler-settings-troubleshooting-five-unified-settings-categories-cmd--ctrl">Five Unified Settings Categories (<code>Cmd+,</code> / <code>Ctrl+,</code>)</h3>
+<ol><li><strong>General</strong>: Choose from 6 UI languages (Simplified Chinese, English, Japanese, German, Spanish, French), pick desktop <strong>Inspector Expansion Mode</strong>, and toggle <strong>Photo Margins</strong> (off by default for edge-to-edge canvas).</li><li><strong>Performance &amp; AI</strong>:<ul><li><strong>Rendering Acceleration</strong>: <strong>GPU Auto</strong> (default, safe CPU fallback), <strong>Force GPU</strong> (strict diagnostics, fails cleanly rather than faking GPU success), or <strong>CPU Only</strong>.</li><li><strong>AI Denoise Model Management</strong>: Check installation status, download on demand, view noncommercial licenses, or click <strong>Delete downloaded model</strong> to free ~294–588 MB.</li></ul></li><li><strong>Storage &amp; Cache</strong>: Inspect and clear edited thumbnail caches. <strong>Clearing cache never removes original photos, saved edits, presets, or imported looks.</strong></li><li><strong>Privacy &amp; Updates</strong>:<ul><li><strong>Anonymous Usage Analytics (RUM)</strong>: Toggle off anytime; events never include pixels, previews, filenames, paths, or EXIF (<a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/rum-analytics.md" target="_blank" rel="noopener noreferrer">RUM Contract</a>).</li><li><strong>Diagnostic Logging</strong>: <strong>Off by default</strong>; when turned on for troubleshooting, records a 30-minute lease with local paths and media filenames scrubbed (<a href="https://github.com/dancancer/RawLab/blob/development/docs/reference/diagnostic-logging.md" target="_blank" rel="noopener noreferrer">Diagnostic Logging Contract</a>).</li><li><strong>Software Updates (Desktop)</strong>: Automatic update checks enabled by default; check manually or opt in to install on quit.</li></ul></li><li><strong>Smart Assistant</strong>: Reserved placeholder for future releases; strictly offline by default and never uploads original photos.</li></ol>
+<figure class="manual-figure"><button type="button" class="figure-zoom-btn" data-lightbox-trigger data-lightbox-caption="Figure 14-1: Press `Cmd+,` (or `Ctrl+,` on Windows) to open unified Global Settings across General, Performance &amp; AI, Storage &amp; Cache, Privacy &amp; Updates, and Smart Assistant." aria-label="Click to zoom"><img src="../assets/mac-settings-en.jpg" alt="RawLab for Mac unified 5-tab Global Settings window showing Performance and AI controls" loading="lazy" decoding="async"><span class="figure-zoom-pill">Click to zoom</span></button><figcaption>Figure 14-1: Press <code>Cmd+,</code> (or <code>Ctrl+,</code> on Windows) to open unified Global Settings across General, Performance &amp; AI, Storage &amp; Cache, Privacy &amp; Updates, and Smart Assistant.</figcaption></figure>
+<h3 id="tiddler-settings-troubleshooting-where-your-local-data-lives">Where Your Local Data Lives</h3>
+<p>Since <code>v0.15.0</code>, edits and presets are stored locally in SQLite 3.54.1 WAL databases (<code>edits.db</code> and <code>presets.db</code>):</p>
+<ul><li><strong>macOS</strong>: <code>~/Library/Application Support/RawLab/</code></li><li><strong>Windows</strong>: <code>%LOCALAPPDATA%\RawLab\</code></li><li><strong>Android / iOS</strong>: App private sandbox storage</li></ul>
+<aside class="callout callout--note"><p><strong>Note</strong>: SDR recipes upgrade to <code>schema_version = 22</code> only when <code>local_masks</code> or <code>spot_heal</code> is active (<code>v0.15.x</code> and earlier clients skip <code>v22</code> records); edits without local masks/spot heal remain backward-compatible.</p></aside>
+<h3 id="tiddler-settings-troubleshooting-troubleshooting-matrix">Troubleshooting Matrix</h3>
+<div class="table-wrap"><table><thead><tr><th>Symptom</th><th>Likely Cause</th><th>Step-by-Step Fix</th></tr></thead><tbody><tr><td>macOS blocks first launch ("unidentified developer")</td><td>Fixed self-signed release build without Apple notarization</td><td>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down, and click <strong>Open Anyway</strong></td></tr><tr><td>Windows SmartScreen blue warning dialog</td><td>Release installer does not use commercial Authenticode</td><td>Click <strong>More info → Run anyway</strong>; future in-app updates verify P-256 signatures automatically</td></tr><tr><td>AI Denoise missing or disabled</td><td>Intel Mac, mobile device, missing model download, or non-DirectML GPU</td><td>Requires Apple Silicon Mac or Windows x64 with DirectML/D3D12 GPU; download the model in <strong>Settings → Performance &amp; AI</strong></td></tr><tr><td>Rendering error on large exports or masks</td><td>Rendering Acceleration manually set to <strong>Force GPU</strong> under low VRAM</td><td>Open <strong>Settings → Performance &amp; AI</strong> and switch back to <strong>GPU Auto</strong> for safe CPU fallback</td></tr><tr><td>"Missing external look" warning on an older photo</td><td>Referenced <code>.cube</code> or <code>.rlook</code> file was moved or deleted</td><td>Restore the file, re-import via <strong>File → Import Look…</strong>, or select a built-in look</td></tr><tr><td>Cannot add Local Masks or Spot Heal in HDR mode</td><td><code>Mask Stack v1</code> and <code>Spot Heal v1</code> are SDR-only in <code>v0.16.0</code></td><td>Switch to the SDR edit track for local edits; HDR paste automatically skips incompatible local groups</td></tr><tr><td>Android refuses to install release APK over existing app</td><td>Previously installed app was a differently signed local Debug build</td><td>Export finished photos/recipes first, uninstall the debug build, then install the release APK</td></tr><tr><td>Android prompts an extra Wi-Fi dialog on Sony WPA3 hotspot</td><td>System security confirmation when scan cache misses</td><td>Tap <strong>Connect / Allow</strong> once to complete pairing</td></tr><tr><td>iOS SSH authentication fails on newer Sony cameras (e.g., α7 V)</td><td>iOS wireless tethering is currently in <strong>Preview</strong> while PAM parity matures</td><td>Use Android for full wireless workflow, or transfer via card reader to iOS Files/Photos</td></tr><tr><td>Pink clipped highlights on older Sigma DP1 / DP1S / SD14 X3F files</td><td>Prior versions did not neutralize Classic TRUE clipped sensor triples</td><td>Update to <code>v0.16.0</code>, which automatically neutralizes Classic X3F highlight casts and applies an ISO 50 shoulder</td></tr></tbody></table></div>
+<hr></div></article><article class="tiddler" id="tiddler-shortcuts" data-tag="Shortcuts" data-difficulty="beginner"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">15. Desktop Keyboard Shortcuts</h2></div><div class="tiddler-badges"><span class="badge badge--beginner">Beginner</span><span class="badge badge--tag">Shortcuts</span></div></header><div class="tiddler-content"><aside class="callout callout--tip"><p><strong>Tip</strong>: Single-key canvas shortcuts pause automatically while typing in text or numeric fields. Press <code>Esc</code> to close active modals or cancel drafts.</p></aside>
+<h3 id="tiddler-shortcuts-workspaces--viewport">Workspaces &amp; Viewport</h3>
+<div class="table-wrap"><table><thead><tr><th>Action</th><th>macOS</th><th>Windows</th></tr></thead><tbody><tr><td>Selection workspace</td><td><code>G</code></td><td><code>G</code></td></tr><tr><td>Editing workspace</td><td><code>D</code></td><td><code>D</code></td></tr><tr><td>Toggle Preview workspace</td><td><code>F</code></td><td><code>F</code></td></tr><tr><td>Toggle both sidebars</td><td><code>Tab</code></td><td><code>Tab</code></td></tr><tr><td>Toggle File Tree / Inspector</td><td><code>Cmd+Opt+L</code> / <code>Cmd+Opt+A</code></td><td>Toolbar toggle</td></tr><tr><td>Previous / Next photo</td><td><code>←</code> / <code>→</code></td><td><code>←</code> / <code>→</code></td></tr><tr><td>Toggle Fit ↔ 100%</td><td>Single click or <code>Z</code></td><td>Single click or <code>Z</code></td></tr><tr><td>Fit to window</td><td><code>Cmd+0</code></td><td><code>Ctrl+0</code></td></tr><tr><td>Actual pixels (100%)</td><td><code>1</code> or <code>Cmd+1</code></td><td><code>1</code> or <code>Ctrl+1</code></td></tr><tr><td>Zoom in / out</td><td><code>+</code> / <code>-</code> or <code>Cmd</code> + <code>+</code> / <code>-</code></td><td><code>+</code> / <code>-</code> or <code>Ctrl</code> + <code>+</code> / <code>-</code></td></tr><tr><td>Temporary Hand pan</td><td>Hold <code>Space</code> + drag</td><td>Hold <code>Space</code> + drag</td></tr></tbody></table></div>
+<h3 id="tiddler-shortcuts-comparison-inspection--tools">Comparison, Inspection &amp; Tools</h3>
+<div class="table-wrap"><table><thead><tr><th>Action</th><th>macOS</th><th>Windows</th></tr></thead><tbody><tr><td>Hold to view original (Before)</td><td>Hold <code>\</code></td><td>Hold <code>\</code></td></tr><tr><td>Toggle Side-by-Side compare</td><td><code>Y</code></td><td><code>Y</code></td></tr><tr><td>Toggle Split-Wipe compare</td><td><code>Shift+Y</code></td><td><code>Shift+Y</code></td></tr><tr><td>Toggle highlight/shadow clipping</td><td><code>J</code></td><td><code>J</code></td></tr><tr><td>Toggle 50% Neutral Gray rest layer</td><td><code>Shift+G</code></td><td><code>Shift+G</code></td></tr><tr><td>Cycle photo info overlay</td><td><code>I</code></td><td><code>I</code></td></tr><tr><td>Crop &amp; Geometry</td><td><code>R</code></td><td><code>R</code></td></tr><tr><td>White Balance eyedropper</td><td><code>W</code></td><td><code>W</code></td></tr><tr><td>Spot Heal / Clone</td><td><code>Q</code></td><td><code>Q</code></td></tr><tr><td>Local Mask Brush</td><td><code>K</code></td><td><code>K</code></td></tr><tr><td>Local Mask Linear Gradient</td><td><code>M</code></td><td><code>M</code></td></tr><tr><td>Local Mask Radial Gradient</td><td><code>Shift+M</code></td><td><code>Shift+M</code></td></tr><tr><td>Toggle magenta mask overlay</td><td><code>O</code></td><td><code>O</code></td></tr><tr><td>Decrease / Increase brush or spot radius</td><td><code>[</code> / <code>]</code></td><td><code>[</code> / <code>]</code></td></tr><tr><td>Decrease / Increase feather (±5%)</td><td><code>Shift+[</code> / <code>Shift+]</code></td><td><code>Shift+[</code> / <code>Shift+]</code></td></tr></tbody></table></div>
+<h3 id="tiddler-shortcuts-file-edit--preferences">File, Edit &amp; Preferences</h3>
+<div class="table-wrap"><table><thead><tr><th>Action</th><th>macOS</th><th>Windows</th></tr></thead><tbody><tr><td>Open photo</td><td><code>Cmd+O</code></td><td><code>Ctrl+O</code></td></tr><tr><td>Quick export primary format (JPEG / HDR JPEG)</td><td><code>Cmd+Shift+E</code></td><td><code>Ctrl+Shift+E</code></td></tr><tr><td>Auto Exposure</td><td><code>Cmd+U</code></td><td><code>Ctrl+U</code></td></tr><tr><td>Undo</td><td><code>Cmd+Z</code></td><td><code>Ctrl+Z</code></td></tr><tr><td>Redo</td><td><code>Cmd+Shift+Z</code> (or <code>Cmd+Y</code>)</td><td><code>Ctrl+Shift+Z</code></td></tr><tr><td>Copy Adjustments…</td><td><code>Cmd+Shift+C</code></td><td><code>Ctrl+Shift+C</code></td></tr><tr><td>Paste Adjustments…</td><td><code>Cmd+Shift+V</code></td><td><code>Ctrl+Shift+V</code></td></tr><tr><td>Reset All Adjustments…</td><td><code>Cmd+Shift+R</code></td><td><code>Ctrl+Shift+R</code></td></tr><tr><td>Open Global Settings</td><td><code>Cmd+,</code></td><td><code>Ctrl+,</code></td></tr></tbody></table></div>
+<hr></div></article><article class="tiddler" id="tiddler-cli-mcp-appendix" data-tag="Automation" data-difficulty="advanced"><header class="tiddler-header"><div class="tiddler-title-wrap"><button type="button" class="collapse-toggle" aria-expanded="true" aria-label="Toggle section">▼</button><h2 class="tiddler-title">16. Advanced Reference: CLI &amp; MCP Automation</h2></div><div class="tiddler-badges"><span class="badge badge--advanced">Advanced</span><span class="badge badge--tag">Automation</span></div></header><div class="tiddler-content"><p>Power users and scriptable pipelines can invoke the exact same C++17 engine via the <code>sony2fuji</code> CLI or the local <code>rawlab_mcp</code> stdio server for bit-consistent renders outside the GUI.</p>
+<h3 id="tiddler-cli-mcp-appendix-beginner-example-single--shell-batch-raw-development">Beginner Example: Single &amp; Shell-Batch RAW Development</h3>
+<div class="code-block" data-lang="bash"><div class="code-header"><span class="code-lang">BASH</span><button type="button" class="copy-code-btn" data-copy-code>Copy</button></div><pre><code class="language-bash"># 1. Render a neutral 16-bit PNG reference without a LUT
+sony2fuji input.ARW --no-lut -o output/neutral.png
+
+# 2. Batch-apply an ETERNA LUT across a folder of Sony RAW files
+mkdir -p output
+for raw in photos/*.ARW; do
+  [ -f &quot;$raw&quot; ] || continue
+  name=&quot;$(basename &quot;$raw&quot; .ARW)&quot;
+  sony2fuji &quot;$raw&quot; -l /path/to/FLog2_to_ETERNA_65grid_V.1.00.cube -o &quot;output/$name.jpg&quot;
+done</code></pre></div>
+<h3 id="tiddler-cli-mcp-appendix-intermediate-example-edit-json-validation--quantitative-sampling">Intermediate Example: Edit JSON Validation &amp; Quantitative Sampling</h3>
+<div class="code-block" data-lang="bash"><div class="code-header"><span class="code-lang">BASH</span><button type="button" class="copy-code-btn" data-copy-code>Copy</button></div><pre><code class="language-bash"># Validate a v22 Edit JSON recipe (including local_masks and spot_heal)
+sony2fuji --recipe recipe.json --print-recipe --json
+
+# Run B-&gt;S-&gt;H histogram diagnostics and sample RGB/HSB at normalized coordinates
+sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.68,subject --json</code></pre></div>
+<h3 id="tiddler-cli-mcp-appendix-local-mcp-server-rawlab_mcp">Local MCP Server (<code>rawlab_mcp</code>)</h3>
+<p><code>rawlab_mcp</code> runs locally over stdio with no open network ports. By default it exposes 7 read-only/sandboxed tools (<code>capabilities</code>, <code>validate_recipe</code>, <code>image_info</code>, <code>diagnose_image</code>, <code>list_catalog_looks</code>, <code>render_preview</code>, <code>export_photo</code>); explicit <code>--enable-gui-sync</code> opts in to syncing presets and edits with the desktop store.</p>
+<ul><li>Core &amp; CLI build/flags reference: <a href="https://github.com/dancancer/RawLab/blob/development/lutools/README.md" target="_blank" rel="noopener noreferrer">Core &amp; CLI Guide</a></li><li>Edit JSON schema specification: <a href="https://github.com/dancancer/RawLab/blob/development/lutools/docs/edit-json.md" target="_blank" rel="noopener noreferrer">Edit JSON &amp; Agent Interface</a></li><li>MCP installation &amp; client setup: <a href="https://github.com/dancancer/RawLab/blob/development/tools/mcp/README.md" target="_blank" rel="noopener noreferrer">RawLab MCP Documentation</a></li></ul></div></article>
+
+        <footer class="wiki-footer">
+          <span>RawLab v0.16.0 (Build 30) · Updated 2026-12-10</span>
+          <span>
+            <a href="https://raw-lab.io/" target="_blank" rel="noopener noreferrer">raw-lab.io</a> ·
+            <a href="https://github.com/dancancer/RawLab" target="_blank" rel="noopener noreferrer">dancancer/RawLab</a> ·
+            <a href="../zh/">简体中文</a>
+          </span>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <button type="button" class="back-to-top" id="backToTop" aria-label="Back to top">↑</button>
+
+  <div class="lightbox" id="lightbox" aria-hidden="true" role="dialog">
+    <button type="button" class="lightbox-close" id="lightboxClose">Close (Esc)</button>
+    <div class="lightbox-inner">
+      <img id="lightboxImg" alt="">
+      <div class="lightbox-caption" id="lightboxCaption"></div>
+    </div>
+  </div>
+
+  <script id="search-index" type="application/json">{"tiddler-quick-start": {"title": "1. Quick Start: Develop Your First RAW Photo in 5 Minutes", "tag": "Getting Started", "body": "What is RawLab? RawLab is a native cross-platform RAW and HDR photo editor that runs completely offline on your computer, phone, or tablet. It never alters your original camera files and never uploads your photos to the cloud. Five Steps to Your First Finished Export 1. Open a photo or folder : Launch RawLab and press Cmd+O (macOS) or Ctrl+O (Windows), or drag a folder straight into the window. 2. Pick your starting look : Open Looks → Film or Master Recipes in the right inspector, choose a look that fits your scene, and dial its Strength (0–200%) . 3. Balance light and white balance : Press Cmd+U (or Ctrl+U ) for Auto Exposure, refine Highlights and Shadows under Light , and press W to click any neutral grey surface for instant white balance. 4. Compare against the original : Hold \\ to flash the unedited frame, or press Shift+Y to drag a live split wipe across the image. 5. Export safely : Press Cmd+Shift+E (or Ctrl+Shift+E ) to export a color-managed sRGB JPEG (or HDR JPEG when editing in HDR mode). RawLab for Mac main editing workspace with file browser, canvas, histogram, and inspector Figure 1-1: RawLab for Mac Editing workspace — folder browser on the left, live canvas and histogram in the center, categorized controls on the right. Tip : Every slider change saves automatically to your local edit library. You can switch photos or quit RawLab anytime without losing work. ---"}, "tiddler-overview-capabilities": {"title": "2. Supported Formats & Platform Capabilities", "tag": "Getting Started", "body": "What Files Can You Open? - Camera RAW : Sony (including ARW6 / α7 V / α1 II), Fujifilm, Canon (including EOS R50 V / PowerShot V1 / R6 III), Nikon (including validated Nikon HE), Panasonic (including S5 II RW2), Pentax, Hasselblad, DJI DNG, Apple ProRAW, lossy JPEG DNG, and other cameras supported by LibRaw 0.22.2. See RAW Format Support. - Sigma Foveon X3F : Normal development and fast embedded thumbnail previews for DP1 / DP1S / SD14 / SD15, Merrill, and Quattro families. See X3F Rendering. - Phone HDR & Standard Photos : Phone gain-map HDR JPEG / HEIF as well as everyday SDR JPEG, PNG, TIFF, and HEIF / HEIC files. Cross-Platform Capability Matrix All four native apps share one core imaging engine so identical edits render identically across desktop and mobile. Platform-specific boundaries are listed below: Capability macOS (Apple Silicon) macOS (Intel) Windows (x64) Android iPhone / iPad --- --- --- --- --- --- Full RAW development, color science, curves & film optics Yes Yes Yes Yes Yes Local Mask Stack v1 & Spot Heal v1 (SDR) Yes (Metal) Yes Yes (D3D11) Yes (GLES 3.1) Yes (Metal) Hardware GPU acceleration (safe CPU fallback) Metal Metal Direct3D 11 OpenGL ES 3.1 Metal Hardware GPU AI denoise (DualDn, on-demand) Yes (Core ML, 588 MB) Not included Yes (DirectML GPU, 294 MB) Not included Not included Custom .cube / .rlook look import Yes Yes Yes Yes No file picker yet HDR editing & compatible export macOS 15+ (HDR JPEG / HEIF) macOS 15+ (HDR JPEG / HEIF) Yes (HDR JPEG) Yes (HDR JPEG) iOS 18+ (HDR JPEG / HEIF) Sony Wi-Fi camera import & live tethering Experimental CLI Experimental CLI Not included Supported Preview In-app automatic updates Sparkle (EdDSA signed) Sparkle (EdDSA signed) Velopack Setup (P-256 signed) Manual APK install Manual re-signed IPA ---"}, "tiddler-installation": {"title": "3. Download, Installation & First-Launch Approval", "tag": "Getting Started", "body": "Download official packages and SHA256SUMS.txt verification files from the Official Download Page or GitHub Releases. See Installation Guide for checksum details. macOS (macOS 14+, macOS 15+ for HDR Editing) 1. Download RawLab-Mac-0.16.0-arm64.zip (Apple Silicon) or RawLab-Mac-0.16.0-x86 64.zip (Intel). 2. Unzip and drag RawLab Mac.app into a user-writable folder such as /Applications . 3. On first launch, if macOS blocks the app, open System Settings → Privacy & Security , scroll to the bottom, and click Open Anyway . Note : macOS builds use a fixed self-signed certificate with Sparkle EdDSA update verification and are not Apple-notarized, so one-time Gatekeeper approval is expected. Windows (Windows 10 / 11 x64) 1. Recommended : Run RawLab.Desktop-stable-Setup.exe for per-user installation with P-256 signed automatic updates. 2. Portable ZIP : Extract RawLab-Windows-0.16.0-x64.zip , keep the entire folder intact, and launch RawLab.exe (manual updates only). 3. If SmartScreen appears on first launch, click More info → Run anyway . Android (Android 8.0+, ARM64 / x86 64) 1. Download and install the release-signed RawLab-Android-0.16.0.apk . 2. Future release APKs keep the same signing key so you can upgrade in place. Warning : If you previously installed a locally compiled Debug APK, Android cannot overwrite it with the release APK. Export important edits first, uninstall the debug build, then install the release APK. iPhone / iPad (iOS 18+) RawLab publishes an unsigned package ( RawLab-iOS-0.16.0-unsigned.ipa ) that requires your own signing and provisioning workflow. Follow the step-by-step iPhone Installation Guide. ---"}, "tiddler-workspaces-ui": {"title": "4. Workspaces, Fast Culling & Viewport Controls", "tag": "Interface", "body": "On desktop, RawLab separates your workflow into three focused workspaces — Selection , Editing , and Preview — each one keystroke away. Three Desktop Workspaces 1. Selection Mode ( G ) : Review a whole shoot as a thumbnail grid. Edited photos automatically show a pencil badge and display thumbnails reflecting your saved adjustments. On Windows, bounded LRU caching and fast SMB pre-reads keep large local and NAS folders smooth. 2. Editing Mode ( D ) : Browse files on the left, inspect your canvas in the center, and grade on the right. Step through photos with ← / → and press Tab to toggle both sidebars simultaneously. 3. Preview Mode ( F ) : Hides all sidebars and toolbars for distraction-free inspection; press F again to return to editing. RawLab for Mac Selection workspace showing grid view and edited badges Figure 4-1: Selection workspace highlights edited frames with pencil markers and live effect thumbnails. RawLab Windows native editing workspace with Master Recipes and live histogram Figure 4-2: Native Windows workspace with Master Recipes, real-time histogram, and high-speed SMB thumbnail caching. Viewport Zoom, Panning & Panel Behavior - Single-Click Fit ↔ 100% Toggle : Click once anywhere on the canvas (or press Z ) to jump between Fit and 100% actual pixels centered around your cursor, clamped flush against image edges with zero blank-margin dead zones. - Hand Pan : Hold Space while zoomed in and drag across the image. Use Cmd/Ctrl+0 for Fit, 1 for 100%, and + / - for stepped zoom. - Three Inspector Expansion Modes : Click the mode icon in the inspector header or open Settings → General → Inspector Expansion Mode : - Exclusive : Keeps one tool expanded at a time for clutter-free laptop screens. - Category-Exclusive : Keeps one category active while allowing multiple sub-tools inside it. - Parallel : Expands multiple regular grading categories simultaneously on wide monitors. - Right-Click Context Menus : Right-click the canvas, filmstrip, or grid to quickly copy/paste adjustments, export, or reveal the original file on disk. Note : Geometry & Lens , Local Masks , Spot Heal , and Quick Presets stay canvas-exclusive when active, and only one canvas eyedropper can run at a time to prevent conflicting gestures. Tablet & Phone Workspaces - iPad Landscape : Automatically uses a split-view desktop-style layout pairing a large canvas with a side adjustment inspector. - iPhone & Android Phones : Pairs a pinch-zoomable canvas with thumb-friendly bottom tabs and sliders. Entering Geometry, Local Masks, or Spot Heal opens a dedicated Apply / Cancel workspace with two-finger pinch/pan gesture protection. RawLab for iPad landscape split-view workspace Figure 4-3: iPad landscape workspace gives you full side-by-side grading ergonomics. RawLab iPhone compact mobile editing interface Figure 4-4: Compact iPhone workspace keeps one-handed controls, live histogram, and instant compare within thumb reach. RawLab Android native editing interface Figure 4-5: Native Android Jetpack Compose editor shares the exact same category structure and real-time color engine. ---"}, "tiddler-looks-luts": {"title": "5. Film Looks, Master Recipes & Custom LUT Import", "tag": "Color & Grading", "body": "Why start with a look? In RawLab, film looks and master recipes anchor the aesthetic character of the color pipeline. Picking your base look before fine-tuning exposure and local masks gives more cohesive results in fewer steps. Applying Built-In Looks & 14 Master Recipes 1. Open the Looks category and browse Film simulations (Fujifilm F-Log2, Kodak Kodachrome / Portra / Ektar / Tri-X / T-MAX, Ricoh GR, Contax, and more) or the 14 Master Recipes . 2. Use category tabs, keyword search, or Recently Used to find favorites fast. 3. Adjust Strength (0–200%) : pull down to 40%–80% for subtle natural restraint, or push past 100% up to 200% for bolder analog character. RawLab for Mac Looks panel with film simulations, search, strength slider, and custom LUT import Figure 5-1: Looks inspector combining built-in film simulations, category filtering, search, 0–200% strength scaling, and + custom .cube / .rlook import. Importing Custom .cube & .rlook Files (macOS / Windows / Android) 1. Choose File → Import Look… on desktop (or tap Import in the mobile Looks sheet). 2. Select a compatible .cube LUT or a .rlook file compiled from a DCP camera profile (evaluated directly by the shared core without 3D LUT baking loss). 3. Your imported looks appear in your custom collection for immediate preview and export. Format specifications live in Universal LUT Contract and Native DCP Look. Tip (Missing External Look Safeguard) : If you open a photo whose external .cube or .rlook file was moved or deleted, RawLab enters a safe degraded mode with a clear banner instead of wiping your adjustments, and blocks ambiguous preset saves or copy operations until you restore the file or select another look. ---"}, "tiddler-light-color": {"title": "6. Light & Color: Exposure, Curves & Precision Grading", "tag": "Color & Grading", "body": "The Light and Color categories perform key tonal adjustments in scene-referred linear light so highlight roll-off stays smooth even in high-contrast RAW scenes. Light Controls & Tone Curve v2 1. Core Dynamic Range : - Exposure (±5 EV) : Shifts overall brightness in linear light; press Cmd/Ctrl+U for Auto Exposure. - Highlights / Shadows : Local-illumination adaptive recovery pulls back blown clouds and deep architectural shadows without murky grey halos. - Whites / Blacks / Contrast : Anchor both ends of the histogram cleanly. 2. Tone Curve v2 : - Switch between Master RGB , independent R / G / B channel curves, Luminosity curve (shapes contrast without shifting hue or saturation), and a 4-band Parametric Curve with movable split points. - Drag black/white endpoints freely along X and Y for faded film blacks or soft highlight shoulders, or activate on-canvas targeting to drag tones straight on the photo. RawLab for Mac Light panel and Tone Curve v2 interactive graph Figure 6-1: Desktop Light category and Tone Curve v2 with free endpoints, RGB/channel/Luminosity modes, 4-band parametric controls, and on-canvas targeting. RawLab iPhone independent RGB channel tone curves Figure 6-2: Tone Curve v2 supports free endpoints and independent R/G/B channel sculpting on mobile as well. Color Science Toolkit - White Balance & Eyedropper ( W ) : Camera-space Temperature/Tint for RAW files and relative white balance for SDR rasters. Press W and click any neutral grey/white surface to neutralize color casts. - Vibrance & Saturation : Favor Vibrance for portraits and landscapes — it lifts muted colors while protecting skin tones. - HSL (8 Color Channels) : Independently adjust Hue, Saturation, and Luminance for Red, Orange, Yellow, Green, Aqua, Blue, Purple, and Magenta with direct on-canvas drag targeting. - Point Color (up to 8 Swatches) : Sample any specific color on the canvas (such as cyan skies or warm terracotta tiles) and shift its hue, saturation, and luminance within a precise 3D HSB tolerance volume without affecting neighboring colors. - Selective Color : 9 color ranges with Relative / Absolute CMYK controls for refined highlight warmth and neutral-tone cleanup. - Camera Calibration : Shape Shadow Tint and Red / Green / Blue primary hue and saturation at the root of the color pipeline to unify color response across different cameras. - Color Grading v2 : Four independent color wheels (Shadows, Midtones, Highlights, Global) with per-zone luminance, Blending , and Balance . - Classic 8-Channel B&W Mixer : Convert to monochrome and control tonal separation across 8 color filters — pull Blue/Aqua down to deepen skies and lift Orange/Red to brighten skin and warm stonework. RawLab for Mac Point Color 8 swatches, Camera Calibration, and Selective Color Figure 6-3: Point Color, Camera Calibration, and Selective Color isolate sky and mosaic accents while keeping stonework neutral. RawLab for Mac Classic 8-channel B&W Mixer split comparison Figure 6-4: Classic 8-Channel B&W Mixer with live split-wipe comparison. ---"}, "tiddler-optics-detail-ai": {"title": "7. Film Optics, Spatial Detail & Hardware GPU AI Denoise", "tag": "Color & Grading", "body": "Effects & the Film Optics Trio 1. Micro-Contrast Shaping : - Texture : Accentuates fine surface detail (brick, fabric, foliage) without disturbing broad light/dark balance. - Clarity : Enhances midtone local contrast. - Dehaze : Restores clarity through atmospheric mist and distant city haze. 2. Halation & Bloom : - Halation recreates warm red-orange emulsion scatter around bright lights, lanterns, and backlit glass. - Bloom adds a physical soft highlight glow that takes the harsh digital edge off point light sources. 3. Negative Asymmetric Grain : - Choose 135 or 120 format presets and refine Amount, Size, and Roughness for organic silver-halide grain concentrated naturally in midtones and shadows. RawLab for Mac Film Optics showing Halation, Bloom, and Negative Asymmetric Grain Figure 7-1: Halation, Bloom, and Negative Asymmetric Grain impart authentic analog light behavior. Detail: Sharpening, Defringe & Denoise - Luminance Sharpening USM v2 : Sharpens luminance only to avoid color-noise halos. Raise Edge Masking to restrict sharpening to crisp architectural edges while leaving skies and skin clean. - Defringe : Eliminates purple and green chromatic aberration on backlit branches and high-contrast edges (works on both RAW and raster images). - Linear-Light Wavelet Denoise : Separates luminance, chrominance, and coarse color-blotch suppression. Zoomed 1:1 ROI tiles reuse the global image noise model so zoomed views match full exports cleanly. RawLab for Mac Luminance Sharpening USM v2 and Edge Mask comparison Figure 7-2: Luminance USM v2 with Edge Masking sharpens structural detail without amplifying sky noise. Hardware GPU AI Denoise (DualDn, Desktop On-Demand) For ISO 3200 / 6400+ night scenes, Apple Silicon Macs (Core ML) and Windows x64 PCs with a DirectML/D3D12 hardware GPU support native DualDn AI denoising: 1. Open Detail → Denoise (or Settings → Performance & AI ). 2. Click Download Model on first use ( 588 MB on macOS, 294 MB on Windows) and wait for checksum verification. 3. Enable AI Denoise and blend from 0–100% — values around 65%–85% eliminate night-sky chroma noise while preserving natural micro-texture and sharp window lines. RawLab for Mac Detail Denoise panel with Hardware GPU AI Denoise and Linear-Light Wavelet controls Figure 7-3: Detail Denoise panel integrating on-demand hardware GPU AI Denoise (DualDn) alongside linear-light wavelet controls. Note : - Installers do not bundle model weights to stay lightweight. You can remove the downloaded model anytime under Settings → Performance & AI to reclaim disk space. - AI denoising requires a supported hardware GPU and never falls back to CPU neural inference . Intel Mac and mobile builds omit AI denoising. - The DualDn / Restormer models carry a separate noncommercial use only license; see Licensing & Attribution. ---"}, "tiddler-local-edits": {"title": "8. Local Masking & Spot Heal: Selective Finishing", "tag": "Local Finishing", "body": "Note : In v0.16.0 , Local Masks ( Mask Stack v1 ) and Spot Heal / Clone ( Spot Heal v1 ) are available for SDR editing only and are rejected on HDR targets. 8.1 Non-Destructive Local Masking ( Mask Stack v1 ) When should you use local masks? Whenever your overall exposure is right, but one region needs targeted treatment — darkening a bright sky, warming sunlit foliage, or cleaning shadows on a building facade without altering the rest of the frame. Step-by-Step Local Mask Workflow 1. Open the Local category or trigger a mask directly with a shortcut (up to 16 layers × 16 sub-components per photo): - M : Linear Gradient for smooth sky/ground transitions. - Shift+M : Radial Gradient (with Midpoint and Feather) for subject spotlights. - K : Edge-Aware Brush with Auto Mask edge hugging, Density, Flow, and Erase mode. - Add Luminance Range , Color Range (3D HSB canvas eyedropper), or Low-Sat Protect (protects neutral white clouds and grey stone from accidental color casts) inside the layer stack. 2. Refine with Boolean Composition : Combine sub-components inside any layer using Add / Subtract / Intersect / Invert (for example, drag a Linear Gradient over the upper frame, then Subtract a spire with the Edge-Aware Brush). 3. Check Coverage with Magenta Overlay : Press O to toggle the view-only translucent magenta overlay (on by default while editing masks; never baked into exports). 4. Resize Brush Quickly : Press [ / ] to adjust brush radius and Shift+[ / Shift+] to step feathering by ±5%. 5. Apply 16 Independent Local Operators : Tune Exposure, Temperature, Tint, Dehaze, Highlights, Shadows, Whites, Blacks, Contrast, free-endpoint local Tone Curve, Hue Shift, Saturation, Local Denoise, Clarity, Texture, and Sharpening (negative values soften gently). RawLab for Mac Local Masks Mask Stack v1 with linear gradient handle, real magenta overlay, and layer stack Figure 8-1: Mask Stack v1 workspace showing live linear gradient handles, real translucent magenta mask overlay, boolean layer stack (up to 16×16), and 16 local operators. Tip : Masks are stored in uncropped normalized source coordinates, so they stay locked onto the exact subject even if you rotate, straighten, correct perspective, or re-crop later. 8.2 Spot Heal & Clone ( Spot Heal / Clone v1 ) When should you use Spot Heal? Remove sensor dust spots, stray lamps, power lines, distant construction cranes, or distracting edge signs cleanly without leaving RawLab. Step-by-Step Distraction Removal 1. Press Q or switch to Spot Heal under Local (up to 128 items per photo). 2. Adjust radius with [ / ] and feather with Shift+[ / Shift+] so the ring just clears the blemish. 3. Stamp or Stroke : - Click to place a Circle over dust spots or small lamps. - Click and drag to paint a Stroke capsule along wires, poles, or cranes. 4. Choose Mode & Refine Source : - Heal blends texture while matching the target's surrounding brightness and color gradient (ideal for skies, water, and smooth walls). - Clone copies exact texture pixels (ideal right beside crisp architectural edges). - Auto searches for the closest matching nearby texture off the UI thread; drag the connected source ring on the canvas anytime to switch that spot to Manual placement. RawLab for Mac Spot Heal and Clone v1 with capsule stroke, circle spot, and draggable source ring Figure 8-2: Spot Heal / Clone v1 workspace with stroke capsule, circle stamp, draggable manual source anchor, and Heal/Clone inspector controls. Tip : Spot Heal executes right after basic exposure/WB and before looks, curves, and local masks, so healed areas automatically inherit your full color grade and film grain with no seams. ---"}, "tiddler-geometry-hdr": {"title": "9. Crop, Geometry, Lens Correction & HDR Dual-Track Editing", "tag": "Local Finishing", "body": "9.1 Crop, Straighten, Perspective & Lens Correction 1. Press R or open Geometry & Lens to enter the dedicated geometry draft mode. 2. Lock common aspect ratios ( 3:2 , 4:3 , 16:9 , 1:1 ) or crop freely, level tilted horizons, flip horizontally/vertically, and straighten converging architectural verticals with perspective controls. 3. Enable Lens Correction (powered by Lensfun profiles) to remove barrel/pincushion distortion, chromatic aberration, and lens vignetting; see Lens Correction Reference. 4. Click Apply to commit, or Cancel ( Esc ) to discard the draft cleanly. RawLab for Mac Geometry and Lens exclusive draft workspace with rule-of-thirds crop grid and Apply/Cancel bar Figure 9-1: Press R to enter the exclusive Geometry & Lens draft showing rule-of-thirds crop grid, straighten slider, perspective/lens tabs, and explicit Cancel/Apply actions. 9.2 HDR Dual-Track Editing & SDR Fallback On supported systems (macOS 15+, iOS 18+, Windows, Android), phone gain-map HDR JPEG / HEIF, camera RAW, and Apple ProRAW files support dedicated HDR editing: 1. Switching to HDR Mode maintains separate HDR and SDR edit tracks for the same photo without overwriting each other. 2. The HDR Rendition & SDR Base panel unlocks: - HDR Peak Limit (EV) : Keeps bright specular highlights comfortable on HDR displays. - SDR Base Exposure / Contrast / Saturation : Controls how the photo renders when displayed on standard SDR monitors or social feeds. 3. Press Cmd/Ctrl+Shift+E to export standard gain-map HDR JPEG , choose HDR HEIF on supported macOS/iOS systems, or export an explicit SDR deliverable. ---"}, "tiddler-inspection-compare": {"title": "10. Live Comparison, Quantitative Sampling & Inspection Overlays", "tag": "Interface", "body": "Every comparison view and diagnostic overlay is strictly view-only and never affects exported pixels. RawLab for Mac Before/After split-wipe comparison Figure 10-1: Press Shift+Y to drag a real-time split divider and verify color and detail changes in place. RawLab for Mac Quantitative Sampling Monitor with pinned RGB/HSB anchors and histogram cursor Figure 10-2: Quantitative Sampling Monitor with pinned anchors 1 and 2 showing exact before/after RGB & HSB readouts synchronized with the histogram luma cursor. Inspection Tool Desktop Shortcut / Access When to Use It --- --- --- Hold Before Hold \\ Briefly check the original image; release to return immediately Side-by-Side Compare Y (press again to close) Evaluate broad tonal balance next to the neutral rendering Split-Wipe Compare Shift+Y (press again to close) Inspect exact pixel alignment of denoise, sharpening, or color shifts Clipping Warnings J Spot blown highlights and crushed blacks before export 50% Neutral Gray Rest Layer Shift+G Reset eye white-balance adaptation during long grading sessions Photo Info Overlay I Cycle camera, lens, exposure metadata, and dimensions on screen Histogram & RGB/HSB Sampling View → Histogram / Canvas Probe Read live local RGB + HSB values, histogram luma cursor, and pin up to 4 geometry-tracking anchor points Five Visual Overlays Inspection Menu Value Sketch, Warm/Cool B&W Contrast, Oversaturation Heatmap, Skin Hue Amplifier, and 50% Neutral Gray ---"}, "tiddler-presets-batch-export": {"title": "11. Presets, Selective Sync & Safe Atomic Export", "tag": "Tethering & Export", "body": "Presets & Selective Copy/Paste 1. Save Quick Presets : Store your favorite grading combinations under Quick Presets for one-click reuse. 2. Selective Copy & Paste : - Press Cmd/Ctrl+Shift+C on a finished photo, pick exact categories to copy, and review the previewed parameter values. - Press Cmd/Ctrl+Shift+V on target photos to paste cleanly. - Safe Default : local masks and spot heal stay unchecked by default across all copy scopes so photo-specific strokes never spill accidentally across a sequence; opt in manually for tripod series. 3. JSON Recipe Exchange : Use Edit → Export / Import Adjustment JSON… to share exact recipes across devices, collaborators, or CLI/MCP pipelines. 4. History & Safe Reset : Undo ( Cmd/Ctrl+Z ), Redo ( Cmd/Ctrl+Shift+Z ), open Session History , or reset everything with confirmation ( Cmd/Ctrl+Shift+R ). RawLab for Mac Selective Copy Adjustments dialog with opt-in Local Masks and Spot Heal checkboxes Figure 11-1: Selective Copy Adjustments dialog ( Cmd/Ctrl+Shift+C ) previews exact field counts per category while keeping Local Masks and Spot Heal unchecked by default. Resumable Batch Export & Output Formats 1. Multi-select photos in Selection Mode ( G ) or open File → Batch Edit… / Batch Export with Current Adjustments… . 2. RawLab freezes each photo's parameters and look copy when the batch starts, processes concurrently in the background, and lets you cancel or retry individual failed items cleanly. Format Best For & Color Guarantees --- --- JPEG (8-bit) Embeds sRGB IEC61966-2.1 ICC profile with deterministic 8-bit dithering to eliminate sky banding 16-bit Integer RGB PNG Lossless 16-bit precision for print proofing, archival masters, or downstream retouching 16-bit Rendered DNG Includes an embedded preview for DAM workflows; see Color Contract HDR JPEG / HDR HEIF Preserves HDR gain maps (HDR HEIF on supported macOS/iOS) with clean SDR display fallback Tip : Export at original size or specify a target long edge with post-resize Output Sharpening ( Off / Low / Standard / High ). Every export preserves EXIF metadata and writes atomically through a temporary file so interrupted exports never corrupt existing files. ---"}, "tiddler-sony-wifi": {"title": "12. Sony Wireless QR Import & Live-View Tethering", "tag": "Tethering & Export", "body": "Transfer RAW files straight from your Sony camera to your phone without a card reader, or tether live view on location. Platform Status : Officially supported on Android ; Preview on iOS (see v0.16.0 Release Notes for current SSH parity notes). Step 1: Pair via QR Code 1. Open your Sony camera's smartphone transfer / Wi-Fi pairing menu to display its QR code. 2. Open Camera Import / Tethering in RawLab mobile and scan the QR code to join the camera hotspot automatically. 3. For newer bodies requiring SSH Access Authentication (such as α7C II / α7 V), enter the camera credentials once when prompted. Android enforces single-attempt protection to avoid camera lockout. Step 2: Dual-Slot & Incremental Import 1. Switch freely between Slot 1 and Slot 2 to browse RAW and JPEG thumbnails. 2. Previously imported files are tracked automatically — if the connection drops, reconnect and resume incrementally without duplicates, or enable resized JPEG transfer for rapid social sharing. Android Sony wireless camera import screen Figure 12-1: Browse dual camera slots and import RAW or resized JPEG files incrementally on Android. Step 3: Live-View Wireless Tethering 1. Switch to Live Tethering to stream live view from your camera onto your phone. 2. Tap anywhere on the preview to focus , switch focus area modes, trigger the shutter remotely, and pull fresh shots straight into RawLab for instant review and grading. Android Sony live-view wireless tethering screen Figure 12-2: Live-view framing, touch autofocus, and remote shutter release over camera Wi-Fi. ---"}, "tiddler-workflows-examples": {"title": "13. Real-World Editing Workflows (Beginner · Intermediate · Advanced)", "tag": "Workflows", "body": "Follow these 7 end-to-end recipes scaled from beginner quick wins to advanced multi-stage finishing. Workflow 1: 5-Minute Travel RAW to Film Look (Beginner) Goal : Turn a flat overcast street RAW into a crisp, natural film-styled JPEG. 1. Press D to open the photo, pick Classic Chrome or Kodachrome 64 under Looks → Film , and set Strength to 85% . 2. Press Cmd/Ctrl+U for Auto Exposure, then pull Highlights to -35 and lift Shadows to +25 . 3. Under Effects → Grain , select the 135 preset at 18% strength. 4. Hold \\ to verify the transformation stays natural, then press Cmd/Ctrl+Shift+E to export. Workflow 2: Sync a 20-Shot Sequence & Batch Export in 30 Seconds (Beginner) Goal : Match color across 20 photos from one location without copying photo-specific crops or spots. 1. Finish photo 1, press Cmd/Ctrl+Shift+C , verify Looks / Light / Color / Effects are checked (keeping local masks and spot heal unchecked), and copy. 2. Press G for Selection Mode, select the other 19 photos, right-click, and choose Paste Adjustments . 3. Select all 20 frames, choose File → Batch Export… , set a 2560 px long edge with Standard output sharpening, and run in the background. Workflow 3: Architectural Finishing with Local Masks + Spot Heal (Intermediate) Goal : Remove a background crane, deepen a washed-out sky, and revive foreground foliage without tinting white clouds. 1. Clean distractions first : Press Q for Spot Heal ( Heal mode), size the ring with [ / ] , and paint a capsule stroke across the crane. If the auto source ring lands on masonry, drag it onto clean sky. 2. Shape the sky : Press M and drag a Linear Gradient down from the top. Press O to verify the magenta overlay covers the sky; if a tower crosses the horizon, Subtract it with the Auto Mask brush ( K ), then apply -0.6 EV exposure and +15 dehaze. 3. Target foliage safely : Add a new mask layer with Color Range sampled on the foreground greenery, enable Low-Sat Protect to keep clouds pure white, and fine-tune local hue and saturation. 4. Press Shift+Y to sweep the split divider across all edges before exporting. Mask Stack v1 before and after real photo comparison on Seville Cathedral Figure 13-1: Workflow 3 Mask Stack v1 proof — isolated local masking recovers sky depth and architectural contrast without global clipping. Spot Heal v1 2.2x loupe before and after comparison removing background crane Figure 13-2: Workflow 3 Spot Heal 2.2× loupe proof — removes the distant bridge crane cleanly while keeping surrounding bridge stonework and sky intact. Workflow 4: Night Atmosphere — Analog Halation or Classic B&W (Intermediate) Goal : Replace harsh digital night contrast with organic cinema glow or dramatic monochrome. - Cinema Color Route : 1. Pick a rich negative look or master recipe and lower Highlights to -45 to preserve lantern core detail. 2. Under Effects , dial Halation ( 40–65 ), Bloom ( 20–30 ), and 135 Negative Asymmetric Grain. 3. Open Color Grading v2 to add cool cyan to Shadows and warm amber to Highlights. - Classic B&W Route : 1. Enable Classic 8-Channel B&W Mixer under Color . 2. Pull Blue / Aqua down ( -40 ) for dramatic skies and lift Orange / Yellow ( +30 ) to make warm facades and lights pop. 3. In Light → Tone Curve v2 , nudge the left black endpoint slightly upward for soft silver-gelatin blacks and add a gentle S-curve. Workflow 5: On-Location Sony QR Import & Cafe Delivery on Android (Intermediate) Goal : Deliver 3 graded photos straight from your Sony camera on the road with no laptop. 1. Display the Wi-Fi QR code on your Sony camera and scan it inside RawLab on Android. 2. Browse your RAW card slot and import your 3 favorite frames (reconnecting resumes incrementally if interrupted). 3. Apply your go-to master recipe, refine skin balance with the white balance eyedropper and touch Tone Curve, and export full-quality JPEGs straight to your gallery. Workflow 6: ISO 6400 Low-Light Rescue with AI Denoise & Point Color (Advanced) Goal : Clean heavy night-sky chroma noise at ISO 6400 while preserving razor-sharp skyscraper windows and fixing mixed neon color casts. 1. Hardware GPU AI Denoise : On Apple Silicon Mac or Windows x64 with DirectML GPU, enable DualDn AI Denoise at 75% blend. Press 1 for 100% zoom and hold Space to inspect both deep sky and fine window grids. 2. Edge-Masked Sharpening : Under Detail → Sharpening (USM v2) , add crispness while pushing Edge Masking to 70% so sharpening targets edges and leaves the clean sky untouched. 3. Neutralize Mixed Casts : Open Color → Point Color , sample magenta/green sky or signage casts, and steer them into clean deep navy and warm gold. Press Shift+G for a 3-second 50% neutral gray reset, then re-verify white balance. 4. Export a 16-bit lossless PNG master plus a 2560 px sRGB JPEG for web publishing. ISO 6400 night skyline 2.2x loupe comparison before and after Core ML AI Denoise Figure 13-3: Workflow 6 ISO 6400 2.2× loupe proof — hardware GPU AI denoise eliminates chroma noise while keeping high-rise window lines crisp. Workflow 7: Dual-Track HDR Sunset & Scripted CLI Batching (Advanced) Goal : Make a gain-map HDR sunset shine on HDR phones while staying balanced on SDR displays — or automate hundreds of studio RAWs via CLI. - Dual-Track HDR : 1. Open the gain-map photo in HDR Mode and finalize primary exposure, tone curve, and color grading. 2. Open HDR Rendition & SDR Base , cap HDR Peak Limit so sunlit clouds stay detailed, then tune SDR Base Exposure and Contrast for clean non-HDR fallback. 3. Export HDR JPEG (or HDR HEIF on macOS/iOS). - Scripted CLI Pipeline : Export your Edit JSON recipe from desktop and run it headlessly with sony2fuji (see Section 16) for bit-consistent batch processing. ---"}, "tiddler-settings-troubleshooting": {"title": "14. Global Settings, Local Storage, Privacy & Troubleshooting", "tag": "Settings & Help", "body": "Five Unified Settings Categories ( Cmd+, / Ctrl+, ) 1. General : Choose from 6 UI languages (Simplified Chinese, English, Japanese, German, Spanish, French), pick desktop Inspector Expansion Mode , and toggle Photo Margins (off by default for edge-to-edge canvas). 2. Performance & AI : - Rendering Acceleration : GPU Auto (default, safe CPU fallback), Force GPU (strict diagnostics, fails cleanly rather than faking GPU success), or CPU Only . - AI Denoise Model Management : Check installation status, download on demand, view noncommercial licenses, or click Delete downloaded model to free 294–588 MB. 3. Storage & Cache : Inspect and clear edited thumbnail caches. Clearing cache never removes original photos, saved edits, presets, or imported looks. 4. Privacy & Updates : - Anonymous Usage Analytics (RUM) : Toggle off anytime; events never include pixels, previews, filenames, paths, or EXIF (RUM Contract). - Diagnostic Logging : Off by default ; when turned on for troubleshooting, records a 30-minute lease with local paths and media filenames scrubbed (Diagnostic Logging Contract). - Software Updates (Desktop) : Automatic update checks enabled by default; check manually or opt in to install on quit. 5. Smart Assistant : Reserved placeholder for future releases; strictly offline by default and never uploads original photos. RawLab for Mac unified 5-tab Global Settings window showing Performance and AI controls Figure 14-1: Press Cmd+, (or Ctrl+, on Windows) to open unified Global Settings across General, Performance & AI, Storage & Cache, Privacy & Updates, and Smart Assistant. Where Your Local Data Lives Since v0.15.0 , edits and presets are stored locally in SQLite 3.54.1 WAL databases ( edits.db and presets.db ): - macOS : /Library/Application Support/RawLab/ - Windows : %LOCALAPPDATA%\\RawLab\\ - Android / iOS : App private sandbox storage Note : SDR recipes upgrade to schema version = 22 only when local masks or spot heal is active ( v0.15.x and earlier clients skip v22 records); edits without local masks/spot heal remain backward-compatible. Troubleshooting Matrix Symptom Likely Cause Step-by-Step Fix --- --- --- macOS blocks first launch (\"unidentified developer\") Fixed self-signed release build without Apple notarization Open System Settings → Privacy & Security , scroll down, and click Open Anyway Windows SmartScreen blue warning dialog Release installer does not use commercial Authenticode Click More info → Run anyway ; future in-app updates verify P-256 signatures automatically AI Denoise missing or disabled Intel Mac, mobile device, missing model download, or non-DirectML GPU Requires Apple Silicon Mac or Windows x64 with DirectML/D3D12 GPU; download the model in Settings → Performance & AI Rendering error on large exports or masks Rendering Acceleration manually set to Force GPU under low VRAM Open Settings → Performance & AI and switch back to GPU Auto for safe CPU fallback \"Missing external look\" warning on an older photo Referenced .cube or .rlook file was moved or deleted Restore the file, re-import via File → Import Look… , or select a built-in look Cannot add Local Masks or Spot Heal in HDR mode Mask Stack v1 and Spot Heal v1 are SDR-only in v0.16.0 Switch to the SDR edit track for local edits; HDR paste automatically skips incompatible local groups Android refuses to install release APK over existing app Previously installed app was a differently signed local Debug build Export finished photos/recipes first, uninstall the debug build, then install the release APK Android prompts an extra Wi-Fi dialog on Sony WPA3 hotspot System security confirmation when scan cache misses Tap Connect / Allow once to complete pairing iOS SSH authentication fails on newer Sony cameras (e.g., α7 V) iOS wireless tethering is currently in Preview while PAM parity matures Use Android for full wireless workflow, or transfer via card reader to iOS Files/Photos Pink clipped highlights on older Sigma DP1 / DP1S / SD14 X3F files Prior versions did not neutralize Classic TRUE clipped sensor triples Update to v0.16.0 , which automatically neutralizes Classic X3F highlight casts and applies an ISO 50 shoulder ---"}, "tiddler-shortcuts": {"title": "15. Desktop Keyboard Shortcuts", "tag": "Shortcuts", "body": "Tip : Single-key canvas shortcuts pause automatically while typing in text or numeric fields. Press Esc to close active modals or cancel drafts. Workspaces & Viewport Action macOS Windows --- --- --- Selection workspace G G Editing workspace D D Toggle Preview workspace F F Toggle both sidebars Tab Tab Toggle File Tree / Inspector Cmd+Opt+L / Cmd+Opt+A Toolbar toggle Previous / Next photo ← / → ← / → Toggle Fit ↔ 100% Single click or Z Single click or Z Fit to window Cmd+0 Ctrl+0 Actual pixels (100%) 1 or Cmd+1 1 or Ctrl+1 Zoom in / out + / - or Cmd + + / - + / - or Ctrl + + / - Temporary Hand pan Hold Space + drag Hold Space + drag Comparison, Inspection & Tools Action macOS Windows --- --- --- Hold to view original (Before) Hold \\ Hold \\ Toggle Side-by-Side compare Y Y Toggle Split-Wipe compare Shift+Y Shift+Y Toggle highlight/shadow clipping J J Toggle 50% Neutral Gray rest layer Shift+G Shift+G Cycle photo info overlay I I Crop & Geometry R R White Balance eyedropper W W Spot Heal / Clone Q Q Local Mask Brush K K Local Mask Linear Gradient M M Local Mask Radial Gradient Shift+M Shift+M Toggle magenta mask overlay O O Decrease / Increase brush or spot radius [ / ] [ / ] Decrease / Increase feather (±5%) Shift+[ / Shift+] Shift+[ / Shift+] File, Edit & Preferences Action macOS Windows --- --- --- Open photo Cmd+O Ctrl+O Quick export primary format (JPEG / HDR JPEG) Cmd+Shift+E Ctrl+Shift+E Auto Exposure Cmd+U Ctrl+U Undo Cmd+Z Ctrl+Z Redo Cmd+Shift+Z (or Cmd+Y ) Ctrl+Shift+Z Copy Adjustments… Cmd+Shift+C Ctrl+Shift+C Paste Adjustments… Cmd+Shift+V Ctrl+Shift+V Reset All Adjustments… Cmd+Shift+R Ctrl+Shift+R Open Global Settings Cmd+, Ctrl+, ---"}, "tiddler-cli-mcp-appendix": {"title": "16. Advanced Reference: CLI & MCP Automation", "tag": "Automation", "body": "Power users and scriptable pipelines can invoke the exact same C++17 engine via the sony2fuji CLI or the local rawlab mcp stdio server for bit-consistent renders outside the GUI. Beginner Example: Single & Shell-Batch RAW Development 1. Render a neutral 16-bit PNG reference without a LUT sony2fuji input.ARW --no-lut -o output/neutral.png 2. Batch-apply an ETERNA LUT across a folder of Sony RAW files mkdir -p output for raw in photos/ .ARW; do [ -f \"$raw\" ] continue name=\"$(basename \"$raw\" .ARW)\" sony2fuji \"$raw\" -l /path/to/FLog2 to ETERNA 65grid V.1.00.cube -o \"output/$name.jpg\" done Intermediate Example: Edit JSON Validation & Quantitative Sampling Validate a v22 Edit JSON recipe (including local masks and spot heal) sony2fuji --recipe recipe.json --print-recipe --json Run B- S- H histogram diagnostics and sample RGB/HSB at normalized coordinates sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.68,subject --json Local MCP Server ( rawlab mcp ) rawlab mcp runs locally over stdio with no open network ports. By default it exposes 7 read-only/sandboxed tools ( capabilities , validate recipe , image info , diagnose image , list catalog looks , render preview , export photo ); explicit --enable-gui-sync opts in to syncing presets and edits with the desktop store. - Core & CLI build/flags reference: Core & CLI Guide - Edit JSON schema specification: Edit JSON & Agent Interface - MCP installation & client setup: RawLab MCP Documentation"}}</script>
+  <script>
+(function() {
+  'use strict';
+
+  const isZh = document.documentElement.lang.toLowerCase().startsWith('zh');
+  const indexData = JSON.parse(document.getElementById('search-index').textContent || '{}');
+  const searchInput = document.getElementById('searchInput');
+  const searchResults = document.getElementById('searchResults');
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+
+  // Theme init & toggle (defaults to unified Darkroom Dark matching RawLab UI, persists user choice)
+  const savedTheme = localStorage.getItem('rawlab-manual-theme');
+  document.body.dataset.theme = savedTheme || 'dark';
+
+  const themeBtn = document.getElementById('themeToggle');
+  function syncThemeLabel() {
+    const dark = document.body.dataset.theme === 'dark';
+    themeBtn.textContent = dark
+      ? (isZh ? '☀ 浅色模式' : '☀ Light')
+      : (isZh ? '☾ 暗房模式' : '☾ Dark');
+  }
+  syncThemeLabel();
+  themeBtn.addEventListener('click', () => {
+    document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('rawlab-manual-theme', document.body.dataset.theme);
+    syncThemeLabel();
+  });
+
+  // Mobile sidebar drawer
+  function setDrawer(open) {
+    sidebar.classList.toggle('open', open);
+    backdrop.classList.toggle('open', open);
+  }
+  document.getElementById('sidebarToggle').addEventListener('click', () => setDrawer(!sidebar.classList.contains('open')));
+  backdrop.addEventListener('click', () => setDrawer(false));
+
+  // Collapse / Expand individual tiddlers
+  function setCollapsed(tiddler, collapsed) {
+    tiddler.classList.toggle('collapsed', collapsed);
+    const btn = tiddler.querySelector('.collapse-toggle');
+    if (btn) {
+      btn.textContent = collapsed ? '▶' : '▼';
+      btn.setAttribute('aria-expanded', String(!collapsed));
+    }
+  }
+  document.querySelectorAll('.tiddler-header').forEach(header => {
+    header.addEventListener('click', () => {
+      const tiddler = header.closest('.tiddler');
+      setCollapsed(tiddler, !tiddler.classList.contains('collapsed'));
+    });
+  });
+  document.getElementById('expandAll').addEventListener('click', () => {
+    document.querySelectorAll('.tiddler').forEach(t => setCollapsed(t, false));
+  });
+  document.getElementById('collapseAll').addEventListener('click', () => {
+    document.querySelectorAll('.tiddler').forEach(t => setCollapsed(t, true));
+  });
+  document.getElementById('printBtn').addEventListener('click', () => window.print());
+
+  // Dynamic tag filtering
+  const tagBtns = Array.from(document.querySelectorAll('.tag-btn'));
+  function applyTagFilter(tag) {
+    tagBtns.forEach(b => b.classList.toggle('active', b.dataset.tag === tag));
+    document.querySelectorAll('.tiddler').forEach(t => {
+      const show = tag === 'all' || t.dataset.tag === tag;
+      t.style.display = show ? '' : 'none';
+    });
+    document.querySelectorAll('.toc-chapter').forEach(ch => {
+      const show = tag === 'all' || ch.dataset.tag === tag;
+      ch.style.display = show ? '' : 'none';
+    });
+  }
+  tagBtns.forEach(btn => btn.addEventListener('click', () => applyTagFilter(btn.dataset.tag)));
+
+  // Full-text search (supports 1+ CJK char or 2+ ASCII chars)
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+  function hasCjk(s) {
+    return /[\u4e00-\u9fff]/.test(s);
+  }
+  function makeExcerpt(body, query) {
+    const idx = body.toLowerCase().indexOf(query.toLowerCase());
+    let snippet;
+    if (idx === -1) {
+      snippet = body.slice(0, 120) + (body.length > 120 ? '…' : '');
+    } else {
+      const start = Math.max(0, idx - 30);
+      const end = Math.min(body.length, idx + query.length + 70);
+      snippet = (start > 0 ? '…' : '') + body.slice(start, end) + (end < body.length ? '…' : '');
+    }
+    const safe = escapeHtml(snippet);
+    const re = new RegExp('(' + escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    return safe.replace(re, '<mark>$1</mark>');
+  }
+  function runSearch(raw) {
+    const q = raw.trim();
+    const minLen = hasCjk(q) ? 1 : 2;
+    if (q.length < minLen) {
+      searchResults.classList.remove('open');
+      searchResults.innerHTML = '';
+      return;
+    }
+    const lowerQ = q.toLowerCase();
+    const terms = lowerQ.split(/\s+/).filter(Boolean);
+    const hits = [];
+    for (const [id, entry] of Object.entries(indexData)) {
+      let score = 0;
+      const tLow = entry.title.toLowerCase();
+      const bLow = entry.body.toLowerCase();
+      const tagLow = (entry.tag || '').toLowerCase();
+      if (tLow.includes(lowerQ)) score += 12;
+      if (bLow.includes(lowerQ)) score += 6;
+      if (tagLow.includes(lowerQ)) score += 5;
+      terms.forEach(w => {
+        if (tLow.includes(w)) score += 3;
+        if (bLow.includes(w)) score += 1;
+      });
+      if (score > 0) {
+        hits.push({ id, title: entry.title, excerpt: makeExcerpt(entry.body, q), score });
+      }
+    }
+    hits.sort((a, b) => b.score - a.score);
+    const top = hits.slice(0, 10);
+    if (!top.length) {
+      searchResults.innerHTML = '<div class="search-empty">' + (isZh ? '未找到匹配内容' : 'No matching sections') + '</div>';
+    } else {
+      searchResults.innerHTML = top.map(h =>
+        '<a class="search-item" href="#' + h.id + '" data-jump="' + h.id + '">' +
+        '<div class="search-item-title">' + escapeHtml(h.title) + '</div>' +
+        '<div class="search-item-excerpt">' + h.excerpt + '</div></a>'
+      ).join('');
+    }
+    searchResults.classList.add('open');
+  }
+  searchInput.addEventListener('input', e => runSearch(e.target.value));
+  searchResults.addEventListener('click', e => {
+    const item = e.target.closest('[data-jump]');
+    if (!item) return;
+    applyTagFilter('all');
+    const target = document.getElementById(item.dataset.jump);
+    if (target) setCollapsed(target, false);
+    searchInput.value = '';
+    searchResults.classList.remove('open');
+    setDrawer(false);
+  });
+
+  // Keyboard shortcuts: '/' focuses search, 'Esc' closes search/lightbox/drawer
+  document.addEventListener('keydown', e => {
+    if (e.key === '/' && document.activeElement !== searchInput && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
+      e.preventDefault();
+      if (window.innerWidth <= 960) setDrawer(true);
+      searchInput.focus();
+    } else if (e.key === 'Escape') {
+      closeLightbox();
+      searchResults.classList.remove('open');
+      setDrawer(false);
+    }
+  });
+
+  // TOC jump auto-expands target tiddler & updates scroll spy
+  const tocLinks = Array.from(document.querySelectorAll('.toc-link'));
+  document.querySelectorAll('.sidebar-toc a').forEach(a => {
+    a.addEventListener('click', () => {
+      const id = (a.getAttribute('href') || '').slice(1);
+      const el = document.getElementById(id);
+      const tiddler = el ? el.closest('.tiddler') : null;
+      if (tiddler) {
+        if (tiddler.style.display === 'none') applyTagFilter('all');
+        setCollapsed(tiddler, false);
+      }
+      setDrawer(false);
+    });
+  });
+
+  const allTiddlers = Array.from(document.querySelectorAll('.tiddler'));
+  let spyTick = false;
+  function updateSpy() {
+    spyTick = false;
+    const visible = allTiddlers.filter(t => t.style.display !== 'none');
+    if (!visible.length) return;
+    let activeId = visible[0].id;
+    const anchorY = 120;
+    for (const t of visible) {
+      if (t.getBoundingClientRect().top <= anchorY) activeId = t.id;
+    }
+    tocLinks.forEach(link => link.classList.toggle('active', link.getAttribute('href') === '#' + activeId));
+  }
+  window.addEventListener('scroll', () => {
+    if (!spyTick) {
+      spyTick = true;
+      requestAnimationFrame(updateSpy);
+    }
+    document.getElementById('backToTop').classList.toggle('visible', window.scrollY > 320);
+  }, { passive: true });
+  updateSpy();
+
+  document.getElementById('backToTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+
+  // Lightbox for screenshots
+  const lightbox = document.getElementById('lightbox');
+  const lbImg = document.getElementById('lightboxImg');
+  const lbCap = document.getElementById('lightboxCaption');
+  function closeLightbox() {
+    lightbox.classList.remove('open');
+    lightbox.setAttribute('aria-hidden', 'true');
+  }
+  document.querySelectorAll('[data-lightbox-trigger]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const img = btn.querySelector('img');
+      if (!img) return;
+      lbImg.src = img.src;
+      lbImg.alt = btn.dataset.lightboxCaption || img.alt || '';
+      lbCap.textContent = btn.dataset.lightboxCaption || '';
+      lightbox.classList.add('open');
+      lightbox.setAttribute('aria-hidden', 'false');
+    });
+  });
+  document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
+  lightbox.addEventListener('click', e => { if (e.target === lightbox) closeLightbox(); });
+
+  // Copy buttons + lightweight offline syntax highlighting
+  document.querySelectorAll('[data-copy-code]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const code = btn.closest('.code-block').querySelector('code');
+      navigator.clipboard?.writeText(code.textContent || '').then(() => {
+        const orig = btn.textContent;
+        btn.textContent = isZh ? '已复制' : 'Copied!';
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+      });
+    });
+  });
+
+  document.querySelectorAll('.code-block pre code.language-bash, .code-block pre code.language-sh').forEach(el => {
+    const lines = (el.textContent || '').split('\n');
+    el.innerHTML = lines.map(line => {
+      const safe = escapeHtml(line);
+      if (/^\s*#/.test(line)) return '<span class="tok-comment">' + safe + '</span>';
+      return safe
+        .replace(/(&quot;[^&]*&quot;)/g, '<span class="tok-string">$1</span>')
+        .replace(/\b(for|do|done|if|then|fi|in|mkdir|continue|echo)\b/g, '<span class="tok-kw">$1</span>')
+        .replace(/(\s--?[a-zA-Z0-9-]+)/g, '<span class="tok-flag">$1</span>');
+    }).join('\n');
+  });
+})();
+</script>
+</body>
+</html>

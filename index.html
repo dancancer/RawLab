@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RawLab v0.16.0 Interactive User Manual</title>
+  <link rel="icon" type="image/png" href="./assets/app-icon.png">
+  <script>
+    (function() {
+      var lang = (navigator.language || navigator.userLanguage || 'en').toLowerCase();
+      var target = lang.startsWith('zh') ? './zh/' : './en/';
+      if (window.location.search.indexOf('choose=1') === -1) {
+        window.location.replace(target);
+      }
+    })();
+  </script>
+  <style>
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #0f1115; color: #eef1f6;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    }
+    .card {
+      background: #161920; border: 1px solid #262b36; border-top: 4px solid #f5c518;
+      border-radius: 12px; padding: 32px; max-width: 440px; width: 92%; text-align: center;
+    }
+    .card img { width: 56px; height: 56px; border-radius: 12px; margin-bottom: 12px; }
+    .card h1 { margin: 0 0 6px; font-size: 1.45rem; }
+    .card p { margin: 0 0 22px; color: #939aa9; font-size: 0.92rem; }
+    .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    a.btn {
+      display: block; padding: 12px 14px; border-radius: 8px; text-decoration: none;
+      font-weight: 700; font-size: 0.95rem;
+    }
+    a.btn--primary { background: #f5c518; color: #141416; }
+    a.btn--secondary { background: #222733; color: #eef1f6; border: 1px solid #353c4d; }
+    .links { margin-top: 18px; font-size: 0.82rem; color: #939aa9; }
+    .links a { color: #4cc3f7; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img src="./assets/app-icon.png" alt="RawLab">
+    <h1>RawLab v0.16.0</h1>
+    <p>Build 30 · Interactive User Manual / 交互式用户操作手册</p>
+    <div class="btns">
+      <a class="btn btn--primary" href="./zh/">简体中文手册</a>
+      <a class="btn btn--secondary" href="./en/">English Manual</a>
+    </div>
+    <div class="links">
+      <a href="https://raw-lab.io">raw-lab.io</a> ·
+      <a href="https://github.com/dancancer/RawLab">GitHub</a>
+    </div>
+  </main>
+</body>
+</html>
