@@ -240,12 +240,12 @@ python3 docs/guides/manual-builder/build_manual_html.py \
   --report-json "$OUT_DIR/build-report.json"
 ```
 
-- 脚本自动内嵌 `docs/images/readme/*-{zh,en}.jpg` 实机截图与 `RawLabMac/Resources/AppIcon.png`（缩至 96×96），零外部 CDN 依赖，生成 `index.html`（自动语言路由）、`zh/index.html`、`en/index.html` 与 `.nojekyll`。
-- 内置 `software-manual` 四维质量门禁（完整性、一致性、深度、可读性均分 `>= 80%` 且单文件 `< 10 MB`）；未达标返回非零退出码。
+- 脚本自动将 `docs/images/readme/` 与 `docs/images/manual/` 实机截图及缩至 96×96 的应用图标复制到独立的 `assets/` 目录（不做 Base64 内嵌，保持每个 HTML 页面仅约 60–80 KB、零外部 CDN 依赖），生成 `index.html`（自动语言路由）、`zh/index.html`、`en/index.html`、`assets/*` 与 `.nojekyll`。
+- 内置 `software-manual` 四维质量门禁（完整性、一致性、深度、可读性均分 `>= 80%`）；未达标返回非零退出码。
 
 ### 8.2 同步发布至 `gh-pages` 分支（需先获得发布授权）
 
-1. 将 `$OUT_DIR/` 中的 `index.html`、`zh/index.html`、`en/index.html`、`.nojekyll`（排除 `build-report.json`）提交至独立孤立分支 `gh-pages`（不向 `development`/`main` 提交多兆 Base64 产物，保持主干仓库轻量化）。
+1. 将 `$OUT_DIR/` 中的 `index.html`、`zh/index.html`、`en/index.html`、`assets/` 与 `.nojekyll`（排除 `build-report.json`）提交至独立孤立分支 `gh-pages`。
 2. 使用授权令牌推送 `gh-pages` 分支，确认 `dancancer/RawLab` 仓库的 GitHub Pages 来源配置为 `gh-pages` 根目录 `/`：
    - 根入口：`https://dancancer.github.io/RawLab/`
    - 中文手册：`https://dancancer.github.io/RawLab/zh/`

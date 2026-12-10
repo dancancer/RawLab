@@ -147,7 +147,10 @@ On desktop, RawLab separates your workflow into three focused workspaces — **S
 *Figure 4-3: iPad landscape workspace gives you full side-by-side grading ergonomics.*
 
 ![RawLab iPhone compact mobile editing interface](../images/readme/iphone-editor-en.jpg)
-*Figure 4-4: Compact phone UI keeps one-handed controls, live histogram, and instant compare within thumb reach.*
+*Figure 4-4: Compact iPhone workspace keeps one-handed controls, live histogram, and instant compare within thumb reach.*
+
+![RawLab Android native editing interface](../images/manual/android-editor-en.jpg)
+*Figure 4-5: Native Android Jetpack Compose editor shares the exact same category structure and real-time color engine.*
 
 ---
 
@@ -162,6 +165,9 @@ On desktop, RawLab separates your workflow into three focused workspaces — **S
 1. Open the **Looks** category and browse **Film** simulations (Fujifilm F-Log2, Kodak Kodachrome / Portra / Ektar / Tri-X / T-MAX, Ricoh GR, Contax, and more) or the **14 Master Recipes**.
 2. Use category tabs, keyword search, or **Recently Used** to find favorites fast.
 3. Adjust **Strength (0–200%)**: pull down to `40%–80%` for subtle natural restraint, or push past `100%` up to `200%` for bolder analog character.
+
+![RawLab for Mac Looks panel with film simulations, search, strength slider, and custom LUT import](../images/manual/mac-look-en.jpg)
+*Figure 5-1: Looks inspector combining built-in film simulations, category filtering, search, 0–200% strength scaling, and `+` custom `.cube` / `.rlook` import.*
 
 ### Importing Custom `.cube` & `.rlook` Files (macOS / Windows / Android)
 
@@ -189,8 +195,11 @@ The **Light** and **Color** categories perform key tonal adjustments in scene-re
    - Switch between **Master RGB**, independent **R / G / B** channel curves, **Luminosity** curve (shapes contrast without shifting hue or saturation), and a **4-band Parametric Curve** with movable split points.
    - Drag black/white **endpoints freely along X and Y** for faded film blacks or soft highlight shoulders, or activate on-canvas targeting to drag tones straight on the photo.
 
+![RawLab for Mac Light panel and Tone Curve v2 interactive graph](../images/manual/mac-light-curve-en.jpg)
+*Figure 6-1: Desktop Light category and Tone Curve v2 with free endpoints, RGB/channel/Luminosity modes, 4-band parametric controls, and on-canvas targeting.*
+
 ![RawLab iPhone independent RGB channel tone curves](../images/readme/iphone-curve-en.jpg)
-*Figure 6-1: Tone Curve v2 supports free endpoints and independent R/G/B channel sculpting on both desktop and mobile.*
+*Figure 6-2: Tone Curve v2 supports free endpoints and independent R/G/B channel sculpting on mobile as well.*
 
 ### Color Science Toolkit
 
@@ -204,10 +213,10 @@ The **Light** and **Color** categories perform key tonal adjustments in scene-re
 - **Classic 8-Channel B&W Mixer**: Convert to monochrome and control tonal separation across 8 color filters — pull Blue/Aqua down to deepen skies and lift Orange/Red to brighten skin and warm stonework.
 
 ![RawLab for Mac Point Color 8 swatches, Camera Calibration, and Selective Color](../images/readme/mac-point-color-en.jpg)
-*Figure 6-2: Point Color, Camera Calibration, and Selective Color isolate sky and mosaic accents while keeping stonework neutral.*
+*Figure 6-3: Point Color, Camera Calibration, and Selective Color isolate sky and mosaic accents while keeping stonework neutral.*
 
 ![RawLab for Mac Classic 8-channel B&W Mixer split comparison](../images/readme/mac-bw-mixer-en.jpg)
-*Figure 6-3: Classic 8-Channel B&W Mixer with live split-wipe comparison.*
+*Figure 6-4: Classic 8-Channel B&W Mixer with live split-wipe comparison.*
 
 ---
 
@@ -247,6 +256,9 @@ For ISO 3200 / 6400+ night scenes, Apple Silicon Macs (Core ML) and Windows x64 
 2. Click **Download Model** on first use (~588 MB on macOS, ~294 MB on Windows) and wait for checksum verification.
 3. Enable AI Denoise and blend from **0–100%** — values around `65%–85%` eliminate night-sky chroma noise while preserving natural micro-texture and sharp window lines.
 
+![RawLab for Mac Detail Denoise panel with Hardware GPU AI Denoise and Linear-Light Wavelet controls](../images/manual/mac-denoise-en.jpg)
+*Figure 7-3: Detail Denoise panel integrating on-demand hardware GPU AI Denoise (DualDn) alongside linear-light wavelet controls.*
+
 > **Note**:
 > - Installers do not bundle model weights to stay lightweight. You can remove the downloaded model anytime under **Settings → Performance & AI** to reclaim disk space.
 > - AI denoising requires a supported hardware GPU and **never falls back to CPU neural inference**. Intel Mac and mobile builds omit AI denoising.
@@ -276,6 +288,9 @@ For ISO 3200 / 6400+ night scenes, Apple Silicon Macs (Core ML) and Windows x64 
 4. **Resize Brush Quickly**: Press `[` / `]` to adjust brush radius and `Shift+[` / `Shift+]` to step feathering by ±5%.
 5. **Apply 16 Independent Local Operators**: Tune Exposure, Temperature, Tint, Dehaze, Highlights, Shadows, Whites, Blacks, Contrast, free-endpoint local Tone Curve, Hue Shift, Saturation, Local Denoise, Clarity, Texture, and Sharpening (negative values soften gently).
 
+![RawLab for Mac Local Masks Mask Stack v1 with linear gradient handle, real magenta overlay, and layer stack](../images/manual/mac-local-masks-en.jpg)
+*Figure 8-1: Mask Stack v1 workspace showing live linear gradient handles, real translucent magenta mask overlay, boolean layer stack (up to 16×16), and 16 local operators.*
+
 > **Tip**: Masks are stored in uncropped normalized source coordinates, so they stay locked onto the exact subject even if you rotate, straighten, correct perspective, or re-crop later.
 
 ### 8.2 Spot Heal & Clone (`Spot Heal / Clone v1`)
@@ -294,6 +309,9 @@ For ISO 3200 / 6400+ night scenes, Apple Silicon Macs (Core ML) and Windows x64 
    - **Clone** copies exact texture pixels (ideal right beside crisp architectural edges).
    - **Auto** searches for the closest matching nearby texture off the UI thread; drag the connected source ring on the canvas anytime to switch that spot to **Manual** placement.
 
+![RawLab for Mac Spot Heal and Clone v1 with capsule stroke, circle spot, and draggable source ring](../images/manual/mac-spot-heal-en.jpg)
+*Figure 8-2: Spot Heal / Clone v1 workspace with stroke capsule, circle stamp, draggable manual source anchor, and Heal/Clone inspector controls.*
+
 > **Tip**: Spot Heal executes right after basic exposure/WB and before looks, curves, and local masks, so healed areas automatically inherit your full color grade and film grain with no seams.
 
 ---
@@ -308,6 +326,9 @@ For ISO 3200 / 6400+ night scenes, Apple Silicon Macs (Core ML) and Windows x64 
 2. Lock common aspect ratios (`3:2`, `4:3`, `16:9`, `1:1`) or crop freely, level tilted horizons, flip horizontally/vertically, and straighten converging architectural verticals with perspective controls.
 3. Enable **Lens Correction** (powered by Lensfun profiles) to remove barrel/pincushion distortion, chromatic aberration, and lens vignetting; see [Lens Correction Reference](../reference/platforms/lens-correction.md).
 4. Click **Apply** to commit, or **Cancel** (`Esc`) to discard the draft cleanly.
+
+![RawLab for Mac Geometry and Lens exclusive draft workspace with rule-of-thirds crop grid and Apply/Cancel bar](../images/manual/mac-geometry-en.jpg)
+*Figure 9-1: Press `R` to enter the exclusive Geometry & Lens draft showing rule-of-thirds crop grid, straighten slider, perspective/lens tabs, and explicit Cancel/Apply actions.*
 
 ### 9.2 HDR Dual-Track Editing & SDR Fallback
 
@@ -329,6 +350,9 @@ Every comparison view and diagnostic overlay is strictly **view-only** and never
 
 ![RawLab for Mac Before/After split-wipe comparison](../images/readme/mac-compare-en.jpg)
 *Figure 10-1: Press `Shift+Y` to drag a real-time split divider and verify color and detail changes in place.*
+
+![RawLab for Mac Quantitative Sampling Monitor with pinned RGB/HSB anchors and histogram cursor](../images/manual/mac-inspect-en.jpg)
+*Figure 10-2: Quantitative Sampling Monitor with pinned anchors #1 and #2 showing exact before/after RGB & HSB readouts synchronized with the histogram luma cursor.*
 
 | Inspection Tool | Desktop Shortcut / Access | When to Use It |
 | --- | --- | --- |
@@ -356,6 +380,9 @@ Every comparison view and diagnostic overlay is strictly **view-only** and never
    - **Safe Default**: `local_masks` and `spot_heal` stay **unchecked by default** across all copy scopes so photo-specific strokes never spill accidentally across a sequence; opt in manually for tripod series.
 3. **JSON Recipe Exchange**: Use **Edit → Export / Import Adjustment JSON…** to share exact recipes across devices, collaborators, or CLI/MCP pipelines.
 4. **History & Safe Reset**: Undo (`Cmd/Ctrl+Z`), Redo (`Cmd/Ctrl+Shift+Z`), open **Session History**, or reset everything with confirmation (`Cmd/Ctrl+Shift+R`).
+
+![RawLab for Mac Selective Copy Adjustments dialog with opt-in Local Masks and Spot Heal checkboxes](../images/manual/mac-copy-adjustments-en.jpg)
+*Figure 11-1: Selective Copy Adjustments dialog (`Cmd/Ctrl+Shift+C`) previews exact field counts per category while keeping Local Masks and Spot Heal unchecked by default.*
 
 ### Resumable Batch Export & Output Formats
 
@@ -437,6 +464,12 @@ Follow these 7 end-to-end recipes scaled from beginner quick wins to advanced mu
 3. **Target foliage safely**: Add a new mask layer with **Color Range** sampled on the foreground greenery, enable **Low-Sat Protect** to keep clouds pure white, and fine-tune local hue and saturation.
 4. Press `Shift+Y` to sweep the split divider across all edges before exporting.
 
+![Mask Stack v1 before and after real photo comparison on Seville Cathedral](../images/manual/workflow-mask-en.jpg)
+*Figure 13-1: Workflow 3 Mask Stack v1 proof — isolated local masking recovers sky depth and architectural contrast without global clipping.*
+
+![Spot Heal v1 2.2x loupe before and after comparison removing background crane](../images/manual/workflow-heal-en.jpg)
+*Figure 13-2: Workflow 3 Spot Heal 2.2× loupe proof — removes the distant bridge crane cleanly while keeping surrounding bridge stonework and sky intact.*
+
 ### Workflow 4: Night Atmosphere — Analog Halation or Classic B&W (Intermediate)
 
 **Goal**: Replace harsh digital night contrast with organic cinema glow or dramatic monochrome.
@@ -467,6 +500,9 @@ Follow these 7 end-to-end recipes scaled from beginner quick wins to advanced mu
 3. **Neutralize Mixed Casts**: Open **Color → Point Color**, sample magenta/green sky or signage casts, and steer them into clean deep navy and warm gold. Press `Shift+G` for a 3-second 50% neutral gray reset, then re-verify white balance.
 4. Export a **16-bit lossless PNG** master plus a `2560 px` sRGB JPEG for web publishing.
 
+![ISO 6400 night skyline 2.2x loupe comparison before and after Core ML AI Denoise](../images/manual/workflow-denoise-en.jpg)
+*Figure 13-3: Workflow 6 ISO 6400 2.2× loupe proof — hardware GPU AI denoise eliminates chroma noise while keeping high-rise window lines crisp.*
+
 ### Workflow 7: Dual-Track HDR Sunset & Scripted CLI Batching (Advanced)
 
 **Goal**: Make a gain-map HDR sunset shine on HDR phones while staying balanced on SDR displays — or automate hundreds of studio RAWs via CLI.
@@ -495,6 +531,9 @@ Follow these 7 end-to-end recipes scaled from beginner quick wins to advanced mu
    - **Diagnostic Logging**: **Off by default**; when turned on for troubleshooting, records a 30-minute lease with local paths and media filenames scrubbed ([Diagnostic Logging Contract](../reference/diagnostic-logging.md)).
    - **Software Updates (Desktop)**: Automatic update checks enabled by default; check manually or opt in to install on quit.
 5. **Smart Assistant**: Reserved placeholder for future releases; strictly offline by default and never uploads original photos.
+
+![RawLab for Mac unified 5-tab Global Settings window showing Performance and AI controls](../images/manual/mac-settings-en.jpg)
+*Figure 14-1: Press `Cmd+,` (or `Ctrl+,` on Windows) to open unified Global Settings across General, Performance & AI, Storage & Cache, Privacy & Updates, and Smart Assistant.*
 
 ### Where Your Local Data Lives
 

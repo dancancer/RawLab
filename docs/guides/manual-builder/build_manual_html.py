@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""Build self-contained, offline TiddlyWiki-style HTML manuals for RawLab.
+"""Build interactive GitHub Pages HTML manuals for RawLab with external static assets.
 
 Zero third-party dependencies required (uses Python 3 standard library; uses Pillow
-optionally only to downscale the embedded app icon).
+optionally only to downscale the favicon/brand icon).
 
 Generates a GitHub Pages-ready static directory containing:
   - index.html      (automatic browser-language router with bilingual fallback)
-  - zh/index.html   (single-file offline Chinese interactive manual)
-  - en/index.html   (single-file offline English interactive manual)
+  - zh/index.html   (interactive Chinese manual referencing ../assets/*)
+  - en/index.html   (interactive English manual referencing ../assets/*)
+  - assets/*        (real localized UI screenshots, workflow proofs, and app icon)
   - .nojekyll
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 from dataclasses import dataclass, field
 import datetime as dt
 import html
-import io
 import json
-import mimetypes
 from pathlib import Path
 import re
+import shutil
 import sys
 from typing import Any
 
@@ -81,23 +80,31 @@ def gh_slug(text: str) -> str:
     return re.sub(r" ", "-", "".join(out))
 
 
-def encode_file_data_uri(path: Path, resize_icon: int | None = None) -> str:
-    if resize_icon is not None:
-        try:
-            from PIL import Image  # type: ignore
+def stage_app_icon(assets_dir: Path) -> str:
+    dest = assets_dir / "app-icon.png"
+    try:
+        from PIL import Image  # type: ignore
 
-            with Image.open(path) as img:
-                img = img.convert("RGBA").resize((resize_icon, resize_icon), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                img.save(buf, format="PNG", optimize=True)
-                raw = buf.getvalue()
-                return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
-        except Exception:
-            pass
-    raw = path.read_bytes()
-    mime, _ = mimetypes.guess_type(path.name)
-    mime = mime or "application/octet-stream"
-    return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+        with Image.open(APP_ICON_PATH) as img:
+            img = img.convert("RGBA").resize((96, 96), Image.Resampling.LANCZOS)
+            img.save(dest, format="PNG", optimize=True)
+    except Exception:
+        shutil.copy2(APP_ICON_PATH, dest)
+    return "app-icon.png"
+
+
+def stage_image_asset(src_path: Path, assets_dir: Path, copied_map: dict[Path, str]) -> str:
+    resolved = src_path.resolve()
+    if resolved in copied_map:
+        return copied_map[resolved]
+    # Preserve subfolder prefix if duplicate basenames exist across readme/ and manual/
+    candidate = resolved.name
+    if candidate in copied_map.values():
+        candidate = f"{resolved.parent.name}-{resolved.name}"
+    dest = assets_dir / candidate
+    shutil.copy2(resolved, dest)
+    copied_map[resolved] = candidate
+    return candidate
 
 
 def rewrite_link_href(raw_href: str, source_md: Path, locale: str, anchor_map: dict[str, str]) -> tuple[str, bool]:
@@ -128,7 +135,6 @@ def rewrite_link_href(raw_href: str, source_md: Path, locale: str, anchor_map: d
 
 
 def render_inline(text: str, source_md: Path, locale: str, anchor_map: dict[str, str]) -> str:
-    # Protect inline code spans first so markdown symbols inside backticks stay verbatim.
     placeholders: list[str] = []
 
     def stash_code(match: re.Match[str]) -> str:
@@ -140,7 +146,6 @@ def render_inline(text: str, source_md: Path, locale: str, anchor_map: dict[str,
     working = re.sub(r"`([^`\n]+)`", stash_code, text)
     working = html.escape(working, quote=False)
 
-    # Links: [label](href)
     def replace_link(match: re.Match[str]) -> str:
         label = match.group(1)
         raw_href = html.unescape(match.group(2))
@@ -149,8 +154,6 @@ def render_inline(text: str, source_md: Path, locale: str, anchor_map: dict[str,
         return f'<a href="{html.escape(href, quote=True)}"{extra}>{label}</a>'
 
     working = re.sub(r"\[([^\]]+)\]\(([^)\n]+)\)", replace_link, working)
-
-    # Bold then italic
     working = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", working)
     working = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", working)
 
@@ -184,7 +187,8 @@ def convert_markdown_body(
     source_md: Path,
     locale: str,
     anchor_map: dict[str, str],
-    image_cache: dict[Path, str],
+    assets_dir: Path,
+    copied_map: dict[Path, str],
 ) -> tuple[str, list[SubHeading], list[str], int, int, bool]:
     lines = md_body.splitlines()
     out: list[str] = []
@@ -209,7 +213,6 @@ def convert_markdown_body(
             i += 1
             continue
 
-        # Fenced code block
         fence_match = FENCE_RE.match(stripped)
         if fence_match:
             lang = (fence_match.group(1) or "text").lower()
@@ -230,7 +233,6 @@ def convert_markdown_body(
             )
             continue
 
-        # Image with optional italic caption on next non-empty line
         img_match = IMAGE_LINE_RE.match(stripped)
         if img_match:
             alt_text = img_match.group(1).strip()
@@ -238,10 +240,9 @@ def convert_markdown_body(
             img_path = (source_md.parent / raw_src).resolve()
             if not img_path.is_file():
                 raise FileNotFoundError(f"Missing screenshot referenced in {source_md.name}: {raw_src}")
-            if img_path not in image_cache:
-                image_cache[img_path] = encode_file_data_uri(img_path)
-            data_uri = image_cache[img_path]
-            screenshots.append(img_path.name)
+            asset_name = stage_image_asset(img_path, assets_dir, copied_map)
+            rel_src = f"../assets/{asset_name}"
+            screenshots.append(asset_name)
 
             caption_text = alt_text
             j = i + 1
@@ -258,7 +259,7 @@ def convert_markdown_body(
                 f'<figure class="manual-figure">'
                 f'<button type="button" class="figure-zoom-btn" data-lightbox-trigger '
                 f'data-lightbox-caption="{html.escape(caption_text, quote=True)}" aria-label="{html.escape(zoom_hint, quote=True)}">'
-                f'<img src="{data_uri}" alt="{html.escape(alt_text, quote=True)}" loading="lazy" decoding="async">'
+                f'<img src="{html.escape(rel_src, quote=True)}" alt="{html.escape(alt_text, quote=True)}" loading="lazy" decoding="async">'
                 f'<span class="figure-zoom-pill">{html.escape(zoom_hint)}</span>'
                 f"</button>"
                 f"<figcaption>{caption_html}</figcaption>"
@@ -267,7 +268,6 @@ def convert_markdown_body(
             i += 1
             continue
 
-        # Headings (H3 / H4)
         h_match = HEADING_RE.match(stripped)
         if h_match:
             level = len(h_match.group(1))
@@ -280,7 +280,6 @@ def convert_markdown_body(
             i += 1
             continue
 
-        # Blockquote / Callout
         if stripped.startswith(">"):
             quote_lines: list[str] = []
             while i < n and lines[i].strip().startswith(">"):
@@ -294,7 +293,6 @@ def convert_markdown_body(
             elif re.search(r"\*\*(提示|Tip)\*\*", joined, re.I):
                 callout_kind = "tip"
 
-            # Render simple bullets or paragraphs inside blockquote
             inner_parts: list[str] = []
             q_bullets: list[str] = []
             for qline in quote_lines:
@@ -316,7 +314,6 @@ def convert_markdown_body(
             out.append(f'<aside class="callout callout--{callout_kind}">{"".join(inner_parts)}</aside>')
             continue
 
-        # GFM Table
         if "|" in stripped and i + 1 < n and TABLE_SEP_RE.match(lines[i + 1].strip()):
             headers = split_table_row(stripped)
             i += 2
@@ -341,7 +338,6 @@ def convert_markdown_body(
             )
             continue
 
-        # Ordered or unordered list (supports 1 level of nested sub-list)
         if OL_ITEM_RE.match(line) or UL_ITEM_RE.match(line):
             is_ordered = bool(OL_ITEM_RE.match(line))
             list_tag = "ol" if is_ordered else "ul"
@@ -388,7 +384,6 @@ def convert_markdown_body(
             out.append(f"<{list_tag}>{''.join(items_html)}</{list_tag}>")
             continue
 
-        # Paragraph
         para_lines: list[str] = []
         while i < n:
             cur = lines[i]
@@ -415,7 +410,12 @@ def convert_markdown_body(
     return "\n".join(out), subheadings, screenshots, code_blocks, numbered_steps, has_callout
 
 
-def parse_manual_markdown(md_path: Path, locale: str, image_cache: dict[Path, str]) -> tuple[str, str, list[Tiddler]]:
+def parse_manual_markdown(
+    md_path: Path,
+    locale: str,
+    assets_dir: Path,
+    copied_map: dict[Path, str],
+) -> tuple[str, str, list[Tiddler]]:
     text = md_path.read_text(encoding="utf-8")
     lines = text.splitlines()
 
@@ -445,14 +445,12 @@ def parse_manual_markdown(md_path: Path, locale: str, image_cache: dict[Path, st
     if current_h2 is not None:
         sections_raw.append((current_h2, current_buf))
 
-    # Extract intro quote summary
     lead_text = ""
     for line in intro_lines:
         if line.strip().startswith(">"):
             lead_text += re.sub(r"^\s*>\s?", "", line).strip() + " "
     lead_text = lead_text.strip()
 
-    # Skip pure TOC H2 (we generate an interactive sidebar TOC)
     tiddlers: list[Tiddler] = []
     anchor_map: dict[str, str] = {}
     parsed_meta: list[tuple[str, str, str, str, str]] = []
@@ -474,7 +472,7 @@ def parse_manual_markdown(md_path: Path, locale: str, image_cache: dict[Path, st
 
     for tid_id, h2_title, tag, diff, body_str in parsed_meta:
         html_body, subheadings, shots, code_blocks, numbered_steps, has_callout = convert_markdown_body(
-            body_str, tid_id, md_path, locale, anchor_map, image_cache
+            body_str, tid_id, md_path, locale, anchor_map, assets_dir, copied_map
         )
         tiddlers.append(
             Tiddler(
@@ -497,8 +495,6 @@ def parse_manual_markdown(md_path: Path, locale: str, image_cache: dict[Path, st
 
 
 def evaluate_quality(tiddlers: list[Tiddler], locale: str, html_bytes: int) -> dict[str, Any]:
-    """Compute the 4x25% quality rubric defined in software-manual quality-standards.md."""
-    # 1. Completeness (25%)
     required_ids = {
         "tiddler-quick-start",
         "tiddler-overview-capabilities",
@@ -511,7 +507,6 @@ def evaluate_quality(tiddlers: list[Tiddler], locale: str, html_bytes: int) -> d
     present_ids = {t.id for t in tiddlers}
     completeness = round((len(required_ids & present_ids) / len(required_ids)) * 100, 1)
 
-    # 2. Consistency (25%) — unique IDs, all tags non-empty, all difficulty valid, no unclosed code fences
     issues: list[str] = []
     if len(present_ids) != len(tiddlers):
         issues.append("duplicate tiddler IDs")
@@ -524,7 +519,6 @@ def evaluate_quality(tiddlers: list[Tiddler], locale: str, html_bytes: int) -> d
             issues.append(f"unclosed code fence in {t.id}")
     consistency = max(0.0, 100.0 - len(issues) * 10.0)
 
-    # 3. Depth (25%) — length, structured steps/tables/callouts, real screenshots
     depth_scores: list[float] = []
     total_shots = 0
     for t in tiddlers:
@@ -541,26 +535,20 @@ def evaluate_quality(tiddlers: list[Tiddler], locale: str, html_bytes: int) -> d
         depth_scores.append(min(100.0, score))
     depth = round(sum(depth_scores) / max(1, len(depth_scores)), 1)
 
-    # 4. Readability (25%) — no bare code blocks, reasonable paragraph length, captions on all figures
     readability_issues = 0
     for t in tiddlers:
-        for m in re.finditer(r"^```(\S*)\s*$", t.markdown_body, re.M):
-            # Opening fences checked roughly: count total empty fences vs closing fences
-            pass
         if "<figure" in t.html_body and "<figcaption></figcaption>" in t.html_body:
             readability_issues += 1
-    size_mb = round(html_bytes / (1024 * 1024), 2)
-    if size_mb >= 10.0:
-        readability_issues += 2
+    size_kb = round(html_bytes / 1024.0, 1)
     readability = max(0.0, 100.0 - readability_issues * 10.0)
 
     overall = round((completeness + consistency + depth + readability) / 4.0, 1)
     return {
         "locale": locale,
         "tiddlers": len(tiddlers),
-        "screenshots_embedded": total_shots,
+        "screenshots_referenced": total_shots,
         "html_size_bytes": html_bytes,
-        "html_size_mb": size_mb,
+        "html_size_kb": size_kb,
         "scores": {
             "completeness": completeness,
             "consistency": consistency,
@@ -568,66 +556,72 @@ def evaluate_quality(tiddlers: list[Tiddler], locale: str, html_bytes: int) -> d
             "readability": readability,
             "overall": overall,
         },
-        "gate": "PASS" if overall >= 80.0 and size_mb < 10.0 and not issues else "FAIL",
+        "gate": "PASS" if overall >= 80.0 and not issues else "FAIL",
         "issues": issues,
     }
 
 
 CSS_STYLES = r"""
+/* Unified Light Mode — Sidebar & Main Content share one cohesive daylight editorial palette */
 :root {
-  --bg: #f6f5f1;
+  --bg: #f6f5f0;
   --surface: #ffffff;
-  --surface-alt: #f0eee8;
-  --sidebar-bg: #151619;
-  --sidebar-surface: #1e2025;
-  --sidebar-border: #2c2f36;
-  --sidebar-text: #eef0f4;
-  --sidebar-muted: #9aa0ae;
-  --text: #181a1f;
-  --text-muted: #555b66;
-  --border: #e2dfd7;
+  --surface-alt: #efede6;
+  --sidebar-bg: #f1efe8;
+  --sidebar-surface: #ffffff;
+  --sidebar-hover: #e7e4da;
+  --sidebar-border: #dfdcd2;
+  --sidebar-text: #191b20;
+  --sidebar-muted: #5d6370;
+  --text: #191b20;
+  --text-muted: #555b68;
+  --border: #dfdcd2;
   --accent: #f5c518;
   --accent-ink: #141416;
-  --accent-strong: #b88600;
+  --accent-soft: rgba(245, 197, 24, 0.22);
+  --accent-strong: #9c7200;
   --link: #0b6fa4;
-  --code-bg: #16181d;
+  --code-bg: #181b21;
   --code-text: #eef2f8;
-  --inline-code-bg: #ebe7dc;
-  --inline-code-text: #8c2f00;
-  --table-head-bg: #1c1e24;
-  --table-head-text: #f5f5f7;
-  --callout-tip-bg: #f4f9ef;
+  --inline-code-bg: #ece8dc;
+  --inline-code-text: #8c3100;
+  --table-head-bg: #ebe8de;
+  --table-head-text: #191b20;
+  --callout-tip-bg: #f2f8ee;
   --callout-tip-border: #2e8540;
-  --callout-note-bg: #eef6fb;
+  --callout-note-bg: #edf5fb;
   --callout-note-border: #0b6fa4;
-  --callout-warn-bg: #fff6e8;
+  --callout-warn-bg: #fff5e5;
   --callout-warn-border: #d97706;
-  --shadow: 0 2px 14px rgba(15, 18, 24, 0.06);
+  --shadow: 0 1px 4px rgba(18, 22, 30, 0.05), 0 6px 20px rgba(18, 22, 30, 0.04);
   --radius: 10px;
   --sidebar-w: 300px;
 }
 
+/* Unified Dark Mode — RawLab Darkroom Studio palette across BOTH sidebar & main content */
 [data-theme="dark"] {
-  --bg: #0e1013;
-  --surface: #16191f;
-  --surface-alt: #1d2129;
-  --sidebar-bg: #111317;
-  --sidebar-surface: #191c23;
-  --sidebar-border: #262a33;
-  --sidebar-text: #f1f3f7;
-  --sidebar-muted: #939aa8;
-  --text: #eaedf2;
-  --text-muted: #9fa6b4;
-  --border: #272c36;
+  --bg: #0f1115;
+  --surface: #161920;
+  --surface-alt: #1c2029;
+  --sidebar-bg: #13161c;
+  --sidebar-surface: #1b1f28;
+  --sidebar-hover: #222733;
+  --sidebar-border: #262b36;
+  --sidebar-text: #eef1f6;
+  --sidebar-muted: #939aa9;
+  --text: #eaedf3;
+  --text-muted: #9ba2b0;
+  --border: #262b36;
   --accent: #f5c518;
   --accent-ink: #141416;
+  --accent-soft: rgba(245, 197, 24, 0.16);
   --accent-strong: #f5c518;
-  --link: #56c2f5;
-  --code-bg: #0b0d10;
+  --link: #4cc3f7;
+  --code-bg: #0b0d11;
   --code-text: #e9eef6;
-  --inline-code-bg: #242934;
+  --inline-code-bg: #232834;
   --inline-code-text: #ffd166;
-  --table-head-bg: #222731;
+  --table-head-bg: #202530;
   --table-head-text: #f3f5f8;
   --callout-tip-bg: rgba(46, 133, 64, 0.14);
   --callout-tip-border: #4ade80;
@@ -635,7 +629,7 @@ CSS_STYLES = r"""
   --callout-note-border: #38bdf8;
   --callout-warn-bg: rgba(217, 119, 6, 0.16);
   --callout-warn-border: #fbbf24;
-  --shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+  --shadow: 0 4px 20px rgba(0, 0, 0, 0.34);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -652,7 +646,7 @@ body {
 
 .wiki-layout { display: flex; min-height: 100vh; }
 
-/* Sidebar */
+/* Unified Sidebar */
 .wiki-sidebar {
   position: fixed;
   top: 0;
@@ -673,23 +667,24 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 18px 18px 14px;
+  padding: 16px 18px 14px;
   border-bottom: 1px solid var(--sidebar-border);
 }
 .brand-icon {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: 9px;
   object-fit: cover;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--sidebar-border);
 }
 .brand-title {
   margin: 0;
-  font-size: 1.08rem;
+  font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: 0.01em;
   line-height: 1.2;
+  color: var(--sidebar-text);
 }
 .brand-meta {
   display: flex;
@@ -725,11 +720,12 @@ body {
   border: 1px solid var(--sidebar-border);
   border-radius: 7px;
   padding: 8px 34px 8px 11px;
-  font-size: 0.88rem;
+  font-size: 0.87rem;
   outline: none;
   transition: border-color 0.15s ease;
 }
-.search-input-wrap input:focus { border-color: var(--accent); }
+.search-input-wrap input::placeholder { color: var(--sidebar-muted); }
+.search-input-wrap input:focus { border-color: var(--accent-strong); }
 .search-kbd {
   position: absolute;
   right: 8px;
@@ -749,6 +745,7 @@ body {
   background: var(--sidebar-surface);
   border: 1px solid var(--sidebar-border);
   border-radius: 7px;
+  box-shadow: var(--shadow);
 }
 .search-results.open { display: block; }
 .search-item {
@@ -759,8 +756,8 @@ body {
   border-bottom: 1px solid var(--sidebar-border);
 }
 .search-item:last-child { border-bottom: none; }
-.search-item:hover { background: rgba(245, 197, 24, 0.12); }
-.search-item-title { font-weight: 600; font-size: 0.85rem; color: var(--accent); }
+.search-item:hover { background: var(--accent-soft); }
+.search-item-title { font-weight: 600; font-size: 0.85rem; color: var(--accent-strong); }
 .search-item-excerpt { font-size: 0.78rem; color: var(--sidebar-muted); margin-top: 3px; line-height: 1.45; }
 .search-item mark { background: var(--accent); color: var(--accent-ink); padding: 0 2px; border-radius: 2px; }
 .search-empty { padding: 10px 12px; font-size: 0.82rem; color: var(--sidebar-muted); }
@@ -782,7 +779,7 @@ body {
   cursor: pointer;
   transition: all 0.14s ease;
 }
-.tag-btn:hover { color: var(--sidebar-text); border-color: var(--accent); }
+.tag-btn:hover { color: var(--sidebar-text); border-color: var(--accent-strong); }
 .tag-btn.active {
   background: var(--accent);
   color: var(--accent-ink);
@@ -807,12 +804,13 @@ body {
   line-height: 1.38;
   transition: background 0.14s ease, color 0.14s ease;
 }
-.toc-link:hover { background: var(--sidebar-surface); color: var(--accent); }
+.toc-link:hover { background: var(--sidebar-hover); color: var(--accent-strong); }
 .toc-link.active {
-  background: rgba(245, 197, 24, 0.16);
-  color: var(--accent);
-  font-weight: 600;
-  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+  border-left: 3px solid var(--accent);
+  padding-left: 7px;
 }
 .toc-sublist {
   list-style: none;
@@ -843,7 +841,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: var(--surface);
+  background: var(--sidebar-bg);
   border-bottom: 1px solid var(--border);
   padding: 10px 24px;
   display: flex;
@@ -855,19 +853,19 @@ body {
 .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .menu-btn {
   display: none;
-  background: var(--surface-alt);
+  background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 6px 10px;
-  font-size: 0.9rem;
+  padding: 5px 10px;
+  font-size: 0.85rem;
   cursor: pointer;
 }
 .tb-btn, .tb-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: var(--surface-alt);
+  background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -886,7 +884,7 @@ body {
 }
 
 .content-inner {
-  max-width: 960px;
+  max-width: 980px;
   width: 100%;
   margin: 0 auto;
   padding: 26px 28px 64px;
@@ -901,7 +899,7 @@ body {
   margin-bottom: 22px;
   box-shadow: var(--shadow);
 }
-.hero-banner h1 { margin: 0 0 10px; font-size: 1.75rem; line-height: 1.25; }
+.hero-banner h1 { margin: 0 0 10px; font-size: 1.72rem; line-height: 1.25; }
 .hero-banner p { margin: 0 0 14px; color: var(--text-muted); }
 .hero-stats { display: flex; flex-wrap: wrap; gap: 8px; }
 .stat-chip {
@@ -950,7 +948,7 @@ body {
   flex-shrink: 0;
   cursor: pointer;
 }
-.tiddler-title { margin: 0; font-size: 1.22rem; line-height: 1.35; }
+.tiddler-title { margin: 0; font-size: 1.2rem; line-height: 1.35; }
 .tiddler-badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
 .badge {
   font-size: 0.73rem;
@@ -1018,6 +1016,7 @@ thead th {
   padding: 10px 12px;
   font-weight: 600;
   white-space: nowrap;
+  border-bottom: 1px solid var(--border);
 }
 tbody td { padding: 9px 12px; border-top: 1px solid var(--border); vertical-align: top; }
 tbody tr:nth-child(even) { background: var(--surface-alt); }
@@ -1029,7 +1028,7 @@ tbody tr:nth-child(even) { background: var(--surface-alt); }
   border-radius: 8px;
   margin: 14px 0 18px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
 }
 .code-header {
   display: flex;
@@ -1086,7 +1085,7 @@ tbody tr:nth-child(even) { background: var(--surface-alt); }
 .figure-zoom-btn img {
   display: block;
   max-width: 100%;
-  max-height: 520px;
+  max-height: 540px;
   width: auto;
   height: auto;
   margin: 0 auto;
@@ -1096,7 +1095,7 @@ tbody tr:nth-child(even) { background: var(--surface-alt); }
   position: absolute;
   right: 10px;
   bottom: 10px;
-  background: rgba(20, 20, 22, 0.78);
+  background: rgba(20, 20, 22, 0.82);
   color: #fff;
   font-size: 0.74rem;
   padding: 3px 9px;
@@ -1116,7 +1115,7 @@ tbody tr:nth-child(even) { background: var(--surface-alt); }
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(10, 12, 16, 0.9);
+  background: rgba(10, 12, 16, 0.92);
   display: none;
   align-items: center;
   justify-content: center;
@@ -1219,10 +1218,9 @@ JS_RUNTIME = r"""
   const sidebar = document.getElementById('sidebar');
   const backdrop = document.getElementById('sidebarBackdrop');
 
-  // Theme init & toggle
+  // Theme init & toggle (defaults to unified Darkroom Dark matching RawLab UI, persists user choice)
   const savedTheme = localStorage.getItem('rawlab-manual-theme');
-  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  document.body.dataset.theme = savedTheme || (prefersDark ? 'dark' : 'light');
+  document.body.dataset.theme = savedTheme || 'dark';
 
   const themeBtn = document.getElementById('themeToggle');
   function syncThemeLabel() {
@@ -1268,24 +1266,6 @@ JS_RUNTIME = r"""
     document.querySelectorAll('.tiddler').forEach(t => setCollapsed(t, true));
   });
   document.getElementById('printBtn').addEventListener('click', () => window.print());
-
-  // Save offline single-file HTML copy
-  const saveBtn = document.getElementById('saveOfflineBtn');
-  if (saveBtn) {
-    saveBtn.addEventListener('click', () => {
-      const filename = saveBtn.dataset.filename || 'RawLab-Manual.html';
-      const htmlDoc = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-      const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    });
-  }
 
   // Dynamic tag filtering
   const tagBtns = Array.from(document.querySelectorAll('.tag-btn'));
@@ -1449,7 +1429,7 @@ JS_RUNTIME = r"""
   document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
   lightbox.addEventListener('click', e => { if (e.target === lightbox) closeLightbox(); });
 
-  // Copy buttons + lightweight offline syntax highlighting for bash/json
+  // Copy buttons + lightweight offline syntax highlighting
   document.querySelectorAll('[data-copy-code]').forEach(btn => {
     btn.addEventListener('click', () => {
       const code = btn.closest('.code-block').querySelector('code');
@@ -1476,16 +1456,17 @@ JS_RUNTIME = r"""
 """
 
 
-def build_single_html(
+def build_locale_html(
     locale: str,
     md_path: Path,
     version: str,
     build_num: int,
-    icon_uri: str,
-    image_cache: dict[Path, str],
+    icon_name: str,
+    assets_dir: Path,
+    copied_map: dict[Path, str],
 ) -> tuple[str, dict[str, Any]]:
     is_zh = locale == "zh"
-    doc_title, lead_text, tiddlers = parse_manual_markdown(md_path, locale, image_cache)
+    doc_title, lead_text, tiddlers = parse_manual_markdown(md_path, locale, assets_dir, copied_map)
     timestamp = dt.date.today().isoformat()
 
     diff_labels = {
@@ -1494,7 +1475,6 @@ def build_single_html(
         "advanced": "高级" if is_zh else "Advanced",
     }
 
-    # Dynamic tags preserving first-seen order
     tag_counts: dict[str, int] = {}
     for t in tiddlers:
         tag_counts[t.tag] = tag_counts.get(t.tag, 0) + 1
@@ -1552,16 +1532,16 @@ def build_single_html(
         }
 
     search_json = json.dumps(search_index, ensure_ascii=False).replace("</", "<\\/")
-    offline_filename = f"RawLab-v{version}-使用手册.html" if is_zh else f"RawLab-v{version}-User-Manual.html"
     other_lang_href = "../en/" if is_zh else "../zh/"
     other_lang_label = "English" if is_zh else "简体中文"
     site_href = f"{WEBSITE_BASE_URL}/zh/" if is_zh else f"{WEBSITE_BASE_URL}/"
     site_label = "官网 raw-lab.io" if is_zh else "raw-lab.io"
     dl_href = f"{WEBSITE_BASE_URL}/zh/download/" if is_zh else f"{WEBSITE_BASE_URL}/download/"
     dl_label = "下载安装" if is_zh else "Download"
-
+    icon_rel = f"../assets/{icon_name}"
     lead_html = render_inline(lead_text, md_path, locale, {})
     lead_plain = strip_markdown_plain(lead_text)
+
     page_html = f"""<!DOCTYPE html>
 <html lang="{'zh-CN' if is_zh else 'en'}">
 <head>
@@ -1569,14 +1549,14 @@ def build_single_html(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="{html.escape(lead_plain or doc_title, quote=True)}">
   <title>{html.escape(doc_title)}</title>
-  <link rel="icon" type="image/png" href="{icon_uri}">
+  <link rel="icon" type="image/png" href="{icon_rel}">
   <style>{CSS_STYLES}</style>
 </head>
-<body data-theme="light">
+<body data-theme="dark">
   <div class="wiki-layout" id="top">
     <aside class="wiki-sidebar" id="sidebar" aria-label="{'文档导航' if is_zh else 'Manual navigation'}">
       <div class="sidebar-brand">
-        <img class="brand-icon" src="{icon_uri}" alt="RawLab">
+        <img class="brand-icon" src="{icon_rel}" alt="RawLab">
         <div>
           <h1 class="brand-title">{'RawLab 使用手册' if is_zh else 'RawLab Manual'}</h1>
           <div class="brand-meta">
@@ -1613,9 +1593,8 @@ def build_single_html(
           <button type="button" class="menu-btn" id="sidebarToggle">☰ {'目录' if is_zh else 'Menu'}</button>
           <button type="button" class="tb-btn tb-desktop-only" id="expandAll">{'全部展开' if is_zh else 'Expand All'}</button>
           <button type="button" class="tb-btn tb-desktop-only" id="collapseAll">{'全部折叠' if is_zh else 'Collapse All'}</button>
-          <button type="button" class="tb-btn" id="themeToggle">☾</button>
+          <button type="button" class="tb-btn" id="themeToggle">☀</button>
           <button type="button" class="tb-btn tb-desktop-only" id="printBtn">{'打印 / PDF' if is_zh else 'Print / PDF'}</button>
-          <button type="button" class="tb-btn tb-desktop-only" id="saveOfflineBtn" data-filename="{html.escape(offline_filename, quote=True)}">{'保存离线单文件' if is_zh else 'Save Offline HTML'}</button>
         </div>
         <div class="topbar-right">
           <a class="tb-link" href="{other_lang_href}">{other_lang_label}</a>
@@ -1631,8 +1610,8 @@ def build_single_html(
           <p>{lead_html}</p>
           <div class="hero-stats">
             <span class="stat-chip">{f'共 {len(tiddlers)} 章节' if is_zh else f'{len(tiddlers)} Chapters'}</span>
-            <span class="stat-chip">{f'{total_shots} 张实机截图（已离线内嵌）' if is_zh else f'{total_shots} Embedded Real UI Screenshots'}</span>
-            <span class="stat-chip">{'零外部 CDN · 完整离线可用' if is_zh else 'Zero CDN · 100% Offline Ready'}</span>
+            <span class="stat-chip">{f'{total_shots} 张实机截图与样片对照' if is_zh else f'{total_shots} Real UI Screenshots & Proofs'}</span>
+            <span class="stat-chip">{'全文检索 · 暗/亮双主题' if is_zh else 'Instant Search · Dark & Light Themes'}</span>
             <span class="stat-chip">{'macOS · Windows · iOS/iPadOS · Android'}</span>
           </div>
         </section>
@@ -1671,14 +1650,15 @@ def build_single_html(
     return page_html, report
 
 
-def build_root_router(version: str, build_num: int, icon_uri: str) -> str:
+def build_root_router(version: str, build_num: int, icon_name: str) -> str:
+    icon_rel = f"./assets/{icon_name}"
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>RawLab v{html.escape(version)} Interactive User Manual</title>
-  <link rel="icon" type="image/png" href="{icon_uri}">
+  <link rel="icon" type="image/png" href="{icon_rel}">
   <script>
     (function() {{
       var lang = (navigator.language || navigator.userLanguage || 'en').toLowerCase();
@@ -1691,32 +1671,32 @@ def build_root_router(version: str, build_num: int, icon_uri: str) -> str:
   <style>
     body {{
       margin: 0; min-height: 100vh; display: grid; place-items: center;
-      background: #111317; color: #f1f3f7;
+      background: #0f1115; color: #eef1f6;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
     }}
     .card {{
-      background: #191c23; border: 1px solid #2b303b; border-top: 4px solid #f5c518;
+      background: #161920; border: 1px solid #262b36; border-top: 4px solid #f5c518;
       border-radius: 12px; padding: 32px; max-width: 440px; width: 92%; text-align: center;
     }}
     .card img {{ width: 56px; height: 56px; border-radius: 12px; margin-bottom: 12px; }}
     .card h1 {{ margin: 0 0 6px; font-size: 1.45rem; }}
-    .card p {{ margin: 0 0 22px; color: #9aa0ae; font-size: 0.92rem; }}
+    .card p {{ margin: 0 0 22px; color: #939aa9; font-size: 0.92rem; }}
     .btns {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }}
     a.btn {{
       display: block; padding: 12px 14px; border-radius: 8px; text-decoration: none;
       font-weight: 700; font-size: 0.95rem;
     }}
     a.btn--primary {{ background: #f5c518; color: #141416; }}
-    a.btn--secondary {{ background: #262b36; color: #f1f3f7; border: 1px solid #383f4f; }}
-    .links {{ margin-top: 18px; font-size: 0.82rem; color: #9aa0ae; }}
-    .links a {{ color: #56c2f5; text-decoration: none; }}
+    a.btn--secondary {{ background: #222733; color: #eef1f6; border: 1px solid #353c4d; }}
+    .links {{ margin-top: 18px; font-size: 0.82rem; color: #939aa9; }}
+    .links a {{ color: #4cc3f7; text-decoration: none; }}
   </style>
 </head>
 <body>
   <main class="card">
-    <img src="{icon_uri}" alt="RawLab">
+    <img src="{icon_rel}" alt="RawLab">
     <h1>RawLab v{html.escape(version)}</h1>
-    <p>Build {build_num} · Interactive Offline User Manual / 交互式离线用户手册</p>
+    <p>Build {build_num} · Interactive User Manual / 交互式用户操作手册</p>
     <div class="btns">
       <a class="btn btn--primary" href="./zh/">简体中文手册</a>
       <a class="btn btn--secondary" href="./en/">English Manual</a>
@@ -1732,12 +1712,12 @@ def build_root_router(version: str, build_num: int, icon_uri: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Assemble RawLab interactive offline HTML user manuals.")
+    parser = argparse.ArgumentParser(description="Assemble RawLab interactive HTML manuals with external assets.")
     parser.add_argument(
         "--out-dir",
         type=Path,
         required=True,
-        help="Destination directory for GitHub Pages static output (index.html, zh/index.html, en/index.html).",
+        help="Destination directory for GitHub Pages output (index.html, zh/index.html, en/index.html, assets/*).",
     )
     parser.add_argument(
         "--report-json",
@@ -1747,30 +1727,37 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    version, build_num = read_version()
-    icon_uri = encode_file_data_uri(APP_ICON_PATH, resize_icon=96)
-    image_cache: dict[Path, str] = {}
-
-    zh_html, zh_report = build_single_html(
-        "zh", GUIDES_DIR / "user-manual.zh-CN.md", version, build_num, icon_uri, image_cache
-    )
-    en_html, en_report = build_single_html(
-        "en", GUIDES_DIR / "user-manual.md", version, build_num, icon_uri, image_cache
-    )
-
     out_dir: Path = args.out_dir
+    assets_dir = out_dir / "assets"
+    if assets_dir.exists():
+        shutil.rmtree(assets_dir)
+    assets_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "zh").mkdir(parents=True, exist_ok=True)
     (out_dir / "en").mkdir(parents=True, exist_ok=True)
 
-    (out_dir / "index.html").write_text(build_root_router(version, build_num, icon_uri), encoding="utf-8")
+    version, build_num = read_version()
+    icon_name = stage_app_icon(assets_dir)
+    copied_map: dict[Path, str] = {}
+
+    zh_html, zh_report = build_locale_html(
+        "zh", GUIDES_DIR / "user-manual.zh-CN.md", version, build_num, icon_name, assets_dir, copied_map
+    )
+    en_html, en_report = build_locale_html(
+        "en", GUIDES_DIR / "user-manual.md", version, build_num, icon_name, assets_dir, copied_map
+    )
+
+    (out_dir / "index.html").write_text(build_root_router(version, build_num, icon_name), encoding="utf-8")
     (out_dir / "zh" / "index.html").write_text(zh_html, encoding="utf-8")
     (out_dir / "en" / "index.html").write_text(en_html, encoding="utf-8")
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
+    asset_bytes = sum(p.stat().st_size for p in assets_dir.iterdir() if p.is_file())
     summary = {
         "version": version,
         "build": build_num,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "assets_count": len(list(assets_dir.iterdir())),
+        "assets_total_mb": round(asset_bytes / (1024 * 1024), 2),
         "locales": {"zh": zh_report, "en": en_report},
     }
     if args.report_json:
