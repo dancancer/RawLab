@@ -126,3 +126,39 @@ stratified sample pixels) for both CPU (`SONY2FUJI_GPU_OFF`) and Metal
 - `golden-srgb-look.cube`: synthetic 5x5x5 sRGB -> sRGB display CUBE LUT
 - `golden-dcp-look.rlook`: synthetic v2 compiled DCP look (`RLOOKDCP`)
 - `golden-raster.png`: synthetic 32x24 opaque RGB8 PNG for display-referred `raster` recipes
+
+## RAW front-end quality scenes
+
+`raw_frontend_quality` (`lutools/tests/raw_frontend_quality_tests.cpp`) has no
+DNG fixtures in this directory. It generates its scenes at run time and writes
+them to a per-process temp directory. That directory is removed on every exit
+path. The scenes are procedural, not photographs: zone plates, slanted colour
+edges, fine lines, value-noise textures, bright highlight objects, an
+orange-red sky for exposing to the right (ETTR) and a high-ISO noisy texture
+(`lutools/tests/raw_quality_scenes.h`).
+
+Every scene is a 256 x 256 uncompressed 16-bit DNG, little-endian with one
+strip. Each scene exists as an RGGB CFA and as a LinearRaw ground truth; the
+demosaic scenes also have a LinearRaw bilinear baseline. The files carry
+ColorMatrix1 `{7374,-2389,-551, -5435,13162,2519, -1006,1795,6552}/10000`,
+CalibrationIlluminant1 21 (D65), AsShotNeutral `(0.5, 1.0, 0.7)`, BlackLevel 0,
+WhiteLevel 65535 and Orientation 1. Demosaic and noise scenes stay at or below
+0.85 in white-balanced units, so LibRaw highlight blending (threshold 1.0) never
+touches them. Each highlight scene uses a fixed exposure push that clips 15-30%
+of its CFA samples. The noise model is
+`raw' = raw + sqrt(A*raw + B) * N(0,1)` with
+`A = (0.02^2 - 0.004^2)/0.18` and `B = 0.004^2`. That is about 2% noise at raw
+0.18 with 0.4% read noise, roughly ISO 6400. It is applied to the natural
+texture darkened x0.4, with seed 6400. All randomness comes from raw
+`mt19937_64` bits with a hand-written Box-Muller transform, so the scenes are
+the same on every platform.
+
+`raw-frontend-quality-v1.json` holds the bounds. It locks the aggregate v1
+(LibRaw AHD) and v3 (VNG) metrics within 3% of values measured with
+`raw_frontend_quality_tests --measure` in a macOS arm64 Release build, and it
+requires DHT to beat v3 on demosaic error. The v3 ETTR saturation loss also has
+`min: 10`, which documents the known highlight-blend desaturation (P2).
+Per-scene numbers are reported but not locked. WP1 adds `v4` with its target
+bounds. Use `--report <path>` to save the JSON report. A bound object may
+combine `expected`/`rel_tol`, `min` and `max`; orderings treat lower values as
+better.
