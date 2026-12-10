@@ -41,7 +41,7 @@ class MasterRecipeTest {
         val old = SettingsCodec.decode("v3:$legacy")
         assertEquals(3, old.masterRecipeSettingsVersion); assertEquals(old.blackPoint, old.renderBlackPoint)
         assertEquals(old.curve, old.renderCurve); assertEquals(old.colorGrading, old.renderColorGrading)
-        legacy.getJSONObject("settings").put("masterRecipeSettingsVersion", 5)
+        legacy.getJSONObject("settings").put("masterRecipeSettingsVersion", 6)
         assertThrows(IllegalArgumentException::class.java) { SettingsCodec.decode("v3:$legacy") }
         val flat = ToneCurveSettings(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.0, 0.0),
             ToneCurvePoint(.2, .8), ToneCurvePoint(.4, .8), ToneCurvePoint(1.0, 1.0)))
@@ -91,5 +91,185 @@ class MasterRecipeTest {
         val film = edited.selectFilm("provia", 8f, 5300f)
         assertNull(film.recipeID); assertEquals(13f, film.tint); assertTrue(film.customWb)
         assertEquals(film.hsl, film.copy(strength = 0f).renderHsl)
+    }
+
+    @Test fun bundledCatalogDecodesAllFourteenV5WhiteBoxRecipes() {
+        val rows = org.json.JSONArray(java.io.File("../../Shared/master-recipes.json").readText())
+        val recipes = (0 until rows.length()).map { MasterRecipe.decode(rows.getJSONObject(it)) }
+        assertEquals(14, recipes.size)
+        assertEquals(14, recipes.map { it.id }.distinct().size)
+        for (recipe in recipes) {
+            assertEquals("${recipe.id} must be v5", 5, recipe.settingsVersion)
+            assertNull("${recipe.id} v5 lutFileName must be null", recipe.lutFileName)
+            assertFalse("${recipe.id} legacyLutFileName must be non-empty", recipe.legacyLutFileName.isNullOrEmpty())
+            assertNull(recipe.lutFileNameForVersion(5))
+            assertEquals(recipe.legacyLutFileName, recipe.lutFileNameForVersion(4))
+            assertEquals(recipe.legacyLutFileName, recipe.legacyLutFileNameResolved())
+            assertTrue(recipe.isLookAvailable(5) { false })
+            assertTrue(recipe.isLookAvailable(4) { it == recipe.legacyLutFileName })
+            assertFalse(recipe.isLookAvailable(4) { false })
+            assertNotNull("${recipe.id} should decode legacyDefaults", recipe.legacyDefaults)
+        }
+        val invalidV4NullLut = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v4.json").readText())
+            .put("lutFileName", org.json.JSONObject.NULL)
+        assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV4NullLut) }
+        val invalidV5MissingGrain = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
+        invalidV5MissingGrain.remove("grain")
+        assertThrows(Exception::class.java) { MasterRecipe.decode(invalidV5MissingGrain) }
+        val invalidV6 = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
+            .put("settingsVersion", 6)
+        assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV6) }
+    }
+
+    @Test fun v5FixtureAppliesPreservesVignetteAndIndependentControlsAndScalesAllV5Groups() {
+        val recipe = MasterRecipe.decode(org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText()))
+        assertEquals(5, recipe.settingsVersion)
+        assertNull(recipe.lutFileName)
+        assertEquals("takashi_yasui_zen.cube", recipe.legacyLutFileName)
+        assertEquals(6f, recipe.texture)
+        assertEquals(CameraCalibrationSettings(-4f, 8f, 4f, 12f, -10f, -14f, 8f), recipe.calibration)
+        assertTrue(recipe.curve.applyToLuminosity)
+        assertEquals(ToneCurveMode.CUSTOM, recipe.curve.channels.blue.mode)
+        assertEquals(SelectiveColorMethod.RELATIVE, recipe.selectiveColor.method)
+        assertEquals(SelectiveColorBand(6f, 0f, -4f, 4f), recipe.selectiveColor.bands.blacks)
+        assertEquals(SelectiveColorBand(-6f, 4f, 6f, 2f), recipe.selectiveColor.bands.reds)
+        assertEquals(SelectiveColorBand(), recipe.selectiveColor.bands.greens)
+        assertEquals(-4f, recipe.grading.shadows.luminance)
+        assertEquals(4f, recipe.grading.highlights.luminance)
+        assertEquals(42f, recipe.grading.blending)
+        assertEquals(-12f, recipe.grading.balance)
+        assertEquals(FilmOpticsSettings(12f, 78f, 36f, -8f, 10f, 80f, 40f), recipe.filmOptics)
+        assertEquals(10f, recipe.grain.amount)
+        assertEquals(18f, recipe.grain.size)
+        assertEquals(65f, recipe.grain.roughness)
+        assertEquals(GrainToneCurve.NEGATIVE_ASYMMETRIC, recipe.grain.toneCurve)
+        assertEquals(GrainFormatPreset.FILM_135, recipe.grain.formatPreset)
+
+        val existingPointColor = PointColorSettings(listOf(PointColorSwatch(srcHue = 30f, hueShift = 10f)))
+        val existingBw = BwMixerSettings(enabled = true, mixer = BwMixerWeights(red = 25f))
+        val existingSharpenV2 = SharpenV2Settings(luminanceV2 = true, radius = 1.5f, detail = 40f, masking = 15f)
+        val existingDenoise = DenoiseSettings(enabled = true, luma = 12f, chroma = 55f, coarse = 60f)
+        val existingLens = LensSettings(distortion = true, tca = true, defringePurpleAmount = 20f)
+        val existingGeometry = com.rawlab.android.geometry.GeometrySettings(straightenDegrees = 2.5f)
+        val existingMasks = LocalMaskStackSettings(listOf(LocalMaskLayer(id = "m1", name = "Sky")))
+        val existingHeal = SpotHealSettings(listOf(SpotHealItem(id = "h1", target = MaskPoint(0.5f, 0.5f))))
+        val starting = EditSettings(
+            film = "velvia",
+            temperature = 7800f,
+            sharpening = 0.8f,
+            sharpenV2 = existingSharpenV2,
+            denoise = existingDenoise,
+            lens = existingLens,
+            geometry = existingGeometry,
+            localMasks = existingMasks,
+            spotHeal = existingHeal,
+            pointColor = existingPointColor,
+            bwMixer = existingBw,
+            effects = PhotoEffectsSettings(
+                vignetteAmount = -40f, vignetteMidpoint = 35f, vignetteRoundness = 20f,
+                vignetteFeather = 70f, vignetteHighlights = 30f,
+                grainAmount = 80f, grainSize = 90f, grainRoughness = 10f,
+            ),
+        )
+        val applied = starting.applyRecipe(recipe)
+        assertEquals(5, applied.masterRecipeSettingsVersion)
+        assertEquals(recipe.id, applied.recipeID)
+        assertEquals("neutral", applied.film)
+        assertTrue(applied.hasLook)
+        assertFalse(applied.requiresLutFile)
+        assertFalse(applied.requiresLutFile(listOf(recipe)))
+        assertTrue(applied.copy(masterRecipeSettingsVersion = 4).requiresLutFile)
+        assertTrue(applied.copy(masterRecipeSettingsVersion = 4).requiresLutFile(listOf(recipe)))
+        assertTrue(EditSettings(film = "recipe-lut:${recipe.id}").requiresLutFile)
+        assertTrue(EditSettings(film = "velvia").requiresLutFile)
+        assertFalse(EditSettings().requiresLutFile)
+
+        // All v5 groups written; vignette & independent controls preserved untouched.
+        assertEquals(recipe.texture, applied.texture)
+        assertEquals(recipe.calibration, applied.calibration)
+        assertEquals(recipe.selectiveColor, applied.selectiveColor)
+        assertEquals(recipe.filmOptics, applied.filmOptics)
+        assertEquals(recipe.curve, applied.curve)
+        assertEquals(recipe.grading, applied.colorGrading)
+        assertEquals(10f, applied.effects.grainAmount)
+        assertEquals(18f, applied.effects.grainSize)
+        assertEquals(65f, applied.effects.grainRoughness)
+        assertEquals(GrainToneCurve.NEGATIVE_ASYMMETRIC, applied.effects.grainToneCurve)
+        assertEquals(GrainFormatPreset.FILM_135, applied.effects.grainFormatPreset)
+        assertEquals(-40f, applied.effects.vignetteAmount)
+        assertEquals(35f, applied.effects.vignetteMidpoint)
+        assertEquals(20f, applied.effects.vignetteRoundness)
+        assertEquals(70f, applied.effects.vignetteFeather)
+        assertEquals(30f, applied.effects.vignetteHighlights)
+        assertEquals(7800f, applied.temperature)
+        assertEquals(0.8f, applied.sharpening)
+        assertEquals(existingSharpenV2, applied.sharpenV2)
+        assertEquals(existingDenoise, applied.denoise)
+        assertEquals(existingLens, applied.lens)
+        assertEquals(existingGeometry, applied.geometry)
+        assertEquals(existingMasks, applied.localMasks)
+        assertEquals(existingHeal, applied.spotHeal)
+        assertEquals(existingPointColor, applied.pointColor)
+        assertEquals(existingBw, applied.bwMixer)
+
+        // Persistence round-trip preserves v5 version and every field.
+        assertEquals(applied, SettingsCodec.decode(SettingsCodec.encode(applied)))
+
+        // Scaling at 0%, 50%, 100%, 150%, 200% and lossless detach via selectFilm.
+        for (strength in listOf(0f, 0.5f, 1f, 1.5f, 2f)) {
+            val state = applied.copy(strength = strength)
+            assertEquals((6f * strength).canonicalZero(), state.renderTexture)
+            assertEquals((-4f * strength).canonicalZero(), state.renderCalibration.shadowTint)
+            assertEquals((8f * strength).canonicalZero(), state.renderCalibration.redHue)
+            assertEquals((4f * strength).canonicalZero(), state.renderCalibration.redSaturation)
+            assertEquals((12f * strength).canonicalZero(), state.renderCalibration.greenHue)
+            assertEquals((-10f * strength).canonicalZero(), state.renderCalibration.greenSaturation)
+            assertEquals((-14f * strength).canonicalZero(), state.renderCalibration.blueHue)
+            assertEquals((8f * strength).canonicalZero(), state.renderCalibration.blueSaturation)
+            assertEquals(SelectiveColorMethod.RELATIVE, state.renderSelectiveColor.method)
+            assertEquals((6f * strength).canonicalZero(), state.renderSelectiveColor.bands.blacks.cyan)
+            assertEquals((-4f * strength).canonicalZero(), state.renderSelectiveColor.bands.blacks.yellow)
+            assertEquals((-6f * strength).canonicalZero(), state.renderSelectiveColor.bands.reds.cyan)
+            assertEquals((12f * strength).canonicalZero(), state.renderFilmOptics.halationAmount)
+            assertEquals(78f, state.renderFilmOptics.halationThreshold)
+            assertEquals(36f, state.renderFilmOptics.halationRadius)
+            assertEquals(-8f, state.renderFilmOptics.halationHue)
+            assertEquals((10f * strength).canonicalZero(), state.renderFilmOptics.bloomAmount)
+            assertEquals(80f, state.renderFilmOptics.bloomThreshold)
+            assertEquals(40f, state.renderFilmOptics.bloomRadius)
+            assertEquals((10f * strength).canonicalZero(), state.renderEffects.grainAmount)
+            assertEquals(18f, state.renderEffects.grainSize)
+            assertEquals(65f, state.renderEffects.grainRoughness)
+            assertEquals(GrainToneCurve.NEGATIVE_ASYMMETRIC, state.renderEffects.grainToneCurve)
+            assertEquals(GrainFormatPreset.FILM_135, state.renderEffects.grainFormatPreset)
+            assertEquals(-40f, state.renderEffects.vignetteAmount)
+            assertEquals((-4f * strength).canonicalZero(), state.renderColorGrading.shadows.luminance)
+            assertEquals((4f * strength).canonicalZero(), state.renderColorGrading.highlights.luminance)
+            assertEquals(42f, state.renderColorGrading.blending)
+            assertEquals(-12f, state.renderColorGrading.balance)
+            assertTrue(state.renderCurve.applyToLuminosity)
+            assertTrue(strength != 0f || state.renderCurve.channels.blue.isIdentity)
+
+            val detached = state.selectFilm("neutral", 8f, 5300f)
+            assertNull(detached.recipeID)
+            assertEquals(3, detached.masterRecipeSettingsVersion)
+            assertEquals(state.renderTexture, detached.texture)
+            assertEquals(state.renderCalibration, detached.calibration)
+            assertEquals(state.renderSelectiveColor, detached.selectiveColor)
+            assertEquals(state.renderFilmOptics, detached.filmOptics)
+            assertEquals(state.renderEffects, detached.effects)
+            assertEquals(state.renderCurve, detached.curve)
+            assertEquals(state.renderColorGrading, detached.colorGrading)
+            assertEquals(-40f, detached.effects.vignetteAmount)
+        }
+
+        // v4 must NOT scale texture or v5 controls.
+        val v4State = applied.copy(masterRecipeSettingsVersion = 4, strength = 0.5f)
+        assertEquals(6f, v4State.renderTexture)
+        assertEquals(applied.calibration, v4State.renderCalibration)
+        assertEquals(applied.selectiveColor, v4State.renderSelectiveColor)
+        assertEquals(applied.filmOptics, v4State.renderFilmOptics)
+        assertEquals(applied.effects, v4State.renderEffects)
+        assertThrows(IllegalArgumentException::class.java) { applied.copy(exposure = 4f, strength = 2f).selectFilm("neutral", 8f, 5300f) }
     }
 }

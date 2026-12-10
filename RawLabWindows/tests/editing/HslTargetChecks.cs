@@ -25,8 +25,9 @@ internal static class HslTargetChecks
         Check(input.Accept(new(revision,HslTargetAvailability.NearGray,[.5,.5,.5],new double[8],true),token,revision)==null && !input.Waiting,"Gray samples do not start edits");
         Check(!new HslTargetSample(revision,HslTargetAvailability.Available,[.8,.3,.1],[double.NaN,0,0,0,0,0,0,0],true).Usable,"Malformed weights rejected");
         var recipe=new Adjustments();recipe.ApplyMasterRecipe(MasterRecipe.All[0]);recipe.Set(Parameter.Strength,0);
+        var initialOrangeHue=recipe.Hsl.Value(0,1);
         token=input.Begin(recipe.Hsl,0,revision);input.Move(10);recipe.Hsl=input.Accept(sample,token,revision)!;
-        Check(recipe.Hsl.Value(0,1)==7.5 && recipe.RenderHsl.IsIdentity,"Logical HSL changes remain independent of zero recipe strength");
+        Check(recipe.Hsl.Value(0,1)==initialOrangeHue+7.5 && recipe.RenderHsl.IsIdentity,"Logical HSL changes remain independent of zero recipe strength");
         Console.WriteLine("PASS: HSL target frozen weights, axes, rollback, release, stale frame and recipe strength");
     }
 }

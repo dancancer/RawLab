@@ -90,8 +90,11 @@ internal static class AdjustmentTransferWB
                 [F.WhiteBalanceMode]=Value("camera"),[F.Temperature]=Value<object?>(null),
                 [F.Tint]=p.Source.Recipe==null ? Value<object?>(null) : Value(0)
             };
-            var recipeTint=MasterRecipe.Find(p.Source.Recipe?.ID)?.TintDelta;
-            var defaultRecipeTint=fullRecipe && recipeTint!=null && Number(p[F.Tint])==recipeTint;
+            var sourceRecipe=MasterRecipe.Find(p.Source.Recipe?.ID);
+            var recipeTint=sourceRecipe?.TintDelta;
+            var legacyTint=(p.Source.Recipe?.SettingsVersion ?? 5)<=4 ? sourceRecipe?.LegacyDefaults?.TintDelta : null;
+            var defaultRecipeTint=fullRecipe && ((recipeTint!=null && Number(p[F.Tint])==recipeTint) ||
+                (legacyTint!=null && Number(p[F.Tint])==legacyTint));
             if(!neutral.All(pair=>p[pair.Key]==null || Same(p[pair.Key],pair.Value) || pair.Key==F.Tint && defaultRecipeTint))
                 throw new AdjustmentTransferException(AdjustmentFailure.Incompatible,"color.white_balance");
             if(!fullRecipe)return s;

@@ -45,7 +45,7 @@ internal class BatchHDRPreparation(
         if(format==ExportFormat.HDR_JPEG && !settings.isHDREditing)
             throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE,"hdr.output")
         val look=if(settings.isHDREditing) null else resolveLook(settings)
-        if((settings.film!="neutral" || settings.recipeID!=null) && !settings.isHDREditing && look==null)
+        if (settings.requiresLutFile && look == null)
             throw AdjustmentTransferException(AdjustmentFailure.MISSING_LOOK)
         val effectiveSharpening = if (format == ExportFormat.DNG) OutputSharpening.OFF else outputSharpening
         val frozen=BatchFrozenSettings(ordinal=ordinal,settings=settings,inputSHA256=hash,lookFile=look,

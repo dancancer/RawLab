@@ -64,6 +64,9 @@ struct RecipeContext {
     double refinementScale() const noexcept {
         return settingsVersion >= 4 ? strength : 1.0;
     }
+    double v5RefinementScale() const noexcept {
+        return settingsVersion >= 5 ? strength : 1.0;
+    }
     bool operator==(const RecipeContext& o) const noexcept {
         return id == o.id && strength == o.strength && settingsVersion == o.settingsVersion;
     }
@@ -122,11 +125,13 @@ struct Refinement {
     static Json scaleCurve(const Json& curveObj, double strength);
     static Json scaleParametric(const Json& paramObj, double strength);
     static Json scaleGradingWheel(const Json& wheelObj, double strength);
+    static Json scaleSelectiveColor(const Json& selectiveObj, double strength);
     static Json scaleValue(const std::string& fieldId, const Json& value, double strength);
 
     static Json invertCurve(const Json& effectiveCurveObj, double strength, const Json& preserving);
     static Json invertParametric(const Json& effectiveParamObj, double strength, const Json& preserving);
     static Json invertGradingWheel(const Json& effectiveWheelObj, double strength, const Json& preserving);
+    static Json invertSelectiveColor(const Json& effectiveSelectiveObj, double strength, const Json& preserving);
 
     static bool equivalent(const std::string& fieldId, const Json& a, const Json& b);
 };

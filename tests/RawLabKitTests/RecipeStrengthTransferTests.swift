@@ -856,4 +856,77 @@ final class RecipeStrengthTransferTests: XCTestCase {
             }
         }
     }
+
+    func testV5WhiteBoxRecipeFieldsAndSelectiveColorTransferOnMacAndIOS() throws {
+        let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
+
+        // 1. v5 scaled scalars (texture, calibration, halation/bloom/grain amount) and selectiveColor convert across strengths
+        var source = makeRecipeSettings(recipe, strength: 0.5, version: 5)
+        source.texture = -20
+        source.cameraCalibration = CameraCalibrationSettings(shadowTint: 10, redHue: 16, redSaturation: -12, greenHue: 8, greenSaturation: 14, blueHue: -20, blueSaturation: 18)
+        source.selectiveColor = SelectiveColorSettings(method: .absolute, bands: SelectiveColorBands(reds: SelectiveColorBand(cyan: -24, magenta: 12, yellow: 16, black: -8)))
+        source.filmOptics = FilmOpticsSettings(halationAmount: 40, halationThreshold: 72, halationRadius: 28, halationHue: -6, bloomAmount: 30, bloomThreshold: 78, bloomRadius: 24)
+        source.setEffect(.grainAmount, to: 28)
+        source.setEffect(.vignetteAmount, to: -40)
+
+        let v5Fields: Set<AdjustmentTransferField> = [
+            .texture, .calibrationShadowTint, .calibrationRedHue, .calibrationBlueSaturation,
+            .selectiveColor, .halationAmount, .bloomAmount, .grainAmount
+        ]
+        var target = makeRecipeSettings(recipe, strength: 2.0, version: 5)
+        target.setEffect(.vignetteAmount, to: -15)
+
+        let macPayload = try MacAdjustmentTransfer.capture(scope: .custom(v5Fields), snapshot: macState(source), context: macContext)
+        let macPasted = try MacAdjustmentTransfer.prepare(payload: macPayload, target: macState(target), context: macContext).settings
+        XCTAssertEqual(macPasted.texture, -5)
+        XCTAssertEqual(macPasted.renderAtmosphereSettings.texture, -10)
+        XCTAssertEqual(macPasted.calibrationSettings.redHue, 4)
+        XCTAssertEqual(macPasted.renderCalibrationSettings.redHue, 8)
+        XCTAssertEqual(macPasted.selectiveColorSettings.method, .absolute)
+        XCTAssertEqual(macPasted.selectiveColorSettings.bands.reds.cyan, -6)
+        XCTAssertEqual(macPasted.renderSelectiveColorSettings.bands.reds.cyan, -12)
+        XCTAssertEqual(macPasted.filmOpticsSettings.halationAmount, 10)
+        XCTAssertEqual(macPasted.renderFilmOpticsSettings.halationAmount, 20)
+        XCTAssertEqual(macPasted.filmOpticsSettings.bloomAmount, 7.5)
+        XCTAssertEqual(macPasted.effectSettings.grainAmount, 7)
+        XCTAssertEqual(macPasted.renderEffectSettings.grainAmount, 14)
+        XCTAssertEqual(macPasted.effectSettings.vignetteAmount, -15, "v5 transfer leaves target vignette untouched")
+
+        let iosPayload = try IOSAdjustmentTransfer.capture(scope: .custom(v5Fields), snapshot: PhotoEditState(settings: source), context: iosContext)
+        let iosPasted = try IOSAdjustmentTransfer.prepare(payload: iosPayload, target: PhotoEditState(settings: target), context: iosContext).settings
+        XCTAssertEqual(iosPasted.texture, -5)
+        XCTAssertEqual(iosPasted.calibrationSettings.redHue, 4)
+        XCTAssertEqual(iosPasted.selectiveColorSettings.bands.reds.cyan, -6)
+        XCTAssertEqual(iosPasted.filmOpticsSettings.halationAmount, 10)
+        XCTAssertEqual(iosPasted.effectSettings.grainAmount, 7)
+        XCTAssertEqual(iosPasted.effectSettings.vignetteAmount, -15)
+
+        // 2. Non-zero selectiveColor pasted onto v5 target at strength=0 fails as unrepresentable
+        var zeroTarget = makeRecipeSettings(recipe, strength: 0.0, version: 5)
+        zeroTarget.selectiveColor = nil
+        let macSel = try MacAdjustmentTransfer.capture(scope: .custom([.selectiveColor]), snapshot: macState(source), context: macContext)
+        XCTAssertThrowsError(try MacAdjustmentTransfer.prepare(payload: macSel, target: macState(zeroTarget), context: macContext)) { err in
+            XCTAssertEqual(err as? AdjustmentTransferError, .unrepresentable("color.selective_color"))
+        }
+        let iosSel = try IOSAdjustmentTransfer.capture(scope: .custom([.selectiveColor]), snapshot: PhotoEditState(settings: source), context: iosContext)
+        XCTAssertThrowsError(try IOSAdjustmentTransfer.prepare(payload: iosSel, target: PhotoEditState(settings: zeroTarget), context: iosContext)) { err in
+            XCTAssertEqual(err as? AdjustmentTransferError, .unrepresentable("color.selective_color"))
+        }
+
+        // 3. Full v5 paste preserves recipe identity & all v5 logical controls; partial look downgrades to neutral
+        var neutralTarget = Adjustments()
+        neutralTarget.resolveWhiteBalance(cameraWB)
+        let macFull = try MacAdjustmentTransfer.capture(scope: .all, snapshot: macState(source), context: macContext)
+        let macFullPasted = try MacAdjustmentTransfer.prepare(payload: macFull, target: macState(neutralTarget), context: macContext).settings
+        XCTAssertEqual(macFullPasted.masterRecipeID, recipe.id)
+        XCTAssertEqual(macFullPasted.recipeSettingsVersion, 5)
+        XCTAssertEqual(macFullPasted.selectiveColorSettings, source.selectiveColorSettings)
+        XCTAssertEqual(macFullPasted.calibrationSettings, source.calibrationSettings)
+        XCTAssertEqual(macFullPasted.filmOpticsSettings, source.filmOpticsSettings)
+
+        let macPartialLook = try MacAdjustmentTransfer.capture(scope: .custom([.look]), snapshot: macState(source), context: macContext)
+        let macPartialRes = try MacAdjustmentTransfer.prepare(payload: macPartialLook, target: macState(neutralTarget), context: macContext)
+        XCTAssertNil(macPartialRes.settings.masterRecipeID)
+        XCTAssertEqual(macPartialRes.filmID ?? "", "")
+    }
 }

@@ -318,6 +318,10 @@ public enum EditorAdjustmentRules {
         for (kp, name) in extras where before[keyPath: kp] != after[keyPath: kp] { fields.append(name) }
         if before.curveSettings != after.curveSettings { fields.append("曲线") }
         if before.gradingSettings != after.gradingSettings { fields.append("颜色分级") }
+        if before.calibrationSettings != after.calibrationSettings { fields.append("相机校准") }
+        if before.selectiveColorSettings != after.selectiveColorSettings { fields.append("可选颜色") }
+        if before.filmOpticsSettings != after.filmOpticsSettings { fields.append("胶片光学") }
+        if before.effectSettings.grainAmount != after.effectSettings.grainAmount { fields.append("颗粒") }
         return fields
     }
 

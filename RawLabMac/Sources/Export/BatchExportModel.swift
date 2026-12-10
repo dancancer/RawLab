@@ -124,16 +124,19 @@ final class MacHDRBatchPreparation {
         }
         let look: URL?,name: String
         if prepared.settings.isHDREditing { look=nil; name="HDR" }
-        else if let recipe=prepared.settings.masterRecipe { look=recipe.lutURL(); name=recipe.title }
-        else if let filmID = prepared.filmID, !filmID.isEmpty {
+        else if let recipe=prepared.settings.masterRecipe {
+            guard recipe.isLookAvailable(forSettingsVersion: prepared.settings.recipeSettingsVersion) else {
+                throw BatchExportFailure.missingLook
+            }
+            look=recipe.lutURL(forSettingsVersion: prepared.settings.recipeSettingsVersion); name=recipe.title
+        } else if prepared.settings.masterRecipeID != nil {
+            throw BatchExportFailure.missingLook
+        } else if let filmID = prepared.filmID, !filmID.isEmpty {
             guard let film=Film.independentRecipe(filmID) ?? films.first(where:{ $0.id==filmID || "builtin:\($0.url.lastPathComponent)"==filmID }) else {
                 throw BatchExportFailure.missingLook
             }
             look=film.url; name=film.name
         } else { look=nil; name="neutral" }
-        if !prepared.settings.isHDREditing && prepared.settings.masterRecipeID != nil && look==nil {
-            throw BatchExportFailure.missingLook
-        }
         return MacBatchFrozenSettings(ordinal:ordinal,settings:prepared.settings,look:look,
             lookSHA256:try look.map(MacBatchFrozenSettings.checksum),lookName:name,outputFormat:format,longEdge:longEdge,
             outputSharpening:format == .renderedDNG ? nil : outputSharpening)

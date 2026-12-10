@@ -461,7 +461,7 @@ public sealed class EditWorkflowTests
             calibrationFree.Set(Parameter.Tint, 0);
             Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Looks), Edit(calibrationFree)).Status == EditorResetStatus.Ready,
                 "as-shot recipe without relative tint does not require calibration");
-            Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Effects), Edit(unsafeRecipe)).Status == EditorResetStatus.NoChange,
+            Check(EditorAdjustmentRules.PrepareReset(Group(EditorAdjustmentGroup.Detail), Edit(unsafeRecipe)).Status == EditorResetStatus.NoChange,
                 "unrelated scope does not require recipe calibration");
             var clippedTint = neutral.Clone(); clippedTint.ApplyMasterRecipe(MasterRecipe.All[0]);
             clippedTint.Set(Parameter.Tint, 150); clippedTint.Set(Parameter.Strength, 2);

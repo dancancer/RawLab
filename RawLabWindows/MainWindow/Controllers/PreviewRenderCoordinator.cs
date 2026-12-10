@@ -573,7 +573,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         }
         var lut = host.GetLut();
         EnsureLookWatch(settings.IsHDREditing ? null : lut, host.IsClosing, host.DispatchUi, host.RefreshControls);
-        var lookAvailable = lookAvailability.IsAvailable(settings.IsHDREditing, lut);
+        var lookAvailable = (!settings.RequiresLutFile || lut != null) && lookAvailability.IsAvailable(settings.IsHDREditing, lut);
         var degradeMissingSdrLook = !settings.IsHDREditing && !lookAvailable;
         lookDegraded = degradeMissingSdrLook;
         var lookGeneration = lookAvailability.Generation;
@@ -675,7 +675,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     return ((RenderedImage?)null, (RenderedImage?)null);
                 }
                 beforeRenderSource = ViewSourceState.TryReadIdentity(w.File);
-                workerLookAvailable = LookAvailabilityTracker.ProbeExists(w.Settings.IsHDREditing, w.Lut);
+                workerLookAvailable = (!w.Settings.RequiresLutFile || w.Lut != null) && LookAvailabilityTracker.ProbeExists(w.Settings.IsHDREditing, w.Lut);
                 var effectiveDegraded = !w.Settings.IsHDREditing && (w.LookDegraded || !workerLookAvailable);
                 var effectiveLut = effectiveDegraded ? null : w.Lut;
                 try
@@ -879,7 +879,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                         throw;
                     }
                     var frameDegraded = !work.Settings.IsHDREditing &&
-                        (work.LookDegraded || !workerLookAvailable || !lookAvailability.IsAvailable(false, currentLut));
+                        (work.LookDegraded || !workerLookAvailable || (host.GetSettings().RequiresLutFile && currentLut == null) || !lookAvailability.IsAvailable(false, currentLut));
                     lookDegraded = frameDegraded;
                     var exact = current && !work.Interactive && !host.IsTransformActive();
                     host.SetExactReady(exact);

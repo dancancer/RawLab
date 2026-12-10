@@ -554,8 +554,8 @@ ParsedAdjustments parseAndValidateAdjustments(
     int64_t recipeVer = masterRecipeId.has_value() ? 4 : 3;
     if (adjustments.contains("master_recipe_settings_version")) {
         if (!isStrictIntJson(adjustments.at("master_recipe_settings_version"), recipeVer) ||
-            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4)) {
-            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, or 4");
+            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4 && recipeVer != 5)) {
+            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, 4, or 5");
         }
     }
     out.masterRecipeSettingsVersion = static_cast<int>(recipeVer);

@@ -53,7 +53,9 @@ internal static class ToneControlsChecks
         Check(AdjustmentTransfer.Prepare(legacy,Edit(target),context).Settings.Restore().ToneControls == target.ToneControls,
             "Legacy payload omitting tone keeps the target extension");
         var legacyRecipe = MasterRecipe.All[0] with { SettingsVersion = 3,
-            Tone = null, Atmosphere = null, Grading = null, Curve = null };
+            LutFileName = MasterRecipe.All[0].LegacyLutFileName,
+            Tone = null, Atmosphere = null, Grading = null, Curve = null,
+            Calibration = null, SelectiveColor = null, FilmOptics = null, Grain = null };
         state.ApplyMasterRecipe(legacyRecipe); state.Set(Parameter.Strength,0);
         target.ApplyMasterRecipe(legacyRecipe); target.Set(Parameter.Strength,0);
         var recipeCopy = AdjustmentTransfer.Capture(AdjustmentScope.Custom(fields),Edit(state),context);

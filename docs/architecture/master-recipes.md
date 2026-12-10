@@ -16,6 +16,7 @@ JSON schema version.
 | 2 | LUT, exposure, shadows, highlights, contrast, saturation and relative tint; saved HSL remains independent |
 | 3 | Version 2 controls plus the current visible HSL values |
 | 4 | Version 3 controls plus black/white point, vibrance, curve, three grading wheels, clarity and dehaze |
+| 5 | Version 4 controls (parametric white-box, no 3D LUT when `lutFileName` is `null`) plus texture, camera calibration, curve luminance flag & RGB channel curves, selective color, grading luminance/blending/balance, film optics (halation/bloom amounts) and film grain amount |
 
 Old macOS records without a marker use version 2 and fold the six additive
 defaults into their saved controls once. `legacyDefaults` freezes those original
@@ -24,13 +25,9 @@ Windows records without a marker use their already-released version 3 behavior.
 Explicit version 2 transfer payloads retain version 2 HSL behavior on every
 client. Unsupported versions are rejected.
 
-New catalog entries specify version 4 and complete `tone`, `curve`, `grading`
-and `atmosphere` objects, including identity values. Explicitly applying a v4
-recipe replaces these groups, the old six controls and HSL, resets the legacy
-S-curve amount to zero, and sets strength to 100%. Independent temperature,
-denoise, sharpening, lens, geometry, grain and vignette settings are preserved.
-Reapplying a recipe is the deliberate opt-in to new defaults; merely reopening
-an older edit does not upgrade it.
+New catalog entries specify version 5 (`lutFileName: null`, with `legacyLutFileName` retained for v2/v3/v4 legacy photo edits and independent `"recipe-lut:<id>"` looks) and complete `tone`, `atmosphere`, `calibration`, `curve`, `selectiveColor`, `grading`, `filmOptics` and `grain` objects, including identity values. Explicitly applying a v5 recipe replaces these groups, the old six controls and HSL, resets the legacy S-curve amount to zero, and sets strength to 100%. Independent temperature, denoise, sharpening, lens, geometry, point color, B&W mixer and vignette settings are preserved. Reapplying a recipe is the deliberate opt-in to new defaults; merely reopening an older edit does not upgrade it.
+
+Version 4 entries remain supported for legacy edits and fixtures (`Shared/fixtures/master-recipe-v4.json`). When a v5 recipe has `lutFileName: null`, detaching the recipe or partially transferring only `looks.reference` materializes all owned controls and resets the look reference to neutral instead of binding a legacy `.cube` LUT.
 
 ## Strength and visible controls
 

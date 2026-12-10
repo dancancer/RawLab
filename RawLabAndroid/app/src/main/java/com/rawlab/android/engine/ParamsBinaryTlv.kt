@@ -439,16 +439,21 @@ internal class ParamsCanonicalState private constructor(
             val exposureEv = (settings.exposure * scale).coerceIn(-20f, 20f)
             val renderCurve = settings.renderCurve
             val grading = settings.renderColorGrading
+            val renderCal = settings.renderCalibration
+            val renderSc = settings.renderSelectiveColor
+            val renderOptics = settings.renderFilmOptics
+            val renderEff = settings.renderEffects
+            val renderTex = settings.renderTexture
             val hslArr = settings.renderHsl.packed().also { arr ->
                 for (i in arr.indices) arr[i] = arr[i].canonicalZero()
             }
 
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
-            val activeV14 = !settings.calibration.isDefault || !settings.pointColor.isDefault ||
-                !settings.selectiveColor.isDefault || !settings.bwMixer.isDefault || settings.texture != 0f ||
-                !settings.sharpenV2.isDefault || settings.lens.hasDefringe || !settings.filmOptics.isDefault ||
-                settings.effects.grainToneCurve != GrainToneCurve.LEGACY ||
-                settings.effects.grainFormatPreset != GrainFormatPreset.CUSTOM
+            val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
+                !renderSc.isDefault || !settings.bwMixer.isDefault || renderTex != 0f ||
+                !settings.sharpenV2.isDefault || settings.lens.hasDefringe || !renderOptics.isDefault ||
+                renderEff.grainToneCurve != GrainToneCurve.LEGACY ||
+                renderEff.grainFormatPreset != GrainFormatPreset.CUSTOM
             val schemaVersion = when {
                 activeV22 -> 22L
                 activeV14 -> 20L
@@ -505,39 +510,39 @@ internal class ParamsCanonicalState private constructor(
             rec.f32(TlvTag.GRADING_BLENDING, grading.blending)
             rec.f32(TlvTag.GRADING_BALANCE, grading.balance)
 
-            rec.f32(TlvTag.CAL_SHADOW_TINT, settings.calibration.shadowTint)
-            rec.f32(TlvTag.CAL_RED_HUE, settings.calibration.redHue)
-            rec.f32(TlvTag.CAL_RED_SAT, settings.calibration.redSaturation)
-            rec.f32(TlvTag.CAL_GREEN_HUE, settings.calibration.greenHue)
-            rec.f32(TlvTag.CAL_GREEN_SAT, settings.calibration.greenSaturation)
-            rec.f32(TlvTag.CAL_BLUE_HUE, settings.calibration.blueHue)
-            rec.f32(TlvTag.CAL_BLUE_SAT, settings.calibration.blueSaturation)
+            rec.f32(TlvTag.CAL_SHADOW_TINT, renderCal.shadowTint)
+            rec.f32(TlvTag.CAL_RED_HUE, renderCal.redHue)
+            rec.f32(TlvTag.CAL_RED_SAT, renderCal.redSaturation)
+            rec.f32(TlvTag.CAL_GREEN_HUE, renderCal.greenHue)
+            rec.f32(TlvTag.CAL_GREEN_SAT, renderCal.greenSaturation)
+            rec.f32(TlvTag.CAL_BLUE_HUE, renderCal.blueHue)
+            rec.f32(TlvTag.CAL_BLUE_SAT, renderCal.blueSaturation)
             rec.pointColor(settings.pointColor)
-            rec.selectiveColor(settings.selectiveColor)
+            rec.selectiveColor(renderSc)
             rec.bool(TlvTag.BW_ENABLED, settings.bwMixer.enabled)
             rec.bwMixer(settings.bwMixer)
 
-            rec.f32(TlvTag.VIGNETTE_AMOUNT, settings.effects.vignetteAmount)
-            rec.f32(TlvTag.VIGNETTE_MIDPOINT, settings.effects.vignetteMidpoint)
-            rec.f32(TlvTag.VIGNETTE_ROUNDNESS, settings.effects.vignetteRoundness)
-            rec.f32(TlvTag.VIGNETTE_FEATHER, settings.effects.vignetteFeather)
-            rec.f32(TlvTag.VIGNETTE_HIGHLIGHTS, settings.effects.vignetteHighlights)
-            rec.f32(TlvTag.GRAIN_AMOUNT, settings.effects.grainAmount)
-            rec.f32(TlvTag.GRAIN_SIZE, settings.effects.grainSize)
-            rec.f32(TlvTag.GRAIN_ROUGHNESS, settings.effects.grainRoughness)
-            rec.u32(TlvTag.GRAIN_TONE_CURVE, grainToneCurveCode(settings.effects.grainToneCurve))
-            rec.u32(TlvTag.GRAIN_FORMAT_PRESET, grainFormatPresetCode(settings.effects.grainFormatPreset))
+            rec.f32(TlvTag.VIGNETTE_AMOUNT, renderEff.vignetteAmount)
+            rec.f32(TlvTag.VIGNETTE_MIDPOINT, renderEff.vignetteMidpoint)
+            rec.f32(TlvTag.VIGNETTE_ROUNDNESS, renderEff.vignetteRoundness)
+            rec.f32(TlvTag.VIGNETTE_FEATHER, renderEff.vignetteFeather)
+            rec.f32(TlvTag.VIGNETTE_HIGHLIGHTS, renderEff.vignetteHighlights)
+            rec.f32(TlvTag.GRAIN_AMOUNT, renderEff.grainAmount)
+            rec.f32(TlvTag.GRAIN_SIZE, renderEff.grainSize)
+            rec.f32(TlvTag.GRAIN_ROUGHNESS, renderEff.grainRoughness)
+            rec.u32(TlvTag.GRAIN_TONE_CURVE, grainToneCurveCode(renderEff.grainToneCurve))
+            rec.u32(TlvTag.GRAIN_FORMAT_PRESET, grainFormatPresetCode(renderEff.grainFormatPreset))
 
             rec.f32(TlvTag.ATMOSPHERE_CLARITY, settings.renderClarity / 100f)
             rec.f32(TlvTag.ATMOSPHERE_DEHAZE, settings.renderDehaze / 100f)
-            rec.f32(TlvTag.ATMOSPHERE_TEXTURE, settings.texture / 100f)
-            rec.f32(TlvTag.HALATION_AMOUNT, settings.filmOptics.halationAmount)
-            rec.f32(TlvTag.HALATION_THRESHOLD, settings.filmOptics.halationThreshold)
-            rec.f32(TlvTag.HALATION_RADIUS, settings.filmOptics.halationRadius)
-            rec.f32(TlvTag.HALATION_HUE, settings.filmOptics.halationHue)
-            rec.f32(TlvTag.BLOOM_AMOUNT, settings.filmOptics.bloomAmount)
-            rec.f32(TlvTag.BLOOM_THRESHOLD, settings.filmOptics.bloomThreshold)
-            rec.f32(TlvTag.BLOOM_RADIUS, settings.filmOptics.bloomRadius)
+            rec.f32(TlvTag.ATMOSPHERE_TEXTURE, renderTex / 100f)
+            rec.f32(TlvTag.HALATION_AMOUNT, renderOptics.halationAmount)
+            rec.f32(TlvTag.HALATION_THRESHOLD, renderOptics.halationThreshold)
+            rec.f32(TlvTag.HALATION_RADIUS, renderOptics.halationRadius)
+            rec.f32(TlvTag.HALATION_HUE, renderOptics.halationHue)
+            rec.f32(TlvTag.BLOOM_AMOUNT, renderOptics.bloomAmount)
+            rec.f32(TlvTag.BLOOM_THRESHOLD, renderOptics.bloomThreshold)
+            rec.f32(TlvTag.BLOOM_RADIUS, renderOptics.bloomRadius)
 
             rec.f32(TlvTag.SHARPENING, settings.sharpening.coerceIn(0f, 2f))
             rec.bool(TlvTag.SHARPEN_V2_LUMINANCE, settings.sharpenV2.luminanceV2)

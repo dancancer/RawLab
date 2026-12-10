@@ -77,7 +77,7 @@ data class EditSettings(
 ) {
     init {
         val f = AdjustmentFieldSpec.Fields
-        require(masterRecipeSettingsVersion in 2..4)
+        require(masterRecipeSettingsVersion in 2..5)
         require(blackPoint.isFinite() && blackPoint in f.TONE_BLACK_POINT.androidModel.floatRange!!)
         require(whitePoint.isFinite() && whitePoint in f.TONE_WHITE_POINT.androidModel.floatRange!!)
         require(vibrance.isFinite() && vibrance in f.COLOR_VIBRANCE.androidModel.floatRange!!)
@@ -100,6 +100,15 @@ data class EditSettings(
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
     }
     val isHDREditing get() = hdr?.mode == HDRMode.HDR
+    val hasLook get() = !isHDREditing && (film != "neutral" || recipeID != null)
+    val requiresLutFile: Boolean
+        get() = !isHDREditing && (if (recipeID != null) masterRecipeSettingsVersion < 5 else film != "neutral")
+    fun requiresLutFile(recipes: Iterable<com.rawlab.android.looks.MasterRecipe>): Boolean {
+        if (isHDREditing) return false
+        val id = recipeID ?: return film != "neutral"
+        val recipe = recipes.firstOrNull { it.id == id } ?: return true
+        return recipe.lutFileNameForVersion(masterRecipeSettingsVersion) != null
+    }
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
     else EditSettings(film = film, processing = processing, x3fMode = x3fMode, hdr = hdr,
@@ -133,12 +142,18 @@ data class EditSettings(
     )
     val recipeScale get() = if (recipeID == null) 1f else strength
     val refinementScale get() = if (masterRecipeSettingsVersion >= 4) recipeScale else 1f
+    val v5RefinementScale get() = if (recipeID != null && masterRecipeSettingsVersion >= 5) recipeScale else 1f
     val renderHsl get() = hsl.scaled(if (masterRecipeSettingsVersion >= 3) recipeScale else 1f)
     val renderBlackPoint get() = (blackPoint * refinementScale).coerceIn(-100f, 100f).canonicalZero()
     val renderWhitePoint get() = (whitePoint * refinementScale).coerceIn(-100f, 100f).canonicalZero()
     val renderVibrance get() = (vibrance * refinementScale).coerceIn(-100f, 100f).canonicalZero()
     val renderClarity get() = (clarity * refinementScale).coerceIn(-100f, 100f).canonicalZero()
     val renderDehaze get() = (dehaze * refinementScale).coerceIn(-100f, 100f).canonicalZero()
+    val renderTexture get() = (texture * v5RefinementScale).coerceIn(-100f, 100f).canonicalZero()
+    val renderCalibration get() = calibration.scaled(v5RefinementScale)
+    val renderSelectiveColor get() = selectiveColor.scaled(v5RefinementScale)
+    val renderFilmOptics get() = filmOptics.scaled(v5RefinementScale)
+    val renderEffects get() = effects.scaledGrain(v5RefinementScale)
     val renderCurve get() = curve.scaled(refinementScale)
     val renderColorGrading get() = colorGrading.scaled(refinementScale)
     val renderToneCurve get() = if (curve.mode == ToneCurveMode.CUSTOM) 0f else (toneCurve * refinementScale).coerceIn(-1f, 1f).canonicalZero()
@@ -373,6 +388,10 @@ data class PhotoEffectsSettings(
         PhotoEffectParameter.entries.filter { it.isVignette == vignette }
             .all { value(it) == it.defaultValue } &&
             (vignette || (grainToneCurve == GrainToneCurve.LEGACY && grainFormatPreset == GrainFormatPreset.CUSTOM))
+
+    fun scaledGrain(strength: Float): PhotoEffectsSettings =
+        if (strength == 1f) this
+        else copy(grainAmount = (grainAmount * strength).coerceIn(0f, 100f).canonicalZero())
 }
 
 data class Film(val id: String, val name: String, val file: String?, val artworkName: String = id) {
@@ -427,7 +446,11 @@ internal fun EditSettings.resetRenderValues(
         if (recipeScale == 1f) saturation else 1f + (saturation - 1f) * recipeScale, sharpening,
         effective.exposureMode.toFloat(), if (custom) 1f else if (rasterRelative) 4f else 0f,
         if (custom || rasterRelative) kelvin else 6500f, if (custom || rasterRelative) wbTint else 0f) + renderHsl.packed().toList() +
-        listOf(renderBlackPoint, renderWhitePoint, renderVibrance, renderClarity, renderDehaze) +
+        listOf(renderBlackPoint, renderWhitePoint, renderVibrance, renderClarity, renderDehaze, renderTexture) +
+        with(renderCalibration) { listOf(shadowTint, redHue, redSaturation, greenHue, greenSaturation, blueHue, blueSaturation) } +
+        renderSelectiveColor.bands.asMap().values.flatMap { listOf(it.cyan, it.magenta, it.yellow, it.black) } +
+        with(renderFilmOptics) { listOf(halationAmount, halationThreshold, halationRadius, halationHue, bloomAmount, bloomThreshold, bloomRadius) } +
+        with(renderEffects) { listOf(grainAmount, grainSize, grainRoughness) } +
         ColorGradingZone.entries.flatMap { listOf(renderColorGrading[it].hue, renderColorGrading[it].saturation, renderColorGrading[it].luminance) } +
         listOf(renderColorGrading.global.hue, renderColorGrading.global.saturation, renderColorGrading.global.luminance, renderColorGrading.blending, renderColorGrading.balance) +
         ToneCurveChannel.entries.flatMap { channel -> renderCurve.shape(channel).let { listOf(it.mode.nativeValue.toFloat()) + it.packed().map(Double::toFloat) } }, kelvin, wbTint)
@@ -454,7 +477,10 @@ internal fun EditSettings.independentForReset(
         (convertWb && (before.temperature !in 2000f..50000f || before.tint !in -150f..150f))) return null
     val candidate = copy(film = "neutral", recipeID = null, strength = 1f, masterRecipeSettingsVersion = 3,
         blackPoint = renderBlackPoint, whitePoint = renderWhitePoint, vibrance = renderVibrance,
-        clarity = renderClarity, dehaze = renderDehaze, colorGrading = renderColorGrading, curve = renderCurve,
+        clarity = renderClarity, dehaze = renderDehaze, texture = renderTexture,
+        calibration = renderCalibration, selectiveColor = renderSelectiveColor,
+        filmOptics = renderFilmOptics, effects = renderEffects,
+        colorGrading = renderColorGrading, curve = renderCurve,
         toneCurve = (toneCurve * refinementScale).coerceIn(-1f, 1f),
         exposure = scaledExposure, highlights = scaledHighlights, shadows = scaledShadows,
         contrast = scaledContrast, saturation = scaledSaturation, hsl = renderHsl,

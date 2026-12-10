@@ -325,7 +325,7 @@ struct ProcessorExportTests {
             let neutral = try cpuProcessor.processRaw(url: raw, settings: .default, previewLongEdge: 128, lutURL: nil)
             let camera = neutral.rawWhiteBalance!
             for recipe in MasterRecipe.allRecipes {
-                let recipeLut = root.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\(recipe.lutFileName)")
+                let recipeLut = recipe.lutFileName.map { root.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\($0)") }
                 for strength in [0.0, 0.5, 1.0, 2.0] {
                     var current = RawSettings.default
                     current.applyMasterRecipe(recipe); current.lutStrength = strength
@@ -338,12 +338,22 @@ struct ProcessorExportTests {
                     manual.hslSettings = current.hslSettings.scaled(by: strength)
                     if recipe.version >= 4 {
                         let tone = current.toneSettings.scaled(by: strength)
-                        let atmosphere = current.atmosphereSettings.scaled(by: strength)
+                        let atmosphere = current.atmosphereSettings.scaled(by: strength, scaleTexture: recipe.version >= 5)
                         manual.toneControls = tone.isIdentity ? nil : tone
                         manual.atmosphere = atmosphere.isIdentity ? nil : atmosphere
                         manual.gradingSettings = current.gradingSettings.scaled(by: strength)
                         manual.curveSettings = current.curveSettings.scaled(by: strength)
                         manual.toneCurve = min(1, max(-1, current.toneCurve * strength))
+                    }
+                    if recipe.version >= 5 {
+                        let cal = current.calibrationSettings.scaled(by: strength)
+                        manual.cameraCalibration = cal.isDefault ? nil : cal
+                        let sel = current.selectiveColorSettings.scaled(by: strength)
+                        manual.selectiveColor = sel.isDefault ? nil : sel
+                        let optics = current.filmOpticsSettings.scaled(by: strength)
+                        manual.filmOptics = optics.isDefault ? nil : optics
+                        let fx = current.effectSettings.scaledGrain(by: strength)
+                        manual.photoEffects = fx.isDefault ? nil : fx
                     }
                     manual.temperature = camera.temperature; manual.tint = min(150, max(-150, camera.tint + current.tint * strength))
                     manual.whiteBalanceMode = (strength == 0 || current.tint == 0) ? .camera : .custom

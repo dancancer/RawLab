@@ -264,7 +264,7 @@ struct RasterRenderTests {
         }
         var master = settings
         master.applyMasterRecipe(.hamadaDaylightV2)
-        let masterLUT = MasterRecipe.hamadaDaylightV2.lutURL()!
+        let masterLUT = MasterRecipe.hamadaDaylightV2.lutURL()
         for strength in [0.0, 0.5, 1.0, 2.0] {
             master.strength = strength
             let fixture = RasterFixture(url: primary.url, label: "png-master-\(Int(strength * 100))", oriented: primary.oriented)

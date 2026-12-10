@@ -1,7 +1,10 @@
 package com.rawlab.android.engine
 
 import com.rawlab.android.format.OutputSharpening
+import com.rawlab.android.looks.MasterRecipe
+import com.rawlab.android.looks.applyRecipe
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.PhotoEffectsSettings
 import com.rawlab.android.settings.ProcessingIdentity
 import com.rawlab.android.settings.X3fMode
 import org.json.JSONObject
@@ -116,5 +119,57 @@ class NativeProcessRequestTest {
         assertEquals("preview", compat.getJSONObject("edits").getJSONObject("exposure").getString("mode"))
         assertEquals("/tmp/look.cube", compat.getJSONObject("edits").getJSONObject("look").getString("path"))
         assertEquals(0.75, compat.getJSONObject("edits").getJSONObject("look").getDouble("strength"), 1e-6)
+    }
+
+    @Test fun v5MasterRecipeScalesRenderFieldsInBothJsonAndBinaryTlvWithNullLut() {
+        val recipe = MasterRecipe.decode(
+            JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText()),
+        )
+        val settings = EditSettings(effects = PhotoEffectsSettings(vignetteAmount = -30f))
+            .applyRecipe(recipe)
+            .copy(strength = 0.5f)
+        // JSON session state
+        val root = JSONObject(settings.toSdrSessionStateJson(isRaster = false, lutPath = null))
+        val edits = root.getJSONObject("edits")
+        assertTrue(edits.getJSONObject("look").isNull("path"))
+        assertEquals(0.0, edits.getJSONObject("look").getDouble("strength"), 0.0)
+        assertTrue(edits.getJSONObject("master_recipe").getBoolean("active"))
+        assertEquals(0.5, edits.getJSONObject("master_recipe").getDouble("strength"), 1e-6)
+        val cal = edits.getJSONObject("color").getJSONObject("calibration")
+        assertEquals(-2.0, cal.getDouble("shadow_tint"), 1e-6)
+        assertEquals(4.0, cal.getDouble("red_hue"), 1e-6)
+        assertEquals(-7.0, cal.getDouble("blue_hue"), 1e-6)
+        val scBlacks = edits.getJSONObject("color").getJSONObject("selective_color")
+            .getJSONObject("bands").getJSONObject("blacks")
+        assertEquals(3.0, scBlacks.getDouble("cyan"), 1e-6)
+        assertEquals(-2.0, scBlacks.getDouble("yellow"), 1e-6)
+        val fx = edits.getJSONObject("effects")
+        assertEquals(0.03, fx.getDouble("texture"), 1e-6)
+        assertEquals(5.0, fx.getDouble("grain_amount"), 1e-6)
+        assertEquals(18.0, fx.getDouble("grain_size"), 1e-6)
+        assertEquals(65.0, fx.getDouble("grain_roughness"), 1e-6)
+        assertEquals(-30.0, fx.getDouble("vignette_amount"), 1e-6)
+        assertEquals(6.0, fx.getJSONObject("halation").getDouble("amount"), 1e-6)
+        assertEquals(78.0, fx.getJSONObject("halation").getDouble("threshold"), 1e-6)
+        assertEquals(5.0, fx.getJSONObject("bloom").getDouble("amount"), 1e-6)
+        assertEquals(80.0, fx.getJSONObject("bloom").getDouble("threshold"), 1e-6)
+
+        // Binary TLV canonical state
+        val tlv = ParamsCanonicalState.fromSdr(settings, isRaster = false, lutPath = null)
+        fun f32(tag: Int): Float = java.nio.ByteBuffer.wrap(tlv.records.getValue(tag).payload)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN).float
+        assertTrue(tlv.records.getValue(TlvTag.LOOK_PATH).isNull)
+        assertEquals(0f, f32(TlvTag.LOOK_STRENGTH), 0f)
+        assertEquals(0.03f, f32(TlvTag.ATMOSPHERE_TEXTURE), 1e-6f)
+        assertEquals(-2f, f32(TlvTag.CAL_SHADOW_TINT), 1e-6f)
+        assertEquals(4f, f32(TlvTag.CAL_RED_HUE), 1e-6f)
+        assertEquals(-7f, f32(TlvTag.CAL_BLUE_HUE), 1e-6f)
+        assertEquals(6f, f32(TlvTag.HALATION_AMOUNT), 1e-6f)
+        assertEquals(78f, f32(TlvTag.HALATION_THRESHOLD), 1e-6f)
+        assertEquals(5f, f32(TlvTag.BLOOM_AMOUNT), 1e-6f)
+        assertEquals(80f, f32(TlvTag.BLOOM_THRESHOLD), 1e-6f)
+        assertEquals(5f, f32(TlvTag.GRAIN_AMOUNT), 1e-6f)
+        assertEquals(18f, f32(TlvTag.GRAIN_SIZE), 1e-6f)
+        assertEquals(-30f, f32(TlvTag.VIGNETTE_AMOUNT), 1e-6f)
     }
 }

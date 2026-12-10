@@ -168,8 +168,8 @@ bool hasFutureSettingsJson(const Json& settings) {
             }
         }
     }
-    if (isFutureIntJson(settings, "masterRecipeSettingsVersion", 4) ||
-        isFutureIntJson(settings, "MasterRecipeSettingsVersion", 4) ||
+    if (isFutureIntJson(settings, "masterRecipeSettingsVersion", 5) ||
+        isFutureIntJson(settings, "MasterRecipeSettingsVersion", 5) ||
         isFutureIntJson(settings, "ProRAWDecodeVersion", 1)) {
         return true;
     }

@@ -5,7 +5,8 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
     public let name: String
     public let subtitle: String
     public let summary: String
-    public let lutFileName: String
+    public let lutFileName: String?
+    public let legacyLutFileName: String?
     public let exposureDelta: Double       // EV offset, e.g. +0.40 EV
     public let shadowsDelta: Double        // Shadows offset, e.g. +20.0
     public let highlightsDelta: Double     // Highlights offset, e.g. -15.0
@@ -16,10 +17,37 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
     public let settingsVersion: Int?
     public let tone: ToneControlsSettings?
     public let atmosphere: AtmosphereSettings?
+    public let calibration: CameraCalibrationSettings?
     public let grading: ColorGradingSettings?
     public let curve: ToneCurveSettings?
+    public let selectiveColor: SelectiveColorSettings?
+    public let filmOptics: FilmOpticsSettings?
+    public let grain: GrainSettings?
     // 仅供无版本旧记录的一次性迁移；新配方校准不能改写历史基值。
     public let legacyDefaults: LegacyDefaults?
+
+    public struct GrainSettings: Hashable, Codable, Sendable {
+        public let amount: Double
+        public let size: Double
+        public let roughness: Double
+        public let toneCurve: GrainToneCurve
+        public let formatPreset: GrainFormatPreset
+
+        public init(amount: Double = 0, size: Double = 25, roughness: Double = 50,
+                    toneCurve: GrainToneCurve = .legacy, formatPreset: GrainFormatPreset = .custom) {
+            self.amount = amount
+            self.size = size
+            self.roughness = roughness
+            self.toneCurve = toneCurve
+            self.formatPreset = formatPreset
+        }
+
+        public var isValid: Bool {
+            amount.isFinite && PhotoEffectsSettings.grainAmountRange.contains(amount) &&
+            size.isFinite && PhotoEffectsSettings.grainSizeRange.contains(size) &&
+            roughness.isFinite && PhotoEffectsSettings.grainRoughnessRange.contains(roughness)
+        }
+    }
 
     public struct LegacyDefaults: Hashable, Codable, Sendable {
         public let exposureDelta: Double
@@ -51,9 +79,19 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
 
     public var version: Int { settingsVersion ?? 3 }
     public var isValid: Bool {
-        guard hsl.isValid, [3, 4].contains(version) else { return false }
-        if version == 3 { return tone == nil && atmosphere == nil && grading == nil && curve == nil }
-        return tone?.isValid == true && atmosphere?.isValid == true && grading?.isValid == true && curve?.isValid == true
+        guard hsl.isValid, [3, 4, 5].contains(version) else { return false }
+        if let name = lutFileName, name.isEmpty { return false }
+        if let legacy = legacyLutFileName, legacy.isEmpty { return false }
+        if version == 3 {
+            return lutFileName != nil && tone == nil && atmosphere == nil && grading == nil && curve == nil
+                && calibration == nil && selectiveColor == nil && filmOptics == nil && grain == nil
+        }
+        let v4Valid = tone?.isValid == true && atmosphere?.isValid == true && grading?.isValid == true && curve?.isValid == true
+        if version == 4 {
+            return lutFileName != nil && v4Valid && calibration == nil && selectiveColor == nil && filmOptics == nil && grain == nil
+        }
+        return v4Valid && calibration?.isValid == true && selectiveColor?.isValid == true
+            && filmOptics?.isValid == true && grain?.isValid == true
     }
 
     private static let packageSharedDirectory: URL = URL(fileURLWithPath: #filePath)
@@ -117,27 +155,48 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
         return nil
     }
 
-    public func lutURL() -> URL? {
-        if let bundled = Bundle.main.url(forResource: lutFileName, withExtension: nil, subdirectory: "MasterRecipes"),
+    public func lutFileName(forSettingsVersion version: Int) -> String? {
+        version >= 5 ? lutFileName : (legacyLutFileName ?? lutFileName)
+    }
+
+    public func isLookAvailable(forSettingsVersion version: Int? = nil) -> Bool {
+        let resolvedVersion = version ?? self.version
+        guard let name = lutFileName(forSettingsVersion: resolvedVersion), !name.isEmpty else { return true }
+        return resolveLutURL(named: name) != nil
+    }
+
+    public func legacyLutURL() -> URL? {
+        guard let name = legacyLutFileName ?? lutFileName, !name.isEmpty else { return nil }
+        return resolveLutURL(named: name)
+    }
+
+    public func lutURL(forSettingsVersion version: Int? = nil) -> URL? {
+        let resolvedVersion = version ?? self.version
+        guard let name = lutFileName(forSettingsVersion: resolvedVersion), !name.isEmpty else { return nil }
+        return resolveLutURL(named: name)
+    }
+
+    private func resolveLutURL(named fileName: String) -> URL? {
+        if let bundled = Bundle.main.url(forResource: fileName, withExtension: nil, subdirectory: "MasterRecipes"),
            FileManager.default.fileExists(atPath: bundled.path) {
             return bundled
         }
         if let resourceURL = Bundle.main.resourceURL {
-            let bundleRecipe = resourceURL.appendingPathComponent("MasterRecipes").appendingPathComponent(lutFileName)
+            let bundleRecipe = resourceURL.appendingPathComponent("MasterRecipes").appendingPathComponent(fileName)
             if FileManager.default.fileExists(atPath: bundleRecipe.path) {
                 return bundleRecipe
             }
-            let bundleLUT = resourceURL.appendingPathComponent("LUTs").appendingPathComponent(lutFileName)
+            let bundleLUT = resourceURL.appendingPathComponent("LUTs").appendingPathComponent(fileName)
             if FileManager.default.fileExists(atPath: bundleLUT.path) {
                 return bundleLUT
             }
         }
         let searchCandidates = [
-            "RawLabMac/Resources/MasterRecipes/\(lutFileName)",
-            "experiments/hamada-neural/runs/run_b2_full/\(lutFileName)",
-            "../RawLabMac/Resources/MasterRecipes/\(lutFileName)",
-            "../../RawLabMac/Resources/MasterRecipes/\(lutFileName)",
-            Self.packageRepoRoot.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\(lutFileName)").path
+            "RawLabMac/Resources/MasterRecipes/\(fileName)",
+            "experiments/hamada-neural/runs/run_b2_full/\(fileName)",
+            "../RawLabMac/Resources/MasterRecipes/\(fileName)",
+            "../../RawLabMac/Resources/MasterRecipes/\(fileName)",
+            Self.packageRepoRoot.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\(fileName)").path
         ]
         for candidate in searchCandidates {
             let url = URL(fileURLWithPath: candidate)

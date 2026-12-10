@@ -1154,7 +1154,7 @@ final class EditorModel {
     var missingFilm: Bool { !settings.isHDREditing && !selectedFilmID.isEmpty && (selectedFilm == nil || !FileManager.default.isReadableFile(atPath: selectedFilm!.url.path)) }
     var missingMasterRecipe: Bool {
         guard !settings.isHDREditing, settings.masterRecipeID != nil else { return false }
-        return selectedMasterRecipe?.lutURL() == nil
+        return selectedMasterRecipe?.isLookAvailable(forSettingsVersion: settings.recipeSettingsVersion) != true
     }
     var lookDegradationNotice: String? {
         (missingFilm || missingMasterRecipe)

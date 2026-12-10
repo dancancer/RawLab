@@ -95,8 +95,12 @@ extension RawEditorViewModel {
     }
 
     func adjustmentSummaryLookName(kind: String, id: String) -> String? {
-        if kind == "recipe" || kind == "recipe_lut" {
-            guard let recipe = MasterRecipe.recipe(for: id), let url = recipe.lutURL(),
+        if kind == "recipe" {
+            guard let recipe = MasterRecipe.recipe(for: id), recipe.isLookAvailable() else { return nil }
+            return L10n.text(recipe.name)
+        }
+        if kind == "recipe_lut" {
+            guard let recipe = MasterRecipe.recipe(for: id), let url = recipe.legacyLutURL(),
                   FileManager.default.isReadableFile(atPath: url.path) else { return nil }
             return L10n.text(recipe.name)
         }

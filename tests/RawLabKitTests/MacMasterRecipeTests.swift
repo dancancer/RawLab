@@ -98,13 +98,18 @@ final class MacMasterRecipeTests: XCTestCase {
         let recipe = MasterRecipe.hamadaDaylightV2
         XCTAssertTrue(recipe.id == "hamada_daylight_v2", "Recipe has expected ID")
         XCTAssertTrue(recipe.name == "滨田英明", "Recipe name is 滨田英明")
-        XCTAssertTrue(recipe.exposureDelta == 0.40, "Sony exposure delta is +0.40 EV")
-        XCTAssertTrue(recipe.shadowsDelta == 20.0, "Sony shadows delta is +20.0")
-        XCTAssertTrue(recipe.highlightsDelta == -15.0, "Sony highlights delta is -15.0")
-        XCTAssertTrue(recipe.contrastDelta == -5.0, "Refined recipe reduces the uniform contrast offset")
+        XCTAssertTrue(recipe.version == 5, "Recipe catalog is version 5 white-box parametric")
+        XCTAssertTrue(recipe.exposureDelta == 0.18, "Sony exposure delta is +0.18 EV")
+        XCTAssertTrue(recipe.shadowsDelta == 26.0, "Sony shadows delta is +26.0")
+        XCTAssertTrue(recipe.highlightsDelta == -38.0, "Sony highlights delta is -38.0")
+        XCTAssertTrue(recipe.contrastDelta == -8.0, "Refined v5 recipe contrast offset is -8.0")
         XCTAssertTrue(recipe.saturationDelta == -8.0, "Sony saturation delta is -8.0")
-        XCTAssertTrue(recipe.tintDelta == 5.0, "Sony tint delta is +5.0")
-        XCTAssertTrue(recipe.lutURL() != nil, "Recipe CUBE URL resolves successfully")
+        XCTAssertTrue(recipe.tintDelta == 4.0, "Sony tint delta is +4.0")
+        XCTAssertTrue(recipe.lutURL() == nil, "v5 white-box recipe does not require a CUBE LUT")
+        XCTAssertTrue(recipe.legacyLutURL() != nil && recipe.lutURL(forSettingsVersion: 4) != nil,
+                      "Legacy v2/v3/v4 CUBE URL resolves for backward compatibility")
+        XCTAssertTrue(recipe.isLookAvailable(forSettingsVersion: 5) && recipe.isLookAvailable(forSettingsVersion: 4),
+                      "Recipe look is available for both v5 white-box and legacy v4")
 
         let expectedIDs = ["hamada_daylight_v2", "takashi_yasui_zen", "takahiro_sakai_blue", "withluke_epic",
                            "daniel_casson_autumn", "billy_dinh_cinema", "rkrkrk_cyberpunk", "samalive_vintage",
@@ -118,7 +123,11 @@ final class MacMasterRecipeTests: XCTestCase {
             XCTFail("Shared master recipe catalog exists and decodes")
         }
         for entry in MasterRecipe.allRecipes {
-            XCTAssertTrue(entry.lutURL() != nil, "\(entry.id): LUT resolves")
+            XCTAssertTrue(entry.version == 5, "\(entry.id): settingsVersion is 5")
+            XCTAssertTrue(entry.lutURL() == nil && entry.isLookAvailable(forSettingsVersion: 5),
+                          "\(entry.id): v5 parametric look requires no LUT and is available")
+            XCTAssertTrue(entry.legacyLutURL() != nil && entry.lutURL(forSettingsVersion: 4) != nil,
+                          "\(entry.id): legacy CUBE LUT remains bundled for v2/v3/v4 records")
             if let artwork = entry.artworkURL(),
                let source = CGImageSourceCreateWithURL(artwork as CFURL, nil),
                let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
@@ -258,22 +267,22 @@ final class MacMasterRecipeTests: XCTestCase {
         // Test at default strength 1.0 (100%)
         settings.strength = 1.0
         settings.apply(to: &request)
-        XCTAssertTrue(abs(request.exposure_ev - 0.40) < 1e-4, "Strength 1.0 applies +0.40 EV exposure")
-        XCTAssertTrue(abs(request.shadows - 0.20) < 1e-4, "Strength 1.0 applies +0.20 shadows (+20)")
-        XCTAssertTrue(abs(request.highlights - 0.15) < 1e-4, "Strength 1.0 applies +0.15 core highlights (-15 UI)")
-        XCTAssertTrue(abs(request.contrast - 0.95) < 1e-4, "Strength 1.0 applies the refined contrast")
+        XCTAssertTrue(abs(request.exposure_ev - 0.18) < 1e-4, "Strength 1.0 applies +0.18 EV exposure")
+        XCTAssertTrue(abs(request.shadows - 0.26) < 1e-4, "Strength 1.0 applies +0.26 shadows (+26)")
+        XCTAssertTrue(abs(request.highlights - 0.38) < 1e-4, "Strength 1.0 applies +0.38 core highlights (-38 UI)")
+        XCTAssertTrue(abs(request.contrast - 0.92) < 1e-4, "Strength 1.0 applies the v5 contrast")
         XCTAssertTrue(abs(request.saturation - 0.92) < 1e-4, "Strength 1.0 applies 0.92 saturation (-8)")
-        XCTAssertTrue(abs(request.tint - 5.0) < 1e-4, "Strength 1.0 applies +5.0 tint")
+        XCTAssertTrue(abs(request.tint - 4.0) < 1e-4, "Strength 1.0 applies +4.0 tint")
 
         // Test at strength 0.5 (50%)
         settings.strength = 0.5
         settings.apply(to: &request)
-        XCTAssertTrue(abs(request.exposure_ev - 0.20) < 1e-4, "Strength 0.5 scales exposure to +0.20 EV")
-        XCTAssertTrue(abs(request.shadows - 0.10) < 1e-4, "Strength 0.5 scales shadows to +0.10")
-        XCTAssertTrue(abs(request.highlights - 0.075) < 1e-4, "Strength 0.5 scales highlights to +0.075")
-        XCTAssertTrue(abs(request.contrast - 0.975) < 1e-4, "Strength 0.5 scales the refined contrast")
+        XCTAssertTrue(abs(request.exposure_ev - 0.09) < 1e-4, "Strength 0.5 scales exposure to +0.09 EV")
+        XCTAssertTrue(abs(request.shadows - 0.13) < 1e-4, "Strength 0.5 scales shadows to +0.13")
+        XCTAssertTrue(abs(request.highlights - 0.19) < 1e-4, "Strength 0.5 scales highlights to +0.19")
+        XCTAssertTrue(abs(request.contrast - 0.96) < 1e-4, "Strength 0.5 scales the v5 contrast")
         XCTAssertTrue(abs(request.saturation - 0.92 - 0.04) < 1e-4, "Strength 0.5 scales saturation to 0.96")
-        XCTAssertTrue(abs(request.tint - 2.5) < 1e-4, "Strength 0.5 scales tint to +2.5")
+        XCTAssertTrue(abs(request.tint - 2.0) < 1e-4, "Strength 0.5 scales tint to +2.0")
 
         // Test at strength 0.0 (0%) - neutral reversion
         settings.strength = 0.0
@@ -288,9 +297,9 @@ final class MacMasterRecipeTests: XCTestCase {
         // Test at strength 1.5 (150%) - boost
         settings.strength = 1.5
         settings.apply(to: &request)
-        XCTAssertTrue(abs(request.exposure_ev - 0.60) < 1e-4, "Strength 1.5 scales exposure to +0.60 EV")
-        XCTAssertTrue(abs(request.shadows - 0.30) < 1e-4, "Strength 1.5 scales shadows to +0.30")
-        XCTAssertTrue(abs(request.highlights - 0.225) < 1e-4, "Strength 1.5 scales highlights to +0.225")
+        XCTAssertTrue(abs(request.exposure_ev - 0.27) < 1e-4, "Strength 1.5 scales exposure to +0.27 EV")
+        XCTAssertTrue(abs(request.shadows - 0.39) < 1e-4, "Strength 1.5 scales shadows to +0.39")
+        XCTAssertTrue(abs(request.highlights - 0.57) < 1e-4, "Strength 1.5 scales highlights to +0.57")
 
         // Test user manual adjustments on top of recipe
         settings.strength = 1.0
@@ -395,5 +404,104 @@ final class MacMasterRecipeTests: XCTestCase {
 
         selectRecipe(nil)
         XCTAssertTrue(simMasterRecipeID == nil, "Deselecting master recipe leaves it nil")
+    }
+
+    func testV5WhiteBoxRecipeScalingDetachmentAndVignettePreservation() throws {
+        let v5URL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/master-recipe-v5.json")
+        let v5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: v5URL))
+        XCTAssertTrue(v5Recipe.isValid && v5Recipe.version == 5 && v5Recipe.lutFileName == nil)
+        XCTAssertTrue(v5Recipe.legacyLutFileName != nil)
+
+        var state = Adjustments()
+        state.temperature = 7800
+        state.sharpening = 0.65
+        state.setEffect(.vignetteAmount, to: -45)
+        state.setEffect(.vignetteFeather, to: 72)
+        state.applyMasterRecipe(v5Recipe)
+
+        XCTAssertEqual(state.recipeSettingsVersion, 5)
+        XCTAssertTrue(state.hasLook && !state.requiresLUTFile)
+        XCTAssertEqual(state.temperature, 7800)
+        XCTAssertEqual(state.sharpening, 0.65)
+        XCTAssertEqual(state.effectSettings.vignetteAmount, -45, "v5 apply preserves user vignette amount")
+        XCTAssertEqual(state.effectSettings.vignetteFeather, 72, "v5 apply preserves user vignette feather")
+        XCTAssertEqual(state.texture, v5Recipe.atmosphere?.texture ?? 0)
+        XCTAssertEqual(state.calibrationSettings, v5Recipe.calibration ?? CameraCalibrationSettings())
+        XCTAssertEqual(state.selectiveColorSettings, v5Recipe.selectiveColor ?? SelectiveColorSettings())
+        XCTAssertEqual(state.filmOpticsSettings, v5Recipe.filmOptics ?? FilmOpticsSettings())
+        XCTAssertEqual(state.effectSettings.grainAmount, v5Recipe.grain?.amount ?? 0)
+
+        let roundTripped = try JSONDecoder().decode(Adjustments.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(roundTripped, state)
+        XCTAssertEqual(roundTripped.recipeSettingsVersion, 5)
+
+        for strength in [0.0, 0.5, 1.0, 1.5, 2.0] {
+            state.strength = strength
+            XCTAssertEqual(state.renderAtmosphereSettings.texture,
+                           min(100, max(-100, (v5Recipe.atmosphere?.texture ?? 0) * strength)))
+            XCTAssertEqual(state.renderCalibrationSettings,
+                           (v5Recipe.calibration ?? CameraCalibrationSettings()).scaled(by: strength))
+            XCTAssertEqual(state.renderSelectiveColorSettings,
+                           (v5Recipe.selectiveColor ?? SelectiveColorSettings()).scaled(by: strength))
+            XCTAssertEqual(state.renderSelectiveColorSettings.method,
+                           v5Recipe.selectiveColor?.method ?? .relative)
+            XCTAssertEqual(state.renderFilmOpticsSettings,
+                           (v5Recipe.filmOptics ?? FilmOpticsSettings()).scaled(by: strength))
+            XCTAssertEqual(state.renderEffectSettings.grainAmount,
+                           min(100, max(0, (v5Recipe.grain?.amount ?? 0) * strength)))
+            XCTAssertEqual(state.renderEffectSettings.grainSize, state.effectSettings.grainSize)
+            XCTAssertEqual(state.renderEffectSettings.grainRoughness, state.effectSettings.grainRoughness)
+            XCTAssertEqual(state.renderEffectSettings.vignetteAmount, -45, "v5 scaling never scales vignette")
+            XCTAssertEqual(state.renderEffectSettings.vignetteFeather, 72)
+        }
+
+        // Switching from a halation/grain recipe to one without halation resets halation cleanly
+        var switched = Adjustments()
+        switched.setEffect(.vignetteAmount, to: -30)
+        switched.applyMasterRecipe(.cinestill800t)
+        XCTAssertGreaterThan(switched.filmOpticsSettings.halationAmount, 0)
+        XCTAssertGreaterThan(switched.effectSettings.grainAmount, 0)
+        switched.applyMasterRecipe(.withlukeEpic)
+        XCTAssertEqual(switched.filmOpticsSettings.halationAmount, 0, "switching v5 recipe resets prior halation")
+        XCTAssertEqual(switched.effectSettings.vignetteAmount, -30, "switching v5 recipe keeps user vignette")
+
+        // Lossless direct recipe removal preserves scaled v5 controls and vignette
+        for strength in [0.0, 0.5, 1.5] {
+            var source = Adjustments()
+            source.setEffect(.vignetteAmount, to: -25)
+            source.applyMasterRecipe(v5Recipe)
+            source.resolveWhiteBalance(WhiteBalance(temperature: 5400, tint: 6))
+            source.strength = strength
+            let expectedAtmo = source.renderAtmosphereSettings
+            let expectedCal = source.renderCalibrationSettings
+            let expectedSel = source.renderSelectiveColorSettings
+            let expectedOptics = source.renderFilmOpticsSettings
+            let expectedEffects = source.renderEffectSettings
+            var removed = source
+            XCTAssertTrue(removed.clearMasterRecipe(), "v5 direct removal succeeds at \(strength)")
+            XCTAssertNil(removed.masterRecipeID)
+            XCTAssertEqual(removed.atmosphereSettings, expectedAtmo)
+            XCTAssertEqual(removed.calibrationSettings, expectedCal)
+            XCTAssertEqual(removed.selectiveColorSettings, expectedSel)
+            XCTAssertEqual(removed.filmOpticsSettings, expectedOptics)
+            XCTAssertEqual(removed.effectSettings, expectedEffects)
+            XCTAssertEqual(removed.effectSettings.vignetteAmount, -25)
+        }
+
+        // Legacy v4 records must NOT scale texture, calibration, selectiveColor, filmOptics, or grain
+        let v4Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: masterRecipeV4URL))
+        var legacyV4 = Adjustments()
+        legacyV4.applyMasterRecipe(v4Recipe)
+        legacyV4.texture = 22
+        legacyV4.cameraCalibration = CameraCalibrationSettings(redHue: 14)
+        legacyV4.selectiveColor = SelectiveColorSettings(bands: SelectiveColorBands(reds: SelectiveColorBand(cyan: -18)))
+        legacyV4.filmOptics = FilmOpticsSettings(halationAmount: 30, bloomAmount: 20)
+        legacyV4.setEffect(.grainAmount, to: 25)
+        legacyV4.strength = 0
+        XCTAssertEqual(legacyV4.renderAtmosphereSettings.texture, 22, "v4 preserves independent texture at 0%")
+        XCTAssertEqual(legacyV4.renderCalibrationSettings.redHue, 14, "v4 preserves independent calibration at 0%")
+        XCTAssertEqual(legacyV4.renderSelectiveColorSettings.bands.reds.cyan, -18, "v4 preserves independent selective color at 0%")
+        XCTAssertEqual(legacyV4.renderFilmOpticsSettings.halationAmount, 30, "v4 preserves independent film optics at 0%")
+        XCTAssertEqual(legacyV4.renderEffectSettings.grainAmount, 25, "v4 preserves independent grain at 0%")
     }
 }

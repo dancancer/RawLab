@@ -5,24 +5,92 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.rawlab.android.R
 import com.rawlab.android.i18n.AppStrings
-import com.rawlab.android.settings.EditSettings
-import com.rawlab.android.settings.HslSettings
+import com.rawlab.android.settings.CameraCalibrationSettings
 import com.rawlab.android.settings.ColorGradingSettings
 import com.rawlab.android.settings.ColorGradingWheel
+import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.FilmOpticsSettings
+import com.rawlab.android.settings.GrainFormatPreset
+import com.rawlab.android.settings.GrainToneCurve
+import com.rawlab.android.settings.HslSettings
+import com.rawlab.android.settings.PhotoEffectParameter
+import com.rawlab.android.settings.SelectiveColorBand
+import com.rawlab.android.settings.SelectiveColorBands
+import com.rawlab.android.settings.SelectiveColorMethod
+import com.rawlab.android.settings.SelectiveColorSettings
 import com.rawlab.android.settings.ToneCurveSettings
 import com.rawlab.android.settings.canonicalZero
 
+data class MasterRecipeGrainSettings(
+    val amount: Float = 0f,
+    val size: Float = 25f,
+    val roughness: Float = 50f,
+    val toneCurve: GrainToneCurve = GrainToneCurve.LEGACY,
+    val formatPreset: GrainFormatPreset = GrainFormatPreset.CUSTOM,
+) {
+    init {
+        require(amount.isFinite() && amount in PhotoEffectParameter.GRAIN_AMOUNT.range)
+        require(size.isFinite() && size in PhotoEffectParameter.GRAIN_SIZE.range)
+        require(roughness.isFinite() && roughness in PhotoEffectParameter.GRAIN_ROUGHNESS.range)
+    }
+}
+
+data class MasterRecipeLegacyDefaults(
+    val exposure: Float,
+    val shadows: Float,
+    val highlights: Float,
+    val contrast: Float,
+    val saturation: Float,
+    val tint: Float,
+)
+
 data class MasterRecipe(val id: String, val name: String, val subtitle: String, val summary: String,
-    val lutFileName: String, val exposure: Float, val shadows: Float, val highlights: Float,
+    val lutFileName: String?, val exposure: Float, val shadows: Float, val highlights: Float,
     val contrast: Float, val saturation: Float, val tint: Float, val hsl: HslSettings,
     val settingsVersion: Int = 3, val blackPoint: Float = 0f, val whitePoint: Float = 0f, val vibrance: Float = 0f,
     val clarity: Float = 0f, val dehaze: Float = 0f, val grading: ColorGradingSettings = ColorGradingSettings(),
-    val curve: ToneCurveSettings = ToneCurveSettings()) {
+    val curve: ToneCurveSettings = ToneCurveSettings(),
+    val legacyLutFileName: String? = null,
+    val texture: Float = 0f,
+    val calibration: CameraCalibrationSettings = CameraCalibrationSettings(),
+    val selectiveColor: SelectiveColorSettings = SelectiveColorSettings(),
+    val filmOptics: FilmOpticsSettings = FilmOpticsSettings(),
+    val grain: MasterRecipeGrainSettings = MasterRecipeGrainSettings(),
+    val legacyDefaults: MasterRecipeLegacyDefaults? = null) {
     init {
-        require(settingsVersion in 3..4)
-        require(listOf(blackPoint, whitePoint, vibrance, clarity, dehaze).all { it.isFinite() && it in -100f..100f })
+        require(settingsVersion in 3..5)
+        require(lutFileName == null || lutFileName.isNotEmpty())
+        require(legacyLutFileName == null || legacyLutFileName.isNotEmpty())
+        if (settingsVersion < 5) require(lutFileName != null)
+        require(listOf(blackPoint, whitePoint, vibrance, clarity, dehaze, texture).all { it.isFinite() && it in -100f..100f })
     }
+
+    fun lutFileNameForVersion(version: Int = settingsVersion): String? =
+        if (version >= 5) lutFileName else (legacyLutFileName ?: lutFileName)
+
+    fun legacyLutFileNameResolved(): String? = legacyLutFileName ?: lutFileName
+
+    fun isLookAvailable(version: Int = settingsVersion, existsCheck: (String) -> Boolean): Boolean {
+        val fileName = lutFileNameForVersion(version) ?: return true
+        return fileName.isNotEmpty() && existsCheck(fileName)
+    }
+
     companion object {
+        private val v4Keys = listOf("tone", "atmosphere", "grading", "curve")
+        private val v5Keys = listOf("calibration", "selectiveColor", "filmOptics", "grain")
+        private val calibrationAllowedKeys = setOf(
+            "shadowTint", "redHue", "redSaturation", "greenHue", "greenSaturation", "blueHue", "blueSaturation",
+        )
+        private val selectiveColorAllowedBands = setOf(
+            "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks",
+        )
+        private val selectiveColorAllowedComponents = setOf("cyan", "magenta", "yellow", "black")
+        private val filmOpticsAllowedKeys = setOf(
+            "halationAmount", "halationThreshold", "halationRadius", "halationHue",
+            "bloomAmount", "bloomThreshold", "bloomRadius",
+        )
+        private val grainAllowedKeys = setOf("amount", "size", "roughness", "toneCurve", "formatPreset")
+
         fun load(context: Context): List<MasterRecipe> {
             val rows = JSONArray(context.assets.open("master-recipes.json").bufferedReader().use { it.readText() })
             val recipes = (0 until rows.length()).map { decode(rows.getJSONObject(it)) }
@@ -31,34 +99,149 @@ data class MasterRecipe(val id: String, val name: String, val subtitle: String, 
         }
         fun decode(row: JSONObject): MasterRecipe {
             val version = if (row.has("settingsVersion")) row.getInt("settingsVersion") else 3
-            require(version in 3..4 && (!row.has("settingsVersion") || row.getDouble("settingsVersion") == version.toDouble()))
+            require(version in 3..5 && (!row.has("settingsVersion") || row.getDouble("settingsVersion") == version.toDouble()))
+            fun optionalNonEmptyString(key: String): String? {
+                if (!row.has(key) || row.isNull(key)) return null
+                val raw = row.get(key)
+                require(raw is String && raw.isNotEmpty())
+                return raw
+            }
+            val lutFileName = optionalNonEmptyString("lutFileName")
+            val legacyLutFileName = optionalNonEmptyString("legacyLutFileName")
+            if (version < 5) require(lutFileName != null)
             val mixer = row.getJSONObject("hsl")
             val values = listOf("hue", "saturation", "lightness").flatMap { axis ->
                 val array = mixer.getJSONArray(axis)
                 require(array.length() == 8)
                 (0 until 8).map { array.getDouble(it).toFloat() }
             }
-            val tone = if (version == 4) row.getJSONObject("tone") else null
-            val atmosphere = if (version == 4) row.getJSONObject("atmosphere") else null
-            val grading = if (version == 4) row.getJSONObject("grading") else null
-            if (version == 3) require(listOf("tone", "atmosphere", "grading", "curve").none(row::has))
-            fun wheel(zone: String): ColorGradingWheel = grading?.getJSONObject(zone)?.let {
-                ColorGradingWheel.fromNumbers(it.getDouble("hue"), it.getDouble("saturation"))
-            } ?: ColorGradingWheel()
-            fun control(group: JSONObject?, key: String): Float {
-                val value = group?.getDouble(key) ?: 0.0
+            if (version == 3) require((v4Keys + v5Keys).none { row.has(it) && !row.isNull(it) })
+            if (version == 4) require(v5Keys.none { row.has(it) && !row.isNull(it) })
+            val tone = if (version >= 4) row.getJSONObject("tone") else null
+            val atmosphere = if (version >= 4) row.getJSONObject("atmosphere") else null
+            val gradingObj = if (version >= 4) row.getJSONObject("grading") else null
+            fun decodeWheel(obj: JSONObject): ColorGradingWheel {
+                val lum = if (obj.has("luminance") && !obj.isNull("luminance")) obj.getDouble("luminance") else 0.0
+                return ColorGradingWheel.fromNumbers(obj.getDouble("hue"), obj.getDouble("saturation"), lum)
+            }
+            fun wheel(zone: String): ColorGradingWheel = gradingObj?.getJSONObject(zone)?.let(::decodeWheel) ?: ColorGradingWheel()
+            val grading = if (gradingObj == null) ColorGradingSettings() else {
+                val globalWheel = if (gradingObj.has("global") && !gradingObj.isNull("global")) {
+                    decodeWheel(gradingObj.getJSONObject("global"))
+                } else ColorGradingWheel()
+                val blending = if (gradingObj.has("blending") && !gradingObj.isNull("blending")) {
+                    gradingObj.getDouble("blending").toFloat()
+                } else 50f
+                val balance = if (gradingObj.has("balance") && !gradingObj.isNull("balance")) {
+                    gradingObj.getDouble("balance").toFloat()
+                } else 0f
+                ColorGradingSettings(wheel("shadows"), wheel("midtones"), wheel("highlights"), globalWheel, blending, balance)
+            }
+            fun control(group: JSONObject?, key: String, required: Boolean = true): Float {
+                if (group == null) return 0f
+                if (!required && (!group.has(key) || group.isNull(key))) return 0f
+                val value = group.getDouble(key)
                 require(value.isFinite() && value in -100.0..100.0)
                 return value.toFloat()
             }
+            fun optionalDouble(obj: JSONObject, key: String, defaultValue: Float): Float {
+                if (!obj.has(key) || obj.isNull(key)) return defaultValue
+                val value = obj.getDouble(key)
+                require(value.isFinite())
+                return value.toFloat()
+            }
+            val calibration = if (version >= 5) {
+                val cal = row.getJSONObject("calibration")
+                require(cal.keys().asSequence().all { it in calibrationAllowedKeys })
+                CameraCalibrationSettings(
+                    shadowTint = optionalDouble(cal, "shadowTint", 0f),
+                    redHue = optionalDouble(cal, "redHue", 0f),
+                    redSaturation = optionalDouble(cal, "redSaturation", 0f),
+                    greenHue = optionalDouble(cal, "greenHue", 0f),
+                    greenSaturation = optionalDouble(cal, "greenSaturation", 0f),
+                    blueHue = optionalDouble(cal, "blueHue", 0f),
+                    blueSaturation = optionalDouble(cal, "blueSaturation", 0f),
+                )
+            } else CameraCalibrationSettings()
+            val selectiveColor = if (version >= 5) {
+                val sc = row.getJSONObject("selectiveColor")
+                require(sc.keys().asSequence().all { it == "method" || it == "bands" })
+                val method = SelectiveColorMethod.fromWire(
+                    if (sc.has("method") && !sc.isNull("method")) sc.getString("method") else null,
+                )
+                val bandsObj = if (sc.has("bands") && !sc.isNull("bands")) sc.getJSONObject("bands") else JSONObject()
+                require(bandsObj.keys().asSequence().all { it in selectiveColorAllowedBands })
+                fun decodeBand(name: String): SelectiveColorBand {
+                    if (!bandsObj.has(name) || bandsObj.isNull(name)) return SelectiveColorBand()
+                    val b = bandsObj.getJSONObject(name)
+                    require(b.keys().asSequence().all { it in selectiveColorAllowedComponents })
+                    return SelectiveColorBand(
+                        cyan = optionalDouble(b, "cyan", 0f),
+                        magenta = optionalDouble(b, "magenta", 0f),
+                        yellow = optionalDouble(b, "yellow", 0f),
+                        black = optionalDouble(b, "black", 0f),
+                    )
+                }
+                SelectiveColorSettings(
+                    method = method,
+                    bands = SelectiveColorBands(
+                        reds = decodeBand("reds"), yellows = decodeBand("yellows"), greens = decodeBand("greens"),
+                        cyans = decodeBand("cyans"), blues = decodeBand("blues"), magentas = decodeBand("magentas"),
+                        whites = decodeBand("whites"), neutrals = decodeBand("neutrals"), blacks = decodeBand("blacks"),
+                    ),
+                )
+            } else SelectiveColorSettings()
+            val filmOptics = if (version >= 5) {
+                val optics = row.getJSONObject("filmOptics")
+                require(optics.keys().asSequence().all { it in filmOpticsAllowedKeys })
+                FilmOpticsSettings(
+                    halationAmount = optionalDouble(optics, "halationAmount", 0f),
+                    halationThreshold = optionalDouble(optics, "halationThreshold", 75f),
+                    halationRadius = optionalDouble(optics, "halationRadius", 35f),
+                    halationHue = optionalDouble(optics, "halationHue", 0f),
+                    bloomAmount = optionalDouble(optics, "bloomAmount", 0f),
+                    bloomThreshold = optionalDouble(optics, "bloomThreshold", 70f),
+                    bloomRadius = optionalDouble(optics, "bloomRadius", 40f),
+                )
+            } else FilmOpticsSettings()
+            val grain = if (version >= 5) {
+                val g = row.getJSONObject("grain")
+                require(g.keys().asSequence().all { it in grainAllowedKeys })
+                MasterRecipeGrainSettings(
+                    amount = optionalDouble(g, "amount", 0f),
+                    size = optionalDouble(g, "size", 25f),
+                    roughness = optionalDouble(g, "roughness", 50f),
+                    toneCurve = GrainToneCurve.fromWire(if (g.has("toneCurve") && !g.isNull("toneCurve")) g.getString("toneCurve") else null),
+                    formatPreset = GrainFormatPreset.fromWire(if (g.has("formatPreset") && !g.isNull("formatPreset")) g.getString("formatPreset") else null),
+                )
+            } else MasterRecipeGrainSettings()
+            val legacyDefaults = if (row.has("legacyDefaults") && !row.isNull("legacyDefaults")) {
+                val ld = row.getJSONObject("legacyDefaults")
+                MasterRecipeLegacyDefaults(
+                    exposure = ld.getDouble("exposureDelta").toFloat(),
+                    shadows = ld.getDouble("shadowsDelta").toFloat() / 100f,
+                    highlights = ld.getDouble("highlightsDelta").toFloat() / 100f,
+                    contrast = ld.getDouble("contrastDelta").toFloat() / 100f,
+                    saturation = ld.getDouble("saturationDelta").toFloat() / 100f,
+                    tint = ld.getDouble("tintDelta").toFloat(),
+                )
+            } else null
             return MasterRecipe(row.getString("id"), row.getString("name"), row.getString("subtitle"),
-                row.getString("summary"), row.getString("lutFileName"), row.getDouble("exposureDelta").toFloat(),
+                row.getString("summary"), lutFileName, row.getDouble("exposureDelta").toFloat(),
                 row.getDouble("shadowsDelta").toFloat() / 100, row.getDouble("highlightsDelta").toFloat() / 100,
                 row.getDouble("contrastDelta").toFloat() / 100, row.getDouble("saturationDelta").toFloat() / 100,
                 row.getDouble("tintDelta").toFloat(), HslSettings(values), version,
                 control(tone, "blackPoint"), control(tone, "whitePoint"), control(tone, "vibrance"),
                 control(atmosphere, "clarity"), control(atmosphere, "dehaze"),
-                ColorGradingSettings(wheel("shadows"), wheel("midtones"), wheel("highlights")),
-                if (version == 4) ToneCurveSettings.decode(row.getJSONObject("curve")) else ToneCurveSettings())
+                grading,
+                if (version >= 4) ToneCurveSettings.decode(row.getJSONObject("curve")) else ToneCurveSettings(),
+                legacyLutFileName = legacyLutFileName,
+                texture = control(atmosphere, "texture", required = false),
+                calibration = calibration,
+                selectiveColor = selectiveColor,
+                filmOptics = filmOptics,
+                grain = grain,
+                legacyDefaults = legacyDefaults)
         }
     }
 }
@@ -68,9 +251,24 @@ fun EditSettings.applyRecipe(recipe: MasterRecipe): EditSettings {
     val applied = copy(film = "neutral", recipeID = recipe.id, strength = 1f, masterRecipeSettingsVersion = recipe.settingsVersion,
         exposure = recipe.exposure, shadows = recipe.shadows, highlights = (-recipe.highlights).canonicalZero(),
         contrast = 1f + recipe.contrast, saturation = 1f + recipe.saturation, tint = recipe.tint, hsl = recipe.hsl)
-    return if (recipe.settingsVersion < 4) applied else applied.copy(blackPoint = recipe.blackPoint,
+    if (recipe.settingsVersion < 4) return applied
+    val v4 = applied.copy(blackPoint = recipe.blackPoint,
         whitePoint = recipe.whitePoint, vibrance = recipe.vibrance, clarity = recipe.clarity, dehaze = recipe.dehaze,
         colorGrading = recipe.grading, curve = recipe.curve, toneCurve = 0f)
+    if (recipe.settingsVersion < 5) return v4
+    return v4.copy(
+        texture = recipe.texture,
+        calibration = recipe.calibration,
+        selectiveColor = recipe.selectiveColor,
+        filmOptics = recipe.filmOptics,
+        effects = effects.copy(
+            grainAmount = recipe.grain.amount,
+            grainSize = recipe.grain.size,
+            grainRoughness = recipe.grain.roughness,
+            grainToneCurve = recipe.grain.toneCurve,
+            grainFormatPreset = recipe.grain.formatPreset,
+        ),
+    )
 }
 
 // ============================================================================

@@ -598,6 +598,95 @@ void testAdjustmentTransferAndFixtures() {
         assert(threw9);
         std::cout << "  [OK] Android Float32 slider-endpoint exact quantization boundary checks\n";
     }
+
+    // 8. Master recipe settings_version = 5 white-box scaling, selective color inversion & neutral partial look downgrade
+    {
+        Json v5Bands = Json::object();
+        for (const char* b : {"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"}) {
+            v5Bands[b] = {{"cyan", 0.0}, {"magenta", 0.0}, {"yellow", 0.0}, {"black", 0.0}};
+        }
+        v5Bands["blacks"] = {{"cyan", 8.0}, {"magenta", 0.0}, {"yellow", -4.0}, {"black", 6.0}};
+        const Json v5Payload = {
+            {"payload_version", 1},
+            {"scope_version", 1},
+            {"source", {
+                {"identifier", "yasui-v5.ARW"},
+                {"is_raw", true},
+                {"processing_version", 3},
+                {"recipe", {{"id", "takashi_yasui_zen"}, {"strength", 0.5}, {"settings_version", 5}}},
+            }},
+            {"values", {
+                {"looks.reference", {{"kind", "recipe"}, {"id", "takashi_yasui_zen"}}},
+                {"effects.texture", 10.0},
+                {"color.calibration.blue_hue", -14.0},
+                {"effects.halation.amount", 20.0},
+                {"effects.bloom.amount", 12.0},
+                {"effects.grain.amount", 10.0},
+                {"color.selective_color", {{"method", "relative"}, {"bands", v5Bands}}},
+            }},
+        };
+        const Json neutralTarget = {
+            {"kind", "sdr_raw"},
+            {"supports_raw_denoise", true},
+            {"lens_valid", true},
+            {"available_looks", Json::array({"recipe:takashi_yasui_zen"})},
+            {"as_shot_wb", Json::array({5500.0, 10.0})},
+        };
+        const Json res = prepareTransferJson(v5Payload, neutralTarget);
+        assert(res.at("status") == "applied");
+        // Incomplete v5 recipe downgrades look to neutral (no .cube LUT) instead of recipe_lut
+        assert(res.at("state").at("looks.reference").at("kind") == "neutral");
+        assert(res.at("state").at("looks.reference").at("id").is_null());
+        // All v5 scaled fields materialize cleanly at 0.5x strength
+        assert(std::abs(res.at("state").at("effects.texture").get<double>() - 5.0) < 1e-6);
+        assert(std::abs(res.at("state").at("color.calibration.blue_hue").get<double>() - (-7.0)) < 1e-6);
+        assert(std::abs(res.at("state").at("effects.halation.amount").get<double>() - 10.0) < 1e-6);
+        assert(std::abs(res.at("state").at("effects.bloom.amount").get<double>() - 6.0) < 1e-6);
+        assert(std::abs(res.at("state").at("effects.grain.amount").get<double>() - 5.0) < 1e-6);
+        assert(std::abs(res.at("state").at("color.selective_color").at("bands").at("blacks").at("cyan").get<double>() - 4.0) < 1e-6);
+        assert(std::abs(res.at("state").at("color.selective_color").at("bands").at("blacks").at("black").get<double>() - 3.0) < 1e-6);
+
+        // Non-zero v5 selective color into a strength=0 v5 target must throw Unrepresentable
+        const Json zeroTarget = {
+            {"kind", "sdr_raw"},
+            {"supports_raw_denoise", true},
+            {"lens_valid", true},
+            {"available_looks", Json::array({"recipe:takashi_yasui_zen"})},
+            {"as_shot_wb", Json::array({5500.0, 10.0})},
+            {"seed_payload", {
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {
+                    {"identifier", "zero.ARW"},
+                    {"is_raw", true},
+                    {"processing_version", 3},
+                    {"recipe", {{"id", "takashi_yasui_zen"}, {"strength", 0.0}, {"settings_version", 5}}},
+                }},
+                {"values", {
+                    {"looks.reference", {{"kind", "recipe"}, {"id", "takashi_yasui_zen"}}},
+                    {"looks.strength", 0.0},
+                }},
+            }},
+        };
+        const Json scOnlyPayload = {
+            {"payload_version", 1},
+            {"scope_version", 1},
+            {"source", {
+                {"identifier", "src.ARW"},
+                {"is_raw", true},
+                {"processing_version", 3},
+            }},
+            {"values", {{"color.selective_color", {{"method", "relative"}, {"bands", v5Bands}}}}},
+        };
+        bool threwZeroSc = false;
+        try {
+            (void)prepareTransferJson(scOnlyPayload, zeroTarget);
+        } catch (const TransferError& err) {
+            threwZeroSc = (err.reason == TransferErrorReason::Unrepresentable);
+        }
+        assert(threwZeroSc);
+        std::cout << "  [OK] Master recipe v5 white-box scaling, selective color inversion & neutral downgrade\n";
+    }
 }
 
 void testEditRecipeValidationCanonicalizationAndTransfer() {

@@ -179,7 +179,32 @@ enum class AdjustmentField(val id: String) {
             WHITE_BALANCE + entries.filter { it.hslLocation != null }
         val REFINEMENT_SCALARS = setOf(S_CURVE, BLACK_POINT, WHITE_POINT, VIBRANCE, CLARITY, DEHAZE)
         val REFINEMENT_OBJECTS = setOf(CURVE, GRADING_SHADOWS, GRADING_MIDTONES, GRADING_HIGHLIGHTS)
-        fun recipeDependencies(version: Int) = if (version >= 4) RECIPE_DEPENDENCIES + REFINEMENT_SCALARS + REFINEMENT_OBJECTS else RECIPE_DEPENDENCIES
+        val V5_SIGNED_SCALARS = setOf(
+            TEXTURE,
+            CALIBRATION_SHADOW_TINT, CALIBRATION_RED_HUE, CALIBRATION_RED_SATURATION,
+            CALIBRATION_GREEN_HUE, CALIBRATION_GREEN_SATURATION,
+            CALIBRATION_BLUE_HUE, CALIBRATION_BLUE_SATURATION,
+        )
+        val V5_UNSIGNED_SCALARS = setOf(HALATION_AMOUNT, BLOOM_AMOUNT, GRAIN_AMOUNT)
+        val V5_REFINEMENT_SCALARS = V5_SIGNED_SCALARS + V5_UNSIGNED_SCALARS
+        val V5_CONFIG_FIELDS = setOf(
+            CURVE_APPLY_TO_LUMINOSITY, GRADING_BLENDING, GRADING_BALANCE,
+            HALATION_THRESHOLD, HALATION_RADIUS, HALATION_HUE,
+            BLOOM_THRESHOLD, BLOOM_RADIUS,
+            GRAIN_SIZE, GRAIN_ROUGHNESS, GRAIN_TONE_CURVE, GRAIN_FORMAT_PRESET,
+        )
+        fun recipeDependencies(version: Int): Set<AdjustmentField> = buildSet {
+            addAll(RECIPE_DEPENDENCIES)
+            if (version >= 4) {
+                addAll(REFINEMENT_SCALARS)
+                addAll(REFINEMENT_OBJECTS)
+            }
+            if (version >= 5) {
+                addAll(V5_REFINEMENT_SCALARS)
+                addAll(V5_CONFIG_FIELDS)
+                add(SELECTIVE_COLOR)
+            }
+        }
         fun fromID(id: String) = entries.firstOrNull { it.id == id }
     }
 }

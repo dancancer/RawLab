@@ -412,7 +412,7 @@ struct AgentRecipeRenderTests {
         legacy.processing = .legacy
         _ = try runAgentParity(context, engine: cpu, input: input, settings: legacy,
                                lut: lut, label: "legacy-processing", previewCheck: true)
-        let recipeLUT = MasterRecipe.hamadaDaylightV2.lutURL()!
+        let recipeLUT = MasterRecipe.hamadaDaylightV2.lutURL()
 
         var clamped = Adjustments()
         clamped.applyMasterRecipe(.hamadaDaylightV2)

@@ -87,6 +87,15 @@ public sealed record CameraCalibrationSettings(
     public bool IsDefault => ShadowTint == 0 && RedHue == 0 && RedSaturation == 0 &&
         GreenHue == 0 && GreenSaturation == 0 && BlueHue == 0 && BlueSaturation == 0;
 
+    public CameraCalibrationSettings Scaled(double strength) => strength == 1 ? this : new(
+        Math.Clamp(ShadowTint * strength, -100, 100),
+        Math.Clamp(RedHue * strength, -100, 100),
+        Math.Clamp(RedSaturation * strength, -100, 100),
+        Math.Clamp(GreenHue * strength, -100, 100),
+        Math.Clamp(GreenSaturation * strength, -100, 100),
+        Math.Clamp(BlueHue * strength, -100, 100),
+        Math.Clamp(BlueSaturation * strength, -100, 100));
+
     public void Validate()
     {
         var m = AdjustmentFieldSpec.Fields.ColorCalibrationShadowTint.WindowsModel;
@@ -212,6 +221,12 @@ public sealed record SelectiveColorBand(
     [JsonIgnore]
     public bool IsDefault => Cyan == 0 && Magenta == 0 && Yellow == 0 && Black == 0;
 
+    public SelectiveColorBand Scaled(double strength) => strength == 1 ? this : new(
+        Math.Clamp(Cyan * strength, -100, 100),
+        Math.Clamp(Magenta * strength, -100, 100),
+        Math.Clamp(Yellow * strength, -100, 100),
+        Math.Clamp(Black * strength, -100, 100));
+
     public void Validate()
     {
         foreach (var v in new[] { Cyan, Magenta, Yellow, Black })
@@ -237,6 +252,13 @@ public sealed record SelectiveColorBands
     public bool IsDefault => Reds.IsDefault && Yellows.IsDefault && Greens.IsDefault &&
         Cyans.IsDefault && Blues.IsDefault && Magentas.IsDefault &&
         Whites.IsDefault && Neutrals.IsDefault && Blacks.IsDefault;
+
+    public SelectiveColorBands Scaled(double strength) => strength == 1 ? this : new()
+    {
+        Reds = Reds.Scaled(strength), Yellows = Yellows.Scaled(strength), Greens = Greens.Scaled(strength),
+        Cyans = Cyans.Scaled(strength), Blues = Blues.Scaled(strength), Magentas = Magentas.Scaled(strength),
+        Whites = Whites.Scaled(strength), Neutrals = Neutrals.Scaled(strength), Blacks = Blacks.Scaled(strength)
+    };
 
     public void Validate()
     {
@@ -270,6 +292,9 @@ public sealed record SelectiveColorSettings
 
     [JsonIgnore]
     public bool IsDefault => Method == SelectiveColorMethod.Relative && Bands.IsDefault;
+
+    public SelectiveColorSettings Scaled(double strength) =>
+        strength == 1 ? this : new(Method, Bands.Scaled(strength));
 
     public void Validate()
     {
@@ -376,6 +401,12 @@ public sealed record FilmOpticsSettings(
 
     public FilmOpticsSettings ResetHalation() => this with { HalationAmount = 0, HalationThreshold = 75, HalationRadius = 35, HalationHue = 0 };
     public FilmOpticsSettings ResetBloom() => this with { BloomAmount = 0, BloomThreshold = 70, BloomRadius = 40 };
+
+    public FilmOpticsSettings Scaled(double strength) => strength == 1 ? this : this with
+    {
+        HalationAmount = Math.Clamp(HalationAmount * strength, 0, 100),
+        BloomAmount = Math.Clamp(BloomAmount * strength, 0, 100)
+    };
 
     public void Validate()
     {

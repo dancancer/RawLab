@@ -247,12 +247,20 @@ public sealed class Adjustments
         }
     }
     public MasterRecipe? Recipe => MasterRecipeID == null ? null : MasterRecipe.Find(MasterRecipeID);
+    public bool HasLook => !IsHDREditing && MasterRecipeID != null;
+    public bool RequiresLutFile => !IsHDREditing && MasterRecipeID != null &&
+        (Recipe is not { } recipe || recipe.LutFileNameForVersion(MasterRecipeSettingsVersion) != null);
     public double RefinementScale => MasterRecipeID != null && MasterRecipeSettingsVersion >= 4 ? this[Parameter.Strength] : 1;
+    public double V5RefinementScale => MasterRecipeID != null && MasterRecipeSettingsVersion >= 5 ? this[Parameter.Strength] : 1;
     public HslSettings RenderHsl => Hsl.Scaled(MasterRecipeID == null || MasterRecipeSettingsVersion < 3 ? 1 : this[Parameter.Strength]);
     public ToneControlsSettings RenderToneControls => ToneControls.Scaled(RefinementScale);
-    public AtmosphereSettings RenderAtmosphere => Atmosphere.Scaled(RefinementScale);
+    public AtmosphereSettings RenderAtmosphere => Atmosphere.Scaled(RefinementScale, scaleTexture: MasterRecipeID != null && MasterRecipeSettingsVersion >= 5);
     public ColorGradingSettings RenderGrading => ColorGrading.Scaled(RefinementScale);
     public ToneCurveSettings RenderCurve => Curve.Scaled(RefinementScale);
+    public CameraCalibrationSettings RenderCalibration => Calibration.Scaled(V5RefinementScale);
+    public SelectiveColorSettings RenderSelectiveColor => SelectiveColor.Scaled(V5RefinementScale);
+    public FilmOpticsSettings RenderFilmOptics => FilmOptics.Scaled(V5RefinementScale);
+    public PhotoEffectsSettings RenderEffects => Effects.ScaledGrain(V5RefinementScale);
     public void ApplyMasterRecipe(MasterRecipe recipe)
     {
         recipe.Validate();
@@ -270,6 +278,19 @@ public sealed class Adjustments
             ToneControls = recipe.Tone!; Atmosphere = recipe.Atmosphere!;
             ColorGrading = recipe.Grading!; Curve = recipe.Curve!;
             values[(int)Parameter.ToneCurve] = 0;
+        }
+        if (recipe.SettingsVersion >= 5) {
+            Calibration = recipe.Calibration ?? new();
+            SelectiveColor = recipe.SelectiveColor ?? new();
+            FilmOptics = recipe.FilmOptics ?? new();
+            var g = recipe.Grain ?? new();
+            Effects = Effects with {
+                GrainAmount = g.Amount,
+                GrainSize = g.Size,
+                GrainRoughness = g.Roughness,
+                GrainToneCurve = g.ToneCurve,
+                GrainFormatPreset = g.FormatPreset
+            };
         }
     }
     public void ClearMasterRecipe(bool isRaw = true)
@@ -289,14 +310,24 @@ public sealed class Adjustments
             ? Math.Clamp((AsShot?.Tint ?? 0) + offset, -150, 150) : AsShot?.Tint ?? 0;
         if (!isRaw) snapshot.Values[(int)Parameter.Temperature] = 6500;
         snapshot.Values[(int)Parameter.ToneCurve] = Math.Clamp(this[Parameter.ToneCurve] * RefinementScale, -1, 1);
+        var renderedCalibration = RenderCalibration;
+        var renderedSelectiveColor = RenderSelectiveColor;
+        var renderedFilmOptics = RenderFilmOptics;
+        var renderedEffects = RenderEffects;
         snapshot = snapshot with { MasterRecipeID = null, MasterRecipeSettingsVersion = 3, Hsl = RenderHsl,
             ToneControls = RenderToneControls, Atmosphere = RenderAtmosphere, ColorGrading = RenderGrading, Curve = RenderCurve,
+            CameraCalibration = renderedCalibration.IsDefault ? null : renderedCalibration,
+            SelectiveColor = renderedSelectiveColor.IsDefault ? null : renderedSelectiveColor,
+            FilmOptics = renderedFilmOptics.IsDefault ? null : renderedFilmOptics,
+            Effects = renderedEffects,
             CameraWhiteBalance = !isRaw || request.WbMode != 3,
             AsShotTemperature = isRaw ? snapshot.AsShotTemperature : null, AsShotTint = isRaw ? snapshot.AsShotTint : null };
         // 先验证独立状态可表示，失败时不改动当前编辑。
         var independent = FromSnapshot(snapshot);
         values = independent.values; Hsl = independent.Hsl; ToneControls = independent.ToneControls;
         Atmosphere = independent.Atmosphere; ColorGrading = independent.ColorGrading; Curve = independent.Curve;
+        Calibration = independent.Calibration; SelectiveColor = independent.SelectiveColor;
+        FilmOptics = independent.FilmOptics; Effects = independent.Effects;
         CameraWhiteBalance = independent.CameraWhiteBalance; AsShot = independent.AsShot;
         MasterRecipeID = null;
         MasterRecipeSettingsVersion = 3;
@@ -344,7 +375,7 @@ public sealed class Adjustments
     public static Adjustments FromSnapshot(AdjustmentSnapshot snapshot)
     {
         if (!Enum.IsDefined(snapshot.X3fMode)) throw new System.IO.InvalidDataException("Invalid X3F rendering mode");
-        if (snapshot.MasterRecipeSettingsVersion is not (2 or 3 or 4))
+        if (snapshot.MasterRecipeSettingsVersion is not (2 or 3 or 4 or 5))
             throw new System.IO.InvalidDataException("Invalid master recipe version");
         if (snapshot.SettingsVersion is < 0 or > AdjustmentSnapshot.CurrentSettingsVersion ||
             snapshot.Values.Length != ParameterSpec.All.Length || snapshot.ExposureMode is < 0 or > 2)

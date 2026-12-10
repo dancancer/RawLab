@@ -147,6 +147,14 @@ public struct Adjustments: Equatable, Codable {
     public var denoise: WaveletDenoiseSettings { get { waveletNoiseReduction } set { waveletNoiseReduction = newValue } }
     public var displayChromaDenoise: Int { get { chromaNoiseReduction } set { chromaNoiseReduction = min(2, max(0, newValue)) } }
     public var hasLook: Bool { !isHDREditing && (lutID != nil || masterRecipeID != nil) }
+    public var requiresLUTFile: Bool {
+        guard !isHDREditing else { return false }
+        if let id = masterRecipeID {
+            guard let recipe = MasterRecipe.recipe(for: id) else { return true }
+            return recipe.lutFileName(forSettingsVersion: recipeSettingsVersion) != nil
+        }
+        return lutID != nil
+    }
     // 配方缩放按 Double 计算、到渲染请求才转 Float，与 Windows 一致；先收窄成 Float 再乘，请求值会差一档。
     public var recipeScale: Double { masterRecipeID == nil ? 1 : min(max(strength, Self.lutStrengthRange.lowerBound), Self.lutStrengthRange.upperBound) }
     public var usesCustomWhiteBalance: Bool { whiteBalanceMode == .custom }
@@ -193,10 +201,17 @@ public struct Adjustments: Equatable, Codable {
     public var masterRecipe: MasterRecipe? { MasterRecipe.recipe(for: masterRecipeID) }
     public var recipeSettingsVersion: Int { masterRecipeSettingsVersion ?? 2 }
     public var refinementScale: Double { masterRecipe != nil && recipeSettingsVersion >= 4 ? recipeScale : 1 }
+    public var v5RefinementScale: Double { masterRecipe != nil && recipeSettingsVersion >= 5 ? recipeScale : 1 }
     public var renderToneSettings: ToneControlsSettings { toneSettings.scaled(by: refinementScale) }
-    public var renderAtmosphereSettings: AtmosphereSettings { atmosphereSettings.scaled(by: refinementScale) }
+    public var renderAtmosphereSettings: AtmosphereSettings {
+        atmosphereSettings.scaled(by: refinementScale, scaleTexture: masterRecipe != nil && recipeSettingsVersion >= 5)
+    }
     public var renderGradingSettings: ColorGradingSettings { gradingSettings.scaled(by: refinementScale) }
     public var renderCurveSettings: ToneCurveSettings { curveSettings.scaled(by: refinementScale) }
+    public var renderCalibrationSettings: CameraCalibrationSettings { calibrationSettings.scaled(by: v5RefinementScale) }
+    public var renderSelectiveColorSettings: SelectiveColorSettings { selectiveColorSettings.scaled(by: v5RefinementScale) }
+    public var renderFilmOpticsSettings: FilmOpticsSettings { filmOpticsSettings.scaled(by: v5RefinementScale) }
+    public var renderEffectSettings: PhotoEffectsSettings { effectSettings.scaledGrain(by: v5RefinementScale) }
 
     public mutating func setTransferRecipe(_ id: String?, settingsVersion: Int = 3) {
         masterRecipeID = id; masterRecipeSettingsVersion = settingsVersion
@@ -424,6 +439,19 @@ public struct Adjustments: Equatable, Codable {
             gradingSettings = recipe.grading ?? ColorGradingSettings()
             curveSettings = recipe.curve ?? ToneCurveSettings(); toneCurve = 0
         }
+        if recipe.version >= 5 {
+            calibrationSettings = recipe.calibration ?? CameraCalibrationSettings()
+            selectiveColorSettings = recipe.selectiveColor ?? SelectiveColorSettings()
+            filmOpticsSettings = recipe.filmOptics ?? FilmOpticsSettings()
+            var effects = effectSettings
+            let g = recipe.grain ?? MasterRecipe.GrainSettings()
+            effects.grainAmount = g.amount
+            effects.grainSize = g.size
+            effects.grainRoughness = g.roughness
+            effects.grainToneCurve = g.toneCurve
+            effects.grainFormatPreset = g.formatPreset
+            photoEffects = effects.isDefault ? nil : effects
+        }
     }
 
     public func renderedRecipe(cameraTemperature: Double, cameraTint: Double) -> Adjustments {
@@ -433,10 +461,18 @@ public struct Adjustments: Equatable, Codable {
         result.contrast = 1 + (contrast - 1) * scale; result.saturation = 1 + (saturation - 1) * scale
         result.hslSettings = hslSettings.scaled(by: recipeSettingsVersion >= 3 ? scale : 1)
         if recipeSettingsVersion >= 4 {
-            let tone = toneSettings.scaled(by: scale), atm = atmosphereSettings.scaled(by: scale)
+            let tone = toneSettings.scaled(by: scale)
+            let atm = atmosphereSettings.scaled(by: scale, scaleTexture: recipeSettingsVersion >= 5)
             result.toneControls = tone.isIdentity ? nil : tone; result.atmosphere = atm.isIdentity ? nil : atm
             result.gradingSettings = gradingSettings.scaled(by: scale); result.curveSettings = curveSettings.scaled(by: scale)
             result.toneCurve = min(1, max(-1, toneCurve * scale))
+        }
+        if recipeSettingsVersion >= 5 {
+            result.calibrationSettings = renderCalibrationSettings
+            result.selectiveColorSettings = renderSelectiveColorSettings
+            result.filmOpticsSettings = renderFilmOpticsSettings
+            let eff = renderEffectSettings
+            result.photoEffects = eff.isDefault ? nil : eff
         }
         if whiteBalanceMode == .camera { result.temperature = cameraTemperature }
         result.tint = min(150, max(-150, cameraTint + tint * scale))
@@ -575,7 +611,7 @@ public struct Adjustments: Equatable, Codable {
                   AdjustmentParameter.tint.spec.range.contains(cam.tint) else { throw EditorResetBlockedReason.invalidSnapshot("asShotWhiteBalance") }
         }
         if masterRecipeID != nil {
-            guard masterRecipe != nil, [2, 3, 4].contains(masterRecipeSettingsVersion ?? 2) else {
+            guard masterRecipe != nil, [2, 3, 4, 5].contains(masterRecipeSettingsVersion ?? 2) else {
                 throw EditorResetBlockedReason.invalidSnapshot("masterRecipe")
             }
         }
@@ -585,10 +621,17 @@ public struct Adjustments: Equatable, Codable {
         let effective = context.isRaw ? self : resolvedForRaster, rendered = effective.resolvedRenderValues()
         let tone = effective.renderToneSettings, atm = effective.renderAtmosphereSettings
         let grading = effective.renderGradingSettings, curve = effective.renderCurveSettings
+        let cal = effective.renderCalibrationSettings, sc = effective.renderSelectiveColorSettings
+        let optics = effective.renderFilmOpticsSettings, eff = effective.renderEffectSettings
         var out: [Float] = [Float(rendered.usesTemperatureWB ? 1 : 0), rendered.exposureEV, rendered.brightness, rendered.temperature, rendered.tint,
                             rendered.contrast, rendered.saturation, rendered.highlights, rendered.shadows, rendered.toneCurve, rendered.sharpening]
         out += (effective.renderHSLSettings.hue + effective.renderHSLSettings.saturation + effective.renderHSLSettings.lightness).map(Float.init)
-        out += [tone.blackPoint, tone.whitePoint, tone.vibrance, atm.clarity, atm.dehaze].map(Float.init)
+        out += [tone.blackPoint, tone.whitePoint, tone.vibrance, atm.clarity, atm.dehaze, atm.texture].map(Float.init)
+        out += [cal.shadowTint, cal.redHue, cal.redSaturation, cal.greenHue, cal.greenSaturation, cal.blueHue, cal.blueSaturation].map(Float.init)
+        out += sc.bands.allBands.flatMap { [Float($0.1.cyan), Float($0.1.magenta), Float($0.1.yellow), Float($0.1.black)] }
+        out += [optics.halationAmount, optics.halationThreshold, optics.halationRadius, optics.halationHue,
+                optics.bloomAmount, optics.bloomThreshold, optics.bloomRadius,
+                eff.grainAmount, eff.grainSize, eff.grainRoughness].map(Float.init)
         out += ColorGradingZone.allCases.flatMap { [Float(grading[$0].hue), Float(grading[$0].saturation), Float(grading[$0].luminance)] }
         out += [Float(grading.global.hue), Float(grading.global.saturation), Float(grading.global.luminance), Float(grading.blending), Float(grading.balance)]
         if !context.isRaw { out += [Float(effective.temperature), Float(effective.tint)] }
@@ -608,6 +651,13 @@ public struct Adjustments: Equatable, Codable {
             result.toneControls = tone.isIdentity ? nil : tone; result.atmosphere = atm.isIdentity ? nil : atm
             result.gradingSettings = renderGradingSettings; result.curveSettings = renderCurveSettings
             result.toneCurve = min(1, max(-1, toneCurve * refinementScale))
+            if recipeSettingsVersion >= 5 {
+                result.calibrationSettings = renderCalibrationSettings
+                result.selectiveColorSettings = renderSelectiveColorSettings
+                result.filmOpticsSettings = renderFilmOpticsSettings
+                let eff = renderEffectSettings
+                result.photoEffects = eff.isDefault ? nil : eff
+            }
             result.exposure = exposure * scale; result.contrast = 1 + (contrast - 1) * scale
             result.highlights = highlights * scale; result.shadows = shadows * scale; result.saturation = 1 + (saturation - 1) * scale
             if context.isRaw {
@@ -781,7 +831,7 @@ public struct Adjustments: Equatable, Codable {
         supportsRawNoiseReduction = try v.decodeIfPresent(Bool.self, forKey: .supportsRawNoiseReduction) ?? false
         masterRecipeID = try v.decodeIfPresent(String.self, forKey: .masterRecipeID)
         let version = try v.decodeIfPresent(Int.self, forKey: .masterRecipeSettingsVersion)
-        guard [2, 3, 4].contains(version ?? 3) else { throw DecodingError.dataCorruptedError(forKey: .masterRecipeSettingsVersion, in: v, debugDescription: "Invalid master recipe version") }
+        guard [2, 3, 4, 5].contains(version ?? 3) else { throw DecodingError.dataCorruptedError(forKey: .masterRecipeSettingsVersion, in: v, debugDescription: "Invalid master recipe version") }
         if format == .legacyMacV1 {
             masterRecipeSettingsVersion = masterRecipeID == nil ? 3 : (version ?? 2)
             if version == nil, let recipe = masterRecipe {

@@ -53,12 +53,12 @@ extension RawEditorViewModel {
                 validateActive: active, resolveLook: { settings in
                     if let id = settings.masterRecipeID {
                         let recipe = MasterRecipe.recipe(for: id)
-                        return (recipe?.lutURL(), recipe?.name)
+                        return (recipe?.lutURL(forSettingsVersion: settings.recipeSettingsVersion), recipe?.name)
                     }
                     guard let id = settings.lutID else { return (nil, nil) }
                     if id.hasPrefix("recipe-lut:") {
                         let recipe = MasterRecipe.recipe(for: String(id.dropFirst("recipe-lut:".count)))
-                        return (recipe?.lutURL(), recipe?.name)
+                        return (recipe?.legacyLutURL(), recipe?.name)
                     }
                     return (looks[id]?.sourceURL, looks[id]?.name)
                 }, validateHDRSource: { url, version in
