@@ -19,7 +19,9 @@
 </p>
 
 <p align="center">
+  <a href="https://raw-lab.io"><b>Website</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
+  <a href="docs/guides/user-manual.md">User Manual</a> ·
   <a href="docs/releases/v0.16/v0.16.0.md">What's new in 0.16</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -275,7 +277,9 @@ Each client has its own prerequisites and options: [macOS](RawLabMac/README.md),
 
 ## Documentation
 
+- [User manual (v0.16.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md))
 - [Documentation index](docs/README.md): guides, references and design documents
+- [Website maintenance & deployment guide](docs/process/website-release-guide.md)
 - [Release notes (v0.16.0)](docs/releases/v0.16/v0.16.0.md) and [changelog](CHANGELOG.md)
 - [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) (historical pre-0.15 roadmap in git history `079a60a7b`)

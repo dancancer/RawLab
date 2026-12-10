@@ -8,6 +8,7 @@ published packages, checksums and package provenance.
 
 ## Guides
 
+- [User manual (v0.16.0)](guides/user-manual.md) and [简体中文用户操作手册](guides/user-manual.zh-CN.md)
 - [Installation and published packages](guides/installation.md)
 - [iPhone installation](guides/ios-installation.md) and [Simplified Chinese guide](guides/ios-installation.zh-CN.md)
 - [macOS](../RawLabMac/README.md), [Windows](../RawLabWindows/README.md), [Android](../RawLabAndroid/README.md) and [iOS builds](../lutools/platform/ios/README.md)
@@ -16,7 +17,7 @@ published packages, checksums and package provenance.
 ## Process
 
 - [Repository instructions: Gitflow, release authority and documentation policy](../AGENTS.md)
-- [Unified release packaging guide](process/release-packaging-guide.md) and [desktop release packaging](process/desktop-release.md)
+- [Unified release packaging guide](process/release-packaging-guide.md), [desktop release packaging](process/desktop-release.md) and [website maintenance & deployment guide](process/website-release-guide.md)
 - [Multi-PR integration workflow](process/integration-workflow.md)
 - Hosted CI policy and coverage boundaries (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
 - Localization (`docs/process/localization.md` in git history `079a60a7b`)

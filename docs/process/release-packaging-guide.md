@@ -165,3 +165,4 @@
    - 从 `https://github.com/dancancer/RawLab/releases/latest/download/{appcast-arm64.xml,appcast-x86_64.xml,windows-stable.json}` 真实下载三份更新元数据，分别运行 `verify-sparkle.swift` 与 Windows `update-manifest verify`（校验绑定刚上传的 `.nupkg`）；
    - 使用 `curl -fsSLI` 检查全部版本化包下载链接返回 HTTP `200` 且 `content-length` 与 `BUILD-PROVENANCE.json` 匹配。
 7. 全部验收完成后清理本地与远端临时构建树/目录，保留 `"$HOME/.config/rawlab/"` 与主工作区本地素材完整。
+8. 主仓库正式发布并完成线上验签后，按 [RawLab 官网维护与发布操作手册](website-release-guide.md) 同步更新私有官网仓库 `dancancer/rawlab-website` 的版本元数据、下载直链与样片，并增量发布至 `https://raw-lab.io`。
