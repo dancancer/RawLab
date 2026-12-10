@@ -1177,7 +1177,10 @@ final class RenderEngine {
         var options = plan.options
         let isRaster = Self.isRasterInput(url)
         let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
-        let snapshot = try encodeSessionSnapshot(
+        // RFB1 不携带 Analog 字段，完整快照提交会清空会话里的柔光/胶片状态；
+        // 与预览路径一致，启用 Analog 时改走 JSON 通道，叠层才能看到 Hook 1 之后的像素。
+        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let snapshot: RFB1Snapshot? = hasAnalog ? nil : try encodeSessionSnapshot(
             plan.settings,
             isRaster: isRaster,
             lut: lut,
@@ -1197,8 +1200,14 @@ final class RenderEngine {
         var renderError: Error?
         let status = try withInput(url, options: &options) { inputOptions in
             guard let session else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
-            let applyStatus = paramChannel.apply(snapshot) { ptr, count in
-                sony2fuji_apply_params_binary(session, ptr, count)
+            let applyStatus: sony2fuji_status
+            if let snapshot {
+                applyStatus = paramChannel.apply(snapshot) { ptr, count in
+                    sony2fuji_apply_params_binary(session, ptr, count)
+                }
+            } else {
+                paramChannel.invalidate()
+                applyStatus = plan.editStateJSON.withCString { sony2fuji_apply_params_json(session, $0) }
             }
             guard applyStatus == SONY2FUJI_STATUS_OK else { return applyStatus }
             do {
