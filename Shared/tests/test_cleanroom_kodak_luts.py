@@ -278,17 +278,51 @@ class CleanRoomKodakLutTests(unittest.TestCase):
                     f"Tables {ids[i]} and {ids[j]} are too close (rms={rms:.6f})",
                 )
 
-        catalog_path = ROOT / "Shared/BundledLooks/catalog.json"
+        folder = ROOT / "Shared/BundledLooks"
+        catalog_path = folder / "catalog.json"
+        report_path = ROOT / "docs/luts/cleanroom-kodak-report.json"
         catalog = {entry["id"]: entry for entry in json.loads(catalog_path.read_text(encoding="utf-8"))}
+        reports = {entry["id"]: entry for entry in json.loads(report_path.read_text(encoding="utf-8"))}
+        self.assertEqual(GEN.check_existing(folder), [])
         for spec in GEN.KODAK_STOCKS:
             with self.subTest(look=spec.id):
                 self.assertIn(spec.id, catalog)
+                self.assertIn(spec.id, reports)
                 entry = catalog[spec.id]
                 self.assertEqual(entry["name"], spec.name)
                 self.assertEqual(entry["license"], "GPL-3.0-only")
                 self.assertEqual(entry["source"], "Shared/generate-cleanroom-kodak-luts.py")
-                expected_sha = hashlib.sha256(self.payloads[spec.id]).hexdigest()
-                self.assertEqual(entry["sha256"], expected_sha)
+                self.assertEqual(entry["sha256"], reports[spec.id]["sha256"])
+                cube_path = folder / entry["fileName"]
+                self.assertTrue(
+                    cube_path.is_file(),
+                    f"Missing externalized LUT {cube_path}; run 'python3 scripts/assets/prepare.py --group luts'",
+                )
+                self.assertEqual(hashlib.sha256(cube_path.read_bytes()).hexdigest(), entry["sha256"])
+
+    def test_check_existing_tolerates_cross_arch_1ulp_decimal_rounding_and_rejects_drift(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rawlab-kodak-tol-") as tmp:
+            out_dir = Path(tmp)
+            GEN.generate_all(out_dir)
+            target = out_dir / "RawLab_look_portra_160_sRGB_v1.cube"
+            original = target.read_text(encoding="utf-8")
+            self.assertIn("0.25901156", original)
+
+            # 1e-8 midpoint flip (0.259011555 -> .55 on glibc x86_64 vs .56 on libm arm64) must pass.
+            target.write_text(original.replace("0.25901156", "0.25901155", 1), encoding="utf-8")
+            self.assertEqual(GEN.check_existing(out_dir), [])
+
+            # 3e-8 value drift must fail check_existing.
+            target.write_text(original.replace("0.25901156", "0.25901159", 1), encoding="utf-8")
+            problems = GEN.check_existing(out_dir)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("Table drift in RawLab_look_portra_160_sRGB_v1.cube", problems[0])
+
+            # Header drift must fail check_existing even when float table is untouched.
+            target.write_text(original.replace("#Gamma:sRGB to sRGB", "#Gamma:2.2 to 2.2", 1), encoding="utf-8")
+            header_problems = GEN.check_existing(out_dir)
+            self.assertEqual(len(header_problems), 1)
+            self.assertIn("Header drift in RawLab_look_portra_160_sRGB_v1.cube", header_problems[0])
 
 
 if __name__ == "__main__":

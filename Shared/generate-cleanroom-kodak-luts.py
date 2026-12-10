@@ -1206,8 +1206,30 @@ def generate_all(output_dir: Path, *, force: bool = False, size: int = GRID_SIZE
     return reports
 
 
-def check_existing(target_dir: Path, *, size: int = GRID_SIZE) -> list[str]:
-    """Verify every clean-room Kodak CUBE in `target_dir` matches the deterministic generator byte-for-byte."""
+def _split_cleanroom_cube_bytes(payload: bytes, *, size: int = GRID_SIZE) -> tuple[list[str], np.ndarray]:
+    """Split an authored clean-room CUBE payload into its 8 header lines and (size, size, size, 3) float64 grid."""
+    if not payload.endswith(b"\n"):
+        raise ValueError("Clean-room CUBE payload must end with a newline")
+    text = payload.decode("utf-8")
+    lines = text.splitlines()
+    expected_rows = size * size * size
+    if len(lines) != 8 + expected_rows:
+        raise ValueError(f"Expected {8 + expected_rows} lines for size {size}, got {len(lines)}")
+    header = lines[:8]
+    body = "\n".join(lines[8:])
+    floats = np.fromstring(body, sep=" ", dtype=np.float64)
+    if floats.size != expected_rows * 3 or not np.isfinite(floats).all():
+        raise ValueError(f"Expected {expected_rows * 3} finite floats, got {floats.size}")
+    return header, floats.reshape(size, size, size, 3)
+
+
+def check_existing(target_dir: Path, *, size: int = GRID_SIZE, max_abs_tol: float = 1.5e-8) -> list[str]:
+    """Verify every clean-room Kodak CUBE in `target_dir` matches the analytical generator.
+
+    Fast-paths byte-identical payloads and allows at most 1 last-digit `%.8f` (`1e-8`)
+    rounding step from cross-architecture libm/glibc 1-ULP transcendental variance at
+    `(k + 0.5) * 1e-8` midpoints, while requiring byte-identical headers.
+    """
     problems: list[str] = []
     for spec in KODAK_STOCKS:
         path = target_dir / f"{spec.id}.cube"
@@ -1216,10 +1238,25 @@ def check_existing(target_dir: Path, *, size: int = GRID_SIZE) -> list[str]:
             continue
         expected, _ = format_cube_bytes(spec, size=size)
         actual = path.read_bytes()
-        if actual != expected:
+        if actual == expected:
+            continue
+        try:
+            exp_header, exp_grid = _split_cleanroom_cube_bytes(expected, size=size)
+            act_header, act_grid = _split_cleanroom_cube_bytes(actual, size=size)
+        except (UnicodeDecodeError, ValueError) as exc:
+            problems.append(f"Malformed CUBE in {path.name}: {exc}")
+            continue
+        if act_header != exp_header:
+            problems.append(f"Header drift in {path.name}: expected {exp_header!r}, got {act_header!r}")
+            continue
+        max_diff = float(np.max(np.abs(act_grid - exp_grid)))
+        if max_diff > max_abs_tol:
             exp_sha = hashlib.sha256(expected).hexdigest()
             act_sha = hashlib.sha256(actual).hexdigest()
-            problems.append(f"Byte drift in {path.name}: expected {exp_sha}, got {act_sha}")
+            problems.append(
+                f"Table drift in {path.name} (max_diff={max_diff:.3e} > {max_abs_tol:.3e}): "
+                f"expected {exp_sha}, got {act_sha}"
+            )
     return problems
 
 
